@@ -1,3 +1,4 @@
+import {admittedEvidenceRuns} from './invocation-profile.mjs';
 import {conversationDefinitions,digest,fault,unique} from './conversation-contract.mjs';
 import {readLocalConversationTool,validateLocalReference} from './local-conversation-reader.mjs';
 
@@ -10,7 +11,7 @@ export function installConversationConnections(store,{accountAvailable=true}={})
   const existing=connections.find(c=>c.id===id);
   const status=id===accountHistory&&!accountAvailable?'unavailable':'connected';
   if(!existing)connections.push({id,name,kind:'history',location,authType:location==='account'?'account':'none',status,generation:1,tools});
-  else {if(JSON.stringify(tools)!==JSON.stringify(existing.tools)){existing.tools=tools;existing.generation++;}existing.status=status;}
+  else {if(!existing.accountManaged&&JSON.stringify(tools)!==JSON.stringify(existing.tools)){existing.tools=tools;existing.generation++;}existing.status=status;}
  }
 }
 function references(result){
@@ -86,7 +87,7 @@ export class ConversationConnection {
   return {content:[{type:'text',text:JSON.stringify({quoted_data:true,...result})}],structuredContent:{data:result}};
  }
  async validateTurn(store,context,onValid){
-  const receipts=(store.data.runs||[]).filter(r=>r.threadId===context.run.threadId&&(r.runtimeGeneration||0)===(context.run.runtimeGeneration||0)).flatMap(r=>r.toolRequests||[])
+  const receipts=admittedEvidenceRuns(store,context.run).flatMap(r=>r.toolRequests||[])
    .filter(r=>[localHistory,accountHistory].includes(r.connectionId)&&r.status==='completed');
   const local=[],account=[];
   for(const req of receipts){

@@ -1,6 +1,13 @@
 export const localConnection=(agent,state={})=>agent?.kind==='pi'||!agent?.kind?state.host||{}:state.harnesses?.find(item=>item.kind===agent.kind)||{};
 
 const working = new Set(['queued', 'starting', 'running', 'cancel_requested', 'awaiting_approval', 'waiting_for_agent']);
+export function capabilityReadiness(agent){
+ const manifest=agent?.accountManifest;
+ if(!manifest)return agent?.accountCapabilitySelection?.status==='needs_registration'?'Account setup awaiting registration':agent?.accountCapabilitySelection?'Account tools not configured':'';
+ if(manifest.mode==='none')return 'Conversation only';
+ const tools=manifest.connections.reduce((count,item)=>count+item.tools.length,0),notes=manifest.connections.find(item=>item.id==='tormie-cards'&&item.tools.length);
+ return (notes?'Notes: '+(notes.scope==='library'?'library':'selected')+' · ':'')+tools+' tools · '+manifest.skills.length+' Skills'+(manifest.unavailable?.length?' · Some unavailable':' · Setup received');
+}
 
 // A local connection check is not a successful model request. Keep the current
 // connection, the latest attempt, and previous successful replies distinguishable.

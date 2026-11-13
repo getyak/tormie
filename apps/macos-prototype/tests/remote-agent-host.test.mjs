@@ -87,3 +87,13 @@ test('host rotation retains stable installation identity and stops old remote wo
  await f.host.tick();assert.equal(f.calls.filter(x=>x.path==='agent-hosts').at(-1).body.installation_id,installation);assert.equal(f.admissions(),1);assert.equal(f.store.data.agentTaskReceipts[f.task.id].acknowledged,true);
  const stop=f.calls.find(x=>x.path==='agent-hosts/'+f.store.data.agentHostID+'/chats/'+f.task.id+'/result');assert.equal(stop.body.status,'cancelled');
 });
+
+test('an expired remote claim never admits new local execution',async t=>{
+ const f=fixture(t);f.task.deadline_at=Date.now()-1;await f.host.tick();assert.equal(f.admissions(),0);assert.equal(f.store.data.agentTaskReceipts[f.task.id].result.status,'uncertain');
+});
+test('terminal host outcomes are flushed before the outer task can be acknowledged',async t=>{
+ const f=fixture(t);await f.host.tick();const run=f.store.data.runs[0];run.status='completed';run.text='Synthetic reply';let recovered=false,attempts=0;
+ f.host.flushOutcomes=async()=>{attempts++;if(!recovered)throw Error('Synthetic receipt not delivered');};
+ await f.host.tick();assert.equal(f.calls.some(call=>call.path.endsWith('/chats/'+f.task.id+'/result')),false);
+ recovered=true;await f.host.tick();assert.equal(attempts,2);assert.equal(f.calls.filter(call=>call.path.endsWith('/chats/'+f.task.id+'/result')).length,1);
+});

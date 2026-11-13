@@ -75,20 +75,21 @@ export class MCPService {
     });
   }
 
-  async call(connection, { name, arguments: args, expectedSchemaHash, signal, isCurrent = () => true } = {}) {
+  async call(connection, { name, arguments: args, expectedSchemaHash, signal, isCurrent = () => true, beforeDispatch } = {}) {
     const selected = this.validate(connection);
     if (typeof name !== 'string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(name) || !object(args) || typeof expectedSchemaHash !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSchemaHash)) throw mcpError('invalid_connection_call');
     const frozenArgs = boundedJSON(args, 32768, 'invalid_connection_call');
     if (!selected.tools.some(tool => tool.name === name && tool.schemaHash === expectedSchemaHash)) throw mcpError('connection_tool_changed');
-    return this.withClient(selected, { signal, isCurrent }, async ({ client, guard, scrub, check, signal }) => {
+    let dispatched=false;
+    try{return await this.withClient(selected, { signal, isCurrent }, async ({ client, guard, scrub, check, signal }) => {
       const catalog = await this.catalog(client, { guard, scrub, check, signal });
       if (!catalog.some(tool => tool.name === name && tool.schemaHash === expectedSchemaHash)) throw mcpError('connection_tool_changed');
-      check();
+      check();await beforeDispatch?.();check();dispatched=true;
       const result = await guard(() => client.callTool({ name, arguments: frozenArgs }, undefined, { timeout: this.network.timeout, signal }));
       if (!Array.isArray(result.content)) throw mcpError('connection_invalid_result');
       const safe = scrub.walk({ content: result.content, ...(typeof result.isError === 'boolean' ? { isError: result.isError } : {}) });
       check(); return boundedJSON(safe, maxPublicBytes, 'connection_response_too_large');
-    });
+    });}catch(error){error.dispatched=dispatched;throw error;}
   }
 
   async catalog(client, { guard, scrub, check, signal }) {

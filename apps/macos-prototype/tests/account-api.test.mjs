@@ -74,3 +74,9 @@ test('native conversation workspace can inspect exact card context, archive and 
  ])await handleAccountAPI({...f,path,method});
  assert.equal(f.calls.length,8);
 });
+test('unified setup supports exact Skill versions, bounded resource reads and explicit migration routes',async()=>{
+ const f=fixture();
+ for(const [path,method] of [['/skills/'+id+'?version=2','GET'],['/skills/'+id+'/read','POST'],['/capability-migrations','GET'],['/capability-migrations/skills','POST'],['/capability-migrations/links','POST']])await handleAccountAPI({...f,path,method,...(method==='POST'?{body:{}}:{})});
+ assert.equal(f.calls.length,5);
+ for(const path of ['/messages?version=2','/skills/'+id+'?version=0','/skills/'+id+'?version=1&version=2','/capability-migrations/commands'])await assert.rejects(handleAccountAPI({...f,path,method:'GET'}));
+});

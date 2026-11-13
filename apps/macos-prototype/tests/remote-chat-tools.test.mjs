@@ -57,7 +57,56 @@ test('the bounded protocol retains inline source links inside final text without
  const prompt=rpc.messages[0];
  assert.ok(prompt.includes('[short label](#tormie-source/UUID/VERSION/COORDINATE)'));
  assert.match(prompt,/final.*text|text.*final/s);
- assert.match(prompt,/Native file, shell, web, Skills and MCP tools are disabled/);
+ assert.match(prompt,/Native file, shell, web and vendor MCP tools are disabled/);
  assert.match(prompt,/Maximum six model rounds/);
  assert.equal(events.find(event=>event.type==='message_end').message.content[0].text,'Synthetic observation. '+citation);
+});
+
+test('remote approval waits release capacity and reacquire before dispatching the exact action',async()=>{
+ const {RemoteChatTools}=await moduleUnderTest(),rpc=new SyntheticRPC([tool('synthetic_external',{text:'Synthetic reviewed action'}),final('Synthetic external result',true)]),order=[];
+ let dispatched=false;
+ const broker={async discover(){return {tools:[{name:'synthetic_external'}],grounding:{needs_retrieval:false,no_evidence:true,external_results:dispatched?1:0}};},async call(input){if(!order.length)return {status:'awaiting_approval',approval_id:'review',deadline_at:Date.now()+10000};if(input.defer_dispatch){order.push('poll');return {status:'approved',approval_id:'review',deadline_at:Date.now()+10000};}assert.deepEqual(order,['release','poll','reacquire']);order.push('dispatch');dispatched=true;return {status:'complete',result:{text:'Synthetic confirmed result'}};}};
+ const adapter=new RemoteChatTools({rpc,broker,approvalPollMs:1,onApprovalWait:async()=>order.push('release'),onApprovalResume:async()=>order.push('reacquire')}),events=[];
+ const done=new Promise(resolve=>adapter.on(event=>{events.push(event);if(event.type==='agent_settled')resolve();}));await adapter.command('prompt',{message:'Synthetic action'});await done;await adapter.terminate();
+ assert.deepEqual(order,['release','poll','reacquire','dispatch']);assert.equal(events.find(event=>event.type==='message_end').message.stopReason,'stop');
+});
+test('remote invocation deadline includes approval waiting without dispatch or another model round',async()=>{
+ const {RemoteChatTools}=await moduleUnderTest(),rpc=new SyntheticRPC([tool('synthetic_external'),final()]);let calls=0,released=0,resumed=0;
+ const broker={async discover(){return {tools:[{name:'synthetic_external'}],grounding:{needs_retrieval:false,no_evidence:true}};},async call(){calls++;return {status:'awaiting_approval',approval_id:'review',deadline_at:Date.now()+90000};}};
+ const adapter=new RemoteChatTools({rpc,broker,timeoutMs:20,approvalPollMs:5,onApprovalWait:()=>{released++;},onApprovalResume:()=>{resumed++;}}),events=[];
+ const done=new Promise(resolve=>adapter.on(event=>{events.push(event);if(event.type==='agent_settled')resolve();}));await adapter.command('prompt',{message:'Synthetic expiry'});await done;await adapter.terminate();
+ assert.equal(released,1);assert.equal(resumed,0);assert.ok(calls>=1);assert.equal(rpc.messages.length,1);assert.equal(events.find(event=>event.type==='message_end').message.stopReason,'error');
+});
+
+test('cancelling a suspended remote runtime aborts capacity waiters before any action dispatch',{timeout:5000},async()=>{
+ const {RemoteChatTools}=await moduleUnderTest(),rpc=new SyntheticRPC([tool('synthetic_external')]);let adapter,dispatched=0,waiterAborted=false,entered;
+ const ready=new Promise(resolve=>{entered=resolve;});
+ const broker={async discover(){return {tools:[{name:'synthetic_external'}],grounding:{needs_retrieval:false,no_evidence:true}};},async call(input){if(input.defer_dispatch)return {status:'approved'};if(dispatched++)throw Error('Unexpected second dispatch');return {status:'awaiting_approval',approval_id:'synthetic',deadline_at:Date.now()+90000};}};
+ adapter=new RemoteChatTools({rpc,broker,approvalPollMs:1,onApprovalWait:()=>{},onApprovalResume:receipt=>new Promise((resolve,reject)=>{receipt.signal?.addEventListener('abort',()=>{waiterAborted=true;reject(Error('Cancelled capacity waiter'));},{once:true});entered();})});
+ const events=[],done=new Promise(resolve=>adapter.on(event=>{events.push(event);if(event.type==='agent_settled')resolve();}));await adapter.command('prompt',{message:'Synthetic cancellation'});await ready;await adapter.command('abort');await Promise.race([done,new Promise((_,reject)=>setTimeout(()=>reject(Error('Cancelled suspension did not stop promptly')),100))]);await adapter.terminate();
+ assert.equal(waiterAborted,true);assert.equal(dispatched,1);assert.equal(events.find(event=>event.type==='message_end').message.stopReason,'aborted');
+});
+
+test('declining a reviewed remote action reacquires capacity before the next model round',async()=>{
+ const {RemoteChatTools}=await moduleUnderTest(),rpc=new SyntheticRPC([tool('synthetic_external'),final('Synthetic action was declined',true)]),order=[];
+ const broker={async discover(){if(rpc.messages.length)assert.deepEqual(order,['release','reacquire']);return {tools:[{name:'synthetic_external'}],grounding:{needs_retrieval:false,no_evidence:true}};},async call(input){return input.defer_dispatch?{status:'complete',result:{denied:true,dispatched:false}}:{status:'awaiting_approval',approval_id:'synthetic',deadline_at:Date.now()+1000};}};
+ const adapter=new RemoteChatTools({rpc,broker,approvalPollMs:1,onApprovalWait:()=>order.push('release'),onApprovalResume:()=>order.push('reacquire')}),done=new Promise(resolve=>adapter.on(event=>{if(event.type==='agent_settled')resolve();}));await adapter.command('prompt',{message:'Synthetic decline'});await done;await adapter.terminate();assert.deepEqual(order,['release','reacquire']);
+});
+
+const batch=calls=>JSON.stringify({type:'tool_calls',calls});
+const batchRead=(id,name='tormie_notes_read',args={})=>({call_id:id,name,arguments:args});
+test('an invalid or non-readonly batch performs no broker call, including its valid prefix',async()=>{
+ const external={name:'synthetic_lookup_alias',original_name:'lookup',autoApprovedTools:['lookup'],requiresConfirmation:false,annotations:{readOnlyHint:true,destructiveHint:false}},host={...external,name:'host_alias',location:'host'},write={...external,name:'write_alias',original_name:'write_record',autoApprovedTools:['write_record']},gmail={...external,name:'mail_alias',original_name:'gmail_search',autoApprovedTools:['gmail_search']},ungranted={...external,name:'ungranted_alias',autoApprovedTools:[]};
+ const scoped={...catalog,tools:[...catalog.tools,external,host,write,gmail,ungranted]};let supported=0;await execute([batch([batchRead('positive-control')]),final()],{discover:async()=>({...scoped,grounding:{needs_retrieval:false,no_evidence:false}}),call:async()=>{supported++;return {result:{text:'Synthetic valid batch read'}};}});assert.equal(supported,1);
+ const invalid=[batch([]),batch(Array.from({length:5},(_,i)=>batchRead('x'+i))),batch([batchRead('duplicate'),batchRead('duplicate')]),batch([batchRead('valid'),batchRead('bad','unknown')]),batch([batchRead('valid'),{...batchRead('bad'),approved:true}]),...['host_alias','write_alias','mail_alias','ungranted_alias'].map(name=>batch([batchRead('valid'),batchRead('bad',name)]))];
+ for(const output of invalid){let calls=0;const {events}=await execute([output],{discover:async()=>scoped,call:async()=>{calls++;return {result:{}};}});assert.equal(calls,0);assert.equal(events.find(event=>event.type==='message_end').message.stopReason,'error');}
+});
+test('four bounded readonly calls execute sequentially within one model round and retain per-entry Skill trust',async()=>{
+ const entries=[batchRead('stats','tormie_notes_stats'),batchRead('note'),batchRead('skill','tormie_skill_read',{id:'synthetic',version:1,hash:'synthetic'}),batchRead('research','synthetic_lookup_alias',{query:'Synthetic research'})],order=[];let active=0,maximum=0;
+ const tools=[{name:'tormie_notes_stats'},{name:'tormie_notes_read'},{name:'tormie_skill_read'},{name:'synthetic_lookup_alias',original_name:'lookup',autoApprovedTools:['lookup'],requiresConfirmation:false,annotations:{readOnlyHint:true,destructiveHint:false}}];
+ const broker={async discover(){return {tools,grounding:{needs_retrieval:order.length<4,no_evidence:order.length===0}};},async call(input){active++;maximum=Math.max(maximum,active);order.push(input.call_id);await new Promise(resolve=>setTimeout(resolve,1));active--;return {status:'complete',result:{text:input.call_id==='skill'?'Synthetic subordinate Skill instructions':'Synthetic quoted '+input.call_id}};}};
+ const {events,rpc}=await execute([batch(entries),final()],broker);assert.deepEqual(order,['stats','note','skill','research']);assert.equal(maximum,1);assert.equal(rpc.messages.length,2);assert.equal(events.find(event=>event.type==='message_end').message.stopReason,'stop');const start=rpc.messages[1].indexOf('{"results":'),end=rpc.messages[1].indexOf('\n\nCurrent scoped tools',start),results=JSON.parse(rpc.messages[1].slice(start,end)).results;assert.deepEqual(results.map(entry=>entry.external_data),[true,true,false,true]);assert.equal(results[2].selected_skill_instructions,true);assert.ok(!results[0].selected_skill_instructions);
+});
+test('revocation in a readonly batch prevents the next call and every later model handoff',async()=>{
+ let calls=0;const broker={async discover(){if(calls)throw Error('Synthetic revoked batch context');return catalog;},async call(){calls++;return {result:{text:'Synthetic revoked content must stay out of the model'}};}};const {events,rpc}=await execute([batch([batchRead('first'),batchRead('second')]),final()],broker);assert.equal(calls,1);assert.equal(rpc.messages.length,1);assert.equal(events.find(event=>event.type==='message_end').message.stopReason,'error');assert.equal(JSON.stringify(events).includes('Synthetic revoked content'),false);
 });

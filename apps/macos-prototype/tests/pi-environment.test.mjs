@@ -99,7 +99,12 @@ test('every card reply path supplies inline citation syntax without widening aut
  const unknown=cardRunPrompt(runs[1],{...thread,sourceLayer:undefined},'/synthetic/source.json');
  assert.doesNotMatch(unknown,/Source reference:.*coordinate/);
  const remotePrompt=cardRunPrompt(runs[3],thread,'/private/source.json');
- assert.match(remotePrompt,/Native file, terminal, Skills, MCP and other service tools remain disabled/);
+ assert.match(remotePrompt,/Native file, terminal and vendor-global tools remain disabled/);
+ assert.match(remotePrompt,/explicitly selected account tools and portable Skill versions/);assert.match(remotePrompt,/host-scoped protocol/);
  assert.doesNotMatch(remotePrompt,/\/private\/source\.json/);
  assert.deepEqual({thread,runs},before);
+});
+
+test('Pi exposes the scoped Skill reader for frozen selected versions without granting workspace reads',()=>{
+ assert.deepEqual(selectedPiTools({tools:[],capabilitySnapshot:{connections:[],skills:[{id:'method',version:2}]}}),['tormie_skills']);
 });

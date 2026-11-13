@@ -102,7 +102,7 @@ test('Codex protocol fixture receives only selected card MCP tools, emits receip
  const captured=JSON.parse(readFileSync(capture));assert.equal(captured.brokerToken,undefined);assert.ok(captured.args.includes('--ignore-user-config'));assert.ok(captured.args.some(arg=>arg.includes('enabled_tools=["tormie_notes_read"]')));assert.equal((await import('node:fs')).existsSync(captured.home),false);
 });
 
-test('Codex blocks model admission when its broker context is invalid; Claude rejects card tools',async t=>{
+test('Codex blocks model admission with invalid context; selected capabilities require a broker',async t=>{
  const root=mkdtempSync(join(tmpdir(),'tormie-cli-invalid-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
  const rpc=new CLIHarness({kind:'codex',executable:'/does/not/exist',workspace:root,runId:'run',cardTools:[],broker:async()=>{throw new Error('Source invalid');}});t.after(()=>rpc.terminate());
  await assert.rejects(rpc.command('prompt',{message:'Do not admit'}),/Source invalid/);assert.equal(rpc.child,null);

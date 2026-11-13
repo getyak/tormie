@@ -10,8 +10,8 @@ const denied=()=>({isError:true,content:[{type:'text',text:'This service tool ca
  * active run. The public UI decides the immutable request, never a model-supplied
  * approval flag. Frozen grants are always intersected with current authority. */
 export class CapabilityRuntime {
- constructor({current,publish,call,prepare,cancel,validate,approvalTimeoutMs=90000}) {
-  this.current=current;this.publish=publish;this.call=call;this.prepare=prepare;this.cancel=cancel;this.validate=validate;this.approvalTimeoutMs=approvalTimeoutMs;
+ constructor({current,publish,call,prepare,cancel,validate,skillAccess,approvalTimeoutMs=90000}) {
+  this.current=current;this.publish=publish;this.call=call;this.prepare=prepare;this.cancel=cancel;this.validate=validate;this.skillAccess=skillAccess;this.approvalTimeoutMs=approvalTimeoutMs;
   this.tokens=new Map();this.threadTokens=new Map();this.active=new Map();this.pending=new Map();this.calls=new Map();
  }
  register(threadId,context) {
@@ -27,6 +27,14 @@ export class CapabilityRuntime {
   return {...active,profile:active.run.profile||session.profile,agent};
  }
  async validateContext(token,input){const context=this.context(token,input.runId);try{await this.validate?.(context.store,{run:context.run,epoch:context.epoch,isCurrent:()=>{try{this.context(token,input.runId);return true;}catch{return false;}}});}catch(error){context.run.contextError=error.message;this.publish(context.store);throw error;}this.context(token,input.runId);return {valid:true};}
+ async skill(token,input){
+  if(!['skills-list','skill-read'].includes(input.operation)||!this.skillAccess)throw failure('Selected Skills are unavailable for this invocation.');
+  await this.validateContext(token,input);const context=this.context(token,input.runId);
+  const data=await this.skillAccess(context.store,{run:context.run,epoch:context.epoch},input);
+  this.context(token,input.runId);await this.validateContext(token,input);
+  if(Buffer.byteLength(JSON.stringify(data))>32768)throw failure('Narrow this Skill request to a smaller text range.');
+  return {content:[{type:'text',text:JSON.stringify(data)}],structuredContent:data};
+ }
  authorizeFile(token,{runId,name}) {
   const {profile,agent}=this.context(token,runId);
   const current=agent.capabilities?.connections.find(x=>x.id==='workspace-files')?.tools||[];

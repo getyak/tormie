@@ -226,3 +226,10 @@ test('network injection is unavailable outside the Node test runner', () => {
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
 });
+test('account authority is checked after asynchronous local discovery immediately before the physical call',async t=>{
+ const f=await fixture(t);f.connection.tools=(await f.service.discover(f.connection)).tools;const schema=f.connection.tools[0].schemaHash;
+ const entered=Promise.withResolvers(),release=Promise.withResolvers();let allowed=true;
+ f.state.onList=async()=>{entered.resolve();await release.promise;};
+ const pending=f.service.call(f.connection,{name:'echo',arguments:{value:'synthetic'},expectedSchemaHash:schema,beforeDispatch:async()=>{if(!allowed)throw Error('Synthetic account lease revoked');}});
+ await entered.promise;allowed=false;release.resolve();await assert.rejects(pending,error=>error.dispatched===false);assert.equal(f.state.calls,0);
+});

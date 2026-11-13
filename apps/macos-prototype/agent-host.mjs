@@ -1,6 +1,8 @@
 import {randomUUID} from 'node:crypto';
+import {hostCapabilityPublication} from './host-capability-publication.mjs';
 
 const active=new Set(['queued','starting','running','cancel_requested','awaiting_approval','waiting_for_agent']);
+const suspended=run=>run?.executionSuspended===true&&run.status==='awaiting_approval';
 const terminal=new Set(['completed','failed','cancelled','interrupted']);
 const boundedText=(value,limit)=>{let result=String(value||'');while(Buffer.byteLength(result)>limit)result=result.slice(0,Math.max(0,Math.floor(result.length*.9)));return result;};
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
@@ -9,14 +11,14 @@ const settingsFor=agent=>({schema_version:1,prompt:boundedText(safeSettingsText(
 
 /** Outbound, account-bound adapter. Its native credential never enters Pi. */
 export class AgentHost {
-  constructor({account,getStore,getHost,getHarnesses,admit,admitChat,cancel,onSettingsApplied,remoteReady,now=()=>Date.now(),pollMs=2000}) {
-    Object.assign(this,{account,getStore,getHost,getHarnesses,admit,admitChat,cancel,onSettingsApplied,remoteReady,now,pollMs});
+  constructor({account,getStore,getHost,getHarnesses,admit,admitChat,cancel,onSettingsApplied,remoteReady,flushOutcomes,now=()=>Date.now(),pollMs=2000}) {
+    Object.assign(this,{account,getStore,getHost,getHarnesses,admit,admitChat,cancel,onSettingsApplied,remoteReady,flushOutcomes,now,pollMs});
     this.registered=null;this.lastHeartbeat=0;this.fingerprint='';this.busy=false;this.closed=false;
   }
   current(store,epoch){return !this.closed&&this.account.status==='signed_in'&&this.account.store===store&&this.account.current(epoch,store);}
   ready(kind){const harness=this.getHarnesses?.().find(item=>item.kind===kind);return harness?harness.connected===true:kind==='pi'&&this.getHost().connected===true;}
   metadata(store){
-    return store.data.agents.filter(x=>['pi','codex','claude'].includes(x.kind)).map(agent=>({id:agent.id,name:boundedText(safeSettingsText(agent.name),120),kind:agent.kind,revision:agent.revision,enabled:agent.enabled===true,ready:this.ready(agent.kind),chat_ready:this.ready(agent.kind)&&this.remoteReady?.(agent)!==false,busy:store.data.runs.some(run=>run.agentId===agent.id&&active.has(run.status)),settings:settingsFor(agent)}));
+    return store.data.agents.filter(x=>['pi','codex','claude'].includes(x.kind)).map(agent=>({id:agent.id,name:boundedText(safeSettingsText(agent.name),120),kind:agent.kind,revision:agent.revision,enabled:agent.enabled===true,ready:this.ready(agent.kind),chat_ready:this.ready(agent.kind)&&this.remoteReady?.(agent)!==false,busy:store.data.runs.some(run=>run.agentId===agent.id&&active.has(run.status)&&!suspended(run)),settings:settingsFor(agent)}));
   }
   async settings(store,epoch,hostID,request){
     const owner=JSON.stringify(store.data.owner??null),installation=store.data.agentInstallationID;
@@ -44,7 +46,7 @@ export class AgentHost {
     const agent=store.data.agents.find(item=>item.id===command.local_agent_id),changes=command.changes;
     const valid=object(changes)&&Object.keys(changes).length>0&&Object.keys(changes).every(key=>['name','instructions'].includes(key))&&Object.entries(changes).every(([key,value])=>typeof value==='string'&&!value.includes('\0')&&Buffer.byteLength(value)<=(key==='name'?120:12000)&&safeSettingsText(value)===value&&(key!=='name'||value.trim()===value&&value.length>0&&[...value].length<=80));
     if(!valid||!agent||!['pi','codex','claude'].includes(agent.kind))receipt.result={lease_id:receipt.lease_id,status:'failed'};
-    else if(agent.revision!==command.expected_version||store.data.runs.some(run=>run.agentId===agent.id&&active.has(run.status)))receipt.result={lease_id:receipt.lease_id,status:'conflict'};
+    else if(agent.revision!==command.expected_version||store.data.runs.some(run=>run.agentId===agent.id&&active.has(run.status)&&!suspended(run)))receipt.result={lease_id:receipt.lease_id,status:'conflict'};
     else{
       const previous=structuredClone(agent);
       Object.assign(agent,changes,{revision:agent.revision+1});
@@ -67,14 +69,14 @@ export class AgentHost {
       store.data.agentHostID ||= randomUUID();store.data.agentInstallationID ||= store.data.agentHostID;store.data.agentTaskReceipts ||= {};store.data.agentSettingsReceipts ||= {};
       const hostID=store.data.agentHostID,registration=epoch+':'+hostID;
       const request=(suffix,body={})=>this.account.signedInRequest('agent-hosts'+suffix,{method:'POST',body},epoch);
-      const agents=this.metadata(store),fingerprint=JSON.stringify(agents);
+      const agents=this.metadata(store),catalog=hostCapabilityPublication(store,{displayName:safeSettingsText}),metadata={agents,...(catalog?{capability_catalog:catalog}:{})},fingerprint=JSON.stringify(metadata);
       let heartbeat;
       if(this.registered!==registration){
-        store.save();await request('',{host_id:hostID,installation_id:store.data.agentInstallationID,name:'My Mac',agents});
+        store.save();await request('',{host_id:hostID,installation_id:store.data.agentInstallationID,name:'My Mac',...metadata});
         if(!this.current(store,epoch))return;
         this.registered=registration;this.lastHeartbeat=this.now();this.fingerprint=fingerprint;
       }else if(this.now()-this.lastHeartbeat>=15000||fingerprint!==this.fingerprint||Object.values(store.data.agentTaskReceipts).some(x=>!x.acknowledged)){
-        heartbeat=await request('/'+hostID+'/heartbeat',{agents});
+        heartbeat=await request('/'+hostID+'/heartbeat',metadata);
         if(!this.current(store,epoch))return;
         this.lastHeartbeat=this.now();this.fingerprint=fingerprint;
       }
@@ -85,6 +87,7 @@ export class AgentHost {
       for(const [taskID,receipt] of Object.entries(store.data.agentTaskReceipts)){
         if(receipt.acknowledged)continue;
         const run=store.data.runs.find(x=>x.id===receipt.runId);
+        if(run?.remoteChat&&terminal.has(run.status))await this.flushOutcomes?.(store,epoch,run);
         if(!receipt.result&&!run){receipt.result={lease_id:receipt.lease_id,status:'uncertain',error:'Local admission was interrupted; inspect its outcome before trying again.'};store.save();}
         if(!receipt.result&&run&&terminal.has(run.status)){
           const artifacts=(run.artifacts||[]).filter(x=>typeof x.name==='string'&&Buffer.byteLength(x.name)<=160&&!/[\\/\0]/.test(x.name)).slice(0,8).map(({id,name,size,sha256})=>({id,name,size,sha256}));
@@ -104,7 +107,7 @@ export class AgentHost {
         receipt.acknowledged=true;store.save();
       }
       if(await this.settings(store,epoch,hostID,request)||!this.current(store,epoch))return;
-      if(!agents.some(agent=>agent.enabled&&agent.ready)||store.data.runs.some(run=>run.profile?.kind!=='tormie'&&active.has(run.status))||Object.values(store.data.agentTaskReceipts).some(x=>!x.acknowledged))return;
+      if(!agents.some(agent=>agent.enabled&&agent.ready)||store.data.runs.some(run=>run.profile?.kind!=='tormie'&&active.has(run.status)&&!suspended(run))||Object.values(store.data.agentTaskReceipts).some(receipt=>!receipt.acknowledged&&!suspended(store.data.runs.find(run=>run.id===receipt.runId))))return;
       let task,transport='delegation';
       if(agents.some(agent=>agent.kind==='pi'&&agent.enabled&&agent.ready))({task}=await request('/'+hostID+'/claim'));
       if(!this.current(store,epoch))return;
@@ -116,6 +119,7 @@ export class AgentHost {
       try{
         const agent=store.data.agents.find(x=>x.id===task.local_agent_id);
         if(!agent?.enabled||!this.ready(agent.kind)||agent.revision!==task.agent_revision||(transport==='delegation'?agent.kind!=='pi':task.transport!=='chat'||!['pi','codex','claude'].includes(agent.kind)))throw Error('Agent setup changed.');
+        if(transport==='chat'&&task.deadline_at!==undefined&&(!Number.isSafeInteger(task.deadline_at)||this.now()>=task.deadline_at))throw Error('This remote conversation expired before local admission.');
         if(transport==='chat'&&this.remoteReady?.(agent)===false)throw Error('This Agent setup is unavailable for phone conversations.');
         const run=(transport==='chat'?this.admitChat:this.admit)(task,agent,store,epoch);receipt.runId=run.id;store.save();
       }catch{

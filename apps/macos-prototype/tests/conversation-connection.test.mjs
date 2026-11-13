@@ -122,3 +122,10 @@ test('fresh-context answers use their own runtime generation without changing re
  fresh.toolRequests=[{status:'completed',connectionId:'account-conversations'}];
  assert.equal(read('fresh-answer').evidence_state,'ineligible','the target generation must still enforce its own evidence boundary');
 });
+test('after capability refresh an unrelated Send validates admitted receipts without requiring revoked old history',async()=>{
+ const f=await fixture();await f.invoke('local-conversations',{conversation_id:'other'});
+ const retained=structuredClone(f.run.toolRequests);f.agent.capabilities.connections=[];
+ const next={id:'next',threadId:f.run.threadId,agentId:f.agent.id,status:'running',contextRunIds:['next'],profile:{capabilitySnapshot:{connections:[]}}};f.store.data.runs.push(next);
+ await f.bridge.validateTurn(f.store,{run:next,epoch:1});assert.deepEqual(f.run.toolRequests,retained);
+ next.contextRunIds.push(f.run.id);await assert.rejects(f.bridge.validateTurn(f.store,{run:next,epoch:1}));
+});
