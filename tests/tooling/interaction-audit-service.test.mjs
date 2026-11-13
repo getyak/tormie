@@ -29,14 +29,16 @@ test('native interaction fixture is ready for an explicitly authorized synthetic
  assert.ok(config,'The synthetic fixture must publish readiness.');
  const auth=JSON.parse(await readFile(join(root,'synthetic-auth.json'),'utf8'));
  const request=async(path,body)=>{
-  const response=await fetch(config.origin+'/api/v1'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+auth.access_token,'Content-Type':'application/json','Idempotency-Key':randomUUID()},...(body?{body:JSON.stringify(body)}:{})});
+  const response=await fetch(config.origin+'/api/v1'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+auth.access_token,'X-Tormie-Chat-Tools':'1','Content-Type':'application/json','Idempotency-Key':randomUUID()},...(body?{body:JSON.stringify(body)}:{})});
   assert.ok(response.ok,'The prepared synthetic fixture must admit '+path+' (HTTP '+response.status+').');
   return response.json();
  };
  const privacy=await request('/privacy');
  assert.equal(privacy.ai_processing,true,'Synthetic processing consent must match the final loopback provider disclosure.');
  assert.equal(privacy.voice_transcription,true);
- const sent=await request('/messages',{text:'SYNTHETIC fixture readiness reply.',request_ai:true});
+ const shared=(await request('/conversation')).conversation;
+ assert.equal(shared.id,config.conversation_id);
+ const sent=await request('/messages',{conversation_id:shared.id,text:'SYNTHETIC fixture readiness reply.',request_ai:true});
  const runID=sent.run?.id||sent.runs?.[0]?.id;assert.ok(runID);
  let run;
  for(let n=0;n<600;n++){
@@ -46,4 +48,12 @@ test('native interaction fixture is ready for an explicitly authorized synthetic
  }
  assert.equal(run.status,'complete');
  assert.match(run.partial_text,/^# Synthetic reply/);
+ assert.equal(run.grounding.state,'verified_sources');
+ assert.equal(sent.message.sources.length,1);
+ assert.equal(sent.message.sources[0].record_id,config.grounding_source.record_id);
+ assert.equal(sent.message.sources[0].version,config.grounding_source.version);
+ const saved=(await request('/messages?conversation_id='+shared.id)).messages.find(message=>message.id===run.message_id);
+ assert.ok(saved);
+ assert.equal(saved.sources.length,1);
+ for(const key of ['record_id','version','source_hash'])assert.equal(saved.sources[0][key],config.grounding_source[key]);
 });
