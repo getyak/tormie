@@ -34,5 +34,20 @@
         "sha256": "cd941b742000e60ed879e5a7c63040f40a9ecc7a6623803bb623268e3d1d0f08"
       }
     }
+  },
+  {
+    "family": "Tormie Cursive",
+    "postscript": "TormieCursive-Regular",
+    "upstream_font": "Caveat[wght].ttf",
+    "source_url": "https://raw.githubusercontent.com/google/fonts/main/ofl/caveat/Caveat%5Bwght%5D.ttf",
+    "modifications": "Static weight 400, family renamed for the application; all upstream glyphs retained. Web/Mac sharing only.",
+    "source_sha256": "0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988",
+    "license": "Caveat-OFL.txt",
+    "files": {
+      "TormieCursive-Regular.woff2": {
+        "bytes": 103516,
+        "sha256": "663ffa9fbbda0204a7f78584cd22c973caee2d4790090865f9d8910208d614e7"
+      }
+    }
   }
 ]

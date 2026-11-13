@@ -1,11 +1,16 @@
 export const SHARE_DOWNLOAD_URL = 'https://tormie.com/download/';
+const cursiveFonts = [
+  { name: 'Tormie Cursive', asset: '/design/fonts/TormieCursive-Regular.woff2' },
+  { name: 'Tormie Letter', asset: '/design/fonts/TormieLetter-Regular.woff2' },
+];
+const cursiveFamily = '"Tormie Cursive", "Tormie Letter", cursive';
 export const SHARE_STYLES = [
   { id: 'paper', title: 'Paper', paper: '#fffdf8', ink: '#282d29', accent: '#56644f', leading: 1.65 },
-  { id: 'editorial', title: 'Book', paper: '#fbf7ed', ink: '#302d29', accent: '#776a56', serif: true, leading: 1.76, left: 108, right: 108, top: 108, sizes: [68, 58, 50], fontName: 'Tormie Book', fontAsset: '/design/fonts/TormieBook-Regular.woff2', family: '"Tormie Book", "Songti SC", Georgia, serif' },
+  { id: 'editorial', title: 'Book', paper: '#fbf7ed', ink: '#302d29', accent: '#776a56', serif: true, leading: 1.76, left: 108, right: 108, top: 108, sizes: [68, 58, 50], fonts: [{ name: 'Tormie Book', asset: '/design/fonts/TormieBook-Regular.woff2' }], family: '"Tormie Book", "Songti SC", Georgia, serif' },
   { id: 'botanical', title: 'Marker', paper: '#f9fbf3', ink: '#2e3529', accent: '#66744f', marker: '#e5edc9', leading: 1.7 },
   { id: 'midnight', title: 'Night', paper: '#25312d', ink: '#eeeee5', accent: '#bbc8b6', leading: 1.78, left: 108, right: 108 },
-  { id: 'terracotta', title: 'Letter', paper: '#fff5ed', ink: '#583f35', accent: '#8c6753', serif: true, leading: 1.88, left: 108, right: 108, top: 112, sizes: [68, 60, 52], fontName: 'Tormie Letter', fontAsset: '/design/fonts/TormieLetter-Regular.woff2', family: '"Tormie Letter", "Kaiti SC", Palatino, serif' },
-  { id: 'postcard', title: 'Field notes', paper: '#edf2ef', ink: '#2b3e37', accent: '#657b6b', leading: 1.62, left: 72, right: 72, top: 72, photoHeight: 840, photoGap: 36 },
+  { id: 'terracotta', title: 'Letter', paper: '#fff5ed', ink: '#583f35', accent: '#8c6753', cursive: true, leading: 1.88, left: 108, right: 108, top: 112, sizes: [68, 60, 52], fonts: cursiveFonts, family: cursiveFamily },
+  { id: 'postcard', title: 'Field notes', paper: '#edf2ef', ink: '#2b3e37', accent: '#657b6b', cursive: true, leading: 1.72, left: 72, right: 72, top: 72, photoHeight: 840, photoGap: 36, fonts: cursiveFonts, family: cursiveFamily },
   { id: 'journal', title: 'Margin', paper: '#ffffff', ink: '#313832', accent: '#75806f', leading: 1.85, left: 160, right: 90, top: 104, family: '"Avenir Next", "PingFang SC", sans-serif', margin: true },
   { id: 'typewriter', title: 'Typewriter', paper: '#f1f2ed', ink: '#303735', accent: '#68745f', leading: 1.7, left: 104, right: 104, sizes: [62, 54, 48], family: 'Menlo, "SFMono-Regular", "PingFang SC", monospace' },
 ];

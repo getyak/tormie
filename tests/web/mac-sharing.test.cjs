@@ -16,6 +16,36 @@ async function macSharing(t) {
   return fixture;
 }
 
+test('Mac cursive image sharing retains the preview after cancellation and failed export', async t => {
+  const { page } = await macSharing(t);
+  await page.evaluate(async () => {
+    const { createMacSharing } = await import('/sharing.mjs');
+    window.syntheticShareCalls = 0;
+    window.macSharing = createMacSharing({
+      getIdentity: () => ({ origin: 'https://synthetic.test', userId: 'synthetic-owner', generation: 1 }),
+      nativeRequest: async () => {
+        window.syntheticShareCalls++;
+        if (window.syntheticShareCalls === 1) return { cancelled: true };
+        if (window.syntheticShareCalls === 2) throw new Error('Synthetic export failure');
+        return { ok: true };
+      },
+    });
+    window.macSharing.shareNote({ text: 'Synthetic cursive words. 合成手写示例。' });
+  });
+  const studio = page.locator('.share-studio');
+  await studio.getByRole('button', { name: 'Letter style', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[data-share]').disabled);
+  const preview = await studio.locator('canvas').evaluate(c => c.toDataURL());
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await studio.locator('[data-share]').click();
+    await page.waitForFunction(n => window.syntheticShareCalls === n && !document.querySelector('[data-share]').disabled, attempt);
+    assert.equal(await studio.locator('canvas').evaluate(c => c.toDataURL()), preview);
+    assert.equal(await studio.locator('[data-style="terracotta"]').getAttribute('aria-pressed'), 'true');
+    if (attempt === 1) assert.equal(await studio.locator('[data-status]').textContent(), '');
+    if (attempt === 2) assert.equal(await studio.locator('[data-status]').textContent(), 'Sharing didn’t finish. Try again or choose Save image.');
+  }
+});
+
 test('Mac original export preserves opaque bytes and rejects a late account handoff',async t=>{
   const {page}=await macSharing(t);
   const result=await page.evaluate(async()=>{
@@ -136,4 +166,38 @@ test('Mac exports all pages in order and keeps cancelled or failed host exports 
   await studio.getByText('Sharing didn’t finish. Try again or choose Save image.', { exact: true }).waitFor();
   assert.equal(await studio.locator('[data-share]').isEnabled(), true);
   await page.evaluate(() => window.macSharing.dispose());
+});
+
+test('an excluded photo finishing during a Mac share cannot retire the preview on cancellation', async t => {
+  const { page } = await macSharing(t);
+  let releasePhoto;
+  const photoReady = new Promise(resolve => { releasePhoto = resolve; });
+  t.after(() => releasePhoto());
+  const bytes = Buffer.from(await page.evaluate(() => {
+    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 8;
+    canvas.getContext('2d').fillRect(0, 0, 8, 8); return canvas.toDataURL().split(',')[1];
+  }), 'base64');
+  await page.route('**/api/account/assets/**', async route => { await photoReady; await route.fulfill({ contentType: 'image/png', body: bytes }); });
+  await page.evaluate(async () => {
+    const bitmap = window.createImageBitmap.bind(window);
+    window.createImageBitmap = async (...args) => { const image = await bitmap(...args); window.syntheticSharePhotoDecoded = true; return image; };
+    const { createMacSharing } = await import('/sharing.mjs');
+    window.macSharing = createMacSharing({
+      getIdentity: () => ({ origin: 'https://synthetic.test', userId: 'synthetic-owner', generation: 1 }),
+      nativeRequest: () => new Promise(resolve => { window.finishNativeShare = resolve; }),
+    });
+    window.macSharing.shareNote({ text: 'Synthetic text without the pending photo.', assets: [{ id: 'synthetic-photo', mime_type: 'image/png' }] });
+  });
+  const studio = page.locator('.share-studio');
+  await studio.getByLabel('Include photos', { exact: true }).uncheck();
+  await page.waitForFunction(() => !document.querySelector('[data-share]').disabled);
+  const before = await studio.locator('canvas').evaluate(c => c.toDataURL());
+  await studio.locator('[data-share]').click();
+  await page.waitForFunction(() => typeof window.finishNativeShare === 'function');
+  releasePhoto();
+  await page.waitForFunction(() => window.syntheticSharePhotoDecoded === true);
+  await page.evaluate(() => window.finishNativeShare({ cancelled: true }));
+  await page.waitForFunction(() => !document.querySelector('[data-share]') || !document.querySelector('[data-share]').disabled);
+  assert.equal(await studio.count(), 1, 'excluded background photos cannot invalidate the active native share');
+  assert.equal(await studio.locator('canvas').evaluate(c => c.toDataURL()), before);
 });

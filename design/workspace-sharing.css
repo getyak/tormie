@@ -72,3 +72,4 @@
 @media (max-width:700px) { .share-canvas-scroll { max-height: 48dvh; } }
 
 .share-style-sample { font-family: var(--share-font, inherit); }
+.share-style small { font-size: 10px; line-height: 1.2; color: #66736b; }
