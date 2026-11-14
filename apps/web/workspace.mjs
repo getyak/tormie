@@ -27,6 +27,7 @@ import { mountChatAttachments } from './workspace-chat-attachments.mjs';
 import { readCitationSource } from './card-citation-read.mjs';
 import { createChatKeyboard } from './chat-keyboard.mjs';
 
+let desktopApplication,desktopOpening;
 const api = new TormieAPI();
 const outbox = new Outbox();
 let workspaceLayout;
@@ -270,6 +271,7 @@ function beginAuthAttempt() {
 }
 function authGate(message = '', unavailable = false) {
   recordContinuation?.dispose(); recordContinuation = null;
+  desktopApplication?.dispose();desktopApplication=null;
   capabilitySession?.configurationController?.abort();
   voiceRecords.reset();
   bootNeedsRetry = false;
@@ -465,12 +467,31 @@ async function boot() {
     else bootRecovery(navigator.onLine ? 'Tormie could not be reached. Your sign-in has been kept. Try again when you’re ready.' : 'You are offline. Your sign-in and queued originals remain on this device. Reconnect to continue.');
   } finally { attempt.finish(); }
 }
+const keepLegacyWriting=()=>$('#workspace')&&(capabilitySession?.touched||$('#captureInput')?.value||$('#chatInput')?.value||state.contexts.length||selectedMedia.length||voiceBlob||mediaRecorder);
+async function activateDesktopApplication(){
+ if(desktopApplication||!state.user||!state.config.capabilities?.desktop_application)return;
+ const owner=state.epoch;if(desktopOpening?.owner===owner)return desktopOpening.promise;
+ const promise=(async()=>{
+  const {mountBrowserDesktop}=await import('./browser-desktop-entry.mjs');if(owner!==state.epoch||!state.user)return;
+  if(keepLegacyWriting()){void attachWorkspaceCapabilities(owner).catch(error=>notice(error.message));return;}
+  await sharedBrowserWorkspace?.prepareBoundary();if(owner!==state.epoch)return;
+  const opened=await mountBrowserDesktop({root:$('#application'),beforeMount:()=>{if(owner!==state.epoch||keepLegacyWriting())return false;recordContinuation?.dispose();recordContinuation=null;voiceRecords.reset();clearInterval(refreshTimer);state.request++;state.messageRequest++;onboardingGuide?.dispose();assistantChat?.dispose();chatTools?.dispose();cardWorkspace?.dispose();workspaceLayout?.dispose?.();return true;},getIdentity:()=>state.user?{origin:location.origin,userId:state.user.id,generation:state.epoch}:null,request,user:state.user,config:state.config,onError:error=>notice(error.message),onRecovery:deviceDataSettings,onResume:async()=>{await refreshOutbox();await flushOutbox();if(Date.now()-state.sessionVerifiedAt>=86400000){await request('/auth/session');state.sessionVerifiedAt=Date.now();}},
+   onSignOut:async()=>{await desktopApplication?.prepareClose();await request('/auth/logout',{method:'POST',body:{}});desktopApplication?.dispose();desktopApplication=null;state.epoch++;state.user=null;api.bindUser(null);authGate();}
+  });
+  if(!opened){if(owner===state.epoch){startPolling();void attachWorkspaceCapabilities(owner).catch(error=>notice(error.message));}return;}
+  if(owner!==state.epoch){opened.dispose();return;}desktopApplication=opened;await opened.ready;await refreshOutbox();void flushOutbox();
+ })();desktopOpening={owner,promise};try{await promise;}finally{if(desktopOpening?.promise===promise)desktopOpening=null;}
+}
 function acceptWorkspaceConfiguration(session, outcome) {
   if (!currentCapabilities(session)) return;
   session.configurationPending = false; session.configurationController = null;
   session.configurationFailed = !!outcome.error;
   if (!outcome.value) return;
   state.config = outcome.value;
+  // A discovered configuration must never retire an already mounted editor.
+  // The next account open/reload adopts the common shell.
+  const retainWriting=keepLegacyWriting();
+  if(state.config.capabilities?.desktop_application&&!retainWriting){void activateDesktopApplication().catch(error=>notice(error.message));return;}
   const label = $('#aiAvailability');
   if (label) label.hidden = !!state.config.capabilities?.ai;
   composerControls?.update();
@@ -497,6 +518,7 @@ function bootRecovery(message) {
 }
 async function openSession(result) {
   recordContinuation?.dispose(); recordContinuation = null;
+  desktopApplication?.dispose();desktopApplication=null;
   capabilitySession?.configurationController?.abort();
   voiceRecords.reset();
   webInlineEditor?.reset();webInlineEditor=null;inlineEditReceipts.clear();composingRecord=null;pendingRecordRender=false;fullCaptureLease=null;retainedCardDrafts.clear();
@@ -521,6 +543,7 @@ async function openSession(result) {
   state.recordWork=[];state.records = []; state.messages = []; state.contexts = []; state.previous = []; state.cursor = null; state.query = ''; state.tag = ''; state.tagReturn = null; state.renderedTag = null; state.messageCursor = null; state.messageNextCursor = null; state.failedMessage = null; state.captureMutation = null; state.messageMutation = null; state.queued = [];
   state.onboarding = null; state.chatToolRuns = [];
   if (epoch !== state.epoch) return;
+  if(state.config.capabilities?.desktop_application){const session=capabilitySession;session.ready=activateDesktopApplication();await session.ready;return;}
   shell();
   mountLegacyAssistant(epoch);
   const session = capabilitySession;
@@ -1359,6 +1382,7 @@ async function sha256(blob) {
 }
 function watchRun(run, attempts = 0, origin = {}) {
   if (!run || !state.user) return;
+  if(desktopApplication){if(['complete','failed','cancelled'].includes(run.status))void desktopApplication.refresh();return;}
   const epoch = state.epoch;
   const currentConversation = state.conversationID || state.primaryConversationID;
   if (!run.conversation_id || !currentConversation || run.conversation_id === currentConversation) {if(chatTools)chatTools.update(run);else assistantChat?.updateRun(run);}
@@ -1426,6 +1450,8 @@ async function refreshOutbox() {
     const items = await outbox.list(owner);
     if (!state.user || state.epoch !== epoch) return;
     state.queued = items;
+    desktopApplication?.setRecoveryCount(items.length);
+    if(!$('#outboxSummary'))return;
     $('#outboxSummary').hidden = !items.length;
     $('#outboxButton').textContent = `On this device · ${items.length} waiting${items.some(item => item.status === 'blocked') ? ' · needs attention' : ''}`;
   } catch { if ($('#outboxSummary')) { $('#outboxSummary').hidden = false; $('#outboxButton').textContent = 'Device outbox unavailable'; } }
@@ -1516,7 +1542,7 @@ async function flushOutbox() {
     updateOutboxConnectivity();
     if (state.user && state.epoch === epoch) {
       await refreshOutbox();
-      if (recordsChanged) await loadRecords(state.cursor, { silent: true });
+      if (recordsChanged) {if(desktopApplication)await desktopApplication.refresh();else await loadRecords(state.cursor, { silent: true });}
       if (messagesChanged) await loadMessages();
     }
   }
