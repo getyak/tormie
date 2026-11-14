@@ -10,7 +10,7 @@ test('capability refresh never restores messages before Fresh context',()=>{
 test('revoked tool or Skill evidence and its later assistant derivatives are withheld from replay',()=>{
  const old={accountManifest:{revision:1,skills:[{id:'skill',hash:'old'}]}},current={accountManifest:{revision:2,skills:[]}};
  const messages=[{role:'user',text:'Keep question',runId:'a'},{role:'assistant',text:'External evidence',runId:'a'},{role:'user',text:'Follow up',runId:'b'},{role:'assistant',text:'Derived answer',runId:'b'}];
- for(const receipt of [{toolRequests:[{status:'completed'}]},{skillReads:[{id:'skill',hash:'old'}]}]){
+ for(const receipt of [{toolRequests:[{status:'completed'}]},{skillReads:[{id:'skill',hash:'old'}]},{activity:[{toolName:'read'}]},{activity:[{label:'Reading context',detail:'synthetic.txt'}]}]){
   const runs=[{id:'a',profile:old,...receipt},{id:'b',profile:old}];
   assert.deepEqual(admissibleInvocationMessages({messages},current,{runs}).map(x=>x.text),['Keep question','Follow up']);
   assert.equal(messages.length,4,'visible history remains intact');

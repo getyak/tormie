@@ -18,7 +18,7 @@ export async function packageMacCli(bundle,{compileVault=compileMacVault}={}){
  else await symlink('../prototype/node_modules',modules);
  await mkdir(join(destination,'skills/tormie-cli'),{recursive:true});await copyFile(join(root,'skills/tormie-cli/SKILL.md'),join(destination,'skills/tormie-cli/SKILL.md'));
  await compileVault(join(root,'packages/cli/TormieCliVault.swift'),join(destination,'packages/cli/TormieCliVault'));
- await mkdir(join(contents,'packages/knowledge'),{recursive:true});await copyFile(join(root,'packages/knowledge/retrieval-guidance.mjs'),join(contents,'packages/knowledge/retrieval-guidance.mjs'));
+ await mkdir(join(contents,'packages/knowledge'),{recursive:true});for(const file of ['retrieval-guidance.mjs','library-stats.mjs'])await copyFile(join(root,'packages/knowledge',file),join(contents,'packages/knowledge',file));
  await mkdir(join(contents,'MacOS'),{recursive:true});const entry=join(contents,'MacOS/tormie');
  await writeFile(entry,`#!/bin/sh
 set -eu
