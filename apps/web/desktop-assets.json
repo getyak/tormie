@@ -1,0 +1,13 @@
+[
+  "desktop-assets.json",
+  "desktop-application.mjs",
+  "desktop-application.css",
+  "desktop-application-base.css",
+  "desktop-capture-controller.mjs",
+  "desktop-feed.mjs",
+  "desktop-notes.mjs",
+  "browser-desktop-entry.mjs",
+  "record-text-layer.mjs",
+  "desktop-mentions.mjs",
+  "desktop-mentions.css"
+]

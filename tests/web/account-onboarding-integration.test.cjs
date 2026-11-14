@@ -11,7 +11,7 @@ async function fixture(t){
  return{app,page,context,origin,user,requests,progress};
 }
 const firstRecordResponse=page=>page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/onboarding'&&response.request().method()==='PUT'&&!!response.request().postDataJSON()?.first_record_id);
-async function openGuideFromAccount(page){if(await page.locator('[data-workspace-close]').count())await page.locator('[data-workspace-close]').click();await page.locator('#accountButton').click();await page.getByRole('button',{name:'Continue getting started',exact:true}).click();await page.getByRole('heading',{name:'Getting started',exact:true}).waitFor();}
+async function openGuideFromAccount(page){if(await page.locator('[data-workspace-close]').count())await page.locator('[data-workspace-close]').click();await page.locator('.account-row[data-desktop-route="settings"]').click();await page.getByRole('button',{name:'Continue getting started',exact:true}).click();await page.getByRole('heading',{name:'Getting started',exact:true}).waitFor();}
 function noAutomaticProcessing(app,user,requests){assert.equal(app.store.listMessages(user.id).messages.length,0);assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n,0);assert.equal(requests.filter(item=>item.method==='POST'&&['/api/v1/messages','/api/v1/agent/run','/api/v1/voice/transcribe'].includes(item.path)).length,0);}
 
 test('primary shared guide saves an exact first original, continues to Connections and finishes against the same account service',async t=>{

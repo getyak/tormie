@@ -27,6 +27,7 @@ export class ClientDraftStore {
   key(value){if(typeof value!=='string'||!value||value.length>1500||['__proto__','constructor','prototype'].includes(value)||/[\x00-\x1f]/.test(value))throw failure('The draft identity is invalid.');this.validateKey?.(value);return value;}
   file(id){if(!uuid(id))throw failure('The original identity is invalid.');return join(this.assetDirectory,id);}
   read(key){this.guard();this.key(key);const entry=Object.hasOwn(this.store.data.clientDrafts,key)?this.store.data.clientDrafts[key]:null;return entry?structuredClone(entry.value):null;}
+  keys(){this.guard();return Object.keys(this.store.data.clientDrafts).filter(key=>{try{this.key(key);return true;}catch{return false;}});}
   save(key,value){
     this.guard();this.key(key);
     const data=JSON.stringify(value);if(data===undefined||Buffer.byteLength(data)>4*1024*1024)throw failure('This draft is too large to keep.',413);

@@ -9,7 +9,7 @@ function stylesheet(href) {
   if ([...document.querySelectorAll('link[rel=stylesheet]')].some(link => link.getAttribute('href') === href)) return;
   document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
 }
-function loadEditor() {
+export function loadEditor() {
   for (const href of ['/writing-editor.css', '/capture-media.css', '/capture-workspace.css', '/vendor/vditor/dist/index.css']) stylesheet(href);
   if (window.Vditor && window.Lute && window.VditorI18n) return Promise.resolve();
   editorRuntime ||= (async () => {

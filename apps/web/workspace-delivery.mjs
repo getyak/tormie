@@ -137,15 +137,17 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       if (!body.text.trim()) { body.request_ai = false; body.analyze_images = false; body.allow_reaction = false; }
       body.request_ai ??= false;
     }
-    const fingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body, media: originals.map(m => [m.id,m.key,m.filename,m.mime,m.sha256,m.transcript,m.transcriptionRequested]), askFeedback: !!input.askFeedback }))));
+    const feedbackAgents=kind==='record'&&Array.isArray(input.feedbackAgents)?[...new Set(input.feedbackAgents)]:[];
+    if(feedbackAgents.length>8||feedbackAgents.some(id=>id!=='tormie'&&!UUID.test(id)))throw fail('delivery_agent','Choose at most eight valid Agents.');
+    const fingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body, media: originals.map(m => [m.id,m.key,m.filename,m.mime,m.sha256,m.transcript,m.transcriptionRequested]), askFeedback: !!input.askFeedback,...(feedbackAgents.length?{feedbackAgents}:{}) }))));
     const legacyFingerprint=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({body,media:originals.map(m=>[m.id,m.key,m.filename,m.mime,m.sha256,m.transcript]),askFeedback:!!input.askFeedback}))));
     const key = input.key || input.idempotencyKey || uuid();
-    const item = { id: body.id, key, kind, owner: bound, body, ...(body.card_context && input.draftScope?{draftScope:input.draftScope}:{}), media: originals, fingerprint, askFeedback: kind === 'record' && input.askFeedback === true, feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
+    const item = { id: body.id, key, kind, owner: bound, body, ...(body.card_context && input.draftScope?{draftScope:input.draftScope}:{}), media: originals, fingerprint, askFeedback: kind === 'record' && input.askFeedback === true,...(feedbackAgents.length?{feedbackAgents}:{}), feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
     const receipt = await change(bound, state => {
       ensure(bound);
       const prior = state.items.find(value => value.id === item.id);
       if (prior) {
-        if (prior.key !== key || prior.fingerprint !== fingerprint&&!(prior.media.every(m=>m.transcriptionRequested===undefined)&&originals.every(m=>!m.transcriptionRequested)&&prior.fingerprint===legacyFingerprint)) throw fail('delivery_conflict', 'A different original already uses this save identity. Keep the current draft.');
+        if (prior.key !== key || prior.fingerprint !== fingerprint&&!(feedbackAgents.length===0&&prior.media.every(m=>m.transcriptionRequested===undefined)&&originals.every(m=>!m.transcriptionRequested)&&prior.fingerprint===legacyFingerprint)) throw fail('delivery_conflict', 'A different original already uses this save identity. Keep the current draft.');
         return { id: prior.id, key: prior.key, kind: prior.kind, status: prior.status, owner: prior.owner };
       }
       if (state.items.length >= 100 || originals.reduce((n,m)=>n+m.blob.size,0) + state.items.reduce((n,value)=>n+value.media.reduce((s,m)=>s+(m.blob?.size||0),0),0) > 128*1024*1024) throw fail('delivery_quota', 'Device delivery storage is full. Keep this draft and sync pending originals first.');
@@ -255,9 +257,14 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       if(item.stage!=='feedback')return;
     }
     if(item.stage==='transcription_review')return;
-    const feedback = await call(bound, controller, '/records/' + item.id + '/feedback', { method: 'POST', body: item.feedbackBody || {}, idempotencyKey: item.feedbackKey });
-    if(!feedback.run?.id)throw fail('delivery_feedback_ack','Original saved. The brief response acknowledgement was not confirmed.');
-    await update(bound, item.id, () => null); notify(bound, { type: 'feedback', item, receipt: feedback });
+    for(const agent of item.feedbackAgents?.length?item.feedbackAgents:['tormie']){
+      if(item.feedbackDone?.includes(agent))continue;
+      const feedback = await call(bound, controller, '/records/' + item.id + '/feedback', { method: 'POST', body: {...(item.feedbackBody||{}),...(item.feedbackAgents?.length?{agent_id:agent,expected_version:item.feedbackBody?.expected_version??item.receipt.record.version}:{})}, idempotencyKey: item.feedbackAgents?.length?item.feedbackKey+':'+agent:item.feedbackKey });
+      if(!feedback.run?.id)throw fail('delivery_feedback_ack','Original saved. The brief response acknowledgement was not confirmed.');
+      if(item.feedbackAgents?.length)item=await update(bound,item.id,value=>({...value,feedbackDone:[...(value.feedbackDone||[]),agent]}));
+      notify(bound, { type: 'feedback', item, receipt: feedback });
+    }
+    await update(bound, item.id, () => null);
   }
   const confirmedBusy = error => Number(error?.status)===409 && error?.code==='conversation_busy';
   const permanent = error => confirmedBusy(error) || [400,404,413,422].includes(Number(error?.status)) || ['card_context_changed','context_revision_conflict','space_version_conflict','reply_unavailable','typed_reply_unsupported','invalid_sources','invalid_source_quote','source_version_missing','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);

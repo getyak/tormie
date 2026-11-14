@@ -1,0 +1,96 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const {readFile}=require('node:fs/promises');
+const {workspace}=require('./helpers/workspace.cjs');
+async function current(t,options={}){
+ const fixture=await workspace(t,{count:120,...options});
+ await fixture.context.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true},identity_policy:'email-scoped-v1'},capabilities:{desktop_application:true,shared_workspace:true,record_tags:true,record_trash:true,ai:false}}}));
+ await fixture.context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:[{id:'tormie',name:'Tormie',location:'cloud',status:'online'}]}}));
+ await fixture.context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[]}}));
+ await fixture.page.reload();return fixture;
+}
+test('Web enters the common persistent desktop application and reads beyond one page',async t=>{
+ const {page}=await current(t);await page.locator('[data-desktop-application]').waitFor({timeout:5000});
+ await page.locator('[data-capture-ready]').waitFor();const live=page.getByRole('textbox',{name:'New record',exact:true});await live.waitFor();await page.getByRole('button',{name:'Markdown source',exact:true}).click();const input=page.getByRole('textbox',{name:'New record Markdown source',exact:true});await input.fill('Synthetic retained original 中文  ');
+ await page.locator('[data-desktop-feed]').evaluate(node=>node.scrollTop=node.scrollHeight);
+ await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] [data-record]').length>50);
+ assert.equal(await input.inputValue(),'Synthetic retained original 中文  ');
+ assert.equal(await page.locator('#olderPage').count(),0);assert.equal(await page.locator('[data-desktop-navigation]').count(),1);
+});
+async function sourceInput(page){
+ await page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();
+ const raw=page.getByRole('textbox',{name:'New record Markdown source',exact:true});
+ if(!await raw.isVisible()){await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();await page.getByRole('button',{name:'Markdown source',exact:true}).click();}
+ return raw;
+}
+test('recording has an explicit finish and keeps Save disabled until the original is retained',async t=>{
+ const {page,context}=await current(t,{count:0});await context.grantPermissions(['microphone']);const input=await sourceInput(page);await input.fill('Synthetic microphone caption');
+ await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor({timeout:5000});
+ assert.equal(await page.locator('[data-capture-save]').isDisabled(),true);
+ await page.getByRole('button',{name:'Finish recording',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-capture-save]').disabled);
+ assert.equal(await input.inputValue(),'Synthetic microphone caption');
+});
+test('file retention progress cannot turn one Save into a duplicate draft',async t=>{
+ const {page,records}=await current(t,{count:0}),input=await sourceInput(page);await input.fill('Synthetic immediate attachment save');await page.evaluate(()=>{const original=File.prototype.arrayBuffer;File.prototype.arrayBuffer=async function(){await new Promise(resolve=>window.finishOriginalCopy=resolve);return original.call(this);};});await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,1,255])});await page.locator('[data-capture-save]').click();await page.evaluate(()=>finishOriginalCopy());await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');assert.equal(await input.inputValue(),'');assert.equal(records.filter(record=>record.text==='Synthetic immediate attachment save').length,1);
+});
+test('two visible tabs keep independent durable capture drafts across a save and reload',async t=>{
+ const {page,context}=await current(t,{count:1}),other=await context.newPage();await other.goto(page.url());
+ const first=await sourceInput(page),second=await sourceInput(other);await first.fill('Synthetic first tab original');await second.fill('Synthetic newer second tab draft');
+ await page.locator('[data-capture-save]').click();await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent.includes('Saved'));
+ await other.reload();assert.equal(await (await sourceInput(other)).inputValue(),'Synthetic newer second tab draft');
+});
+test('a duplicated browser tab acquires its own composer before either tab saves',async t=>{
+ const {page,context}=await current(t,{count:1});const first=await sourceInput(page);
+ const [other]=await Promise.all([context.waitForEvent('page'),page.evaluate(()=>window.open(location.href,'_blank'))]);
+ const second=await sourceInput(other);await first.fill('Synthetic original tab');await second.fill('Synthetic duplicated tab draft');
+ await page.locator('[data-capture-save]').click();await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent.includes('Saved'));
+ await other.reload();assert.equal(await (await sourceInput(other)).inputValue(),'Synthetic duplicated tab draft');
+});
+test('a closed tab draft recovers exact words and original bytes in a new tab',async t=>{
+ const {page,context}=await current(t,{count:0,persistent:true});await (await sourceInput(page)).fill('  Synthetic closed-tab original 中文  ');const bytes=Buffer.from([0,255,1,13,10,128]);await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'closed-tab.bin',mimeType:'application/octet-stream',buffer:bytes});await page.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();const url=page.url();await page.close();const reopened=await context.newPage();await reopened.goto(url);await sourceInput(reopened);await reopened.locator('.desktop-other-drafts > summary').click();await reopened.getByRole('button',{name:'Find other drafts',exact:true}).click();await reopened.getByRole('button',{name:'Recover this draft',exact:true}).click();await reopened.getByText('Recovered copy on this device · not sent. The earlier draft is kept.',{exact:true}).waitFor();assert.equal(await (await sourceInput(reopened)).inputValue(),'  Synthetic closed-tab original 中文  ');await reopened.getByText('closed-tab.bin',{exact:false}).first().waitFor();const [download]=await Promise.all([reopened.waitForEvent('download'),reopened.getByRole('button',{name:'Download original',exact:true}).click()]);assert.deepEqual(await readFile(await download.path()),bytes);
+});
+test('a visible offline capture resumes once on reconnect without another Save',async t=>{
+ const {page,context,records}=await current(t,{count:1});const input=await sourceInput(page);let offline=true;await context.route('**/api/v1/records',route=>offline&&route.request().method()==='POST'?route.abort('internetdisconnected'):route.fallback());await context.setOffline(true);await input.fill('Synthetic queued while offline');await page.locator('[data-capture-save]').click();
+ await page.waitForFunction(()=>document.querySelector('.desktop-pending-delivery')?.hidden===false);offline=false;await context.setOffline(false);
+ await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.',{timeout:5000});
+ assert.equal(records.filter(r=>r.text==='Synthetic queued while offline').length,1);
+});
+test('an expired common workspace returns to a usable sign-in form',async t=>{
+ const {page,context}=await current(t,{count:1});await page.locator('[data-desktop-application]').waitFor();
+ await context.route('**/api/v1/records?*',route=>route.fulfill({status:401,json:{error:{message:'Synthetic expired session'}}}));
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await page.locator('#authForm').waitFor({timeout:18000});await page.waitForTimeout(200);assert.equal(await page.locator('#authEmail').isVisible(),true);
+});
+test('a final composing input is committed before saving or recovering Chinese text',async t=>{
+ const {page,records}=await current(t,{count:1});const input=await sourceInput(page);
+ await input.evaluate(node=>{node.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));node.value='  最终的中文原文  ';node.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertCompositionText',isComposing:true}));node.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'原文'}));});
+ await page.locator('[data-capture-save]').click();await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');
+ assert.equal(records.filter(record=>record.text==='  最终的中文原文  ').length,1);
+});
+test('common note actions keep pin and related available and retain exact editing',async t=>{
+ const {page,records}=await current(t,{count:3});await page.locator('[data-desktop-application]').waitFor({timeout:5000});
+ const card=page.locator('[data-record="'+records[0].id+'"]');await card.locator('[data-desktop-menu]').click();
+ assert.equal(await page.getByRole('menuitem',{name:'Pin',exact:true}).isEnabled(),true);
+ assert.equal(await page.getByRole('menuitem',{name:'Related notes',exact:true}).isEnabled(),true);
+ await page.getByRole('menuitem',{name:'Edit',exact:true}).click();const edit=card.getByRole('textbox',{name:'Edit note',exact:true});await edit.waitFor();
+ await edit.fill('  Synthetic exact common edit\n\n#Ideas  ');await edit.press('Meta+Enter');
+ await page.waitForFunction(id=>document.querySelector('[data-record="'+id+'"] .record-body')?.textContent.includes('Synthetic exact common edit'),records[0].id);
+ assert.equal(records[0].text,'  Synthetic exact common edit\n\n#Ideas  ');assert.equal(records[0].version,2);
+});
+test('an inline edit stays recoverable after its original disappears and after reload',async t=>{
+ const {page,records}=await current(t,{count:1});const id=records[0].id,card=page.locator('[data-record="'+id+'"]');await card.locator('.record-body').dblclick();await card.getByRole('textbox',{name:'Edit note',exact:true}).fill('  Synthetic unsent edit 中文  ');
+ await page.waitForTimeout(150);records.splice(0);await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await page.getByText('Original outside this view or unavailable · edit kept.',{exact:true}).waitFor();assert.equal(await page.getByRole('textbox',{name:'Edit note',exact:true}).inputValue(),'  Synthetic unsent edit 中文  ');
+ await page.reload();await page.getByText('Original outside this view or unavailable · edit kept.',{exact:true}).waitFor();await page.getByRole('button',{name:'Resume edit',exact:true}).click();const edit=page.getByRole('textbox',{name:'Edit note',exact:true});await edit.waitFor();assert.equal(await edit.inputValue(),'  Synthetic unsent edit 中文  ');assert.equal(await page.getByRole('button',{name:'Save edit',exact:true}).isDisabled(),true);assert.equal(await page.getByRole('button',{name:'Download edit',exact:true}).isEnabled(),true);
+});
+test('the common application resumes the previous Web outbox without losing its recovery entrance',async t=>{
+ const {page,user,records}=await current(t,{count:0});await sourceInput(page);await page.evaluate(async user=>{const {Outbox}=await import('/outbox.mjs');const id=crypto.randomUUID();await new Outbox().enqueue(user.id,{id,key:crypto.randomUUID(),kind:'record',body:{id,text:'Synthetic legacy queued original',kind:'text'}});},user);await page.reload();await page.waitForFunction(()=>[...document.querySelectorAll('.record-body')].some(node=>node.textContent.includes('Synthetic legacy queued original')));assert.equal(records.filter(record=>record.text==='Synthetic legacy queued original').length,1);await page.locator('.desktop-more > summary').click();await page.locator('[data-desktop-route="recovery"]').click();await page.getByRole('heading',{name:'Data on this device',exact:true}).waitFor();
+});
+test('receiving intent survives roster refresh and delayed recipient recovery',async t=>{
+ const {page}=await current(t,{count:0});await sourceInput(page);await page.evaluate(async()=>{const {createDesktopCapture}=await import('/desktop-capture-controller.mjs'),{WorkspaceDrafts}=await import('/workspace-drafts.mjs');const identity={origin:location.origin,userId:crypto.randomUUID(),generation:1},drafts=new WorkspaceDrafts({getIdentity:()=>identity});const root=document.createElement('section');root.id='rules-fixture';root.style='position:fixed;inset:20px;background:white;z-index:10000';document.body.append(root);window.ruleSaves=[];window.ruleAgents=[{id:'tormie',name:'Tormie',enabled:true}];window.rulesCapture=createDesktopCapture({root,host:{source:'macos',drafts,getIdentity:()=>identity,request:async()=>({}),receivingRules:true,captureSubmit:async frozen=>{ruleSaves.push(frozen);return {record:{...frozen.body,version:1}};}}});await rulesCapture.ready;rulesCapture.setAgents(ruleAgents);});
+ const root=page.locator('#rules-fixture');await root.getByRole('button',{name:'Markdown source',exact:true}).click();await root.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('Synthetic rule-routed original');await root.getByRole('combobox',{name:'After saving',exact:true}).selectOption('rules');await page.evaluate(()=>rulesCapture.setAgents(ruleAgents));assert.equal(await root.getByRole('combobox',{name:'After saving',exact:true}).inputValue(),'rules');await root.locator('[data-capture-save]').click();await page.waitForFunction(()=>ruleSaves.length===1);assert.equal(await page.evaluate(()=>ruleSaves[0].intent.reception),'rules');await page.evaluate(()=>rulesCapture.dispose());
+});
+test('writing begun during late application loading keeps its mounted editor',async t=>{
+ const {page,context}=await workspace(t,{count:0});let releaseConfig,releaseEntry,entryArrived;const configGate=new Promise(resolve=>releaseConfig=resolve),entryGate=new Promise(resolve=>releaseEntry=resolve),entryReady=new Promise(resolve=>entryArrived=resolve);t.after(()=>{releaseConfig();releaseEntry();});
+ await context.route('**/api/v1/config',async route=>{await configGate;await route.fulfill({json:{auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,ai:false}}});});await context.route('**/browser-desktop-entry.mjs',async route=>{const response=await route.fetch();entryArrived();await entryGate;await route.fulfill({response});});await page.reload({waitUntil:'domcontentloaded'});await page.locator('#captureInput').waitFor();releaseConfig();await entryReady;await page.locator('#captureInput').evaluate(node=>window.retainedLateEditor=node);await page.locator('#captureInput').fill('  Synthetic writing begun during module loading 中文  ');releaseEntry();await page.waitForTimeout(250);assert.equal(await page.evaluate(()=>retainedLateEditor===document.querySelector('#captureInput')),true);assert.equal(await page.locator('#captureInput').inputValue(),'  Synthetic writing begun during module loading 中文  ');assert.equal(await page.locator('[data-desktop-application]').count(),0);
+});

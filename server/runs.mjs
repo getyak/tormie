@@ -72,7 +72,7 @@ export class RunService {
   insert(user, { kind, conversation_id, message_id, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
-    const responder=this.agents.resolve(user,agent_id);
+    let responder=this.agents.resolve(user,agent_id);
     if(responder.location==='mac')fail(400,'remote_conversation_required','Send a direct message to this Mac Agent while it is online.');
     let input; let conversation;
     if (kind === 'scheduled' || kind === 'delegation') {
@@ -95,6 +95,8 @@ export class RunService {
           !this.conversationTools.evidence.sourcesAvailable(user,frozen.sources))
           fail(409,'feedback_retry_unavailable','Review the selected feedback attempt and its original sources.');
         agent_id=frozen.agent_id||'tormie';
+        responder=this.agents.resolve(user,agent_id);
+        if(responder.location==='mac')fail(400,'remote_conversation_required','Send a direct message to this Mac Agent while it is online.');
         references=frozen.sources;
       }else if(include_transcript && primary.coordinate!=='derived_transcript'){
         recordTextLayer(record,'derived_transcript');

@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-14 — Continuous Web note browsing
+
+The owner requested progressive loading without interrupting downward reading. The Web feed now requests the next bounded page about one viewport before the end and appends it to the existing cards. Search and tag scopes use the same continuation. Loaded pages, the reading anchor, mounted originals, text selection and unsent drafts survive continuation and head refreshes. Clearing a tag restores the previous loaded feed. Failed pages wait for an explicit footer retry, and retired scopes or sessions cannot admit late results. This records the Web implementation direction; publication and native distribution require their own verification.
+
 ## 2026-11-13 — Fresh public production and formal iPhone release
 
 The owner selected the existing Singapore server for production and subsequently chose a new empty database instead of migrating the offline Mac preview. Preserve the old database, originals and recovery archives separately. Production uses a fresh account namespace at `https://api.tormie.com`, with processing off until separately granted and permanent account deletion available. Formal release candidates use an explicitly App Store eligible export; TestFlight testing and App Review can use that same eligible binary. Worldwide availability was requested, while Apple's review and regional compliance remain external gates. See [delivery evidence](production-delivery-2026-11-13.md).
@@ -289,3 +293,7 @@ Confirmed by the owner: workspace Connections, portable Skills and passive refer
 Implementation: account selections project transactionally into existing source-aware tool policies. Mac-local endpoints, credentials and file grants remain separate device ceilings. Phone execution requires the same canonical Mac, a pinned catalog, exact approval and a live dispatch check. An immutable outcome outbox may recover receipts, never a lost vendor runtime or another effect. Pi, Codex, Claude and service Tormie share portable instruction/resource reads; unsupported script dependencies remain unavailable.
 
 Verification and release boundaries are recorded in [the dated acceptance record](unified-capabilities-2026-11-13.md). Source implementation does not imply private-service deployment or distribution.
+
+## November 14, 2026 — One desktop application for Web and Mac
+
+The owner requested shared capabilities and consistent rendering. The account shell, Notes reading and capture now have one application/controller and CSS owner, with browser and Mac host ports for verified account requests, durable originals and optional native actions. Mac-local histories, receiving rules, runtime setup and cached originals remain host-owned and reachable. This does not merge accounts or histories, enable automatic AI on restored drafts, or establish production deployment. See the [design and verification contract](superpowers/specs/2026-11-14-shared-desktop-application-design.md).
