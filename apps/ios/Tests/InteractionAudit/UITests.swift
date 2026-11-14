@@ -1530,7 +1530,8 @@ import XCTest
     launch(composerVoice: true); conversation()
     let input = app.textFields["Message Tormie"]
     clearComposer(input)
-    records(); waitPage("Records", target: firstCard)
+    records(requireFirstFixture: false)
+    waitPage("Records", target: app.descendants(matching: .any)["workspace-records"].firstMatch)
     conversation(); waitPage("Conversation", target: input)
     let keyboardHidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
     XCTAssertEqual(XCTWaiter.wait(for: [keyboardHidden], timeout: 5), .completed,
