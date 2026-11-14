@@ -30,8 +30,8 @@ test('inline tags preserve original text and filter complete server pages withou
   assert.ok(f.calls.some(call => call.endpoint === '/records' && call.query.tag === '#Work'));
   assert.equal(await f.page.getByText('Synthetic entry 1. #Workbook', { exact: true }).count(), 0);
   await proof(f.page, 'desktop');
-  await f.page.getByRole('button', { name: 'Older →', exact: true }).click();
-  await waitCount(f.page, 19);
+  await f.page.locator('#recordScroller').evaluate(node => { node.scrollTop = node.scrollHeight - node.clientHeight - 200; });
+  await waitCount(f.page, 69);
   assert.ok(f.calls.some(call => call.query.tag === '#Work' && call.query.cursor === '50'));
   await f.page.getByRole('button', { name: 'Clear tag filter', exact: true }).click();
   await f.page.locator('#tagScope').waitFor({ state: 'hidden' });
@@ -94,7 +94,7 @@ test('long Unicode tag scopes wrap on phones and a no-match result remains clear
   assert.equal(await f.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await proof(f.page, 'phone');
   await f.page.locator('#queryInput').fill('no synthetic match');
-  await waitCount(f.page, 0);
+  await f.page.getByText('No matching records.', { exact: true }).waitFor();
   assert.match(await f.page.locator('#recordList').innerText(), /No matching records/);
   await f.page.getByRole('button', { name: 'Clear tag filter', exact: true }).click();
   await waitCount(f.page, 1);
@@ -206,41 +206,39 @@ test('a tag scope keeps the capture card while preserving its unsaved draft for 
   assert.equal(await f.page.locator('#captureInput').evaluate(node => node === window.syntheticTagDraftNode), true);
 });
 
-async function supersededPage(t, direction, signOut = false) {
+async function supersededPage(t, destination) {
   const f = await workspace(t, { count: 70 });
   f.records.forEach((record, index) => { record.text = `Synthetic ${index} #Work`; record.tags = ['#Work']; });
   await reload(f);
-  await f.page.getByRole('button', { name: 'Older →', exact: true }).click(); await waitCount(f.page, 20);
+  await f.page.locator('#recordScroller').evaluate(node => { node.scrollTop = node.scrollHeight - node.clientHeight - 200; }); await waitCount(f.page, 70);
   await tagLink(f.page, '#Work').first().click(); await waitCount(f.page, 50);
-  if (direction === 'newer') { await f.page.getByRole('button', { name: 'Older →', exact: true }).click(); await waitCount(f.page, 20); }
   let release, started;
   const waiting = new Promise(resolve => { started = resolve; });
   const gate = new Promise(resolve => { release = resolve; });
   t.after(() => release());
   await f.context.route('**/api/v1/records?*', async route => {
     const url = new URL(route.request().url());
-    if (!url.searchParams.has('tag') || url.searchParams.has('cursor') !== (direction === 'older')) return route.fallback();
+    if (!url.searchParams.has('tag') || !url.searchParams.has('cursor')) return route.fallback();
     started(); await gate;
-    const start = direction === 'older' ? 50 : 0;
-    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ records: f.records.slice(start, start + 50), total: 70, tag_scope: '#Work', next_cursor: start ? null : '50' }) }).catch(() => {});
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ records: f.records.slice(50).map(record => ({ ...record, text: 'Stale forbidden page', version: 2 })), total: 70, tag_scope: '#Work', next_cursor: null }) }).catch(() => {});
   });
-  await f.page.getByRole('button', { name: direction === 'older' ? 'Older →' : '← Newer', exact: true }).click(); await waiting;
-  if (signOut) {
+  await f.page.locator('#recordScroller').evaluate(node => { node.scrollTop = node.scrollHeight - node.clientHeight - 200; }); await waiting;
+  if (destination === 'sign-out') {
     await f.page.locator('#accountButton').click(); await f.page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await f.page.locator('#authForm').waitFor();
     await f.page.getByLabel('Email', { exact: true }).fill('synthetic@example.test');
     await f.page.getByLabel('Password', { exact: true }).fill('synthetic-password');
     await f.page.getByRole('button', { name: 'Sign in', exact: true }).click(); await waitCount(f.page, 50);
-    await f.page.getByRole('button', { name: 'Older →', exact: true }).click(); await waitCount(f.page, 20);
+    await f.page.locator('#recordScroller').evaluate(node => { node.scrollTop = node.scrollHeight - node.clientHeight - 200; }); await waitCount(f.page, 70);
+  } else if (destination === 'search') {
+    await f.page.locator('#queryInput').fill('Synthetic 3 #Work'); await waitCount(f.page, 1);
   } else {
-    await f.page.getByRole('button', { name: 'Clear tag filter', exact: true }).click(); await waitCount(f.page, 20);
+    await f.page.getByRole('button', { name: 'Clear tag filter', exact: true }).click(); await waitCount(f.page, 70);
   }
-  assert.match(await f.page.locator('#pageControls').innerText(), /51–70 shown/);
   release(); await f.page.waitForTimeout(150);
-  assert.equal(await f.page.locator('#newerPage').count(), 1);
-  assert.equal(await f.page.locator('#newerPage').isEnabled(), true);
-  assert.match(await f.page.locator('#pageControls').innerText(), /51–70 shown/);
+  assert.equal(await f.page.locator('[data-record]').count(), destination === 'search' ? 1 : 70);
+  assert.equal(await f.page.getByText('Stale forbidden page', { exact: true }).count(), 0);
 }
-test('a superseded Older request cannot roll back restored unfiltered pagination', t => supersededPage(t, 'older'));
-test('a superseded Newer request cannot roll back restored unfiltered pagination', t => supersededPage(t, 'newer'));
-test('a paging response from before sign-out cannot change the new session pagination', t => supersededPage(t, 'older', true));
+test('a retired continuation cannot roll back the restored unfiltered feed', t => supersededPage(t, 'clear'));
+test('a retired continuation cannot enter a new search', t => supersededPage(t, 'search'));
+test('a continuation from before sign-out cannot change the new session feed', t => supersededPage(t, 'sign-out'));

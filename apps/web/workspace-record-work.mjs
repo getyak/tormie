@@ -16,7 +16,7 @@ export function resultMarkup(value, { sources = [] } = {}) {
   return markdown(value, { sources }).replace(/<(\/?)(h)([1-5])(?=>)/g, (_, close, tag, level) => `<${close}${tag}${Number(level) + 1}`);
 }
 
-export function mountRecordWork({ root, getState, request, isCurrent, onSource, onConversation, onPrepareReview, onRun, onNotice }) {
+export function mountRecordWork({ root, getState, getActivityRecords = () => getState().records || [], request, isCurrent, onSource, onConversation, onPrepareReview, onRun, onNotice }) {
   const doc = root.ownerDocument;
   const controller = new AbortController(), { signal } = controller;
   const activity = new Map(), opened = new Set(), retryKeys = new Map();
@@ -186,7 +186,7 @@ export function mountRecordWork({ root, getState, request, isCurrent, onSource, 
   }
   async function refresh() {
     if (disposed || !isCurrent() || !getState().config?.capabilities?.record_activity) { update(); return; }
-    const ids = (getState().records || []).map(identifier);
+    const ids = getActivityRecords().map(identifier);
     const nextScope = ids.join(',');
     if (refreshing && nextScope === scope) return;
     scope = nextScope;
@@ -194,10 +194,15 @@ export function mountRecordWork({ root, getState, request, isCurrent, onSource, 
     if (!ids.length) { activity.clear(); unavailable = false; refreshing = false; update(); return; }
     refreshing = true;
     try {
-      const result = await request('/record-activity?ids=' + encodeURIComponent(nextScope));
-      if (!isCurrent() || disposed || current !== generation) return;
-      activity.clear();
-      for (const entry of result.activity || []) activity.set(entry.run.id, entry);
+      const entries = new Map();
+      for (let start = 0; start < ids.length; start += 50) {
+        const result = await request('/record-activity?ids=' + encodeURIComponent(ids.slice(start, start + 50).join(',')));
+        if (!isCurrent() || disposed || current !== generation) return;
+        for (const entry of result.activity || []) entries.set(entry.run.id, entry);
+      }
+      const queried = new Set(ids), loaded = new Set((getState().records || []).map(identifier));
+      for (const [id, entry] of activity) if (entry.sources.some(source => queried.has(source.record_id)) || !entry.sources.some(source => loaded.has(source.record_id))) activity.delete(id);
+      for (const [id, entry] of entries) activity.set(id, entry);
       unavailable = false; update();
     } catch { if (isCurrent() && !disposed && current === generation) { unavailable = true; update(); } }
     finally { if (current === generation) refreshing = false; }

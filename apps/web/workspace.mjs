@@ -35,6 +35,8 @@ let chatKeyboard;
 let quietWorkspace;
 let cardWorkspace;
 let recordWork;
+let recordContinuation;
+let recordWorkRefresh;
 const conversationDrafts = new Map();
 let shareStudio;
 const inlineEditReceipts=new Map();
@@ -51,6 +53,10 @@ const recordTrash=createRecordTrash({request,getOwner:()=>JSON.stringify([locati
   // ordinary, searched and tagged pages. A later restore starts a fresh read.
   state.request++;state.busy=false;$('#recordList')?.removeAttribute('aria-busy');
   const visible=state.records.some(item=>recordID(item)===id);state.records=state.records.filter(item=>recordID(item)!==id);
+  if (state.tagReturn?.records?.some(item => recordID(item) === id)) {
+    state.tagReturn.records = state.tagReturn.records.filter(item => recordID(item) !== id);
+    state.tagReturn.total = Math.max(0, state.tagReturn.total - 1);
+  }
   if(visible)state.total=Math.max(0,state.total-1);cardWorkspace?.recordDeleted(id);renderRecords();cardWorkspace?.update();
 },onRestored:async()=>{await loadRecords(state.cursor);},onDeleteConflict:async()=>{await loadRecords(state.cursor);},onError:error=>notice(error.message)});
 
@@ -72,7 +78,7 @@ function inlineEditor(){
  if(!webInlineEditor)webInlineEditor=createInlineCardEditor({getIdentity:()=>JSON.stringify([location.origin,state.user?.id,state.epoch]),getRecord:id=>state.records.find(record=>recordID(record)===id),storage:()=>state.user?commonWorkspace().cardEdits:null,onChange:()=>renderRecords(),icon:desktopIcon,escape:esc,saveRecord:async(id,payload)=>{
    const epoch=state.epoch,old=inlineEditReceipts.get(id);const receipt=old&&old.text===payload.text&&old.version===payload.expectedVersion?old:{text:payload.text,version:payload.expectedVersion,key:crypto.randomUUID()};inlineEditReceipts.set(id,receipt);
    try{const result=await request('/records/'+encodeURIComponent(id),{method:'PATCH',body:{text:payload.text,expected_version:payload.expectedVersion},idempotencyKey:receipt.key});if(epoch!==state.epoch)throw new Error('The account changed.');const saved=result.record||result;if(recordID(saved)!==id||version(saved)!==payload.expectedVersion+1||saved.text!==payload.text)throw new Error('The saved edit could not be confirmed. Your draft is kept; retry this save.');state.records=state.records.map(record=>recordID(record)===id&&version(record)<=version(saved)?saved:record);inlineEditReceipts.delete(id);return {records:state.records};}
-   catch(error){if(error.status===409&&epoch===state.epoch)await loadRecords(state.cursor,{silent:true});throw error;}
+   catch(error){if(error.status===409&&epoch===state.epoch)await loadRecords(state.cursor,{silent:true,reloadLoaded:true});throw error;}
  },onDiscard:id=>retainedCardDrafts.delete(id),onSaved:(result,id)=>{retainedCardDrafts.delete(id);renderRecords();notice('Edit saved.');}});
  return webInlineEditor;
 }
@@ -142,8 +148,8 @@ async function selectTagPath(path,link){
   const tag = canonicalTag(path);
   if (!tag || tag === state.tag) return;
   clearTimeout(searchTimer);
-  const query = $('#queryInput').value.trim(), pendingSearch = query !== state.query;
-  if (!state.tag) state.tagReturn = { query, cursor: pendingSearch ? null : state.cursor, previous: pendingSearch ? [] : [...state.previous], scrollTop: pendingSearch ? 0 : $('#recordScroller').scrollTop, record: link?.dataset.tagRecord, tag };
+  const query = $('#queryInput').value.trim(), pendingSearch = query !== state.query || state.committedRecordScope !== recordScope();
+  if (!state.tag) state.tagReturn = { query, records: pendingSearch ? [] : [...state.records], nextCursor: pendingSearch ? null : state.nextCursor, total: pendingSearch ? 0 : state.total, scrollTop: pendingSearch ? 0 : $('#recordScroller').scrollTop, record: link?.dataset.tagRecord, tag };
   state.tag = tag; state.cursor = null; state.previous = [];
   state.query = query;
   if ($('#accountDialog').open) $('#accountDialog').close();
@@ -155,7 +161,11 @@ async function clearTagFilter() {
   if (!state.tag) return;
   clearTimeout(searchTimer);
   const prior = state.tagReturn;
-  state.tag = ''; state.tagReturn = null; state.query = prior?.query || ''; state.cursor = prior?.cursor || null; state.previous = prior?.previous || [];
+  state.tag = ''; state.tagReturn = null; state.query = prior?.query || ''; state.cursor = null; state.previous = [];
+  state.records = prior?.records || []; state.nextCursor = prior?.nextCursor || null; state.total = prior?.total || 0;
+  state.recordScope = recordScope(); state.recordPageError = null; state.recordCursors = new Set();
+  state.committedRecordScope = state.recordScope;
+  renderRecords();
   $('#queryInput').value = state.query; $('#clearSearch').hidden = !state.query;
   cardWorkspace?.update();
   if (await loadRecords(state.cursor)) {
@@ -259,6 +269,7 @@ function beginAuthAttempt() {
   return attempt;
 }
 function authGate(message = '', unavailable = false) {
+  recordContinuation?.dispose(); recordContinuation = null;
   capabilitySession?.configurationController?.abort();
   voiceRecords.reset();
   bootNeedsRetry = false;
@@ -485,6 +496,7 @@ function bootRecovery(message) {
   $('#retryBoot').onclick = boot;
 }
 async function openSession(result) {
+  recordContinuation?.dispose(); recordContinuation = null;
   capabilitySession?.configurationController?.abort();
   voiceRecords.reset();
   webInlineEditor?.reset();webInlineEditor=null;inlineEditReceipts.clear();composingRecord=null;pendingRecordRender=false;fullCaptureLease=null;retainedCardDrafts.clear();
@@ -684,6 +696,7 @@ function enhanceWorkspace() {
   });
   const epoch = state.epoch;
   recordWork = mountRecordWork({ root: $('#application'), getState: () => state, request,
+    getActivityRecords: readingRecords,
     isCurrent: () => !!state.user && state.epoch === epoch,
     onSource: openOriginal, onNotice: notice,
     onRun: (run, origin) => watchRun(run, 0, origin),
@@ -709,6 +722,7 @@ function enhanceWorkspace() {
   $('#recordList').addEventListener('click', selectTag);
   $('#recordList').addEventListener('dblclick',selectTag);
   $('#recordList').addEventListener('dblclick',event=>{if(event.defaultPrevented||event.target.closest('a,button,input,textarea,select,code,pre,[data-inline-editor],.voice-player'))return;const body=event.target.closest('.record-body');if(body)editCard(body.closest('[data-record]').dataset.record);});
+  mountRecordContinuation();
   quietWorkspace = mountQuietWorkspace({ root: $('#application'), clearSearch });
   return Promise.all([restoredCapture, restoredEdits]);
 }
@@ -741,7 +755,7 @@ function shell() {
   <main id="workspace" data-view="records">
     <section id="recordsPane" class="records-pane" aria-label="Records"><h1 class="visually-hidden">Records</h1>
       <form id="recordSearch" class="connected-search" role="search" hidden><label for="queryInput" class="visually-hidden">Search all your records</label><input id="queryInput" type="search" placeholder="Search your records" autocomplete="off" maxlength="200"></form>
-      <div id="recordScroller" class="record-scroller" tabindex="-1"><div id="recordsError" class="inline-error" role="alert" hidden></div><div id="recordList" aria-live="polite"></div><div id="pageControls" class="page-controls"></div></div>
+      <div id="recordScroller" class="record-scroller" tabindex="-1"><div id="recordsError" class="inline-error" role="alert" hidden></div><div id="recordList"></div><div id="pageControls" class="page-controls record-continuation"></div></div>
       <section class="capture" aria-label="Capture a record"><form id="captureForm"><label class="visually-hidden" for="captureInput">Record text</label><textarea id="captureInput" placeholder="Leave a thought…" rows="1" maxlength="100000"></textarea><div id="voicePreview" hidden></div><div id="attachmentPreview" class="attachment-preview" hidden></div><input id="attachmentInput" type="file" multiple hidden><div class="capture-controls"><tormie-companion id="liveCaptureCompanion" state="idle"></tormie-companion><button id="voiceButton" class="quiet-button" type="button">Record voice</button><button id="addFiles" class="quiet-button" type="button">Add files</button><label class="ask-option"><input id="askAfterSave" type="checkbox" checked> Brief response to text</label><button id="saveCapture" class="solid-button" type="submit">Save</button></div><div id="captureStatus" class="capture-note" role="status"></div></form></section>
     </section>
     <div id="splitter" class="connected-divider" role="separator" tabindex="0" aria-label="Resize records and conversation" aria-orientation="vertical" aria-controls="recordsPane conversationPane" aria-valuemin="40" aria-valuemax="76" aria-valuenow="61" hidden></div>
@@ -800,20 +814,42 @@ async function request(path, options) {
     throw error;
   }
 }
-async function loadRecords(cursor = state.cursor, { silent = false } = {}) {
+function recordScope() { return JSON.stringify([state.epoch, state.query, state.tag]); }
+function readingRecords() {
+  const scroller = $('#recordScroller');
+  const top = scroller?.getBoundingClientRect().top;
+  const anchor = scroller?.clientHeight && [...$('#recordList').querySelectorAll('[data-record]')].find(node => node.getBoundingClientRect().bottom > top);
+  const start = anchor ? Math.max(0, state.records.findIndex(record => recordID(record) === anchor.dataset.record)) : 0;
+  return [...new Map([...state.records.slice(0,50), ...state.records.slice(start,start+50)].map(record => [recordID(record),record])).values()];
+}
+// Same descending pair as the service's keyset pagination.
+function compareRecords(a, b) {
+  const left = timestamp(a), right = timestamp(b);
+  return left === right ? (recordID(a) < recordID(b) ? 1 : recordID(a) > recordID(b) ? -1 : 0) : left < right ? 1 : -1;
+}
+async function loadRecords(cursor = null, { silent = false, append = false, reloadLoaded = !silent && !append } = {}) {
   if (!state.user || !$('#workspace')) return false;
   const generation = ++state.request;
+  const scopeChanged = state.recordScope !== recordScope();
+  const reuseLoaded = state.committedRecordScope === recordScope();
   const tagChanged = state.renderedTag !== state.tag;
-  state.busy = true;
-  if (tagChanged) {
-    state.records = []; state.total = 0; state.nextCursor = null;
+  const loadedTail = reuseLoaded && state.records.length > 50 ? state.records.at(-1) : null;
+  const refreshPages = Math.ceil(state.records.length / 50) + 1;
+  state.busy = true; state.appendingRecords = append;
+  if (scopeChanged) {
+    state.recordScope = recordScope(); state.recordPageError = null; state.recordCursors = new Set();
+    state.nextCursor = null;
+  }
+  if (scopeChanged && tagChanged) {
+    state.records = []; state.total = 0;
     renderRecords();
     if(!composingRecord)$('#recordList').innerHTML = '<p class="workspace-empty" role="status">Loading records…</p>';
     $('#recordCount').textContent = 'Loading…';
     $('#pageControls').hidden = true;
+    $('#recordScroller').scrollTop = 0;
   }
-  if (!silent) $('#recordList')?.setAttribute('aria-busy', 'true');
-  if (!silent) setStatus('Loading records…');
+  if (!silent && !append) $('#recordList')?.setAttribute('aria-busy', 'true');
+  if (!silent && !append) setStatus('Loading records…');
   const params = new URLSearchParams({ limit: '50' });
   if (cursor) params.set('cursor', cursor);
   if (state.query) params.set('q', state.query);
@@ -823,37 +859,82 @@ async function loadRecords(cursor = state.cursor, { silent = false } = {}) {
     if (generation !== state.request || !state.user) return;
     if (state.tag && result.tag_scope !== state.tag) throw new APIError('Tag filtering is not available on this service. Your records were not changed.', 0, 'tag_scope_unavailable');
     const incoming = list(result).slice(0, 50);
+    let nextCursor = result.nextCursor || result.next_cursor || null;
+    // Explicit refresh and edit-conflict recovery reconcile the expanded range,
+    // staging bounded pages before changing any mounted card. Quiet polling
+    // stays a head read, independent of how far the reader has browsed.
+    if (reloadLoaded && loadedTail) {
+      const seen = new Set();
+      for (let page = 1; nextCursor && page < refreshPages && (!incoming.length || compareRecords(incoming.at(-1), loadedTail) < 0); page++) {
+        if (seen.has(nextCursor)) throw new APIError('The refreshed page did not advance. Try refreshing again.');
+        seen.add(nextCursor); params.set('cursor', nextCursor);
+        const result = await request('/records?' + params);
+        if (generation !== state.request || !state.user) return false;
+        if (state.tag && result.tag_scope !== state.tag) throw new APIError('Tag filtering is not available on this service. Your records were not changed.');
+        const pageRecords = list(result).slice(0, 50);
+        nextCursor = result.nextCursor || result.next_cursor || null;
+        if (nextCursor && (!pageRecords.length || seen.has(nextCursor))) throw new APIError('The refreshed page did not advance. Try refreshing again.');
+        incoming.push(...pageRecords);
+      }
+    }
     const signature = records => records.map(record => [recordID(record), version(record), record.updated_at || record.updatedAt || '',record.voice_processing]);
     const total = result.total ?? result.totalCount ?? incoming.length;
-    const nextCursor = result.nextCursor || result.next_cursor || null;
-    const changed = tagChanged || state.renderedQuery !== state.query || state.renderedTag !== state.tag || state.cursor !== cursor || state.total !== total || state.nextCursor !== nextCursor || JSON.stringify(signature(state.records)) !== JSON.stringify(signature(incoming));
-    state.records=incoming.map(record=>{const current=state.records.find(value=>recordID(value)===recordID(record));if(current&&version(current)>version(record))return current;if(current&&version(current)===version(record)&&current.voice_processing&&(!record.voice_processing||String(record.voice_processing.updated_at)<String(current.voice_processing.updated_at)||record.voice_processing.id===current.voice_processing.id&&['failed','complete','needs_review'].includes(current.voice_processing.status)&&['queued','processing'].includes(record.voice_processing.status)))return {...record,voice_processing:current.voice_processing};return record;});
+    if (append && nextCursor && (nextCursor === cursor || state.recordCursors?.has(nextCursor) || !incoming.length)) throw new APIError('The next page did not advance. Try loading more notes again.');
+    const currentByID = new Map(state.records.map(record => [recordID(record), record]));
+    const fresh = incoming.map(record=>{const current=currentByID.get(recordID(record));if(current&&version(current)>version(record))return current;if(current&&version(current)===version(record)&&current.voice_processing&&(!record.voice_processing||String(record.voice_processing.updated_at)<String(current.voice_processing.updated_at)||record.voice_processing.id===current.voice_processing.id&&['failed','complete','needs_review'].includes(current.voice_processing.status)&&['queued','processing'].includes(record.voice_processing.status)))return {...record,voice_processing:current.voice_processing};return record;});
+    // Poll the head without discarding pages already reached by the reader.
+    // The fresh boundary removes disappeared head rows; only the older suffix
+    // survives. If the head no longer overlaps, refill from its fresh cursor.
+    const tail = !append && reuseLoaded && nextCursor && incoming.length ? state.records.filter(record => compareRecords(record, incoming.at(-1)) > 0) : [];
+    const rangeIncomplete = reloadLoaded && loadedTail && nextCursor && compareRecords(incoming.at(-1), loadedTail) < 0;
+    const keepCursor = tail.length && state.total === total && !rangeIncomplete && incoming.some(record => currentByID.has(recordID(record)));
+    const merged = [...new Map([...(append ? state.records : tail), ...fresh].map(record => [recordID(record), record])).values()].sort(compareRecords);
+    const continuation = append || !keepCursor ? nextCursor : state.nextCursor;
+    const cursorChanged = state.nextCursor !== continuation;
+    const changed = scopeChanged || state.total !== total || state.nextCursor !== continuation || JSON.stringify(signature(state.records)) !== JSON.stringify(signature(merged));
+    state.records = merged;
+    state.committedRecordScope = state.recordScope;
     state.total = total;
-    state.cursor = cursor;
-    state.nextCursor = nextCursor;
+    state.cursor = null;
+    state.nextCursor = continuation;
+    if (append) { state.recordCursors.add(cursor); state.recordPageError = null; }
+    else if (!keepCursor && cursorChanged) state.recordCursors = new Set();
+    if (!continuation) state.recordPageError = null;
     $('#recordsError').hidden = true;
     clearIssue($('#recordsError'));
     if (changed || !$('#recordList').children.length) renderRecords();
+    if (scopeChanged) $('#recordScroller').scrollTop = 0;
     recordWork?.refresh();
-    if(state.config.capabilities?.conversation_contexts && incoming.length)void refreshRecordWork(incoming,generation,state.epoch);
-    setStatus('Up to date');
+    if(state.config.capabilities?.conversation_contexts && incoming.length)void refreshRecordWork(readingRecords(),state.recordScope,state.epoch);
+    if (!append) setStatus('Up to date');
     return true;
   } catch (error) {
     if (generation !== state.request || !state.user) return false;
+    if (append) { state.recordPageError = error.message; return false; }
     if ($('#recordsError')) {
       if (!state.records.length) { if(composingRecord)pendingRecordRender=true;else $('#recordList').replaceChildren(); $('#recordCount').textContent = 'Results unavailable'; }
       paintIssue($('#recordsError'), { title: state.records.length ? 'Your records are still here.' : 'Records did not load.', detail: error.message, action: 'Try records again', actionId: 'retryRecords', retry: () => loadRecords(state.cursor) });
     }
     setStatus('Records did not refresh'); return false;
   }
-  finally { if (generation === state.request) { state.busy = false; $('#recordList')?.removeAttribute('aria-busy'); } }
+  finally { if (generation === state.request) { state.busy = false; state.appendingRecords = false; $('#recordList')?.removeAttribute('aria-busy'); renderRecordContinuation(); recordContinuation?.schedule(); } }
 }
-async function refreshRecordWork(records,generation,epoch){
+async function refreshRecordWork(records,scope,epoch){
+  if (recordWorkRefresh?.scope === scope && recordWorkRefresh.epoch === epoch) return;
+  const flight = {scope,epoch}; recordWorkRefresh = flight;
   try{
-    const {work}=await request('/record-work?record_ids='+records.map(recordID).join(','));
-    if(state.request!==generation || state.epoch!==epoch || !Array.isArray(work))return;
-    if(JSON.stringify(state.recordWork)!==JSON.stringify(work)){state.recordWork=work;renderRecords();}
+    const work = [];
+    for (let start = 0; start < records.length; start += 50) {
+      const result = await request('/record-work?record_ids='+records.slice(start,start+50).map(recordID).join(','));
+      if(state.recordScope!==scope || state.epoch!==epoch || recordWorkRefresh!==flight || !Array.isArray(result.work))return;
+      work.push(...result.work);
+    }
+    const ids = new Set(records.map(recordID));
+    const loaded = new Set(state.records.map(recordID));
+    const merged = [...(state.recordWork || []).filter(row => loaded.has(row.record_id) && !ids.has(row.record_id)), ...work.filter(row => loaded.has(row.record_id))];
+    if(JSON.stringify(state.recordWork)!==JSON.stringify(merged)){state.recordWork=merged;renderRecords();}
   }catch{/* An unavailable work preview must not block reading the originals. */}
+  finally { if (recordWorkRefresh === flight) recordWorkRefresh = null; }
 }
 function recordExcerpt(value, limit = 220) {
   const original = String(value || '');
@@ -879,22 +960,41 @@ function recordAssetType(asset, record) {
   if (mime.startsWith('video/')) return 'Video';
   return 'File';
 }
-async function pageRecords(direction) {
-  if (state.busy || !state.user || (direction === 'newer' ? !state.previous.length : !state.nextCursor)) return;
-  const prior = { cursor: state.cursor, previous: [...state.previous] };
-  const epoch = state.epoch, tag = state.tag, query = state.query;
-  const cursor = direction === 'newer' ? state.previous.pop() : state.nextCursor;
-  if (direction === 'older') state.previous.push(state.cursor);
-  const pending = loadRecords(cursor), generation = state.request;
-  const loaded = await pending;
-  // A later scope, query or session owns its own paging stack. Superseded
-  // requests must never roll that stack back after loadRecords rejects them.
-  if (generation !== state.request || epoch !== state.epoch || tag !== state.tag || query !== state.query || !state.user) return;
-  if (!loaded) { state.cursor = prior.cursor; state.previous = prior.previous; renderRecords(); }
-  else $('#recordScroller').scrollTop = 0;
+function loadMoreRecords({ retry = false } = {}) {
+  if (state.busy || !state.user || !state.nextCursor || state.recordScope !== recordScope() || composingRecord || state.recordPageError && !retry) return;
+  return loadRecords(state.nextCursor, { append: true, silent: true });
+}
+function renderRecordContinuation() {
+  const footer = $('#pageControls'); if (!footer) return;
+  footer.hidden = !state.nextCursor || !state.records.length;
+  const markup = state.recordPageError ? `<span role="status">More notes couldn’t load.</span><button type="button" class="quiet-button" id="retryMoreRecords" ${state.appendingRecords ? 'disabled' : ''}>Try loading more notes</button>` : state.appendingRecords ? '<span class="visually-hidden" role="status">Loading more notes…</span>' : '';
+  if (footer.innerHTML !== markup) footer.innerHTML = markup;
+  if ($('#retryMoreRecords')) $('#retryMoreRecords').onclick = () => loadMoreRecords({ retry: true });
+}
+function mountRecordContinuation() {
+  recordContinuation?.dispose();
+  const scroller = $('#recordScroller'), epoch = state.epoch;
+  let frame = 0;
+  const schedule = () => {
+    if (frame || !state.user || !state.nextCursor || state.busy || state.recordPageError || composingRecord || state.recordScope !== recordScope()) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (epoch !== state.epoch || !scroller.isConnected || !scroller.clientHeight || document.hidden) return;
+      if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= scroller.clientHeight) void loadMoreRecords();
+    });
+  };
+  const resize = new ResizeObserver(schedule);
+  resize.observe(scroller); resize.observe($('#recordList'));
+  scroller.addEventListener('scroll', schedule, { passive: true });
+  document.addEventListener('visibilitychange', schedule);
+  recordContinuation = { schedule, dispose() { cancelAnimationFrame(frame); resize.disconnect(); scroller.removeEventListener('scroll', schedule); document.removeEventListener('visibilitychange', schedule); } };
+  schedule();
 }
 function renderRecords() {
   if(!$('#recordList'))return;if(composingRecord?.epoch===state.epoch&&composingRecord.input.isConnected){pendingRecordRender=true;return;}webInlineEditor?.beforeRender();const readingTop=$('#recordScroller').scrollTop;
+  const scrollerTop = $('#recordScroller').getBoundingClientRect().top;
+  const anchor = [...$('#recordList').querySelectorAll('[data-record]')].find(node => node.getBoundingClientRect().bottom > scrollerTop);
+  const anchorTop = anchor?.getBoundingClientRect().top;
   const start = performance.now();
   state.renderedQuery = state.query;
   state.renderedTag = state.tag;
@@ -913,17 +1013,16 @@ function renderRecords() {
     return desktopCard({id:recordID(record),label:record.inlineUnavailable?'Unsent edit':'Note from '+cardTimestamp(stamp),classes:'record-row card-record'+(editing?' is-editing':''),attributes:'id="record-'+token(recordID(record))+'"',timestamp:stamp,stampLabel:record.inlineUnavailable?'Unsent edit':cardTimestamp(stamp),stampTitle:record.inlineUnavailable?'Edit kept on this device':recordFullTimestamp(stamp),actions:`<button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(record.inlineUnavailable?'Unsent edit':recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false">${desktopIcon('more',18)}</button>`,content:editing?webInlineEditor.markup(recordID(record)):`<div class="record-body note-markdown">${record.meta?.derived_from?.message_id?'<span class="record-origin">Saved from a reply</span>':''}${derived?'<span class="record-origin">Derived transcript</span>':''}${content?desktopMarkdown(content,{id:recordID(record),tags:record.tags||[]}):''}${voiceRecordMarkup({...record,id:recordID(record)})}${attachments}${record.inlineUnavailable?`<div class="inline-recovery">Original unavailable in this view · your edit is kept <button type="button" data-resume-inline="${token(recordID(record))}" aria-label="Resume unsent edit">Resume edit</button></div>`:''}</div>${related}<div data-record-work="${token(recordID(record))}"></div>`});
   }).join('') : `<div class="workspace-empty"><p>${state.query || state.tag ? 'No matching records.' : 'A place for your first note.'}</p><span>${state.query || state.tag ? 'Try another phrase or clear the filter.' : 'Write above, record your voice, or add an original file.'}</span>${state.query ? '<button type="button" class="quiet-button" data-clear-search>Clear search</button>' : ''}</div>`);
   voiceRecords.sync($('#recordList'),visibleRecords);
-  const paged = state.records.length && (state.previous.length || state.nextCursor);
-  $('#pageControls').innerHTML = paged ? `<button id="newerPage" class="quiet-button" ${state.previous.length ? '' : 'disabled'}>← Newer</button><span>${state.previous.length * 50 + 1}–${state.previous.length * 50 + state.records.length} shown</span><button id="olderPage" class="quiet-button" ${state.nextCursor ? '' : 'disabled'}>Older →</button>` : '';
-  $('#pageControls').hidden = !paged;
-  if ($('#newerPage')) $('#newerPage').onclick = () => pageRecords('newer');
-  if ($('#olderPage')) $('#olderPage').onclick = () => pageRecords('older');
+  renderRecordContinuation();
   document.querySelectorAll('[data-original]').forEach(button => button.onclick = () => openOriginal(button.dataset.original));
   for(const button of document.querySelectorAll('[data-note-work],[data-work-discuss]'))button.onclick=()=>{
     const work=state.recordWork?.find(row=>row.run_id===(button.dataset.noteWork||button.dataset.workDiscuss));
     if(work)void openCommonWorkspace('conversation',workTarget(work,!!button.dataset.noteWork));
   };
-  webInlineEditor?.attach();$('#recordScroller').scrollTop=readingTop;
+  webInlineEditor?.attach();
+  const readingTarget = anchor?.isConnected ? $('#recordScroller').scrollTop + anchor.getBoundingClientRect().top - anchorTop : readingTop;
+  if (Math.abs($('#recordScroller').scrollTop - readingTarget) > 0.5) $('#recordScroller').scrollTop = readingTarget;
+  recordContinuation?.schedule();
   cardWorkspace?.update(); recordWork?.update();
   performance.measure('tormie:records:render', { start, end: performance.now() });
 }
