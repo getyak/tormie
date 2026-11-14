@@ -177,8 +177,8 @@
 .topic-optional-notes>summary{padding:8px 0;font-size:13px;color:#536156;cursor:pointer}
 .conversation-directory section>button[aria-current=page]{background:#e8eee7;color:#304b3a;font-weight:600}
 .conversation-directory section>button[aria-current]{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.account-conversation{container:conversation / inline-size}
-@container conversation (min-width:600px){
+.conversation-composer{container:conversation-composer / inline-size}
+@container conversation-composer (min-width:600px){
  .account-conversation .conversation-composer-actions{grid-template-columns:auto auto minmax(0,1fr) auto auto;gap:8px}
  .account-conversation .conversation-composer-actions>.solid-button{grid-column:5}
  .account-conversation .conversation-composer-actions>.conversation-send-options{grid-column:4;grid-row:1;white-space:nowrap}
