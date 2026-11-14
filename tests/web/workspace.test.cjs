@@ -118,9 +118,9 @@ test('thousands of imported records use bounded pages and server search', async 
   await openWorkspaceOptions(page);
   assert.equal(await page.locator('#recordCount').innerText(), '1,200 records');
   assert.equal(calls.filter(call => call.endpoint.endsWith('/feedback')).length, 0);
-  await page.getByRole('button', { name: 'Older →', exact: true }).click();
+  await page.locator('#recordScroller').evaluate(node => { node.scrollTop = node.scrollHeight - node.clientHeight - 200; });
   await page.getByText('Synthetic imported note 51.', { exact: true }).waitFor();
-  assert.equal(await page.locator('[data-record]').count(), 50);
+  assert.equal(await page.locator('[data-record]').count(), 100);
   await openSearch(page); await page.getByLabel('Search all your records').fill('note 1000.');
   await page.getByText('Synthetic imported note 1000.', { exact: true }).waitFor();
   assert.equal(await page.locator('[data-record]').count(), 1);
