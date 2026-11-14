@@ -305,3 +305,7 @@ The owner requested shared capabilities and consistent rendering. The account sh
 ## November 14, 2026 — Simpler shared settings
 
 The owner requested a deeper settings refinement using flomo's simplicity as a reference. Shared Web/Mac settings now use concise grouped rows, visible processing scopes with expandable full disclosures, explicit permission saves and a separate account-deletion confirmation. Existing providers, defaults, account authority and original-record retention remain authoritative. See the [implementation and verification record](settings-refinement-2026-11-14.md); deployment and installed-app activation remain separate evidence.
+
+## November 14, 2026 — Conversation navigation follows the visible page
+
+The owner reported a local Web conversation with Notes incorrectly selected and crowded controls. The agent-selected repair gives expanded navigation a Conversations entrance, keeps collapsed-rail access in More, distinguishes full conversations from note panels and overlays, and aligns the page to its actual host frame. Departure requires confirmed retention; both original drafts remain mounted or recoverable. See the [implementation and verification record](conversation-layout-2026-11-14.md).

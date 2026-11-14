@@ -8,6 +8,7 @@ import { createCardCitations, citationFromHref } from './card-citations.mjs';
 import { collectMessageCitationSources } from './insight-sources.mjs';
 import { readCitationSource } from './card-citation-read.mjs';
 import { createChatKeyboard } from './chat-keyboard.mjs';
+import { icon } from './desktop-icons.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const composerWrites = new Map();
@@ -33,7 +34,7 @@ function normalizedSource(value) {
  * transport, Blob-capable WorkspaceDrafts and sharing. onOriginal receives
  * an exact source object {record_id,version,quote,...}. Opening/referencing never sends a message.
  */
-export function createAccountConversation({ root, request, getIdentity, drafts, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, capabilities = {} } = {}) {
+export function createAccountConversation({ root, request, getIdentity, drafts, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, headerActions=null, onBack=null, capabilities = {} } = {}) {
   if (!root || typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Conversation requires a root, account request and identity.');
   drafts ||= new WorkspaceDrafts({ getIdentity });
   let disposed = false, epoch = 0, bound = null, agentID = 'tormie', conversationID = null;
@@ -250,7 +251,11 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     root.replaceChildren(); root.classList.add('account-conversation'); root.setAttribute('aria-label','Account conversation');
     const heading = node('header',undefined,'account-conversation-heading');
     ui.avatar = button('T',runAction(()=>onAgentSpace({agentID})), 'conversation-agent-avatar');ui.avatar.setAttribute('aria-label','Open Tormie Agent space');
-    ui.title = node('h2','With Tormie'); heading.append(ui.avatar,ui.title, button('Refresh',runAction(refresh)));
+    if(onBack){const back=button('Back to notes',runAction(onBack),'conversation-back');back.setAttribute('aria-label','Back to notes');back.title='Back to notes';back.innerHTML=icon('left',18);heading.append(back);}
+    ui.title = node('h2','With Tormie');
+    const headerControls=node('div',undefined,'account-conversation-actions');
+    if(headerActions)headerControls.append(headerActions);
+    headerControls.append(button('Refresh',runAction(refresh)));heading.append(ui.avatar,ui.title,headerControls);
     ui.selectBar = node('div',undefined,'conversation-selection');
     ui.selectionCount = node('span','No messages selected');
     ui.copy = button('Copy selected',runAction(copySelected)); ui.share = button('Share selected',runAction(shareSelected));

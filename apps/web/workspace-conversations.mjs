@@ -1,5 +1,6 @@
 import {createAccountConversation} from './account-conversation.mjs';
 import {workspaceIdentity,identityKey} from './workspace-drafts.mjs';
+import {icon} from './desktop-icons.mjs';
 
 function element(tag,text) {
   const node=document.createElement(tag);
@@ -35,15 +36,20 @@ export function createConversationWorkspace(options) {
   const {root,drafts,request,getIdentity,onNavigate}=options;
   const owner=workspaceIdentity(getIdentity()), ownerKey=identityKey(owner);
   const managed=options.capabilities?.conversation_context_management===true;
-  let serial=0,listSerial=0,chat=null,disposed=false,target=null,context=null,selection={},search='',filter='All',cursor=null;
+  let serial=0,listSerial=0,chat=null,disposed=false,target=null,context=null,selection={},search='',filter='All',cursor=null,directoryTouched=false;
   const live=token=>!disposed && token===serial && identityKey(workspaceIdentity(getIdentity()))===ownerKey;
   const assertLive=token=>{if(!live(token))throw new Error('This conversation changed. Open it again.');};
   const status=element('p');status.setAttribute('role','status');
   const shelf=element('details'),summary=element('summary','Conversations'),directory=element('section');
   shelf.className='conversation-directory';shelf.append(summary,directory);
-  const tools=element('div'),panel=element('section'),detail=element('div');
+  const tools=element('div'),headerTools=element('div'),panel=element('section'),detail=element('div');
+  headerTools.className='discussion-toolbar conversation-header-tools';
   tools.className='discussion-toolbar';panel.className='discussion-inspection';detail.className='discussion-detail';
   root.classList.add('discussion-workspace');root.append(shelf,tools,status,panel,detail);
+  summary.addEventListener('click',()=>{directoryTouched=true;});
+  const directoryWidth=matchMedia('(min-width:1120px)');
+  const resizeDirectory=()=>{if(!disposed&&managed&&!shelf.hidden&&!directoryTouched&&!selection.card)shelf.open=directoryWidth.matches;};
+  directoryWidth.addEventListener('change',resizeDirectory);
   function button(label,fn) {
     const node=element('button',label);node.type='button';
     node.onclick=async()=>{const token=serial;try{assertLive(token);await fn();}catch(error){if(live(token))status.textContent=error.message;}};
@@ -69,7 +75,8 @@ export function createConversationWorkspace(options) {
     if(!more) {
       directory.replaceChildren();
       const input=element('input');input.type='search';input.placeholder='Search conversations';input.setAttribute('aria-label',input.placeholder);input.value=search;
-      const form=element('form');form.append(input,button('Search',()=>{search=input.value;return list();}));
+      const submit=button('Search',()=>{search=input.value;return list();});submit.className='conversation-search-submit';submit.setAttribute('aria-label','Search');submit.title='Search conversations';submit.innerHTML=icon('search',16);
+      const form=element('form');form.append(input,submit);
       form.onsubmit=e=>{e.preventDefault();form.querySelector('button').click();};
       const select=element('select');select.setAttribute('aria-label','Conversation filter');
       for(const value of ['All','Active','Needs attention','Archived'])select.append(element('option',value));
@@ -229,10 +236,10 @@ export function createConversationWorkspace(options) {
     await drafts.save(remembered,value);await open(value);
   }
   function toolbar(){
-    for(const node of tools.querySelectorAll('[data-context-action]'))node.remove();if(!managed)return;
-    const group=element('div');group.dataset.contextAction='';tools.prepend(group);group.append(button('Context',inspectContext));
+    headerTools.replaceChildren();for(const node of tools.querySelectorAll('[data-context-action],[data-configuration-warning]'))node.remove();if(!managed)return;
+    const group=element('div');group.dataset.contextAction='';(options.composeConversationHeader?headerTools:tools).prepend(group);group.append(button('Context',inspectContext));
     if(context?.configuration_changed && (context.anchor || target.kind==='topic')){
-      group.append(element('span','Assistant settings changed'),button('Use updated settings',()=>context.anchor?open({card:context.anchor,agentID:selection.agentID,updated:true}):startUpdatedTopic()));
+      const warning=element('div');warning.dataset.configurationWarning='';warning.append(element('span','Assistant settings changed'),button('Use updated settings',()=>context.anchor?open({card:context.anchor,agentID:selection.agentID,updated:true}):startUpdatedTopic()));tools.append(warning);
     }
     if(target?.conversationID && target.kind && !['daily','primary'].includes(target.kind)){
       const more=element('details');more.append(element('summary','More'),button(target.archived?'Restore':'Archive',async()=>{await write('/conversations/'+target.conversationID,'PATCH',{archived:!target.archived});target.archived=!target.archived;toolbar();if(shelf.open)await list();}));group.append(more);
@@ -250,7 +257,7 @@ export function createConversationWorkspace(options) {
   }
   async function open(detailOptions={}) {
     const token=++serial;await chat?.prepareClose?.();if(!live(token))return;++listSerial;chat?.dispose();chat=null;target=null;context=null;
-    tools.replaceChildren();panel.replaceChildren();detail.replaceChildren();directory.replaceChildren();shelf.open=false;shelf.hidden=!managed||!!options.hasConversationDirectory?.();status.textContent='';
+    tools.replaceChildren();headerTools.replaceChildren();root.insertBefore(tools,status);panel.replaceChildren();detail.replaceChildren();directory.replaceChildren();shelf.open=false;shelf.hidden=!managed||!!options.hasConversationDirectory?.();status.textContent='';directoryTouched=false;
     let value={...detailOptions};
     if(!Object.keys(value).length && managed)value=await drafts.read(remembered)||{daily:true};
     assertLive(token);selection=value;
@@ -339,7 +346,9 @@ export function createConversationWorkspace(options) {
         if(live(token)){context=result.context;target.revision=context.revision;toolbar();}
       }).catch(error=>{if(live(token))status.textContent=error.message;});
     }
-    chat=createAccountConversation({...options,root:detail,target,
+    const composedHeader=managed&&options.composeConversationHeader===true;
+    root.dataset.composedHeader=String(composedHeader);
+    chat=createAccountConversation({...options,root:detail,target,headerActions:composedHeader?headerTools:null,onBack:composedHeader?options.onBack:null,
       getIdentity:()=>identityKey(workspaceIdentity(getIdentity()))===ownerKey?owner:null,
       onOriginal:source=>sourceView(source),onInspect:inspectResult,onReviewContext:reviewChanged,onResolved:resolved});
     // A daily conversation's nominal owner is not a request to replace this
@@ -348,5 +357,5 @@ export function createConversationWorkspace(options) {
     await chat.open(sharedDaily?(value.agentID?{agentID:value.agentID}:{}):{agentID:conversation?.agent_id||agentID});
     assertLive(token);if(value.work)await workView(value.work);
   }
-  return {open,selectedAgent:()=>chat?.selectedAgent?.()||{id:selection.agentID||'tormie',name:'Tormie'},focusAgent:()=>chat?.focusAgent?.(),selectAgent:agent=>context?.anchor?open({card:context.anchor,agentID:agent.id}):target?.kind==='topic'?open({agentID:agent.id,topic:{id:crypto.randomUUID(),title:target.title,sources:context?.sources||[]}}):chat?.selectAgent?.(agent),newTopic:()=>managed&&pickSources(true),prepareClose:()=>chat?.prepareClose?.(),reference:(...args)=>chat?.reference(...args),refresh:()=>chat?.refresh(),dispose(){disposed=true;serial++;chat?.dispose();root.replaceChildren();}};
+  return {open,selectedAgent:()=>chat?.selectedAgent?.()||{id:selection.agentID||'tormie',name:'Tormie'},focusAgent:()=>chat?.focusAgent?.(),selectAgent:agent=>context?.anchor?open({card:context.anchor,agentID:agent.id}):target?.kind==='topic'?open({agentID:agent.id,topic:{id:crypto.randomUUID(),title:target.title,sources:context?.sources||[]}}):chat?.selectAgent?.(agent),newTopic:()=>managed&&pickSources(true),prepareClose:()=>chat?.prepareClose?.(),reference:(...args)=>chat?.reference(...args),refresh:()=>chat?.refresh(),dispose(){disposed=true;serial++;directoryWidth.removeEventListener('change',resizeDirectory);chat?.dispose();root.replaceChildren();}};
 }
