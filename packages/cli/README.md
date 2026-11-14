@@ -27,6 +27,85 @@ For repeatable writes, pass `--idempotency-key KEY` and reuse the exact same
 input/key after a lost response. CLI writes retain their earlier optional-key
 behavior; the MCP interface requires callers to provide the key.
 
+## Agent-native discovery and knowledge
+
+Install into your own command directory with `npm run cli:install` (defaults to
+`~/.local/bin`), or `npm run cli:install -- --bin-dir DIRECTORY`. Node 22+ must
+be on PATH. Installation links this source checkout; keep it available or rerun
+the installer from a durable checkout. Existing unrelated commands are never
+overwritten. This does not install credentials or grant account access.
+
+The host supplies `TORMIE_API_URL` and a scoped `TORMIE_TOKEN` through protected
+environment (or `--token-stdin`). Use a distinct token per external Agent. Public
+production and a local/private workspace are separate realms; select the
+intended origin explicitly. Pin `TORMIE_EXPECTED_USER_ID` and/or
+`TORMIE_EXPECTED_EMAIL` for new knowledge operations. The existing Space endpoint additionally requires `records:read` alongside
+`space:read` whenever any Memory retains source references, including disabled
+or unavailable items. The CLI never broadens that grant automatically.
+
+```sh
+tormie help
+tormie help memory
+tormie help search
+tormie schema read
+tormie help --json
+tormie agent guide
+tormie agent status
+
+tormie search --query "smaller experiment" --tag Work --limit 5
+tormie search --query "工作" --since 2026-11-01T00:00:00+08:00 --until 2026-12-01T00:00:00+08:00
+tormie read --input-stdin
+tormie context get --query "smaller experiment" --include-memory --byte-budget 12000
+tormie context build --input-stdin
+tormie memory list
+tormie memory search --query "experiment"
+tormie memory read --input-stdin
+```
+
+`--input-stdin` reads one bounded JSON object, never a prompt. Pass a search
+item's `read_args` to `read`; pass `{requests:[...exact read requests]}` for
+batches; wrap a returned `next_requests` array in `{requests: next_requests}`. `context build` takes `{task,refs,byte_budget}` with actual exact source
+refs. Convenience flags and JSON input cannot be mixed. Command schemas document
+nested filters, modes, typed fields, bounds and optional batch inputs. Unknown
+arguments fail before authentication. Data output remains compact JSON even on a TTY;
+errors are JSON on stderr with `code`, `http_status`, `retryable` and `next_action`.
+Invalid CLI input exits 2; operational failures exit 1. No TUI or model call is
+started by knowledge retrieval. `help legacy` retains the older command reference.
+
+`search`, `read`, `on-date`, `related`, `terms`, `stats`, `notes browse`, and
+`context build` use the existing shared card tools. `--agent ID` narrows calls
+through the selected owned Agent's saved tool policy; without it a scoped API
+token uses its reviewed account read grant. An interactive session uses its
+account library authority explicitly. Missing/changed service capabilities do
+not silently fall back to older, weaker retrieval. New operations verify the
+current identity and pin that UUID on every data request.
+
+Follow `next_cursor` even on empty candidate pages. Exact reads return
+`next_read` / `next_requests`; Memory reads return `next_offset` (Unicode code
+points). Memory list/search return `read_args` including the required content
+revision. Stale revisions/cursors require rediscovery. Only enabled Memory
+with currently valid sources is projected; original inputs, transcripts and
+interpretations remain separate. The CLI does not compile or write Memory.
+
+`context get` retrieves one page, builds a transient exact-source excerpt pack
+and reports candidate coverage/cursor plus omissions. Run `tormie` with the returned `search.recovery.argv` array and pipe
+`search.recovery.input` to stdin to recover budget-omitted candidates on the same
+page before advancing `search.next_cursor`. Its argv pins the service origin and
+expected account; its input retains the selected Agent policy. Keep the same
+protected token environment and do not execute it by evaluating a shell string. Optional Memory is a
+separate derived layer. The requested CLI total budget is 2–32 KiB (JSON bytes),
+while the existing service caps its context tool at 4,000 bytes; increasing the
+CLI envelope does not widen that service cap. Memory removed for budget reports
+`truncated` and `restart_required`; inspect it separately instead of claiming
+exhaustion. Search/read tool results retain their existing structural budgets.
+Semantic/hybrid still reports lexical fallback, not embedding-based recall.
+
+See [the portable Agent Skill](../../skills/tormie-cli/SKILL.md) for the full
+search → exact read → context → cite workflow. Terminal-capable Tormie and
+third-party Agents can use the installed CLI with their own grants. Cloud
+Tormie Agents keep using equivalent service tools and admitted Space Memory;
+installing a CLI does not give a cloud runtime a terminal.
+
 ## Import and export
 
 `import flomo --input PATH` defaults to dry-run. It validates the complete ZIP

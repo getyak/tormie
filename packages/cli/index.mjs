@@ -6,6 +6,8 @@ import { importFlomo } from '../importer/index.mjs';
 import { exportWorkspace } from './export.mjs';
 import { runHarness } from './harness.mjs';
 import { workspaceStatus } from './workspace.mjs';
+import { runKnowledgeCli } from './knowledge.mjs';
+import { CliError, errorResult } from './catalog.mjs';
 
 const HELP = `Tormie CLI — local and remote account-scoped API client
 
@@ -51,6 +53,8 @@ export function parseArgs(args) {
 function required(flags, name) { if (!flags[name]) throw new Error(`Provide --${name}.`); return flags[name]; }
 function integer(value, fallback) { const n = value === undefined ? fallback : Number(value); if (!Number.isInteger(n) || n < 1 || n > 100) throw new Error('Page and batch limits must be 1–100.'); return n; }
 export async function runCli(args, { client, stdin = process.stdin } = {}) {
+  const modern = await runKnowledgeCli(args, { client, stdin, legacyHelp: HELP });
+  if (modern.handled) return modern.result;
   const { words: [group, command], flags } = parseArgs(args);
   if (!group || flags.help || group === 'help') return { help: HELP };
   if (flags['token-stdin'] && flags['password-stdin']) throw new Error('Use stdin for either the bearer token or password.');
@@ -104,10 +108,10 @@ export async function runCli(args, { client, stdin = process.stdin } = {}) {
 if (process.argv[1] && existsSync(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     const result = await runCli(process.argv.slice(2));
-    process.stdout.write(result.secret !== undefined ? result.secret : result.help ?? JSON.stringify(result, null, 2) + '\n');
+    process.stdout.write(result.secret !== undefined ? result.secret : result.help ?? JSON.stringify(result) + '\n');
   } catch (error) {
     // Known messages contain no note bodies, paths from ZIPs or credentials.
-    process.stderr.write(JSON.stringify({ error: error?.name === 'AssertionError' ? 'Harness verification failed.' : error.message }) + '\n');
-    process.exitCode = 1;
+    process.stderr.write(JSON.stringify(errorResult(error)) + '\n');
+    process.exitCode = error instanceof CliError && error.status === 400 ? 2 : 1;
   }
 }
