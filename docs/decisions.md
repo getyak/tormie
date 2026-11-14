@@ -309,3 +309,7 @@ The owner requested a deeper settings refinement using flomo's simplicity as a r
 ## November 14, 2026 — Conversation navigation follows the visible page
 
 The owner reported a local Web conversation with Notes incorrectly selected and crowded controls. The agent-selected repair gives expanded navigation a Conversations entrance, keeps collapsed-rail access in More, distinguishes full conversations from note panels and overlays, and aligns the page to its actual host frame. Departure requires confirmed retention; both original drafts remain mounted or recoverable. See the [implementation and verification record](conversation-layout-2026-11-14.md).
+
+## November 14, 2026 — Stable shared page transitions
+
+The owner reported unstable loading while switching pages. The shared desktop now waits for its complete appearance before mounting, exposes a recoverable opening state, retains one readiness promise across retries, and treats superseded navigation and Inspector continuations as retired work. Search controls stay mounted while directory results refresh. Original text and existing authorization remain unchanged. See the [implementation and verification record](web-transitions-2026-11-14.md).

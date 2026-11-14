@@ -92,7 +92,10 @@ for(const engine of [chromium,webkit]){
 
 test('switching from Notes to an Agent finishes recording before hiding its controls',async t=>{
  const {page,context,capture}=await fixture(t,chromium);await context.grantPermissions(['microphone']);await capture.fill('Synthetic recording caption');
+ // Retention needs a real nonempty original, rather than incidental navigation latency.
+ await page.evaluate(()=>{const Recorder=MediaRecorder;window.MediaRecorder=class extends Recorder{constructor(...args){super(...args);this.addEventListener('dataavailable',event=>{if(event.data?.size)window.syntheticVoiceHasData=true;});}};});
  await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByText('Recording voice · Finish keeps the original draft.',{exact:true}).waitFor();
+ await page.waitForFunction(()=>window.syntheticVoiceHasData===true);
  await openAgent(page);await page.locator('#sidebar-nav-records').click();await capture.waitFor();
  assert.equal(await page.getByRole('button',{name:'Finish recording',exact:true}).count(),0);
  assert.equal(await capture.innerText(),'Synthetic recording caption');
