@@ -32,4 +32,3 @@ export const cardToolDefinitions = [
   definition(CARD_TOOL_NAMES[9], 'Run a synchronous JavaScript function body with explicit return over exact admitted note snapshots. The immutable notes array contains {ref,text,captured_at,tags,kind}. No computer files, credentials, imports or network are available. Results are derived and coverage describes only the supplied batch, never the whole library.', {code:{type:'string',maxLength:16384},refs:schemaRefs}, ['code','refs']),
   definition(CARD_TOOL_NAMES[10], 'Count current visible notes within the granted scope using metadata only. Originals and transcripts count once; Trash and historical versions are excluded. Returns no source text or record IDs.', {filters:filterSchema})
 ];
-
