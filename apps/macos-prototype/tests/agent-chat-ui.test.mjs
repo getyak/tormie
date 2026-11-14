@@ -80,7 +80,7 @@ for(const engine of [chromium,webkit])test(engine.name()+': an active local repl
  assert.equal(await page.locator('.message.assistant').count(),1);assert.equal(await page.locator('.reply-state').innerText(),'Working');
  assert.doesNotMatch(await page.locator('.conversation').innerText(),/has this record|reply will appear|Completed|on My Mac/);
  assert.equal(await page.locator('.message-details[open]').count(),0);
- await page.locator('.message-details > summary').click();assert.equal(await page.locator('.message-details[open]').count(),1);
+ await page.locator('.message-details > summary').click();assert.equal(await page.locator('.message-details[open]').count(),1);await page.locator('.message-details > summary').click();
  state.runs.at(-1).status='completed';thread.messages.at(-1).text='You have 42 notes.';
  await page.evaluate(next=>window.emitSyntheticState(next),state);await page.getByText('You have 42 notes.',{exact:true}).waitFor();
  assert.equal(await input.inputValue(),'A draft while waiting.');assert.equal(await page.locator('.reply-state').count(),0);

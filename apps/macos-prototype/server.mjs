@@ -486,6 +486,7 @@ async function drain() {
         // A failed runtime may still be streaming. Retire it before admitting
         // the next message instead of reusing a busy or uncertain process.
         try{if(run.remoteChat||['failed','interrupted'].includes(run.status)){const rpc=sessions.get(run.threadId);sessions.delete(run.threadId);if(rpc)await rpc.terminate();}}
+        catch{run.cleanupError='Local runtime cleanup could not be confirmed.';}
         finally{executionSlots.release(run.id);if(run.executionSuspended!==undefined)run.executionSuspended=false;executingThreads.delete(threadKey);void drain();}
       }
     };
