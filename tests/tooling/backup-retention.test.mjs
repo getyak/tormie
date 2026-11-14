@@ -12,6 +12,8 @@ test('production retention deletes only recognized expired complete snapshots, n
 test('production snapshots write a private crash marker and remove it only after independent verification',async t=>{
  const root=await mkdtemp(join(tmpdir(),'tormie-production-snapshot-'));t.after(()=>rm(root,{recursive:true,force:true}));
  const store=new Store(join(root,'live'));t.after(()=>store.close());const user=store.createUser('staging@example.invalid','synthetic-password');store.createRecord(user.id,{text:'Synthetic snapshot original.'},'original');
+ // The backup manifest records wall-clock time; keep its synthetic snapshot
+ // start in the same supported day instead of expiring this test after Nov 13.
  const at=Date.now(),backups=join(root,'backups'),name='snapshot-'+at;
  const marker={format:'tormie-production-backup-staging-v1',private:true,snapshot:name,created_at:new Date(at).toISOString()};
  const interrupted=join(root,'marked-copy');await backupWorkspace(store.directory,interrupted,{stagingMarker:marker});
