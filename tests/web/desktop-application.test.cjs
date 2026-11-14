@@ -9,6 +9,17 @@ async function current(t,options={}){
  await fixture.context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[]}}));
  await fixture.page.reload();return fixture;
 }
+test('AI note previews show readable words without exposing citation syntax or live links',async t=>{
+ const {page,context,records}=await current(t,{count:1}),id=records[0].id;
+ await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[{record_id:id,run_id:'synthetic-preview',kind:'conversation',conversation_id:'synthetic-discussion',agent_id:'tormie',version:1,status:'complete',text:'**Next step:** walk.\n\nSee [morning note](#tormie-source/'+id+'/1/original_text). <img src="https://example.invalid/private" onerror="window.previewExecuted=true">'}]}}));
+ await page.reload();const preview=page.locator('[data-desktop-work="synthetic-preview"]');await preview.waitFor();
+ const text=await preview.locator('p').innerText();assert.ok(text.startsWith('Next step: walk. See morning note.'));
+ assert.ok(!text.includes('#tormie-source')&&!text.includes('**'));assert.ok(text.includes('<img'));
+ assert.equal(await preview.locator('a,img,script').count(),0);
+ assert.equal(await preview.evaluate(node=>getComputedStyle(node).textAlign),'left');
+ assert.equal(await page.evaluate(()=>window.previewExecuted),undefined);
+ assert.equal((await page.locator('[data-record="'+id+'"] .record-body').innerText()).trim(),records[0].text);
+});
 test('Web enters the common persistent desktop application and reads beyond one page',async t=>{
  const {page}=await current(t);await page.locator('[data-desktop-application]').waitFor({timeout:5000});
  await page.locator('[data-capture-ready]').waitFor();const live=page.getByRole('textbox',{name:'New record',exact:true});await live.waitFor();await page.getByRole('button',{name:'Markdown source',exact:true}).click();const input=page.getByRole('textbox',{name:'New record Markdown source',exact:true});await input.fill('Synthetic retained original 中文  ');

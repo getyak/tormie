@@ -8,6 +8,12 @@ import {icon} from './desktop-icons.mjs';
 import {identityKey,workspaceIdentity} from './workspace-drafts.mjs';
 export const escapeDesktop=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const esc=escapeDesktop;
+function workPreview(text){
+ const template=document.createElement('template');template.innerHTML=desktopMarkdown(text);
+ // Preview words only. The full result owns interactive, verified citations.
+ for(const node of template.content.querySelectorAll('p,li,h1,h2,h3,h4,h5,h6,pre,blockquote,tr,br'))node.append(' ');
+ return template.content.textContent.replace(/\s+/g,' ').trim().slice(0,400);
+}
 
 export function createDesktopNotes({root,host,onDiscuss=()=>{},onReference=onDiscuss,onOriginal=()=>{},onShare=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onError=()=>{}}){
  const owner=identityKey(workspaceIdentity(host.getIdentity())),identity=()=>identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,composing=false,pendingRender=false,pins={},searchTimer,scopeReturn=null,workSerial=0,workFlight=false,localRecords=new Map(),work=[];
@@ -53,7 +59,7 @@ export function createDesktopNotes({root,host,onDiscuss=()=>{},onReference=onDis
   }catch(error){if(current())onError(error);}
  }});
  function mediaMarkup(note){return (note.assets||[]).filter(a=>!String(a.mime_type||'').startsWith('audio/')).map(a=>{const url=esc(host.assetURL(a));return String(a.mime_type||'').startsWith('image/')?`<button type="button" data-desktop-original="${esc(note.id)}" class="desktop-original-image"><img loading="lazy" src="${url}" alt="${esc(a.filename||'Original image')}"></button>`:`<button type="button" data-desktop-original="${esc(note.id)}" class="original-file">${icon('file',16)}${esc(a.filename||'Original attachment')}</button>`;}).join('');}
- function workMarkup(note){return work.filter(item=>item.record_id===note.id).map(item=>`<section class="record-work" aria-label="Agent work on this note"><button type="button" data-desktop-work="${esc(item.run_id)}"><small>${esc(item.agent_name||item.agent_id||'Tormie')} · ${esc(item.status==='complete'?'Completed':item.status)} · v${Number(item.version)}${item.scope==='local'?' · On this Mac':''}</small>${item.text?'<p>'+esc(item.text.slice(0,400))+'</p>':''}<span>${item.status==='complete'?'Read result':'Inspect work'}</span></button></section>`).join('');}
+ function workMarkup(note){return work.filter(item=>item.record_id===note.id).map(item=>`<section class="record-work" aria-label="Agent work on this note"><button type="button" data-desktop-work="${esc(item.run_id)}"><small>${esc(item.agent_name||item.agent_id||'Tormie')} · ${esc(item.status==='complete'?'Completed':item.status)} · v${Number(item.version)}${item.scope==='local'?' · On this Mac':''}</small>${item.text?'<p>'+esc(workPreview(item.text))+'</p>':''}<span>${item.status==='complete'?'Read result':'Inspect work'}</span></button></section>`).join('');}
  function render(){
   if(!current())return;if(composing){pendingRender=true;return;}
   const state=feed.snapshot(),anchor=[...list.querySelectorAll('[data-record]')].find(n=>n.getBoundingClientRect().bottom>scroller.getBoundingClientRect().top),offset=anchor?anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top:0,id=anchor?.dataset.record,top=scroller.scrollTop;
