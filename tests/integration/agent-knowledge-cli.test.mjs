@@ -40,6 +40,17 @@ test('offline discovery gives executable schemas and focused help without API ac
  const {stdout,stderr}=await exec(process.execPath,[entry,'--help'],{env:{...process.env,TORMIE_API_URL:'invalid'},cwd:tmpdir()});
  assert.match(stdout,/context/);assert.match(stdout,/memory/);assert.equal(stderr,'');
 });
+test('CLI stats supports old service totals without widening a selected Agent grant',async t=>{
+ const f=await fixture(t),original=f.client.fetch;let metadataReads=0;
+ f.client.fetch=async(url,options)=>{
+  if(url.includes('/card-tools/call'))return Response.json({error:{code:'invalid_card_tool'}},{status:400});
+  if(url.includes('/records?')){metadataReads++;assert.match(url,/limit=1$/);}
+  return original(url,options);
+ };
+ assert.equal((await runCli(['stats'],{client:f.client})).count,1);assert.equal(metadataReads,1);
+ for(const args of [['stats','--agent','tormie'],['stats','--tag','Work']])await assert.rejects(runCli(args,{client:f.client}),e=>e.code==='invalid_card_tool');
+ assert.equal(metadataReads,1);
+});
 test('invalid and ambiguous arguments fail before network access',async()=>{
  const client={session(){throw Error('Unexpected network access');}};
  for(const args of [['search','--qurey','x'],['search','--limit','no'],['search','--input','{bad'],['read','--id',randomUUID()],['search','--query','a','--query','b'],['help','nonsense'],['search','--input','{"query":"a"}','--query','b']]){
