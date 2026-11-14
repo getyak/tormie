@@ -95,8 +95,9 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   const showList=async()=>{const shelf=page.locator('.conversation-directory');if(!await shelf.evaluate(node=>node.open))await shelf.locator('summary').click();};
   await globalChat();await page.getByRole('heading',{name:'With Tormie'}).waitFor();await showList();
   await page.getByRole('button',{name:'New topic',exact:true}).click();await page.getByLabel('Topic title').fill('Pair of field notes');
+  await page.locator('.topic-optional-notes>summary').click();
   await page.getByLabel('Synthetic field observation',{exact:true}).check();await page.getByLabel('Synthetic second note',{exact:true}).check();
-  await page.getByRole('button',{name:'Discuss together'}).click();await page.getByRole('heading',{name:'Pair of field notes'}).waitFor();
+  await page.getByRole('button',{name:'Start topic'}).click();await page.getByRole('heading',{name:'Pair of field notes'}).waitFor();
   assert.equal(app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE kind='topic'").get().n,0);
   await message.fill('Compare both observations');await page.getByLabel('Ask Tormie to reply',{exact:true}).uncheck();await page.getByRole('button',{name:'Send',exact:true}).click();
   await page.locator('[data-account-messages]').getByText('Compare both observations',{exact:true}).waitFor();

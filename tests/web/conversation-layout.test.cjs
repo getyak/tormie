@@ -61,7 +61,7 @@ for(const engine of [chromium,webkit]){
   assert.equal(await capture.innerText(),'Synthetic original stays in Notes');
  });
  test(`${engine.name()}: full conversations align with the host and keep search, header and Send usable across widths`,async t=>{
-  const {page}=await fixture(t,engine);await openAgent(page);
+  const {page}=await fixture(t,engine);await page.route('**/api/v1/config',async route=>{const response=await route.fetch(),config=await response.json();config.capabilities.ai=true;await route.fulfill({response,json:config});});await page.reload();await page.locator('[data-capture-ready]').waitFor();await openAgent(page);
   const frame=await page.locator('.card-main-frame').boundingBox(),dialog=await page.locator('.web-conversations-page').boundingBox();
   assert.ok(Math.abs(dialog.y-frame.y)<=1,'conversation starts below the host titlebar');
   assert.ok(dialog.y+dialog.height<=900+1,'conversation fits the viewport');
@@ -81,6 +81,7 @@ for(const engine of [chromium,webkit]){
    assert.equal(await page.locator('.web-conversations-page').evaluate(node=>node.matches(':modal')),false);
    const send=await page.getByRole('button',{name:'Send',exact:true}).boundingBox();assert.ok(send.x>=0&&send.x+send.width<=width+1&&send.y>=0&&send.y+send.height<=761);
    assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic draft across window sizes');
+   const option=await page.locator('.conversation-send-options').boundingBox();assert.ok(option.x>=0&&option.x+option.width<=width+1);const composer=await page.locator('.account-conversation').boundingBox();if(composer.width>=600)assert.ok(Math.abs((option.y+option.height/2)-(send.y+send.height/2))<2,'wide conversation uses one tool row '+JSON.stringify({width,composer,option,send}));else assert.ok(option.y>=send.y+send.height,'narrow conversation keeps readable separate options');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    if(width===390)assert.equal(await page.getByRole('button',{name:'Back to notes',exact:true}).isVisible(),true);
   }
@@ -167,3 +168,39 @@ test('a blocked close preserves the conversation and Agent inspector as two read
  await page.getByRole('button',{name:'Close Agent space',exact:true}).click();
  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Open Tormie Agent space');
 });
+
+for(const engine of [chromium,webkit]){
+ test(`${engine.name()}: the collapsed shared rail contains account text and exposes a usable More menu`,async t=>{
+  const {page,capture}=await fixture(t,engine);await capture.fill('Synthetic writing remains while browsing menus');
+  await page.locator('#sidebar-toggle').click();await page.mouse.move(800,20);
+  const rail=page.locator('.shell');await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarState==='rail');
+  assert.equal(await page.locator('.account-row-copy').isVisible(),false);
+  assert.equal(await page.locator('.account-caret').isVisible(),false);
+  await page.locator('#sidebar-more-toggle').click();
+  const menu=page.getByRole('menu',{name:'More',exact:true});await menu.waitFor();
+  assert.equal(await rail.getAttribute('data-sidebar-state'),'rail');
+  for(const item of await menu.getByRole('menuitem').all()){
+   const box=await item.boundingBox();assert.ok(box.x>=60&&box.x+box.width<=1318&&box.y>=0&&box.y+box.height<=900);
+   assert.equal(await item.evaluate(n=>document.elementFromPoint(n.getBoundingClientRect().x+10,n.getBoundingClientRect().y+10)?.closest('[role=menuitem]')===n),true);
+  }
+  await page.locator('#sidebar-more-toggle').press('ArrowDown');assert.equal(await page.getByRole('menuitem',{name:'Write a note',exact:true}).evaluate(n=>n===document.activeElement),true);
+  await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
+  assert.equal(await page.locator('#sidebar-more-toggle').getAttribute('aria-expanded'),'false');
+  await page.locator('[data-desktop-agent=tormie]').click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.locator('#sidebar-more-toggle').click();await menu.waitFor();const settings=page.getByRole('menuitem',{name:'Settings',exact:true});assert.equal(await settings.evaluate(n=>document.elementFromPoint(n.getBoundingClientRect().x+10,n.getBoundingClientRect().y+10)?.closest('[role=menuitem]')===n),true,'menu remains above the conversation page');await settings.click();await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Close workspace',exact:true}).click();
+  assert.equal(await capture.innerText(),'Synthetic writing remains while browsing menus');
+ });
+ test(`${engine.name()}: starting an ordinary topic does not load notes or send a message`,async t=>{
+  const {page}=await fixture(t,engine);await openAgent(page);
+  const reads=[];page.on('request',r=>{if(new URL(r.url()).pathname==='/api/v1/records')reads.push(r.url());});
+  await page.getByRole('button',{name:'New topic',exact:true}).click();
+  const title=page.getByRole('textbox',{name:'Topic title',exact:true});await title.waitFor();
+  assert.equal(await title.evaluate(n=>n===document.activeElement),true);
+  assert.equal(await page.getByRole('searchbox',{name:'Find notes',exact:true}).isVisible(),false);
+  assert.equal(reads.length,0);
+  await title.fill('Synthetic ordinary topic');await title.press('Enter');
+  await page.getByRole('heading',{name:'Synthetic ordinary topic',exact:true}).waitFor();
+  assert.equal(await page.locator('[data-account-messages] .message').count(),0);
+  assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'');
+ });
+}

@@ -110,7 +110,7 @@ export function createSidebarLayout({ getIdentity = () => null, defaultWidth = D
   function enter(event) {
     clearTimeout(leaveTimer); leaveTimer = leaveDeadline = undefined;
     const target=event&&Number.isFinite(event.clientX)?shell.ownerDocument.elementFromPoint(event.clientX,event.clientY):event?.target;
-    if(compactControl(target)){clearTimeout(enterTimer);enterTimer=undefined;return;}
+    if(compactControl(target)||sidebar.querySelector('.sidebar-more[open]')){clearTimeout(enterTimer);enterTimer=undefined;return;}
     if (mode !== 'desktop' || !collapsed || drag || peek || enterTimer) return;
     const owner = identity();
     enterTimer = setTimeout(() => { enterTimer = undefined; if (owner === identity() && mode === 'desktop' && collapsed && !drag) { peek = true; paint(); } }, 140);
@@ -125,7 +125,7 @@ export function createSidebarLayout({ getIdentity = () => null, defaultWidth = D
       if (owner === identity() && !sidebar.matches(':hover') && !sidebar.contains(shell.ownerDocument.activeElement)) { peek = false; paint(); }
     }, delay);
   }
-  function focusIn(event) { if(compactControl(event?.target)){clearTimers();return;} if (mode === 'desktop' && collapsed && !drag) { clearTimers(); peek = true; paint(); } }
+  function focusIn(event) { if(compactControl(event?.target)){clearTimers();return;} if (mode === 'desktop' && collapsed && !drag && event?.target?.matches(':focus-visible')) { clearTimers(); peek = true; paint(); } }
   function pointerDown(event) {
     if (event.button !== 0 || event.isPrimary === false || mode !== 'desktop' || drag) return;
     // Prevent the separator from stealing the editor's focus or native selection.
@@ -205,6 +205,8 @@ export function createSidebarLayout({ getIdentity = () => null, defaultWidth = D
     on(separator, 'pointerdown', pointerDown); on(separator, 'pointermove', pointerMove); on(separator, 'pointerup', pointerUp);
     on(separator, 'pointercancel', pointerCancel); on(separator, 'lostpointercapture', pointerCancel); on(separator, 'keydown', resizeKey);
     on(sidebar, 'pointerenter', enter); on(sidebar, 'pointerleave', leave); on(sidebar, 'focusin', focusIn); on(sidebar, 'focusout', leave);
+    // Pointer focus must not move the pressed rail control before its click.
+    on(sidebar, 'pointerdown', clearTimers);
     on(sidebar, 'pointermove', event=>{if(compactControl(event.target)){clearTimeout(enterTimer);enterTimer=undefined;}});
     on(scrim, 'click', dismiss); on(win, 'resize', syncMode); on(win, 'blur', dismiss); on(shell.ownerDocument, 'keydown', escape); on(shell.ownerDocument, 'keydown', drawerTab);
     observer = new MutationObserver(syncMode); observer.observe(shell, { attributes: true, attributeFilter: ['class'] });
