@@ -5,6 +5,11 @@
 @import url('/desktop-tags.css');
 @import url('/desktop-surface.css');
 @import url('/writing-editor.css');
+:is(#app,#application).common-desktop-root .record-work{margin-top:16px;padding:10px 0 2px 14px;border-left:2px solid #dce4d8}
+:is(#app,#application).common-desktop-root .record-work>button{display:block;width:100%;padding:0;border:0;background:transparent;text-align:left;color:var(--desktop-ink);font:inherit;line-height:1.5;cursor:pointer}
+:is(#app,#application).common-desktop-root .record-work small{color:var(--desktop-muted);font-size:12px}
+:is(#app,#application).common-desktop-root .record-work p{margin:6px 0;overflow-wrap:anywhere}
+:is(#app,#application).common-desktop-root .record-work button>span{color:#455e40;font-size:12px}
 .shell[data-sidebar-state=rail] #sidebar-nav-conversation{display:none}
 :is(#app,#application).common-desktop-root .shell[data-sidebar-mode=drawer][data-sidebar-state=open]>.sidebar,
 :is(#app,#application).common-desktop-root .shell[data-sidebar-state=peek]>.sidebar{z-index:50}

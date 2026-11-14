@@ -9,6 +9,17 @@ async function current(t,options={}){
  await fixture.context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[]}}));
  await fixture.page.reload();return fixture;
 }
+test('AI note previews show readable words without exposing citation syntax or live links',async t=>{
+ const {page,context,records}=await current(t,{count:1}),id=records[0].id;
+ await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[{record_id:id,run_id:'synthetic-preview',kind:'conversation',conversation_id:'synthetic-discussion',agent_id:'tormie',version:1,status:'complete',text:'**Next step:** walk.\n\nSee [morning note](#tormie-source/'+id+'/1/original_text). <img src="https://example.invalid/private" onerror="window.previewExecuted=true">'}]}}));
+ await page.reload();const preview=page.locator('[data-desktop-work="synthetic-preview"]');await preview.waitFor();
+ const text=await preview.locator('p').innerText();assert.ok(text.startsWith('Next step: walk. See morning note.'));
+ assert.ok(!text.includes('#tormie-source')&&!text.includes('**'));assert.ok(text.includes('<img'));
+ assert.equal(await preview.locator('a,img,script').count(),0);
+ assert.equal(await preview.evaluate(node=>getComputedStyle(node).textAlign),'left');
+ assert.equal(await page.evaluate(()=>window.previewExecuted),undefined);
+ assert.equal((await page.locator('[data-record="'+id+'"] .record-body').innerText()).trim(),records[0].text);
+});
 test('Web enters the common persistent desktop application and reads beyond one page',async t=>{
  const {page}=await current(t);await page.locator('[data-desktop-application]').waitFor({timeout:5000});
  await page.locator('[data-capture-ready]').waitFor();const live=page.getByRole('textbox',{name:'New record',exact:true});await live.waitFor();await page.getByRole('button',{name:'Markdown source',exact:true}).click();const input=page.getByRole('textbox',{name:'New record Markdown source',exact:true});await input.fill('Synthetic retained original 中文  ');
@@ -93,4 +104,13 @@ test('receiving intent survives roster refresh and delayed recipient recovery',a
 test('writing begun during late application loading keeps its mounted editor',async t=>{
  const {page,context}=await workspace(t,{count:0});let releaseConfig,releaseEntry,entryArrived;const configGate=new Promise(resolve=>releaseConfig=resolve),entryGate=new Promise(resolve=>releaseEntry=resolve),entryReady=new Promise(resolve=>entryArrived=resolve);t.after(()=>{releaseConfig();releaseEntry();});
  await context.route('**/api/v1/config',async route=>{await configGate;await route.fulfill({json:{auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,ai:false}}});});await context.route('**/browser-desktop-entry.mjs',async route=>{const response=await route.fetch();entryArrived();await entryGate;await route.fulfill({response});});await page.reload({waitUntil:'domcontentloaded'});await page.locator('#captureInput').waitFor();releaseConfig();await entryReady;await page.locator('#captureInput').evaluate(node=>window.retainedLateEditor=node);await page.locator('#captureInput').fill('  Synthetic writing begun during module loading 中文  ');releaseEntry();await page.waitForTimeout(250);assert.equal(await page.evaluate(()=>retainedLateEditor===document.querySelector('#captureInput')),true);assert.equal(await page.locator('#captureInput').inputValue(),'  Synthetic writing begun during module loading 中文  ');assert.equal(await page.locator('[data-desktop-application]').count(),0);
+});
+
+test('AI previews handle truncated citations, table cell boundaries and bounded local output',async t=>{
+ const {page,context,records}=await current(t,{count:1}),id=records[0].id;
+ const rows=[{run_id:'cut',text:'Before [saved note](#tormie-source/'+id.slice(0,8),truncated:true},{run_id:'table',text:'| First | Second |\n|---|---|\n| walk | then rest |'},{run_id:'local',text:'Local result '.repeat(2000),scope:'local'}].map(row=>({record_id:id,version:1,status:'complete',...row}));
+ await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:rows}}));await page.reload();
+ const cut=page.locator('[data-desktop-work="cut"] p');await cut.waitFor();assert.equal(await cut.innerText(),'Before saved note…');
+ assert.equal(await page.locator('[data-desktop-work="table"] p').innerText(),'First Second walk then rest');
+ const local=await page.locator('[data-desktop-work="local"] p').innerText();assert.ok(local.length<=401&&local.endsWith('…'));
 });
