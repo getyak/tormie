@@ -22,3 +22,18 @@ test('legacy local grants refresh in place, including file tools, and fence revo
  assert.equal(reusableInvocationProfile(thread,{...agent,revision:3,instructions:'Changed voice'}),false);
  assert.equal(reusableInvocationProfile(thread,{...agent,revision:3,name:'Renamed Agent'}),false);
 });
+
+test('a queued CLI turn receives only earlier history, excluding itself and later queued words',async()=>{
+ const {admissibleInvocationMessages}=await import('../invocation-profile.mjs');
+ const thread={messages:[{role:'user',runId:'a',text:'First'},{role:'assistant',runId:'a',text:'First answer'},{role:'user',runId:'b',text:'Current'},{role:'assistant',runId:'b',text:''},{role:'user',runId:'c',text:'Future'}]};
+ assert.deepEqual(admissibleInvocationMessages(thread,{}, {beforeRunId:'b'}).map(m=>m.text),['First','First answer']);
+});
+
+
+test('a cancelled queued message stays visible but never enters later CLI replay',async()=>{
+ const {admissibleInvocationMessages}=await import('../invocation-profile.mjs');
+ const messages=[{role:'user',runId:'a',text:'Earlier'},{role:'assistant',runId:'a',text:'Answer'},{role:'user',runId:'b',text:'Cancelled secret instruction'},{role:'assistant',runId:'b',text:''},{role:'user',runId:'c',text:'Current'}];
+ const runs=[{id:'b',status:'cancelled',cancelledBeforeDispatch:true}];
+ assert.deepEqual(admissibleInvocationMessages({messages},{},{runs,beforeRunId:'c'}).map(m=>m.text),['Earlier','Answer']);
+ assert.equal(messages.length,5,'visible human history is preserved');
+});
