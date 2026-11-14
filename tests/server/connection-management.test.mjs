@@ -216,6 +216,21 @@ test('remote setup status rechecks its separate requester and current derived re
  });
 });
 
+test('Agent CLI discovery includes connection and exact-tool reviews without account reads',async()=>{
+ let requests=0;
+ const client=new TormieClient({baseUrl:'https://example.invalid',fetchImpl:async()=>{requests++;throw new Error('Discovery must remain offline.');}});
+ for(const args of [['help','--json'],['agent','guide']]){
+  const discovered=await runCli(args,{client});
+  assert.ok(discovered.legacy_commands.includes('connections catalog|list|propose|status'));
+  assert.ok(discovered.legacy_commands.includes('tools propose'));
+ }
+ const result=await runCli(['help'],{client});assert.match(result.help,/Legacy:.*connections.*tools/);
+ for(const args of [['help','connections'],['connections','catalog','--help'],['help','tools'],['tools','propose','--help']]){
+  const legacy=await runCli(args,{client});assert.match(legacy.help,/connections catalog/);assert.match(legacy.help,/tools propose/);
+ }
+ assert.equal(requests,0);
+});
+
 test('CLI and issued scopes expose durable setup, and management reconstruction preserves pending receipts',async t=>{
  const f=await fixture(t),client=new TormieClient({baseUrl:f.origin,token:f.api});
  const token=await f.request('POST','/tokens',{name:'Synthetic connection client',scopes:['connections:read','connections:write','tools:run']});assert.equal(token.status,201);

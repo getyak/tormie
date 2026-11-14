@@ -43,7 +43,7 @@ export async function runKnowledgeCli(argv,{client,stdin=process.stdin,legacyHel
  if(name==='agent guide'){discover=true;name='';flags.json=true;}
  if(discover){
   if(Object.keys(flags).some(key=>!['help','json'].includes(key)))throw bad();
-  if(!jsonSchema&&(name==='legacy'||['auth','notes','conversations','messages','agent','runs','tokens','import','export','harness','config','sync'].includes(name.split(' ')[0])&&!name.startsWith('notes browse')))return {handled:true,result:{help:legacyHelp}};
+  if(!jsonSchema&&(name==='legacy'||['auth','notes','conversations','messages','agent','runs','connections','tools','tokens','import','export','harness','config','sync'].includes(name.split(' ')[0])&&!name.startsWith('notes browse')))return {handled:true,result:{help:legacyHelp}};
   return {handled:true,result:jsonSchema||flags.json?discovery(name||undefined):{help:help(name||undefined)}};
  }
  if(name==='context')name='context get';

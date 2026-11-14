@@ -438,8 +438,12 @@ import XCTest
     control("message", ["text": newestText])
     launch()
     XCTAssertFalse(app.buttons["records-latest"].isHittable)
-    app.collectionViews.firstMatch.swipeUp()
-    app.collectionViews.firstMatch.swipeUp()
+    // Scroll beyond one viewport before checking the return affordance. A
+    // cancelled synthesized gesture must not leave this preparation halfway.
+    for _ in 0..<4 {
+      if app.buttons["records-latest"].exists { break }
+      app.collectionViews.firstMatch.swipeUp()
+    }
     XCTAssertTrue(app.buttons["records-latest"].waitForExistence(timeout: 8))
     snapshot("records-return-arrow")
     app.buttons["records-latest"].tap()
