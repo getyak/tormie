@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-14 — Responsive local conversations and contained replies
+
+The owner requested continued messaging during Mac Agent work, fewer execution details and contained AI replies. Local Pi/Codex/Claude sends now use a bounded per-conversation queue, with ordered context, cancellation and visible saved messages. Replies use quiet cards and direct short-answer defaults; sources and tool approval remain reachable. The account-hosted route keeps its existing admission contract while allowing draft editing. See [behavior and acceptance boundaries](mac-conversation-responsiveness-2026-11-14.md).
+
 ## 2026-11-14 — Continuous Web note browsing
 
 The owner requested progressive loading without interrupting downward reading. The Web feed now requests the next bounded page about one viewport before the end and appends it to the existing cards. Search and tag scopes use the same continuation. Loaded pages, the reading anchor, mounted originals, text selection and unsent drafts survive continuation and head refreshes. Clearing a tag restores the previous loaded feed. Failed pages wait for an explicit footer retry, and retired scopes or sessions cannot admit late results. This records the Web implementation direction; publication and native distribution require their own verification.
