@@ -8,12 +8,14 @@ export function admittedEvidenceRuns(store,run){
  return (store.data.runs||[]).filter(item=>item.threadId===run.threadId&&(ids?ids.has(item.id):(item.runtimeGeneration||0)===(run.runtimeGeneration||0)));
 }
 
-export function admissibleInvocationMessages(thread,profile,{runs=[],excludeRunId}={}){
+export function admissibleInvocationMessages(thread,profile,{runs=[],excludeRunId,beforeRunId}={}){
  const byId=new Map(runs.map(run=>[run.id,run]));
  let withheld=false;const inadmissible=new Set();
- return thread.messages.slice(thread.runtimeMessageStart||0).filter(message=>{
+ const end=beforeRunId?thread.messages.findIndex(message=>message.runId===beforeRunId):-1;
+ return thread.messages.slice(thread.runtimeMessageStart||0,end<0?undefined:end).filter(message=>{
   if(message.runId===excludeRunId&&excludeRunId!==undefined)return false;
   const run=byId.get(message.runId);
+  if(run?.cancelledBeforeDispatch)return false;
   // Later assistant prose can depend on an earlier tool result even when that
   // later run made no calls. Once evidence is inadmissible, omit that assistant
   // suffix from model replay. The visible conversation is never edited.

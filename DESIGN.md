@@ -1,5 +1,7 @@
 # Tormie design baseline
 
+The November 14 local Mac conversation refinement places AI replies inside quiet 14px-radius paper/sage cards. Keep Agent name, time and one actual pending state; execution details stay collapsed and source/approval controls remain reachable. Continue writing during work, and show locally queued replies explicitly. See [behavior and verification](docs/mac-conversation-responsiveness-2026-11-14.md).
+
 Insight replies can place compact exact-version card links next to their claims. Hover or keyboard focus reveals one readable card preview; clicking opens its cited original or transcript. Keep the floating surface quiet, source dates/versions inspectable and many references demand-loaded. Scope and collection-save review remain separate from reading. See [inline card citations](docs/card-citation-previews-2026-11-12.md) for implementation and verification boundaries.
 
 The November 12 phone Agent selector pages one contact at a time, with an adjacent preview. A settled swipe changes the recipient; tapping and the full picker remain available. Offline Mac contacts use gray marks plus a text status, preserve readable history and explain disabled sending. Message reply gestures and Notes paging retain their existing boundaries. See [the approved direction](docs/superpowers/specs/2026-11-12-mobile-local-agents-design.md) and [delivery evidence](docs/mobile-local-agents-2026-11-12.md).

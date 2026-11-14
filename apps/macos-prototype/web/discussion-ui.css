@@ -1,4 +1,4 @@
-/* One identity, one cited original, an uninterrupted reading surface. */
+/* Content leads; each reply keeps its identity and inspectable evidence. */
 .workspace[data-discussion-mode] > .inspector { border:0;background:#fff;min-height:0; }
 .inspector .inspector-heading { padding:24px 26px 16px;flex:none;border:0; }
 .discussion-header { display:flex;align-items:center;justify-content:space-between;gap:12px; }
@@ -27,8 +27,14 @@
 .inspector .conversation > * { max-width:720px;margin-inline:auto; }
 .inspector .discussion-earlier { font-size:11px;line-height:1.6;color:#7b806c;padding:0 0 15px;margin-top:0; }
 .inspector .message { margin:0 auto 30px;padding:0;border:0;background:transparent; }
-.inspector .message-head { display:flex;gap:8px;font-size:10px;line-height:1.5;color:#828c80;margin-bottom:13px;font-weight:400; }
-.inspector .message .markdown { font-size:15px;line-height:1.85;color:#344038;overflow-wrap:anywhere; }
+.inspector .message.assistant { box-sizing:border-box;padding:16px 18px;border:1px solid #e3e8e3;border-radius:14px;background:#f8faf8;margin-bottom:20px; }
+.inspector .message-head { display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:11px;line-height:1.5;color:#66736b;margin-bottom:10px;font-weight:400; }
+.inspector .reply-author { color:#375a4b;font-weight:600; }
+.inspector .message-head time { margin-left:auto;font-variant-numeric:tabular-nums; }
+.inspector .reply-state { display:inline-flex;align-items:center;gap:6px; }
+.inspector .message-head .icon-button { width:28px;height:28px;min-height:28px; }
+.inspector .message.assistant .markdown > :last-child { margin-bottom:0; }
+.inspector .message .markdown { font-size:15px;line-height:1.65;color:#344038;overflow-wrap:anywhere; }
 .inspector .markdown p { margin:0 0 1.1em; }
 .inspector .markdown h1 { font-size:22px;line-height:1.45;margin:8px 0 18px; }
 .inspector .markdown h2 { font-size:18px;line-height:1.5;margin:26px 0 12px; }
@@ -37,7 +43,8 @@
 .inspector .message.user { margin-left:auto;max-width:min(90%,640px);padding:14px 17px 2px;border-radius:14px;background:#f3f6ef; }
 .inspector .message.user .message-head { margin-bottom:6px; }
 .inspector .run-status { flex-wrap:wrap;margin:0 0 16px;font-size:12px; }
-.inspector .message-details { margin-top:18px;font-size:11px;color:#788477; }
+.inspector .message-details { margin-top:10px;font-size:11px;color:#66736b; }
+.inspector .message.assistant:has(.message-head + .message-details) .message-details { margin-top:0; }
 .inspector .message-details > summary { list-style:none;cursor:pointer;display:flex;align-items:center;gap:4px;width:max-content;padding:4px 0; }
 .inspector .message-details > summary::-webkit-details-marker { display:none; }
 .inspector .message-details[open] > summary svg { transform:rotate(90deg); }
@@ -48,7 +55,7 @@
 .inspector .reply-composer { padding:14px 15px 12px;border:1px solid #e6eae0;border-radius:15px;background:#f8faf5;box-shadow:none; }
 .inspector .reply-composer:focus-within { border-color:#89a58a;box-shadow:0 0 0 1px #89a58a25; }
 .inspector .reply-composer textarea { appearance:none;-webkit-appearance:none;display:block;width:100%;min-height:62px;height:76px;max-height:180px;resize:vertical;border:0;outline:0;background:transparent;color:#344038;font-size:14px;line-height:1.75;padding:0;margin:0 0 8px; }
-.inspector .reply-composer textarea::placeholder { color:#879180; }
+.inspector .reply-composer textarea::placeholder { color:#66736b; }
 .inspector .reply-actions { align-items:flex-end;gap:8px;margin:0; }
 .inspector .reply-recipient-area { min-width:0;flex:1; }
 .inspector .reply-hint { font-size:10px;line-height:1.5; }
