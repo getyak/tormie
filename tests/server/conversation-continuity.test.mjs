@@ -70,6 +70,28 @@ test('a confirmed remote answer enters the next cloud responders causal context'
  assert.match(JSON.stringify(context.messages),/Pi/);
 });
 
+test('shared greetings publish only after the complete reply passes grounding',t=>{
+ const f=fixture(t),conversation=f.agents.sharedConversation(f.user);
+ for(const [index,text,allowed]of [[1,'Hi! I’m here.',true],[2,'Hi! You always work best late at night.',false]]){
+  const message=f.store.createMessage(f.user,{conversation_id:conversation.id,text:'hi'},'greeting-'+index);
+  const run=f.runs.insert(f.user,{kind:'conversation',message_id:message.id,conversation_id:conversation.id});
+  f.store.db.prepare("UPDATE runs SET status='running',lease=? WHERE id=?").run(randomUUID(),run.id);
+  const row=f.runs.owned(f.user,run.id),input=JSON.parse(row.input);
+  f.runs.progress(row,input,'Hi!',{});
+  assert.equal(f.runs.get(f.user,run.id).partial_text,'');
+  f.runs.progress(row,input,text,{});
+  assert.equal(f.runs.get(f.user,run.id).partial_text,'');
+  f.runs.complete(row,input,text,{});
+  const completed=f.runs.get(f.user,run.id);
+  assert.equal(completed.status,'complete');
+  assert.equal(completed.grounding.state,'unavailable');
+  assert.equal(completed.partial_text===text,allowed);
+  assert.equal(completed.grounding.response_basis==='brief_acknowledgement',allowed);
+  const answer=f.store.listMessages(f.user,{conversation_id:conversation.id}).messages.find(item=>item.id===completed.message_id);
+  assert.deepEqual(answer.sources,[]);
+ }
+});
+
 test('shared admission keeps later remote or cloud sends from overtaking an existing turn',t=>{
  const f=fixture(t),session=sha(f.store.issueSession(f.user).token),host=randomUUID(),local=randomUUID();
  f.hosts.registerHost(f.user,session,{host_id:host,name:'Synthetic Mac',agents:[{id:local,name:'Pi',kind:'pi',revision:1,enabled:true,ready:true,busy:false}]});
