@@ -16,9 +16,10 @@ permission or replay previously saved messages.
 ## Configuration and verification
 
 The local preview now uses the existing service's DeepSeek configuration.
-Only the necessary DeepSeek fields were read into process memory; unrelated
-service credentials, production data and audio-provider configuration were not
-copied. No credentials were added to source, client assets, logs or this record.
+Only the necessary DeepSeek fields were passed to the local preview process
+environment; unrelated service credentials and audio-provider configuration
+were not forwarded, and production data was not copied. No credentials were
+added to source, client assets, logs or this record.
 The existing local database, messages and browser session were retained.
 
 An independent synthetic account with no records exercised the real HTTP
