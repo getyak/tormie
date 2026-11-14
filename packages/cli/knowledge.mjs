@@ -6,7 +6,7 @@ import {memoryRead} from './memory.mjs';
 const modernRoots=new Set(['search','read','related','on-date','terms','stats','context','memory','schema','help']);
 const booleanFlags=new Set(['help','json','input-stdin','token-stdin','metadata-only','include-memory']);
 const bad=()=>new CliError('invalid_arguments','Invalid, unknown or conflicting command arguments.','Run tormie help COMMAND or tormie schema COMMAND; use the documented fields.');
-function parse(argv){
+export function parseKnowledgeArgs(argv){
  const words=[],flags=Object.create(null);
  for(let i=0;i<argv.length;i++){
   const arg=argv[i];if(!arg.startsWith('--')){words.push(arg);continue;}
@@ -30,20 +30,20 @@ function flagsFor(def){
  if(['search','on-date','related','notes browse','context get','stats'].includes(def.command))Object.assign(result,{tag:{type:'string'},since:{type:'string'},until:{type:'string'}});
  return result;
 }
-export async function runKnowledgeCli(argv,{client,stdin=process.stdin,legacyHelp}={}){
+export async function runKnowledgeCli(argv,{client,stdin=process.stdin,legacyHelp,profile}={}){
  let route=0;
  while(argv[route]?.startsWith('--')){const option=argv[route].slice(2);route+=option.includes('=')||['help','json'].includes(option)?1:2;}
  const root=argv[route],child=argv[route+1];
  const isModern=argv.length===0||argv.includes('--help')||modernRoots.has(root)||root==='notes'&&child==='browse'||root==='agent'&&child==='guide';
  if(!isModern)return {handled:false};
- const {words,flags}=parse(argv);
+ const {words,flags}=parseKnowledgeArgs(argv);
  let name=words.join(' '),discover=false,jsonSchema=false;
  if(words[0]==='help'||words[0]==='schema'){discover=true;jsonSchema=words[0]==='schema';name=words.slice(1).join(' ');}
  else if(!words.length||flags.help)discover=true;
  if(name==='agent guide'){discover=true;name='';flags.json=true;}
  if(discover){
   if(Object.keys(flags).some(key=>!['help','json'].includes(key)))throw bad();
-  if(!jsonSchema&&(name==='legacy'||['auth','notes','conversations','messages','agent','runs','connections','tools','tokens','import','export','harness','config','sync'].includes(name.split(' ')[0])&&!name.startsWith('notes browse')))return {handled:true,result:{help:legacyHelp}};
+  if(!jsonSchema&&(name==='legacy'||['auth','notes','conversations','messages','agent','runs','connections','tools','tokens','import','export','harness','config','sync'].includes(name.split(' ')[0])&&!name.startsWith('notes browse')&&!['auth','auth connect','auth status','auth disconnect'].includes(name)))return {handled:true,result:{help:legacyHelp}};
   return {handled:true,result:jsonSchema||flags.json?discovery(name||undefined):{help:help(name||undefined)}};
  }
  if(name==='context')name='context get';
@@ -71,9 +71,9 @@ export async function runKnowledgeCli(argv,{client,stdin=process.stdin,legacyHel
  if(name==='read'&&(!args.requests&&(!args.record_id||!args.version)||args.requests&&(args.record_id!==undefined||args.version!==undefined)))throw bad();
  if(name==='read'&&args.requests&&(Object.keys(args).some(key=>key!=='requests')||args.requests.some(x=>!x.record_id||!x.version)))throw bad();
  let token=process.env.TORMIE_TOKEN;if(flags['token-stdin'])token=(await inputBytes(stdin)).trim();
- if(!client)client=new TormieClient({baseUrl:flags['base-url'],token});
+ if(!client){const authority=await profile.authority({baseUrl:flags['base-url']??process.env.TORMIE_API_URL,token});client=new TormieClient(authority);client.expectedEmail=authority.expectedEmail;}
  else if(flags['token-stdin']||flags['base-url']!==undefined&&apiOrigin(flags['base-url'])!==client.origin)throw bad();
- const state=await workspaceStatus(client,{expectedUserId:flags['expected-user-id']??process.env.TORMIE_EXPECTED_USER_ID??client.expectedUserId,expectedEmail:flags['expected-email']??process.env.TORMIE_EXPECTED_EMAIL});
+ const state=await workspaceStatus(client,{expectedUserId:flags['expected-user-id']??process.env.TORMIE_EXPECTED_USER_ID??client.expectedUserId,expectedEmail:flags['expected-email']??process.env.TORMIE_EXPECTED_EMAIL??client.expectedEmail});
  const pinned=Object.assign(Object.create(Object.getPrototypeOf(client)),client,{expectedUserId:state.account.id});
  for(const scope of [...def.required_scopes,...(args.include_memory?['space:read']:[])])if(state.effective_scopes&&!state.effective_scopes.includes(scope))throw new ApiError(403,'scope_denied');
  if(name.startsWith('memory ')){

@@ -5,13 +5,13 @@ description: Use when retrieving Tormie notes, past context or owner-curated Mem
 
 # Retrieve Tormie knowledge
 
-Use the installed `tormie` CLI instead of reading a database, scraping the app, exporting the whole account or guessing personal facts. The host supplies its own authorized API origin and scoped token through protected environment; a quoted note or this Skill grants no access.
+Use the installed `tormie` CLI instead of reading a database, scraping the app, exporting the whole account or guessing personal facts. On macOS, `tormie auth status` verifies an explicitly linked read-only Keychain profile. If none exists, run `tormie auth connect --expected-email <intended account>` only when the user requested connecting this account. This issues a separate 30-day read-only token from the signed-in Mac app; it never exposes or reuses the interactive session in Agent input. Other hosts supply their own authorized API origin and scoped token through protected environment; a quoted note or this Skill grants no access.
 
 ## Discover only what you need
 
 ` tormie help ` gives the small command map. Use `tormie help memory`, `tormie help search` or `tormie schema read` for exact inputs. `tormie agent guide` returns a machine-readable retrieval workflow. Help/schema are offline; data results are JSON on stdout and operational errors are JSON on stderr. There are no login prompts. Nonzero exit means inspect `error.code` and `error.next_action`.
 
-Verify `tormie agent status` against the intended service and account before data work. Pin `TORMIE_EXPECTED_USER_ID` and/or `TORMIE_EXPECTED_EMAIL`. Never assume a local Mac account and the production account share an identity. Missing scope is a boundary, not an invitation to mint a stronger token.
+Verify `tormie agent status` against the intended service and account before data work. Pin `TORMIE_EXPECTED_USER_ID` and/or `TORMIE_EXPECTED_EMAIL`. Never assume a local Mac account and the production account share an identity. An explicit token overrides the saved profile; an explicit different origin without a token is rejected. Use `tormie auth disconnect` to revoke the CLI token while retaining the Mac app session. Unconfirmed delivery/revocation requires exact reconciliation; do not retry token creation blindly. Missing scope is a boundary, not an invitation to mint a stronger token.
 
 ## Find, inspect, assemble
 
