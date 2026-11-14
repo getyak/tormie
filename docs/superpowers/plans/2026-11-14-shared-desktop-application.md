@@ -1,6 +1,6 @@
 # Shared Desktop Application Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Render the same account workspace and core interactions in Web and Mac from one maintained controller.
 
@@ -29,31 +29,33 @@
 
 ### 1. Shared state and continuous reading
 
-- [ ] Add failing service-backed tests for append paging, tag/search retirement and source-version preservation.
-- [ ] Implement common reading state and Notes controller using service record shapes and host request/drafts.
-- [ ] Add common card actions, versioned inline editor, device pins and related reads; verify tests.
+- [x] Add failing service-backed tests for append paging, tag/search retirement and source-version preservation.
+- [x] Implement common reading state and Notes controller using service record shapes and host request/drafts.
+- [x] Add common card actions, versioned inline editor, device pins and related reads; verify tests.
 
 ### 2. Persistent capture and explicit dispatch
 
-- [ ] Add failing tests for exact drafts, original attachments, save receipts, recipient intents and account replacement.
-- [ ] Implement one controller using the existing writing editor, media capture and durable delivery.
-- [ ] Preserve old draft recovery and new-draft ownership; verify tests.
+- [x] Add failing tests for exact drafts, original attachments, save receipts, recipient intents and account replacement.
+- [x] Implement one controller using the existing writing editor, media capture and durable delivery.
+- [x] Preserve old draft recovery and new-draft ownership; verify tests.
 
 ### 3. Shared application and two entries
 
-- [ ] Add failing tests that exercise Web and Mac integrations with the same fixture.
-- [ ] Implement shared shell/navigation and existing account destinations.
-- [ ] Bind browser and Mac ports, service capability and explicit Mac-local escape/return.
-- [ ] Verify identical common markup, geometry, behavior and retained local administration.
+- [x] Add failing tests that exercise Web and Mac integrations with the same fixture.
+- [x] Implement shared shell/navigation and existing account destinations.
+- [x] Bind browser and Mac ports, service capability and explicit Mac-local escape/return.
+- [x] Verify identical common markup, geometry, behavior and retained local administration.
 
 ### 4. Complete resource graph and regression gates
 
-- [ ] Centralize the shared asset manifest and consume it from Web/static cache/Mac packaging.
-- [ ] Verify every transitive resource, reload/recovery and legacy paths.
-- [ ] Run complete required checks and affected Mac suites serially under resource limits.
+- [x] Centralize the shared asset manifest and consume it from Web/static cache/Mac packaging.
+- [x] Verify every transitive resource, reload/recovery and legacy paths.
+- [x] Run complete required checks and affected Mac suites serially under resource limits.
 
 ### 5. Review and delivery
 
-- [ ] Obtain independent code review, fix confirmed critical/important findings and rerun affected checks.
-- [ ] Commit, create a reviewable PR and associate Linear when the connector is available.
-- [ ] Merge only after applicable checks pass; perform authorized rollout and record actual acceptance separately.
+- [x] Obtain independent code review, fix confirmed critical/important findings and rerun affected checks.
+- [x] Commit, create a reviewable PR and associate Linear when the connector is available.
+- [ ] Merge only after applicable checks pass; record source acceptance separately from rollout.
+
+Verification and actual release boundaries: [shared desktop delivery](../../shared-desktop-2026-11-14.md).

@@ -467,18 +467,18 @@ async function boot() {
     else bootRecovery(navigator.onLine ? 'Tormie could not be reached. Your sign-in has been kept. Try again when you’re ready.' : 'You are offline. Your sign-in and queued originals remain on this device. Reconnect to continue.');
   } finally { attempt.finish(); }
 }
+const keepLegacyWriting=()=>$('#workspace')&&(capabilitySession?.touched||$('#captureInput')?.value||$('#chatInput')?.value||state.contexts.length||selectedMedia.length||voiceBlob||mediaRecorder);
 async function activateDesktopApplication(){
  if(desktopApplication||!state.user||!state.config.capabilities?.desktop_application)return;
  const owner=state.epoch;if(desktopOpening?.owner===owner)return desktopOpening.promise;
  const promise=(async()=>{
-  clearInterval(refreshTimer);state.request++;state.messageRequest++;
   const {mountBrowserDesktop}=await import('./browser-desktop-entry.mjs');if(owner!==state.epoch||!state.user)return;
-  clearInterval(refreshTimer);state.request++;state.messageRequest++;
+  if(keepLegacyWriting()){void attachWorkspaceCapabilities(owner).catch(error=>notice(error.message));return;}
   await sharedBrowserWorkspace?.prepareBoundary();if(owner!==state.epoch)return;
-  onboardingGuide?.dispose();assistantChat?.dispose();chatTools?.dispose();cardWorkspace?.dispose();workspaceLayout?.dispose?.();
-  const opened=await mountBrowserDesktop({root:$('#application'),getIdentity:()=>state.user?{origin:location.origin,userId:state.user.id,generation:state.epoch}:null,request,user:state.user,config:state.config,onError:error=>notice(error.message),onRecovery:deviceDataSettings,onResume:async()=>{await refreshOutbox();await flushOutbox();if(Date.now()-state.sessionVerifiedAt>=86400000){await request('/auth/session');state.sessionVerifiedAt=Date.now();}},
+  const opened=await mountBrowserDesktop({root:$('#application'),beforeMount:()=>{if(owner!==state.epoch||keepLegacyWriting())return false;recordContinuation?.dispose();recordContinuation=null;voiceRecords.reset();clearInterval(refreshTimer);state.request++;state.messageRequest++;onboardingGuide?.dispose();assistantChat?.dispose();chatTools?.dispose();cardWorkspace?.dispose();workspaceLayout?.dispose?.();return true;},getIdentity:()=>state.user?{origin:location.origin,userId:state.user.id,generation:state.epoch}:null,request,user:state.user,config:state.config,onError:error=>notice(error.message),onRecovery:deviceDataSettings,onResume:async()=>{await refreshOutbox();await flushOutbox();if(Date.now()-state.sessionVerifiedAt>=86400000){await request('/auth/session');state.sessionVerifiedAt=Date.now();}},
    onSignOut:async()=>{await desktopApplication?.prepareClose();await request('/auth/logout',{method:'POST',body:{}});desktopApplication?.dispose();desktopApplication=null;state.epoch++;state.user=null;api.bindUser(null);authGate();}
   });
+  if(!opened){if(owner===state.epoch){startPolling();void attachWorkspaceCapabilities(owner).catch(error=>notice(error.message));}return;}
   if(owner!==state.epoch){opened.dispose();return;}desktopApplication=opened;await opened.ready;await refreshOutbox();void flushOutbox();
  })();desktopOpening={owner,promise};try{await promise;}finally{if(desktopOpening?.promise===promise)desktopOpening=null;}
 }
@@ -490,7 +490,8 @@ function acceptWorkspaceConfiguration(session, outcome) {
   state.config = outcome.value;
   // A discovered configuration must never retire an already mounted editor.
   // The next account open/reload adopts the common shell.
-  if(state.config.capabilities?.desktop_application&&!$('#workspace')){void activateDesktopApplication().catch(error=>notice(error.message));return;}
+  const retainWriting=keepLegacyWriting();
+  if(state.config.capabilities?.desktop_application&&!retainWriting){void activateDesktopApplication().catch(error=>notice(error.message));return;}
   const label = $('#aiAvailability');
   if (label) label.hidden = !!state.config.capabilities?.ai;
   composerControls?.update();

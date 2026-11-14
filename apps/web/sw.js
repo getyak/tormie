@@ -24,7 +24,7 @@ async function desktopResources(fresh=false){
   })();
   try{return await desktopManifest;}catch(error){desktopManifest=null;throw error;}
 }
-self.addEventListener('install',event=>event.waitUntil(desktopResources(true).then(files=>caches.open(CACHE).then(cache=>cache.addAll([...new Set([...ASSETS,...files])]))).then(()=>self.skipWaiting())));
+self.addEventListener('install',event=>event.waitUntil(desktopResources(true).then(files=>caches.open(CACHE).then(cache=>cache.addAll([...new Set([...ASSETS,...files].map(path=>new URL(path,self.registration.scope).href))]))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith(PREFIX)&&key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',event=>{
   const url=new URL(event.request.url);

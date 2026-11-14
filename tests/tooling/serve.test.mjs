@@ -49,7 +49,7 @@ test('service worker installation retains the chat keyboard for offline loading'
   runInNewContext(await (await fetch(origin + '/sw.js')).text(), { self, caches, URL, fetch });
   events.get('install')({ waitUntil: promise => { installed = promise; } });
   await installed;
-  assert.ok(cached.includes('/chat-keyboard.mjs'));
+  assert.ok(cached.includes('/chat-keyboard.mjs'));assert.ok(cached.includes('/desktop-application.mjs'));assert.equal(cached.length,new Set(cached).size,'Cache.addAll rejects duplicate canonical URLs');
 });
 
 test('shutdown closes an active upgraded caption connection before waiting for HTTP drain', { timeout: 3000 }, async t => {
