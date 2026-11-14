@@ -42,7 +42,7 @@ import { DraftRetention } from './draft-retention.mjs';
 import { handleAccountAPI } from './account-api.mjs';
 import {AccountCapabilities} from './account-capabilities.mjs';
 import {connectionManagementConnection,invokeConnectionManagement} from './connection-management.mjs';
-import {refreshInvocationProfile,admissibleInvocationMessages,admittedEvidenceRuns} from './invocation-profile.mjs';
+import {refreshInvocationProfile,reusableInvocationProfile,admissibleInvocationMessages,admittedEvidenceRuns} from './invocation-profile.mjs';
 import {HostLocalRemoteBroker,flushHostLocalOutcomes} from './host-local-remote-broker.mjs';
 import {setLocalCapabilityCeiling} from './local-capability-ceiling.mjs';
 import {ExecutionSlots} from './execution-slots.mjs';
@@ -220,7 +220,7 @@ function createAgent(input) {
 
 function findThread(record, agent) {
   const sourceLayer = record.sourceLayer || (record.derivedTranscript ? 'derived_transcript' : 'original_text');
-  let thread = store.data.threads.findLast(t => t.recordId === record.id && t.recordVersion === record.version && (t.sourceLayer || 'original_text') === sourceLayer && t.agentId === agent.id && (agent.kind === 'tormie' || t.agentRevision === agent.revision || agent.accountManifest) && (!t.profile?.skillPaths?.length || t.profile.capabilitySnapshot));
+  let thread = store.data.threads.findLast(t => t.recordId === record.id && t.recordVersion === record.version && (t.sourceLayer || 'original_text') === sourceLayer && t.agentId === agent.id && reusableInvocationProfile(t,agent) && (!t.profile?.skillPaths?.length || t.profile.capabilitySnapshot));
   if (!thread) {
     thread = { id: randomUUID(), recordId: record.id, recordVersion: record.version, originalText: record.text, sourceLayer, capturedAt: record.captured_at || record.createdAt, ...(record.source_hash ? {sourceHash:record.source_hash} : {}), synthetic: record.synthetic === true, agentId: agent.id, agentRevision: agent.revision, profile: agent.kind === 'tormie' ? structuredClone(agent) : freezeCapabilities(store, agent), messages: [], sessionFile: null };
     store.data.threads.push(thread);
@@ -404,6 +404,7 @@ async function execute(run, ownerStore) {
         const name = event.toolName; const path = event.args?.path;
         const label=['tormie_skills','tormie_skill_read','tormie_skills_list'].includes(name)?'Reading selected Skills':name==='tormie_eval'?'Calculating with selected notes':name==='tormie_agents_list'?'Finding Agents':name.startsWith('tormie_conversation')?'Reading authorized conversations':run.remoteChat&&/^tormie_(?:notes|groups|context)_/.test(name)?'Reading authorized notes':name==='read'?'Reading context':name==='write'?'Creating a file':name==='edit'?'Updating a file':'Using a connected service';
         addActivity(run,label,path?basename(path):name,'running');
+        run.activity.at(-1).toolName=name;
         toolCalls.set(event.toolCallId,{args:event.args,activity:run.activity.at(-1),name});
         publish(ownerStore);
       }
@@ -687,7 +688,7 @@ async function route(method, path, input, query, context) {
   if(method==='POST'&&chatMatch){
     const agent=store.require('agents',chatMatch[1]);
     await prepareAccountCapabilities(store,context.epoch,agent);
-    let thread=store.data.threads.findLast(item=>item.direct&&!item.remoteChatID&&item.agentId===agent.id&&(item.agentRevision===agent.revision||agent.accountManifest));
+    let thread=store.data.threads.findLast(item=>item.direct&&!item.remoteChatID&&item.agentId===agent.id&&reusableInvocationProfile(item,agent));
     if(!thread){thread={id:randomUUID(),direct:true,recordId:null,recordVersion:null,agentId:agent.id,agentRevision:agent.revision,profile:agent.kind==='tormie'?structuredClone(agent):freezeCapabilities(store,agent),messages:[]};store.data.threads.push(thread);publish();}
     return {threadId:thread.id,state:snapshot()};
   }

@@ -3,6 +3,7 @@ import {TormieClient,ApiError,apiOrigin} from './client.mjs';
 import {workspaceStatus} from './workspace.mjs';
 import {CliError,globals,aliases,discovery,help,schemaFor} from './catalog.mjs';
 import {memoryRead} from './memory.mjs';
+import {withLibraryStatsCompatibility} from '../knowledge/library-stats.mjs';
 const modernRoots=new Set(['search','read','related','on-date','terms','stats','context','memory','schema','help']);
 const booleanFlags=new Set(['help','json','input-stdin','token-stdin','metadata-only','include-memory']);
 const bad=()=>new CliError('invalid_arguments','Invalid, unknown or conflicting command arguments.','Run tormie help COMMAND or tormie schema COMMAND; use the documented fields.');
@@ -81,7 +82,7 @@ export async function runKnowledgeCli(argv,{client,stdin=process.stdin,legacyHel
   return {handled:true,result:await memoryRead(pinned,name.split(' ')[1],args,agent)};
  }
  if(state.capabilities.card_tools!==true)throw new CliError('capability_unavailable','This service does not advertise shared card tools.','Inspect agent status; update the service before using rich knowledge commands.',503);
- const call=async(tool,input)=>(await pinned.callCardTool(tool,input,{...(agent?{agent}:{}),...(!agent&&state.authentication.kind==='session'?{scope:{kind:'library'}}:{})})).result;
+ const call=async(tool,input)=>(await withLibraryStatsCompatibility({name:tool,args:input,libraryAllowed:!agent,call:()=>pinned.callCardTool(tool,input,{...(agent?{agent}:{}),...(!agent&&state.authentication.kind==='session'?{scope:{kind:'library'}}:{})}),readMetadata:()=>pinned.notes({limit:1})})).result;
  if(def.tool)return {handled:true,result:await call(def.tool,args)};
  const {include_memory,byte_budget=12000,task='',...searchArgs}=args;
  const found=await call('tormie_notes_search',searchArgs);
