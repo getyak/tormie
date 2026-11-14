@@ -15,8 +15,7 @@ swiftc -swift-version 5 -O -framework Cocoa -framework WebKit -framework Authent
 swiftc -swift-version 5 -O -framework Security "$source_root/SessionVault.swift" -o "$bundle_path/Contents/Resources/TormieSessionVault"
 swiftc -swift-version 5 -O -parse-as-library -framework Cocoa "$source_root/UninstallHelper.swift" -o "$bundle_path/Contents/Resources/TormieUninstall"
 cp "$source_root/"*.mjs "$source_root/pi-guard.ts" "$bundle_path/Contents/Resources/prototype/"
-mkdir -p "$bundle_path/Contents/packages/capabilities"
-cp "$source_root/../../packages/capabilities/tool-alias.mjs" "$bundle_path/Contents/packages/capabilities/"
+"$node_path" "$source_root/package-shared-capabilities.mjs" "$bundle_path/Contents/packages/capabilities"
 cp -R "$source_root/web" "$source_root/skills" "$bundle_path/Contents/Resources/prototype/"
 "$node_path" "$source_root/package-cards.mjs" "$bundle_path/Contents/Resources/prototype/card-tool-catalog.json"
 # Package the common studio from its owning source; there is no Mac fork.

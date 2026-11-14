@@ -83,8 +83,9 @@ export class RemoteChatTools{
     const checked=await this.bounded(()=>this.broker.discover());
     if(checked.grounding.needs_retrieval){next='Retrieve relevant notes with an available tool before returning a final personal answer. No note read has been confirmed yet. Return one protocol envelope.';continue;}
     this.check();
-    if(checked.grounding.no_evidence&&!checked.grounding.external_results&&!checked.grounding.tool_errors&&!checked.grounding.conversation_only&&value.no_evidence!==true)return 'No supporting notes were available for this request. I cannot draw a conclusion about your notes from the available evidence.';
-    const prefix=checked.grounding.no_evidence&&!checked.grounding.external_results&&!checked.grounding.tool_errors&&!checked.grounding.conversation_only?'No supporting notes were available for this reply.\n\n':'';
+    const setupMetadata=Number.isSafeInteger(checked.grounding.setup_metadata)&&checked.grounding.setup_metadata>0&&checked.grounding.setup_metadata<=12;
+    if(checked.grounding.no_evidence&&!checked.grounding.external_results&&!setupMetadata&&!checked.grounding.tool_errors&&!checked.grounding.conversation_only&&value.no_evidence!==true)return 'No supporting notes were available for this request. I cannot draw a conclusion about your notes from the available evidence.';
+    const prefix=checked.grounding.no_evidence&&!checked.grounding.external_results&&!setupMetadata&&!checked.grounding.tool_errors&&!checked.grounding.conversation_only?'No supporting notes were available for this reply.\n\n':'';
     const omitted=checked.grounding.reply_omitted_sources||0;
     return prefix+value.text+(omitted?'\n\nSource receipt: '+omitted+' additional inspected sources exceed this reply’s 20-reference display limit. This is a bounded result.':'');
    }
