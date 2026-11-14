@@ -193,3 +193,29 @@ test('clearing a tag selected during a pending search restores only that search'
   release();
   assert.equal(await f.page.locator('[data-record]').filter({ hasText: 'oak' }).count(), 0);
 });
+
+test('clearing a tag cannot briefly restore an acknowledged deletion from its saved feed', async t => {
+  const f = await workspace(t, { count: 70 });
+  f.records.forEach(record => { record.text += ' #Work'; record.tags = ['#Work']; });
+  await f.context.route('**/api/v1/config', route => route.fulfill({ json: { auth: { mode: 'server', providers: { email: true } }, capabilities: { record_trash: true, record_deletion: true, record_tags: true } } }));
+  await f.context.route('**/api/v1/records/*', route => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    const id = new URL(route.request().url()).pathname.split('/').at(-1), index = f.records.findIndex(record => record.id === id);
+    f.records.splice(index,1);
+    return route.fulfill({ json: { deleted: true, record_id: id, version: 1, deleted_at: '2026-11-14T00:00:00Z', expires_at: '2026-11-21T00:00:00Z' } });
+  });
+  await f.page.reload(); await count(f.page,50); await approachEnd(f.page); await count(f.page,70);
+  await f.page.getByRole('button', { name: 'Filter by #Work', exact: true }).first().click(); await count(f.page,50);
+  const card = f.page.locator('[data-record]').first(), id = await card.getAttribute('data-record');
+  await card.locator('[data-card-menu]').click(); await f.page.getByRole('menuitem',{ name:'Delete',exact:true }).click();
+  await f.page.locator(`[data-record="${id}"]`).waitFor({ state:'detached' });
+  let release, started;
+  const gate = new Promise(resolve => { release=resolve; }), waiting = new Promise(resolve => { started=resolve; }); t.after(() => release());
+  await f.context.route('**/api/v1/records?*', async route => {
+    if (new URL(route.request().url()).searchParams.has('tag')) return route.fallback();
+    started(); await gate; return route.fallback();
+  });
+  await f.page.getByRole('button',{ name:'Clear tag filter',exact:true }).click(); await waiting;
+  assert.equal(await f.page.locator(`[data-record="${id}"]`).count(),0);
+  release();
+});

@@ -53,6 +53,10 @@ const recordTrash=createRecordTrash({request,getOwner:()=>JSON.stringify([locati
   // ordinary, searched and tagged pages. A later restore starts a fresh read.
   state.request++;state.busy=false;$('#recordList')?.removeAttribute('aria-busy');
   const visible=state.records.some(item=>recordID(item)===id);state.records=state.records.filter(item=>recordID(item)!==id);
+  if (state.tagReturn?.records?.some(item => recordID(item) === id)) {
+    state.tagReturn.records = state.tagReturn.records.filter(item => recordID(item) !== id);
+    state.tagReturn.total = Math.max(0, state.tagReturn.total - 1);
+  }
   if(visible)state.total=Math.max(0,state.total-1);cardWorkspace?.recordDeleted(id);renderRecords();cardWorkspace?.update();
 },onRestored:async()=>{await loadRecords(state.cursor);},onDeleteConflict:async()=>{await loadRecords(state.cursor);},onError:error=>notice(error.message)});
 
