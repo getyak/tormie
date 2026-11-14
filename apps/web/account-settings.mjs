@@ -8,16 +8,20 @@ import {createCapabilitySettings} from './capability-settings.mjs';
 /** Passwords exist only in the submitted form/request. Provider authorization
  * and native completion are host-owned; this module never handles OAuth tokens. */
 export function createAccountSettings({ root, request, getIdentity, drafts, linkProvider, onNavigate = () => {}, onClose, openExternal, embedded=false, onSignOut, deviceSettings, onDeviceTools }) {
-  let identity = null, disposed = false, revision = 0, config = null, session = null, onboarding = null, busy = false, message = '', mutation = null, storage = drafts;
-  let privacy=null,privacyLoading=false,privacyError='';
+  let identity = null, disposed = false, revision = 0, config = null, session = null, onboarding = null, busy = false, message = '', messageKind = '', mutation = null, storage = drafts;
+  let privacy=null,privacyDraft=null,privacyLoading=false,privacyError='',privacyReviewRequired=false,deleteOpen=false,deleteError='',navigationObserver=null;
   let section='account',passwordOpen=false,guideOpen=false,loading=false,loadError='',guideReady=false;
   let devices=null,devicesLoading=false,devicesError='',confirmation=null,devicesVersion=0,lastDeviceAttempt=0,confirmationFocus='';
   const capabilitySettings=createCapabilitySettings({request:(path,extra)=>call(path,extra),getIdentity,openExternal});
   const options = () => ({ identity: structuredClone(identity), expectedUserID: identity?.userId, expectedOrigin: identity?.origin, expectedGeneration: identity?.generation });
-  function clearSecrets(){root.querySelectorAll('input[type=password]').forEach(input=>{input.value='';});}
+  function clearSecrets(){root.querySelectorAll('input[type=password],[data-account-delete-form] input').forEach(input=>{input.value='';});}
+  function clearTransient(){privacyDraft=null;deleteOpen=false;deleteError='';navigationObserver?.disconnect();navigationObserver=null;}
+  function privacyDirty(){return !!privacy&&!!privacyDraft&&privacyDraft.version===privacy.disclosure.version&&(privacyDraft.ai!==privacy.ai_processing||privacyDraft.voice!==privacy.voice_transcription);}
+  function revealCategory(){const navigation=root.querySelector('.as-nav'),selected=root.querySelector('#as-nav-'+section);if(!navigation||!selected)return;const view=navigation.getBoundingClientRect(),item=selected.getBoundingClientRect();if(item.left<view.left+12)navigation.scrollLeft+=item.left-view.left-12;else if(item.right>view.right-12)navigation.scrollLeft+=item.right-view.right+12;}
+  function cancelDeletion(){if(busy)return;deleteOpen=false;deleteError='';render();root.querySelector('#as-delete-open')?.focus({preventScroll:true});}
   function valid(token = revision) {
     if (disposed || token !== revision) return false;
-    if (!identity || identityKey(identity) !== identityKey(workspaceIdentity(getIdentity()))) { revision++;clearSecrets(); root.replaceChildren(); root.textContent = 'Account changed. Reopen Account.'; return false; }
+    if (!identity || identityKey(identity) !== identityKey(workspaceIdentity(getIdentity()))) { revision++;clearTransient();clearSecrets(); root.replaceChildren(); root.textContent = 'Account changed. Reopen Account.'; return false; }
     return true;
   }
   const monitor = setInterval(() => { if (identity && !disposed&&valid()) updateDevice(); }, 500);
@@ -32,7 +36,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
   }
   function cancelDeviceConfirmation(){const focus=confirmationFocus;confirmation=null;render();root.querySelector('#'+CSS.escape(focus))?.focus({preventScroll:true});}
   function updateDevice(){if(!deviceSettings||!valid())return;const value=deviceSettings.read();const total=root.querySelector('[data-device-total]');if(total&&Number.isFinite(value.total))total.textContent=Number(value.total).toLocaleString()+(value.total===1?' note':' notes');const sync=root.querySelector('[data-device-sync]');if(sync)sync.textContent=value.syncLabel||'Status unavailable';const review=root.querySelector('[data-device-review]');if(review){review.hidden=!value.needsReview;review.textContent='Review '+Number(value.needsReview||0)+(value.needsReview===1?' note':' notes');}const error=root.querySelector('[data-device-error]');if(error){error.textContent=value.error||'';error.hidden=!value.error;}}
-  function status(text) { message = text; const node = root.querySelector('[data-settings-status]'); if (node) node.textContent = text; }
+  function status(text,kind='') { message=text;messageKind=kind;const node=root.querySelector('[data-settings-status]');if(node){node.textContent=text;node.classList.toggle('as-error',kind==='error');} }
   async function call(path, extra = {}, token = revision) {
     if (!valid(token)) throw new Error('Account changed. Reopen Account.');
     const response = await request(path, { ...extra, ...options() });
@@ -45,15 +49,15 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
       if (!valid(token)) return;
       // Run immediately, before any paint, so form credentials are captured only
       // by the deliberate submit and never copied into retained UI state.
-      try { Promise.resolve(operation(e, node, token)).catch(error => { if (valid(token)) status(error.message || 'The action was not confirmed. Try again.'); }); }
-      catch (error) { if (valid(token)) status(error.message || 'The action was not confirmed. Try again.'); }
+      try { Promise.resolve(operation(e, node, token)).catch(error => { if (valid(token)) status(error.message || 'The action was not confirmed. Try again.','error'); }); }
+      catch (error) { if (valid(token)) status(error.message || 'The action was not confirmed. Try again.','error'); }
     }));
   }
   async function act(operation) {
     if (busy || !valid()) return;
     const token = revision; busy = true; render();
     try { await operation(token); }
-    catch (error) { if (valid(token)) status(error.message || 'The action was not confirmed. Try again.'); }
+    catch (error) { if (valid(token)) status(error.message || 'The action was not confirmed. Try again.','error'); }
     finally { if (valid(token)) { busy = false; render(); } }
   }
   function canLink() {
@@ -66,16 +70,64 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     const focus=root.contains(document.activeElement)?document.activeElement.id:null;
     const sameSection=root.querySelector('#as-nav-'+section)?.getAttribute('aria-current')==='page';
     const panelScroll=sameSection?(root.querySelector('.as-panel')?.scrollTop||0):0;
+    const navScroll=sameSection?(root.querySelector('.as-nav')?.scrollLeft||0):null;
     const historyOpen=sameSection&&root.querySelector('.ad-history details')?.open;
+    const disclosureOpen=sameSection?[...root.querySelectorAll('details[data-settings-disclosure][open]')].map(node=>node.dataset.settingsDisclosure):[];
     const user=session?.user,device=deviceSettings?.read();
-    clearSecrets();root.innerHTML=accountSettingsMarkup({section,user,session,config,onboarding,busy,message,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,loading:privacyLoading,error:privacyError,busy}});
+    clearSecrets();root.innerHTML=accountSettingsMarkup({section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
     if(focus)root.querySelector('#'+CSS.escape(focus))?.focus({preventScroll:true});
     if(historyOpen&&root.querySelector('.ad-history details'))root.querySelector('.ad-history details').open=true;
+    for(const id of disclosureOpen){const detail=root.querySelector('[data-settings-disclosure="'+CSS.escape(id)+'"]');if(detail)detail.open=true;}
     root.querySelector('.as-panel')?.scrollTo({top:panelScroll,behavior:'instant'});
-    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device).some(([id])=>id===next))return;section=next;passwordOpen=false;guideOpen=false;confirmation=null;message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});if(section==='devices')void loadDevices();if(section==='privacy')void loadPrivacy();});
+    const navigation=root.querySelector('.as-nav'),selected=root.querySelector('#as-nav-'+section);
+    navigationObserver?.disconnect();
+    if(navigation&&selected){if(navScroll!==null)navigation.scrollLeft=navScroll;else revealCategory();let width=navigation.clientWidth,height=navigation.clientHeight;navigationObserver=new ResizeObserver(()=>{if(width!==navigation.clientWidth||height!==navigation.clientHeight){width=navigation.clientWidth;height=navigation.clientHeight;revealCategory();}});navigationObserver.observe(navigation);}
+    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device).some(([id])=>id===next))return;section=next;passwordOpen=false;guideOpen=false;confirmation=null;deleteOpen=false;deleteError='';message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});if(section==='devices')void loadDevices();if(section==='privacy')void loadPrivacy();});
     bind('[data-privacy-refresh]','click',()=>loadPrivacy());
-    bind('[data-privacy-form]','submit',(event,form)=>{event.preventDefault();if(!privacy||busy)return;const body={ai_processing:form.elements.ai.checked,voice_transcription:form.elements.voice.checked,disclosure_version:privacy.disclosure.version};return act(async token=>{const next=await call('/privacy',{method:'PUT',body},token);privacy=validatePrivacy(next,identity.userId);status('Processing permissions saved. No records were sent by this change.');});});
-    bind('[data-account-delete-form]','submit',(event,form)=>{event.preventDefault();if(busy||form.elements.confirmation.value!=='DELETE')return;return act(async token=>{const result=await call('/auth/account',{method:'DELETE',body:{confirmation:'DELETE'}},token);if(result.deleted!==true)throw new Error('Account deletion was not confirmed.');status('Account deleted. All Tormie sessions and API tokens are revoked.');await onSignOut?.();});});
+    bind('[data-privacy-form] input','change',(_,node)=>{
+      const form=node.form;if(!privacy||busy||privacyLoading||!form?.isConnected||!root.contains(form)||form.dataset.disclosureVersion!==privacy.disclosure.version)return;
+      const draft=privacyDraft||{version:privacy.disclosure.version,ai:privacy.ai_processing,voice:privacy.voice_transcription,editedAi:false,editedVoice:false};
+      if(node.name==='ai'){draft.ai=node.checked;draft.editedAi=node.checked!==privacy.ai_processing;}
+      if(node.name==='voice'){draft.voice=node.checked;draft.editedVoice=node.checked!==privacy.voice_transcription;}
+      privacyDraft=draft;privacyReviewRequired=false;message='';
+      const submit=form.querySelector('button[type=submit]');if(submit)submit.disabled=!privacyDirty();
+      const dirty=form.querySelector('[data-privacy-dirty]');if(dirty)dirty.textContent=privacyDirty()?'Unsaved changes':'Changes apply to this account.';
+      root.querySelector('.as-review-notice')?.remove();status('');
+    });
+    bind('[data-privacy-form]','submit',(event,form)=>{
+      event.preventDefault();if(!privacy||busy||privacyLoading||!privacyDirty()||!form.isConnected||!root.contains(form)||form.dataset.disclosureVersion!==privacy.disclosure.version)return;
+      const body={ai_processing:privacyDraft.ai,voice_transcription:privacyDraft.voice,disclosure_version:privacyDraft.version};
+      return act(async token=>{
+        try{
+          const next=validatePrivacy(await call('/privacy',{method:'PUT',body},token),identity.userId);
+          if(next.disclosure.version!==body.disclosure_version){privacy=next;privacyDraft={version:next.disclosure.version,ai:next.ai_processing,voice:next.voice_transcription,editedAi:false,editedVoice:false};privacyReviewRequired=true;status('');return;}
+          if(next.ai_processing!==body.ai_processing||next.voice_transcription!==body.voice_transcription)throw new Error('The service returned different processing permissions. Review your choices and try again.');
+          privacy=next;privacyDraft={version:next.disclosure.version,ai:next.ai_processing,voice:next.voice_transcription,editedAi:false,editedVoice:false};privacyReviewRequired=false;
+          status('Processing permissions saved. No records were sent by this change.');
+        }catch(error){
+          if(valid(token)&&error.status===409&&error.code==='privacy_disclosure_changed'){
+            privacyDraft=null;privacy=null;privacyReviewRequired=true;await loadPrivacy();
+            if(valid(token))status(privacy?'':'Privacy information changed. Retry privacy settings before saving.');
+          }else throw error;
+        }
+      });
+    });
+    bind('[data-account-delete-open]','click',()=>{if(busy)return;deleteOpen=true;deleteError='';render();});
+    bind('[data-account-delete-cancel]','click',cancelDeletion);
+    bind('[data-account-delete-form] input','input',(_,input)=>{const submit=input.form?.querySelector('[data-account-delete-submit]');if(submit)submit.disabled=busy||input.value!=='DELETE';});
+    bind('[data-account-delete-form]','submit',(event,form)=>{
+      event.preventDefault();if(busy||!deleteOpen||!form.isConnected||!root.contains(form)||form.elements.confirmation.value!=='DELETE')return;
+      form.elements.confirmation.value='';deleteError='';
+      return act(async token=>{
+        try{
+          const result=await call('/auth/account',{method:'DELETE',body:{confirmation:'DELETE'}},token);
+          if(result.deleted!==true)throw new Error('Account deletion was not confirmed.');
+          status('Account deleted. All Tormie sessions and API tokens are revoked.');await onSignOut?.();
+        }catch(error){if(valid(token))deleteError=error.message||'Account deletion was not confirmed. Try again.';throw error;}
+      });
+    });
+    const deleteDialog=root.querySelector('[data-account-delete-dialog]');
+    if(deleteDialog){deleteDialog.addEventListener('cancel',event=>{event.preventDefault();cancelDeletion();});deleteDialog.showModal();if(!busy)deleteDialog.querySelector('[data-account-delete-cancel]')?.focus();}
     bind('[data-devices-refresh]','click',()=>loadDevices());
     bind('[data-device-signout]','click',(_,node)=>{const value=devices?.devices.find(item=>item.id===node.dataset.deviceSignout&&!item.current);if(!value)return;confirmationFocus=node.id;confirmation={id:value.id,name:deviceName(value)};render();});
     bind('[data-device-signout-others]','click',()=>{confirmationFocus='ad-signout-others';confirmation={others:true};render();});
@@ -96,7 +148,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     bind('[data-device-review]','click',()=>deviceSettings.review?.(deviceContext()));
     root.setAttribute('aria-busy', String(busy));
     if (busy) root.querySelectorAll('button:not([data-close-settings]),input,select').forEach(node => { node.disabled = true; });
-    bind('[data-close-settings]', 'click', () => { root.querySelectorAll('input[type=password]').forEach(input => { input.value = ''; }); revision++; if(onClose)onClose();else root.hidden = true; });
+    bind('[data-close-settings]', 'click', () => { root.querySelectorAll('input[type=password]').forEach(input => { input.value = ''; }); clearTransient();revision++; if(onClose)onClose();else root.hidden = true; });
     bind('[data-password-form]', 'submit', (event, form) => {
       event.preventDefault(); if (busy) return;
       const password = form.elements.password.value, confirmation = form.elements.confirmation.value;
@@ -127,7 +179,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
   }
   async function loadPrivacy(){
     if(!valid()||privacyLoading)return;const token=revision;privacyLoading=true;privacyError='';render();
-    try{const next=await call('/privacy',{},token);if(valid(token))privacy=validatePrivacy(next,identity.userId);}
+    try{const next=validatePrivacy(await call('/privacy',{},token),identity.userId);if(valid(token)){const draft=privacyDraft,sameVersion=draft?.version===next.disclosure.version;if(draft&&!sameVersion)privacyReviewRequired=true;privacyDraft={version:next.disclosure.version,ai:sameVersion&&draft.editedAi?draft.ai:next.ai_processing,voice:sameVersion&&draft.editedVoice?draft.voice:next.voice_transcription,editedAi:!!(sameVersion&&draft.editedAi&&draft.ai!==next.ai_processing),editedVoice:!!(sameVersion&&draft.editedVoice&&draft.voice!==next.voice_transcription)};privacy=next;}}
     catch(error){if(valid(token))privacyError=error.message||'Privacy settings could not be loaded.';}
     finally{if(valid(token)){privacyLoading=false;if(section==='privacy')render();}}
   }
@@ -148,9 +200,10 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
   }
   async function open(detail={}) {
     if (disposed) return;
+    clearTransient();clearSecrets();
     identity = workspaceIdentity(getIdentity()); revision++; const token = revision;
     if (!identity) { root.replaceChildren(); root.textContent = 'Sign in to open Account.'; return; }
-    privacy=null;privacyLoading=false;privacyError='';
+    privacy=null;privacyLoading=false;privacyError='';privacyReviewRequired=false;
     devicesVersion++;devices=null;devicesLoading=false;devicesError='';confirmation=null;
     section=settingsSections(deviceSettings).some(([id])=>id===(detail.section||section))?(detail.section||section):'account';passwordOpen=false;guideOpen=false;storage = drafts.forIdentity?.(identity) || drafts; busy = false; message = '';loadError='';loading=true;guideReady=false;session = null; config = null; onboarding = null; render();
     const [configuration,account,progress,retry]=await Promise.allSettled([call('/config',{},token),call('/auth/session',{},token),call('/onboarding',{},token),storage.read('account-settings-onboarding-request')]);
@@ -167,7 +220,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     if(progress.status==='fulfilled')onboarding=progress.value.onboarding;else unavailable.push('Getting started');
     guideReady=progress.status==='fulfilled'&&retry.status==='fulfilled';
     if(retry.status==='fulfilled')mutation=retry.value;else unavailable.push('Guide recovery');
-    loading=false;loadError=unavailable.length?unavailable.join(', ')+' unavailable. You can retry without leaving Settings.':'';message=loadError;render();if(section==='devices'&&session?.user)await loadDevices();if(section==='privacy'&&session?.user)await loadPrivacy();
+    loading=false;loadError=unavailable.length?unavailable.join(', ')+' unavailable. You can retry without leaving Settings.':'';message=loadError;messageKind=loadError?'error':'';render();if(section==='devices'&&session?.user)await loadDevices();if(section==='privacy'&&session?.user)await loadPrivacy();
   }
-  return { open, refresh: open, dispose() { if (disposed) return;capabilitySettings.dispose(); disposed = true; revision++; clearInterval(monitor);clearInterval(deviceMonitor);clearSecrets(); root.replaceChildren(); } };
+  return { open, refresh: open, dispose() { if (disposed) return;capabilitySettings.dispose(); disposed = true; revision++; clearInterval(monitor);clearInterval(deviceMonitor);clearTransient();clearSecrets(); root.replaceChildren(); } };
 }
