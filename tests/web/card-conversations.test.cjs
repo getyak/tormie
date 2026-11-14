@@ -6,9 +6,11 @@ const {join}=require('node:path');
 const {tmpdir}=require('node:os');
 const {randomUUID}=require('node:crypto');
 const {chromium,webkit}=require('playwright');
+// Retain older-service shell compatibility; client-parity exercises both current shipping entries.
+async function legacyShell(page){await page.route('**/api/v1/config',async route=>{const response=await route.fetch(),config=await response.json();config.capabilities.desktop_application=false;await route.fulfill({response,json:config});});}
 
 for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,390]]) {
- test(name+' opens exact card drafts without dispatch, keeps capture and sends to a separate conversation',async t=>{
+ test('legacy entry: '+name+' opens exact card drafts without dispatch, keeps capture and sends to a separate conversation',async t=>{
   const [{createPreviewServer},{createApplication},{configuration}]=await Promise.all([import('../../scripts/serve.mjs'),import('../../server/http.mjs'),import('../../server/config.mjs')]);
   const directory=await mkdtemp(join(tmpdir(),'card-workspace-'));
   let providerCalls=0,failNext=false,holdResponse=null,releaseHeld=null,started=null;
@@ -30,7 +32,7 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   const second=app.store.createRecord(owner,{text:'Synthetic second note'},randomUUID());
   const profile=await mkdtemp(join(tmpdir(),'card-browser-'));
   browser=await engine.launchPersistentContext(profile,{viewport:{width,height:850},serviceWorkers:'block'});t.after(()=>rm(profile,{recursive:true,force:true}));
-  const page=await browser.newPage();page.setDefaultTimeout(5000);
+  const page=await browser.newPage();await legacyShell(page);page.setDefaultTimeout(5000);
   await page.context().addCookies([{name:'tormie_session',value:app.store.issueSession(owner).token,url:origin}]);
 
   const screenshot=label=>process.env.TORMIE_CARD_SCREENSHOTS?page.screenshot({path:join(process.env.TORMIE_CARD_SCREENSHOTS,label+'-'+name+'.png')}):Promise.resolve();
@@ -185,8 +187,8 @@ async function reviewWorkspace(t,{legacy=false}={}) {
  const note=text=>app.store.createRecord(owner,{text},randomUUID());
  const a=note('Synthetic review anchor'),b=note('Synthetic peer choice');
  browser=await chromium.launchPersistentContext(join(dir,'browser'),{viewport:{width:1280,height:900},serviceWorkers:'block'});
- const page=await browser.newPage();page.setDefaultTimeout(5000);
- if(legacy)await page.route('**/api/v1/config',async route=>{const response=await route.fetch(),value=await response.json();delete value.capabilities.conversation_contexts;delete value.capabilities.conversation_context_management;await route.fulfill({response,json:value});});
+ const page=await browser.newPage();await legacyShell(page);page.setDefaultTimeout(5000);
+ if(legacy)await page.route('**/api/v1/config',async route=>{const response=await route.fetch(),value=await response.json();delete value.capabilities.desktop_application;delete value.capabilities.conversation_contexts;delete value.capabilities.conversation_context_management;await route.fulfill({response,json:value});});
  await browser.addCookies([{name:'tormie_session',value:bearer,url:origin}]);
  const writes=[];page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/api/v1/messages')writes.push({body:r.postDataJSON(),key:r.headers()['idempotency-key']});});
  await page.goto(origin);await page.locator('[data-card-menu]').first().waitFor();
@@ -391,7 +393,7 @@ test('previous service keeps an unsupported Reply draft and exact audio Retry ma
  await f.back();await page.locator('[data-card-nav=conversation]').click();
  await page.locator('.conversation-reply-context').getByText(daily.text,{exact:true}).waitFor();assert.equal(await f.msg.inputValue(),'Keep the exact selection');
  // A verified upgrade can now deliver this exact retained draft using the real service.
- await page.unroute('**/api/v1/config');await page.reload();await page.locator('[data-card-nav=conversation]').click();
+ await page.unroute('**/api/v1/config');await legacyShell(page);await page.reload();await page.locator('[data-card-nav=conversation]').click();
  await page.locator('.conversation-reply-context').getByText(daily.text,{exact:true}).waitFor();assert.equal(await f.msg.inputValue(),'Keep the exact selection');
  await page.getByRole('button',{name:'Send',exact:true}).click();
  const sent=page.locator('[data-account-messages] .message').filter({hasText:'Keep the exact selection'});

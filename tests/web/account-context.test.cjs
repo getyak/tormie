@@ -109,7 +109,7 @@ async function fixture(t, { google = false } = {}) {
 }
 
 async function queued(page, owner) {
-  return page.evaluate(async user => { const { Outbox } = await import('/apps/web/outbox.mjs').catch(() => import('/outbox.mjs')); return (await new Outbox().list(user)).map(item => ({ owner: item.userId, status: item.status, text: item.body.text })); }, owner);
+  return page.evaluate(async user => { const { Outbox } = await import('/apps/web/outbox.mjs').catch(() => import('/outbox.mjs')); const {WorkspaceDrafts}=await import('/workspace-drafts.mjs'),{WorkspaceDelivery}=await import('/workspace-delivery.mjs');const identity={origin:location.origin,userId:user,generation:1},drafts=new WorkspaceDrafts({getIdentity:()=>identity}),delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async()=>{throw Error('Read only');}});try{return [...await new Outbox().list(user),...await delivery.list()].map(item=>({owner:item.userId||item.owner.userId,status:item.status==='blocked'?'blocked':'pending',text:item.body.text}));}finally{delivery.dispose();await drafts.close();} }, owner);
 }
 async function signIn(page, user) {
   await page.getByLabel('Email', { exact: true }).fill(user.email);
@@ -128,9 +128,7 @@ test('a real cookie replacement cannot send a stale tab’s queued original into
   await second.getByText('Synthetic account A original.', { exact: true }).waitFor();
   await f.cookieLogin(f.b); await second.reload();
   await second.getByText('Synthetic account B original.', { exact: true }).waitFor();
-  await f.page.locator('#askAfterSave').uncheck();
-  await f.page.locator('#captureInput').fill('Synthetic A-only queued original.');
-  await f.page.locator('#saveCapture').click();
+  await f.page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();await f.page.getByRole('button',{name:'Markdown source',exact:true}).click();await f.page.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('Synthetic A-only queued original.');await f.page.locator('[data-capture-save]').click();
   await f.page.locator('#authForm').waitFor();
   assert.equal(f.app.store.listRecords(f.b.id, {}).total, 1);
   assert.deepEqual(await queued(f.page, f.a.id), [{ owner: f.a.id, status: 'pending', text: 'Synthetic A-only queued original.' }]);
@@ -139,7 +137,7 @@ test('a real cookie replacement cannot send a stale tab’s queued original into
   await signIn(f.page, f.b);
   assert.equal(f.app.store.listRecords(f.b.id, {}).total, 1);
   assert.equal((await queued(f.page, f.a.id)).length, 1);
-  assert.equal(await f.page.locator('#outboxSummary').isVisible(), false);
+  assert.equal(await f.page.locator('.desktop-pending-delivery').isVisible(), false);
 });
 
 test('a delayed 401 from an earlier account cannot clear a newer signed-in workspace', { timeout: 20000 }, async t => {
@@ -153,8 +151,8 @@ test('a delayed 401 from an earlier account cannot clear a newer signed-in works
     started(); await gate;
     await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: { code: 'session_expired', message: 'Synthetic expired session.' } }) }).catch(() => {});
   });
-  await f.page.locator('#searchRecordsButton').click(); await f.page.locator('#queryInput').fill('Synthetic'); await waiting;
-  await f.page.locator('#accountButton').click();
+  await f.page.getByRole('searchbox',{name:'Search your records',exact:true}).fill('Synthetic'); await waiting;
+  await f.page.locator('.account-row[data-desktop-route="settings"]').click();
   await f.page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await f.page.locator('#authForm').waitFor(); await signIn(f.page, f.b);
   release(); await f.page.waitForTimeout(150);
@@ -165,7 +163,7 @@ test('a delayed 401 from an earlier account cannot clear a newer signed-in works
 for (const code of ['user_context_required', 'user_context_mismatch']) test(code + ' clears the current private workspace', { timeout: 20000 }, async t => {
   const f = await fixture(t);
   await f.context.route('**/api/v1/records?*', route => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code, message: 'Synthetic account context changed.' } }) }));
-  await f.page.locator('#searchRecordsButton').click(); await f.page.locator('#queryInput').fill('Synthetic');
+  await f.page.getByRole('searchbox',{name:'Search your records',exact:true}).fill('Synthetic');
   await f.page.locator('#authForm').waitFor();
   assert.equal(await f.page.locator('[data-record]').count(), 0);
   assert.equal(await f.page.getByText('Synthetic account A original.', { exact: true }).count(), 0);
@@ -185,7 +183,7 @@ test('shared original inspection binds asset requests and legacy recovery downlo
   }
   assert.equal(assetRequests.length,3);assert.ok(assetRequests.every(request=>request.headers()['x-tormie-user-id']===f.a.id));
   await f.page.locator('[data-workspace-close]').click();
-  await f.page.locator('#accountButton').click();await f.page.getByRole('button',{name:'Advanced',exact:true}).click();await f.page.getByRole('button',{name:'Data and recovery',exact:true}).click();await f.page.locator('#recoverUploads').click();
+  await f.page.locator('.account-row[data-desktop-route="settings"]').click();await f.page.getByRole('button',{name:'Advanced',exact:true}).click();await f.page.getByRole('button',{name:'Data and recovery',exact:true}).click();await f.page.locator('#recoverUploads').click();
   const download = f.page.locator('#recoveryList a[download]'); await download.waitFor();
   assert.equal(new URL(await download.getAttribute('href')).searchParams.get('owner'), f.a.id);
 });
@@ -194,7 +192,7 @@ test('explicit provider linking pins the account before browser navigation', { t
   const f = await fixture(t, { google: true });
   let destination;
   await f.context.route('**/api/v1/auth/google/start?*', async route => { destination = new URL(route.request().url()); await route.fulfill({ contentType: 'text/plain', body: 'Synthetic provider navigation.' }); });
-  await f.page.locator('#accountButton').click();
+  await f.page.locator('.account-row[data-desktop-route="settings"]').click();
   await f.page.getByRole('button',{name:'Security',exact:true}).click();await f.page.getByRole('button', { name: 'Link Google', exact: true }).click();
   await f.page.getByText('Synthetic provider navigation.', { exact: true }).waitFor();
   assert.equal(destination.searchParams.get('link'), 'true');

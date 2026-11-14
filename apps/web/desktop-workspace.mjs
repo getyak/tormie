@@ -88,14 +88,14 @@ export function createDesktopWorkspace(options) {
       dialog.querySelector('[data-workspace-signout]').addEventListener('click',async()=>{await close();try{await onSignOut?.();}catch(error){await open('settings');showError(error);}});
       dialog.addEventListener('cancel',event=>{event.preventDefault();void close().catch(()=>{});});
       document.body.append(dialog);dialog.show();
-      const frame=source==='web' && document.querySelector('.card-main-frame');
+      const frame=(source==='web'||options.presentation==='desktop') && document.querySelector('.card-main-frame');
       if(frame){const align=()=>dialog?.style.setProperty('--workspace-start',frame.getBoundingClientRect().left+'px');frameObserver=new ResizeObserver(align);frameObserver.observe(frame);align();}
       dialog.addEventListener('keydown',event=>{if(event.key==='Escape' && !event.defaultPrevented && !dialog.matches(':modal')){event.preventDefault();void close().catch(()=>{});}});
       monitor=setInterval(()=>{if(owner!==fingerprint(getIdentity()))void close().catch(()=>{});},100);
     }
     const side=next==='conversation' && !!detail.card;dialog.classList.toggle('card-discussion-pane',side);
     const available=typeof options.capabilities==='function'?options.capabilities():options.capabilities;
-    const workspacePage=next==='conversation' && !side && source==='web' && available?.conversation_context_management;dialog.classList.toggle('web-conversations-page',!!workspacePage);
+    const workspacePage=next==='conversation' && !side && (source==='web'||options.presentation==='desktop') && available?.conversation_context_management;dialog.classList.toggle('web-conversations-page',!!workspacePage);
     dialog.querySelector('[data-workspace-close]').hidden=!!workspacePage;
     const macDetail=next==='conversation'&&!side&&options.hasConversationDirectory?.()&&innerWidth>=1000;
     dialog.classList.toggle('mac-conversation-detail',!!macDetail);
@@ -103,7 +103,7 @@ export function createDesktopWorkspace(options) {
     if(outside && dialog.matches(':modal')){dialog.close();dialog.show();}else if(!outside && !dialog.matches(':modal')){dialog.close();dialog.showModal();}
     dialog.querySelector('[data-workspace-close]').textContent=side?'Back to note':'Close';dialog.querySelector('[data-workspace-close]').setAttribute('aria-label',side?'Back to note':'Close workspace');
     if(owner!==expected){close();throw new Error('The account changed. Reopen your workspace.');}
-    const token=++generation;dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':'Tormie';dialog.querySelector('nav').hidden=options.hostNavigation===true||next==='settings'||side||workspacePage&&innerWidth>=700;
+    const token=++generation;dialog.setAttribute('aria-busy','true');dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':'Tormie';dialog.querySelector('nav').hidden=options.hostNavigation===true||next==='settings'||side||workspacePage&&innerWidth>=700;
     if(controllerKey!==nextKey){await inspector?.prepareClose?.();await controller?.prepareClose?.();if(token!==generation||owner!==fingerprint(getIdentity()))return;disposeController();controllerKey=nextKey;content.innerHTML='<p role="status">Opening…</p>';}
     dialog.querySelectorAll('[data-workspace-page]').forEach(button=>button.setAttribute('aria-current',button.dataset.workspacePage===next?'page':'false'));
     dialog.querySelector('[data-workspace-signout]').hidden=true;
@@ -129,7 +129,7 @@ export function createDesktopWorkspace(options) {
     }
     await controller.open(next==='annotation'?{}:detail);
     if(token!==generation||owner!==fingerprint(getIdentity()))return;
-    return controller;
+    dialog.setAttribute('aria-busy','false');return controller;
   }
   async function reference(source,identity=getIdentity()){
     const selected=fingerprint(identity);if(!selected || selected!==fingerprint(getIdentity()))return;
@@ -140,5 +140,5 @@ export function createDesktopWorkspace(options) {
     return daily;
   }
   function showError(error){if(content){const p=document.createElement('p');p.role='alert';p.textContent=error.message;content.append(p);}}
-  return {open,close,reference,dispose(){closed=true;narrow.removeEventListener('change',inspectorLayout);reminders.dispose();return close();},async refresh(){await reminders.refresh();return controller?.refresh();}};
+  return {open,close,reference,retire(){closed=true;generation++;clearInterval(monitor);monitor=null;frameObserver?.disconnect();frameObserver=null;dialog?.close();dialog?.remove();disposeController();dialog=null;content=null;controllerKey=null;owner='';reminders.dispose();narrow.removeEventListener('change',inspectorLayout);},dispose(){closed=true;narrow.removeEventListener('change',inspectorLayout);reminders.dispose();return close();},async refresh(){await reminders.refresh();return controller?.refresh();}};
 }

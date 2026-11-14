@@ -293,3 +293,7 @@ Confirmed by the owner: workspace Connections, portable Skills and passive refer
 Implementation: account selections project transactionally into existing source-aware tool policies. Mac-local endpoints, credentials and file grants remain separate device ceilings. Phone execution requires the same canonical Mac, a pinned catalog, exact approval and a live dispatch check. An immutable outcome outbox may recover receipts, never a lost vendor runtime or another effect. Pi, Codex, Claude and service Tormie share portable instruction/resource reads; unsupported script dependencies remain unavailable.
 
 Verification and release boundaries are recorded in [the dated acceptance record](unified-capabilities-2026-11-13.md). Source implementation does not imply private-service deployment or distribution.
+
+## November 14, 2026 — One desktop application for Web and Mac
+
+The owner requested shared capabilities and consistent rendering. The account shell, Notes reading and capture now have one application/controller and CSS owner, with browser and Mac host ports for verified account requests, durable originals and optional native actions. Mac-local histories, receiving rules, runtime setup and cached originals remain host-owned and reachable. This does not merge accounts or histories, enable automatic AI on restored drafts, or establish production deployment. See the [design and verification contract](superpowers/specs/2026-11-14-shared-desktop-application-design.md).
