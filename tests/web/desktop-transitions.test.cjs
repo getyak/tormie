@@ -1,0 +1,103 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {mkdtemp,rm}=require('node:fs/promises');
+const {join}=require('node:path');
+const {tmpdir}=require('node:os');
+const {randomUUID}=require('node:crypto');
+const {chromium,webkit}=require('playwright');
+const gate=()=>{let release;const promise=new Promise(r=>release=r);return {promise,release};};
+const paint=page=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+async function fixture(t,engine,{before,entry='/'}={}){
+ const [{createApplication},{configuration},{createPreviewServer,closePreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
+ const dir=await mkdtemp(join(tmpdir(),'transitions-')),profile=await mkdtemp(join(tmpdir(),'transition-profile-'));
+ const app=createApplication({config:configuration({TORMIE_DATA_DIR:dir,TORMIE_AI_PROVIDER:'none'})});
+ const user=app.store.createUser('transition-qa@example.invalid','synthetic-password');const guide=app.onboarding.get(user.id);app.onboarding.save(user.id,{expected_version:guide.version,status:'skipped',step:'finish'},randomUUID());
+ const text='Synthetic original 中文与日本語 — café 😀 <script>literal</script>';
+ app.store.createRecord(user.id,{text},randomUUID());
+ const server=createPreviewServer({application:app});await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
+ const context=await engine.launchPersistentContext(profile,{headless:true,viewport:{width:1318,height:900},serviceWorkers:'block'});
+ await context.addCookies([{name:'tormie_session',value:app.store.issueSession(user.id).token,url:origin}]);const page=await context.newPage();page.setDefaultTimeout(10000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ t.after(async()=>{await context.close();await closePreviewServer(server,app);await rm(dir,{recursive:true,force:true});await rm(profile,{recursive:true,force:true});assert.deepEqual(errors,[]);});
+ await before?.(page,{user,origin});await page.goto(origin+entry,{waitUntil:'domcontentloaded'});
+ return {page,app,user,text,origin,ready:()=>page.locator('[data-capture-ready][data-editor-ready=true]').waitFor()};
+}
+function harnessHTML({origin,user},{desktop=false,initial='agent'}={}){
+ return `<!doctype html><meta charset="utf-8"><div id="application" class="card-main-frame app-loading"></div><script type="module">const identity={origin:${JSON.stringify(origin)},userId:${JSON.stringify(user.id)},generation:1,workspaceKey:'synthetic-transitions'};const getIdentity=()=>identity;const {TormieAPI}=await import('/api.mjs');const api=new TormieAPI();api.bindUser(identity.userId);window.harnessCalls=[];const request=(path,options={})=>{window.harnessCalls.push(path);return api.request(path,options);};const config=await request('/config');${desktop?`const {mountBrowserDesktop}=await import('/browser-desktop-entry.mjs');window.desktop=await mountBrowserDesktop({root:document.getElementById('application'),getIdentity,request,user:${JSON.stringify(user)},config,onError:()=>{}});window.readyResult='pending';window.desktop.ready.then(()=>window.readyResult='resolved',()=>window.readyResult='rejected');`:`const {createDesktopWorkspace}=await import('/desktop-workspace.mjs');const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');window.workspace=createDesktopWorkspace({request,getIdentity,drafts:new WorkspaceDrafts({getIdentity}),source:'web',presentation:'desktop',capabilities:config.capabilities});await window.workspace.open(${JSON.stringify(initial)});`}document.body.dataset.harnessReady='true';</script>`;
+}
+async function agent(page){await page.locator('[data-desktop-agent=tormie]').click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.getByRole('searchbox',{name:'Search conversations',exact:true}).waitFor();}
+for(const engine of [chromium,webkit]){
+ test(`${engine.name()}: cold navigation keeps the opening screen until imported desktop styles load`,async t=>{
+  const held=gate(),release=gate();t.after(()=>release.release());
+  const f=await fixture(t,engine,{before:async page=>page.route('**/desktop-application-base.css',async route=>{held.release();await release.promise;await route.continue();})});
+  await held.promise;await paint(f.page);
+  assert.equal(await f.page.locator('[data-desktop-application]').count(),0,'unstyled workspace must not be exposed');
+  assert.equal(await f.page.locator('#application.app-loading').isVisible(),true);
+  release.release();await f.ready();assert.equal(await f.page.locator('.shell.desktop-surface').isVisible(),true);
+ });
+ test(`${engine.name()}: a failed imported stylesheet has a recoverable opening state`,async t=>{
+  let failed=false;const f=await fixture(t,engine,{entry:'/ready-harness',before:async(page,identity)=>{
+   await page.route('**/desktop-application-base.css',async route=>{if(!failed){failed=true;await route.abort();}else await route.continue();});
+   await page.route('**/ready-harness',route=>route.fulfill({contentType:'text/html; charset=utf-8',body:harnessHTML(identity,{desktop:true})}));
+  }});
+  const retry=f.page.locator('#application').getByRole('button',{name:'Try again',exact:true});
+  await Promise.race([retry.waitFor(),f.ready().then(()=>{throw Error('A failed imported stylesheet was accepted.');})]);
+  assert.equal(await f.page.locator('[data-desktop-application]').count(),0);
+  assert.equal(await f.page.evaluate(()=>window.readyResult),'pending');await retry.click();await f.ready();await f.page.waitForFunction(()=>window.readyResult==='resolved');assert.equal(await f.page.locator('.shell.desktop-surface').isVisible(),true);await f.page.evaluate(()=>window.desktop.dispose());
+ });
+ test(`${engine.name()}: delayed conversation results preserve search text, focus and composition`,async t=>{
+  const f=await fixture(t,engine);await f.ready();await agent(f.page);const held=gate(),release=gate();t.after(()=>release.release());
+  await f.page.route('**/api/v1/conversations?**',async route=>{if(new URL(route.request().url()).searchParams.get('q')==='first'){held.release();await release.promise;}await route.continue();});
+  const input=f.page.getByRole('searchbox',{name:'Search conversations',exact:true});await input.fill('first');await input.press('Enter');await held.promise;
+  await input.fill('后续中文 😀');await input.evaluate(node=>{window.retainedSearch=node;node.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:'中文'}));});
+  const response=f.page.waitForResponse(r=>new URL(r.url()).searchParams.get('q')==='first');release.release();await (await response).finished();await paint(f.page);
+  assert.equal(await input.inputValue(),'后续中文 😀');assert.equal(await input.evaluate(node=>node===window.retainedSearch&&node===document.activeElement),true);
+  await input.evaluate(node=>node.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'中文'})));
+ });
+ test(`${engine.name()}: a departed conversation cannot report its late failure on Settings`,async t=>{
+  const held=gate(),release=gate();t.after(()=>release.release());const f=await fixture(t,engine);await f.ready();
+  await f.page.route('**/api/v1/agents/tormie/conversation',async route=>{held.release();await release.promise;await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:{code:'synthetic_stale',message:'Synthetic departed conversation failed'}})});});
+  await f.page.locator('[data-desktop-agent=tormie]').click();await held.promise;
+  await f.page.locator('#accountButton').click();await f.page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
+  const response=f.page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/agents/tormie/conversation');release.release();await (await response).finished();await paint(f.page);
+  assert.equal(await f.page.locator('[data-workspace-kind=settings]').count(),1);
+  assert.equal(await f.page.locator('[data-desktop-status]').textContent(),'');assert.equal(await f.page.locator('[data-workspace-error]').count(),0);
+ });
+ test(`${engine.name()}: reopening a conversation ignores the old directory failure`,async t=>{
+  const held=gate(),release=gate();let first=true;t.after(()=>release.release());const f=await fixture(t,engine);await f.ready();
+  await f.page.route('**/api/v1/conversations?**',async route=>{if(!first){await route.continue();return;}first=false;held.release();await release.promise;await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:{code:'synthetic_stale_directory',message:'Synthetic superseded directory failed'}})});});
+  await f.page.locator('[data-desktop-agent=tormie]').click();await held.promise;await f.page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await f.page.locator('.conversation-composer textarea').evaluate(node=>window.previousComposer=node);
+  await f.page.locator('[data-desktop-agent=tormie]').click();await f.page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')&&document.querySelector('.conversation-composer textarea')!==window.previousComposer);await f.page.getByRole('searchbox',{name:'Search conversations',exact:true}).waitFor();
+  const response=f.page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/conversations'&&r.status()===503);release.release();await (await response).finished();await paint(f.page);
+  assert.equal(await f.page.locator('.discussion-workspace>[role=status]').textContent(),'');
+ });
+ test(`${engine.name()}: an obsolete Previous conversation cannot reopen Agents over Settings`,async t=>{
+  const held=gate(),release=gate();t.after(()=>release.release());
+  const f=await fixture(t,engine,{entry:'/transition-harness',before:async(page,{user,origin})=>{
+   await page.route('**/workspace-conversations.mjs',async route=>{held.release();await release.promise;await route.continue();});
+   await page.route('**/transition-harness',route=>route.fulfill({contentType:'text/html; charset=utf-8',body:harnessHTML({origin,user})}));
+  }});
+  await f.page.locator('body[data-harness-ready=true]').waitFor({state:'attached'});await f.page.locator('[data-previous-conversation]').click();await held.promise;
+  await f.page.evaluate(()=>window.workspace.open('settings'));assert.equal(await f.page.locator('[data-workspace-kind=settings]').count(),1);
+  release.release();await f.page.evaluate(()=>import('/workspace-conversations.mjs'));await paint(f.page);
+  assert.equal(await f.page.locator('[data-workspace-kind=settings]').count(),1,'newest navigation remains selected');
+  await f.page.evaluate(()=>window.workspace.retire());
+ });
+ test(`${engine.name()}: a departed Inspector ignores a late module failure`,async t=>{
+  const held=gate(),release=gate();t.after(()=>release.release());
+  const f=await fixture(t,engine,{entry:'/inspector-harness',before:async(page,identity)=>{
+   await page.route('**/agent-workspace.mjs',async route=>{held.release();await release.promise;await route.abort();});
+   await page.route('**/inspector-harness',route=>route.fulfill({contentType:'text/html; charset=utf-8',body:harnessHTML(identity,{initial:'conversation'})}));
+  }});
+  await f.page.locator('body[data-harness-ready=true]').waitFor({state:'attached'}).catch(async error=>{throw Error(error.message+' '+JSON.stringify(await f.page.evaluate(()=>({calls:window.harnessCalls,body:document.body.innerText}))))});
+  await f.page.evaluate(()=>{window.inspectorOutcome='pending';window.workspace.open('agent').then(()=>window.inspectorOutcome='ignored',()=>window.inspectorOutcome='rejected');});await held.promise;
+  await f.page.evaluate(()=>window.workspace.open('settings'));release.release();await f.page.waitForFunction(()=>window.inspectorOutcome!=='pending');
+  assert.equal(await f.page.evaluate(()=>window.inspectorOutcome),'ignored');assert.equal(await f.page.locator('[data-workspace-kind=settings]').count(),1);assert.equal(await f.page.locator('[data-workspace-error]').count(),0);await f.page.evaluate(()=>window.workspace.retire());
+ });
+ test(`${engine.name()}: Unicode originals and unsent drafts stay intact across repeated navigation`,async t=>{
+  const f=await fixture(t,engine);await f.ready();const capture=f.page.getByRole('textbox',{name:'New record',exact:true});const draft='Synthetic unsent 中文 😀 café';await capture.fill(draft);
+  for(let i=0;i<3;i++){await agent(f.page);await f.page.locator('#sidebar-nav-records').click();await capture.waitFor();assert.equal(await capture.innerText(),draft);}
+  const bodies=await f.page.locator('[data-record-text],.record-body').allTextContents();assert.ok(bodies.some(text=>text.includes(f.text)));
+  assert.equal(await f.page.locator('body').evaluate(node=>node.textContent.includes('\uFFFD')),false);
+ });
+}
