@@ -58,6 +58,7 @@ test('exact authored source survives close/reopen and IndexedDB reload with no p
   const text='  # Synthetic original  \n\nA  line & <b>literal</b>\n';
   await input(page).fill(text);
   await page.getByRole('button',{name:'Close note editor',exact:true}).click();
+  await page.waitForFunction(() => document.querySelector('.capture-workspace').hidden);
   await page.evaluate(() => capture.open()); assert.equal(await input(page).inputValue(),text);
   await page.reload(); await setup(); assert.equal(await input(page).inputValue(),text);
   assert.deepEqual(await page.evaluate(() => calls),[]);
@@ -67,6 +68,7 @@ test('opening from an empty or different quick note preserves the recovered note
   const {page,setup}=await fixture(t);
   await input(page).fill('Synthetic unfinished full note');
   await page.getByRole('button',{name:'Close note editor',exact:true}).click();
+  await page.waitForFunction(() => document.querySelector('.capture-workspace').hidden);
   await page.evaluate(()=>capture.open({text:''}));
   assert.equal(await input(page).inputValue(),'Synthetic unfinished full note');
   await page.evaluate(()=>capture.open({text:'Synthetic separate quick note'}));

@@ -13,6 +13,7 @@ import sys
 REPO = Path(__file__).resolve().parents[2]
 GUARD = Path.home() / '.local/bin/dev-ios-session'
 STORAGE = Path.home() / '.local/bin/dev-storage-guard'
+ARTIFACTS = Path('/Volumes/DataSSD/BuildArtifacts/managed')
 
 
 def command(args, **kwargs):
@@ -28,7 +29,7 @@ def stage(root, name, args):
 
 
 def validate_summary(data, suite):
-    total, minimum = {'iphone': (44, 40), 'watch': (4, 4)}[suite]
+    total, minimum = {'iphone': (46, 42), 'watch': (4, 4)}[suite]
     if (data.get('result') != 'Passed' or data.get('failedTests') != 0
             or data.get('expectedFailures', 0) != 0 or data.get('totalTestCount') != total
             or data.get('passedTests', 0) < minimum
@@ -42,6 +43,17 @@ def summarize(root, result, filename, suite):
     print(json.dumps({'xcresult': str(result), 'result': data['result'], 'passed': data['passedTests'],
                       'failed': data['failedTests'], 'skipped': data['skippedTests']}), flush=True)
     validate_summary(data, suite)
+
+
+def registered_artifact(value, expected):
+    if not expected or not Path(value).is_absolute() or not Path(expected).is_absolute():
+        raise SystemExit('Use the parent-registered CI artifact.')
+    root = Path(value).resolve()
+    prefix = 'ai-test-tormie-native-ci.'
+    if (root != Path(expected).resolve() or root.parent != ARTIFACTS
+            or not root.name.startswith(prefix) or root.name == prefix or not root.is_dir()):
+        raise SystemExit('Use the parent-registered CI artifact.')
+    return root
 
 
 def phone(root):
@@ -100,8 +112,7 @@ def main():
         raise SystemExit('The host pause requires an explicit task-specific acceptance authorization.')
     command(['git', 'merge-base', '--is-ancestor', os.environ['TORMIE_LOCAL_CI_BASE'], 'HEAD'])
     if len(sys.argv) == 3:
-        root = Path(sys.argv[2]).resolve()
-        if not str(root).startswith('/private/tmp/ai-test-') or not root.is_dir(): raise SystemExit('Use the registered CI artifact.')
+        root = registered_artifact(sys.argv[2], os.environ.get('TORMIE_NATIVE_ARTIFACT'))
         {'--phone': phone, '--watch': watch}[sys.argv[1]](root)
         return
     # Resource warnings are diagnostic; the disk floor and session ownership
@@ -117,7 +128,7 @@ def main():
     build.symlink_to(root / 'build', target_is_directory=True)
     env = os.environ.copy()
     env.update(IOS_XCODE_JOBS='1', TORMIE_QA_XCODE_JOBS='1', TORMIE_QA_BUNDLE='com.tormie.qa.ci' + env['GITHUB_RUN_ID'],
-               TORMIE_EXTENSION_BUILD_ROOT=str(root / 'extensions'))
+               TORMIE_EXTENSION_BUILD_ROOT=str(root / 'extensions'), TORMIE_NATIVE_ARTIFACT=str(root))
     command([GUARD, 'run', '--profile', 'primary', '--timeout', '2000', '--', sys.executable, __file__, '--phone', root], env=env)
     command([GUARD, 'run', '--profile', 'watch', '--reason', 'Tormie real serial GitHub CI Watch UI', '--timeout', '600',
              '--', sys.executable, __file__, '--watch', root], env=env)

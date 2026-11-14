@@ -17,9 +17,10 @@ import XCTest
     control("shared-voice-gate", ["hold": false])
     app.terminate()
   }
-  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true) {
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false) {
     print("Audit harness phase: \(phase)")
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
+    app.launchEnvironment["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] = resetCaptureShortcuts ? "1" : "0"
     app.launch()
     if voice { XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 20)) }
     else {
@@ -79,9 +80,10 @@ import XCTest
     try? app.debugDescription.write(toFile: root + "/" + phase + "-conversation-hierarchy.txt", atomically: true, encoding: .utf8)
     XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 10))
   }
-  func records() {
+  func records(requireFirstFixture: Bool = true) {
     app.buttons["workspace-menu"].tap(); app.buttons["Back to records"].tap()
-    XCTAssertTrue(firstCard.waitForExistence(timeout: 10))
+    let target = requireFirstFixture ? firstCard : app.descendants(matching: .any)["workspace-records"].firstMatch
+    XCTAssertTrue(target.waitForExistence(timeout: 10))
   }
   func openChatAttachments(expectingPhotoPrompt: Bool = false) {
     app.buttons["chat-attach"].tap()
@@ -436,8 +438,12 @@ import XCTest
     control("message", ["text": newestText])
     launch()
     XCTAssertFalse(app.buttons["records-latest"].isHittable)
-    app.collectionViews.firstMatch.swipeUp()
-    app.collectionViews.firstMatch.swipeUp()
+    // Scroll beyond one viewport before checking the return affordance. A
+    // cancelled synthesized gesture must not leave this preparation halfway.
+    for _ in 0..<4 {
+      if app.buttons["records-latest"].exists { break }
+      app.collectionViews.firstMatch.swipeUp()
+    }
     XCTAssertTrue(app.buttons["records-latest"].waitForExistence(timeout: 8))
     snapshot("records-return-arrow")
     app.buttons["records-latest"].tap()
@@ -711,7 +717,10 @@ import XCTest
     XCTAssertTrue(app.staticTexts["Copied"].exists)
     app.buttons["record-focus-share"].tap()
     XCTAssertTrue(app.navigationBars["Share a moment"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.images["share-card-preview"].waitForExistence(timeout: 5) || app.otherElements["share-card-preview"].waitForExistence(timeout: 5))
+    let preview = app.descendants(matching: .any)["share-card-preview"].firstMatch
+    XCTAssertTrue(preview.waitForExistence(timeout: 5))
+    let rendered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"), object: app.buttons["Share image"])
+    XCTAssertEqual(XCTWaiter.wait(for: [rendered], timeout: 12), .completed, "A rendered preview must enable image export")
     snapshot("focused-record-share")
     let closeShare = app.navigationBars["Share a moment"].buttons["Done"]
     XCTAssertTrue(closeShare.waitForExistence(timeout: 5))
@@ -1124,7 +1133,7 @@ import XCTest
   }
 
   func test27LocalCaptureWhileAcknowledgementIsHeld() {
-    launch()
+    launch(resetCaptureShortcuts: true)
     let token = UUID().uuidString
     let first = "SYNTHETIC GET-334 first retained original " + token
     let second = "SYNTHETIC GET-334 second retained original " + token
@@ -1525,7 +1534,8 @@ import XCTest
     launch(composerVoice: true); conversation()
     let input = app.textFields["Message Tormie"]
     clearComposer(input)
-    records(); waitPage("Records", target: firstCard)
+    records(requireFirstFixture: false)
+    waitPage("Records", target: app.descendants(matching: .any)["workspace-records"].firstMatch)
     conversation(); waitPage("Conversation", target: input)
     let keyboardHidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
     XCTAssertEqual(XCTWaiter.wait(for: [keyboardHidden], timeout: 5), .completed,
@@ -1605,18 +1615,22 @@ import XCTest
     let text = "SYNTHETIC GET-413 中文 e\u{301} keep this body "
     input.typeText(text)
     let before = try await referenceStatus()
-    records(); waitPage("Records", target: firstCard)
     let recordList = app.descendants(matching: .any)["workspace-records"].firstMatch
-    func referenceTargetIsFullyReachable() -> Bool {
+    records(requireFirstFixture: false); waitPage("Records", target: recordList)
+    func safeReferenceViewport() -> CGRect? {
       let viewport = recordList.frame.intersection(app.frame)
       let top = max(viewport.minY, app.buttons["workspace-menu"].frame.maxY) + 16
       let visibleDock = ["capture-shortcut-write", "capture-direct-voice", "capture-shortcut-add"]
         .map { app.buttons[$0] }.filter { $0.exists && $0.isHittable }
-      guard let dockTop = visibleDock.map({ $0.frame.minY }).min() else { return false }
+      guard let dockTop = visibleDock.map({ $0.frame.minY }).min() else { return nil }
       let bottom = min(viewport.maxY, dockTop) - 16
-      guard viewport.width > 0, bottom > top else { return false }
-      let safe = CGRect(x: viewport.minX, y: top,
+      guard viewport.width.isFinite, top.isFinite, bottom.isFinite,
+        viewport.width > 0, bottom > top else { return nil }
+      return CGRect(x: viewport.minX, y: top,
         width: viewport.width, height: bottom - top)
+    }
+    func referenceTargetIsFullyReachable() -> Bool {
+      guard let safe = safeReferenceViewport(), firstCard.exists else { return false }
       let card = firstCard.frame
       let start = CGPoint(x: card.minX + card.width * 0.85, y: card.minY + card.height * 0.4)
       let end = CGPoint(x: card.midX, y: card.minY + card.height * 0.4)
@@ -1625,9 +1639,35 @@ import XCTest
     }
     // Earlier captures remain in the shared feed; locate this exact original.
     snapshot("emoji-reference-target-before-scroll")
-    for _ in 0..<4 {
+    var measuredTarget = false
+    for _ in 0..<12 {
       if referenceTargetIsFullyReachable() { break }
-      recordList.swipeUp(velocity: .slow)
+      guard let safe = safeReferenceViewport() else { break }
+      var shift = safe.height * 0.2
+      if firstCard.exists {
+        measuredTarget = true
+        let card = firstCard.frame
+        guard card.height.isFinite, card.minY.isFinite, card.maxY.isFinite,
+          card.height > 0, card.height <= safe.height else { break }
+        if card.minY < safe.minY { shift = card.minY - safe.minY - 8 }
+        else if card.maxY > safe.maxY { shift = card.maxY - safe.maxY + 8 }
+        else { break }
+      } else if measuredTarget {
+        // Once measured, disappearing is an alignment failure, not permission
+        // to keep flinging past this exact original.
+        break
+      }
+      // A tiny final correction can remain below UIKit's pan threshold.
+      // Deliver a real scroll while retaining the same bounded safe path.
+      let minimumDrag = min(32, safe.height * 0.2)
+      shift = shift > 0 ? max(minimumDrag, shift) : min(-minimumDrag, shift)
+      shift = min(safe.height * 0.2, max(-safe.height * 0.2, shift))
+      let origin = app.coordinate(withNormalizedOffset: .zero)
+      let start = origin.withOffset(CGVector(dx: safe.midX - app.frame.minX,
+        dy: safe.midY - app.frame.minY + shift / 2))
+      let end = origin.withOffset(CGVector(dx: safe.midX - app.frame.minX,
+        dy: safe.midY - app.frame.minY - shift / 2))
+      start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
     }
     guard referenceTargetIsFullyReachable() else {
       snapshot("emoji-reference-target-unreachable")
@@ -1961,7 +2001,7 @@ import XCTest
   }
 
   func test23CaptureButtonsAndTextDraft() {
-    launch()
+    launch(resetCaptureShortcuts: true)
     snapshot("capture-dock-before-assertion")
     try? app.debugDescription.write(toFile: root + "/" + phase + "-capture-dock-hierarchy.txt", atomically: true, encoding: .utf8)
     let write = app.buttons["capture-shortcut-write"]
@@ -2009,8 +2049,15 @@ import XCTest
     app.buttons["Done"].tap()
     XCTAssertTrue(app.buttons["capture-shortcut-search"].waitForExistence(timeout: 8))
     XCTAssertFalse(app.buttons["capture-write"].exists)
+    app.terminate(); launch(requireFirstFixture: false)
+    XCTAssertTrue(app.buttons["capture-shortcut-search"].waitForExistence(timeout: 8), "Custom shortcuts must survive relaunch without a fixture reset")
+    XCTAssertFalse(write.exists)
     // A custom dock without text retains a deliberate text entrance in the menu.
-    app.buttons["workspace-menu"].tap(); app.buttons["Write a record"].tap()
+    app.buttons["workspace-menu"].tap()
+    let newRecord = app.buttons["New record"]
+    XCTAssertTrue(newRecord.waitForExistence(timeout: 5)); newRecord.tap()
+    let menuWrite = app.buttons["Write a record"]
+    XCTAssertTrue(menuWrite.waitForExistence(timeout: 5)); menuWrite.tap()
     XCTAssertTrue(editor.waitForExistence(timeout: 5))
     app.buttons["Close"].tap()
     app.buttons["workspace-menu"].tap(); app.buttons["App settings"].tap()

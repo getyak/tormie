@@ -6,6 +6,7 @@ import { unique } from '../packages/conversation-tools/contract.mjs';
 import { CONVERSATION_CONNECTION_ID, resultReferences } from './conversation-tools.mjs';
 import { CARD_CONNECTION_ID } from './card-tool-routes.mjs';
 import { cardToolBudget } from './card-tools.mjs';
+import {connectionManagementDefinitions,connectionManagementNames,connectionManagementReceipt} from './connection-management.mjs';
 
 const stamp = () => new Date().toISOString();
 const activeToolSession = (service, user, hash) => typeof hash === 'string' && !!service.store.db.prepare("SELECT 1 FROM sessions WHERE hash=? AND user_id=? AND kind='session' AND expires_at>?").get(hash, user, stamp());
@@ -117,10 +118,11 @@ export class RunTools {
   }
   definitions() {
     if(this.input.capability_manifest?.mode==='none')return [];
-    return [searchTool, ...(this.input.capability_manifest?.skills.length?skillTools:[]), ...this.state.tools.map(tool => ({ type: 'function', function: { name: tool.function_name, description: tool.description, parameters: tool.inputSchema } }))];
+    return [searchTool, ...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]), ...(this.input.capability_manifest?.skills.length?skillTools:[]), ...this.state.tools.map(tool => ({ type: 'function', function: { name: tool.function_name, description: tool.description, parameters: tool.inputSchema } }))];
   }
   validateEvidence() {
     if(this.input.capability_manifest)this.service.capabilities?.assertCurrent(this.row.user_id,this.input.agent_id,this.input.capability_manifest);
+    if(this.state.setup_receipts?.length)this.service.connectionManagement.metadataEvidence(this.row.user_id,this.input.agent_id||'tormie',this.input.tool_session_hash,this.input.capability_manifest,this.state.setup_receipts);
     for(const item of this.state.tools.filter(tool=>tool.connection_id===CONVERSATION_CONNECTION_ID))this.policy({...item,tool:item.name});
     for(const request of this.state.requests.filter(request=>request.connection_id===CONVERSATION_CONNECTION_ID)){
       this.policy(request);
@@ -166,6 +168,14 @@ export class RunTools {
     if(this.input.capability_manifest?.mode==='none')fail(403,'tools_unavailable','This Agent is configured for conversation only.');
     const args = argsObject(call.function?.arguments);
     const name = call.function?.name;
+    if(connectionManagementNames.has(name)){
+      if(!this.service.connectionManagement)fail(403,'tools_unavailable','Connection setup is unavailable.');
+      if(this.state.turns.length>=MAX_TURNS*2)fail(413,'tool_loop_limit','The discovery limit was reached.');
+      const result=await this.service.connectionManagement.invokeTool({user:this.row.user_id,agent:this.input.agent_id||'tormie',name,arguments:args,key:'run:'+this.row.id+':'+call.id,origin:this.input.tool_origin,session_hash:this.input.tool_session_hash});
+      this.authorize();(this.state.setup_receipts||=[]).push(connectionManagementReceipt(name,call.id,args,result));
+      this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,discovery_only:true,result})});
+      this.checkBudget();this.persist();return true;
+    }
     if(['tormie_skills_list','tormie_skill_read'].includes(name)) {
       if(!this.service.capabilities||!this.input.capability_manifest?.skills.length)fail(403,'skill_not_selected','No portable Skill is selected.');
       if(this.state.turns.length>=MAX_TURNS*2)fail(413,'tool_loop_limit','The Skill read limit was reached.');

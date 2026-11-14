@@ -869,9 +869,13 @@ struct ServiceClient: Sendable {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.urlCache = nil; configuration.httpCookieStorage = nil; configuration.urlCredentialStorage = nil
     let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+    // Keep the session valid while Foundation creates the request task. A
+    // cancellation handler may run before, or concurrently with, its operation.
+    defer { session.invalidateAndCancel() }
+    try Task.checkCancellation()
+    let (stream, response) = try await session.bytes(for: request)
     return try await withTaskCancellationHandler {
-      defer { session.invalidateAndCancel() }
-      let (stream, response) = try await session.bytes(for: request)
+      try Task.checkCancellation()
       guard let http = response as? HTTPURLResponse else { throw WorkspaceError.invalidResponse }
       try await checkAuthentication(status: http.statusCode)
       guard http.statusCode == 206,
@@ -890,7 +894,7 @@ struct ServiceClient: Sendable {
       try Task.checkCancellation()
       guard data.count == count else { throw WorkspaceError.invalidResponse }
       return VoiceAudioRange(data: data, totalBytes: total)
-    } onCancel: { session.invalidateAndCancel() }
+    } onCancel: { stream.task.cancel() }
   }
   func sync(cursor: String) async throws -> SyncPage {
     try await request(
@@ -980,10 +984,11 @@ struct ServiceClient: Sendable {
     configuration.httpShouldSetCookies = false
     configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
     let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+    defer { session.invalidateAndCancel() }
+    try Task.checkCancellation()
+    let (stream, response) = try await session.bytes(for: request)
     return try await withTaskCancellationHandler {
-      defer { session.invalidateAndCancel() }
       try Task.checkCancellation()
-      let (stream, response) = try await session.bytes(for: request)
       guard let http = response as? HTTPURLResponse else { throw PreviewReadError.invalidResponse }
       if http.statusCode == 409 {
         var failure = Data()
@@ -1007,7 +1012,7 @@ struct ServiceClient: Sendable {
       }
       try Task.checkCancellation()
       return bytes.data
-    } onCancel: { session.invalidateAndCancel() }
+    } onCancel: { stream.task.cancel() }
   }
 }
 enum PreviewReadError: LocalizedError, Equatable {

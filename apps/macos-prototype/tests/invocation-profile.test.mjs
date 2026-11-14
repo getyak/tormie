@@ -1,6 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {refreshInvocationProfile,reusableInvocationProfile} from '../invocation-profile.mjs';
+import {connectionManagementConnection} from '../connection-management.mjs';
+
+for(const legacy of [false,true])test(`next Send upgrades an existing ${legacy?'legacy':'account-manifest'} conversation with verified connection setup`,()=>{
+ const selection=legacy?{capabilitySnapshot:{connections:[],skills:[]}}:{accountManifest:{agent_id:'same-agent',mode:'custom',revision:1}};
+ const previous={kind:'pi',instructions:'Pinned voice',...selection,capabilities:{connections:[],skills:[]}};
+ const thread={profile:previous,agentRevision:1,sessionId:'old-session',messages:[],replyDraft:{text:'Keep'}};
+ const agent={...structuredClone(previous),revision:1,accountAgentID:'same-agent',connectionManagement:true};
+ let invalidations=0;const freeze=value=>({...value,capabilitySnapshot:structuredClone(value.capabilities)});
+ assert.equal(refreshInvocationProfile(thread,agent,{freeze,invalidate:()=>invalidations++}),true);
+ assert.equal(connectionManagementConnection(thread.profile).tools.length,4);
+ assert.equal(thread.profile.instructions,'Pinned voice');assert.equal(thread.replyDraft.text,'Keep');assert.equal(thread.sessionId,null);assert.equal(invalidations,1);
+ assert.equal(refreshInvocationProfile(thread,agent,{freeze:legacy?freeze:()=>assert.fail('unchanged account authority must not refreeze'),invalidate:()=>invalidations++}),false);assert.equal(invalidations,1);
+ agent.connectionManagement=false;
+ assert.equal(refreshInvocationProfile(thread,agent,{freeze,invalidate:()=>invalidations++}),true);
+ assert.equal(connectionManagementConnection(thread.profile),null);assert.equal(invalidations,2);
+});
+
+test('connection setup refresh cannot grant tools for disabled or non-boolean authority',()=>{
+ for(const connectionManagement of [undefined,false,'true']){
+  const profile={accountManifest:{mode:'custom',revision:1},capabilities:{connections:[]}};
+  const thread={profile,messages:[]};
+  refreshInvocationProfile(thread,{...profile,connectionManagement},{freeze:value=>value});
+  assert.equal(connectionManagementConnection(thread.profile),null);
+ }
+ const profile={connectionManagement:true,accountManifest:{mode:'custom',revision:1},capabilities:{connections:[]}};
+ const thread={profile,messages:[]};
+ assert.equal(refreshInvocationProfile(thread,{...profile,accountManifest:{mode:'none',revision:2}},{freeze:value=>value}),true);
+ assert.equal(thread.profile.connectionManagement,false);assert.equal(connectionManagementConnection(thread.profile),null);
+});
 
 test('next-send capability refresh preserves the same conversation, source and draft',()=>{
  const thread={id:'same',recordId:'original',recordVersion:3,agentRevision:1,runtimeGeneration:2,sessionFile:'old',replyDraft:{text:'Keep this draft',generation:2},profile:{instructions:'Pinned personal voice',model:'pinned-model',accountManifest:{revision:1}},messages:[{role:'user',text:'Synthetic earlier question'},{role:'assistant',text:'Synthetic previous answer'}]};

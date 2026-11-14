@@ -1,7 +1,7 @@
 import { ApiError } from './client.mjs';
 
 export const MCP_READ_SCOPES = ['records:read', 'messages:read', 'feedback:read'];
-export const MCP_SCOPES = [...MCP_READ_SCOPES, 'space:read', 'feedback:write', 'records:write', 'collections:write', 'messages:write', 'agent:run'];
+export const MCP_SCOPES = [...MCP_READ_SCOPES, 'space:read', 'feedback:write', 'records:write', 'collections:write', 'messages:write', 'agent:run', 'connections:read', 'connections:write', 'tools:run'];
 
 export function verifyWorkspace(session, { expectedUserId, expectedEmail } = {}) {
   if (!session?.user?.id) throw new ApiError(401, 'unauthenticated');
