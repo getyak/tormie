@@ -11,6 +11,8 @@ Built-in collaboration lives in `server/agent-collaboration.mjs`, with session-b
 
 Conversational onboarding is owned by `server/onboarding.mjs`. Remote MCP connections use `server/connections.mjs` and its DNS-pinned `connections-network.mjs` transport, distinct from `packages/mcp/` exposing Tormie to other clients. Web surfaces are `workspace-onboarding.mjs`/`workspace-connections.mjs`; native policy and views are in `ConversationOnboarding.swift`, `OnboardingGuidance.swift` and `AgentConnections*.swift`. See the [delivery record](onboarding-and-connections-2026-10-31.md).
 
+`packages/knowledge/card-schema.mjs` shares dependency-free card wire schemas with the service and offline CLI discovery. CLI `catalog.mjs` owns command help, `knowledge.mjs` owns validated retrieval/context adapters, and `memory.mjs` projects eligible revision-pinned curated Memory. The portable `skills/tormie-cli/SKILL.md` guides terminal Agents.
+
 External agent workspace inspection is shared by CLI/MCP in `packages/cli/workspace.mjs`; `packages/mcp/errors.mjs` projects redacted operation/retry outcomes. MCP pins the verified account and requires caller-owned keys for writes. See the [agent interface record](agent-interface-2026-11-10.md).
 
 `server/run-tools.mjs` owns durable chat approvals and bounded tool continuations; `server/connection-catalog.mjs` supplies connection presets. `workspace-chat-tools.mjs` owns approval decisions without creating user messages. The editable `apps/web/assistant-ui/` React island renders replies and tool cards through the existing external store; `workspace-chat-attachments.mjs` stages unsent original files. `scripts/build-chat.mjs` bundles the island for the fixed Web resource allowlist.
