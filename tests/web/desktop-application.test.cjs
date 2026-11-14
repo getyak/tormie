@@ -105,3 +105,12 @@ test('writing begun during late application loading keeps its mounted editor',as
  const {page,context}=await workspace(t,{count:0});let releaseConfig,releaseEntry,entryArrived;const configGate=new Promise(resolve=>releaseConfig=resolve),entryGate=new Promise(resolve=>releaseEntry=resolve),entryReady=new Promise(resolve=>entryArrived=resolve);t.after(()=>{releaseConfig();releaseEntry();});
  await context.route('**/api/v1/config',async route=>{await configGate;await route.fulfill({json:{auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,ai:false}}});});await context.route('**/browser-desktop-entry.mjs',async route=>{const response=await route.fetch();entryArrived();await entryGate;await route.fulfill({response});});await page.reload({waitUntil:'domcontentloaded'});await page.locator('#captureInput').waitFor();releaseConfig();await entryReady;await page.locator('#captureInput').evaluate(node=>window.retainedLateEditor=node);await page.locator('#captureInput').fill('  Synthetic writing begun during module loading 中文  ');releaseEntry();await page.waitForTimeout(250);assert.equal(await page.evaluate(()=>retainedLateEditor===document.querySelector('#captureInput')),true);assert.equal(await page.locator('#captureInput').inputValue(),'  Synthetic writing begun during module loading 中文  ');assert.equal(await page.locator('[data-desktop-application]').count(),0);
 });
+
+test('AI previews handle truncated citations, table cell boundaries and bounded local output',async t=>{
+ const {page,context,records}=await current(t,{count:1}),id=records[0].id;
+ const rows=[{run_id:'cut',text:'Before [saved note](#tormie-source/'+id.slice(0,8),truncated:true},{run_id:'table',text:'| First | Second |\n|---|---|\n| walk | then rest |'},{run_id:'local',text:'Local result '.repeat(2000),scope:'local'}].map(row=>({record_id:id,version:1,status:'complete',...row}));
+ await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:rows}}));await page.reload();
+ const cut=page.locator('[data-desktop-work="cut"] p');await cut.waitFor();assert.equal(await cut.innerText(),'Before saved note…');
+ assert.equal(await page.locator('[data-desktop-work="table"] p').innerText(),'First Second walk then rest');
+ const local=await page.locator('[data-desktop-work="local"] p').innerText();assert.ok(local.length<=401&&local.endsWith('…'));
+});
