@@ -1,5 +1,7 @@
 # Tormie design baseline
 
+The November 14 Mac account footer follows the owner’s single-row reference: identity, a compact account name, muted synchronization status and a trailing chevron, separated from navigation by a fine divider. Device details remain in More; collapsed navigation keeps its contained account entrance. See [the footer refinement](docs/macos-account-footer-2026-11-14.md).
+
 Insight replies can place compact exact-version card links next to their claims. Hover or keyboard focus reveals one readable card preview; clicking opens its cited original or transcript. Keep the floating surface quiet, source dates/versions inspectable and many references demand-loaded. Scope and collection-save review remain separate from reading. See [inline card citations](docs/card-citation-previews-2026-11-12.md) for implementation and verification boundaries.
 
 The November 12 phone Agent selector pages one contact at a time, with an adjacent preview. A settled swipe changes the recipient; tapping and the full picker remain available. Offline Mac contacts use gray marks plus a text status, preserve readable history and explain disabled sending. Message reply gestures and Notes paging retain their existing boundaries. See [the approved direction](docs/superpowers/specs/2026-11-12-mobile-local-agents-design.md) and [delivery evidence](docs/mobile-local-agents-2026-11-12.md).
