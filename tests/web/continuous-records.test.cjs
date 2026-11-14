@@ -152,3 +152,44 @@ test('expanded feeds poll visible older work in batches within both API limits',
   assert.ok(requests.every(call => call.ids.length <= 50));
   assert.equal(await f.page.getByRole('button', { name: 'Work status unavailable · Retry', exact: true }).isVisible(), false);
 });
+
+test('retrying a failed search cannot retain the previous unfiltered suffix', async t => {
+  const f = await workspace(t, { count: 120 });
+  f.records.forEach((record, i) => { record.text = `Synthetic ${i < 70 ? 'cedar' : 'oak'} ${i}.`; });
+  await f.page.reload(); await count(f.page, 50);
+  await approachEnd(f.page); await count(f.page, 100);
+  await approachEnd(f.page); await count(f.page, 120);
+  let fail = true;
+  await f.context.route('**/api/v1/records?*', route => {
+    if (new URL(route.request().url()).searchParams.get('q') !== 'cedar' || !fail) return route.fallback();
+    fail = false; return route.fulfill({ status: 503, json: { error: { message: 'Synthetic first search failed.' } } });
+  });
+  await f.page.locator('#queryInput').fill('cedar'); await f.page.locator('#recordsError').waitFor({ state: 'visible' });
+  await refreshRecords(f.page);
+  await f.page.waitForFunction(() => document.querySelector('#recordCount').textContent === '70 records');
+  await approachEnd(f.page); await count(f.page, 70);
+  assert.equal(await f.page.locator('[data-record]').filter({ hasText: 'oak' }).count(), 0);
+});
+
+test('clearing a tag selected during a pending search restores only that search', async t => {
+  const f = await workspace(t, { count: 120 });
+  f.records.forEach((record, i) => { record.text = `Synthetic ${i < 70 ? 'cedar' : 'oak'} ${i}. #Work`; record.tags = ['#Work']; });
+  await f.page.reload(); await count(f.page, 50);
+  await approachEnd(f.page); await count(f.page, 100);
+  await approachEnd(f.page); await count(f.page, 120);
+  let release, started, hold = true;
+  const gate = new Promise(resolve => { release = resolve; }), waiting = new Promise(resolve => { started = resolve; });
+  t.after(() => release());
+  await f.context.route('**/api/v1/records?*', async route => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get('q') !== 'cedar' || query.has('tag') || !hold) return route.fallback();
+    hold = false; started(); await gate; return route.fallback();
+  });
+  await f.page.locator('#queryInput').fill('cedar'); await waiting;
+  await f.page.getByRole('button', { name: 'Filter by #Work', exact: true }).first().click();
+  await f.page.waitForFunction(() => document.querySelector('#recordCount').textContent === '70 records');
+  await f.page.getByRole('button', { name: 'Clear tag filter', exact: true }).click();
+  await count(f.page, 50); await approachEnd(f.page); await count(f.page, 70);
+  release();
+  assert.equal(await f.page.locator('[data-record]').filter({ hasText: 'oak' }).count(), 0);
+});

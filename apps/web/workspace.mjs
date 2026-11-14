@@ -144,7 +144,7 @@ async function selectTagPath(path,link){
   const tag = canonicalTag(path);
   if (!tag || tag === state.tag) return;
   clearTimeout(searchTimer);
-  const query = $('#queryInput').value.trim(), pendingSearch = query !== state.query;
+  const query = $('#queryInput').value.trim(), pendingSearch = query !== state.query || state.committedRecordScope !== recordScope();
   if (!state.tag) state.tagReturn = { query, records: pendingSearch ? [] : [...state.records], nextCursor: pendingSearch ? null : state.nextCursor, total: pendingSearch ? 0 : state.total, scrollTop: pendingSearch ? 0 : $('#recordScroller').scrollTop, record: link?.dataset.tagRecord, tag };
   state.tag = tag; state.cursor = null; state.previous = [];
   state.query = query;
@@ -160,6 +160,7 @@ async function clearTagFilter() {
   state.tag = ''; state.tagReturn = null; state.query = prior?.query || ''; state.cursor = null; state.previous = [];
   state.records = prior?.records || []; state.nextCursor = prior?.nextCursor || null; state.total = prior?.total || 0;
   state.recordScope = recordScope(); state.recordPageError = null; state.recordCursors = new Set();
+  state.committedRecordScope = state.recordScope;
   renderRecords();
   $('#queryInput').value = state.query; $('#clearSearch').hidden = !state.query;
   cardWorkspace?.update();
@@ -826,8 +827,9 @@ async function loadRecords(cursor = null, { silent = false, append = false, relo
   if (!state.user || !$('#workspace')) return false;
   const generation = ++state.request;
   const scopeChanged = state.recordScope !== recordScope();
+  const reuseLoaded = state.committedRecordScope === recordScope();
   const tagChanged = state.renderedTag !== state.tag;
-  const loadedTail = !scopeChanged && state.records.length > 50 ? state.records.at(-1) : null;
+  const loadedTail = reuseLoaded && state.records.length > 50 ? state.records.at(-1) : null;
   const refreshPages = Math.ceil(state.records.length / 50) + 1;
   state.busy = true; state.appendingRecords = append;
   if (scopeChanged) {
@@ -879,7 +881,7 @@ async function loadRecords(cursor = null, { silent = false, append = false, relo
     // Poll the head without discarding pages already reached by the reader.
     // The fresh boundary removes disappeared head rows; only the older suffix
     // survives. If the head no longer overlaps, refill from its fresh cursor.
-    const tail = !append && !scopeChanged && nextCursor && incoming.length ? state.records.filter(record => compareRecords(record, incoming.at(-1)) > 0) : [];
+    const tail = !append && reuseLoaded && nextCursor && incoming.length ? state.records.filter(record => compareRecords(record, incoming.at(-1)) > 0) : [];
     const rangeIncomplete = reloadLoaded && loadedTail && nextCursor && compareRecords(incoming.at(-1), loadedTail) < 0;
     const keepCursor = tail.length && state.total === total && !rangeIncomplete && incoming.some(record => currentByID.has(recordID(record)));
     const merged = [...new Map([...(append ? state.records : tail), ...fresh].map(record => [recordID(record), record])).values()].sort(compareRecords);
@@ -887,6 +889,7 @@ async function loadRecords(cursor = null, { silent = false, append = false, relo
     const cursorChanged = state.nextCursor !== continuation;
     const changed = scopeChanged || state.total !== total || state.nextCursor !== continuation || JSON.stringify(signature(state.records)) !== JSON.stringify(signature(merged));
     state.records = merged;
+    state.committedRecordScope = state.recordScope;
     state.total = total;
     state.cursor = null;
     state.nextCursor = continuation;
