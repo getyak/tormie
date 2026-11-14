@@ -4,6 +4,21 @@ import {CARD_CONNECTION_ID} from './card-tool-routes.mjs';
 const key=ref=>`${ref.record_id}:${ref.version}:${ref.coordinate||'original_text'}`;
 const reading=new Set(['tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_related','tormie_notes_terms','tormie_context_build','tormie_eval']);
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
+const acknowledgementKey=text=>text.trim().toLowerCase().replace(/[’‘]/gu,"'").replace(/\s+/gu,' ').replace(/[.!?。！？]+$/u,'');
+// Only complete, source-independent phrases qualify. A greeting prefix, length
+// limit or model-supplied classification cannot authorize arbitrary prose.
+const acknowledgements=new Set([
+ 'Hi','Hello','Hey',"I'm here",'What’s on your mind?','How can I help?',
+ ...['Hi','Hello','Hey'].flatMap(greeting=>[
+  `${greeting}! I’m here.`,`${greeting}! What’s on your mind?`,
+  `${greeting}! How can I help?`,`${greeting}! What would you like to talk about?`,
+  `${greeting}! I’m here. What’s on your mind?`,
+ ]),
+ '你好','嗨','您好','我在','我在这里','想聊点什么？',
+ '你好，我在。','你好！我在。','嗨，我在。',
+ '你好！想聊点什么？','你好！我在。想聊点什么？',
+].map(acknowledgementKey));
+function briefAcknowledgement(text){return typeof text==='string'&&text.length<=180&&acknowledgements.has(acknowledgementKey(text));}
 function quotedRefs(value,refs=[],depth=0){
  if(depth>40)fail(400,'invalid_note_evidence','The note evidence is too deeply nested.');
  if(Array.isArray(value)){for(const item of value)quotedRefs(item,refs,depth+1);return refs;}
@@ -63,6 +78,7 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
  ).map(request=>({request_id:request.id,connection_id:request.connection_id,tool:request.tool,status:request.status})):[];
  if(!sources.length&&metadataResults)return {text,sources,receipt:{...receipt,response_basis:'scoped_metadata'}};
  if(!sources.length&&outcomes.length)return {text,sources,receipt:{...receipt,response_basis:'tool_outcome',tool_outcomes:outcomes}};
+ if(!sources.length&&!retrieved&&briefAcknowledgement(text))return {text,sources,receipt:{...receipt,response_basis:'brief_acknowledgement'}};
  if(!sources.length)return {text:retrieved?"I couldn't find supporting notes for this question. Try another date or wording, or select a note.":'Select a note or enable note access in Agent Space so I can answer from your notes.',sources,receipt};
  return {text,sources,receipt};
 }
