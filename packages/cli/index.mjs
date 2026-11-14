@@ -6,7 +6,8 @@ import { importFlomo } from '../importer/index.mjs';
 import { exportWorkspace } from './export.mjs';
 import { runHarness } from './harness.mjs';
 import { workspaceStatus } from './workspace.mjs';
-import { runKnowledgeCli } from './knowledge.mjs';
+import { runKnowledgeCli, parseKnowledgeArgs } from './knowledge.mjs';
+import { MacProfile } from './mac-profile.mjs';
 import { CliError, errorResult } from './catalog.mjs';
 
 const HELP = `Tormie CLI — local and remote account-scoped API client
@@ -16,6 +17,8 @@ Global options: --base-url ORIGIN and --token-stdin (never a token argument).
 Writes: --idempotency-key KEY (1–200 visible ASCII characters, no whitespace).
 auth login --email ADDRESS [--password-stdin] [--token-stdout]
 auth session | auth logout
+auth connect [--app PATH] [--base-url ORIGIN] [--expected-email ADDRESS]
+auth status | auth disconnect (Mac read-only Keychain profile)
 notes list [--limit 60] [--cursor VALUE] [--q TEXT]
 notes read --id UUID | notes create --text TEXT [--tags TAG,TAG]
 notes search --q TEXT
@@ -52,18 +55,26 @@ export function parseArgs(args) {
 }
 function required(flags, name) { if (!flags[name]) throw new Error(`Provide --${name}.`); return flags[name]; }
 function integer(value, fallback) { const n = value === undefined ? fallback : Number(value); if (!Number.isInteger(n) || n < 1 || n > 100) throw new Error('Page and batch limits must be 1–100.'); return n; }
-export async function runCli(args, { client, stdin = process.stdin } = {}) {
-  const modern = await runKnowledgeCli(args, { client, stdin, legacyHelp: HELP });
+export async function runCli(args, { client, stdin = process.stdin, profile = new MacProfile() } = {}) {
+  let authIndex=0;while(args[authIndex]?.startsWith('--')){const option=args[authIndex].slice(2);authIndex+=option.includes('=')||['help','json'].includes(option)?1:2;}
+  const parsed = args[authIndex]==='auth'&&['connect','status','disconnect'].includes(args[authIndex+1])?parseKnowledgeArgs(args):{words:[],flags:{}};
+  if(parsed.words[0]==='auth'&&['connect','status','disconnect'].includes(parsed.words[1])&&!parsed.flags.help){
+    if(parsed.words.length!==2||Object.keys(parsed.flags).some(key=>key!=='json'&&!(parsed.words[1]==='connect'?['app','base-url','expected-email','expected-user-id']:[]).includes(key)))throw new CliError('invalid_arguments','Use auth connect [--app PATH] [--base-url ORIGIN] [--expected-email ADDRESS].');
+    if(parsed.words[1]==='status')return profile.status();
+    if(parsed.words[1]==='disconnect')return profile.disconnect();
+    return profile.connect(parsed.flags.app,{baseUrl:parsed.flags['base-url'],expectedUserId:parsed.flags['expected-user-id']??process.env.TORMIE_EXPECTED_USER_ID,expectedEmail:parsed.flags['expected-email']??process.env.TORMIE_EXPECTED_EMAIL});
+  }
+  const modern = await runKnowledgeCli(args, { client, stdin, profile, legacyHelp: HELP });
   if (modern.handled) return modern.result;
   const { words: [group, command], flags } = parseArgs(args);
   if (!group || flags.help || group === 'help') return { help: HELP };
   if (flags['token-stdin'] && flags['password-stdin']) throw new Error('Use stdin for either the bearer token or password.');
   let token = process.env.TORMIE_TOKEN;
   if (flags['token-stdin']) { const chunks = []; for await (const chunk of stdin) chunks.push(Buffer.from(chunk)); token = Buffer.concat(chunks).toString('utf8').trim(); }
-  client ??= new TormieClient({ baseUrl: flags['base-url'], token });
+  if(!client){const authority=group==='auth'&&command==='login'?{baseUrl:flags['base-url'],token}:await profile.authority({baseUrl:flags['base-url']??process.env.TORMIE_API_URL,token});client=new TormieClient(authority);client.expectedEmail=authority.expectedEmail;}
   const key = flags['idempotency-key'];
   if (group === 'config') return client.config();
-  if (group === 'agent' && command === 'status') return workspaceStatus(client, { expectedUserId: flags['expected-user-id'], expectedEmail: flags['expected-email'] });
+  if (group === 'agent' && command === 'status') return workspaceStatus(client, { expectedUserId: flags['expected-user-id']??process.env.TORMIE_EXPECTED_USER_ID??client.expectedUserId, expectedEmail: flags['expected-email']??process.env.TORMIE_EXPECTED_EMAIL??client.expectedEmail });
   if (group === 'auth' && command === 'session') return client.session();
   if (group === 'auth' && command === 'logout') return client.request('/auth/logout', { method: 'POST', body: {}, key });
   if (group === 'auth' && command === 'login') {

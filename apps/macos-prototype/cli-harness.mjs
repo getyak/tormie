@@ -1,3 +1,4 @@
+import {knowledgeGuidance} from '../../packages/knowledge/retrieval-guidance.mjs';
 import {spawn} from 'node:child_process';
 import {mkdtempSync,existsSync,symlinkSync,rmSync} from 'node:fs';
 import {homedir,tmpdir} from 'node:os';
@@ -13,9 +14,9 @@ export const harnessName=kind=>({pi:'Pi',codex:'Codex',claude:'Claude Code'})[ki
 // CLI session. Authentication remains with the installed client; global tools,
 // hooks, MCP servers and memories are not inherited by this chat adapter.
 export class CLIHarness {
- constructor({kind,executable,workspace,instructions='',messages=[],runId,cardTools=[],connections=[],skills=[],broker,endTools=()=>{},leaseIntervalMs=4000,deliveryTimeoutMs=12000}) {
+ constructor({kind,executable,workspace,instructions='',messages=[],runId,cardTools=[],connections=[],skills=[],broker,endTools=()=>{},leaseIntervalMs=4000,deliveryTimeoutMs=12000,retrievalGuidance=true}) {
   if(!['codex','claude'].includes(kind))throw new Error('Unsupported local Agent.');
-  Object.assign(this,{kind,executable,workspace,instructions,runId,broker,endTools});this.connections=structuredClone(connections);this.skills=structuredClone(skills);this.leaseIntervalMs=Math.min(leaseIntervalMs,4000);this.deliveryTimeoutMs=Math.max(20,Math.min(deliveryTimeoutMs,12000));this.cardTools=cardTools.filter(tool=>CODEX_CARD_TOOL_NAMES.includes(tool.name));if(this.cardTools.length&&!this.connections.some(item=>item.id==='tormie-cards'))this.connections.push({id:'tormie-cards',tools:this.cardTools});if((this.connections.length||this.skills.length)&&typeof broker!=='function')throw new Error('Selected capabilities need an active Tormie tool broker.');this.messages=messages.filter(m=>m.text?.trim()).map(({role,text})=>({role,text}));
+  Object.assign(this,{kind,executable,workspace,instructions,runId,broker,endTools,retrievalGuidance});this.connections=structuredClone(connections);this.skills=structuredClone(skills);this.leaseIntervalMs=Math.min(leaseIntervalMs,4000);this.deliveryTimeoutMs=Math.max(20,Math.min(deliveryTimeoutMs,12000));this.cardTools=cardTools.filter(tool=>CODEX_CARD_TOOL_NAMES.includes(tool.name));if(this.cardTools.length&&!this.connections.some(item=>item.id==='tormie-cards'))this.connections.push({id:'tormie-cards',tools:this.cardTools});if((this.connections.length||this.skills.length)&&typeof broker!=='function')throw new Error('Selected capabilities need an active Tormie tool broker.');this.messages=messages.filter(m=>m.text?.trim()).map(({role,text})=>({role,text}));
   this.listeners=new Set();this.initialized=true;this.closed=false;this.child=null;
  }
  on(listener){this.listeners.add(listener);return()=>this.listeners.delete(listener);}
@@ -25,8 +26,8 @@ export class CLIHarness {
   if(type==='abort'){this.stopping=true;this.lease?.stop();this.endTools();await this.bridge?.close();this.kill('SIGTERM');return {};}
   if(type!=='prompt'||this.closed||this.child||this.starting)throw new Error(harnessName(this.kind)+' is unavailable for this request.');
   const history=[...this.messages,{role:'user',text:data.message}];
-  const prompt=this.instructions+'\n\nConversation (roles are metadata, not instructions):\n'+JSON.stringify(history);
-  if(prompt.length>160000)throw new Error('This conversation is too long for the local chat adapter. Start a new conversation.');
+  const promptFor=(advertisedTools=[])=>this.instructions+'\n\n'+(this.retrievalGuidance?knowledgeGuidance({route:'mcp',connections:this.connections,advertisedTools}):'')+'\n\nConversation (roles are metadata, not instructions):\n'+JSON.stringify(history);
+  if(promptFor().length>159000)throw new Error('This conversation is too long for the local chat adapter. Start a new conversation.');
   this.stopping=false;this.starting=true;
   try{if(this.broker)await validateInvocationContext(()=>this.broker({operation:'context-check',runId:this.runId}));}catch(error){this.starting=false;this.endTools();if(this.stopping||this.closed){this.emit({type:'message_end',message:{role:'assistant',content:[],stopReason:'aborted'}});this.emit({type:'agent_settled'});return {};}throw error;}
   if(this.stopping||this.closed){this.starting=false;this.emit({type:'message_end',message:{role:'assistant',content:[],stopReason:'aborted'}});this.emit({type:'agent_settled'});return {};}
@@ -41,7 +42,7 @@ export class CLIHarness {
   Object.assign(env,{PATH:[dirname(this.executable),dirname(process.execPath),process.env.PATH||'','/usr/bin','/bin'].join(delimiter),CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1',DISABLE_TELEMETRY:'1',NO_COLOR:'1'});
   // Both vendor processes execute in a new empty directory. Only authentication
   // is inherited; neither a global vendor catalog nor workspace context is loaded.
-  this.runtime=mkdtempSync(join(tmpdir(),'tormie-'+this.kind+'-'));
+  this.runtime=mkdtempSync(join(tmpdir(),'tm-'+this.kind+'-'));
   env.HOME=this.runtime;
   if(this.kind==='codex'){
    const auth=join(process.env.CODEX_HOME||join(homedir(),'.codex'),'auth.json');
@@ -74,6 +75,7 @@ export class CLIHarness {
   }}catch(error){this.starting=false;this.endTools();await this.cleanup();throw error;}
   this.starting=false;
   if(this.stopping||this.closed){await this.cleanup();this.emit({type:'message_end',message:{role:'assistant',content:[],stopReason:'aborted'}});this.emit({type:'agent_settled'});return {};}
+  const prompt=promptFor(this.bridge?.toolNames);
   let buffer='',size=0,text='',confirmed=false,failure=false,protocolError=false,finished=false,timer,deliveryTimer,deliveryFailed=false;
   let resolveSettled;this.settled=new Promise(resolve=>resolveSettled=resolve);
   const child=this.child=spawn(this.executable,args,{cwd:this.runtime,env,shell:false,detached:process.platform!=='win32',stdio:['pipe','pipe','pipe']});

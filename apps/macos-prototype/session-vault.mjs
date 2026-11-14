@@ -1,8 +1,9 @@
+import {createHash} from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
 export class SessionVault {
-  constructor(executable, origin) { this.executable = executable; this.service = 'com.cubxxw.tormie.pi-prototype.session.' + origin; }
+  constructor(executable, origin, {namespace} = {}) { if(namespace!==undefined&&!/^[a-zA-Z0-9_-]{1,80}$/.test(namespace))throw new Error('Use a bounded session namespace.');this.executable = executable; this.service = 'com.cubxxw.tormie.pi-prototype.session.' + origin + (namespace?'.profile.'+createHash('sha256').update(namespace).digest('hex'):''); }
   operation(action, value) {
     if (!this.executable || !existsSync(this.executable)) return Promise.reject(new Error('The secure session helper is unavailable. Open the rebuilt Mac app.'));
     return new Promise((resolve, reject) => {
