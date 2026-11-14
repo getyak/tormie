@@ -56,9 +56,12 @@ bundle=Path(sys.argv[1])
 import shutil, os
 runtime={'node':'runtime/node','pi':''}
 runtime['service']=sys.argv[5]
+if sys.argv[4]: runtime['data']=sys.argv[4]
+if os.environ.get('TORMIE_SESSION_NAMESPACE'): runtime['sessionNamespace']=os.environ['TORMIE_SESSION_NAMESPACE']
 (bundle/'Contents/Resources/runtime.json').write_text(json.dumps(runtime))
 with (bundle/'Contents/Info.plist').open('wb') as f:
     plistlib.dump({'CFBundleName':'Tormie','CFBundleDisplayName':'Tormie','CFBundleIconFile':'Tormie.icns','CFBundleExecutable':'TormiePiPrototype','CFBundleIdentifier':'com.cubxxw.tormie.pi-prototype','CFBundleURLTypes':[{'CFBundleURLName':'com.cubxxw.tormie.records','CFBundleURLSchemes':['tormie']}],'CFBundleVersion':os.environ.get('TORMIE_MAC_BUILD','3'),'CFBundleShortVersionString':os.environ.get('TORMIE_MAC_VERSION','0.2.0'),'CFBundlePackageType':'APPL','LSMinimumSystemVersion':'14.0','NSHighResolutionCapable':True,'NSMicrophoneUsageDescription':'Record original audio when you choose voice capture.','NSCameraUsageDescription':'Record original video when you choose video capture.','NSLocationUsageDescription':'Add your current location to a note when you choose to.','NSAppTransportSecurity':{'NSAllowsLocalNetworking':True}},f)
 PY
+"$node_path" "$source_root/package-cli.mjs" "$bundle_path"
 codesign --force --deep --sign - "$bundle_path" >/dev/null 2>&1
 echo "$bundle_path"
