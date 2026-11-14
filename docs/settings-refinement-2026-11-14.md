@@ -20,6 +20,8 @@ Focused regressions cover failed saves, disclosure changes, per-field rebasing, 
 
 Repository syntax, TypeScript, resources and documentation checks pass. The initial full service/Web invocation has 1,445 passed, one failed and nine skipped checks. Its single failure was the existing legacy WebKit conversation test reporting that clicking a checkbox did not change its state; the unchanged case passed a separate rerun without relaxing assertions or deadlines. The initial invocation is not represented as wholly green. Final acceptance is additionally gated on the actual latest PR workflow.
 
+The first executing PR workflow exposed a different legacy tag-test race: clearing the filter renders cached rows before the refresh finishes restoring the reading position. The test checked scroll position as soon as the row count returned. It now waits for that asynchronous restoration using the same three-pixel condition before retaining the original assertion, within the existing test deadline. Product behavior and the precision requirement are unchanged. The unchanged tag file also passed all 14 checks separately; that rerun alone is not substituted for a final PR workflow.
+
 The affected Mac settings, account, sync, preferences, link lifecycle and runtime/CLI packaging suites pass all 82 checks. An isolated Mac app compiles and passes strict nested signature verification. Its five modified common settings assets match their owning Web source byte for byte. The bundle points to an unavailable loopback service and a separate acceptance namespace; it does not connect to a private account. Independent final code review found no remaining P0/P1 findings after the permission-rebasing correction.
 
 ## Delivery boundary

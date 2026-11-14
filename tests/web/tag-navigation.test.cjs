@@ -70,6 +70,8 @@ test('tag search intersects q and Clear restores the prior query and reading pos
   await f.page.getByRole('button', { name: 'Clear tag filter', exact: true }).click();
   await waitCount(f.page, 30);
   assert.equal(await f.page.locator('#queryInput').inputValue(), 'Synthetic');
+  // Cached rows render before the refresh finishes restoring the reading position.
+  await f.page.waitForFunction(expected => Math.abs(document.getElementById('recordScroller').scrollTop - expected) < 3, oldScroll);
   assert.ok(Math.abs(await f.page.locator('#recordScroller').evaluate(node => node.scrollTop) - oldScroll) < 3);
 });
 
