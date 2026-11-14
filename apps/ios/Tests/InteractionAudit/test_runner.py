@@ -20,6 +20,33 @@ class StopAtPreparation(Exception):
 
 
 class RunnerBoundaryTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('swiftc'), 'Swift compiler is unavailable on this host')
+    def test_reference_instrumentation_keeps_conversation_resets_valid(self):
+        source = '''struct ServiceRecord { let id: String; let version: Int }
+enum QAMetrics { static func mark(_ event: String, _ fields: [String: Any]) {} }
+struct WorkspaceStore {
+  var referenceSelectionRevision = 0
+  var replySelectionRevision = 0
+  mutating func changeConversation() {
+    referenceSelectionRevision &+= 1; replySelectionRevision &+= 1
+  }
+  mutating func referenceRecord(_ record: ServiceRecord) {
+    referenceSelectionRevision &+= 1
+  }
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            with mock.patch.object(audit, 'source_names', return_value=['WorkspaceStore.swift']), \
+                 mock.patch.object(audit, 'source_text', return_value=source), \
+                 mock.patch.object(audit, 'command'):
+                audit.prepare(root, None, 'reference-scope')
+            generated = root / 'qa-src-reference-scope/WorkspaceStore.swift'
+            result = subprocess.run([shutil.which('swiftc'), '-typecheck', str(generated)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(generated.read_text().count('QAMetrics.mark("reference-selected"'), 1)
+
     @unittest.skipUnless(shutil.which('swiftc'), 'Swift parser is unavailable on this host')
     def test_instrumented_single_line_tap_closure_remains_valid_swift(self):
         source = '''struct SyntheticCard {

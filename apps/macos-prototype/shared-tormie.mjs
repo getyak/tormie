@@ -23,7 +23,7 @@ export class SharedTormie {
    if(agent&&agent.kind!=='tormie')throw fail('The local contact identity conflicts with Tormie.');
    if(!agent){agent={id:'tormie',kind:'tormie',enabled:true,routing:'manual',tags:[],revision:1,createdAt:new Date().toISOString(),tools:[],skillPaths:[],capabilities:{skills:[],connections:[]}};store.data.agents.unshift(agent);}
    if(agent.accountSetup && agent.accountSetup.version!==space.version) agent.revision++;
-   agent.name=String(space.profile?.name||'Tormie').slice(0,80);agent.instructions=String(space.profile?.tagline||'Your account’s thinking companion.').slice(0,600);agent.workspaceLabel='Your Tormie account';agent.provider=runtime?.provider||'Tormie';agent.model=runtime?.model||'Account model';agent.accountToolsAvailable=runtime?.agent_collaboration===true||runtime?.web_search===true;
+   agent.name=String(space.profile?.name||'Tormie').slice(0,80);agent.instructions=String(space.profile?.tagline||'Your account’s thinking companion.').slice(0,600);agent.workspaceLabel='Your Tormie account';agent.provider=runtime?.provider||'Tormie';agent.model=runtime?.model||'Account model';agent.accountToolsAvailable=runtime?.agent_collaboration===true||runtime?.web_search===true||runtime?.connection_management===true;
    agent.accountSetup={version:space.version,skills:space.skills.map(({id,name,enabled})=>({id,name,enabled})),memoryCount:space.memory.filter(x=>x.enabled).length,sourceMemoryCount:space.memory.filter(x=>x.enabled&&x.sources?.length).length,configured:runtime?.configured===true,checkedAt:new Date().toISOString(),status:runtime?.configured?'ready':'unavailable'};
    await this.refreshCardGrant(store,epoch,agent);
    await this.refreshHistoryGrant(store,epoch,agent);

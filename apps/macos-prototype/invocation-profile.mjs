@@ -1,5 +1,8 @@
 /** Refresh portable capabilities at a human-send boundary while preserving the
  * visible conversation, pinned personal instructions, source and draft state. */
+const connectionSetupEnabled=profile=>profile?.connectionManagement===true&&profile.accountManifest?.mode!=='none';
+const authority=profile=>JSON.stringify([profile?.accountManifest??profile?.capabilitySnapshot??null,connectionSetupEnabled(profile)]);
+
 export function admittedEvidenceRuns(store,run){
  const ids=Array.isArray(run.contextRunIds)?new Set([...run.contextRunIds,run.id]):null;
  return (store.data.runs||[]).filter(item=>item.threadId===run.threadId&&(ids?ids.has(item.id):(item.runtimeGeneration||0)===(run.runtimeGeneration||0)));
@@ -7,7 +10,6 @@ export function admittedEvidenceRuns(store,run){
 
 export function admissibleInvocationMessages(thread,profile,{runs=[],excludeRunId,beforeRunId}={}){
  const byId=new Map(runs.map(run=>[run.id,run]));
- const authority=value=>JSON.stringify(value?.accountManifest??value?.capabilitySnapshot??null);
  let withheld=false;const inadmissible=new Set();
  const end=beforeRunId?thread.messages.findIndex(message=>message.runId===beforeRunId):-1;
  return thread.messages.slice(thread.runtimeMessageStart||0,end<0?undefined:end).filter(message=>{
@@ -38,12 +40,12 @@ export function reusableInvocationProfile(thread,agent){
 }
 
 export function refreshInvocationProfile(thread,agent,{freeze,invalidate=()=>{},runs=[]}){
- if(agent.accountManifest&&JSON.stringify(thread.profile?.accountManifest)===JSON.stringify(agent.accountManifest))return false;
+ if(agent.accountManifest&&JSON.stringify(thread.profile?.accountManifest)===JSON.stringify(agent.accountManifest)&&connectionSetupEnabled(thread.profile)===connectionSetupEnabled(agent))return false;
  const previous=thread.profile||agent;
  if(!agent.capabilities)return false;
- const candidate={...previous,revision:agent.revision,accountAgentID:agent.accountAgentID,accountManifest:structuredClone(agent.accountManifest),capabilities:structuredClone(agent.capabilities),tools:structuredClone(agent.capabilities.connections?.find(binding=>binding.id==='workspace-files')?.tools||[])};
+ const candidate={...previous,revision:agent.revision,accountAgentID:agent.accountAgentID,accountManifest:structuredClone(agent.accountManifest),connectionManagement:connectionSetupEnabled(agent),capabilities:structuredClone(agent.capabilities),tools:structuredClone(agent.capabilities.connections?.find(binding=>binding.id==='workspace-files')?.tools||[])};
  const profile=freeze(candidate);
- if(JSON.stringify(previous.accountManifest??previous.capabilitySnapshot??null)===JSON.stringify(profile.accountManifest??profile.capabilitySnapshot??null)&&JSON.stringify(previous.tools||[])===JSON.stringify(profile.tools||[]))return false;
+ if(authority(previous)===authority(profile)&&JSON.stringify(previous.tools||[])===JSON.stringify(profile.tools||[]))return false;
  invalidate();thread.profile=profile;thread.agentRevision=agent.revision;
  thread.capabilityRuntimeGeneration=(thread.capabilityRuntimeGeneration||0)+1;
  thread.capabilityHistory=admissibleInvocationMessages(thread,profile,{runs}).filter(message=>message.text?.trim()).slice(-20).map(({role,text})=>({role,text:Array.from(text).slice(0,1500).join('')}));

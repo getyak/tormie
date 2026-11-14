@@ -45,6 +45,7 @@ export class AccountPrivacy {
   // All ownership columns are discovered from the live schema. Deferred FK
   // validation keeps future owner tables fail-closed, rather than deleting peers.
   this.store.transaction(()=>{
+   this.store.queueBrokerCleanup?.(user);
    this.store.db.exec('PRAGMA defer_foreign_keys=ON');
    if(this.hasTable('connection_call_decisions'))this.store.db.prepare('DELETE FROM connection_call_decisions WHERE call_id IN (SELECT id FROM connection_calls WHERE user_id=?)').run(user);
    if(this.hasTable('connection_dispatch_claims')){

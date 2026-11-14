@@ -17,7 +17,7 @@ function prefix(value,budget){let result='',used=0;for(const char of value){cons
 
 /** Quoted excerpts stay excerpts. No source projection expands an ID into an
  * uninspected body, or rewrites an original with the model's interpretation. */
-export function prepareGroundedReply({store,user,input,text,cardTools}){
+export function prepareGroundedReply({store,user,input,text,cardTools,connectionManagement}){
  if(!input.note_grounding)return {text,sources:input.sources||[],receipt:{state:'not_required'}};
  const refs=quotedRefs(input.sources||[]);
  refs.push(...quotedRefs(input.context_sources||[]),...quotedRefs(input.history_sources||[]),...quotedRefs(input.conversation_record_sources||[]));
@@ -48,6 +48,12 @@ export function prepareGroundedReply({store,user,input,text,cardTools}){
  let quoteBudget=12000,truncatedQuotes=0;
  const sources=validated.slice(0,20).map(ref=>{const quote=prefix(ref.quote,Math.min(2000,quoteBudget));if(quote!==ref.quote)truncatedQuotes++;quoteBudget-=Buffer.byteLength(quote);return {...ref,quote};});
  const receipt={state:sources.length?'verified_sources':metadataResults?'verified_metadata':retrieved?'empty':'unavailable',checked_sources:validated.length,included_sources:sources.length,omitted_sources:Math.max(0,validated.length-sources.length),truncated_quotes:truncatedQuotes,retrieved,...(metadataResults?{metadata_results:metadataResults}:{})};
+ const setupReceipts=input.tools_authorized===true?input.tool_state?.setup_receipts:[];
+ if(setupReceipts?.length){
+  if(!connectionManagement)fail(409,'connection_metadata_unavailable','Connection metadata is unavailable.');
+  const count=connectionManagement.metadataEvidence(user,input.agent_id||'tormie',input.tool_session_hash,input.capability_manifest,setupReceipts);
+  if(!sources.length&&!metadataResults)return {text,sources,receipt:{...receipt,state:'connection_metadata',response_basis:'connection_setup',setup_metadata:count}};
+ }
  // These are service-owned current-run receipts, never model-supplied events.
  // A confirmed external result or refusal is usable evidence of that operation,
  // while the note evidence still remains empty/unavailable.

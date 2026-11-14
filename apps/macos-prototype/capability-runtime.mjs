@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import {requiresReview} from './account-connections.mjs';
+import {CONNECTION_MANAGEMENT_ID,connectionManagementConnection} from './connection-management.mjs';
 
 const liveStates=new Set(['starting','running','awaiting_approval']);
 const failure=(message,status=409)=>Object.assign(new Error(message),{status});
@@ -43,6 +44,11 @@ export class CapabilityRuntime {
  }
  service(token,input) {
   const context=this.context(token,input.runId),{profile,agent,store}=context;
+  if(input.connectionId===CONNECTION_MANAGEMENT_ID){
+   const connection=connectionManagementConnection(profile),current=connectionManagementConnection(agent),tool=connection?.tools.find(tool=>tool.name===input.name);
+   if(!tool||!current?.tools.some(item=>item.name===tool.name&&item.schemaHash===tool.schemaHash))throw failure('Connection setup is unavailable for this Agent.');
+   return {...context,connection,tool,autoApproved:true,authority:fingerprint({agentRevision:agent.revision,accountAgentID:agent.accountAgentID,mode:agent.accountManifest?.mode})};
+  }
   const frozen=profile.capabilitySnapshot?.connections.find(x=>x.id===input.connectionId);
   const grant=agent.capabilities?.connections.find(x=>x.id===input.connectionId);
   const connection=store.data.capabilityLibrary.connections.find(x=>x.id===input.connectionId);
@@ -109,7 +115,7 @@ export class CapabilityRuntime {
    const result=await this.call(current.connection,{name:input.name,arguments:request.arguments,expectedSchemaHash:request.schemaHash,preparedCallId:request.preparedCallId,signal:current.controller.signal,isCurrent:()=>{try{const latest=recheck();return !initial.autoApproved||latest.autoApproved;}catch{return false;}}},store,{run,epoch:current.epoch,reviewed:!initial.autoApproved&&request.status==='dispatching',requestId:request.id,confirmation:request.confirmation});
    this.context(token,input.runId);request.status='completed';request.result=result;request.finishedAt=new Date().toISOString();return result;
   } catch(error) {
-   request.status=error.code==='connection_call_uncertain'||request.status==='dispatching'&&!error.code?'uncertain':request.status==='expired'?'expired':'blocked';
+   request.status=initial.connection.kind!=='connection-management'&&(error.code==='connection_call_uncertain'||request.status==='dispatching'&&!error.code)?'uncertain':request.status==='expired'?'expired':'blocked';
    request.error=request.status==='uncertain'?'The service outcome is uncertain. It may have completed; inspect it before another attempt.':error.message;
    throw Object.assign(failure(request.error),{code:request.status==='uncertain'?'connection_call_uncertain':error.code});
   } finally {

@@ -22,8 +22,13 @@ def run(args):
     if not os.environ.get('DEV_IOS_SESSION_ID') or os.environ.get('DEV_IOS_PROFILE') != 'watch' or os.environ.get('IOS_SIMULATOR_ID') != args.device:
         raise SystemExit('Run under the exact dev-ios-session Watch profile with a Watch QA reason.')
     root = Path(args.artifact).resolve()
-    if not root.is_dir() or not str(root).startswith('/private/tmp/ai-test-'):
+    if (not Path(args.artifact).is_absolute() or root.parent != Path('/Volumes/DataSSD/BuildArtifacts/managed')
+            or not root.name.startswith('ai-test-') or root.name == 'ai-test-' or not root.is_dir()):
         raise SystemExit('Use a registered artifact directory.')
+    if os.environ.get('RUNNER_ENVIRONMENT') == 'self-hosted':
+        expected = os.environ.get('TORMIE_NATIVE_ARTIFACT')
+        if not expected or not Path(expected).is_absolute() or root != Path(expected).resolve():
+            raise SystemExit('Use the parent-registered CI artifact.')
     root = root / ('watch-ui-' + args.phase)
     root.mkdir(exist_ok=False)
     devices = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', '--json']))

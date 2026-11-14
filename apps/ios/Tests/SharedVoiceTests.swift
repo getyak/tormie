@@ -48,6 +48,50 @@ import Foundation
     check(request.url?.query == nil && request.url?.absoluteString.contains("synthetic-only") == false, "Playback URLs never contain bearer tokens")
     do { _ = try await store.client!.audioRange(asset: audio, owner: owner, start: 0, end: 131_072); check(false, "Oversized reads must be rejected") }
     catch { check(true, "Native audio buffering is bounded before a request starts") }
+    let cancelledRange = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      return try await store.client!.audioRange(asset: audio, owner: owner, start: 0, end: 0)
+    }
+    do { _ = try await cancelledRange.value; check(false, "An already cancelled audio read must stop without starting playback") }
+    catch { check(error is CancellationError || (error as? URLError)?.code == .cancelled,
+      "An already cancelled audio read returns a cancellation error without crashing") }
+    let image = try decoder.decode(ServiceAsset.self, from: Data(#"{"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","mime_type":"image/png","size_bytes":10}"#.utf8))
+    struct StreamAck: Decodable { var ok: Bool }
+    struct StreamStatus: Decodable { var requests: Int; var waiting: String; var closed: Int }
+    let streamingClient = store.client!
+    for kind in ["audio", "preview"] {
+      for phase in ["headers", "body"] {
+        let _: StreamAck = try await streamingClient.request("qa-stream-mode", method: "POST",
+          body: streamingClient.json(["mode": kind + ":" + phase]))
+        let reading = Task<Data, Error> {
+          if kind == "audio" {
+            return try await streamingClient.audioRange(asset: audio, owner: owner, start: 0, end: 9).data
+          }
+          return try await streamingClient.previewBytes(asset: image, maximumBytes: 64)
+        }
+        var state: StreamStatus = try await streamingClient.request("qa-stream-status")
+        for _ in 0..<200 {
+          if state.waiting == phase { break }
+          try await Task.sleep(for: .milliseconds(10)); state = try await streamingClient.request("qa-stream-status")
+        }
+        check(state.waiting == phase && state.requests == 1, "The synthetic server must hold the exact \(kind) \(phase) boundary")
+        let started = ContinuousClock.now
+        reading.cancel()
+        var cancelled = false
+        do { _ = try await reading.value }
+        catch { cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled }
+        let elapsed = ContinuousClock.now - started
+        for _ in 0..<100 {
+          state = try await streamingClient.request("qa-stream-status")
+          if state.closed > 0 { break }
+          try await Task.sleep(for: .milliseconds(10))
+        }
+        let _: StreamAck = try await streamingClient.request("qa-stream-release", method: "POST", body: streamingClient.json([:]))
+        check(cancelled && elapsed < .seconds(2), "Cancelling \(kind) before \(phase) completion must return without awaiting the five-second server fallback")
+        check(state.closed == 1, "Cancelling \(kind) must close its actual HTTP stream, not just discard a late result")
+      }
+    }
+    let _: StreamAck = try await streamingClient.request("qa-stream-mode", method: "POST", body: streamingClient.json(["mode": ""]))
     let other = try WorkspaceIdentity(baseURL: origin, userID: UUID())
     do { _ = try store.client!.audioPlaybackRequest(asset: audio, owner: other); check(false, "Cross-account streams must be rejected") }
     catch { check(true, "A stale owner cannot open the authenticated original") }

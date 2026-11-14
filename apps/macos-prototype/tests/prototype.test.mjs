@@ -113,8 +113,15 @@ test('HTTP prototype preserves source, receipts, isolated profile revisions, rea
   await request('preferences',{replyLanguage:'en'},'PATCH');
   const duplicate = await request('records/' + record.id + '/invite', { expectedVersion: 1, agentId, receipt: 'another-receipt' });
   assert.equal(first.data.runId, duplicate.data.runId);
-  assert.equal((await request('threads/' + first.data.threadId + '/messages', { text: 'Too soon', receipt: 'double' })).status, 409);
-  state = await until(state => state.runs.find(run => run.id === first.data.runId)?.status === 'completed');
+  const queuedMessage = { text: 'A queued follow-up', receipt: 'double' };
+  const queued = await request('threads/' + first.data.threadId + '/messages', queuedMessage);
+  assert.equal(queued.status, 200); assert.notEqual(queued.data.runId, first.data.runId); assert.equal(queued.data.threadId, first.data.threadId);
+  assert.equal((await request('threads/' + first.data.threadId + '/messages', queuedMessage)).data.runId, queued.data.runId);
+  assert.equal((await request('threads/' + first.data.threadId + '/messages', { ...queuedMessage, text: 'Different request' })).status, 409);
+  state = await until(state => [first.data.runId, queued.data.runId].every(id => state.runs.find(run => run.id === id)?.status === 'completed'));
+  assert.ok(state.runs.find(run => run.id === queued.data.runId).contextRunIds.includes(first.data.runId));
+  assert.equal(state.runs.find(run => run.id === queued.data.runId).replyLanguage, 'en');
+  assert.equal(state.threads.find(thread => thread.id === first.data.threadId).messages.filter(message => message.role === 'user' && message.text === queuedMessage.text).length, 1);
   const completed = state.runs.find(run => run.id === first.data.runId); assert.equal(completed.artifacts.length, 1); assert.match(completed.text, /\u2028/); assert.equal(state.records.find(item => item.id === record.id).text, original);
   assert.equal(completed.agentRevision, 1);
   assert.equal(completed.replyLanguage,'zh-Hans');

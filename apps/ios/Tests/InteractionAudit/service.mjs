@@ -8,12 +8,14 @@ const root = process.argv[3];
 const { Store } = await import(pathToFileURL(join(repo, 'server/store.mjs')));
 const { configuration } = await import(pathToFileURL(join(repo, 'server/config.mjs')));
 const { createApplication } = await import(pathToFileURL(join(repo, 'server/http.mjs')));
+const { grantSyntheticProcessing } = await import(pathToFileURL(join(repo, 'tests/helpers/privacy.mjs')));
 const config = configuration({ TORMIE_DATA_DIR: root + '/synthetic-db-' + process.pid, TORMIE_AI_PROVIDER: 'deepseek', DEEPSEEK_API_KEY: 'synthetic-qa-only', DEEPSEEK_MODEL: 'synthetic' });
 config.voice.provider = 'doubao'; config.voice.doubao.app_id = 'synthetic-only'; config.voice.doubao.access_token = 'synthetic-only';
 config.voice.ffmpeg_path = process.env.TORMIE_FFMPEG_PATH || '/opt/homebrew/bin/ffmpeg';
 const store = new Store(config.directory);
 const user = store.createUser('synthetic-get366@example.invalid', randomBytes(24).toString('hex'), true);
 const fixtures = [];
+let groundingSource;
 store.transaction(() => {
   for (let i = 4999; i >= 0; i--) {
     const text = i === 0 ? 'SYNTHETIC GET-366 LONG FIRST. ' + 'A calm place to keep an original thought. '.repeat(65)
@@ -22,6 +24,7 @@ store.transaction(() => {
       : i === 3 ? 'SYNTHETIC GET-366 HUGE. ' + 'Long text layout stays deliberate. '.repeat(3500)
       : `SYNTHETIC GET-366 record ${i}. ` + 'Keep the original, keep the context. '.repeat(i % 9 === 0 ? 30 : 2);
     const record = store.insertRecord(user.id, { id: randomUUID(), text, kind: 'text', captured_at: new Date(Date.now() - i * 60000).toISOString(), meta: { source: 'ios', source_id: 'synthetic-get366-' + i } });
+    if (i === 4999) groundingSource = { record_id: record.id, version: record.version };
     if (i < 4) fixtures.push({ index: i, id: record.id });
   }
   for (let i = 0; i < 100; i++) store.insertMessage(user.id, { text: `SYNTHETIC GET-366 MESSAGE ${i}. ` + 'This is a generated conversation for viewport checks. '.repeat(i % 3 === 0 ? 4 : 1) }, i % 2 === 0 ? 'user' : 'assistant');
@@ -114,8 +117,19 @@ const server = createServer(async (req, res) => {
 server.listen(0, '127.0.0.1', () => {
   const origin = 'http://127.0.0.1:' + server.address().port;
   config.ai.base_url = origin + '/synthetic-provider/v1';
+  // This isolated account uses only the loopback synthetic provider. Its
+  // explicit fixture consent must bind to the final provider disclosure.
+  grantSyntheticProcessing(app, user);
+  // The native client opens the shared, note-grounded conversation. Admit
+  // one immutable synthetic source; keep composer references and grants intact.
+  const shared = app.agents.sharedConversation(user.id);
+  const conversation = app.agents.contexts.get(user.id, shared.id);
+  const context = app.agents.contexts.replace(user.id, conversation, {
+    expected_revision: app.agents.contexts.state(user.id, shared.id).revision,
+    sources: [groundingSource],
+  });
   writeFileSync(root + '/synthetic-auth.json', JSON.stringify({ user, access_token: session.token, expires_at: session.expires_at }), { mode: 0o600 });
-  writeFileSync(root + '/synthetic-config.json', JSON.stringify({ origin, fixtures, records: 5001, messages: 100, voice_record: voiceRecord.id }));
+  writeFileSync(root + '/synthetic-config.json', JSON.stringify({ origin, fixtures, records: 5001, messages: 100, voice_record: voiceRecord.id, conversation_id: shared.id, grounding_source: store.validateSources(user.id, context.sources)[0] }));
   console.log(JSON.stringify({ origin, records: 5001, messages: 100, synthetic: true }));
 });
 const stop = () => { captureGate = false; voiceGate = false; releaseVoice(); releaseCaptures(); server.close(async () => { await app.close(); process.exit(0); }); };

@@ -36,6 +36,16 @@ test('missing evidence is visible and final delivery cannot bypass required retr
  assert.match(events.find(event=>event.type==='message_end').message.content[0].text,/No supporting notes/);
  const refused=await execute(Array(6).fill(final()),{discover:async()=>catalog});assert.equal(refused.rpc.messages.length,6);assert.equal(refused.events.find(event=>event.type==='message_end').message.stopReason,'error');
 });
+test('verified setup metadata preserves a pending review reply without claiming note or execution evidence',async()=>{
+ for(const noEvidence of [false,true]){
+  let calls=0;
+  const broker={async discover(){return {tools:[{name:'tormie_connection_propose'}],grounding:{needs_retrieval:false,no_evidence:true,external_results:0,checked_sources:0,setup_metadata:calls}};},async call(input){assert.equal(input.name,'tormie_connection_propose');calls++;return {status:'complete',result:{request:{id:'synthetic-review',status:'awaiting_review'}}};}};
+  const text='The connection request is ready for your review.';
+  const {events,rpc}=await execute([tool('tormie_connection_propose',{preset_id:'notion'}),final(text,noEvidence)],broker);
+  assert.equal(calls,1);assert.equal(rpc.messages.length,2);assert.match(rpc.messages[1],/awaiting_review/);
+  assert.equal(events.find(event=>event.type==='message_end').message.content[0].text,text);
+ }
+});
 test('account/source replacement after a broker call stops local admission and never exposes credentials in model messages',async()=>{
  const {createRemoteChatBroker}=await moduleUnderTest(),store={data:{agentHostID:'synthetic-host',owner:{id:'synthetic-owner'}}};let epoch=1;const requests=[];
  const account={status:'signed_in',epoch,origin:'https://synthetic.invalid',session:{token:'SYNTHETIC_PRIVATE_TOKEN',user:{id:'synthetic-owner'}},store,current:(value,s)=>value===epoch&&s===store,async signedInRequest(path,{body}){requests.push({path,body});epoch++;return catalog;}};

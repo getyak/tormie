@@ -11,7 +11,7 @@ export function remoteChatProfile(agent) {
 
 export function selectedPiTools(profile) {
  const tools=[...(profile.tools||[])];
- if(profile.capabilitySnapshot?.connections?.some(item=>item.id!=='workspace-files'&&item.tools.length))tools.push('tormie_service');
+ if(profile.connectionManagement===true&&profile.accountManifest?.mode!=='none'||profile.capabilitySnapshot?.connections?.some(item=>item.id!=='workspace-files'&&item.tools.length))tools.push('tormie_service');
  if(profile.capabilitySnapshot?.skills?.length)tools.push('tormie_skills');
  return [...new Set(tools)];
 }

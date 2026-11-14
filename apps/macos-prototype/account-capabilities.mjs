@@ -44,6 +44,7 @@ export class AccountCapabilities{
   const manifest=selection.manifest;
   if(!manifest||manifest.agent_id!==id||!Array.isArray(manifest.connections)||!Array.isArray(manifest.skills))throw fail('The selected Agent capabilities could not be verified.');
   agent.accountAgentID=id;agent.accountCapabilitySelection={revision:selection.revision,mode:selection.mode};
+  agent.connectionManagement=this.account.configuration?.capabilities?.connection_management===true&&manifest.mode!=='none';
   // Legacy local grants stay local until the owner explicitly saves an account
   // selection. Merely opening the shared setup must not erase or widen them.
   if(selection.revision===0&&agent.kind!=='tormie')return manifest;

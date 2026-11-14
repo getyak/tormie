@@ -53,10 +53,39 @@ revocation are enforced by the backend on every request.
 | `tormie_messages_create` | `messages:write` | Durable message, no AI request |
 | `tormie_feedback` | `feedback:read` or `feedback:write` | One tool: local draft, exact-confirmed file, on-demand check |
 | `tormie_agent_run` | `agent:run`, `messages:read`, `messages:write` | Intentional configured AI request |
+| `tormie_connections_catalog` | `connections:read` | Supported setup entrances; no consent or connection |
+| `tormie_connections_list` | `connections:read` | Search owned connections, selected tools and exact selected input schemas |
+| `tormie_connection_propose` | `connections:write` | Save an account-owned human setup review request |
+| `tormie_connection_status` | `connections:read` | Durable setup receipt; exact-call receipts additionally require `tools:run` |
+| `tormie_tool_propose` | `connections:read`, `tools:run` | Propose an exact already-selected tool call for interactive owner approval |
 
 Message and agent source snapshots additionally require `records:read` in both
 the token and local allowlist. Without it those tools accept an empty source
 list only. Requesting `agent:run` alone cannot advertise the agent-dispatch tool.
+
+Connection tools require `connection_management` / `external_tool_review`
+capabilities from the owning service, the token scopes, and matching entries in
+`TORMIE_MCP_SCOPES`. The default allowlist has no connection or tool execution
+scope. Connection discovery supports query, connection ID and bounded
+offset/limit paging; follow `next_offset`. Exact input schemas are returned only
+for tools already selected for that Agent.
+
+`tormie_connection_propose` returns a stable Tormie review URL and request ID.
+The person signs in to the intended account, creates the connection, completes
+service authorization, and separately selects exact tools for the requesting
+Agent. A new connection does not inherit workspace defaults or automatic grants.
+The page shows the actual requester name and signed-in account and can be
+reopened after reload. Service tokens and OAuth/Connect session credentials are
+never part of model results.
+
+`tormie_tool_propose` returns another review URL for one exact selected tool and
+argument object. The API does not accept an approval flag. Only a real
+interactive session can approve; Tormie reuses its existing durable connection
+call executor and single-use email confirmation. Read the request status for
+the confirmed result. Grant/schema changes, expiry or requester token revocation
+prevent dispatch. An uncertain call is evidence to inspect before another
+submission. This external route always requires human review; existing
+service/local Agent automatic grants continue through their existing executors.
 
 ## Consumer context bounds
 

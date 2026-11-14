@@ -239,8 +239,8 @@ def prepare(root, revision, phase):
         if name == 'WorkspaceStore.swift':
             # Count each reference invocation in the generated QA client only.
             # Log identity/version, never the record's original text or draft.
-            text = text.replace('referenceSelectionRevision &+= 1',
-                'referenceSelectionRevision &+= 1\n    QAMetrics.mark("reference-selected", ["id": record.id, "version": record.version, "revision": referenceSelectionRevision])')
+            text = text.replace('func referenceRecord(_ record: ServiceRecord) {\n    referenceSelectionRevision &+= 1',
+                'func referenceRecord(_ record: ServiceRecord) {\n    referenceSelectionRevision &+= 1\n    QAMetrics.mark("reference-selected", ["id": record.id, "version": record.version, "revision": referenceSelectionRevision])')
             text = text.replace('messageDraft = next\n    replySelectionRevision &+= 1',
                 'messageDraft = next\n    replySelectionRevision &+= 1\n    QAMetrics.mark("chat-reply-selected", ["id": message.id, "revision": replySelectionRevision])')
         if name == 'ChatMessageActions.swift':

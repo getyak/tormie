@@ -349,20 +349,26 @@ test('feedback Retry survives a lost HTTP response and reopening the same failed
  const f=await reviewWorkspace(t);
  const {run}=await f.request('/records/'+f.a.id+'/feedback','POST',{expected_version:1});
  f.app.store.db.prepare("UPDATE runs SET status='failed',error=? WHERE id=?").run(JSON.stringify({retryable:true,message:'Synthetic retryable failure'}),run.id);
+ // Retain the real, read-only Notes preview of this original failed result.
+ // Run reads and both retry POSTs continue to use the live service.
+ const retainedPreview=await f.request('/record-work?record_ids='+f.a.id);
+ assert.ok(retainedPreview.work.some(row=>row.run_id===run.id));
+ await f.page.route('**/api/v1/record-work?*',route=>route.fulfill({json:retainedPreview}));
  await f.page.reload();
- const clickOriginal=()=>f.page.locator('[data-note-work]').first().click();
+ const clickOriginal=()=>f.page.locator('[data-note-work="'+run.id+'"]').click();
  await clickOriginal();const retry=f.page.getByRole('button',{name:'Retry',exact:true}),keys=[];
+ let lostResponse,replayResponse;
+ const firstLost=new Promise(resolve=>{lostResponse=resolve;}),replayConfirmed=new Promise(resolve=>{replayResponse=resolve;});
  await f.page.route('**/records/'+f.a.id+'/feedback',async route=>{
   keys.push(route.request().headers()['idempotency-key']);
   assert.equal(route.request().postDataJSON().retry_run_id,run.id);
   const response=await route.fetch();assert.equal(response.status(),202);
-  if(keys.length===1)return route.abort('failed');
-  return route.fulfill({response});
+  if(keys.length===1){await route.abort('failed');lostResponse();return;}
+  await route.fulfill({response});replayResponse();
  });
- await retry.click();await f.page.waitForFunction(()=>!!document.querySelector('.discussion-workspace > [role=status]')?.textContent);
- await f.back();
- // The open Notes list retains this original row until its next refresh.
- await clickOriginal();await retry.click();await f.page.getByRole('region',{name:'Tormie work',exact:true}).getByText('AI is not configured. Your original has been saved.',{exact:true}).waitFor();
+ await retry.click();await firstLost;await f.page.waitForFunction(()=>!!document.querySelector('.discussion-workspace > [role=status]')?.textContent);
+ await f.back();await f.page.reload();
+ await clickOriginal();await retry.click();await replayConfirmed;await f.page.locator('.discussion-inspection').getByText('AI is not configured. Your original has been saved.',{exact:true}).waitFor();
  assert.deepEqual(keys,['feedback-retry:'+run.id,'feedback-retry:'+run.id]);assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM runs').get().n,2);
 });
 

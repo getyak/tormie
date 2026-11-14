@@ -5,6 +5,7 @@ import {capabilityToolAlias} from '../packages/capabilities/tool-alias.mjs';
 import {confirmEmailReview} from './gmail.mjs';
 import {randomUUID} from 'node:crypto';
 import {conversationDefinitions,resultReferences} from './conversation-tools.mjs';
+import {connectionManagementDefinitions,connectionManagementNames,connectionManagementReceipt} from './connection-management.mjs';
 
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
 const readNames=new Set(['tormie_notes_stats','tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_terms','tormie_notes_related','tormie_groups_preview','tormie_context_build','tormie_eval']);
@@ -37,7 +38,7 @@ export class RemoteAgentTools{
    input_hash TEXT NOT NULL,status TEXT NOT NULL,result TEXT,created_at TEXT NOT NULL,
    PRIMARY KEY(user_id,task_id,call_id));`);
   const columns=new Set(store.db.prepare('PRAGMA table_info(remote_agent_tool_calls)').all().map(column=>column.name));
-  for(const [name,type]of Object.entries({connection_id:'TEXT',prepared_id:'TEXT',approval_id:'TEXT',review:'TEXT',approval_deadline:'INTEGER',decision:'TEXT',dispatch_nonce:'TEXT',outcome_hash:'TEXT',dispatch_checked_at:'INTEGER'}))if(!columns.has(name))store.db.exec(`ALTER TABLE remote_agent_tool_calls ADD COLUMN ${name} ${type}`);
+  for(const [name,type]of Object.entries({connection_id:'TEXT',prepared_id:'TEXT',approval_id:'TEXT',review:'TEXT',approval_deadline:'INTEGER',decision:'TEXT',dispatch_nonce:'TEXT',outcome_hash:'TEXT',dispatch_checked_at:'INTEGER',metadata_receipt:'TEXT'}))if(!columns.has(name))store.db.exec(`ALTER TABLE remote_agent_tool_calls ADD COLUMN ${name} ${type}`);
   if(!store.db.prepare('PRAGMA table_info(remote_chat_tasks)').all().some(column=>column.name==='runtime_id'))store.db.exec('ALTER TABLE remote_chat_tasks ADD COLUMN runtime_id TEXT');
   // Reviews survive restart as evidence, never as a resumable vendor process.
   const interrupted=store.db.prepare("SELECT DISTINCT user_id,task_id FROM remote_agent_tool_calls WHERE status IN ('preparing_review','awaiting_approval','approved')").all();
@@ -69,7 +70,7 @@ export class RemoteAgentTools{
  }
  evidence(context){
   const {row,grant,input}=context,payload=JSON.parse(row.payload),refs=references([payload.sources,...(payload.history||[]).map(message=>message.sources||[]),input.conversation_record_sources||[]]);
-  const all=this.store.db.prepare("SELECT result,name,status,call_id FROM remote_agent_tool_calls WHERE user_id=? AND task_id=? AND status IN ('complete','tool_error') ORDER BY created_at,rowid").all(row.user_id,row.id);
+  const all=this.store.db.prepare("SELECT result,name,status,call_id,metadata_receipt FROM remote_agent_tool_calls WHERE user_id=? AND task_id=? AND status IN ('complete','tool_error') ORDER BY created_at,rowid").all(row.user_id,row.id);
   const calls=all.filter(call=>call.status==='complete'&&call.result&&Buffer.byteLength(call.result)<=24000&&!(input.tool_state?.requests||[]).some(request=>request.remote_call_id===call.call_id&&request.evidence_withheld));
   for(const call of calls){
    const value=JSON.parse(call.result);if(value?.isError===true)continue;
@@ -81,7 +82,10 @@ export class RemoteAgentTools{
   if(unique.size>100)fail(413,'remote_evidence_limit','This turn reached its exact-source budget. Start a new bounded question.');
   for(const ref of unique.values()){const checked=this.store.validateSources(row.user_id,[ref])[0];if(ref.source_hash&&checked.source_hash!==ref.source_hash)fail(409,'source_hash_mismatch','The inspected source version changed.');}
   this.runs.requireAllowed(input,[...unique.values()],input.conversation_sources);
-  return {tool_errors:all.filter(call=>call.status==='tool_error'||call.result&&JSON.parse(call.result)?.isError===true).length,history_results:calls.filter(call=>historyNames.has(call.name)&&resultReferences(JSON.parse(call.result)).length).length,metadata_results:calls.filter(call=>call.name==='tormie_notes_stats').length,refs:[...unique.values()],retrieved:calls.some(call=>readNames.has(call.name)||historyNames.has(call.name)),external_results:calls.filter(call=>!readNames.has(call.name)&&!historyNames.has(call.name)&&call.name!=='tormie_agents_list'&&!skillTools.some(tool=>tool.name===call.name)).length};
+  const setup=calls.filter(call=>connectionManagementNames.has(call.name)&&call.metadata_receipt).map(call=>JSON.parse(call.metadata_receipt));
+  if(setup.length&&!this.connectionManagement)fail(409,'connection_metadata_unavailable','Connection metadata is unavailable.');
+  const setup_metadata=setup.length?this.connectionManagement.metadataEvidence(row.user_id,row.agent_id,input.tool_session_hash,grant.capability_manifest,setup):0;
+  return {setup_metadata,tool_errors:all.filter(call=>call.status==='tool_error'||call.result&&JSON.parse(call.result)?.isError===true).length,history_results:calls.filter(call=>historyNames.has(call.name)&&resultReferences(JSON.parse(call.result)).length).length,metadata_results:calls.filter(call=>call.name==='tormie_notes_stats').length,refs:[...unique.values()],retrieved:calls.some(call=>readNames.has(call.name)||historyNames.has(call.name)),external_results:calls.filter(call=>!readNames.has(call.name)&&!historyNames.has(call.name)&&call.name!=='tormie_agents_list'&&!skillTools.some(tool=>tool.name===call.name)&&!connectionManagementNames.has(call.name)).length};
  }
  discover(user,session,hostID,id,payload){
   const context=this.authorize(user,session,hostID,id,payload,['lease_id']),{row,grant}=context;
@@ -89,10 +93,11 @@ export class RemoteAgentTools{
   for(const definition of cardToolDefinitions){if(!readNames.has(definition.name)||!this.builtinAllowed(context,'tormie-cards',definition.name))continue;try{const policy=this.cardTools.toolPolicy(user,row.agent_id,definition.name,grant);tools.push({...definition,generation:policy.generation,schema_hash:policy.schema_hash});}catch(error){if(error.code!=='card_tool_denied')throw error;}}
   if(!grant.capability_manifest)tools.push(agentToolDefinitions.find(item=>item.name==='tormie_agents_list'));
   const selected=this.selected(context);tools.push(...selected.tools);
+  if(this.connectionManagement&&grant.capability_manifest?.mode!=='none')tools.push(...connectionManagementDefinitions);
   if(selected.skills.length)this.recordCapabilityEvidence(context,{skills:selected.skills.map(({id,version,hash})=>({id,version,hash}))});
   if(selected.skills.length)tools.push(...skillTools);
   const evidence=this.evidence(context);
-  return {tools,skills:selected.skills,links:context.grant.capability_manifest?.links||[],protocol:'tormie_tool_round_v1',limits:{max_calls:12,max_rounds:6,reply_sources:20},grounding:{tool_errors:evidence.tool_errors,history_results:evidence.history_results,conversation_only:grant.capability_manifest?.mode==='none',metadata_results:evidence.metadata_results,external_results:evidence.external_results,checked_sources:evidence.refs.length,retrieved:evidence.retrieved,needs_retrieval:evidence.refs.length===0&&!evidence.retrieved&&!evidence.external_results&&!evidence.tool_errors&&tools.some(tool=>readNames.has(tool.name)),no_evidence:evidence.refs.length===0&&!evidence.metadata_results&&!evidence.history_results,reply_omitted_sources:Math.max(0,evidence.refs.length-20)},unavailable_actions:[{name:'tormie_agent_delegate',reason:'Remote delegation requires explicit target/action approval; same-Mac delegation would also wait on its own execution slot.'}],evidence_refs:evidence.refs.slice(0,20).map(({quote,...ref})=>ref)};
+  return {tools,skills:selected.skills,links:context.grant.capability_manifest?.links||[],protocol:'tormie_tool_round_v1',limits:{max_calls:12,max_rounds:6,reply_sources:20},grounding:{tool_errors:evidence.tool_errors,history_results:evidence.history_results,conversation_only:grant.capability_manifest?.mode==='none',metadata_results:evidence.metadata_results,setup_metadata:evidence.setup_metadata,external_results:evidence.external_results,checked_sources:evidence.refs.length,retrieved:evidence.retrieved,needs_retrieval:evidence.refs.length===0&&!evidence.retrieved&&!evidence.external_results&&!evidence.setup_metadata&&!evidence.tool_errors&&tools.some(tool=>readNames.has(tool.name)),no_evidence:evidence.refs.length===0&&!evidence.metadata_results&&!evidence.history_results,reply_omitted_sources:Math.max(0,evidence.refs.length-20)},unavailable_actions:[{name:'tormie_agent_delegate',reason:'Remote delegation requires explicit target/action approval; same-Mac delegation would also wait on its own execution slot.'}],evidence_refs:evidence.refs.slice(0,20).map(({quote,...ref})=>ref)};
  }
  async invoke(user,session,hostID,id,payload){
   if(payload?.phase==='dispatch-check')return this.hostDispatchCheck(user,session,hostID,id,payload);
@@ -101,6 +106,7 @@ export class RemoteAgentTools{
   let context=this.authorize(user,session,hostID,id,payload,['lease_id','call_id','name','arguments','defer_dispatch']);
   const {row,grant}=context;
   if(typeof payload.call_id!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(payload.call_id)||typeof payload.name!=='string'||!object(payload.arguments)||Buffer.byteLength(JSON.stringify(payload.arguments))>24000)fail(400,'invalid_remote_tool','Use a bounded call identity, tool name and argument object.');
+  if(connectionManagementNames.has(payload.name))return this.invokeConnectionManagement(user,session,hostID,id,payload,context);
   if(this.selected(context).tools.some(tool=>tool.name===payload.name)||skillTools.some(tool=>tool.name===payload.name))return this.invokeAccount(user,session,hostID,id,payload,context);
   if((readNames.has(payload.name)&&!this.builtinAllowed(context,'tormie-cards',payload.name))||(payload.name==='tormie_agents_list'&&grant.capability_manifest)||!readNames.has(payload.name)&&payload.name!=='tormie_agents_list')fail(403,'remote_tool_denied','This remote conversation has no authority for that action.');
   const hash=sha(JSON.stringify(canonical({name:payload.name,arguments:payload.arguments}))),prior=this.store.db.prepare('SELECT * FROM remote_agent_tool_calls WHERE user_id=? AND task_id=? AND call_id=?').get(user,id,payload.call_id);
@@ -120,6 +126,22 @@ export class RemoteAgentTools{
    this.recordCapabilityEvidence(context,{name:payload.name});
    return {result,evidence_refs:this.evidence(context).refs.slice(0,20).map(({quote,...ref})=>ref)};
   }catch(error){this.store.db.prepare("UPDATE remote_agent_tool_calls SET status='failed' WHERE user_id=? AND task_id=? AND call_id=? AND status IN ('executing','preparing_review')").run(user,id,payload.call_id);throw error;}
+ }
+ async invokeConnectionManagement(user,session,hostID,id,payload,context){
+  if(!this.connectionManagement||context.grant.capability_manifest?.mode==='none')fail(403,'remote_tool_denied','Connection setup is unavailable for this conversation.');
+  const hash=sha(JSON.stringify(canonical({name:payload.name,arguments:payload.arguments}))),prior=this.store.db.prepare('SELECT * FROM remote_agent_tool_calls WHERE user_id=? AND task_id=? AND call_id=?').get(user,id,payload.call_id);
+  if(prior){if(prior.input_hash!==hash)fail(409,'remote_tool_call_conflict','This call identity belongs to different arguments.');if(prior.status!=='complete')fail(409,'remote_tool_call_uncertain','Inspect the saved request before retrying.');return {status:'complete',result:JSON.parse(prior.result)};}
+  if(this.store.db.prepare('SELECT count(*) n FROM remote_agent_tool_calls WHERE user_id=? AND task_id=?').get(user,id).n>=12)fail(429,'remote_tool_limit','This conversation reached its bounded tool-call limit.');
+  this.store.db.prepare("INSERT INTO remote_agent_tool_calls(user_id,task_id,call_id,name,input_hash,status,result,created_at) VALUES(?,?,?,?,?,'executing',NULL,?)").run(user,id,payload.call_id,payload.name,hash,new Date().toISOString());
+  try{
+   const result=await this.connectionManagement.invokeTool({user,agent:context.row.agent_id,name:payload.name,arguments:payload.arguments,key:'remote:'+id+':'+payload.call_id,session_hash:context.input.tool_session_hash,origin:context.input.tool_origin});
+   this.authorize(user,session,hostID,id,payload,['lease_id','call_id','name','arguments','defer_dispatch']);
+   if(Buffer.byteLength(JSON.stringify(result))>24000)fail(413,'remote_tool_result_limit','Narrow the connection discovery request.');
+   const receipt=connectionManagementReceipt(payload.name,payload.call_id,payload.arguments,result);
+   this.connectionManagement.metadataEvidence(user,context.row.agent_id,context.input.tool_session_hash,context.grant.capability_manifest,[receipt]);
+   this.store.db.prepare("UPDATE remote_agent_tool_calls SET status='complete',result=?,metadata_receipt=? WHERE user_id=? AND task_id=? AND call_id=?").run(JSON.stringify(result),JSON.stringify(receipt),user,id,payload.call_id);
+   return {status:'complete',result};
+  }catch(error){this.store.db.prepare("UPDATE remote_agent_tool_calls SET status='failed' WHERE user_id=? AND task_id=? AND call_id=?").run(user,id,payload.call_id);throw error;}
  }
  builtinAllowed(context,id,name){const manifest=context.grant.capability_manifest;return !manifest||manifest.mode!=='none'&&(manifest.connections||[]).some(connection=>connection.id===id&&connection.tools.some(tool=>tool.name===name));}
  policy(context,tool){
@@ -329,6 +351,6 @@ export class RemoteAgentTools{
   catch(error){this.publishRequest(context,saved,result?.isError===true?'failed':'complete',{evidence_withheld:true,error:'The service confirmed this action. Its result is withheld because the conversation context changed or the result exceeded its budget.'});throw error;}
   this.publishRequest(context,saved,result?.isError===true?'failed':'complete',{result,...(result?.isError===true?{error:'The service reported a confirmed tool error.'}:{})});
  }
- finalSources(user,id){const context=this.task(user,id),evidence=this.evidence(context);if(!evidence.refs.length&&!evidence.retrieved&&!evidence.external_results&&!evidence.tool_errors&&!evidence.history_results&&context.grant.enabled&&context.grant.tools.some(name=>readNames.has(name)&&this.builtinAllowed(context,'tormie-cards',name)))fail(409,'remote_grounding_required','Retrieve relevant notes or confirm an empty result before returning this answer.');return evidence.refs.slice(0,20);}
- finalGrounding(user,id){const context=this.task(user,id),evidence=this.evidence(context),enabled=context.grant.enabled&&context.grant.tools.some(name=>readNames.has(name)&&this.builtinAllowed(context,'tormie-cards',name));return {tool_errors:evidence.tool_errors,history_results:evidence.history_results,metadata_results:evidence.metadata_results,external_results:evidence.external_results,state:evidence.refs.length?'verified_sources':evidence.metadata_results?'verified_metadata':evidence.external_results?'external_evidence':evidence.history_results?'verified_history':evidence.tool_errors?'tool_error':context.grant.capability_manifest?.mode==='none'?'conversation_only':evidence.retrieved?'empty':enabled?'required':'unavailable',checked_sources:evidence.refs.length,retrieved:evidence.retrieved,reply_omitted_sources:Math.max(0,evidence.refs.length-20)};}
+ finalSources(user,id){const context=this.task(user,id),evidence=this.evidence(context);if(!evidence.refs.length&&!evidence.retrieved&&!evidence.external_results&&!evidence.setup_metadata&&!evidence.tool_errors&&!evidence.history_results&&context.grant.enabled&&context.grant.tools.some(name=>readNames.has(name)&&this.builtinAllowed(context,'tormie-cards',name)))fail(409,'remote_grounding_required','Retrieve relevant notes or confirm an empty result before returning this answer.');return evidence.refs.slice(0,20);}
+ finalGrounding(user,id){const context=this.task(user,id),evidence=this.evidence(context),enabled=context.grant.enabled&&context.grant.tools.some(name=>readNames.has(name)&&this.builtinAllowed(context,'tormie-cards',name));return {tool_errors:evidence.tool_errors,history_results:evidence.history_results,metadata_results:evidence.metadata_results,setup_metadata:evidence.setup_metadata,...(evidence.setup_metadata?{response_basis:'connection_setup'}:{}),external_results:evidence.external_results,state:evidence.refs.length?'verified_sources':evidence.metadata_results?'verified_metadata':evidence.setup_metadata?'connection_metadata':evidence.external_results?'external_evidence':evidence.history_results?'verified_history':evidence.tool_errors?'tool_error':context.grant.capability_manifest?.mode==='none'?'conversation_only':evidence.retrieved?'empty':enabled?'required':'unavailable',checked_sources:evidence.refs.length,retrieved:evidence.retrieved,reply_omitted_sources:Math.max(0,evidence.refs.length-20)};}
 }

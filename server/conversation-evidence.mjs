@@ -1,5 +1,6 @@
 import {digest,unique,validExcerpt} from '../packages/conversation-tools/contract.mjs';
 import {fail} from './store.mjs';
+import {connectionManagementNames} from '../packages/capabilities/connection-management.mjs';
 
 export const memoryRevision=item=>digest(JSON.stringify([item.id,item.title,item.text,item.sources||[]]));
 export const historyScopes=['messages:read','records:read','space:read'];
@@ -146,6 +147,10 @@ export class ConversationEvidence {
   const inherited=this.agents.contexts.messageEvidence(user,message.id);
   const input=this.store.db.prepare("SELECT input FROM runs WHERE user_id=? AND conversation_id=? AND message_id=? AND status='complete' AND ?='assistant' ORDER BY rowid DESC LIMIT 1").get(user,message.conversation_id,message.id,message.role);
   const run=input?JSON.parse(input.input):{};
+  // Setup links and account connection metadata remain visible originals, but
+  // cannot become fresh note/history evidence after their authority changes.
+  if(run.tool_state?.setup_receipts?.length||run.tool_state?.turns?.some(turn=>turn.tool_calls?.some(call=>connectionManagementNames.has(call.function?.name))))return unavailable;
+  if(run.remote_task_id&&this.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='remote_agent_tool_calls'").get()&&this.store.db.prepare("SELECT name FROM remote_agent_tool_calls WHERE user_id=? AND task_id=? AND status='complete'").all(user,run.remote_task_id).some(call=>connectionManagementNames.has(call.name)))return unavailable;
   const reply=message.role==='user'&&this.store.db.prepare('SELECT evidence FROM message_replies WHERE user_id=? AND message_id=?').get(user,message.id);
   const basis=reply?JSON.parse(reply.evidence):null;
   const mem=basis?.memory||run.memory_manifest||[],history=basis?.history||run.conversation_sources||[];

@@ -4,6 +4,7 @@ import { createReadStream, realpathSync, constants } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve, join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hasEncryptedConnectionData } from '../server/connection-key-state.mjs';
 
 async function hashFile(path) { const hash = createHash('sha256'); for await (const chunk of createReadStream(path)) hash.update(chunk); return hash.digest('hex'); }
 
@@ -38,7 +39,7 @@ export async function backupWorkspace(dataDirectory, destination, {stagingMarker
     const copy = new DatabaseSync(join(output, 'tormie.sqlite'));
     let assets = 0, bytes = 0;
     try {
-      if(!connectionKey&&copy.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_connections'").get()&&copy.prepare("SELECT 1 FROM agent_connections WHERE credentials IS NOT NULL AND credentials!='' LIMIT 1").get())throw new Error("The private connection key must be backed up with the database.");
+      if(!connectionKey&&hasEncryptedConnectionData(copy))throw new Error("The private connection key must be backed up with the database.");
       if(!appleKey&&copy.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='apple_credentials'").get()&&copy.prepare("SELECT 1 FROM apple_credentials LIMIT 1").get())throw new Error("The Apple credential key must be backed up with the database.");
       for (const asset of copy.prepare('SELECT * FROM assets').all()) {
         const path = resolve(asset.path);
@@ -76,7 +77,7 @@ export async function verifyRestoredWorkspace(directory) {
   if(manifest?.apple_key_copied)await privateConnectionKey(root,false,'apple-credentials.key');
   const db = new DatabaseSync(join(root, 'tormie.sqlite'));
   try {
-    if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_connections'").get()&&db.prepare("SELECT 1 FROM agent_connections WHERE credentials IS NOT NULL AND credentials!='' LIMIT 1").get())await privateConnectionKey(root);
+    if(hasEncryptedConnectionData(db))await privateConnectionKey(root);
     if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='apple_credentials'").get()&&db.prepare('SELECT 1 FROM apple_credentials LIMIT 1').get())await privateConnectionKey(root,false,'apple-credentials.key');
     for (const asset of db.prepare('SELECT * FROM assets').all()) {
       const file = join(root, 'assets', asset.user_id, asset.sha256);

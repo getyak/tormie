@@ -2,6 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {admissibleInvocationMessages,refreshInvocationProfile} from '../invocation-profile.mjs';
 
+test('revoking connection setup fences its evidence and derived prose without changing visible messages',()=>{
+ const old={connectionManagement:true,accountManifest:{revision:1}},current={...old,connectionManagement:false};
+ const messages=[{role:'user',text:'Connect a service'},{role:'assistant',text:'Setup metadata',runId:'setup'},{role:'assistant',text:'Derived setup answer',runId:'later'}];
+ const runs=[{id:'setup',profile:old,toolRequests:[{}]},{id:'later',profile:old}];
+ assert.deepEqual(admissibleInvocationMessages({messages},current,{runs}).map(message=>message.text),['Connect a service']);
+ assert.equal(messages.length,3);
+});
+
 test('capability refresh never restores messages before Fresh context',()=>{
  const thread={profile:{accountManifest:{revision:1}},runtimeMessageStart:2,messages:[{role:'user',text:'Discarded private question'},{role:'assistant',text:'Discarded answer'},{role:'user',text:'Current question'}]};
  refreshInvocationProfile(thread,{revision:2,accountManifest:{revision:2},capabilities:{}},{freeze:x=>x});
