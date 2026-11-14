@@ -7,11 +7,11 @@
 .desktop-workspace-content{height:calc(100% - 82px);overflow:auto;padding:24px;box-sizing:border-box}
 .desktop-workspace-content button:focus-visible,.desktop-workspace-heading button:focus-visible{outline:2px solid #52624b;outline-offset:2px}
 @media(max-width:600px){.desktop-workspace-dialog{width:100vw;height:100dvh;border-radius:0}.desktop-workspace-heading{gap:8px;padding:8px;flex-wrap:wrap}.desktop-workspace-heading strong{display:none}.desktop-workspace-heading nav{order:2;width:100%}.desktop-workspace-heading [data-workspace-close]{margin-left:auto}.desktop-workspace-content{padding:16px;height:calc(100% - 105px)}}
-.desktop-workspace-dialog[data-workspace-kind=settings] { width:min(860px,calc(100vw - 40px));height:min(670px,calc(100dvh - 48px));display:flex;flex-direction:column;border:1px solid #e2e7db;border-radius:17px;box-shadow:0 18px 70px #20302024; }
-.desktop-workspace-dialog[data-workspace-kind=settings]::backdrop { background:#25302526; }
-[data-workspace-kind=settings] .desktop-workspace-heading { min-height:52px;flex:none;padding:8px 18px;border:0;background:#f8f9f5;gap:12px; }
-[data-workspace-kind=settings] [data-workspace-title] { display:block;font-size:14px;font-weight:600; }
-[data-workspace-kind=settings] [data-workspace-close] { margin-left:auto;min-height:32px;padding:5px 10px;font-size:12px;color:#687763; }
+.desktop-workspace-dialog[data-workspace-kind=settings] { width:min(920px,calc(100vw - 48px));height:min(700px,calc(100dvh - 48px));display:flex;flex-direction:column;border:1px solid #e3e7dd;border-radius:18px;box-shadow:0 24px 88px #24351c26; }
+.desktop-workspace-dialog[data-workspace-kind=settings]::backdrop { background:#25302532; }
+[data-workspace-kind=settings] .desktop-workspace-heading { min-height:52px;flex:none;padding:8px 18px;border:0;background:#f9faf7;gap:12px; }
+[data-workspace-kind=settings] [data-workspace-title] { display:block;font-size:1rem;font-weight:600; }
+[data-workspace-kind=settings] [data-workspace-close] { margin-left:auto;min-height:36px;padding:7px 11px;font-size:calc(13 / 14 * 1rem);color:#687763; }
 .desktop-workspace-heading [hidden] { display:none; }
 /* Conversation owns one viewport. Only its messages and expanded draft scroll. */
 .desktop-workspace-dialog[data-workspace-kind=conversation] { display:flex;flex-direction:column;width:min(1040px,calc(100vw - 32px));font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
@@ -25,7 +25,7 @@
 [data-workspace-kind=settings] .desktop-workspace-content { flex:1;min-height:0;height:auto;overflow:hidden;padding:0; }
 [data-workspace-kind=settings] .account-settings,[data-workspace-kind=settings] .as-layout { height:100%;min-height:0; }
 @media(max-width:680px) { .desktop-workspace-dialog[data-workspace-kind=settings] { width:calc(100vw - 20px);height:calc(100dvh - 20px);border-radius:13px; }.desktop-workspace-dialog[data-workspace-kind=settings] .desktop-workspace-heading { flex-wrap:nowrap; } }
-.desktop-workspace-dialog[data-workspace-kind=settings] { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+.desktop-workspace-dialog[data-workspace-kind=settings] { font:1rem/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
 [data-workspace-kind=settings] .desktop-workspace-heading { box-sizing:border-box; }
 [data-agent-history]{padding:64px 20px 24px;font:15px/1.65 system-ui,-apple-system,sans-serif;overflow-wrap:anywhere}[data-agent-history] h2{font-size:18px}[data-agent-history] article{padding:18px 0;border-bottom:1px solid #e3e8e3}[data-agent-history] p{white-space:pre-wrap}[data-agent-history] button{min-height:44px;border:1px solid #bac4bc;border-radius:8px;background:#f5f7f5;padding:8px 12px;color:#375a4b;font:inherit;cursor:pointer}
 [data-agent-inspector] .agent-workspace{box-sizing:border-box;display:flex;flex-direction:column;height:100%;overflow:hidden}[data-agent-inspector] .agent-workspace>header,[data-agent-inspector] .agent-workspace>[role=status]{flex:none}[data-agent-inspector] .aw-content{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 2px 16px}[data-agent-inspector] .agent-workspace .aw-continue{position:static;flex:none;padding-top:12px}[data-agent-inspector] .aw-content h2:first-child{margin-top:16px}

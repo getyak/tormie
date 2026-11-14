@@ -115,6 +115,23 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     }
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
   });
+  await step('shared Privacy settings match both hosts and synchronize explicit permission changes',async()=>{
+    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByRole('button',{name:'Privacy',exact:true}).click();await common(page).getByRole('switch',{name:'Allow AI processing',exact:true}).waitFor();}
+    for(const width of [1440,820]){
+      for(const page of [web,mac]){await page.setViewportSize({width,height:1000});await page.evaluate(()=>document.fonts.ready);}
+      const metrics=page=>page.evaluate(()=>Object.fromEntries(['.desktop-workspace-dialog','.desktop-workspace-heading','.account-settings','.as-layout','.as-nav','.as-panel','.as-header','.as-header h2','.as-permissions','.as-permission-row:first-child','.as-switch-control','.as-switch','.as-disclosure','.as-disclosure>summary','.as-save-bar','.as-save-bar button','.as-help-links'].map(selector=>{const node=document.querySelector(selector),box=node.getBoundingClientRect(),style=getComputedStyle(node);return [selector,{rect:['x','y','width','height'].map(key=>Math.round(box[key]*100)/100),font:style.font,fontSize:style.fontSize,lineHeight:style.lineHeight,padding:style.padding,margin:style.margin,color:style.color,background:style.backgroundColor,border:style.borderRadius,borderWidth:style.borderWidth,display:style.display}];})));
+      const snapshots={web:await metrics(web),mac:await metrics(mac)};await writeFile(join(artifactRoot,'settings-geometry-'+engineName+'-'+width+'.json'),JSON.stringify(snapshots,null,2));
+      await Promise.all([web.screenshot({path:join(artifactRoot,'settings-privacy-'+engineName+'-'+width+'-web.png')}),mac.screenshot({path:join(artifactRoot,'settings-privacy-'+engineName+'-'+width+'-mac.png')})]);
+      for(const selector of Object.keys(snapshots.web)){const left=snapshots.web[selector],right=snapshots.mac[selector];assert.deepEqual({...left,rect:undefined},{...right,rect:undefined},selector+' settings style');assert.ok(left.rect.every((value,index)=>Math.abs(value-right.rect[index])<=1),selector+' settings geometry: '+JSON.stringify([left.rect,right.rect]));}
+    }
+    for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
+    assert.equal((await api('/privacy')).ai_processing,false);
+    await common(web).getByRole('switch',{name:'Allow AI processing',exact:true}).check();await common(web).getByRole('button',{name:'Save permissions',exact:true}).click();await common(web).getByText('Processing permissions saved. No records were sent by this change.',{exact:true}).waitFor();
+    assert.equal((await api('/privacy')).ai_processing,true);
+    await commonPage(mac,'settings');await common(mac).getByRole('button',{name:'Privacy',exact:true}).click();await common(mac).getByRole('switch',{name:'Allow AI processing',exact:true}).waitFor();assert.equal(await common(mac).getByRole('switch',{name:'Allow AI processing',exact:true}).isChecked(),true);
+    await common(web).getByRole('switch',{name:'Allow AI processing',exact:true}).uncheck();await common(web).getByRole('button',{name:'Save permissions',exact:true}).click();await common(web).getByText('Processing permissions saved. No records were sent by this change.',{exact:true}).waitFor();assert.equal((await api('/privacy')).ai_processing,false);
+    for(const page of [web,mac])await close(page);
+  });
   await step('common Chat attaches exact unsent v1, saves no-AI message, restores history and reaction on Mac',async()=>{
     assert.ok(note,'capture prerequisite');await close(web);await web.getByRole('button',{name:'Tags',exact:true}).click();await web.getByRole('button',{name:'#parity, 1 notes',exact:true}).click();await web.locator('[data-record="'+note.id+'"] [data-card-menu]').click();await web.getByRole('menuitem',{name:'More',exact:true}).click();await web.getByRole('menuitem',{name:'Original and versions',exact:true}).click();await common(web).getByRole('combobox',{name:'Saved version'}).selectOption('1');
     const before=(await api('/messages')).messages.length;await common(web).getByRole('button',{name:'Reference in conversation',exact:true}).click();await common(web).getByRole('button',{name:'View source',exact:true}).click();await common(web).getByRole('heading',{name:'Source · version 1'}).waitFor();assert.equal(await common(web).locator('.discussion-inspection p').textContent(),exact);await common(web).getByRole('button',{name:'Close details'}).click();assert.equal((await api('/messages')).messages.length,before);
