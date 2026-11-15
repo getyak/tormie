@@ -197,13 +197,13 @@ def prepare(root, revision, phase):
         if name == 'NativeCaptureControls.swift':
             text = text.replace('levels.append(capture.microphoneLevel())', 'levels.append(QAMetrics.microphoneLevel(capture.microphoneLevel()))')
             text = text.replace('view.activation = activation; view.interrupted = interrupted',
-                'view.activation = activation; view.interrupted = interrupted\n    if identifier == "chat-voice" { let rect = view.convert(view.bounds, to: view.window); QAMetrics.mark("chat-voice-update", ["view": String(ObjectIdentifier(view).hashValue), "active": active, "tracking": view.isTracking, "x": rect.midX, "y": rect.midY]) }')
+                'view.activation = activation; view.interrupted = interrupted\n    if identifier == "chat-voice" || identifier == "chat-input-voice" { let rect = view.convert(view.bounds, to: view.window); QAMetrics.mark("chat-voice-update", ["view": String(ObjectIdentifier(view).hashValue), "active": active, "tracking": view.isTracking, "x": rect.midX, "y": rect.midY]) }')
             text = text.replace('origin = touch.location(in: window)',
-                'origin = touch.location(in: window)\n    if accessibilityIdentifier == "chat-voice" { QAMetrics.mark("chat-voice-touch", ["phase": "begin", "view": String(ObjectIdentifier(self).hashValue)]) }')
+                'origin = touch.location(in: window)\n    if accessibilityIdentifier == "chat-voice" || accessibilityIdentifier == "chat-input-voice" { QAMetrics.mark("chat-voice-touch", ["phase": "begin", "view": String(ObjectIdentifier(self).hashValue)]) }')
             text = text.replace('override func endTracking(_ touch: UITouch?, with event: UIEvent?) {',
-                'override func endTracking(_ touch: UITouch?, with event: UIEvent?) {\n    if accessibilityIdentifier == "chat-voice" { QAMetrics.mark("chat-voice-touch", ["phase": "end", "view": String(ObjectIdentifier(self).hashValue)]) }')
+                'override func endTracking(_ touch: UITouch?, with event: UIEvent?) {\n    if accessibilityIdentifier == "chat-voice" || accessibilityIdentifier == "chat-input-voice" { QAMetrics.mark("chat-voice-touch", ["phase": "end", "view": String(ObjectIdentifier(self).hashValue)]) }')
             text = text.replace('private func send(_ next: VoicePressIntent.Action) {',
-                'private func send(_ next: VoicePressIntent.Action) {\n    if accessibilityIdentifier == "chat-voice" { QAMetrics.mark("chat-voice-action", ["action": String(describing: next), "view": String(ObjectIdentifier(self).hashValue)]) }')
+                'private func send(_ next: VoicePressIntent.Action) {\n    if accessibilityIdentifier == "chat-voice" || accessibilityIdentifier == "chat-input-voice" { QAMetrics.mark("chat-voice-action", ["action": String(describing: next), "view": String(ObjectIdentifier(self).hashValue)]) }')
         if name == 'VoiceCapture.swift':
             # Only the generated QA app substitutes permission and the audio engine.
             # Production attempt/owner guards, manifests, controller, UIKit tracking
