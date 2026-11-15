@@ -3,6 +3,68 @@ import Foundation
 // Run in the iOS simulator with the same embedded simulator entitlements as
 // the app. Uses a unique synthetic origin and removes only its own test item.
 @main @MainActor struct KeychainTests {
+  private struct ProofGate: Decodable {
+    let roundID: String
+    let entered: Bool
+    let released: Bool
+    let completed: Bool
+    enum CodingKeys: String, CodingKey {
+      case roundID = "round_id"
+      case entered, released, completed
+    }
+  }
+
+  private static func proofGate(
+    _ origin: String, token: String, action: String? = nil, roundID: String? = nil
+  ) async throws -> ProofGate {
+    guard let base = URL(string: origin), base.scheme == "http", base.host == "127.0.0.1",
+      ["synthetic-slow-valid", "synthetic-service-restart", "synthetic-slow-drift"].contains(token),
+      let url = URL(string: origin + "/__test__/proof-gates/" + token)
+    else { throw URLError(.badURL) }
+    var request = URLRequest(url: url)
+    if let action {
+      request.httpMethod = "POST"
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      var body = ["action": action]
+      if let roundID { body["round_id"] = roundID }
+      request.httpBody = try JSONEncoder().encode(body)
+    }
+    let (data, response) = try await URLSession.shared.data(for: request)
+    guard (response as? HTTPURLResponse)?.statusCode == 200
+    else { throw URLError(.badServerResponse) }
+    return try JSONDecoder().decode(ProofGate.self, from: data)
+  }
+
+  private static func waitForProof(
+    _ origin: String, token: String, roundID: String
+  ) async throws -> ProofGate {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    var gate = try await proofGate(origin, token: token)
+    while !gate.entered && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+      gate = try await proofGate(origin, token: token)
+    }
+    guard gate.roundID == roundID, gate.entered, !gate.released, !gate.completed
+    else { throw URLError(.badServerResponse) }
+    return gate
+  }
+
+  private static func localCacheReady(_ store: WorkspaceStore, token: String) -> Bool {
+    store.session?.accessToken == token && !store.restoringSession
+      && store.records.first?.id == "synthetic-private-cache"
+  }
+
+  private static func waitForLocalCache(_ store: WorkspaceStore, token: String) async throws {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while !localCacheReady(store, token: token) && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    guard localCacheReady(store, token: token) else {
+      print("FAIL Verified returning owner did not open the cache while proof was held: \(token), sessionMatches=\(store.session?.accessToken == token), restoring=\(store.restoringSession), records=\(store.records.count)")
+      exit(1)
+    }
+  }
+
   static func main() async {
     let vault = SessionVault(
       origin: "https://synthetic-keychain-" + UUID().uuidString.lowercased() + ".example.test")
@@ -102,6 +164,7 @@ import Foundation
         matched.pause()
         print("PASS Online UUID/email proof gates legacy caches, clears rejected credentials and permits verified offline recovery")
         for token in ["synthetic-slow-valid", "synthetic-service-restart", "synthetic-slow-drift"] {
+          let gate = try await proofGate(onlineOrigin, token: token, action: "reset")
           try onlineCache.save(original)
           UserDefaults.standard.removeObject(forKey: requiresSignIn)
           let credential = ServiceSession(user: onlineUser, accessToken: token,
@@ -110,15 +173,11 @@ import Foundation
           let returning = WorkspaceStore(cache: WorkspaceDisk(cache: onlineCache))
           returning.serverAddress = onlineOrigin
           let opening = Task { await returning.configure() }
-          for _ in 0..<100 {
-            if returning.session != nil { break }
-            try await Task.sleep(for: .milliseconds(5))
-          }
-          guard returning.session?.accessToken == token, !returning.restoringSession,
-            returning.records.first?.id == "synthetic-private-cache" else {
-            print("FAIL Verified returning owner waited for the network before opening the cache")
-            exit(1)
-          }
+          // Session publication can precede asynchronous local draft recovery.
+          // Hold the actual remote proof until the whole cached entrance is ready.
+          try await waitForLocalCache(returning, token: token)
+          _ = try await waitForProof(onlineOrigin, token: token, roundID: gate.roundID)
+          _ = try await proofGate(onlineOrigin, token: token, action: "release", roundID: gate.roundID)
           await opening.value
           if token == "synthetic-slow-drift" {
             guard returning.session == nil, returning.state == nil, try onlineVault.read() == nil else {
@@ -141,6 +200,7 @@ import Foundation
           returning.pause()
         }
         print("PASS Verified cold start enters before slow proof; renewal persists, transient failure retains credentials, drift hides originals")
+        let cancelledGate = try await proofGate(onlineOrigin, token: "synthetic-slow-valid", action: "reset")
         UserDefaults.standard.removeObject(forKey: requiresSignIn)
         try onlineCache.save(original)
         try onlineVault.save(ServiceSession(user: onlineUser, accessToken: "synthetic-slow-valid",
@@ -148,12 +208,11 @@ import Foundation
         let cancelled = WorkspaceStore(cache: WorkspaceDisk(cache: onlineCache))
         cancelled.serverAddress = onlineOrigin
         let restoring = Task { await cancelled.configure() }
-        for _ in 0..<100 {
-          if cancelled.session != nil { break }
-          try await Task.sleep(for: .milliseconds(5))
-        }
+        try await waitForLocalCache(cancelled, token: "synthetic-slow-valid")
+        _ = try await waitForProof(onlineOrigin, token: "synthetic-slow-valid", roundID: cancelledGate.roundID)
         await cancelled.logout(revoke: false)
         await cancelled.discoverConfiguration()
+        _ = try await proofGate(onlineOrigin, token: "synthetic-slow-valid", action: "release", roundID: cancelledGate.roundID)
         await restoring.value
         guard cancelled.session == nil, cancelled.state == nil, cancelled.config?.auth.providers["email"] == true,
           try onlineVault.read() == nil else {
