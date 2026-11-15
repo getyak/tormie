@@ -192,6 +192,9 @@ for(const engine of [chromium,webkit]){
  });
  test(`${engine.name()}: starting an ordinary topic does not load notes or send a message`,async t=>{
   const {page}=await fixture(t,engine);await openAgent(page);
+  // Measure the new-topic action independently of the shared feed's 1.5s poll.
+  await page.evaluate(()=>Object.defineProperty(document,'hidden',{configurable:true,get:()=>true}));
+  await page.waitForLoadState('networkidle');
   const reads=[];page.on('request',r=>{if(new URL(r.url()).pathname==='/api/v1/records')reads.push(r.url());});
   await page.getByRole('button',{name:'New topic',exact:true}).click();
   const title=page.getByRole('textbox',{name:'Topic title',exact:true});await title.waitFor();

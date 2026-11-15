@@ -123,7 +123,12 @@ test('a real cookie replacement cannot send a stale tab’s queued original into
   assert.equal(f.calls.find(call => call.path.startsWith('/api/v1/records?')).owner, f.a.id);
   // Hold a background tab's existing presentation until its deliberate save.
   // Automatic polling can otherwise safely close it before the save is tested.
-  await f.page.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }));
+  await f.page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();
+  await f.page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+  });
+  await f.page.waitForLoadState('networkidle');
   const second = await f.context.newPage(); await second.goto(f.origin);
   await second.getByText('Synthetic account A original.', { exact: true }).waitFor();
   await f.cookieLogin(f.b); await second.reload();
