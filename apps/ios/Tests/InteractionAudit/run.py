@@ -195,6 +195,8 @@ def prepare(root, revision, phase):
             text = text.replace('.onChange(of: tab) { _, next in stopVoiceForNavigation();', '.onChange(of: tab) { _, next in QAMetrics.mark("page-changed", ["next": next]); stopVoiceForNavigation();')
             text = text.replace('.animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)', '.animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)\n      .onChange(of: configuration.isPressed) { _, next in QAMetrics.mark("press-state", ["pressed": next]) }')
         if name == 'NativeCaptureControls.swift':
+            text = text.replace('.sensoryFeedback(.selection, trigger: cancelArmed)',
+                '.onAppear { QAMetrics.mark("voice-module-holding", ["holding": holding]) }\n      .onChange(of: holding) { _, next in QAMetrics.mark("voice-module-holding", ["holding": next]) }\n      .sensoryFeedback(.selection, trigger: cancelArmed)')
             text = text.replace('levels.append(capture.microphoneLevel())', 'levels.append(QAMetrics.microphoneLevel(capture.microphoneLevel()))')
             text = text.replace('view.activation = activation; view.interrupted = interrupted',
                 'view.activation = activation; view.interrupted = interrupted\n    if identifier == "chat-voice" || identifier == "chat-input-voice" { let rect = view.convert(view.bounds, to: view.window); QAMetrics.mark("chat-voice-update", ["view": String(ObjectIdentifier(view).hashValue), "active": active, "tracking": view.isTracking, "x": rect.midX, "y": rect.midY]) }')

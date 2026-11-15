@@ -6,7 +6,7 @@ GET-565 fixes the gap between the `Type or hold to talk` prompt and its touch ta
 
 Hands-free recording exposes the native field again. Tapping it to add words does not finish or interrupt the recording, including after an input-region hold is locked. Changed text still requires explicit Send through the existing context guard. VoiceOver retains the native text field and separately labeled microphone rather than an extra transparent button.
 
-The existing synthetic UI cases 33–35 now cover input-region hold/release, stable touch ownership, tap-to-type, selection on typed text, delayed permission release, lock-then-type and left cancellation. Case 36 retains the visible-primary and changed-draft boundary. These use a recorder stand-in; microphone quality, physical haptics and distribution remain separate evidence.
+Each input tracker forwards feedback only while owning its held gesture. Unmounting the untouched input tracker cannot clear the microphone's slide/lock feedback. The existing synthetic UI cases 33–35 now cover that idle-microphone path, input-region hold/release, stable touch ownership, tap-to-type, selection on typed text, delayed permission release, lock-then-type and left cancellation. Case 36 retains the visible-primary and changed-draft boundary. These use a recorder stand-in; microphone quality, physical haptics and distribution remain separate evidence.
 
 ## Original composer implementation
 

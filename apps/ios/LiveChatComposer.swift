@@ -237,8 +237,13 @@ if let reference = store.reference {
           // Keep the same UIKit touch owner mounted as the recording module
           // appears. A tap exposes native editing; a hold never focuses it.
           DirectVoiceControl(active: chatVoice.active, recording: chatVoice.capture.recording,
-            action: { chatVoice.handle($0, store: store) }, cancelArmed: { chatVoice.cancelArmed = $0 },
-            holding: { inputVoiceHeld = $0; chatVoice.holding = $0 }, progress: { chatVoice.progress = $0 },
+            action: { chatVoice.handle($0, store: store) },
+            cancelArmed: { if inputVoiceHeld { chatVoice.cancelArmed = $0 } },
+            holding: { held in
+              let wasHeld = inputVoiceHeld
+              inputVoiceHeld = held
+              if held || wasHeld { chatVoice.holding = held }
+            }, progress: { if inputVoiceHeld { chatVoice.progress = $0 } },
             tap: { focused = true }, activation: .hold,
             interrupted: { chatVoice.interrupt() }, identifier: "chat-input-voice", showsSymbol: false)
             .disabled(busy || !isActive)

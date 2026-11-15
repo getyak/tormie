@@ -1833,7 +1833,28 @@ import XCTest
     clearComposer(input)
   }
 
+  func assertIdleMicrophoneHoldKeepsSlideFeedback() async throws {
+    launch(composerVoice: true); conversation()
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
+    let before = try await referenceStatus()
+    app.buttons["chat-voice"].press(forDuration: 0.65)
+    let rows = try currentRunEvents()
+    let began = try XCTUnwrap(rows.lastIndex { $0["event"] as? String == "chat-voice-touch" && $0["phase"] as? String == "begin" })
+    let ended = try XCTUnwrap(rows.indices.first { $0 > began && rows[$0]["event"] as? String == "chat-voice-touch" && rows[$0]["phase"] as? String == "end" })
+    let feedback = rows[(began + 1)..<ended].filter { $0["event"] as? String == "voice-module-holding" }
+    XCTAssertEqual(feedback.last?["holding"] as? Bool, true,
+      "Unmounting an untouched input tracker must not clear the microphone's held slide feedback")
+    var after = try await referenceStatus()
+    for _ in 0..<60 {
+      if (after["messages"] as? Int ?? 0) == (before["messages"] as? Int ?? 0) + 1 { break }
+      try await Task.sleep(for: .milliseconds(100)); after = try await referenceStatus()
+    }
+    XCTAssertEqual(after["messages"] as? Int, (before["messages"] as? Int ?? 0) + 1)
+    XCTAssertEqual(after["providerRequests"] as? Int, before["providerRequests"] as? Int)
+  }
+
   func test33ComposerHeldVoiceTracksWithKeyboard() async throws {
+    try await assertIdleMicrophoneHoldKeepsSlideFeedback()
     try await assertComposerPlaceholderHoldAndTapToType()
     launch(composerVoice: true); conversation()
     let input = app.textFields["Message Tormie"]
