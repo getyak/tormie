@@ -70,7 +70,7 @@ async function fixture(t, { google = false } = {}) {
     app.store.createRecord(user.id, { text: user === a ? 'Synthetic account A original.' : 'Synthetic account B original.' }, 'synthetic-record-' + user.id);
   }
   async function asset(mime, filename) {
-    const bytes = Buffer.from('Synthetic original ' + filename);
+    const bytes = mime.startsWith('image/') ? await (await import('sharp')).default({create:{width:40,height:30,channels:3,background:'#667788'}}).png().toBuffer() : Buffer.from('Synthetic original ' + filename);
     const id = randomUUID(), hash = createHash('sha256').update(bytes).digest('hex');
     const path = join(directory, 'assets', a.id, hash);
     await mkdir(join(directory, 'assets', a.id), { recursive: true }); await writeFile(path, bytes);
@@ -171,17 +171,17 @@ for (const code of ['user_context_required', 'user_context_mismatch']) test(code
 
 test('shared original inspection binds asset requests and legacy recovery download URLs to the current account', { timeout: 30000 }, async t => {
   const f = await fixture(t);
-  const assetRequests=[];f.page.on('request',request=>{if(/\/api\/v1\/assets\/[a-f\d-]+$/.test(new URL(request.url()).pathname))assetRequests.push(request);});
+  const assetRequests=[];f.page.on('request',request=>{if(/\/api\/v1\/assets\/[a-f\d-]+(?:\/preview)?$/.test(new URL(request.url()).pathname))assetRequests.push(request);});
   await f.page.locator('[data-record="'+f.mediaRecord.id+'"]').locator('[data-card-menu]').click();
   await f.page.getByRole('menuitem',{name:'More',exact:true}).click();await f.page.getByRole('menuitem',{name:'Original and versions',exact:true}).click();
   await f.page.locator('.desktop-workspace-dialog').waitFor();
   for(const asset of f.mediaRecord.assets){
     await f.page.getByRole('button',{name:'Inspect '+asset.filename,exact:true}).click();
-    const viewer=f.page.getByRole('dialog',{name:'Original file viewer',exact:true});await viewer.waitFor();
+    const viewer=f.page.getByRole('dialog',{name:asset.mime_type.startsWith('image/')?'Image preview viewer':'Original file viewer',exact:true});await viewer.waitFor();
     const urls=await viewer.locator('img[src],audio[src],video[src]').evaluateAll(nodes=>nodes.map(node=>node.src));assert.equal(urls.length,1);assert.ok(urls[0].startsWith('blob:'));
     await viewer.getByRole('button',{name:'Close original',exact:true}).click();
   }
-  assert.equal(assetRequests.length,3);assert.ok(assetRequests.every(request=>request.headers()['x-tormie-user-id']===f.a.id));
+  assert.equal(assetRequests.length,3);assert.ok(assetRequests.some(request=>new URL(request.url()).searchParams.get('size')==='1600'));assert.ok(assetRequests.every(request=>request.headers()['x-tormie-user-id']===f.a.id));
   await f.page.locator('[data-workspace-close]').click();
   await f.page.locator('.account-row[data-desktop-route="settings"]').click();await f.page.getByRole('button',{name:'Advanced',exact:true}).click();await f.page.getByRole('button',{name:'Data and recovery',exact:true}).click();await f.page.locator('#recoverUploads').click();
   const download = f.page.locator('#recoveryList a[download]'); await download.waitFor();

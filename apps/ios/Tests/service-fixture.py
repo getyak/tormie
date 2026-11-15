@@ -83,6 +83,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"changes": changes, "cursor": str(end), "has_more": end < 4516})
         if self.headers.get("Authorization") != "Bearer synthetic-session":
             return self.reply(401, {"error": {"code": "unauthorized", "message": "Sign in."}})
+        if path.endswith("/preview"):
+            if "rendition-fallback" in path:
+                return self.reply(404, {"error": {"code": "not_found"}})
+            data = b"synthetic-image-rendition"
+            self.send_response(200)
+            self.send_header("Content-Type", "image/webp")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("X-Content-SHA256", __import__("hashlib").sha256(data).hexdigest())
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path.startswith("/api/v1/assets/preview-"):
             preview = path.rsplit("/", 1)[-1]
             if preview == "preview-cancel-status":

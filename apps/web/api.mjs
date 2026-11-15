@@ -30,7 +30,7 @@ export class TormieAPI {
     const start = performance.now();
     const multipart = body instanceof FormData;
     const binary = body instanceof Blob;
-    const options = { method, credentials: 'same-origin', cache: 'no-store', signal,
+    const options = { method, credentials: 'same-origin', cache: /^\/assets\/[0-9a-f-]+\/preview\?size=(480|960|1600)$/.test(path) ? 'no-cache' : 'no-store', signal,
       headers: { Accept: 'application/json', 'X-Tormie-Chat-Tools': '1', ...(body && !multipart ? { 'Content-Type': binary ? (body.type || 'application/octet-stream') : 'application/json' } : {}),
         ...(method !== 'GET' ? { 'Idempotency-Key': idempotencyKey || crypto.randomUUID(), ...(this.csrf ? { 'X-CSRF-Token': this.csrf } : {}) } : {}), ...headers } };
     options.headers = new Headers(options.headers);
@@ -76,6 +76,17 @@ export function safeMediaURL(value, userID) {
     const query = [...url.searchParams];
     if (query.length && (query.length !== 1 || query[0][0] !== 'owner' || query[0][1] !== userID)) return null;
     url.searchParams.set('owner', userID);
+    return url.href;
+  } catch { return null; }
+}
+
+// Call only with an already owner-bound original URL. Downloads keep that URL.
+export function imagePreviewURL(value, size = 960) {
+  if (![480, 960, 1600].includes(size)) return null;
+  try {
+    const url = new URL(value, location.origin);
+    if (url.origin !== location.origin || url.username || url.password || url.hash || !/^\/api\/(?:v1|account)\/assets\/[0-9a-f-]{36}$/i.test(url.pathname)) return null;
+    url.pathname += '/preview'; url.searchParams.set('size', String(size));
     return url.href;
   } catch { return null; }
 }

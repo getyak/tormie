@@ -22,6 +22,7 @@ import { transcribeAudio } from './voice.mjs';
 import { VoiceJobService } from './voice-jobs.mjs';
 import { AudioWaveformService } from './audio-waveform.mjs';
 import { sendAsset } from './asset-stream.mjs';
+import { ImagePreviewService, sendImagePreview } from './image-previews.mjs';
 import { createVoiceBridge } from './voice-stream.mjs';
 import { acquireInstance } from './instance.mjs';
 import { sharedSignIn } from './shared-sign-in.mjs';
@@ -132,6 +133,7 @@ export function createApplication({ config = configuration(), store = null, fetc
   }
   const voiceJobs = new VoiceJobService({ store, recognize });
   const waveforms = new AudioWaveformService({ store, ffmpegPath: config.voice.ffmpeg_path, autoStart:startBackgroundWork });
+  const imagePreviews = new ImagePreviewService(store);
   const trashCleanup=new TrashCleanupService(store);
   try { if(startBackgroundWork){trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start();} } catch (error) { remoteChat.close(); agentTools.close(); trashCleanup.close(); void voiceJobs.close(); void waveforms.close(); store.close(); releaseInstance(); throw error; }
   const originOf = request => {
@@ -212,7 +214,9 @@ export function createApplication({ config = configuration(), store = null, fetc
     const id = randomUUID();
     store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(id, user, hash, filename, String(request.headers['content-type'] || 'application/octet-stream').split(';')[0].slice(0, 120), bytes.length, target, date());
     store.recordTrash.holdUpload(user,id);
-    const asset = store.asset(user, id); delete asset.path; return asset;
+    const asset = store.asset(user, id);
+    if (/^image\/(jpeg|png|webp|gif|avif|heic|heif)$/i.test(asset.mime_type)) void imagePreviews.read(user, id).catch(() => {});
+    delete asset.path; return asset;
   }
   async function route(request, response) {
     const origin = originOf(request); const url = new URL(request.url, origin); let path = url.pathname.slice('/api/v1'.length); const method = request.method;
@@ -225,7 +229,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     response.once('finish', () => { metrics.push({ route: path.replace(/[0-9a-f-]{36}/g, ':id'), status: response.statusCode, duration_ms: performance.now() - start }); if (metrics.length > 2000) metrics.splice(0, 1000); });
     if(method==='GET'&&/^\/connection-requests\/[0-9a-f-]{36}\/review$/.test(path))return connectionManagement.reviewPage(response);
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, note_stats: true, conversation_contexts: true, conversation_context_management: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { image_previews: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, note_stats: true, conversation_contexts: true, conversation_context_management: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -467,6 +471,15 @@ export function createApplication({ config = configuration(), store = null, fetc
       for (const field of ['start', 'end']) if (url.searchParams.has(field)) range[field] = Number(url.searchParams.get(field));
       const result = waveforms.read(user, validateID(waveformPath[1]), range);
       return json(response, ['queued', 'processing'].includes(result.waveform.status) ? 202 : 200, result);
+    }
+    const imagePreview = path.match(/^\/assets\/([0-9a-f-]+)\/preview$/i);
+    if (imagePreview && ['GET', 'HEAD'].includes(method)) {
+      scope(session, 'records:read');
+      const extra = [...url.searchParams.keys()].filter(name => !['size','owner'].includes(name));
+      if (extra.length || url.searchParams.getAll('size').length > 1) fail(400, 'invalid_preview_size', 'Choose a supported image preview size.');
+      const preview = await imagePreviews.read(user, validateID(imagePreview[1]), Number(url.searchParams.get('size') || 960));
+      request.assertActive?.();
+      return sendImagePreview(request, response, preview);
     }
     if (/^\/assets\/[0-9a-f-]+$/i.test(path) && ['GET', 'HEAD'].includes(method)) {
       scope(session, 'records:read');
@@ -721,10 +734,10 @@ export function createApplication({ config = configuration(), store = null, fetc
     } finally {request.releasePrivacy?.();}
   };
   let closed = false;
-  return { handle, upgrade: voiceBridge.upgrade, store, config, agents, runs, tasks, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,trashCleanup,
+  return { handle, upgrade: voiceBridge.upgrade, store, config, agents, runs, tasks, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,imagePreviews,trashCleanup,
     async close() {
       if (closed) return; closed = true; trashCleanup.close(); voiceShutdown.abort(); voiceBridge.close(); tasks.close(); agentTools.close(); remoteChat.close();
-      try { await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
+      try { await imagePreviews.close(); await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
       finally { store.close(); releaseInstance(); }
     } };
 }

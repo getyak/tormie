@@ -139,6 +139,45 @@ private actor DeferredImage {
     await deferred.finish(original)
     do { _ = try await cancelled.value; check(false, "Cancelled requests cannot insert late thumbnails") }
     catch { check(await cache.statistics().entryCount == beforeCancellation, "Cancelled requests cannot insert late thumbnails") }
+    let diskRoot = FileManager.default.temporaryDirectory.appendingPathComponent("tormie-preview-tests-" + UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: diskRoot) }
+    let diskCount = FetchCount()
+    let diskFetch: @Sendable () async throws -> Data = { await diskCount.increment(); return original }
+    let cold = MediaPreviewCache(diskDirectory: diskRoot)
+    _ = try await cold.thumbnail(for: key, fetch: diskFetch)
+    let relaunched = MediaPreviewCache(diskDirectory: diskRoot)
+    _ = try await relaunched.thumbnail(for: key, fetch: diskFetch)
+    check(await diskCount.value == 1, "A fresh cache instance reuses the account-bound disk thumbnail without downloading")
+    _ = try await relaunched.thumbnail(for: MediaPreviewKey(identity: peer, asset: asset), fetch: diskFetch)
+    check(await diskCount.value == 2, "Disk cache never reuses another account's thumbnail")
+    await relaunched.clear(ownerKey: key.ownerKey)
+    let afterLogout = MediaPreviewCache(diskDirectory: diskRoot)
+    _ = try await afterLogout.thumbnail(for: key, fetch: diskFetch)
+    check(await diskCount.value == 3, "Signing out removes this account's disk previews")
+
+    let parallel = MediaPreviewCache()
+    let one = DeferredImage(), two = DeferredImage(), three = DeferredImage()
+    let taskOne = Task { try await parallel.thumbnail(for: key) { await one.bytes() } }
+    let taskTwo = Task { try await parallel.thumbnail(for: secondKey) { await two.bytes() } }
+    let thirdKey = MediaPreviewKey(identity: owner, asset: third)
+    let taskThree = Task { try await parallel.thumbnail(for: thirdKey) { await three.bytes() } }
+    await one.waitUntilStarted(); await two.waitUntilStarted(); await three.waitUntilStarted()
+    check(true, "Three different visible images can download concurrently")
+    await one.finish(original); await two.finish(original); await three.finish(original)
+    _ = try await taskOne.value; _ = try await taskTwo.value; _ = try await taskThree.value
+
+    let deduplicated = MediaPreviewCache(), duplicateCount = FetchCount(), duplicate = DeferredImage()
+    let firstLoad = Task { try await deduplicated.thumbnail(for: key) { await duplicateCount.increment(); return await duplicate.bytes() } }
+    await duplicate.waitUntilStarted()
+    let secondLoad = Task { try await deduplicated.thumbnail(for: key) { await duplicateCount.increment(); return original } }
+    await duplicate.finish(original)
+    _ = try await firstLoad.value; _ = try await secondLoad.value
+    check(await duplicateCount.value == 1, "Overlapping requests for one image share a download")
+    let clearing = MediaPreviewCache(diskDirectory: diskRoot), late = DeferredImage()
+    let lateLoad = Task { try await clearing.thumbnail(for: key) { await late.bytes() } }
+    await late.waitUntilStarted(); await clearing.clear(ownerKey: key.ownerKey); await late.finish(original)
+    do { _ = try await lateLoad.value; check(false, "Signing out rejects late disk writes") }
+    catch { check(await clearing.statistics().entryCount == 0, "Signing out rejects late disk writes") }
     print("\(checks) checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }

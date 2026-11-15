@@ -14,3 +14,18 @@ test('workspace replacement stops a live original stream before a later chunk re
  const origin='http://127.0.0.1:'+upstream.address().port,store={data:{records:[{assets:[{id:'synthetic'}]}]}},session={},account={status:'signed_in',epoch:1,workspaceKey:'synthetic',store,session,signedInRequest:(path,options)=>serviceRequest(origin,path,{...options,token:'synthetic-token',owner:'synthetic-owner'})};const proxy=createServer((req,res)=>proxyAccountAsset({req,res,account,store,epoch:1,workspaceKey:'synthetic',assetID:'synthetic'}).catch(error=>{if(!res.headersSent)res.writeHead(error.status||500).end();else res.destroy();}));await new Promise(r=>proxy.listen(0,'127.0.0.1',r));t.after(async()=>{release();proxy.closeAllConnections();upstream.closeAllConnections();await Promise.all([new Promise(r=>proxy.close(r)),new Promise(r=>upstream.close(r))]);});
  const response=await fetch('http://127.0.0.1:'+proxy.address().port),reader=response.body.getReader(),first=await reader.read();assert.equal(first.value.length,1024);account.epoch=2;release();await assert.rejects(reader.read());for(let i=0;i<50&&!closed;i++)await new Promise(r=>setTimeout(r,5));assert.equal(closed,true);
 });
+
+test('Mac preview proxy retains account checks, conditional cache reads and original bytes',async t=>{
+ const sharp=(await import('sharp')).default,original=await sharp({create:{width:1200,height:800,channels:3,background:'#778899'}}).png().toBuffer();
+ const directory=mkdtempSync(join(tmpdir(),'tormie-mac-preview-')),app=createApplication({config:configuration({TORMIE_DATA_DIR:directory}),startBackgroundWork:false}),service=createServer(app.handle);
+ await new Promise(r=>service.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+service.address().port;
+ const user=app.store.createUser('synthetic-preview@example.invalid','synthetic-password'),login=app.store.issueSession(user.id);
+ const uploaded=await fetch(origin+'/api/v1/assets',{method:'POST',headers:{Authorization:'Bearer '+login.token,'Content-Type':'image/png','Idempotency-Key':'synthetic-image'},body:original});const asset=(await uploaded.json()).asset;
+ const store={data:{records:[{assets:[asset]}]}},session={user},account={status:'signed_in',epoch:1,workspaceKey:'synthetic',store,session,signedInRequest:(path,options)=>serviceRequest(origin,path,{...options,token:login.token,owner:user.id})};
+ const proxy=createServer((req,res)=>proxyAccountAsset({req,res,account,store,epoch:1,workspaceKey:'synthetic',assetID:asset.id,previewSize:480}).catch(error=>{if(!res.headersSent)res.writeHead(error.status||500).end();else res.destroy();}));await new Promise(r=>proxy.listen(0,'127.0.0.1',r));
+ t.after(async()=>{proxy.closeAllConnections();service.closeAllConnections();await Promise.all([new Promise(r=>proxy.close(r)),new Promise(r=>service.close(r))]);await app.close();rmSync(directory,{recursive:true,force:true});});
+ const url='http://127.0.0.1:'+proxy.address().port,first=await fetch(url);assert.equal(first.status,200);assert.equal(first.headers.get('cache-control'),'private, no-cache');const preview=await sharp(Buffer.from(await first.arrayBuffer())).metadata();assert.equal(preview.width,480);
+ const cached=await fetch(url,{headers:{'If-None-Match':first.headers.get('etag')}});assert.equal(cached.status,304);
+ const originalRead=await fetch(origin+'/api/v1/assets/'+asset.id,{headers:{Authorization:'Bearer '+login.token}});assert.deepEqual(Buffer.from(await originalRead.arrayBuffer()),original);
+ account.epoch=2;assert.equal((await fetch(url,{headers:{'If-None-Match':first.headers.get('etag')}})).status,404);
+});

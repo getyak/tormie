@@ -6,7 +6,7 @@ import {desktopCard,desktopMarkdown,desktopTimestamp} from './desktop-view.mjs';
 import {createInlineCardEditor} from './desktop-inline-editor.mjs';
 import {icon as desktopIcon} from './desktop-icons.mjs';
 import { createBrowserWorkspaceHost, sharedWorkspaceAvailable } from './browser-workspace-host.mjs';
-import { TormieAPI, APIError, canonicalAsset, escapeHTML as esc, plainOriginal, safeMediaURL } from './api.mjs';
+import { TormieAPI, APIError, canonicalAsset, escapeHTML as esc, plainOriginal, safeMediaURL, imagePreviewURL } from './api.mjs';
 import { Outbox } from './outbox.mjs';
 import { mountWorkspaceLayout } from './workspace-layout.mjs';
 import { mountComposerControls, formatFileSize } from './workspace-composer.mjs';
@@ -1071,7 +1071,7 @@ async function openOriginal(id, citedVersion, source) {
       const identity = `<p class="original-asset-name">${esc(name)}<span class="muted">${esc(recordAssetType(asset, record))}</span></p>`;
       if (!url) return `<section class="original-asset">${identity}<p class="dialog-note">Original file unavailable · external files are not loaded automatically.</p></section>`;
       if ((asset.mime_type || '').startsWith('audio/') || record.kind === 'audio') return `<section class="original-asset">${identity}<audio aria-label="Original audio" controls preload="none" src="${esc(url)}"></audio><a href="${esc(url)}" download="${esc(name)}">Download original audio</a></section>`;
-      if (/^image\/(png|jpeg|webp|gif)$/.test(asset.mime_type || '')) return `<section class="original-asset">${identity}<img src="${esc(url)}" alt="Original image" loading="lazy"><a href="${esc(url)}" download="${esc(name)}">Download original image</a></section>`;
+      if (/^image\/(png|jpeg|webp|gif)$/.test(asset.mime_type || '')) return `<section class="original-asset">${identity}<img src="${esc(state.config?.capabilities?.image_previews ? imagePreviewURL(url,1600) : url)}" alt="Image preview" loading="lazy" decoding="async"><a href="${esc(url)}" download="${esc(name)}">Download original image</a></section>`;
       if (/^video\/(mp4|webm)$/.test(asset.mime_type || '')) return `<section class="original-asset">${identity}<video controls preload="metadata" src="${esc(url)}"></video><a href="${esc(url)}" download="${esc(name)}">Download original video</a></section>`;
       return `<section class="original-asset">${identity}<a href="${esc(url)}" download="${esc(name)}">Download ${esc(name)}</a></section>`;
     }).join('');
@@ -1234,7 +1234,7 @@ function conversationSource(source, assistant = false) {
     const preview = asset.mime_type?.startsWith('image/') ? (source.viewing_asset || asset) : asset;
     const url = safeMediaURL(preview.url || '/api/v1/assets/' + preview.id, state.user?.id);
     if (!url) return '';
-    if (/^image\/(png|jpeg|gif|webp)$/.test(preview.mime_type || '')) return `<img class="chat-original-image" src="${esc(url)}" alt="Attached photo" loading="lazy">`;
+    if (/^image\/(png|jpeg|gif|webp)$/.test(preview.mime_type || '')) return `<img class="chat-original-image" decoding="async" src="${esc(state.config?.capabilities?.image_previews ? imagePreviewURL(url) : url)}" alt="Attached photo" loading="lazy">`;
     if (preview.mime_type?.startsWith('audio/')) return `<audio controls preload="none" aria-label="Voice message" src="${esc(url)}"></audio>`;
     return `<p>${esc(asset.filename || 'Original attachment')}</p>`;
   }).join('');

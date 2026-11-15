@@ -93,7 +93,7 @@ struct LiveImagePreview: View {
     else { failed = true; onFailure?(); return }
     do {
       let thumbnail = try await MediaPreviewCache.shared.thumbnail(for: requestedKey) {
-        try await client.previewBytes(asset: asset)
+        try await client.previewBytes(asset: asset, rendition: true)
       }
       try Task.checkCancellation()
       // Decode/decompress before returning to the UI actor. Cold image arrivals

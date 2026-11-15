@@ -326,14 +326,21 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   async function openAsset(asset,container) {
     if(!UUID.test(asset.id||''))throw problem('conversation_asset','This original file is unavailable.');
     const owner=bound, token=epoch;
-    const response=await call('/assets/'+asset.id,{responseType:'blob'},owner,token);const blob=response instanceof Blob?response:response?.blob;
+    const preview=capability('image_previews')&&String(asset.mime_type||'').startsWith('image/');
+    const response=await call('/assets/'+asset.id+(preview?'/preview?size=1600':''),{responseType:'blob'},owner,token);const blob=response instanceof Blob?response:response?.blob;
     if(!(blob instanceof Blob))throw problem('conversation_asset','The original bytes did not load. Try opening the original record.');
     if(!current(owner,token))return;
     const url=URL.createObjectURL(blob);urls.add(url);
     const mime=String(asset.mime_type||blob.type);
     if(/^image\/(png|jpeg|gif|webp)$/.test(mime)){const image=node('img');image.src=url;image.alt='Original image';container.append(image);}
     else if(mime.startsWith('audio/')||mime.startsWith('video/')){const player=node(mime.startsWith('audio/')?'audio':'video');player.controls=true;player.preload='none';player.src=url;player.setAttribute('aria-label','Original '+(mime.startsWith('audio/')?'audio':'video'));container.append(player);}
-    container.append(originalDownload(blob,asset.filename||'original'));
+    if(preview)container.append(button('Download original',runAction(async()=>{
+      const result=await call('/assets/'+asset.id,{responseType:'blob'},owner,token),original=result instanceof Blob?result:result?.blob;
+      if(!current(owner,token))return;if(!(original instanceof Blob))throw problem('conversation_asset','The original bytes did not load.');
+      if(sharing?.exportFile)await sharing.exportFile({blob:original,filename:asset.filename||'original',isCurrent:()=>current(owner,token)});
+      else{const link=originalDownload(original,asset.filename||'original');link.click();}
+    })));
+    else container.append(originalDownload(blob,asset.filename||'original'));
   }
   function positionMessageMenu(menu) {
     const panel=menu.querySelector('.share-message-actions');
