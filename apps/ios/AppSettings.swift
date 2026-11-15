@@ -1,4 +1,11 @@
 import SwiftUI
+import UIKit
+
+let settingsTint = Color(uiColor: UIColor { traits in
+  traits.userInterfaceStyle == .dark
+    ? UIColor(red: 0.65, green: 0.80, blue: 0.69, alpha: 1)
+    : UIColor(red: 0.216, green: 0.353, blue: 0.294, alpha: 1)
+})
 
 /// Retiring the whole navigation stack also retires secure fields and open reviews.
 struct LiveSettings: View {
@@ -9,7 +16,7 @@ struct LiveSettings: View {
       SettingsHome(store: store, close: { dismiss() })
     }.id(store.connectionOwnerEpoch)
       .environment(\.closeSettings, { dismiss() })
-      .tint(liveGreen)
+      .tint(settingsTint)
   }
 }
 
@@ -59,6 +66,7 @@ private struct SettingsHome: View {
 }
 
 struct SettingsRow: View {
+  @ScaledMetric(relativeTo: .title3) private var symbolWidth = 28.0
   let title: String
   let detail: String
   let symbol: String
@@ -67,8 +75,8 @@ struct SettingsRow: View {
   }
   var body: some View {
     HStack(alignment: .center, spacing: 14) {
-      Image(systemName: symbol).font(.title3).foregroundStyle(liveGreen)
-        .frame(width: 28).accessibilityHidden(true)
+      Image(systemName: symbol).font(.title3).foregroundStyle(settingsTint)
+        .frame(width: symbolWidth).accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 4) {
         Text(title).font(.body).foregroundStyle(.primary)
         Text(detail).font(.caption).foregroundStyle(.secondary)

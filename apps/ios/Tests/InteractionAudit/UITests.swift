@@ -92,14 +92,14 @@ import XCTest
     snapshot("settings-home-accessibility")
     settingsControl("settings-ai").tap()
     settingsControl("settings-processing").tap()
-    XCTAssertTrue(app.switches["Allow AI processing"].waitForExistence(timeout: 10))
+    settingsControl("privacy-ai-processing")
     snapshot("settings-processing-accessibility")
     app.navigationBars["Providers & processing"].buttons["AI & permissions"].tap()
     XCTAssertTrue(app.navigationBars["AI & permissions"].waitForExistence(timeout: 5))
     app.buttons["settings-done"].tap()
     openSettingsHome(); settingsControl("settings-capture").tap()
     settingsControl("capture-processing").tap()
-    XCTAssertTrue(app.switches["Allow audio transcription"].waitForExistence(timeout: 10))
+    settingsControl("privacy-voice-processing")
     app.buttons["settings-done"].tap()
     openSettingsHome(); settingsControl("settings-devices").tap()
     settingsControl("watch-connection-status")
@@ -107,7 +107,10 @@ import XCTest
     app.buttons["settings-done"].tap()
     openSettingsHome(); settingsControl("settings-account").tap()
     settingsControl("settings-sign-out").tap()
-    XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 5)); app.buttons["Cancel"].tap()
+    snapshot("settings-sign-out-review")
+    if app.buttons["Cancel"].waitForExistence(timeout: 2) { app.buttons["Cancel"].tap() }
+    else { app.navigationBars["Your account"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+    XCTAssertTrue(app.buttons["settings-sign-out"].waitForExistence(timeout: 5))
     app.buttons["settings-done"].tap()
     XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 5))
   }

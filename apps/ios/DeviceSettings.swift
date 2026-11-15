@@ -59,7 +59,7 @@ struct DeviceSettings: View {
       }
       if let notice, isBound { Section { Text(notice).font(.subheadline).foregroundStyle(.secondary) } }
     }
-    .navigationTitle("Devices").navigationBarTitleDisplayMode(.inline).tint(liveGreen).settingsDone()
+    .navigationTitle("Devices").navigationBarTitleDisplayMode(.inline).tint(settingsTint).settingsDone()
     .accessibilityIdentifier("device-settings")
     .toolbar { ToolbarItem(placement: .topBarTrailing) {
       Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
@@ -178,11 +178,13 @@ struct PrivacyAccountSettings: View {
           if let model = value.disclosure.ai.model { Text(model).font(.caption).foregroundStyle(.secondary) }
           Text(value.disclosure.ai.description).font(.subheadline)
           Toggle("Allow AI processing", isOn: Binding(get:{ value.aiProcessing },set:{ permission("ai",enabled:$0) })).disabled(busy)
+            .accessibilityIdentifier("privacy-ai-processing")
         }
         Section("Audio transcription") {
           Text(value.disclosure.voice.provider).font(.headline)
           Text(value.disclosure.voice.description).font(.subheadline)
           Toggle("Allow audio transcription", isOn: Binding(get:{ value.voiceTranscription },set:{ permission("voice",enabled:$0) })).disabled(busy)
+            .accessibilityIdentifier("privacy-voice-processing")
         }
         Section { Text(value.disclosure.terms).font(.footnote).foregroundStyle(.secondary) }
       } else if busy { Section { HStack { ProgressView(); Text("Loading privacy settings…") } } }

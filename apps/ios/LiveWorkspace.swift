@@ -510,7 +510,7 @@ struct AccountWorkspace: View {
         LiveCaptureSheet(store: store, startWithPhotos: true).presentationDetents([.medium, .large])
       case .video: VideoDiarySheet(store: store)
       case .voice: LiveVoiceSheet(store: store)
-      case .settings: LiveSettings(store: store)
+      case .settings: LiveSettings(store: store).environment(\.dynamicTypeSize, typeSize)
       case .privacy: NavigationStack { PrivacyAccountSettings(store: store, processingOnly: true) }
       case .trash: RecordTrashSheet(store: store)
       case .agentSpace(let agentID): TormieAgentSpace(store: store, agentID: agentID)

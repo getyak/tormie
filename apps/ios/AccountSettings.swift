@@ -38,7 +38,7 @@ struct AccountSettings: View {
         Button(passwordSaved ? "Password saved" : "Add or change password") { savePassword() }
           .disabled(password.isEmpty || busy).accessibilityIdentifier("settings-save-password")
         if passwordBusy { ProgressView("Saving password…") }
-        if passwordSaved { Label("Password saved", systemImage: "checkmark.circle").font(.footnote).foregroundStyle(liveGreen) }
+        if passwordSaved { Label("Password saved", systemImage: "checkmark.circle").font(.footnote).foregroundStyle(settingsTint) }
         if let passwordError { Text(passwordError).font(.footnote).foregroundStyle(.secondary) }
       } header: { Text("Password · Your account") } footer: {
         Text("Changes your account password across devices. The password is cleared when you leave this page.")
