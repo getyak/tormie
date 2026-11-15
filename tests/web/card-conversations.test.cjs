@@ -195,7 +195,7 @@ async function reviewWorkspace(t,{legacy=false}={}) {
  await page.goto(origin);await page.locator('[data-card-menu]').first().waitFor();
  const msg=page.getByLabel('Message',{exact:true});
  const openMenu=async()=>{await page.locator('[data-card-menu="'+a.id+'"]').click();};
- const discuss=async()=>{await openMenu();await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();await msg.waitFor();};
+ const discuss=async()=>{await openMenu();await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();await msg.waitFor();await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));};
  const back=async()=>{await page.getByRole('button',{name:'Back to note'}).click();await page.locator('.card-discussion-pane').waitFor({state:'detached'});};
  const attach=async()=>{await page.locator('.conversation-attachments summary').click();await page.locator('.conversation-media input[type=file]').first().setInputFiles({name:'review-original.bin',mimeType:'application/octet-stream',buffer:Buffer.from([13,55,255,0])});await page.locator('.conversation-media').getByText('review-original.bin',{exact:true}).waitFor();};
  const request=async(path,method='GET',data)=>{const response=await page.request.fetch(origin+'/api/v1'+path,{method,headers:{Authorization:'Bearer '+bearer,'Idempotency-Key':randomUUID()},data});assert.ok(response.ok(),await response.text());return response.json();};
@@ -308,6 +308,8 @@ test('provisional card requires explicit Send after IME confirmation and a delet
    for(const extra of [{isComposing:true},{keyCode:229}])input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true,...extra}));
  });
  await f.back();assert.equal(f.writes.length,0);assert.equal(f.app.store.db.prepare("SELECT count(*) n FROM runs").get().n,0);
+ // A visible editor is still read-only while contact discovery restores its draft.
+ await f.page.route('**/api/v1/*agents',async route=>{await new Promise(resolve=>setTimeout(resolve,200));await route.continue();});
  await f.discuss();assert.equal(await f.msg.inputValue(),'未完成');await f.page.getByLabel('Ask Tormie to reply').uncheck();
  await send.click();await f.page.locator('[data-account-messages]').getByText('未完成',{exact:true}).waitFor();assert.equal(f.writes.length,1);assert.equal(await send.isDisabled(),true);
  await f.back();await f.request('/records/'+f.a.id,'DELETE',{expected_version:1});
