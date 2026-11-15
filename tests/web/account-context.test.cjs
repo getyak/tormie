@@ -130,6 +130,7 @@ test('a real cookie replacement cannot send a stale tab’s queued original into
     visibilityState: { configurable: true, get: () => 'hidden' },
     hidden: { configurable: true, get: () => true },
   }));
+  await f.page.waitForLoadState('networkidle');
   const second = await f.context.newPage(); await second.goto(f.origin);
   await second.getByText('Synthetic account A original.', { exact: true }).waitFor();
   await f.cookieLogin(f.b); await second.reload();
