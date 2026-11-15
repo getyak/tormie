@@ -132,7 +132,7 @@ struct AISettings: View {
       SettingsScope(title: "Choose how Tormie helps", detail: "Reply preferences, data processing and Agent access are separate choices.")
       Section {
         Toggle("Brief AI reply after saving", isOn: $store.aiAfterCapture)
-          .disabled(!store.aiProcessingAllowed)
+          .disabled(!store.aiProcessingAllowed && !store.aiAfterCapture)
           .onChange(of: store.aiAfterCapture) { _, value in
             UserDefaults.standard.set(value, forKey: "tormie.live.capture-ai")
           }.accessibilityIdentifier("settings-capture-ai")
@@ -140,7 +140,9 @@ struct AISettings: View {
           NavigationLink { PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false) } label: {
             Label("Review AI processing", systemImage: "hand.raised")
           }
-          Text(store.processingPrivacy == nil ? "Processing permission has not been checked. Review it before enabling replies." : "Allow AI processing before enabling replies.")
+          Text(store.aiAfterCapture
+            ? "Your reply preference is on, but replies are paused until AI processing is allowed. You can turn this preference off here."
+            : store.processingPrivacy == nil ? "Processing permission has not been checked. Review it before enabling replies." : "Allow AI processing before enabling replies.")
             .font(.footnote).foregroundStyle(.secondary)
         }
       } header: { Text("After you save · This iPhone") } footer: {
@@ -181,7 +183,7 @@ struct CaptureSettings: View {
       CaptureShortcutSettings()
       Section {
         Toggle("Transcribe new voice recordings", isOn: $store.transcribeNewVoice)
-          .disabled(!store.canTranscribeVoice)
+          .disabled(!store.canTranscribeVoice && !store.transcribeNewVoice)
           .onChange(of: store.transcribeNewVoice) { _, value in
             UserDefaults.standard.set(value, forKey: "tormie.voice.transcribe")
           }.accessibilityIdentifier("settings-voice-transcription")
