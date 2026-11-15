@@ -186,9 +186,14 @@ private struct ConnectedAppDetail:View {
       NavigationLink{ConnectAgentPicker(store:store)}label:{Label("Choose Agent access",systemImage:"person.crop.circle.badge.checkmark")}
        .accessibilityIdentifier("connect-choose-agent")
      }footer:{Text("Connecting does not grant tool access. Review and apply exact tools for each Agent.")}
-     Section("Available tools"){ForEach(connection.tools){tool in
-      VStack(alignment:.leading,spacing:4){Text(tool.name).font(.subheadline.weight(.medium));if let description=tool.description{Text(description).font(.caption).foregroundStyle(.secondary)}
-     }}
+     Section("Available tools") {
+      ForEach(connection.tools){tool in
+       VStack(alignment:.leading,spacing:4) {
+        Text(tool.name).font(.subheadline.weight(.medium))
+        if let description=tool.description{Text(description).font(.caption).foregroundStyle(.secondary)}
+       }
+      }
+     }
     }
     if connection.status != "disconnected" {
      Section {
