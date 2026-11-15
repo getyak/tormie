@@ -571,8 +571,21 @@ export class RunService {
             if (Date.now() - lastFlush >= 250) { this.progress(row, input, text, metrics); lastFlush = Date.now(); }
           };
           let calls;
-          if ((response.headers.get('content-type') || '').includes('text/event-stream')) calls = await this.readSse(response, controller.signal, append, metrics, !!toolRuntime);
-          else calls = await this.readJson(response, controller.signal, append, metrics, !!toolRuntime);
+          try {
+            if ((response.headers.get('content-type') || '').includes('text/event-stream')) calls = await this.readSse(response, controller.signal, append, metrics, true);
+            else calls = await this.readJson(response, controller.signal, append, metrics, true);
+            if (calls?.length > 1) throw failure('tool_parallel_unsupported', 'Only one reviewed tool call can run at a time.');
+          } catch (error) {
+            // No call in this rejected turn has reached admission or dispatch.
+            // Retry once within the same deadline and persisted turn budget.
+            // Earlier completed calls remain in the durable continuation ledger.
+            if (error.code !== 'tool_parallel_unsupported') throw error;
+            if (metrics.parallel_tool_corrections) throw failure('tool_parallel_unsupported', 'The model could not prepare one tool at a time. Your message is saved. Try sending it again.');
+            metrics.parallel_tool_corrections = 1;
+            context.messages[0].content += '\nReturn exactly one tool call per turn. The previous multi-tool turn was rejected and none of its calls ran. Wait for that single result before choosing another tool.';
+            text = ''; this.progress(row, input, text, metrics);
+            continue;
+          }
           toolRuntime?.validateEvidence();
           if(calls?.length) {
             if(input.reaction_action) throw new ReactionToolError();
