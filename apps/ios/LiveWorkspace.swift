@@ -643,7 +643,7 @@ struct AccountWorkspace: View {
           }
           Button("Agent Space", systemImage: "person.crop.circle") {
             sheet = .identityButton(onChat: tab == 1, agentID: store.selectedConversationAgentID)
-          }.disabled(tab == 1 && (!store.canSwitchConversationAgent || chatVoice.active))
+          }
           Button("App settings", systemImage: "gearshape") { sheet = .settings }
           Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
         } label: { headerSymbol("line.3.horizontal") }
@@ -662,7 +662,6 @@ struct AccountWorkspace: View {
           }.foregroundStyle(liveInk).padding(.horizontal, 12).frame(height: 34)
             .glassEffect(.regular.interactive(), in: .capsule)
         }.frame(minHeight: 44).buttonStyle(TormiePressStyle())
-          .disabled(tab == 1 && (!store.canSwitchConversationAgent || chatVoice.active))
           .accessibilityLabel(tab == 1 ? store.selectedConversationAgentName + ", open Agent space" : "Tormie, open agent space")
           .accessibilityIdentifier(tab == 1 ? "conversation-agent-picker" : "tormie-agent-space")
           .accessibilityValue(tab == 0 ? "Records" : "Conversation")
