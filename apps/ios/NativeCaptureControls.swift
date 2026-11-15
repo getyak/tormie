@@ -18,6 +18,7 @@ struct DirectVoiceControl: UIViewRepresentable {
   var label: String? = nil
   var hint: String? = nil
   var identifier: String? = nil
+  var showsSymbol = true
   func makeUIView(context: Context) -> VoiceTrackingButton { VoiceTrackingButton() }
   func updateUIView(_ view: VoiceTrackingButton, context: Context) {
     view.shortcut = shortcut; view.active = active; view.action = action
@@ -25,8 +26,8 @@ struct DirectVoiceControl: UIViewRepresentable {
     view.progress = progress
     view.activation = activation; view.interrupted = interrupted
     view.isEnabled = context.environment.isEnabled
-    view.setImage(UIImage(systemName: active && shortcut == .voice ? "stop.fill" : shortcut.symbol,
-      withConfiguration: UIImage.SymbolConfiguration(pointSize: 19)), for: .normal)
+    view.setImage(showsSymbol ? UIImage(systemName: active && shortcut == .voice ? "stop.fill" : shortcut.symbol,
+      withConfiguration: UIImage.SymbolConfiguration(pointSize: 19)) : nil, for: .normal)
     view.tintColor = symbolTint ?? UIColor(liveInk)
     view.accessibilityLabel = label ?? (active ? "Finish recording" : shortcut.title)
     view.accessibilityHint = hint ?? (active ? "Saves the recording and sends it in the background."

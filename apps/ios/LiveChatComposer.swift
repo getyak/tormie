@@ -29,6 +29,7 @@ struct LiveMessageComposer: View {
   @State private var textSelection: TextSelection?
   @Namespace private var sourceZoom
   @FocusState private var focused: Bool
+  @State private var inputVoiceHeld = false
   private var canAttach: Bool { store.canAttachChatMedia }
   private var conversationBusy: Bool { importing || chatVoice.active || chatVoice.finishing || attachments || photos || files || voice || editor || emoji != nil || source != nil }
   private var busy: Bool { importing || store.preparingChatMedia || store.savingMessage || chatVoice.finishing }
@@ -205,11 +206,15 @@ if let reference = store.reference {
       HStack(alignment: .bottom, spacing: 2) { leadingActions; messageField; primaryButton }
     }
   }
+  private var offersInputVoice: Bool {
+    store.messageDraft.isEmpty && !focused && store.canRecordChatVoice
+      && (!chatVoice.active || inputVoiceHeld)
+  }
   private var messageField: some View {
     TextField("Message \(store.selectedConversationAgentName)", text: Binding(
       get: { draftBody }, set: { value in
         store.messageDraft = ChatReplyText.split(store.messageDraft)?.replacingBody(value) ?? value
-      }), selection: $textSelection, prompt: Text(store.canRecordChatVoice ? "Type or hold to talk" : "Message \(store.selectedConversationAgentName)")
+      }), selection: $textSelection, prompt: Text(offersInputVoice ? "Type or hold to talk" : "Message \(store.selectedConversationAgentName)")
         .foregroundColor(Color(red: 0.40, green: 0.45, blue: 0.42)), axis: .vertical)
       .textFieldStyle(.plain)
       .scrollContentBackground(.hidden)
@@ -226,6 +231,25 @@ if let reference = store.reference {
       .onKeyPress(keys: [.return], phases: .down) { press in
         guard press.modifiers.contains(EventModifiers.command), keyboardEnabled else { return .ignored }
         send(); return .handled
+      }
+      .overlay {
+        if offersInputVoice {
+          // Keep the same UIKit touch owner mounted as the recording module
+          // appears. A tap exposes native editing; a hold never focuses it.
+          DirectVoiceControl(active: chatVoice.active, recording: chatVoice.capture.recording,
+            action: { chatVoice.handle($0, store: store) },
+            cancelArmed: { if inputVoiceHeld { chatVoice.cancelArmed = $0 } },
+            holding: { held in
+              let wasHeld = inputVoiceHeld
+              inputVoiceHeld = held
+              if held || wasHeld { chatVoice.holding = held }
+            }, progress: { if inputVoiceHeld { chatVoice.progress = $0 } },
+            tap: { focused = true }, activation: .hold,
+            interrupted: { chatVoice.interrupt() }, identifier: "chat-input-voice", showsSymbol: false)
+            .disabled(busy || !isActive)
+            // VoiceOver keeps the native text field and explicit mic button.
+            .accessibilityHidden(true)
+        }
       }
   }
   private var keyboardEnabled: Bool {
