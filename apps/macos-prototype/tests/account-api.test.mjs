@@ -91,3 +91,12 @@ test('privacy inspection and explicit permission save cross the owner-pinned Mac
  await assert.rejects(handleAccountAPI({...f,path:'/privacy',method:'POST',body}));
  await assert.rejects(handleAccountAPI({...f,path:'/privacy',method:'DELETE'}));
 });
+
+test('image detail previews cross the native account bridge as bounded owned binary reads',async()=>{
+ const f=fixture();
+ for(const size of [480,960,1600])await handleAccountAPI({...f,path:'/assets/'+id+'/preview?size='+size,method:'GET'});
+ assert.equal(f.calls.length,3);assert.ok(f.calls.every(call=>call.options.binary===true));
+ assert.equal(f.calls[2].path,'assets/'+id+'/preview?size=1600');
+ for(const path of ['/assets/'+id+'/preview?size=1','/assets/'+id+'/preview?size=480&size=960','/assets/'+id+'/preview?owner='+id,'/assets/'+id+'/preview?q=private'])await assert.rejects(handleAccountAPI({...f,path,method:'GET'}));
+ assert.equal(f.calls.length,3);
+});

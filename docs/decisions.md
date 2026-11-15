@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-15 — Derived image previews across clients
+
+The owner authorized server, Web, Mac and iOS image-loading optimization while preserving original bytes, followed by testing, PR and merge. Lists use small derived previews, details and original downloads remain distinct, and caches retain account boundaries. See [implementation and actual verification limits](image-loading-2026-11-15.md). Deployment and native distribution remain separate.
+
 ## 2026-11-14 — Responsive local conversations and contained replies
 
 The owner requested continued messaging during Mac Agent work, fewer execution details and contained AI replies. Local Pi/Codex/Claude sends now use a bounded per-conversation queue, with ordered context, cancellation and visible saved messages. Replies use quiet cards and direct short-answer defaults; sources and tool approval remain reachable. The account-hosted route keeps its existing admission contract while allowing draft editing. See [behavior and acceptance boundaries](mac-conversation-responsiveness-2026-11-14.md).

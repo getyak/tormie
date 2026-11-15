@@ -1046,8 +1046,8 @@ const server = http.createServer(async (req, res) => {
       if(result?.bytes){res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'");res.writeHead(200,{'Content-Type':result.type||'application/octet-stream','Content-Length':result.bytes.length,'Cache-Control':'no-store'});res.end(result.bytes);}
       else{res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(result));}return;
     }
-    const media = path.match(/^\/api\/account\/assets\/([a-f\d-]{36})$/i);
-    if(media&&['GET','HEAD'].includes(req.method)){await proxyAccountAsset({req,res,account,store:requestStore,epoch:requestEpoch,workspaceKey:expected,assetID:media[1]});return;}
+    const media = path.match(/^\/api\/account\/assets\/([a-f\d-]{36})(\/preview)?$/i);
+    if(media&&['GET','HEAD'].includes(req.method)){await proxyAccountAsset({req,res,account,store:requestStore,epoch:requestEpoch,workspaceKey:expected,assetID:media[1],previewSize:media[2]?Number(requestURL.searchParams.get('size')||960):null});return;}
     if (path.startsWith('/api/')) {
       const chunks = []; let size = 0;
       for await (const chunk of req) { size += chunk.length; if (size > 256 * 1024) throw error('This input is too large.', 413); chunks.push(chunk); }
