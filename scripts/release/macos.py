@@ -34,6 +34,12 @@ def signing_identity():
     if not match:raise RuntimeError('No valid Developer ID Application private identity is available.')
     return match.group(1)
 def sign_bundle(app,identity):
+    # The bundled CLI is a shell script. Its signature lives in extended
+    # attributes, which the release ZIP, DMG and installer must preserve.
+    launcher=app/'Contents/MacOS/tormie'
+    if launcher.is_file() and not launcher.is_symlink():
+        with launcher.open('rb') as source:is_script=source.read(2)==b'#!'
+        if is_script:run(['codesign','--force','--sign',identity,'--options','runtime','--timestamp',launcher],stdout=subprocess.DEVNULL)
     for path in sorted(app.rglob('*'),key=lambda p:len(p.parts),reverse=True):
         if not path.is_file() or path.is_symlink():continue
         with path.open('rb') as f:magic=f.read(4)
