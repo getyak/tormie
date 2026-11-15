@@ -135,6 +135,7 @@ export class RecordTrash {
           db.prepare('DELETE FROM assets WHERE id=? AND user_id=?').run(id,user);
           db.prepare('INSERT OR IGNORE INTO trash_file_gc(path,user_id) VALUES(?,?)').run(path,user);
           if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='audio_waveforms'").get()&&!db.prepare('SELECT 1 FROM assets WHERE user_id=? AND sha256=?').get(user,asset.sha256))db.prepare('DELETE FROM audio_waveforms WHERE user_id=? AND asset_sha256=?').run(user,asset.sha256);
+          if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='image_previews'").get()&&!db.prepare('SELECT 1 FROM assets WHERE user_id=? AND sha256=?').get(user,asset.sha256))db.prepare('DELETE FROM image_previews WHERE user_id=? AND asset_sha256=?').run(user,asset.sha256);
           db.prepare("UPDATE receipts SET result=? WHERE user_id=? AND route='voice:transcribe' AND json_extract(result,'$.asset.id')=?").run(encode({record_expired:true}),user,id);
         }
         db.prepare('DELETE FROM trash_asset_gc WHERE asset_id=?').run(id);db.prepare('DELETE FROM asset_upload_holds WHERE asset_id=?').run(id);

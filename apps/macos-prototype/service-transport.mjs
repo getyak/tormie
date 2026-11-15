@@ -36,7 +36,7 @@ export function serviceOrigin(value) {
   return url.origin;
 }
 
-export function serviceRequest(origin, path, { method = 'GET', body, token, owner, receipt, signal, binary = false, streaming = false, range, chatTools = false, filename, contentType, sha256 } = {}) {
+export function serviceRequest(origin, path, { method = 'GET', body, token, owner, receipt, signal, binary = false, streaming = false, range, ifNoneMatch, chatTools = false, filename, contentType, sha256 } = {}) {
   if (!/^[a-z][a-z0-9_/-]*(?:\?[^#]*)?$/i.test(path)) return Promise.reject(new Error('Invalid service path.'));
   const url = new URL('/api/v1/' + path, serviceOrigin(origin));
   const raw = Buffer.isBuffer(body) || body instanceof Uint8Array;
@@ -51,10 +51,11 @@ export function serviceRequest(origin, path, { method = 'GET', body, token, owne
     if (owner) headers['X-Tormie-User-ID'] = owner;
     if (receipt) headers['Idempotency-Key'] = receipt;
     if (range) headers.Range = range;
+    if (ifNoneMatch && /^\"[a-f0-9]{64}\"$/i.test(ifNoneMatch)) headers['If-None-Match'] = ifNoneMatch;
     if (chatTools === true) headers['X-Tormie-Chat-Tools'] = '1';
     const transport = url.protocol === 'https:' ? https : http;
     const request = transport.request(url, { method, headers, signal }, response => {
-      if(binary&&streaming&&[200,206].includes(response.statusCode)){
+      if(binary&&streaming&&[200,206,...(ifNoneMatch?[304]:[])].includes(response.statusCode)){
         response.pause();response.on('error',()=>{});
         const safe=Object.fromEntries(['content-type','content-length','content-range','accept-ranges','etag'].filter(name=>response.headers[name]!==undefined).map(name=>[name,response.headers[name]]));
         resolve({stream:response,status:response.statusCode,type:response.headers['content-type']||'application/octet-stream',headers:safe});return;

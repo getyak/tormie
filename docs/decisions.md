@@ -4,6 +4,10 @@
 
 The owner requested an iOS Connect Apps experience and selected third-party services and custom MCP, reusing the existing Nango connection flow. The native direction adds searchable service discovery, verified connection management and a separate route into exact Agent tool selection. The account library and current browser authorization remain the authority; each login activation retires older connection screens, including a later login to the same account. See [the design](superpowers/specs/2026-11-15-ios-connect-apps-design.md). Native verification and distribution are reported separately.
 
+## 2026-11-15 — Derived image previews across clients
+
+The owner authorized server, Web, Mac and iOS image-loading optimization while preserving original bytes, followed by testing, PR and merge. Lists use small derived previews, details and original downloads remain distinct, and caches retain account boundaries. See [implementation and actual verification limits](image-loading-2026-11-15.md). Deployment and native distribution remain separate.
+
 ## 2026-11-14 — Responsive local conversations and contained replies
 
 The owner requested continued messaging during Mac Agent work, fewer execution details and contained AI replies. Local Pi/Codex/Claude sends now use a bounded per-conversation queue, with ordered context, cancellation and visible saved messages. Replies use quiet cards and direct short-answer defaults; sources and tool approval remain reachable. The account-hosted route keeps its existing admission contract while allowing draft editing. See [behavior and acceptance boundaries](mac-conversation-responsiveness-2026-11-14.md).
