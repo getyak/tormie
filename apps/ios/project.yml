@@ -99,6 +99,8 @@ targets:
       - path: VoiceWaveform.swift
       - path: ChatComposerMedia.swift
       - path: RecordTrashViews.swift
+      - path: AppSettings.swift
+      - path: AccountSettings.swift
       - path: LiveSheets.swift
       - path: build/release-resources/Assets.xcassets
         buildPhase: resources

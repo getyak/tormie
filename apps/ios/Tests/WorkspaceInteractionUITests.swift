@@ -182,8 +182,8 @@ final class WorkspaceInteractionUITests: XCTestCase {
     app.navigationBars["Agent space"].buttons["Done"].tap()
     app.buttons["workspace-menu"].tap()
     app.buttons["App settings"].tap()
-    XCTAssertTrue(app.navigationBars["App settings"].waitForExistence(timeout: 5))
-    app.navigationBars["App settings"].buttons["Done"].tap()
+    XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+    app.navigationBars["Settings"].buttons["Done"].tap()
     expectPage(app, "Records")
   }
   func testScrollingPerformance() {
