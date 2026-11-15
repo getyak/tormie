@@ -1,6 +1,6 @@
 # Chat recovery and Agent Space access
 
-Status: local regression checks passed for GET-571; native UI and repository gates remain in progress. Distribution and shared-service deployment are separate gates.
+Status: local regression and isolated Simulator checks passed for GET-571; repository gates remain in progress. Distribution and shared-service deployment are separate gates.
 
 ## Observed causes
 
@@ -21,6 +21,6 @@ The title label has a 44-point hit region around its existing glass surface. Pen
 - Repository checks passed. The complete service/Web/tooling suite passed 1,566 cases, with nine conditional skips and zero failures, using dependencies matched to this source. An earlier run used stale shared dependencies and failed because `sharp` was missing; it is not counted as acceptance.
 - The 59 focused run/tool cases passed, including JSON and SSE multi-call correction, no replay of an earlier completed operation and a subsequent operation that still requires approval.
 - Native host checks passed: 42 shared-conversation continuity, 135 Agent conversation controller and 19 Reply cases. The two new recovery cases were observed failing before their corrections.
-- Eleven native UI harness checks passed. The isolated synthetic Simulator interaction/build is still running. Independent source review has no remaining material finding.
+- Eleven native UI harness checks passed. The isolated synthetic Simulator App/test build and the complete voice/Agent Space interaction passed (one selected UI case, no skips). The first attempt inserted Agent Space into the earlier recording scenario and failed on a missing voice-review QA receipt; the new entrance is now checked afterward using its own original, and the complete original scenario passes. Failure evidence is retained separately. This uses a synthetic recorder, without a microphone or provider request. Independent source review has no remaining material finding.
 
 GitHub-hosted jobs did not execute because of the Actions budget. Actual latest-head CI, native UI, service deployment and TestFlight distribution are recorded separately. This fix covers tracked in-flight reply recovery; it does not add cold-start presentation for failed history without a tracked reply row. Synthetic fixtures only; no owner records or production model/ASR requests.

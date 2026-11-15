@@ -1983,13 +1983,6 @@ import XCTest
     app.buttons["chat-voice"].tap()
     XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
     let editorVoiceID = try latestSyntheticVoiceID()
-    XCTAssertTrue(workspaceIdentity.isEnabled, "Opening Agent Space is independent of switching the responder")
-    workspaceIdentity.tap()
-    XCTAssertTrue(app.navigationBars["Agent Space"].waitForExistence(timeout: 5))
-    try assertSyntheticVoicePreserved(editorVoiceID)
-    snapshot("agent-space-during-composer-work")
-    app.buttons["Done"].tap()
-    XCTAssertTrue(input.waitForExistence(timeout: 5))
     let draft = "SYNTHETIC GET-412 retained editor text\nSecond native line"
     input.tap(); input.typeText(draft)
     app.buttons["chat-expand-draft"].tap()
@@ -2092,6 +2085,18 @@ import XCTest
     XCTAssertTrue(app.alerts["Message time"].waitForExistence(timeout: 4))
     app.alerts["Message time"].buttons["Done"].tap()
     try assertSyntheticVoicePreserved(actionVoiceID)
+    try await assertNoReferenceDispatch(since: before)
+
+    app.buttons["chat-voice"].tap()
+    XCTAssertTrue(module.waitForExistence(timeout: 4))
+    let inspectedVoiceID = try latestSyntheticVoiceID()
+    XCTAssertTrue(workspaceIdentity.isEnabled, "Opening Agent Space is independent of switching the responder")
+    workspaceIdentity.tap()
+    XCTAssertTrue(app.navigationBars["Agent Space"].waitForExistence(timeout: 5))
+    try assertSyntheticVoicePreserved(inspectedVoiceID)
+    snapshot("agent-space-during-composer-work")
+    app.buttons["Done"].tap()
+    XCTAssertTrue(input.waitForExistence(timeout: 5))
     try await assertNoReferenceDispatch(since: before)
   }
 
