@@ -1531,7 +1531,7 @@ import XCTest
   }
 
   func test37EmojiInsertionSelectionDeletionAndExplicitSend() async throws {
-    launch(composerVoice: true); conversation()
+    launch(composerVoice: true, requireFirstFixture: false); conversation()
     let input = app.textFields["Message Tormie"]
     clearComposer(input)
     records(requireFirstFixture: false)
@@ -1609,7 +1609,7 @@ import XCTest
     let messages = try await syntheticSavedMessages()
     let saved = try XCTUnwrap(messages.first { ($0["text"] as? String)?.contains(sentinel) == true })
     let id = try XCTUnwrap(saved["id"] as? String)
-    launch(); conversation()
+    launch(requireFirstFixture: false); conversation()
     let input = app.textFields["Message Tormie"]
     clearComposer(input, exerciseWordSelection: true)
     let text = "SYNTHETIC GET-413 中文 e\u{301} keep this body "
@@ -1755,7 +1755,7 @@ import XCTest
   }
 
   func test32ComposerPrimaryNewlinesAndVoiceFallback() async throws {
-    launch(composerVoice: true); conversation()
+    launch(composerVoice: true, requireFirstFixture: false); conversation()
     XCTAssertTrue(app.staticTexts["qa-synthetic-chat-voice"].exists)
     let input = app.textFields["Message Tormie"]
     clearComposer(input)
@@ -1781,7 +1781,7 @@ import XCTest
     app.buttons["Close"].tap()
     XCTAssertEqual(input.value as? String, text, "Cancelling fallback recording preserves the complete native draft")
     try await assertNoReferenceDispatch(since: before)
-    records(); conversation()
+    records(requireFirstFixture: false); conversation()
     XCTAssertEqual(input.value as? String, text, "Paging preserves the multiline unsent draft")
     clearComposer(input)
     input.typeText(" ")
@@ -1792,7 +1792,7 @@ import XCTest
   }
 
   func assertComposerPlaceholderHoldAndTapToType() async throws {
-    launch(composerVoice: true); conversation()
+    launch(composerVoice: true, requireFirstFixture: false); conversation()
     let input = app.textFields["Message Tormie"]
     XCTAssertTrue(input.waitForExistence(timeout: 4))
     XCTAssertFalse(app.keyboards.firstMatch.exists)
@@ -1834,7 +1834,7 @@ import XCTest
   }
 
   func assertIdleMicrophoneHoldKeepsSlideFeedback() async throws {
-    launch(composerVoice: true); conversation()
+    launch(composerVoice: true, requireFirstFixture: false); conversation()
     XCTAssertFalse(app.keyboards.firstMatch.exists)
     let before = try await referenceStatus()
     app.buttons["chat-voice"].press(forDuration: 0.65)
@@ -1856,7 +1856,7 @@ import XCTest
   func test33ComposerHeldVoiceTracksWithKeyboard() async throws {
     try await assertIdleMicrophoneHoldKeepsSlideFeedback()
     try await assertComposerPlaceholderHoldAndTapToType()
-    launch(composerVoice: true); conversation()
+    launch(composerVoice: true, requireFirstFixture: false); conversation()
     let input = app.textFields["Message Tormie"]
     clearComposer(input); input.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
@@ -1889,7 +1889,7 @@ import XCTest
   }
 
   func test34ComposerPendingPermissionReleaseAndPageExit() async throws {
-    launch(composerVoice: true, delayedVoice: true); conversation()
+    launch(composerVoice: true, delayedVoice: true, requireFirstFixture: false); conversation()
     let input = app.textFields["Message Tormie"]
     let before = try await referenceStatus()
     input.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.2)
@@ -1906,7 +1906,7 @@ import XCTest
     XCTAssertTrue(app.buttons["chat-voice"].isHittable)
     app.buttons["chat-voice"].tap()
     XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
-    records()
+    records(requireFirstFixture: false)
     try await Task.sleep(for: .milliseconds(1400))
     conversation()
     XCTAssertEqual(try currentRunEvents().filter { $0["event"] as? String == "chat-voice-permission-returned" }.count, 2,
@@ -1918,7 +1918,7 @@ import XCTest
   }
 
   func test35ComposerLargeTextLockAndExplicitCancel() async throws {
-    launch(composerVoice: true); conversation()
+    launch(composerVoice: true, requireFirstFixture: false); conversation()
     let idleInput = app.textFields["Message Tormie"]
     let idleBefore = try await referenceStatus()
     let idleStart = idleInput.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -1934,7 +1934,7 @@ import XCTest
     app.buttons["capture-voice-cancel"].tap()
     XCTAssertFalse(app.otherElements["capture-voice-module"].exists)
     clearComposer(idleInput)
-    launch(composerVoice: true); conversation()
+    launch(composerVoice: true, requireFirstFixture: false); conversation()
     let cancelStart = app.textFields["Message Tormie"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     cancelStart.press(forDuration: 0.4, thenDragTo: cancelStart.withOffset(CGVector(dx: -110, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
     XCTAssertFalse(app.otherElements["capture-voice-module"].exists)
@@ -1976,7 +1976,7 @@ import XCTest
     XCTAssertEqual(state["bytesRetained"] as? Bool, true, "Original bytes remain after presentation stops the microphone")
   }
   func test36ComposerPresentationPreservesVoiceAndVisiblePrimaryFinishes() async throws {
-    launch(composerVoice: true); conversation()
+    launch(composerVoice: true, requireFirstFixture: false); conversation()
     let input = app.textFields["Message Tormie"]
     clearComposer(input)
     let before = try await referenceStatus()
