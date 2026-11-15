@@ -74,7 +74,7 @@ struct LegacyAgentConnectionsView:View {
     }
    }
    if !model.loading && model.connections.isEmpty && model.error==nil {Section{Text("No remote services connected. You can use Tormie without adding one.").foregroundStyle(.secondary)}}
-  }.navigationTitle(accountLibrary ? "Account connections":"Remote services").navigationBarTitleDisplayMode(.inline)
+  }.navigationTitle(accountLibrary ? "Account connections":"Remote services").navigationBarTitleDisplayMode(.inline).settingsDone()
    .disabled(model.busy)
    .refreshable{await model.reload()}
    .toolbar{ToolbarItem(placement:.primaryAction){Button("Refresh",systemImage:"arrow.clockwise"){Task{await model.reload()}}.disabled(model.loading||model.busy)}}
@@ -113,7 +113,7 @@ struct MCPConnectionForm:View {
      Text("The shared service will contact this server and list its available tools. Review a tool and its arguments before running it. A tool may read or change data on the connected service.").font(.footnote).foregroundStyle(.secondary)
      if let error=model.error{Text(error).font(.footnote).foregroundStyle(.secondary)}
     }
-   }.navigationTitle("Connect a service").navigationBarTitleDisplayMode(.inline)
+   }.navigationTitle("MCP connection").navigationBarTitleDisplayMode(.inline)
     .toolbar {
      ToolbarItem(placement:.cancellationAction){Button("Cancel"){token="";dismiss()}.disabled(model.busy)}
      ToolbarItem(placement:.confirmationAction){Button(model.busy ? "Connecting…":"Connect"){

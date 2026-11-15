@@ -10,6 +10,107 @@ import XCTest
   var firstCard: XCUIElement { app.descendants(matching: .any)["record-card-" + firstID].firstMatch }
   var workspaceIdentity: XCUIElement { app.buttons.matching(NSPredicate(format: "identifier == %@ OR identifier == %@ OR identifier == %@", "tormie-agent-space", "tormie-account-settings", "conversation-agent-picker")).firstMatch }
   override func setUpWithError() throws { continueAfterFailure = false }
+  func openSettingsHome() {
+    app.buttons["workspace-menu"].tap(); app.buttons["App settings"].tap()
+    XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+  }
+  func settingsControl(_ identifier: String) -> XCUIElement {
+    let element = app.descendants(matching: .any)[identifier].firstMatch
+    for _ in 0..<8 where !element.isHittable { app.swipeUp() }
+    XCTAssertTrue(element.waitForExistence(timeout: 5), identifier)
+    XCTAssertTrue(element.isHittable, identifier + " is reachable")
+    return element
+  }
+
+  func test40SettingsModulesAndSeparateProcessingConsent() {
+    launch()
+    openSettingsHome()
+    XCTAssertFalse(app.secureTextFields["settings-new-password"].exists)
+    XCTAssertFalse(app.switches["settings-capture-ai"].exists)
+    snapshot("settings-home")
+    settingsControl("settings-account").tap()
+    let password = app.secureTextFields["settings-new-password"]
+    XCTAssertTrue(password.waitForExistence(timeout: 5)); password.tap(); password.typeText("SYNTHETIC-unsaved-password")
+    app.navigationBars["Your account"].buttons["Settings"].tap()
+    settingsControl("settings-account").tap()
+    XCTAssertFalse((password.value as? String ?? "").contains("•"), "Unsaved password is cleared after leaving")
+    XCTAssertFalse(app.buttons["settings-save-password"].isEnabled)
+    app.buttons["settings-done"].tap()
+
+    openSettingsHome(); settingsControl("settings-ai").tap()
+    XCTAssertTrue(app.switches["settings-capture-ai"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["After you save · This iPhone"].exists)
+    snapshot("settings-ai")
+    settingsControl("settings-agent-access").tap()
+    XCTAssertTrue(app.navigationBars["Agent access"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Tormie"].waitForExistence(timeout: 10))
+    app.buttons["settings-done"].tap()
+
+    openSettingsHome(); settingsControl("settings-ai").tap()
+    settingsControl("settings-capabilities").tap()
+    XCTAssertTrue(app.navigationBars["Shared setup"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Shared defaults · Opt-in Agents"].exists)
+    app.buttons["settings-done"].tap()
+
+    openSettingsHome(); settingsControl("settings-connect-apps").tap()
+    settingsControl("mcp-add").tap()
+    XCTAssertTrue(app.textFields["mcp-url"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["mcp-connect"].isEnabled)
+    snapshot("settings-mcp")
+    app.buttons["Cancel"].tap(); app.buttons["settings-done"].tap()
+
+    openSettingsHome(); settingsControl("settings-capture").tap()
+    XCTAssertTrue(app.buttons["capture-preview-0"].waitForExistence(timeout: 5))
+    settingsControl("settings-voice-transcription")
+    snapshot("settings-capture")
+    app.buttons["settings-done"].tap()
+
+    openSettingsHome(); settingsControl("settings-devices").tap()
+    XCTAssertTrue(app.staticTexts["Notes waiting on this iPhone"].waitForExistence(timeout: 5))
+    settingsControl("settings-device-sessions").tap()
+    XCTAssertTrue(app.navigationBars["Devices"].waitForExistence(timeout: 5))
+    app.buttons["settings-done"].tap()
+
+    openSettingsHome(); settingsControl("settings-privacy").tap()
+    XCTAssertTrue(app.buttons["Delete account"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.switches["Allow AI processing"].exists)
+    settingsControl("privacy-processing").tap()
+    XCTAssertTrue(app.switches["Allow AI processing"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["Delete account"].exists, "Processing consent is separate from destructive account actions")
+    snapshot("settings-processing")
+    app.buttons["settings-done"].tap()
+    XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 5))
+
+    openSettingsHome(); settingsControl("settings-help").tap()
+    XCTAssertTrue(app.staticTexts["Version"].waitForExistence(timeout: 5))
+    app.buttons["settings-done"].tap()
+  }
+
+  func test41SettingsAccessibilityTextAndBackNavigation() {
+    launch(reduced: true, dark: true, accessibility: true)
+    openSettingsHome()
+    snapshot("settings-home-accessibility")
+    settingsControl("settings-ai").tap()
+    settingsControl("settings-processing").tap()
+    XCTAssertTrue(app.switches["Allow AI processing"].waitForExistence(timeout: 10))
+    snapshot("settings-processing-accessibility")
+    app.navigationBars["Providers & processing"].buttons["AI & permissions"].tap()
+    XCTAssertTrue(app.navigationBars["AI & permissions"].waitForExistence(timeout: 5))
+    app.buttons["settings-done"].tap()
+    openSettingsHome(); settingsControl("settings-capture").tap()
+    settingsControl("capture-processing").tap()
+    XCTAssertTrue(app.switches["Allow audio transcription"].waitForExistence(timeout: 10))
+    app.buttons["settings-done"].tap()
+    openSettingsHome(); settingsControl("settings-devices").tap()
+    settingsControl("watch-connection-status")
+    snapshot("settings-devices-accessibility")
+    app.buttons["settings-done"].tap()
+    openSettingsHome(); settingsControl("settings-account").tap()
+    settingsControl("settings-sign-out").tap()
+    XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 5)); app.buttons["Cancel"].tap()
+    app.buttons["settings-done"].tap()
+    XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 5))
+  }
   override func tearDownWithError() throws {
     // A failed delayed-update assertion must not leave later cases offline/slow.
     control("delay", ["milliseconds": 0])
@@ -2139,6 +2240,7 @@ import XCTest
     app.buttons["record-save"].tap()
     XCTAssertTrue(write.waitForExistence(timeout: 10))
     app.buttons["workspace-menu"].tap(); app.buttons["App settings"].tap()
+    app.buttons["settings-capture"].tap()
     let preview = app.buttons["capture-preview-0"]
     for _ in 0..<5 where !preview.isHittable { app.swipeUp() }
     XCTAssertTrue(preview.waitForExistence(timeout: 5))
@@ -2161,6 +2263,7 @@ import XCTest
     XCTAssertTrue(editor.waitForExistence(timeout: 5))
     app.buttons["Close"].tap()
     app.buttons["workspace-menu"].tap(); app.buttons["App settings"].tap()
+    app.buttons["settings-capture"].tap()
     let restore = app.buttons["Restore default shortcuts"]
     for _ in 0..<5 where !restore.isHittable { app.swipeUp() }
     restore.tap(); app.buttons["Done"].tap()

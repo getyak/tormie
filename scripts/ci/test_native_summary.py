@@ -17,7 +17,7 @@ watch_spec.loader.exec_module(watch_ui)
 class SummaryTests(unittest.TestCase):
     def iphone(self):
         return {'result': 'Passed', 'failedTests': 0, 'expectedFailures': 0,
-                'totalTestCount': 46, 'passedTests': 42, 'skippedTests': 4}
+                'totalTestCount': 48, 'passedTests': 44, 'skippedTests': 4}
 
     def test_full_mandatory_suites_pass(self):
         native.validate_summary(self.iphone(), 'iphone')

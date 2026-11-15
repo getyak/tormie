@@ -406,7 +406,7 @@ struct AgentSkillList:View {
  }
 }
 
-private struct AgentNoteAccessView:View {
+struct AgentNoteAccessView:View {
  let store:WorkspaceStore
  let agentID:String
  @State private var grant:AgentNoteGrant?

@@ -511,7 +511,7 @@ struct AccountWorkspace: View {
       case .video: VideoDiarySheet(store: store)
       case .voice: LiveVoiceSheet(store: store)
       case .settings: LiveSettings(store: store)
-      case .privacy: NavigationStack { PrivacyAccountSettings(store: store) }
+      case .privacy: NavigationStack { PrivacyAccountSettings(store: store, processingOnly: true) }
       case .trash: RecordTrashSheet(store: store)
       case .agentSpace(let agentID): TormieAgentSpace(store: store, agentID: agentID)
       case .conversationAgents:

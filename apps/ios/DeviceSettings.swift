@@ -59,7 +59,7 @@ struct DeviceSettings: View {
       }
       if let notice, isBound { Section { Text(notice).font(.subheadline).foregroundStyle(.secondary) } }
     }
-    .navigationTitle("Devices").navigationBarTitleDisplayMode(.inline).tint(liveGreen)
+    .navigationTitle("Devices").navigationBarTitleDisplayMode(.inline).tint(liveGreen).settingsDone()
     .accessibilityIdentifier("device-settings")
     .toolbar { ToolbarItem(placement: .topBarTrailing) {
       Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
@@ -150,6 +150,8 @@ private enum DeviceSignOut {
 
 struct PrivacyAccountSettings: View {
   @Bindable var store: WorkspaceStore
+  var processingOnly = false
+  var showsDone = true
   @Environment(\.dismiss) private var dismiss
   @State private var value: ProcessingPrivacy?
   @State private var boundSession = ""
@@ -162,7 +164,15 @@ struct PrivacyAccountSettings: View {
   private var isBound: Bool { boundSession == sessionKey && store.session != nil }
   var body: some View {
     Form {
-      if let value, isBound {
+      SettingsScope(title: processingOnly ? "Processing consent · Your account" : "Your data, your choices", detail: processingOnly ? "These permissions apply across your account. Review the provider before allowing processing." : "Originals, transcripts and AI replies stay separate. Processing consent and account deletion are independent actions.")
+      if !processingOnly {
+        Section {
+          NavigationLink { PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false) } label: {
+            SettingsRow("Providers & processing", detail: "AI replies and audio transcription consent", symbol: "hand.raised")
+          }.accessibilityIdentifier("privacy-processing")
+        } footer: { Text("Allowing processing does not enable every Agent tool or grant access to the whole note library.") }
+      }
+      if let value, isBound, processingOnly {
         Section("AI replies") {
           Text(value.disclosure.ai.provider).font(.headline)
           if let model = value.disclosure.ai.model { Text(model).font(.caption).foregroundStyle(.secondary) }
@@ -177,6 +187,7 @@ struct PrivacyAccountSettings: View {
         Section { Text(value.disclosure.terms).font(.footnote).foregroundStyle(.secondary) }
       } else if busy { Section { HStack { ProgressView(); Text("Loading privacy settings…") } } }
       if let error, isBound { Section { Text(error).font(.subheadline).foregroundStyle(.secondary); Button("Try again") { Task { await load() } }.disabled(busy) } }
+      if !processingOnly {
       Section {
         Link("Privacy policy", destination:URL(string:"https://tormie.com/app-privacy/")!)
         Link("Contact support", destination:URL(string:"https://tormie.com/support/")!)
@@ -186,10 +197,11 @@ struct PrivacyAccountSettings: View {
       } footer: {
         Text("Permanently removes your account, notes, original media, conversations and connected-service credentials from the live service. Every Tormie session and API token is revoked. New production backups expire within 30 days; older private preview archives are handled separately under the privacy policy. Active work must finish or be canceled first.")
       }
+      }
     }
-    .navigationTitle("Privacy & account").navigationBarTitleDisplayMode(.inline)
-    .accessibilityIdentifier("privacy-settings")
-    .toolbar { ToolbarItem(placement:.topBarTrailing) { Button("Done") { dismiss() } } }
+    .navigationTitle(processingOnly ? "Providers & processing" : "Privacy & data").navigationBarTitleDisplayMode(.inline)
+    .accessibilityIdentifier("privacy-settings").settingsDone()
+    .toolbar { if showsDone { ToolbarItem(placement:.topBarTrailing) { Button("Done") { dismiss() } } } }
     .task(id:sessionKey) { boundSession=sessionKey;value=nil;error=nil;pendingPermission=nil;deleting=false;busy=false;await load() }
     .alert("Allow third-party processing?",isPresented:Binding(get:{ pendingPermission != nil && isBound },set:{ if !$0 { pendingPermission=nil } }),presenting:pendingPermission) { kind in
       Button("Allow") { pendingPermission=nil;Task { await update(kind,enabled:true) } }

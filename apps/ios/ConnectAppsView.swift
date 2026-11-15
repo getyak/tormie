@@ -59,12 +59,12 @@ struct ConnectAppsView:View {
      Section{ContentUnavailableView("No matching apps",systemImage:"magnifyingglass",description:Text("Try another search or category, or add a custom connector."))}
     }
     Section {
-     Button{if let owner=model.boundOwnerKey{sheet = .custom(owner:owner)}}label:{Label("Add a custom connector",systemImage:"plus")}.disabled(model.busy)
+     Button{if let owner=model.boundOwnerKey{sheet = .custom(owner:owner)}}label:{Label("Add MCP connection",systemImage:"plus")}.disabled(model.busy)
       .accessibilityIdentifier("mcp-add")
     }footer:{Text("Connecting makes a service available to your account. Agent access is selected separately.")}
    }else{Section{ProgressView("Checking account…")}}
   }.listStyle(.insetGrouped)
-   .navigationTitle("Connect Apps").navigationBarTitleDisplayMode(.large)
+   .navigationTitle("Connect Apps").navigationBarTitleDisplayMode(.large).settingsDone()
    .searchable(text:$query,placement:.navigationBarDrawer(displayMode:.always),prompt:"Search apps and services")
    .refreshable{await model.reload()}
    .navigationDestination(item:$destination){route in ConnectedAppDetail(store:store,model:model,connectionID:route.id)}
@@ -157,7 +157,7 @@ private struct ConnectedAppsView:View {
      }}
     }
    }else{ProgressView("Checking account…")}
-  }.navigationTitle("Connected apps").navigationBarTitleDisplayMode(.inline)
+  }.navigationTitle("Connected apps").navigationBarTitleDisplayMode(.inline).settingsDone()
    .searchable(text:$query,prompt:"Search your connections")
    .refreshable{await model.reload()}.task{if bound{await model.reload()}}
    .modifier(ConnectAuthorizationRefresh(store:store,model:model))
@@ -205,7 +205,7 @@ private struct ConnectedAppDetail:View {
     }else{Section{Text("This connection no longer provides tools to any Agent. Add a new connector to connect again.").font(.subheadline).foregroundStyle(.secondary)}}
    }else if model.loading || !bound{ProgressView("Checking connection…")}
    else{ContentUnavailableView("Connection unavailable",systemImage:"link",description:Text("Refresh your connected apps to check its current state."))}
-  }.navigationTitle(connection?.name ?? "Connection").navigationBarTitleDisplayMode(.inline)
+  }.navigationTitle(connection?.name ?? "Connection").navigationBarTitleDisplayMode(.inline).settingsDone()
    .refreshable{await model.reload()}.task{if bound{await model.reload()}}
    .modifier(ConnectAuthorizationRefresh(store:store,model:model))
    .confirmationDialog("Disconnect \(connection?.name ?? "this service")?",isPresented:$disconnecting,titleVisibility:.visible){
@@ -215,7 +215,7 @@ private struct ConnectedAppDetail:View {
  }
 }
 
-private struct ConnectAgentPicker:View {
+struct ConnectAgentPicker:View {
  let store:WorkspaceStore
  @State private var agents:[CapabilityAgent]=[]
  @State private var loadedOwner:String?
@@ -224,11 +224,12 @@ private struct ConnectAgentPicker:View {
  @State private var attempt=0
  var body:some View {
   List {
-   Section{Text("Choose an Agent, then review its selected tools before applying changes.").font(.subheadline).foregroundStyle(.secondary)}
+   Section{Text("Choose an Agent to review its note access, tools and Skills. Opening these settings does not switch your conversation.").font(.subheadline).foregroundStyle(.secondary)}
    if let error{Section{Text(error).foregroundStyle(.secondary);Button("Retry"){attempt+=1}}}
    else if loadedOwner != store.identity?.storageKey || loadedOwner==nil || loadedEpoch != store.connectionOwnerEpoch || loadedEpoch==nil{ProgressView("Loading Agents…")}
+   else if agents.isEmpty{ContentUnavailableView("No Agents available",systemImage:"person.crop.circle",description:Text("Your account’s Agents will appear here when available. Refresh to check again."));Button("Refresh"){attempt+=1}}
    else{ForEach(agents){agent in NavigationLink(agent.name){CapabilitySettingsView(store:store,agentID:agent.id)}}}
-  }.navigationTitle("Agent access").navigationBarTitleDisplayMode(.inline)
+  }.navigationTitle("Agent access").navigationBarTitleDisplayMode(.inline).settingsDone()
    .task(id:(store.connectionOwnerEpoch?.uuidString ?? "")+":"+String(attempt)){
     agents=[];loadedOwner=nil;loadedEpoch=nil;error=nil
     guard let owner=store.identity,let epoch=store.connectionOwnerEpoch,let client=store.client else{return}
