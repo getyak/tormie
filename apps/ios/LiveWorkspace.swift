@@ -661,6 +661,7 @@ struct AccountWorkspace: View {
             if tab == 1 { Image(systemName: "chevron.down").font(.caption2.weight(.semibold)) }
           }.foregroundStyle(liveInk).padding(.horizontal, 12).frame(height: 34)
             .glassEffect(.regular.interactive(), in: .capsule)
+            .padding(.vertical, 5).contentShape(Capsule())
         }.frame(minHeight: 44).buttonStyle(TormiePressStyle())
           .accessibilityLabel(tab == 1 ? store.selectedConversationAgentName + ", open Agent space" : "Tormie, open agent space")
           .accessibilityIdentifier(tab == 1 ? "conversation-agent-picker" : "tormie-agent-space")
@@ -1247,7 +1248,8 @@ struct LiveConversation: View {
       Text(store.savingMessage && store.conversationPendingMessages.last?.id == message.id
         ? "Saving on this device…" : store.deliveryStatus(message.id))
         .font(.caption).foregroundStyle(.secondary)
-      if store.error != nil {
+      if let failure = store.deliveryFailures[message.id] {
+        Text(failure).font(.caption).foregroundStyle(Color(red: 0.55, green: 0.25, blue: 0.23))
         Button("Retry sending") { Task { await store.flush() } }.font(.footnote).frame(minHeight: 44).disabled(store.syncing)
       }
     }
