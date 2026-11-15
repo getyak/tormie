@@ -173,7 +173,7 @@ private actor DeferredImage {
     await duplicate.finish(original)
     _ = try await firstLoad.value; _ = try await secondLoad.value
     check(await duplicateCount.value == 1, "Overlapping requests for one image share a download")
-    let clearing = MediaPreviewCache(diskDirectory: diskRoot), late = DeferredImage()
+    let clearing = MediaPreviewCache(diskDirectory: diskRoot.appendingPathComponent("late")), late = DeferredImage()
     let lateLoad = Task { try await clearing.thumbnail(for: key) { await late.bytes() } }
     await late.waitUntilStarted(); await clearing.clear(ownerKey: key.ownerKey); await late.finish(original)
     do { _ = try await lateLoad.value; check(false, "Signing out rejects late disk writes") }

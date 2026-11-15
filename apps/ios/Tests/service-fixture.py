@@ -83,6 +83,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"changes": changes, "cursor": str(end), "has_more": end < 4516})
         if self.headers.get("Authorization") != "Bearer synthetic-session":
             return self.reply(401, {"error": {"code": "unauthorized", "message": "Sign in."}})
+        if path == "/api/v1/preview-guard-status":
+            return self.reply(200, {"closed": getattr(self.server, "preview_guard_closed", False)})
+        if path == "/api/v1/assets/preview-guard/preview":
+            self.send_response(200)
+            self.send_header("Content-Type", "image/webp")
+            self.send_header("Content-Length", "1000000")
+            self.send_header("X-Content-SHA256", "invalid")
+            self.end_headers()
+            self.wfile.write(b"x")
+            self.wfile.flush()
+            self.connection.settimeout(3)
+            try:
+                self.server.preview_guard_closed = self.connection.recv(1) == b""
+            except (OSError, TimeoutError):
+                self.server.preview_guard_closed = False
+            return
         if path.endswith("/preview"):
             if "rendition-fallback" in path:
                 return self.reply(404, {"error": {"code": "not_found"}})

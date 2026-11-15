@@ -874,6 +874,7 @@ struct ServiceClient: Sendable {
     defer { session.invalidateAndCancel() }
     try Task.checkCancellation()
     let (stream, response) = try await session.bytes(for: request)
+    defer { stream.task.cancel() }
     return try await withTaskCancellationHandler {
       try Task.checkCancellation()
       guard let http = response as? HTTPURLResponse else { throw WorkspaceError.invalidResponse }
@@ -981,6 +982,7 @@ struct ServiceClient: Sendable {
     let session = Self.transport
     try Task.checkCancellation()
     let (stream, response) = try await session.bytes(for: request)
+    defer { stream.task.cancel() }
     return try await withTaskCancellationHandler {
       try Task.checkCancellation()
       guard let http = response as? HTTPURLResponse else { throw PreviewReadError.invalidResponse }

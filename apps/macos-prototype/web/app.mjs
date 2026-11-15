@@ -1,4 +1,4 @@
-import {imagePreviewURL} from '/api.mjs';
+import {imagePreviewURL,supportsImagePreview} from '/api.mjs';
 import {mountMacDesktop} from './mac-desktop-entry.mjs';
 import {createReinstallPanel} from './moving-day-settings.mjs';
 import {createMovingDay} from './moving-day.mjs';
@@ -1570,7 +1570,7 @@ function mediaMarkup(item) {
   return '<div class="record-media">' + item.assets.map(asset => {
     const attributes = ' data-asset="' + esc(asset.id) + '" data-owner="' + esc(app.state.workspaceKey) + '"';
     const type = asset.mime_type || asset.mimeType || ''; const url = '/api/account/assets/' + encodeURIComponent(asset.id) + '?workspace=' + key + '&epoch=' + app.state.account.generation;
-    if (type.startsWith('image/')) return '<img' + attributes + ' loading="lazy" decoding="async" src="' + (app.state.account.capabilities?.image_previews ? imagePreviewURL(url) : url) + '" alt="' + esc(asset.filename || 'Original image') + '">';
+    if (type.startsWith('image/')) return '<img' + attributes + ' loading="lazy" decoding="async" src="' + (app.state.account.capabilities?.image_previews && supportsImagePreview(type) ? imagePreviewURL(url) : url) + '" alt="' + esc(asset.filename || 'Original image') + '">';
     if (type.startsWith('audio/')) return '';
     if (type.startsWith('video/')) return '<video' + attributes + ' controls preload="none" src="' + url + '"></video>';
     return '<a class="original-file" href="' + url + '" target="_blank" rel="noreferrer">' + icon('file',16) + esc(asset.filename || 'Original file') + '</a>';

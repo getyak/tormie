@@ -1,5 +1,5 @@
 import {voiceStateLabel} from './voice-player.mjs';
-import { escapeHTML as esc } from './api.mjs';
+import { escapeHTML as esc, supportsImagePreview } from './api.mjs';
 import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 
 // Keep raw metadata spelling in the source; only supported paths become navigation.
@@ -183,7 +183,7 @@ export function createAccountRecords({ root, request, getIdentity, drafts, shari
     voiceTimer=setTimeout(async()=>{try{const fresh=await call('/records/'+result.record.id+'/transcription',{},token);if(!valid(token))return;if(fresh.record?.id===result.record.id&&fresh.record.version>=result.record.version){const followLatest=selectedVersion===result.record.version;result={...result,record:fresh.record};if(followLatest){selectedVersion=fresh.record.version;selected=fresh.record;}onChanged(fresh.record);render();}watchVoice(token);}catch{if(valid(token))status('Saved words retained. Reopen to check transcription.');}},2000);
   }
   async function inspectAsset(asset, download = false) {
-    const token = revision, preview = !download && capabilities.image_previews === true && String(asset.mime_type||'').startsWith('image/');
+    const token = revision, preview = !download && capabilities.image_previews === true && supportsImagePreview(asset.mime_type);
     const blob = await call('/assets/' + encodeURIComponent(asset.id) + (preview ? '/preview?size=1600' : ''), { responseType: 'blob' }, token);
     if (!(blob instanceof Blob)) throw new Error('Original file download was not confirmed.');
     if (!valid(token)) return;

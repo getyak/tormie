@@ -90,3 +90,5 @@ export function imagePreviewURL(value, size = 960) {
     return url.href;
   } catch { return null; }
 }
+
+export const supportsImagePreview = mime => /^image\/(jpeg|png|webp|gif|avif)$/i.test(String(mime || ""));

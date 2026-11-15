@@ -1,4 +1,4 @@
-import {imagePreviewURL} from './api.mjs';
+import {imagePreviewURL,supportsImagePreview} from './api.mjs';
 import {derivedRecordBody} from './record-text-layer.mjs';
 import {DesktopFeed} from './desktop-feed.mjs';
 import {desktopCard,desktopMarkdown,desktopTimestamp} from './desktop-view.mjs';
@@ -63,7 +63,7 @@ export function createDesktopNotes({root,host,onDiscuss=()=>{},onReference=onDis
    }
   }catch(error){if(current())onError(error);}
  }});
- function mediaMarkup(note){return (note.assets||[]).filter(a=>!String(a.mime_type||'').startsWith('audio/')).map(a=>{const original=host.assetURL(a),preview=host.capabilities?.()?.image_previews?imagePreviewURL(original):null,url=esc(preview||original);return String(a.mime_type||'').startsWith('image/')?`<button type="button" data-desktop-original="${esc(note.id)}" class="desktop-original-image"><img loading="lazy" decoding="async" ${preview?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${url} 960w" sizes="(max-width: 760px) 90vw, 600px"`:""} src="${url}" alt="${esc(a.filename||'Original image')}"></button>`:`<button type="button" data-desktop-original="${esc(note.id)}" class="original-file">${icon('file',16)}${esc(a.filename||'Original attachment')}</button>`;}).join('');}
+ function mediaMarkup(note){return (note.assets||[]).filter(a=>!String(a.mime_type||'').startsWith('audio/')).map(a=>{const original=host.assetURL(a),preview=host.capabilities?.()?.image_previews&&supportsImagePreview(a.mime_type)?imagePreviewURL(original):null,url=esc(preview||original);return String(a.mime_type||'').startsWith('image/')?`<button type="button" data-desktop-original="${esc(note.id)}" class="desktop-original-image"><img loading="lazy" decoding="async" ${preview?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${url} 960w" sizes="(max-width: 760px) 90vw, 600px"`:""} src="${url}" alt="${esc(a.filename||'Original image')}"></button>`:`<button type="button" data-desktop-original="${esc(note.id)}" class="original-file">${icon('file',16)}${esc(a.filename||'Original attachment')}</button>`;}).join('');}
  function workMarkup(note){return work.filter(item=>item.record_id===note.id).map(item=>`<section class="record-work" aria-label="Agent work on this note"><button type="button" data-desktop-work="${esc(item.run_id)}"><small>${esc(item.agent_name||item.agent_id||'Tormie')} · ${esc(item.status==='complete'?'Completed':item.status)} · v${Number(item.version)}${item.scope==='local'?' · On this Mac':''}</small>${item.text?'<p>'+esc(workPreview(item))+'</p>':''}<span>${item.status==='complete'?'Read result':'Inspect work'}</span></button></section>`).join('');}
  function render(){
   if(!current())return;if(composing){pendingRender=true;return;}

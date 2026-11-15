@@ -156,6 +156,18 @@ import Foundation
       "A large original loads its bounded server rendition without downloading the original")
     let fallback = try await client.previewBytes(asset: previewAsset("preview-rendition-fallback"), rendition: true)
     check(fallback == Data("synthetic-image-preview".utf8), "Older services retain the bounded original preview fallback")
+    do {
+      _ = try await client.previewBytes(asset: previewAsset("preview-guard"), rendition: true)
+      check(false, "Invalid rendition digests fail closed")
+    } catch PreviewReadError.invalidResponse { check(true, "Invalid rendition digests fail closed") }
+    struct PreviewGuardStatus: Decodable { let closed: Bool }
+    var guardClosed = false
+    for _ in 0..<100 {
+      let status: PreviewGuardStatus = try await client.request("preview-guard-status")
+      if status.closed { guardClosed = true; break }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    check(guardClosed, "Early rendition rejection closes only its response stream")
     var verifiedAsset = previewAsset("preview-ok")
     verifiedAsset.sha256 = "6FCE80F453F1DDCE9CFCD91AE0D9F5C7BC5BF9668EA71222A2BAD746BF0164DD"
     let verifiedPreview = try await client.previewBytes(asset: verifiedAsset)

@@ -1,3 +1,4 @@
+import {supportsImagePreview} from './api.mjs';
 import {replyExcerpt} from './reply-excerpt.mjs';
 import { WorkspaceDrafts, workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 import { WorkspaceDelivery } from './workspace-delivery.mjs';
@@ -326,7 +327,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   async function openAsset(asset,container) {
     if(!UUID.test(asset.id||''))throw problem('conversation_asset','This original file is unavailable.');
     const owner=bound, token=epoch;
-    const preview=capability('image_previews')&&String(asset.mime_type||'').startsWith('image/');
+    const preview=capability('image_previews')&&supportsImagePreview(asset.mime_type);
     const response=await call('/assets/'+asset.id+(preview?'/preview?size=1600':''),{responseType:'blob'},owner,token);const blob=response instanceof Blob?response:response?.blob;
     if(!(blob instanceof Blob))throw problem('conversation_asset','The original bytes did not load. Try opening the original record.');
     if(!current(owner,token))return;
