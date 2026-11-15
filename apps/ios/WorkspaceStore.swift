@@ -940,6 +940,7 @@ private struct SavedVoiceTextKey: Hashable {
     try await VideoDiaryStore.shared.erase(owner:owner)
   }
   func logout(revoke: Bool = true) async {
+    let previewOwner = identity?.storageKey
     checkpointWritingDraft()
     onIdentityChange?(nil)
     scheduleChatDraftSave(immediate: true)
@@ -979,6 +980,7 @@ private struct SavedVoiceTextKey: Hashable {
       onboarding.bind(owner: nil, service: nil)
       recordFeed = .empty
       publishedRecordCalendar = nil
+      if let previewOwner { await MediaPreviewCache.shared.clear(ownerKey: previewOwner) }
       await recordFeedBuilder.clear()
       guard generation == stamp else { return }
       clearReference()
