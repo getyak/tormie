@@ -1,3 +1,4 @@
+import {handleAccountAPI} from '../account-api.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import{createServer}from'node:http';import{mkdtempSync,rmSync}from'node:fs';import{tmpdir}from'node:os';import{join}from'node:path';
 import{proxyAccountAsset}from'../asset-proxy.mjs';import{serviceRequest}from'../service-transport.mjs';import{createApplication}from'../../../server/http.mjs';import{configuration}from'../../../server/config.mjs';
 test('actual service originals stream exact owned ranges and HEAD without a whole-file Blob',async t=>{
@@ -24,6 +25,8 @@ test('Mac preview proxy retains account checks, conditional cache reads and orig
  const store={data:{records:[{assets:[asset]}]}},session={user},account={status:'signed_in',epoch:1,workspaceKey:'synthetic',store,session,signedInRequest:(path,options)=>serviceRequest(origin,path,{...options,token:login.token,owner:user.id})};
  const proxy=createServer((req,res)=>proxyAccountAsset({req,res,account,store,epoch:1,workspaceKey:'synthetic',assetID:asset.id,previewSize:480}).catch(error=>{if(!res.headersSent)res.writeHead(error.status||500).end();else res.destroy();}));await new Promise(r=>proxy.listen(0,'127.0.0.1',r));
  t.after(async()=>{proxy.closeAllConnections();service.closeAllConnections();await Promise.all([new Promise(r=>proxy.close(r)),new Promise(r=>service.close(r))]);await app.close();rmSync(directory,{recursive:true,force:true});});
+ account.current=(epoch,candidate)=>epoch===account.epoch&&candidate===store;
+ const detail=await handleAccountAPI({account,store,epoch:1,path:'/assets/'+asset.id+'/preview?size=1600'});assert.equal(detail.type,'image/webp');assert.equal((await sharp(detail.bytes).metadata()).width,1200);
  const url='http://127.0.0.1:'+proxy.address().port,first=await fetch(url);assert.equal(first.status,200);assert.equal(first.headers.get('cache-control'),'private, no-cache');const preview=await sharp(Buffer.from(await first.arrayBuffer())).metadata();assert.equal(preview.width,480);
  const cached=await fetch(url,{headers:{'If-None-Match':first.headers.get('etag')}});assert.equal(cached.status,304);
  const originalRead=await fetch(origin+'/api/v1/assets/'+asset.id,{headers:{Authorization:'Bearer '+login.token}});assert.deepEqual(Buffer.from(await originalRead.arrayBuffer()),original);
