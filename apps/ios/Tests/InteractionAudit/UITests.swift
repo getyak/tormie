@@ -23,7 +23,7 @@ import XCTest
   }
 
   func test40SettingsModulesAndSeparateProcessingConsent() {
-    launch()
+    launch(requireFirstFixture: false)
     openSettingsHome()
     XCTAssertFalse(app.secureTextFields["settings-new-password"].exists)
     XCTAssertFalse(app.switches["settings-capture-ai"].exists)
@@ -87,7 +87,7 @@ import XCTest
   }
 
   func test41SettingsAccessibilityTextAndBackNavigation() {
-    launch(reduced: true, dark: true, accessibility: true)
+    launch(reduced: true, dark: true, accessibility: true, requireFirstFixture: false)
     openSettingsHome()
     snapshot("settings-home-accessibility")
     settingsControl("settings-ai").tap()
