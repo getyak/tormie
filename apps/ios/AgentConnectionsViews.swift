@@ -6,7 +6,7 @@ struct AgentConnectionsSheet:View {
  var agentID="tormie"
  @Environment(\.dismiss) private var dismiss
  var body:some View {
-  NavigationStack {AgentConnectionsView(store:store,agentID:agentID).toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}}
+  NavigationStack {Group{if store.config?.capabilities.unifiedCapabilities==true{AccountConnectionsLibraryView(store:store)}else{AgentConnectionsView(store:store,agentID:agentID)}}.toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}}
  }
 }
 struct AgentConnectionsView:View {
@@ -18,7 +18,7 @@ struct AgentConnectionsView:View {
 }
 struct AccountConnectionsLibraryView:View {
  let store:WorkspaceStore
- var body:some View{LegacyAgentConnectionsView(store:store,accountLibrary:true)}
+ var body:some View{ConnectAppsView(store:store).id(store.connectionOwnerEpoch)}
 }
 struct LegacyAgentConnectionsView:View {
  let store:WorkspaceStore
@@ -88,8 +88,9 @@ struct LegacyAgentConnectionsView:View {
   openURL(url)
  }
 }
-private struct MCPConnectionForm:View {
+struct MCPConnectionForm:View {
  @Bindable var model:AgentConnectionsModel
+ var expectedOwner:String?=nil
  let onAuthorization:(MCPConnectionResponse)->Void
  @State private var name=""
  @State private var address=""
@@ -117,7 +118,7 @@ private struct MCPConnectionForm:View {
      ToolbarItem(placement:.cancellationAction){Button("Cancel"){token="";dismiss()}.disabled(model.busy)}
      ToolbarItem(placement:.confirmationAction){Button(model.busy ? "Connecting…":"Connect"){
       let credential=token;token=""
-      Task{if let response=await model.add(name:name,url:address,authType:authType,token:credential){onAuthorization(response);dismiss()}}
+      Task{guard expectedOwner==nil || model.boundOwnerKey==expectedOwner else{return};if let response=await model.add(name:name,url:address,authType:authType,token:credential){onAuthorization(response);dismiss()}}
      }.disabled(model.busy || name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || address.isEmpty || (authType=="bearer" && token.isEmpty)).accessibilityIdentifier("mcp-connect")}
     }
     .interactiveDismissDisabled(model.busy)
@@ -178,8 +179,9 @@ private struct MCPArgumentsEditor:UIViewRepresentable {
  }
 }
 
-private struct MCPPresetForm:View {
+struct MCPPresetForm:View {
  @Bindable var model:AgentConnectionsModel
+ var expectedOwner:String?=nil
  let preset:MCPConnectionPreset
  let onAuthorization:(MCPConnectionResponse)->Void
  @State private var token=""
@@ -196,7 +198,7 @@ private struct MCPPresetForm:View {
      ToolbarItem(placement:.cancellationAction){Button("Cancel"){token="";dismiss()}.disabled(model.busy)}
      ToolbarItem(placement:.confirmationAction){Button(model.busy ? "Connecting…":"Connect"){
       let credential=token;token=""
-      Task{if let response=await model.add(preset:preset,token:credential){onAuthorization(response);dismiss()}}
+      Task{guard expectedOwner==nil || model.boundOwnerKey==expectedOwner else{return};if let response=await model.add(preset:preset,token:credential){onAuthorization(response);dismiss()}}
      }.disabled(model.busy || (preset.authType=="bearer" && token.isEmpty))}
     }.interactiveDismissDisabled(model.busy)
   }.onDisappear{token=""}

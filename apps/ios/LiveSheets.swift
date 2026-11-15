@@ -393,6 +393,9 @@ struct LiveSettings: View {
       Form {
         Section("Account") {
           if store.config?.capabilities.unifiedCapabilities == true {
+            NavigationLink { AccountConnectionsLibraryView(store: store) } label: { Label("Connect Apps", systemImage: "square.grid.2x2") }.accessibilityIdentifier("settings-connect-apps")
+          }
+          if store.config?.capabilities.unifiedCapabilities == true {
             NavigationLink { CapabilitySettingsView(store: store) } label: { Label("Connections & Skills", systemImage: "link") }.accessibilityIdentifier("settings-capabilities")
           }
           NavigationLink { PrivacyAccountSettings(store: store) } label: { Label("Privacy & account", systemImage: "hand.raised") }.accessibilityIdentifier("settings-privacy")

@@ -1,0 +1,287 @@
+import SwiftUI
+
+private enum ConnectAppSheet:Identifiable {
+ case custom(owner:String),preset(MCPConnectionPreset,owner:String)
+ var owner:String{switch self{case .custom(let owner):owner;case .preset(_,let owner):owner}}
+ var id:String{switch self{case .custom:"custom:"+owner;case .preset(let preset,_):"preset:"+preset.id+":"+owner}}
+}
+private struct ConnectAppRoute:Hashable{let id:String}
+
+struct ConnectAppsView:View {
+ let store:WorkspaceStore
+ @State private var model=AgentConnectionsModel()
+ @State private var query=""
+ @State private var category:ConnectAppCategory = .all
+ @State private var sheet:ConnectAppSheet?
+ @State private var destination:ConnectAppRoute?
+ @State private var createdConnection:String?
+ @Environment(\.openURL) private var openURL
+ private var bound:Bool{model.isBound(owner:store.identity)}
+ private var presets:[MCPConnectionPreset]{ConnectAppsCatalog.presets(model.presets,category:category,query:query)}
+ private var matchingConnections:[MCPConnection]{ConnectAppsCatalog.connections(model.connections,query:query)}
+ var body:some View {
+  List {
+   if bound {
+    Section {
+     NavigationLink{ConnectedAppsView(store:store,model:model)}label:{
+      HStack{Text("Connected apps");Spacer();Text(model.hasConnectionSnapshot ? "\(ConnectAppsCatalog.connectedCount(model.connections))":"Not checked").foregroundStyle(.secondary).monospacedDigit()}
+     }.accessibilityIdentifier("connect-apps-connected")
+     Text("Connect a service, then choose the tools your Agents can use.").font(.subheadline).foregroundStyle(.secondary)
+    }
+    Section {
+     ScrollView(.horizontal){
+      HStack(spacing:8){ForEach(ConnectAppCategory.allCases){item in
+       Button{category=item}label:{Text(item.label).font(.subheadline).padding(.horizontal,14).padding(.vertical,8)
+        .background(category==item ? Color.primary:Color(uiColor:.secondarySystemBackground),in:Capsule())
+        .foregroundStyle(category==item ? Color(uiColor:.systemBackground):Color.primary).frame(minHeight:44).contentShape(Rectangle())}
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(category==item ? .isSelected:[])
+        .accessibilityIdentifier("connect-category-"+item.rawValue)
+      }}
+     }.scrollIndicators(.hidden)
+    }.listRowSeparator(.hidden)
+    if let error=model.error{ConnectAppsError(message:error){Task{await model.reload()}}}
+    if !query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && !matchingConnections.isEmpty {
+     Section("Your connections"){ForEach(matchingConnections){connection in
+      NavigationLink{ConnectedAppDetail(store:store,model:model,connectionID:connection.id)}label:{ConnectedAppLabel(connection:connection)}
+     }}
+    }
+    if let error=model.presetsError{ConnectAppsError(message:error){Task{await model.reload()}}}
+    if model.loading && model.presets.isEmpty {
+     Section{ProgressView("Loading apps…")}
+    }else if !presets.isEmpty {
+     Section("Apps") {ForEach(presets){preset in
+      ConnectAppDirectoryRow(preset:preset,existing:ConnectAppsCatalog.existing(preset:preset,connections:model.connections),busy:model.busy){
+       if let existing=ConnectAppsCatalog.existing(preset:preset,connections:model.connections){destination=ConnectAppRoute(id:existing.id)}else if let owner=model.boundOwnerKey{sheet = .preset(preset,owner:owner)}
+      }
+     }}
+    }else if model.presetsError==nil && !model.loading {
+     Section{ContentUnavailableView("No matching apps",systemImage:"magnifyingglass",description:Text("Try another search or category, or add a custom connector."))}
+    }
+    Section {
+     Button{if let owner=model.boundOwnerKey{sheet = .custom(owner:owner)}}label:{Label("Add a custom connector",systemImage:"plus")}.disabled(model.busy)
+      .accessibilityIdentifier("mcp-add")
+    }footer:{Text("Connecting makes a service available to your account. Agent access is selected separately.")}
+   }else{Section{ProgressView("Checking account…")}}
+  }.listStyle(.insetGrouped)
+   .navigationTitle("Connect Apps").navigationBarTitleDisplayMode(.large)
+   .searchable(text:$query,placement:.navigationBarDrawer(displayMode:.always),prompt:"Search apps and services")
+   .refreshable{await model.reload()}
+   .navigationDestination(item:$destination){route in ConnectedAppDetail(store:store,model:model,connectionID:route.id)}
+   .sheet(item:$sheet,onDismiss:{if bound,let id=createdConnection{destination=ConnectAppRoute(id:id)};createdConnection=nil}){route in
+    ConnectAppForm(model:model,route:route){response in
+     guard bound,model.boundOwnerKey==route.owner else{return};createdConnection=response.connection.id
+     ConnectBrowserAuthorization.open(response,model:model,owner:store.identity,openURL:openURL)
+    }
+   }
+   .task(id:store.connectionOwnerEpoch){
+    let workspace=store,owner=store.identity,epoch=store.connectionOwnerEpoch
+    await model.activate(owner:owner,client:store.client,agentID:"tormie",accountLibrary:true,ownerIsCurrent:{[weak workspace] in owner != nil && epoch != nil && workspace?.identity==owner && workspace?.connectionOwnerEpoch==epoch})
+   }
+   .modifier(ConnectAuthorizationRefresh(store:store,model:model))
+ }
+}
+
+private struct ConnectAppDirectoryRow:View {
+ let preset:MCPConnectionPreset
+ let existing:MCPConnection?
+ let busy:Bool
+ var action:()->Void
+ @Environment(\.dynamicTypeSize) private var textSize
+ private var actionLabel:String {
+  if let existing{return existing.isConnected ? "Connected":existing.status=="authorization_required" ? "Finish setup":"Manage"}
+  return "Connect"
+ }
+ var body:some View {
+  VStack(alignment:.leading,spacing:8){
+   HStack(alignment:.top,spacing:12){
+    ConnectAppMark(name:preset.name,presetID:preset.id)
+    VStack(alignment:.leading,spacing:4){Text(preset.name).font(.body.weight(.medium));Text(ConnectAppsCatalog.detail(preset)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)}
+    if !textSize.isAccessibilitySize{Spacer(minLength:0);actionButton}
+   }
+   if textSize.isAccessibilitySize{actionButton.padding(.leading,52)}
+   if !preset.available && existing==nil{Text(preset.reason ?? "This service isn’t available yet.").font(.caption).foregroundStyle(.secondary).padding(.leading,52)}
+  }.padding(.vertical,6).accessibilityElement(children:.contain)
+ }
+ private var actionButton:some View {
+  Button(action:action){Text(!preset.available && existing==nil ? "Unavailable":actionLabel).font(.subheadline).fixedSize(horizontal:!textSize.isAccessibilitySize,vertical:true)
+   .padding(.horizontal,12).frame(minHeight:44).background(Color(uiColor:.tertiarySystemFill),in:Capsule()).contentShape(Rectangle())}
+   .buttonStyle(.plain).foregroundStyle(existing?.isConnected==true ? liveGreen:Color.primary)
+   .disabled(busy || (!preset.available && existing==nil))
+   .accessibilityLabel((existing==nil ? "Connect ":"Manage ")+preset.name)
+   .accessibilityIdentifier("connect-app-"+preset.id)
+ }
+}
+
+private struct ConnectAppMark:View {
+ let name:String
+ var presetID:String?
+ var body:some View {
+  Text(ConnectAppsCatalog.mark(presetID:presetID,name:name))
+   .font(.system(size:17,weight:.semibold,design:.rounded)).foregroundStyle(.primary)
+   .frame(width:40,height:40).background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:11))
+   .overlay{RoundedRectangle(cornerRadius:11).strokeBorder(Color.primary.opacity(0.08))}.accessibilityHidden(true)
+ }
+}
+
+private struct ConnectedAppLabel:View {
+ let connection:MCPConnection
+ var body:some View {
+  HStack(spacing:12){
+   ConnectAppMark(name:connection.name,presetID:connection.presetId)
+   VStack(alignment:.leading,spacing:4){Text(connection.name);Text(connection.statusLabel).font(.caption).foregroundStyle(connection.isConnected ? liveGreen:Color.secondary)}
+  }.padding(.vertical,4)
+ }
+}
+
+private struct ConnectedAppsView:View {
+ let store:WorkspaceStore
+ var model:AgentConnectionsModel
+ @State private var query=""
+ private var bound:Bool{model.isBound(owner:store.identity)}
+ private var matches:[MCPConnection]{ConnectAppsCatalog.connections(model.connections,query:query)}
+ var body:some View {
+  List {
+   if bound {
+    if let error=model.error{ConnectAppsError(message:error){Task{await model.reload()}}}
+    if matches.isEmpty {
+     if model.loading{ProgressView("Checking connections…")}
+     else if model.hasConnectionSnapshot && model.error==nil{ContentUnavailableView(query.isEmpty ? "No connected apps":"No matching connections",systemImage:"link",description:Text(query.isEmpty ? "Choose an app from Connect Apps to get started.":"Try another app name or service address."))}
+    }
+    Section {ForEach(matches.filter{$0.status != "disconnected"}){connection in
+     NavigationLink{ConnectedAppDetail(store:store,model:model,connectionID:connection.id)}label:{ConnectedAppLabel(connection:connection)}
+    }}
+    if matches.contains(where:{$0.status=="disconnected"}){
+     Section("Disconnected"){ForEach(matches.filter{$0.status=="disconnected"}){connection in
+      NavigationLink{ConnectedAppDetail(store:store,model:model,connectionID:connection.id)}label:{ConnectedAppLabel(connection:connection)}
+     }}
+    }
+   }else{ProgressView("Checking account…")}
+  }.navigationTitle("Connected apps").navigationBarTitleDisplayMode(.inline)
+   .searchable(text:$query,prompt:"Search your connections")
+   .refreshable{await model.reload()}.task{if bound{await model.reload()}}
+   .modifier(ConnectAuthorizationRefresh(store:store,model:model))
+ }
+}
+
+private struct ConnectedAppDetail:View {
+ let store:WorkspaceStore
+ var model:AgentConnectionsModel
+ let connectionID:String
+ @State private var disconnecting=false
+ @Environment(\.openURL) private var openURL
+ private var bound:Bool{model.isBound(owner:store.identity)}
+ private var connection:MCPConnection?{bound ? model.connections.first{$0.id==connectionID}:nil}
+ var body:some View {
+  List {
+   if let connection {
+    Section{ConnectedAppLabel(connection:connection)
+     Text(connection.url).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+     if connection.isConnected{Text("\(connection.tools.count) tools available. Choose which ones an Agent can use.").font(.subheadline).foregroundStyle(.secondary)}
+     else if connection.status=="authorization_required"{Text("Finish sign-in in your browser, then return here. Your connection status will refresh.").font(.subheadline).foregroundStyle(.secondary)}
+    }
+    if let error=model.error{ConnectAppsError(message:error){Task{await model.reload()}}}
+    if connection.isConnected {
+     Section {
+      NavigationLink{ConnectAgentPicker(store:store)}label:{Label("Choose Agent access",systemImage:"person.crop.circle.badge.checkmark")}
+       .accessibilityIdentifier("connect-choose-agent")
+     }footer:{Text("Connecting does not grant tool access. Review and apply exact tools for each Agent.")}
+     Section("Available tools") {
+      ForEach(connection.tools){tool in
+       VStack(alignment:.leading,spacing:4) {
+        Text(tool.name).font(.subheadline.weight(.medium))
+        if let description=tool.description{Text(description).font(.caption).foregroundStyle(.secondary)}
+       }
+      }
+     }
+    }
+    if connection.status != "disconnected" {
+     Section {
+      Button(connection.status=="authorization_required" ? "Continue authorization":"Reconnect"){
+       Task{if bound,let response=await model.retry(connection){ConnectBrowserAuthorization.open(response,model:model,owner:store.identity,openURL:openURL)}}
+      }.disabled(model.busy).accessibilityIdentifier("connect-reauthorize")
+      Button("Disconnect",role:.destructive){disconnecting=true}.disabled(model.busy).accessibilityIdentifier("connect-disconnect")
+     }
+    }else{Section{Text("This connection no longer provides tools to any Agent. Add a new connector to connect again.").font(.subheadline).foregroundStyle(.secondary)}}
+   }else if model.loading || !bound{ProgressView("Checking connection…")}
+   else{ContentUnavailableView("Connection unavailable",systemImage:"link",description:Text("Refresh your connected apps to check its current state."))}
+  }.navigationTitle(connection?.name ?? "Connection").navigationBarTitleDisplayMode(.inline)
+   .refreshable{await model.reload()}.task{if bound{await model.reload()}}
+   .modifier(ConnectAuthorizationRefresh(store:store,model:model))
+   .confirmationDialog("Disconnect \(connection?.name ?? "this service")?",isPresented:$disconnecting,titleVisibility:.visible){
+    Button("Disconnect",role:.destructive){if let connection{Task{await model.disconnect(connection)}}}
+    Button("Cancel",role:.cancel){}
+   }message:{Text("This removes this connection’s tool access for all Agents in your account.")}
+ }
+}
+
+private struct ConnectAgentPicker:View {
+ let store:WorkspaceStore
+ @State private var agents:[CapabilityAgent]=[]
+ @State private var loadedOwner:String?
+ @State private var loadedEpoch:UUID?
+ @State private var error:String?
+ @State private var attempt=0
+ var body:some View {
+  List {
+   Section{Text("Choose an Agent, then review its selected tools before applying changes.").font(.subheadline).foregroundStyle(.secondary)}
+   if let error{Section{Text(error).foregroundStyle(.secondary);Button("Retry"){attempt+=1}}}
+   else if loadedOwner != store.identity?.storageKey || loadedOwner==nil || loadedEpoch != store.connectionOwnerEpoch || loadedEpoch==nil{ProgressView("Loading Agents…")}
+   else{ForEach(agents){agent in NavigationLink(agent.name){CapabilitySettingsView(store:store,agentID:agent.id)}}}
+  }.navigationTitle("Agent access").navigationBarTitleDisplayMode(.inline)
+   .task(id:(store.connectionOwnerEpoch?.uuidString ?? "")+":"+String(attempt)){
+    agents=[];loadedOwner=nil;loadedEpoch=nil;error=nil
+    guard let owner=store.identity,let epoch=store.connectionOwnerEpoch,let client=store.client else{return}
+    do{let library=try await client.capabilityLibrary();guard !Task.isCancelled,store.identity==owner,store.connectionOwnerEpoch==epoch else{return};agents=library.agents;loadedOwner=owner.storageKey;loadedEpoch=epoch}
+    catch{if !Task.isCancelled,store.identity==owner,store.connectionOwnerEpoch==epoch{self.error="Agents couldn’t be loaded. Try again."}}
+   }
+ }
+}
+
+private struct ConnectAppForm:View {
+ var model:AgentConnectionsModel
+ let route:ConnectAppSheet
+ let onAuthorization:(MCPConnectionResponse)->Void
+ var body:some View {
+  switch route {
+  case .custom:MCPConnectionForm(model:model,expectedOwner:route.owner,onAuthorization:onAuthorization)
+  case .preset(let preset,_):MCPPresetForm(model:model,expectedOwner:route.owner,preset:preset,onAuthorization:onAuthorization)
+  }
+ }
+}
+
+private struct ConnectAppsError:View {
+ let message:String
+ var retry:()->Void
+ var body:some View{Section{Text(message).font(.footnote).foregroundStyle(.secondary);Button("Retry",action:retry)}}
+}
+
+@MainActor private enum ConnectBrowserAuthorization {
+ static func open(_ response:MCPConnectionResponse,model:AgentConnectionsModel,owner:WorkspaceIdentity?,openURL:OpenURLAction) {
+  guard let owner,model.isBound(owner:owner),let text=response.authorizationUrl else{return}
+  guard let base=model.client?.baseURL,let url=MCPConnectionWire.authorizationURL(text,service:base) else{model.error="The sign-in link couldn’t be verified. Refresh this connection and try again.";return}
+  openURL(url){accepted in
+   Task{@MainActor in if !accepted,model.isBound(owner:owner){model.error="The sign-in page couldn’t be opened. Try continuing authorization again."}}
+  }
+ }
+}
+
+/// Reading connection metadata can finish a pending OAuth handshake; it never
+/// recreates the connection, changes grants or dispatches an external tool.
+private struct ConnectAuthorizationRefresh:ViewModifier {
+ let store:WorkspaceStore
+ var model:AgentConnectionsModel
+ @Environment(\.scenePhase) private var phase
+ private var pending:String{model.connections.filter{$0.status=="authorization_required"}.map(\.id).sorted().joined(separator:",")}
+ func body(content:Content)->some View {
+  content.onChange(of:phase){_,next in if next == .active,model.isBound(owner:store.identity){Task{await model.reload()}}}
+   .task(id:(store.connectionOwnerEpoch?.uuidString ?? "")+":"+String(phase == .active)+":"+pending){
+    guard phase == .active,!pending.isEmpty,model.isBound(owner:store.identity) else{return}
+    for _ in 0..<8 {
+     do{try await Task.sleep(for:.seconds(2))}catch{return}
+     guard !Task.isCancelled,phase == .active,model.isBound(owner:store.identity),!pending.isEmpty else{return}
+     await model.reload()
+    }
+   }
+ }
+}
