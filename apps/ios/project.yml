@@ -54,6 +54,8 @@ targets:
       - path: AgentConnectionsCore.swift
       - path: AgentConnectionsModel.swift
       - path: AgentConnectionsViews.swift
+      - path: ConnectAppsCore.swift
+      - path: ConnectAppsView.swift
       - path: CapabilityCore.swift
       - path: CapabilitySetupModel.swift
       - path: CapabilitySettingsView.swift

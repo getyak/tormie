@@ -53,6 +53,12 @@ private struct SavedVoiceTextKey: Hashable {
     didSet { publishWorkspace(state, replacing: oldValue) }
   }
   private(set) var identity: WorkspaceIdentity?
+  // Opaque activation identity, including a later login to the same account.
+  // Connection screens can retire without exposing a credential as a view ID.
+  var connectionOwnerEpoch: UUID? {
+    guard identity != nil, session != nil, activation == nil else { return nil }
+    return generation
+  }
   private(set) var records: [ServiceRecord] = []
   private var pendingVoiceTranscriptions: [QueuedVoiceTranscription] = []
   private var primaryMessages: [ServiceMessage] = []

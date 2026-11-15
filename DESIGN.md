@@ -1,5 +1,7 @@
 # Tormie design baseline
 
+The November 15 iPhone Connect Apps direction uses native search, quiet horizontal category controls and concise service rows with a reachable Connect action. Verified account connections have their own manager; exact Agent permissions remain an explicit next step. Initial loading, failed reads and successful empty lists are visually distinct. The scope is third-party services and custom MCP over the existing broker; see [the design](docs/superpowers/specs/2026-11-15-ios-connect-apps-design.md) for lifecycle and verification boundaries.
+
 The November 14 local Mac conversation refinement places AI replies inside quiet 14px-radius paper/sage cards. Keep Agent name, time and one actual pending state; execution details stay collapsed and source/approval controls remain reachable. Continue writing during work, and show locally queued replies explicitly. See [behavior and verification](docs/mac-conversation-responsiveness-2026-11-14.md).
 
 Insight replies can place compact exact-version card links next to their claims. Hover or keyboard focus reveals one readable card preview; clicking opens its cited original or transcript. Keep the floating surface quiet, source dates/versions inspectable and many references demand-loaded. Scope and collection-save review remain separate from reading. See [inline card citations](docs/card-citation-previews-2026-11-12.md) for implementation and verification boundaries.
