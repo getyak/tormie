@@ -1,10 +1,10 @@
 # iOS settings TestFlight publication — November 16, 2026
 
-Status: publication in progress. Apple availability is not yet established.
+Status: **1.0.3 (1033) is available in the existing Private Preview internal group.** Independent Apple readback at `2026-11-16T04:43:11.117Z` confirmed `VALID`, `INTERNAL_ONLY`, exact original-group membership and `IN_BETA_TESTING`.
 
 The owner requested merging and publishing the iOS settings update. [PR #106](https://github.com/getyak/tormie/pull/106) is merged as `93df7bc3c6e41ebfa69cf7260c5a329296a58b84`. Its tree equals reviewed head `6951c02f7b53cda7527b03c568b17e2587a7379b`, which passed both complete PR workflows. The signed binary uses that exact merged source; this documentation does not change the application code.
 
-Apple preflight found 1.0.2 (1032) as the newest upload. The existing automatic Private Preview internal group is retained. Version 1.0.3 (1033) is reserved under the host-wide Tormie publication lock after exact-build absence checks. The existing 1.0.0 App Review selection remains separate. No App Store submission, new tester, public TestFlight link or backend deployment is included.
+Apple preflight found 1.0.2 (1032) as the newest upload. The existing automatic Private Preview internal group is retained. Version 1.0.3 (1033) was allocated under the host-wide Tormie publication lock after exact-build absence checks. The existing 1.0.0 App Review selection remains separate. No App Store submission, new tester, public TestFlight link or backend deployment is included.
 
 ## Accepted source and release checks
 
@@ -36,3 +36,11 @@ Uses the existing public production service and existing Private Preview interna
 ## Verification boundaries
 
 The UI evidence uses isolated synthetic accounts and services. The registered real-account QA service was unavailable during source acceptance. Public production configuration was read back successfully with unified capabilities and MCP connections enabled. External MCP account authorization, physical-device installation, microphone/speaker, VoiceOver and native identity-provider completion remain separate checks.
+
+## Verified publication
+
+The Release archive/export and independent IPA inspection passed for App, Widget, Share and Watch as **1.0.3 / 1033**. Apple validation and a single upload returned zero errors. The IPA is **36,595,772 bytes**, SHA-256 **`5afad27170c1a002a1286f53e3b0ea6db4dfe8016f6d053f0d70ba0703012b02`**. All four profiles, strict signatures, entitlements, device architectures and excluded prototype resources were verified.
+
+The original Keychain search list, lock state and file mode were restored and verified. The task-owned archive process group stopped; only newly installed matching profiles were removed. The device session remained held until restoration completed, and the already booted Primary iPhone stayed running. No login ACL or signing identity was changed.
+
+Apple's exact-build readback confirmed that the English testing notes match this record, the original internal group's identity and automatic/private attributes remain valid, and the existing App Review version/build selection is unchanged. This local publication did not push a release tag, start the hosted release workflow or submit an App Store update. Hosted main CI remains budget-blocked; the two complete source PR workflows passed on the identical application tree. Availability establishes internal TestFlight installability, not physical installation.

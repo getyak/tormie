@@ -1,5 +1,11 @@
 # TestFlight releases
 
+## 1.0.3 settings publication — November 16, 2026
+
+The owner requested publication after the settings redesign in [PR #106](https://github.com/getyak/tormie/pull/106). The local signed binary uses merged source `93df7bc3c6e41ebfa69cf7260c5a329296a58b84`, whose tree matches the successful complete PR checks. At `2026-11-16T04:43:11.117Z`, independent Apple readback confirmed **1.0.3 (1033)** as `VALID`, `INTERNAL_ONLY`, an exact member of the existing automatic **Private Preview** group and `IN_BETA_TESTING`, with matching English notes.
+
+App, Widget, Share and Watch signing/export and independent IPA validation passed; Apple validation and one upload returned zero errors. Original Keychain and device-session state were restored. The existing App Review selection remains unchanged. See [the complete settings publication record](ios-settings-testflight-2026-11-16.md) for source acceptance, package hash, testing notes and physical-device limits.
+
 ## Public production candidate — November 13, 2026
 
 The new production release uses a fresh Singapore database at `https://api.tormie.com`. Legacy preview data remains separate. For a release candidate intended for formal App Review, explicitly export with `TORMIE_DISTRIBUTION=app-store`, test that eligible binary in the existing internal group, and select the same build for submission. The tag workflow below retains its internal-only default. Do not assume an older internal-only upload can be promoted, or that uploading establishes Apple approval. See [the production delivery record](production-delivery-2026-11-13.md) for the current evidence and gates.
