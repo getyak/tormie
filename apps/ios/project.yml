@@ -57,6 +57,9 @@ targets:
       - path: ConnectAppsCore.swift
       - path: ConnectAppsView.swift
       - path: CapabilityCore.swift
+      - path: SetupAssistantCore.swift
+      - path: SetupAssistantModel.swift
+      - path: SetupAssistantViews.swift
       - path: CapabilitySetupModel.swift
       - path: CapabilitySettingsView.swift
       - path: ChatToolCard.swift
@@ -105,6 +108,9 @@ targets:
       - path: build/release-resources/Assets.xcassets
         buildPhase: resources
       - path: build/release-resources/TormieAssets
+        type: folder
+        buildPhase: resources
+      - path: build/release-resources/ConnectApps
         type: folder
         buildPhase: resources
       - path: Release/PrivacyInfo.xcprivacy

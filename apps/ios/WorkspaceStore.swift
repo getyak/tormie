@@ -38,6 +38,7 @@ private struct SavedVoiceTextKey: Hashable {
     productionWorkspaceNoticePending && serverAddress == ProductionEndpoint.production
   }
   var requestedProcessingPrivacy = false
+  var requestedConnectionSetup = false
   var processingPrivacy: ProcessingPrivacy? { didSet { onVoiceProcessingPermissionChange?() } }
   var aiProcessingAllowed: Bool { processingPrivacy?.userId == session?.user.id && processingPrivacy?.aiProcessing == true }
   var voiceProcessingAllowed: Bool { processingPrivacy?.userId == session?.user.id && processingPrivacy?.voiceTranscription == true }
@@ -980,6 +981,7 @@ private struct SavedVoiceTextKey: Hashable {
       session = nil
       processingPrivacy = nil
       requestedProcessingPrivacy = false
+      requestedConnectionSetup = false
       state = nil
       pendingConversationEntry = nil
       conversationTargetMessageID = nil

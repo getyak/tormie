@@ -279,6 +279,10 @@ build/onboarding-service-tests "http://127.0.0.1:$(cat "$TORMIE_ONBOARDING_PORT"
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AgentConnectionsCore.swift Tests/ChatToolsTests.swift -o build/chat-tools-tests
 build/chat-tools-tests
 
+# Temporary setup proposals, exact catalog validation and additive access.
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AgentConnectionsCore.swift CapabilityCore.swift SetupAssistantCore.swift SetupAssistantModel.swift Tests/SetupAssistantTests.swift -o build/setup-assistant-tests
+build/setup-assistant-tests
+
 # Native Connect Apps discovery and safe custom endpoint input.
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AgentConnectionsCore.swift ConnectAppsCore.swift Tests/ConnectAppsTests.swift -o build/connect-apps-tests
 build/connect-apps-tests

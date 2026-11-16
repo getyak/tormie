@@ -64,6 +64,7 @@ struct ServiceConfig: Decodable, Sendable {
     var unifiedCapabilities: Bool? = nil
     var portableSkills: Bool? = nil
     var workspaceSetup: Bool? = nil
+    var setupSuggestions: Bool? = nil
     var chatTools: Bool? = nil
     var sharedAgentConversation: Bool? = nil
     var recordTrash: Bool? = nil
