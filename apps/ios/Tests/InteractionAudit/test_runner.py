@@ -186,6 +186,9 @@ struct WorkspaceStore {
             (ios / 'TormieReleaseApp.swift').write_text('struct ExcludedReleaseEntry {}\n')
             (ios / 'Nested/Ignored.swift').write_text('struct NestedFile {}\n')
             (ios / 'Release/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': 'synthetic.invalid'}))
+            marks = ios / 'Resources/ConnectApps'
+            marks.mkdir(parents=True)
+            (marks / 'notion.png').write_bytes(b'synthetic-provider-mark')
             assets = repo / 'design/assets/tormie'
             assets.mkdir(parents=True)
             for name in ['app-icon', 'idle', 'wave', 'listening', 'thinking', 'saved', 'rest', 'photo']:

@@ -288,6 +288,7 @@ def prepare(root, revision, phase):
     write_changed(root / 'Info.plist', plistlib.dumps(info))
     entitlements = {'application-identifier': 'TORMIETEST.' + QA_BUNDLE, 'com.apple.developer.team-identifier': 'TORMIETEST', 'keychain-access-groups': ['TORMIETEST.' + QA_BUNDLE]}
     write_changed(root / 'qa-entitlements.plist', plistlib.dumps(entitlements))
+    shutil.copytree(REPO / 'apps/ios/Resources/ConnectApps', root / 'ConnectApps', dirs_exist_ok=True, ignore=shutil.ignore_patterns('*.md'))
     assets = root / 'TormieAssets'
     assets.mkdir(exist_ok=True)
     for name in ['app-icon', 'idle', 'wave', 'listening', 'thinking', 'saved', 'rest', 'photo']:
@@ -296,7 +297,7 @@ def prepare(root, revision, phase):
         'name': 'InteractionQA', 'options': {'deploymentTarget': {'iOS': '26.0'}},
         'settings': {'base': {'SWIFT_VERSION': '5.0', 'CODE_SIGNING_ALLOWED': 'NO', 'SWIFT_OPTIMIZATION_LEVEL': '-O', 'SWIFT_COMPILATION_MODE': 'wholemodule'}},
         'targets': {
-            'InteractionQA': {'type': 'application', 'platform': 'iOS', 'sources': [sources.name, 'QAHost.swift', {'path': 'TormieAssets', 'type': 'folder', 'buildPhase': 'resources'}], 'settings': {'base': {
+            'InteractionQA': {'type': 'application', 'platform': 'iOS', 'sources': [sources.name, 'QAHost.swift', {'path': 'ConnectApps', 'type': 'folder', 'buildPhase': 'resources'}, {'path': 'TormieAssets', 'type': 'folder', 'buildPhase': 'resources'}], 'settings': {'base': {
                 'PRODUCT_BUNDLE_IDENTIFIER': QA_BUNDLE, 'INFOPLIST_FILE': 'Info.plist', 'GENERATE_INFOPLIST_FILE': 'NO', 'TARGETED_DEVICE_FAMILY': '1', 'MARKETING_VERSION': '0.1.0', 'CURRENT_PROJECT_VERSION': '1',
                 'OTHER_LDFLAGS': f'$(inherited) -Wl,-sectcreate,__TEXT,__entitlements,{root}/qa-entitlements.plist'}}},
             'InteractionQATests': {'type': 'bundle.ui-testing', 'platform': 'iOS', 'sources': ['UITests.swift'], 'dependencies': [{'target': 'InteractionQA'}], 'settings': {'base': {'PRODUCT_BUNDLE_IDENTIFIER': QA_BUNDLE + '.tests', 'GENERATE_INFOPLIST_FILE': 'YES', 'TEST_TARGET_NAME': 'InteractionQA'}}},

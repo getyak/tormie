@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct LiveMessageComposer: View {
   @Bindable var store: WorkspaceStore
   @Bindable var chatVoice: ChatVoiceController
+  @Bindable var setupAssistant: SetupAssistantModel
   var isActive = true
   var maximumVoiceHeight: CGFloat = 420
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -130,7 +131,10 @@ struct LiveMessageComposer: View {
       .onChange(of: store.conversationPresentationKey) { _, _ in retireComposerPresentation() }
   }
   var body: some View {
-    composerLifecycle
+    Group {
+      if setupAssistant.isCurrent(store.setupAssistantContext){SetupAssistantComposer(store:store,model:setupAssistant)}
+      else{composerLifecycle}
+    }
       .sheet(item: $emoji, onDismiss: restoreEmojiFocus) { presentation in
         ChatEmojiPalette(insert: { insertEmoji($0, presentationID: presentation.id) },
           done: { if emoji?.id == presentation.id { emoji = nil } }, reduceMotion: reduceMotion)

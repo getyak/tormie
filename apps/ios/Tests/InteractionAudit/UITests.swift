@@ -114,6 +114,55 @@ import XCTest
     app.buttons["settings-done"].tap()
     XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 5))
   }
+  func setupStatus() async throws -> [String: Any] {
+    let (data, response) = try await URLSession.shared.data(from: URL(string: (config["origin"] as! String) + "/qa/setup-status")!)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    return try JSONSerialization.jsonObject(with: data) as! [String: Any]
+  }
+  func test42ConnectAppsAndSetupDraft() async throws {
+    launch(requireFirstFixture: false); conversation()
+    let before = try await setupStatus()
+    let input = app.textFields["Message Tormie"]
+    input.tap(); input.typeText("SYNTHETIC unsent ordinary draft")
+    openSettingsHome(); settingsControl("settings-connect-apps").tap()
+    XCTAssertTrue(app.buttons["connect-setup-assistant"].waitForExistence(timeout: 10))
+    snapshot("connect-for-you")
+    let search = app.textFields["connect-apps-search"]
+    search.tap(); search.typeText("Notion")
+    XCTAssertTrue(app.buttons["connect-app-notion"].waitForExistence(timeout: 5))
+    app.buttons["Clear search"].tap()
+    app.buttons["connect-setup-assistant"].tap()
+    let goal = app.textFields["setup-goal"]
+    XCTAssertTrue(goal.waitForExistence(timeout: 10))
+    goal.tap(); goal.typeText("Help me find related ideas in the notes I share")
+    app.buttons["setup-submit"].tap()
+    let card = app.descendants(matching: .any)["setup-suggestion-card"].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 20))
+    snapshot("setup-proposal")
+    let proposed = try await setupStatus()
+    XCTAssertEqual(proposed["messages"] as? Int, before["messages"] as? Int)
+    XCTAssertEqual(proposed["runs"] as? Int, before["runs"] as? Int)
+    XCTAssertEqual(proposed["setupProviderRequests"] as? Int, (before["setupProviderRequests"] as! Int) + 1)
+    app.buttons["Review setup"].tap()
+    settingsControl("capability-review").tap()
+    settingsControl("capability-apply").tap()
+    XCTAssertTrue(app.staticTexts["Setup saved. New sends use the current selection."].waitForExistence(timeout: 10))
+    let applied = try await setupStatus()
+    let agent = try XCTUnwrap(applied["agent"] as? [String: Any])
+    XCTAssertEqual(agent["mode"] as? String, "custom")
+    let setup = try XCTUnwrap(agent["setup"] as? [String: Any])
+    let connections = try XCTUnwrap(setup["connections"] as? [[String: Any]])
+    let notes = try XCTUnwrap(connections.first { $0["id"] as? String == "tormie-cards" })
+    XCTAssertTrue((notes["tools"] as? [String] ?? []).contains("tormie_notes_search"))
+    XCTAssertEqual(notes["scope"] as? String, "selected")
+    XCTAssertEqual(notes["allowCollectionSave"] as? Bool, false)
+    XCTAssertEqual(applied["messages"] as? Int, before["messages"] as? Int)
+    app.buttons["settings-done"].tap(); app.buttons["Close"].tap()
+    XCTAssertTrue(input.waitForExistence(timeout: 5))
+    XCTAssertEqual(input.value as? String, "SYNTHETIC unsent ordinary draft")
+    snapshot("setup-draft-restored")
+  }
+
   override func tearDownWithError() throws {
     // A failed delayed-update assertion must not leave later cases offline/slow.
     control("delay", ["milliseconds": 0])

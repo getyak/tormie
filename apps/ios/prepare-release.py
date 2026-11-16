@@ -23,6 +23,10 @@ def main():
         if not source.is_file():
             raise SystemExit(f"Missing brand asset: {name}")
         shutil.copy2(source, destination / source.name)
+    connectors = OUTPUT / "ConnectApps"
+    connectors.mkdir()
+    for name in ("github", "linear", "notion"):
+        shutil.copy2(IOS / "Resources" / "ConnectApps" / f"{name}.png", connectors / f"{name}.png")
     fonts = destination / "Fonts"
     fonts.mkdir()
     for source in (SOURCE.parent.parent / "fonts").iterdir():
