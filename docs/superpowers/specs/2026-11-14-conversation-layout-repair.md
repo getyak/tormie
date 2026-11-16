@@ -1,0 +1,9 @@
+# Conversation navigation and layout repair
+
+Agent-selected implementation under the owner's report of the local Web conversation screen. The current screenshot and live DOM show Notes marked current while a full conversation covers it, a 120px search field inside a 230px directory, three stacked headers and an overcrowded composer row. The external desktop pet is not part of Tormie and does not establish an application clipping defect.
+
+The shared desktop application owns the active route. Full conversation, card discussion and modal overlays remain distinct. Full conversations have an explicit navigation entrance; closing them returns to the mounted underlying Notes or Trash view. Notes capture must finish pending recording/media/draft writes before a full-page transition; failure keeps its controls visible. Asynchronous old transitions cannot replace a newer view.
+
+Align full conversations to the host frame's top and left and its remaining viewport height. Compact widths retain a visible return action and usable sidebar navigation. Context and conversation actions compose into one header through a stable optional slot; source/configuration notices remain separate. A wider directory and icon search submit retain accessible names and Enter submission. Composer tools/Send, reply options, availability and expanded attachments have predictable rows.
+
+Use existing modules, icons, fonts and palette. Preserve account authority, original inputs, source versions, draft ownership and explicit sending. Do not change provider configuration, permission defaults, databases or installed applications. Verify actual Web/Mac entries with synthetic data, keyboard navigation, resize, recording handoff, failed persistence and retained drafts; obtain independent review and actual latest PR CI before merging. The local preview is activated separately after acceptance.

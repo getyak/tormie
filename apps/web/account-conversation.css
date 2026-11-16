@@ -116,3 +116,72 @@
 .discussion-workspace input[type=checkbox]{accent-color:#51684c}
 .discussion-detail .conversation-composer textarea{border:1px solid #dce3d8;outline:0;box-shadow:none}
 .discussion-detail .conversation-composer textarea:focus-visible{outline:2px solid #71856a;outline-offset:1px}
+
+/* One conversation page inside the host's content frame. Both clients use it. */
+.desktop-workspace-dialog.web-conversations-page[data-workspace-navigation=host]{
+ box-sizing:border-box;position:fixed;inset:var(--workspace-top,0px) 0 0 var(--workspace-start,0px);
+ width:auto;height:calc(100dvh - var(--workspace-top,0px));max-width:none;max-height:none;
+ min-height:0;margin:0;padding:0;border:0;border-radius:0;box-shadow:none;z-index:35;
+ font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+}
+.web-conversations-page[data-workspace-navigation=host]:has(.discussion-workspace[data-composed-header=true] .account-conversation)>.desktop-workspace-heading{display:none}
+.discussion-workspace[data-composed-header=true]{font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.discussion-workspace[data-composed-header=true]>.discussion-toolbar:empty{display:none}
+.discussion-workspace[data-composed-header=true]>.discussion-toolbar:not(:empty){font-size:13px;flex-wrap:wrap}
+.discussion-workspace[data-composed-header=true] [data-configuration-warning]{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.discussion-workspace[data-composed-header=true]>p:empty{display:none}
+.discussion-workspace[data-composed-header=true] .account-conversation{font-size:15px;line-height:1.6}
+.discussion-workspace[data-composed-header=true] .account-conversation-heading{padding:14px 24px;min-height:76px;gap:12px}
+.discussion-workspace[data-composed-header=true] .account-conversation-heading h2{font-size:17px;overflow-wrap:anywhere}
+.account-conversation-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex:none}
+.account-conversation-actions>.discussion-toolbar{padding:0;border:0;background:transparent;display:flex;align-items:center;font-size:13px}
+.account-conversation-actions .discussion-toolbar [data-context-action]{gap:6px;flex-wrap:wrap}
+.account-conversation-actions .discussion-toolbar button{font-size:13px;background:transparent}
+.account-conversation-actions .discussion-toolbar details>summary{padding:7px 10px;list-style:none;border-radius:8px;font-size:13px}
+.account-conversation-actions .discussion-toolbar details>summary::-webkit-details-marker{display:none}
+.account-conversation-actions .discussion-toolbar details[open]>button{right:0;min-width:110px;box-shadow:0 4px 16px #1d2b1d1a;border:1px solid #e3e8e3;background:#fff}
+.account-conversation .conversation-back{display:none;width:36px;height:36px;padding:8px;flex:none;align-items:center;justify-content:center}
+.discussion-workspace .conversation-directory{box-sizing:border-box;padding:16px;background:#f8f9f6}
+.discussion-workspace .conversation-directory>summary{font-size:14px;font-weight:600;color:#303b32;min-height:32px;cursor:pointer}
+.conversation-directory form{display:grid;grid-template-columns:minmax(0,1fr) 32px;gap:6px;margin:12px 0}
+.conversation-directory form input{box-sizing:border-box;width:100%;height:36px;font-size:13px;padding:8px 10px}
+.conversation-directory .conversation-search-submit{display:grid;place-items:center;width:32px;min-height:36px;padding:6px;background:transparent}
+.conversation-directory select{height:34px;max-width:100%;font-size:13px}
+.conversation-directory section>button{min-height:36px;font-size:13px;line-height:1.5}
+.account-conversation .conversation-composer-actions{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;align-items:center;gap:8px;margin-top:10px}
+.account-conversation .conversation-composer-actions>.conversation-attachments{grid-column:1;grid-row:1}
+.account-conversation .conversation-composer-actions>.conversation-attachments+button{grid-column:2;grid-row:1}
+.account-conversation .conversation-composer-actions>.solid-button{grid-column:4;grid-row:1;margin-left:0}
+.account-conversation .conversation-composer-actions>.conversation-send-options{grid-column:1/-1;grid-row:2;margin:0;font-size:12px;line-height:1.5;gap:4px 12px;align-items:center}
+.account-conversation .conversation-send-options>small{flex-basis:100%;font-size:12px;line-height:1.5}
+.account-conversation .conversation-attachments[open]{display:contents}
+.account-conversation .conversation-attachments[open]>summary{grid-column:1;grid-row:1}
+.account-conversation .conversation-attachments[open] .conversation-attachment-panel{grid-column:1/-1;grid-row:3;max-height:160px}
+@media(min-width:1120px){
+ .discussion-workspace:has(.conversation-directory[open]){grid-template-columns:260px minmax(0,1fr)}
+}
+@media(max-width:600px){
+ .discussion-workspace[data-composed-header=true] .account-conversation-heading{padding:10px 12px;gap:8px;min-height:64px;flex-wrap:wrap}
+ .discussion-workspace[data-composed-header=true] .conversation-back{display:flex}
+ .discussion-workspace[data-composed-header=true] .conversation-agent-avatar{width:36px;height:36px;border-radius:11px;font-size:16px}
+ .discussion-workspace[data-composed-header=true] .account-conversation-heading h2{font-size:16px}
+ .discussion-workspace[data-composed-header=true] .account-conversation-actions{gap:2px;max-width:100%}
+ .discussion-workspace[data-composed-header=true] .account-conversation-actions button{padding:7px 6px;min-height:36px}
+ .account-conversation .conversation-composer{padding:10px 12px 12px;max-height:65%}
+ .account-conversation .conversation-send-options{font-size:12px}
+}
+.desktop-workspace-content[data-agent-inspector-open=true] .discussion-workspace>.conversation-directory{display:none}
+.desktop-workspace-content[data-agent-inspector-open=true] .discussion-workspace{display:flex}
+
+.topic-optional-notes{margin:10px 0}
+.topic-optional-notes>summary{padding:8px 0;font-size:13px;color:#536156;cursor:pointer}
+.conversation-directory section>button[aria-current=page]{background:#e8eee7;color:#304b3a;font-weight:600}
+.conversation-directory section>button[aria-current]{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conversation-composer{container:conversation-composer / inline-size}
+@container conversation-composer (min-width:600px){
+ .account-conversation .conversation-composer-actions{grid-template-columns:auto auto minmax(0,1fr) auto auto;gap:8px}
+ .account-conversation .conversation-composer-actions>.solid-button{grid-column:5}
+ .account-conversation .conversation-composer-actions>.conversation-send-options{grid-column:4;grid-row:1;white-space:nowrap}
+ .account-conversation .conversation-composer-actions>.conversation-send-options:has(small:not([hidden])){grid-column:1/-1;grid-row:2;white-space:normal}
+ .account-conversation .conversation-attachments[open] .conversation-attachment-panel{grid-row:3}
+}

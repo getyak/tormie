@@ -6,9 +6,11 @@ const {join}=require('node:path');
 const {tmpdir}=require('node:os');
 const {randomUUID}=require('node:crypto');
 const {chromium,webkit}=require('playwright');
+// Retain older-service shell compatibility; client-parity exercises both current shipping entries.
+async function legacyShell(page){await page.route('**/api/v1/config',async route=>{const response=await route.fetch(),config=await response.json();config.capabilities.desktop_application=false;await route.fulfill({response,json:config});});}
 
 for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,390]]) {
- test(name+' opens exact card drafts without dispatch, keeps capture and sends to a separate conversation',async t=>{
+ test('legacy entry: '+name+' opens exact card drafts without dispatch, keeps capture and sends to a separate conversation',async t=>{
   const [{createPreviewServer},{createApplication},{configuration}]=await Promise.all([import('../../scripts/serve.mjs'),import('../../server/http.mjs'),import('../../server/config.mjs')]);
   const directory=await mkdtemp(join(tmpdir(),'card-workspace-'));
   let providerCalls=0,failNext=false,holdResponse=null,releaseHeld=null,started=null;
@@ -30,7 +32,7 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   const second=app.store.createRecord(owner,{text:'Synthetic second note'},randomUUID());
   const profile=await mkdtemp(join(tmpdir(),'card-browser-'));
   browser=await engine.launchPersistentContext(profile,{viewport:{width,height:850},serviceWorkers:'block'});t.after(()=>rm(profile,{recursive:true,force:true}));
-  const page=await browser.newPage();page.setDefaultTimeout(5000);
+  const page=await browser.newPage();await legacyShell(page);page.setDefaultTimeout(5000);
   await page.context().addCookies([{name:'tormie_session',value:app.store.issueSession(owner).token,url:origin}]);
 
   const screenshot=label=>process.env.TORMIE_CARD_SCREENSHOTS?page.screenshot({path:join(process.env.TORMIE_CARD_SCREENSHOTS,label+'-'+name+'.png')}):Promise.resolve();
@@ -93,8 +95,9 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   const showList=async()=>{const shelf=page.locator('.conversation-directory');if(!await shelf.evaluate(node=>node.open))await shelf.locator('summary').click();};
   await globalChat();await page.getByRole('heading',{name:'With Tormie'}).waitFor();await showList();
   await page.getByRole('button',{name:'New topic',exact:true}).click();await page.getByLabel('Topic title').fill('Pair of field notes');
+  await page.locator('.topic-optional-notes>summary').click();
   await page.getByLabel('Synthetic field observation',{exact:true}).check();await page.getByLabel('Synthetic second note',{exact:true}).check();
-  await page.getByRole('button',{name:'Discuss together'}).click();await page.getByRole('heading',{name:'Pair of field notes'}).waitFor();
+  await page.getByRole('button',{name:'Start topic'}).click();await page.getByRole('heading',{name:'Pair of field notes'}).waitFor();
   assert.equal(app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE kind='topic'").get().n,0);
   await message.fill('Compare both observations');await page.getByLabel('Ask Tormie to reply',{exact:true}).uncheck();await page.getByRole('button',{name:'Send',exact:true}).click();
   await page.locator('[data-account-messages]').getByText('Compare both observations',{exact:true}).waitFor();
@@ -185,14 +188,14 @@ async function reviewWorkspace(t,{legacy=false}={}) {
  const note=text=>app.store.createRecord(owner,{text},randomUUID());
  const a=note('Synthetic review anchor'),b=note('Synthetic peer choice');
  browser=await chromium.launchPersistentContext(join(dir,'browser'),{viewport:{width:1280,height:900},serviceWorkers:'block'});
- const page=await browser.newPage();page.setDefaultTimeout(5000);
- if(legacy)await page.route('**/api/v1/config',async route=>{const response=await route.fetch(),value=await response.json();delete value.capabilities.conversation_contexts;delete value.capabilities.conversation_context_management;await route.fulfill({response,json:value});});
+ const page=await browser.newPage();await legacyShell(page);page.setDefaultTimeout(5000);
+ if(legacy)await page.route('**/api/v1/config',async route=>{const response=await route.fetch(),value=await response.json();delete value.capabilities.desktop_application;delete value.capabilities.conversation_contexts;delete value.capabilities.conversation_context_management;await route.fulfill({response,json:value});});
  await browser.addCookies([{name:'tormie_session',value:bearer,url:origin}]);
  const writes=[];page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/api/v1/messages')writes.push({body:r.postDataJSON(),key:r.headers()['idempotency-key']});});
  await page.goto(origin);await page.locator('[data-card-menu]').first().waitFor();
  const msg=page.getByLabel('Message',{exact:true});
  const openMenu=async()=>{await page.locator('[data-card-menu="'+a.id+'"]').click();};
- const discuss=async()=>{await openMenu();await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();await msg.waitFor();};
+ const discuss=async()=>{await openMenu();await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();await msg.waitFor();await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));};
  const back=async()=>{await page.getByRole('button',{name:'Back to note'}).click();await page.locator('.card-discussion-pane').waitFor({state:'detached'});};
  const attach=async()=>{await page.locator('.conversation-attachments summary').click();await page.locator('.conversation-media input[type=file]').first().setInputFiles({name:'review-original.bin',mimeType:'application/octet-stream',buffer:Buffer.from([13,55,255,0])});await page.locator('.conversation-media').getByText('review-original.bin',{exact:true}).waitFor();};
  const request=async(path,method='GET',data)=>{const response=await page.request.fetch(origin+'/api/v1'+path,{method,headers:{Authorization:'Bearer '+bearer,'Idempotency-Key':randomUUID()},data});assert.ok(response.ok(),await response.text());return response.json();};
@@ -305,6 +308,8 @@ test('provisional card requires explicit Send after IME confirmation and a delet
    for(const extra of [{isComposing:true},{keyCode:229}])input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true,...extra}));
  });
  await f.back();assert.equal(f.writes.length,0);assert.equal(f.app.store.db.prepare("SELECT count(*) n FROM runs").get().n,0);
+ // A visible editor is still read-only while contact discovery restores its draft.
+ await f.page.route('**/api/v1/*agents',async route=>{await new Promise(resolve=>setTimeout(resolve,200));await route.continue();});
  await f.discuss();assert.equal(await f.msg.inputValue(),'未完成');await f.page.getByLabel('Ask Tormie to reply').uncheck();
  await send.click();await f.page.locator('[data-account-messages]').getByText('未完成',{exact:true}).waitFor();assert.equal(f.writes.length,1);assert.equal(await send.isDisabled(),true);
  await f.back();await f.request('/records/'+f.a.id,'DELETE',{expected_version:1});
@@ -347,20 +352,26 @@ test('feedback Retry survives a lost HTTP response and reopening the same failed
  const f=await reviewWorkspace(t);
  const {run}=await f.request('/records/'+f.a.id+'/feedback','POST',{expected_version:1});
  f.app.store.db.prepare("UPDATE runs SET status='failed',error=? WHERE id=?").run(JSON.stringify({retryable:true,message:'Synthetic retryable failure'}),run.id);
+ // Retain the real, read-only Notes preview of this original failed result.
+ // Run reads and both retry POSTs continue to use the live service.
+ const retainedPreview=await f.request('/record-work?record_ids='+f.a.id);
+ assert.ok(retainedPreview.work.some(row=>row.run_id===run.id));
+ await f.page.route('**/api/v1/record-work?*',route=>route.fulfill({json:retainedPreview}));
  await f.page.reload();
- const clickOriginal=()=>f.page.locator('[data-note-work]').first().click();
+ const clickOriginal=()=>f.page.locator('[data-note-work="'+run.id+'"]').click();
  await clickOriginal();const retry=f.page.getByRole('button',{name:'Retry',exact:true}),keys=[];
+ let lostResponse,replayResponse;
+ const firstLost=new Promise(resolve=>{lostResponse=resolve;}),replayConfirmed=new Promise(resolve=>{replayResponse=resolve;});
  await f.page.route('**/records/'+f.a.id+'/feedback',async route=>{
   keys.push(route.request().headers()['idempotency-key']);
   assert.equal(route.request().postDataJSON().retry_run_id,run.id);
   const response=await route.fetch();assert.equal(response.status(),202);
-  if(keys.length===1)return route.abort('failed');
-  return route.fulfill({response});
+  if(keys.length===1){await route.abort('failed');lostResponse();return;}
+  await route.fulfill({response});replayResponse();
  });
- await retry.click();await f.page.waitForFunction(()=>!!document.querySelector('.discussion-workspace > [role=status]')?.textContent);
- await f.back();
- // The open Notes list retains this original row until its next refresh.
- await clickOriginal();await retry.click();await f.page.getByRole('region',{name:'Tormie work',exact:true}).getByText('AI is not configured. Your original has been saved.',{exact:true}).waitFor();
+ await retry.click();await firstLost;await f.page.waitForFunction(()=>!!document.querySelector('.discussion-workspace > [role=status]')?.textContent);
+ await f.back();await f.page.reload();
+ await clickOriginal();await retry.click();await replayConfirmed;await f.page.locator('.discussion-inspection').getByText('AI is not configured. Your original has been saved.',{exact:true}).waitFor();
  assert.deepEqual(keys,['feedback-retry:'+run.id,'feedback-retry:'+run.id]);assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM runs').get().n,2);
 });
 
@@ -391,7 +402,7 @@ test('previous service keeps an unsupported Reply draft and exact audio Retry ma
  await f.back();await page.locator('[data-card-nav=conversation]').click();
  await page.locator('.conversation-reply-context').getByText(daily.text,{exact:true}).waitFor();assert.equal(await f.msg.inputValue(),'Keep the exact selection');
  // A verified upgrade can now deliver this exact retained draft using the real service.
- await page.unroute('**/api/v1/config');await page.reload();await page.locator('[data-card-nav=conversation]').click();
+ await page.unroute('**/api/v1/config');await legacyShell(page);await page.reload();await page.locator('[data-card-nav=conversation]').click();
  await page.locator('.conversation-reply-context').getByText(daily.text,{exact:true}).waitFor();assert.equal(await f.msg.inputValue(),'Keep the exact selection');
  await page.getByRole('button',{name:'Send',exact:true}).click();
  const sent=page.locator('[data-account-messages] .message').filter({hasText:'Keep the exact selection'});

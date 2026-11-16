@@ -30,7 +30,7 @@ export async function chatToolsFixture() {
   if(!String(url).startsWith('https://synthetic-provider.invalid/'))return fetch(url,options);
   const body=JSON.parse(options.body),results=body.messages.filter(m=>m.role==='tool');let message;
   if(!results.length)message=call('search_tools',{query:'counter add',limit:1});
-  else if(results.length===1)message=call(body.tools.find(t=>t.function.name!=='search_tools').function.name,{amount:7});
+  else if(results.length===1){const discovered=JSON.parse(results[0].content).tools?.[0];if(!discovered||!body.tools.some(t=>t.function.name===discovered.name&&t.function.parameters.properties?.amount))throw Error('The synthetic counter was not discovered and loaded.');message=call(discovered.name,{amount:7});}
   else message={content:JSON.parse(results.at(-1).content).status==='denied'?'The synthetic request was declined; no tool was run.':'The connected synthetic counter is now 7.'};
   return new Response(JSON.stringify({choices:[{message,finish_reason:message.tool_calls?'tool_calls':'stop'}]}),{headers:{'Content-Type':'application/json'}});
  }});

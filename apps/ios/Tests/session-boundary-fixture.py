@@ -1,11 +1,28 @@
 """Synthetic identity-expiry responses; never opens a product workspace."""
 import json
 import sys
+import threading
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler
 from fixture_server import LoopbackHTTPServer
 
 USER = "12345678-1234-4234-8234-123456789012"
+GATED_TOKENS = {"synthetic-slow-valid", "synthetic-service-restart", "synthetic-slow-drift"}
+GATES = {}
+GATES_LOCK = threading.Lock()
+
+
+class ProofGate:
+    def __init__(self):
+        self.round_id = uuid.uuid4().hex
+        self.entered = threading.Event()
+        self.released = threading.Event()
+        self.completed = threading.Event()
+
+    def snapshot(self):
+        return {"round_id": self.round_id, "entered": self.entered.is_set(),
+                "released": self.released.is_set(), "completed": self.completed.is_set()}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -21,11 +38,24 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path.startswith("/__test__/proof-gates/"):
+            token = self.path.removeprefix("/__test__/proof-gates/")
+            with GATES_LOCK:
+                gate = GATES.get(token)
+            return self.reply(200, gate.snapshot()) if gate else self.reply(404, {})
         token = self.headers.get("Authorization", "").removeprefix("Bearer ")
         if self.path == "/api/v1/config":
             return self.reply(200, {"auth": {"mode": "server", "providers": {"email": True}}, "capabilities": {"ai": False, "voice": False, "sync": True}})
         if self.path == "/api/v1/auth/session":
-            if token in ("synthetic-slow-valid", "synthetic-slow-drift"):
+            with GATES_LOCK:
+                gate = GATES.get(token)
+            if gate:
+                gate.entered.set()
+                if not gate.released.wait(30):
+                    gate.completed.set()
+                    return self.reply(503, {"error": {"code": "fixture_gate_timeout"}})
+                gate.completed.set()
+            elif token in ("synthetic-slow-valid", "synthetic-slow-drift"):
                 time.sleep(0.8)
             if token == "synthetic-service-restart":
                 return self.reply(503, {"error": {"code": "unavailable", "message": "Synthetic service restart."}})
@@ -49,13 +79,36 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200, {})
 
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.path.startswith("/__test__/proof-gates/"):
+            token = self.path.removeprefix("/__test__/proof-gates/")
+            if token not in GATED_TOKENS:
+                return self.reply(404, {})
+            try:
+                command = json.loads(body)
+            except (ValueError, UnicodeDecodeError):
+                return self.reply(400, {})
+            if not isinstance(command, dict):
+                return self.reply(400, {})
+            with GATES_LOCK:
+                gate = GATES.get(token)
+                if command.get("action") == "reset":
+                    if gate and not gate.completed.is_set():
+                        return self.reply(409, {})
+                    gate = GATES[token] = ProofGate()
+                elif (command.get("action") == "release" and gate
+                      and command.get("round_id") == gate.round_id):
+                    gate.released.set()
+                else:
+                    return self.reply(409, {})
+            return self.reply(200, gate.snapshot())
         if self.path == "/api/v1/auth/email/login":
             return self.reply(200, {"user": {"id": USER, "email": "synthetic@example.test", "providers": ["email"]}, "access_token": "synthetic-relogin"})
         return self.reply(200, {})
 
 
-server = LoopbackHTTPServer(("127.0.0.1", 0), Handler)
-with open(sys.argv[1], "w") as output:
-    output.write(str(server.server_port))
-server.serve_forever()
+if __name__ == "__main__":
+    server = LoopbackHTTPServer(("127.0.0.1", 0), Handler)
+    with open(sys.argv[1], "w") as output:
+        output.write(str(server.server_port))
+    server.serve_forever()

@@ -186,7 +186,7 @@ export class RemoteAgentChat {
     let sources=JSON.parse(row.payload).sources,reply=result.text;
     if(this.tools&&frozen.remote_tool_grant){
       sources=this.tools.finalSources(user,id);const grounding=this.tools.finalGrounding(user,id);frozen.note_grounding_receipt=grounding;
-      if(!sources.length&&!grounding.external_results&&!grounding.metadata_results&&!grounding.tool_errors&&!grounding.history_results&&grounding.state!=='conversation_only')reply=grounding.state==='empty'?"I couldn't find supporting notes for this question. Try another date or wording, or select a note.":'Select a note or enable note access in Agent Space so I can answer from your notes.';
+      if(!sources.length&&!grounding.external_results&&!grounding.metadata_results&&!grounding.setup_metadata&&!grounding.tool_errors&&!grounding.history_results&&grounding.state!=='conversation_only')reply=grounding.state==='empty'?"I couldn't find supporting notes for this question. Try another date or wording, or select a note.":'Select a note or enable note access in Agent Space so I can answer from your notes.';
     }
     const message=this.store.insertMessage(user,{conversation_id:run.conversation_id,text:reply,sources,agent_id:row.agent_id,agent_name:frozen.agent_name||'Assistant'},'assistant');
     this.store.db.prepare("UPDATE runs SET status='complete',message_id=?,partial_text=?,input=?,updated_at=? WHERE id=?").run(message.id,reply,JSON.stringify(frozen),this.stamp(),run.id);

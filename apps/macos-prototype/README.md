@@ -110,3 +110,25 @@ The account-bound host advertises Pi, Codex and Claude readiness to the shared c
 Direct remote chat is distinct from approved model delegation: delegation currently targets Pi, while direct phone conversations support Pi, Codex and Claude. Remote chat never inherits local tools, Skills or service connections. The Mac must run Tormie and retain network access; the phone shows stale/offline contacts in gray and keeps history readable. Shared file transport, host-management screens and merging ordinary local chats remain separate work. See [implementation and delivery evidence](../../docs/mobile-local-agents-2026-11-12.md).
 
 See [interaction and visual contract](DESIGN.md) and the official [Pi RPC reference](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md).
+
+## Note questions and the bundled CLI
+
+The Mac app bundles `Contents/MacOS/tormie`, its Node runtime, native Keychain helper and portable `Resources/cli/skills/tormie-cli/SKILL.md`. It runs outside the repository without a shell-installed Node. A symlink from a directory on PATH may point to the bundled command. The normal source installer also rebuilds the native helper before linking commands.
+
+```sh
+tormie help
+tormie auth connect --expected-email <intended-signed-in-account>
+tormie auth status
+tormie agent status
+tormie search --query "project decision" --limit 5
+tormie context get --query "project decision" --include-memory
+tormie auth disconnect
+```
+
+Connecting is explicit. The command verifies the signed Mac app, its effective preserved service/data settings, cached account and live session identity, then issues a separate 30-day token with only `records:read`, `messages:read` and `space:read`. The credential lives in its own Keychain namespace. Status verifies it live; disconnect revokes only that token. An explicit different origin requires its own explicit credential. Failed or uncertain issuance retains a unique reconciliation marker rather than silently creating more tokens. No note data or credentials are returned by setup.
+
+Terminal-capable third-party Agents use the portable Skill and JSON help/schema. Local Pi, Codex and Claude inside Tormie retain their isolated tool broker: note questions receive retrieval guidance based on the frozen granted catalog. Custom/disabled grants are respected. The shared cloud Tormie Agent continues to use its existing tool discovery and admitted Space Memory. Citation links identify inspected record versions and layers; a source quotation never grants tools or permission to write.
+
+For isolated account acceptance, launch a separate bundle with explicit `TORMIE_PROTO_DATA`, `TORMIE_SERVICE_URL` and a unique `TORMIE_SESSION_NAMESPACE`. The namespace changes only the app-session Keychain key, leaving the ordinary signed-in account intact. Do not copy a private account cache or alter global preserved defaults for a test.
+
+For an isolated Claude executor, the host projects only allowlisted authentication/model environment values from the selected vendor user settings, preserving explicit process overrides. A legacy stored API key is a fallback only when no auth override is present. It never imports vendor hooks, MCP servers, helper commands, global instructions or project history. Missing/invalid configuration remains unavailable rather than changing accounts.

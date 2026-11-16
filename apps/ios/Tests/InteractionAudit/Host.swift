@@ -158,6 +158,9 @@ extension UIApplication {
 @main struct QAHost: App {
   init() {
     let env = ProcessInfo.processInfo.environment
+    if env["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] == "1" {
+      UserDefaults.standard.set(CaptureShortcuts.encode(CaptureShortcuts.defaults), forKey: CaptureShortcuts.key)
+    }
     if let path = env["TORMIE_QA_AUTH"], let bytes = try? Data(contentsOf: URL(fileURLWithPath: path)),
       let origin = env["TORMIE_SERVICE_URL"] {
       let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -309,7 +312,8 @@ private struct QACaptureRecoveryScene: View {
   }
 }
 
-// Pure presentation fixture: no engine, socket, account or provider is started.
+// Pure presentation fixture: synthetic in-memory identity and permission only;
+// no engine, socket, account service or provider is started.
 private struct QAVoiceFocusScene: View {
   @State private var capture = VoiceCapture()
   @State private var store = WorkspaceStore()
@@ -333,6 +337,13 @@ private struct QAVoiceFocusScene: View {
         }
       }
     }.task {
+      let user = ServiceUser(id: UUID(uuidString: "deead372-0000-4000-8000-000000000018")!)
+      store.session = ServiceSession(user: user, accessToken: "synthetic-preview-not-a-service-token")
+      store.processingPrivacy = ProcessingPrivacy(userId: user.id, aiProcessing: false, voiceTranscription: true,
+        disclosure: .init(version: "synthetic-preview-permission-v1",
+          ai: .init(provider: "Synthetic preview", model: "synthetic", description: "AI processing is disabled."),
+          voice: .init(provider: "Synthetic preview", model: "synthetic", description: "Generated text only; no audio processing."),
+          terms: "Synthetic in-memory preview; no account service or provider calls.", policyUrl: "https://tormie.com/app-privacy/"))
       store.config = ServiceConfig(auth: .init(mode: "server", providers: [:]),
         capabilities: .init(ai: false, voice: true, sync: true), voice: .init(provider: "doubao", recordTranscript: true))
       store.transcribeNewVoice = true
