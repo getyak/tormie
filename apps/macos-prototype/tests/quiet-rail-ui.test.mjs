@@ -33,8 +33,16 @@ for(const engine of [chromium,webkit]) {
     assert.equal(await editor.innerText(),'Synthetic unsent writing draft.');
     await page.locator('#sidebar-toggle').click();
     assert.equal(await page.locator('.account-row-copy').isVisible(),true);
-    assert.equal(await page.locator('#sidebar-host').isVisible(),true);
+    assert.equal(await page.locator('#sidebar-host').count(),0);
     assert.equal(await page.locator('#sidebar-more-menu').isVisible(),false);
+    const row=page.locator('#sidebar-account');
+    assert.equal(await row.locator('strong').innerText(),'a-long-synthetic-account-name');
+    assert.equal(await row.locator('strong').getAttribute('title'),state.account.email);
+    const baseline=await row.evaluate(n=>{
+      const name=n.querySelector('strong').getBoundingClientRect(),status=n.querySelector('.account-row-status').getBoundingClientRect(),footer=n.closest('footer');
+      return {sameLine:Math.abs(name.bottom-status.bottom)<5,contained:footer.scrollWidth<=footer.clientWidth};
+    });
+    assert.deepEqual(baseline,{sameLine:true,contained:true});
     assert.equal(await page.locator('.nav > button[data-page="conversation"]').count(),0);
     assert.equal(await page.locator('.nav > button[data-page="account-agent"]').count(),0);
     assert.deepEqual(errors,[]);
