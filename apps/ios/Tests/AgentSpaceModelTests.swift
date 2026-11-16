@@ -49,7 +49,7 @@ import Foundation
   check(!(await model.commit(stale))&&model.incoming != nil,"Concurrent saves retain the draft and expose a reviewable newer version")
   await model.rebaseDraft()
   check(await model.save(),"An explicit rebase can save as a new version")
-  struct Counts:Decodable,Sendable{var providerCalls:Int}
+  struct Counts:Decodable,Sendable{var providerCalls:Int;var slowTaskRequests:Int;var slowDocumentRequests:Int;var slowDirectoryRequests:Int}
   let count:Counts=try await ownerClient.request("__fixture_counts")
   check(count.providerCalls==0,"Opening and editing spaces never call a model")
   let delayed=AgentSpaceModel(disk:DelayedSpaceDisk(root:root.appendingPathComponent("delayed")))
@@ -62,6 +62,101 @@ import Foundation
   _=await commit.value
   let peerAfter=try await peerClient.agentSpace().space.version
   check(peerBefore==peerAfter,"An old commit cannot start a write in the next account after awaiting disk")
+  for token in ["tms_synthetic-directory-failure","tms_synthetic-activity-failure"] {
+   let auxiliary=try ServiceClient(baseURL:base,token:token)
+   await model.activate(owner:owner,client:auxiliary)
+   check(model.serviceAvailable && !model.loading && model.document.version>0,"Auxiliary failures leave the acknowledged Space usable")
+   check(model.error != nil,"An auxiliary failure exposes a retry instead of pretending everything refreshed")
+   var usable=model.document;usable.prompt="A synthetic edit after an auxiliary failure."
+   check(await model.commit(usable),"An auxiliary failure does not block explicit Space saves")
+  }
+  let slowDirectory=try ServiceClient(baseURL:base,token:"tms_synthetic-directory-slow")
+  let firstDirectoryCount:Counts=try await ownerClient.request("__fixture_counts")
+  var directoryFinished=false
+  let opening=Task{await model.activate(owner:owner,client:slowDirectory);directoryFinished=true}
+  await Task.yield()
+  for _ in 0..<100 {
+   let counts:Counts=try await ownerClient.request("__fixture_counts")
+   if counts.slowDirectoryRequests>firstDirectoryCount.slowDirectoryRequests && model.serviceAvailable && !model.loading {break}
+   try await Task.sleep(for:.milliseconds(10))
+  }
+  check(model.serviceAvailable && !model.loading && !directoryFinished,"The Space opens before a slow directory finishes")
+  opening.cancel();await opening.value
+  check(!model.loading,"Cancelling a same-screen refresh cannot leave Opening space stuck")
+  let cancelledOpening=Task{await model.activate(owner:owner,client:slow)}
+  try await Task.sleep(for:.milliseconds(30))
+  cancelledOpening.cancel();await cancelledOpening.value
+  check(!model.loading,"Cancelling the initial document fetch also releases the opening state")
+  check(model.error != nil,"An interrupted initial load exposes a reachable retry")
+  let retired=Task{await model.activate(owner:owner,client:slow)}
+  try await Task.sleep(for:.milliseconds(30))
+  let newest=Task{await model.activate(owner:owner,client:slow)}
+  try await Task.sleep(for:.milliseconds(30))
+  retired.cancel();await retired.value
+  check(model.loading,"A retired activation cannot clear the newer activation’s loading state")
+  await newest.value
+  let slowTasks=try ServiceClient(baseURL:base,token:"tms_synthetic-tasks-slow")
+  let refreshingTasks=Task{await model.activate(owner:owner,client:slowTasks)}
+  var sawSlowTaskRequest=false
+  for _ in 0..<100 {
+   let counts:Counts=try await ownerClient.request("__fixture_counts")
+   if counts.slowTaskRequests>0 {sawSlowTaskRequest=true;break}
+   try await Task.sleep(for:.milliseconds(10))
+  }
+  check(sawSlowTaskRequest,"The stale activity response is genuinely pending before the new save")
+  var newTask=AgentTaskDraft();newTask.title="Synthetic task saved during refresh";newTask.prompt="Keep this newly acknowledged task."
+  check(await model.saveTask(newTask),"Activity can save while its earlier list refresh is pending")
+  await refreshingTasks.value
+  check(model.tasks.contains{$0.id==newTask.id},"A stale activity snapshot cannot erase a task saved while it was loading")
+  await model.activate(owner:owner,client:ownerClient)
+  check(model.error==nil && model.serviceAvailable && !model.loading,"A retry restores the complete Space after an auxiliary error")
+  let auxiliaryDirectoryCount:Counts=try await ownerClient.request("__fixture_counts")
+  let auxiliarySave=Task{await model.activate(owner:owner,client:slowDirectory)}
+  await Task.yield()
+  for _ in 0..<100 {
+   let counts:Counts=try await ownerClient.request("__fixture_counts")
+   if counts.slowDirectoryRequests>auxiliaryDirectoryCount.slowDirectoryRequests && model.serviceAvailable && !model.loading{break}
+   try await Task.sleep(for:.milliseconds(10))
+  }
+  var saveDuringAuxiliary=model.document;saveDuringAuxiliary.prompt="A synthetic save during auxiliary loading."
+  check(await model.commit(saveDuringAuxiliary),"Saving the open document does not cancel its auxiliary refresh")
+  await auxiliarySave.value
+  check(model.agents.count==2 && !model.tasks.isEmpty,"Directory and activity still arrive after a document save")
+  let renameDirectoryCount:Counts=try await ownerClient.request("__fixture_counts")
+  let directoryRename=Task{await model.activate(owner:owner,client:slowDirectory)}
+  await Task.yield()
+  for _ in 0..<100 {
+   let counts:Counts=try await ownerClient.request("__fixture_counts")
+   if counts.slowDirectoryRequests>renameDirectoryCount.slowDirectoryRequests && model.serviceAvailable && !model.loading{break}
+   try await Task.sleep(for:.milliseconds(10))
+  }
+  var renamedDuringDirectory=model.document;renamedDuringDirectory.profile.name="Synthetic renamed during directory load"
+  check(await model.commit(renamedDuringDirectory),"A profile rename can finish while the directory is pending")
+  await directoryRename.value
+  check(model.agents.count==2 && model.agents.first{$0.id=="tormie"}?.name==renamedDuringDirectory.profile.name,"A delayed directory retains other Agents and the newly acknowledged name")
+  let slowDocument=try ServiceClient(baseURL:base,token:"tms_synthetic-document-slow")
+  await model.activate(owner:owner,client:slowDocument)
+  let documentCount:Counts=try await ownerClient.request("__fixture_counts")
+  let staleRead=Task{await model.reload()}
+  var sawDocumentRead=false
+  for _ in 0..<100 {
+   let counts:Counts=try await ownerClient.request("__fixture_counts")
+   if counts.slowDocumentRequests>documentCount.slowDocumentRequests{sawDocumentRead=true;break}
+   try await Task.sleep(for:.milliseconds(10))
+  }
+  check(sawDocumentRead,"The stale document response is genuinely pending before the new save")
+  var savedDuringRead=model.document;savedDuringRead.prompt="A synthetic save while an older document read is pending."
+  check(await model.commit(savedDuringRead),"A document save can retire an older pending refresh")
+  let acknowledged=model.document
+  await staleRead.value
+  check(model.document==acknowledged && model.baseline==acknowledged && !model.loading,"An old document response cannot roll back a successful save")
+  let olderRefresh=Task{await model.reload()}
+  try await Task.sleep(for:.milliseconds(40))
+  let newerRefresh=Task{await model.reload()}
+  await olderRefresh.value
+  check(model.loading,"An earlier same-activation refresh cannot clear the newest request’s loading state")
+  await newerRefresh.value
+  check(!model.loading && !model.dirty && model.document.version==acknowledged.version && model.document.prompt==acknowledged.prompt && model.document.profile==acknowledged.profile,"The newest same-activation refresh completes normally")
   print("\(checks) agent space model checks, 0 failures")
  }
 }

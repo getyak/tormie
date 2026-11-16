@@ -29,7 +29,7 @@ def stage(root, name, args):
 
 
 def validate_summary(data, suite):
-    total, minimum = {'iphone': (50, 46), 'watch': (4, 4)}[suite]
+    total, minimum = {'iphone': (52, 48), 'watch': (4, 4)}[suite]
     if (data.get('result') != 'Passed' or data.get('failedTests') != 0
             or data.get('expectedFailures', 0) != 0 or data.get('totalTestCount') != total
             or data.get('passedTests', 0) < minimum
@@ -77,6 +77,7 @@ def phone(root):
           '-derivedDataPath', root / 'extensions', '-jobs', '1', 'CODE_SIGNING_ALLOWED=NO', 'ONLY_ACTIVE_ARCH=YES', 'build'])
     stage(root, 'writing-editor', ['bash', 'apps/ios/test-markdown-editor.sh', device])
     stage(root, 'keychain', ['bash', 'apps/ios/test-keychain.sh', device])
+    stage(root, 'voice-tracking', ['bash', 'apps/ios/test-voice-tracking.sh', device])
     try:
         stage(root, 'iphone-ui', ['python3', 'apps/ios/Tests/InteractionAudit/run.py', '--artifact', root,
               '--phase', 'ci', '--device', device, '--fresh-app', '--inside-session', '--pause-exception-reason',

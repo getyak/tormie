@@ -518,7 +518,7 @@ struct AccountWorkspace: View {
       case .settings: LiveSettings(store: store).environment(\.dynamicTypeSize, typeSize)
       case .privacy: NavigationStack { PrivacyAccountSettings(store: store, processingOnly: true) }
       case .trash: RecordTrashSheet(store: store)
-      case .agentSpace(let agentID): TormieAgentSpace(store: store, agentID: agentID)
+      case .agentSpace(let agentID): TormieAgentSpace(store: store, agentID: agentID).environment(\.dynamicTypeSize, typeSize)
       case .conversationAgents:
         ConversationAgentPicker(store: store, onSelected: { changePage(1) }, onOpenSpace: { sheet = store.selectedAgentSettings })
           .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)

@@ -194,7 +194,7 @@ def prepare(root, revision, phase):
             text = text.replace('.onChange(of: tab) { _, _ in stopVoiceForNavigation();', '.onChange(of: tab) { _, next in QAMetrics.mark("page-changed", ["next": next]); stopVoiceForNavigation();')
             text = text.replace('.onChange(of: tab) { _, next in stopVoiceForNavigation();', '.onChange(of: tab) { _, next in QAMetrics.mark("page-changed", ["next": next]); stopVoiceForNavigation();')
             text = text.replace('.animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)', '.animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)\n      .onChange(of: configuration.isPressed) { _, next in QAMetrics.mark("press-state", ["pressed": next]) }')
-        if name == 'NativeCaptureControls.swift':
+        if name in ('NativeCaptureControls.swift', 'VoiceTrackingButton.swift'):
             text = text.replace('.sensoryFeedback(.selection, trigger: cancelArmed)',
                 '.onAppear { QAMetrics.mark("voice-module-holding", ["holding": holding]) }\n      .onChange(of: holding) { _, next in QAMetrics.mark("voice-module-holding", ["holding": next]) }\n      .sensoryFeedback(.selection, trigger: cancelArmed)')
             text = text.replace('levels.append(capture.microphoneLevel())', 'levels.append(QAMetrics.microphoneLevel(capture.microphoneLevel()))')

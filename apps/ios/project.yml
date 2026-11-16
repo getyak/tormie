@@ -87,6 +87,7 @@ targets:
       - path: PhotoViewer.swift
       - path: NativeCaptureCore.swift
       - path: NativeCaptureControls.swift
+      - path: VoiceTrackingButton.swift
       - path: VideoDiaryStore.swift
       - path: VideoDiaryCapture.swift
       - path: LiveMedia.swift

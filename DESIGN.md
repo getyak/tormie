@@ -1,5 +1,7 @@
 # Tormie design baseline
 
+The November 16 native Agent Space refinement shows one identity header for a single Agent and compact horizontal entries when multiple Agents are available. The roster sits in the page layout; long content scrolls above Continue. See [implementation and verification](docs/agent-space-layout-2026-11-16.md).
+
 The November 15 iPhone Connect Apps direction uses native search, quiet horizontal category controls and concise service rows with a reachable Connect action. Verified account connections have their own manager; exact Agent permissions remain an explicit next step. Initial loading, failed reads and successful empty lists are visually distinct. The scope is third-party services and custom MCP over the existing broker; see [the design](docs/superpowers/specs/2026-11-15-ios-connect-apps-design.md) for lifecycle and verification boundaries.
 
 The November 14 local Mac conversation refinement places AI replies inside quiet 14px-radius paper/sage cards. Keep Agent name, time and one actual pending state; execution details stay collapsed and source/approval controls remain reachable. Continue writing during work, and show locally queued replies explicitly. See [behavior and verification](docs/mac-conversation-responsiveness-2026-11-14.md).
