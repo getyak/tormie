@@ -2262,6 +2262,10 @@ import XCTest
       app.swipeUp()
     }
     XCTAssertTrue(memory.isHittable, "Large text content scrolls above the persistent Continue action")
+    let soul = app.buttons["agent-soul"]
+    XCTAssertTrue(soul.exists, "Both cards must be realized before comparing their layout")
+    XCTAssertGreaterThan(memory.frame.minY, soul.frame.minY + 30, "Accessibility sizes stack the overview cards vertically")
+    snapshot("agent-space-accessibility-overview")
     memory.tap()
     XCTAssertTrue(app.navigationBars["Memory"].waitForExistence(timeout: 5))
     app.navigationBars.buttons.firstMatch.tap()

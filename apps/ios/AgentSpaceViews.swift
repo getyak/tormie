@@ -29,13 +29,12 @@ private struct AgentSpaceWorkspace:View {
  init(store:WorkspaceStore,initialAgentID:String){self.store=store;_agentID=State(initialValue:initialAgentID)}
  var body:some View {
   NavigationStack {
-   VStack(spacing:0) {
-    if store.conversationAgents.count > 1 {
-     roster
-     Divider()
-    }
-    ScrollView {
+   ScrollView {
     VStack(spacing:24) {
+     if store.conversationAgents.count > 1 {
+      roster
+      Divider()
+     }
      hero.disabled(contentUnavailable)
      Picker("Space section",selection:$section){ForEach(AgentSpaceSection.allCases,id:\.self){Text($0.rawValue).tag($0)}}
       .pickerStyle(.segmented).accessibilityIdentifier("agent-space-sections")
@@ -49,14 +48,13 @@ private struct AgentSpaceWorkspace:View {
      }
     }.disabled(model.busy).padding(.horizontal,20).padding(.top,12).padding(.bottom,32).frame(maxWidth:720)
      .frame(maxWidth:.infinity)
-    }
    }.background(Color(.systemBackground)).navigationTitle("Agent Space").navigationBarTitleDisplayMode(.inline)
     .toolbar {
      ToolbarItem(placement:.topBarLeading){Button("New Agent",systemImage:"plus"){editor = .newAgent}.labelStyle(.iconOnly).disabled(model.busy)}
      ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}.disabled(model.busy)}
     }
     .sheet(item:$editor){target in
-     AgentSpaceEditorSheet(target:target,model:model,store:store,onCreated:{agentID=$0})
+     AgentSpaceEditorSheet(target:target,model:model,store:store,onCreated:{agentID=$0}).environment(\.dynamicTypeSize,typeSize)
     }
     .safeAreaInset(edge:.bottom){continueAction}
     .refreshable{await model.reload();await store.refreshConversationAgents()}
@@ -84,9 +82,8 @@ private struct AgentSpaceWorkspace:View {
      AgentSpaceRosterItem(agent:agent,availability:store.conversationAvailability(agent),selected:agent.id==agentID) {agentID=agent.id;section = .overview}
       .disabled(model.busy)
     }
-   }.padding(.horizontal,20).padding(.vertical,12)
-
-  }.contentMargins(.vertical,0,for:.scrollContent)
+   }.padding(.vertical,4)
+  }.contentMargins(.all,0,for:.scrollContent)
    .scrollIndicators(.hidden).fixedSize(horizontal:false,vertical:true)
    .accessibilityIdentifier("agent-space-roster")
  }
