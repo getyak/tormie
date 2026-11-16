@@ -83,6 +83,7 @@ test('keyboard formatting is authored source and survives reload and Save',async
   await input(page).fill('Synthetic selected');
   await input(page).evaluate(element=>{element.setSelectionRange(0,element.value.length);element.dispatchEvent(new KeyboardEvent('keydown',{key:'b',ctrlKey:true,bubbles:true,cancelable:true}));});
   assert.equal(await input(page).inputValue(),'**Synthetic selected**');
+  await page.evaluate(()=>capture.prepareClose());
   // Formatting queues an IndexedDB write. Confirm the durable original before
   // destroying the page; a DOM value alone is not a storage acknowledgement.
   await page.waitForFunction(async()=> (await drafts.read('note-capture-text'))?.text==='**Synthetic selected**');

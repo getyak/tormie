@@ -18,20 +18,23 @@ import Observation
  private(set) var client:ServiceClient?
  private(set) var agentID:String?
  @ObservationIgnored private var owner:WorkspaceIdentity?
+ @ObservationIgnored private var ownerIsCurrent:(@MainActor ()->Bool)?
+ @ObservationIgnored private var ownerEpoch:UUID?
  @ObservationIgnored private var generation=UUID()
  @ObservationIgnored private var refreshID=UUID()
  @ObservationIgnored private var baseline=CapabilitySetup()
  @ObservationIgnored private var baselineMode:CapabilityMode = .custom
- func isBound(owner:WorkspaceIdentity?,agentID:String?)->Bool{owner != nil && self.owner==owner && self.agentID==agentID}
+ func isBound(owner:WorkspaceIdentity?,agentID:String?)->Bool{owner != nil && self.owner==owner && self.agentID==agentID && activeOwner}
  var dirty:Bool{draft != baseline || mode != baselineMode}
  var effectiveDraft:CapabilitySetup{agentID==nil || mode == .custom ? draft:mode == .workspace ? workspace:CapabilitySetup()}
- func activate(owner:WorkspaceIdentity?,client:ServiceClient?,agentID:String?)async {
-  deactivate();self.owner=owner;self.client=client;self.agentID=agentID;await reload(discardDraft:true)
+ func activate(owner:WorkspaceIdentity?,client:ServiceClient?,agentID:String?,ownerEpoch:UUID?=nil,ownerIsCurrent:(@MainActor ()->Bool)?=nil)async {
+  deactivate();self.owner=owner;self.client=client;self.agentID=agentID;self.ownerEpoch=ownerEpoch;self.ownerIsCurrent=ownerIsCurrent;await reload(discardDraft:true)
  }
- func deactivate(){generation=UUID();owner=nil;client=nil;agentID=nil;library=CapabilityLibrary();workspace=CapabilitySetup();manifest=nil;inheritingAgents=[];draft=CapabilitySetup();baseline=CapabilitySetup();mode = .custom;baselineMode = .custom;revision=0;workspaceRevision=0;stale=false;busy=false;loading=false;error=nil}
- private func current(_ stamp:UUID)->Bool{stamp==generation && owner != nil && !Task.isCancelled}
+ func deactivate(){generation=UUID();owner=nil;ownerEpoch=nil;ownerIsCurrent=nil;client=nil;agentID=nil;library=CapabilityLibrary();workspace=CapabilitySetup();manifest=nil;inheritingAgents=[];draft=CapabilitySetup();baseline=CapabilitySetup();mode = .custom;baselineMode = .custom;revision=0;workspaceRevision=0;stale=false;busy=false;loading=false;error=nil}
+ private var activeOwner:Bool{owner != nil && (ownerIsCurrent?() ?? true)}
+ private func current(_ stamp:UUID)->Bool{stamp==generation && activeOwner && !Task.isCancelled}
  func reload(discardDraft:Bool=false)async {
-  guard let client,owner != nil,!busy else{return};let stamp=generation,requestID=UUID();refreshID=requestID;loading=true
+  guard let client,activeOwner,!busy else{return};let stamp=generation,requestID=UUID();refreshID=requestID;loading=true
   defer{if current(stamp) && refreshID==requestID{loading=false}}
   do {
    async let catalog=client.capabilityLibrary(),shared=client.workspaceCapabilitySetup()
@@ -48,6 +51,12 @@ import Observation
    if discardDraft || !dirty {revision=nextRevision;draft=nextSetup;baseline=nextSetup;mode=nextMode;baselineMode=nextMode;stale=false}
    error=nil
   }catch{if current(stamp) && refreshID==requestID{self.error="Connections and Skills couldn’t be refreshed. Your draft is kept."}}
+ }
+ /// Seed an additive proposal only against the exact catalog that produced it.
+ func applySuggestion(_ proposal:SetupProposal)throws {
+  guard activeOwner,ownerEpoch==proposal.context.epoch,owner?.storageKey==proposal.context.owner,agentID==proposal.context.agentID,!loading,!busy,!stale,library==proposal.catalog else{throw SetupSuggestionMerge.invalid()}
+  let merged=try SetupSuggestionMerge.additive(existing:effectiveDraft,suggestion:proposal.suggestion,catalog:library,presets:proposal.presets)
+  draft=merged;mode = .custom
  }
  func hostCatalogIsCurrent(connectionID:String)->Bool {
   guard let selected=effectiveDraft.connections.first(where:{$0.id==connectionID}),let connection=library.connections.first(where:{$0.id==connectionID}),connection.isHostLocal else{return false}
@@ -93,18 +102,18 @@ import Observation
  func setCollectionSave(_ enabled:Bool){guard let i=draft.connections.firstIndex(where:{$0.id=="tormie-cards"})else{return};draft.connections[i].allowCollectionSave=enabled}
  func setSkill(_ skill:CapabilitySkill,enabled:Bool){draft.skills.removeAll{$0.id==skill.id};if enabled{draft.skills.append(CapabilitySkillSelection(id:skill.id,version:skill.version))}}
  func addSkill(name:String,description:String,instructions:String,resources:[CapabilityTextResource],key:String=UUID().uuidString)async->Bool {
-  guard let client,owner != nil,!busy else{return false};let stamp=generation
+  guard let client,activeOwner,!busy else{return false};let stamp=generation
   do{_=try await client.importCapabilitySkill(name:name,description:description,instructions:instructions,resources:resources,key:key);guard current(stamp)else{return false};await reload();return true}
   catch{if current(stamp){self.error="The Skill wasn’t added. Check its text and relative resource paths."};return false}
  }
  func prepareReview()throws->CapabilityReview {
-  guard let owner,!loading,!busy,!stale else{throw WorkspaceError.server("Reload the current setup before reviewing this draft.")}
+  guard activeOwner,let owner,!loading,!busy,!stale else{throw WorkspaceError.server("Reload the current setup before reviewing this draft.")}
   let setup=effectiveDraft
   for selection in setup.connections{if library.connections.first(where:{$0.id==selection.id})?.isHostLocal==true && selection.allowHostLocal==true && !hostCatalogIsCurrent(connectionID:selection.id){throw WorkspaceError.server("The Mac capability catalog changed. Review its current catalog before applying unrelated edits.")};for name in selection.tools{guard let tool=library.connections.first(where:{$0.id==selection.id})?.tools.first(where:{$0.name==name}),selection.schemaHashes?[name]==tool.schemaHash else{throw WorkspaceError.server("A selected tool schema changed or has no reviewed version. Review its current definition before applying unrelated edits.")}}}
   return CapabilityReview(owner:owner.storageKey,agentID:agentID,revision:revision,workspaceRevision:workspaceRevision,mode:mode,setup:setup,catalog:library,affected:agentID==nil ? inheritingAgents:library.agents.filter{$0.id==agentID}.map(\.name))
  }
  func save(_ review:CapabilityReview)async->Bool {
-  guard !busy,!stale,let client,let owner,owner.storageKey==review.owner,review.agentID==agentID,review.revision==revision else{return false}
+  guard activeOwner,!busy,!stale,let client,let owner,owner.storageKey==review.owner,review.agentID==agentID,review.revision==revision else{return false}
   let stamp=generation;busy=true;error=nil
   defer{if current(stamp){busy=false}}
   do{

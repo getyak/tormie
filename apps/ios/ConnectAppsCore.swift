@@ -1,9 +1,9 @@
 import Foundation
 
 enum ConnectAppCategory:String,CaseIterable,Identifiable {
- case all,productivity,development,other
+ case forYou,all,productivity,development,other
  var id:String{rawValue}
- var label:String{switch self{case .all:"All";case .productivity:"Productivity";case .development:"Developer tools";case .other:"Other"}}
+ var label:String{switch self{case .forYou:"For You";case .all:"All";case .productivity:"Productivity";case .development:"Developer tools";case .other:"Other"}}
 }
 
 /// Presentation over authenticated service facts. Names and endpoint lookalikes
@@ -15,6 +15,14 @@ enum ConnectAppsCatalog {
  static func presets(_ values:[MCPConnectionPreset],category selected:ConnectAppCategory,query:String)->[MCPConnectionPreset] {
   values.filter{(selected == .all || category(presetID:$0.id)==selected) && matches(query,in:[$0.name,$0.description,detail($0)])}
    .sorted{left,right in if left.available != right.available{return left.available};return left.name.localizedStandardCompare(right.name) == .orderedAscending}
+ }
+ /// Curated by common use cases, never inferred from a person's records.
+ static func recommendations(_ values:[MCPConnectionPreset],query:String="")->[MCPConnectionPreset] {
+  let order=["notion","linear","github","context7","deepwiki"]
+  return order.compactMap{id in values.first{$0.id==id && $0.available && matches(query,in:[$0.name,$0.description,detail($0)])}}
+ }
+ static func recommendationReason(_ id:String)->String {
+  switch id{case "notion":"Bring pages into your notes.";case "linear":"Connect notes with project work.";case "github":"Keep code close to your ideas.";case "context7":"Find current library docs.";default:"Understand public repositories."}
  }
  static func connections(_ values:[MCPConnection],query:String)->[MCPConnection] {
   values.filter{matches(query,in:[$0.name,$0.url])}

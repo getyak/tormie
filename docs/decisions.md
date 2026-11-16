@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-16 — Connect Apps and conversational setup
+
+The owner selected a quiet app directory combined with AI setup in the existing conversation. For You starts with curated use cases rather than claiming inferred habits. Built-in notes and Skills remain separate from provider connections. An explicit goal produces a temporary, metadata-only draft; it never grants access or sends an ordinary message. Exact tools and immutable Skill versions are reviewed through existing Agent access settings, preserving existing grants. See [the approved direction](superpowers/specs/2026-11-16-connect-for-you-design.md). Implementation checks, service deployment and native distribution remain separate evidence.
+
 ## 2026-11-15 — Scoped iOS settings
 
 The owner approved a compact settings home with separate account, AI/permissions, connected apps/MCP, capture/voice, devices/sync, privacy/data and help modules. Preferences identify device, account or Agent scope. Provider consent, Agent grants and per-tool automatic execution remain independent. Natural-language configuration remains a later proposal. See [the approved design](superpowers/specs/2026-11-15-ios-settings-design.md); implementation and delivery evidence are recorded separately.

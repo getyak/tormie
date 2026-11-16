@@ -3,6 +3,8 @@ import SwiftUI
 struct CapabilitySettingsView:View {
  let store:WorkspaceStore
  var agentID:String?=nil
+ var proposal:SetupProposal?=nil
+ @State private var appliedProposal:UUID?
  @State private var model=CapabilitySetupModel()
  @State private var review:CapabilityReview?
  @State private var addingLink=false
@@ -78,7 +80,19 @@ struct CapabilitySettingsView:View {
    .sheet(item:$review){item in CapabilityReviewSheet(model:model,review:item,onSaved:{saved=true})}
    .sheet(isPresented:$addingLink){CapabilityLinkForm{model.draft.links.append($0)}}
    .sheet(isPresented:$addingSkill){CapabilitySkillForm(model:model)}
-   .task(id:(store.identity?.storageKey ?? "")+":"+(agentID ?? "workspace")){if model.isBound(owner:store.identity,agentID:agentID){await model.reload()}else{await model.activate(owner:store.identity,client:store.client,agentID:agentID)}}
+   .task(id:(store.connectionOwnerEpoch?.uuidString ?? "")+":"+(agentID ?? "workspace")){
+    review=nil
+    let workspace=store,owner=store.identity,epoch=store.connectionOwnerEpoch,expectedAgent=proposal?.context.agentID
+    await model.activate(owner:owner,client:store.client,agentID:agentID,ownerEpoch:epoch,ownerIsCurrent:{[weak workspace] in
+     guard let workspace,owner != nil,epoch != nil,workspace.identity==owner,workspace.connectionOwnerEpoch==epoch else{return false}
+     return expectedAgent==nil || workspace.selectedConversationAgentID==expectedAgent
+    })
+    guard let proposal,appliedProposal != proposal.id else{return}
+    guard store.connectionOwnerEpoch==proposal.context.epoch,store.selectedConversationAgentID==proposal.context.agentID else{model.error="This setup belongs to an earlier account session or Agent. Ask for a fresh suggestion.";return}
+    do{try model.applySuggestion(proposal);appliedProposal=proposal.id}catch{model.error=error.localizedDescription}
+   }
+   .onChange(of:store.selectedConversationAgentID){_,next in if let proposal,next != proposal.context.agentID{review=nil;model.deactivate()}}
+   .onChange(of:store.connectionOwnerEpoch){_,_ in review=nil;model.deactivate()}
    .onChange(of:phase){_,next in if next == .active{Task{await model.reload()}}}
  }
  private func connectionDetail(_ connection:CapabilityConnection)->String {
