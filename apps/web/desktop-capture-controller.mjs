@@ -1,0 +1,89 @@
+import {loadEditor} from './capture-workspace.mjs';
+import {createCaptureEditor} from './writing-editor.mjs';
+import {createCaptureMedia} from './capture-media.mjs';
+import {WorkspaceDelivery} from './workspace-delivery.mjs';
+import {identityKey,workspaceIdentity} from './workspace-drafts.mjs';
+import {icon} from './desktop-icons.mjs';
+import {findMentionQuery,selectMention,reconcileMentions,validateMentionEnvelope,mentionPickerMarkup} from './desktop-mentions.mjs';
+
+/** Persistent authoring surface: neither routing nor a feed update remounts it. */
+export function createDesktopCapture({root,host,onSaved=()=>{},onDiscuss=()=>{},onError=()=>{}}){
+ const identity=workspaceIdentity(host.getIdentity()),owner=identityKey(identity),key='desktop-capture-v1:'+(host.composerID||'main');
+ const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
+ let disposed=false,text='',revision=0,writes=Promise.resolve(),submission=null,saving=false,ready=false,recipients=[],mediaState={},sourceMode=true,mentionQuery=null,mentionIndex=0,composing=false,recipient='',mediaSignature='[]';
+ let envelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};
+ root.inert=true;
+ root.innerHTML='<section id="captureForm" class="capture" aria-label="Capture a note"><div data-capture-editor></div><div data-capture-media></div><div class="capture-footer"><div class="capture-tools" role="toolbar" aria-label="Note tools"></div><label class="desktop-capture-recipient"><span>After saving</span> <select aria-label="After saving"><option value="">Save only</option></select></label><button type="button" class="capture-save" data-capture-save>Save</button></div><p data-capture-status role="status"></p></section>';
+ const slot=root.querySelector('[data-capture-editor]'),mediaRoot=root.querySelector('[data-capture-media]'),tools=root.querySelector('.capture-tools'),select=root.querySelector('select'),save=root.querySelector('[data-capture-save]'),status=root.querySelector('[data-capture-status]');
+ const picker=document.createElement('div');picker.className='mention-anchor';slot.after(picker);
+ const queueRoot=document.createElement('details'),queueSummary=document.createElement('summary'),queueItems=document.createElement('div');queueRoot.className='desktop-pending-delivery';queueRoot.hidden=true;queueSummary.textContent='Pending saves on this device';queueRoot.append(queueSummary,queueItems);root.append(queueRoot);let queueSerial=0;
+ const store=host.drafts.forIdentity?.(identity)||host.drafts;
+ const recoveryRoot=document.createElement('details'),recoverySummary=document.createElement('summary'),findDrafts=document.createElement('button'),recoveryItems=document.createElement('div');recoverySummary.textContent='Other drafts on this device';findDrafts.type='button';findDrafts.textContent='Find other drafts';recoveryRoot.className='desktop-other-drafts';recoveryRoot.append(recoverySummary,findDrafts,recoveryItems);root.append(recoveryRoot);
+ findDrafts.onclick=async()=>{try{recoveryRoot.open=true;recoveryItems.replaceChildren();for(const draftKey of await store.keys('desktop-capture-v1:')){if(draftKey===key||draftKey.endsWith(':media'))continue;const value=await store.read(draftKey),originals=await store.read(draftKey+':media');if(!current())return;if(!value?.text&&!value?.submission&&!originals?.attachments?.length)continue;const active=await host.isComposerActive?.(draftKey.slice('desktop-capture-v1:'.length));if(!current())return;const row=document.createElement('article'),words=document.createElement('p'),recover=document.createElement('button');words.textContent=(value?.updatedAt?new Date(value.updatedAt).toLocaleString()+' · ':'')+(value?.text||'Original files')+' · '+(originals?.attachments?.length||0)+' files'+(active?' · Open in another tab':'');recover.type='button';recover.textContent='Recover this draft';recover.disabled=!!active;recover.onclick=async()=>{try{if(!current()||saving||composing||mediaState.recording||mediaState.pendingPermission)return;if(text||submission||media.attachments().length)throw Error('Keep or save this draft before recovering another one.');if(await host.isComposerActive?.(draftKey.slice('desktop-capture-v1:'.length)))throw Error('This draft is open in another tab.');if(!current())return;text=value?.text||'';revision++;envelope=value?.envelope||{recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};recipient=value?.recipient||'';submission=value?.submission||null;await store.save(key+':media',originals||{version:1,attachments:[]});await persist();if(!current())return;mountEditor(text);setAgents(recipients);await media.restore();if(current()){announce('Recovered copy on this device · not sent. The earlier draft is kept.');recoveryRoot.open=false;}}catch(error){if(current())announce(error.message);}};row.append(words,recover);recoveryItems.append(row);}if(current()&&!recoveryItems.children.length)recoveryItems.textContent='No other unfinished drafts for this account.';}catch(error){if(current())announce(error.message);}};
+ function announce(value){if(current())status.textContent=value;}
+ function persist(){const value={text,revision,envelope,recipient,updatedAt:new Date().toISOString(),submission,key:crypto.randomUUID()};writes=writes.catch(()=>{}).then(()=>store.save(key,value));writes.catch(error=>{announce('This draft was not confirmed on this device. Keep the editor open.');onError(error);});return writes;}
+ const editor=createCaptureEditor({owner:()=>current()?{key:owner,generation:identity.generation}:null,inputID:'desktop-capture',accessibilityName:'New record',change:()=>{},authored:info=>{if(!current()||!ready||info?.isComposing)return;const next=editor.read()??text;envelope=reconcileMentions(text,next,envelope);text=next;mentionQuery=info?.collapsed?findMentionQuery(text,info.caret,info):null;mentionIndex=0;renderPicker();updateLabel();revision++;void persist();},save:()=>void submit(),modeChanged:(source,initialized)=>{sourceMode=source;if(initialized||!window.Vditor)root.dataset.editorReady='true';tools.querySelector('[data-source]')?.setAttribute('aria-pressed',String(source));}});
+ const mountEditor=value=>{const anchor=document.createElement('div');slot.append(anchor);editor.mount(anchor,{key:owner,generation:identity.generation},value);};
+ function commitComposition(){if(!current()||!ready)return;const next=editor.read()??text;envelope=reconcileMentions(text,next,envelope);text=next;mentionQuery=null;renderPicker();revision++;void persist();}
+ slot.addEventListener('compositionstart',()=>{composing=true;save.disabled=true;});
+ slot.addEventListener('compositionend',()=>{composing=false;queueMicrotask(()=>{commitComposition();if(current())save.disabled=saving||!!(mediaState.recording||mediaState.pendingPermission);});});
+ const media=createCaptureMedia({getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,draftKey:key+':media',compact:false,deferTranscription:true,exportFile:host.exportFile,liveCaptions:typeof host.liveCaptions==='function'?host.liveCaptions():host.liveCaptions,onChange:(_items,state)=>{mediaState=state;save.disabled=saving||composing||state.recording||state.pendingPermission;const signature=JSON.stringify(_items.map(item=>[item.id,item.transcriptionRequested===true,item.transcript?.text]));if(ready&&signature!==mediaSignature)revision++;mediaSignature=signature;},onError:error=>{announce(error.message);onError(error);}});
+ media.mount(mediaRoot);const unbind=media.bindInput(slot);
+ const delivery=WorkspaceDelivery({getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,onChange:event=>{
+  if(!current())return;
+  void refreshQueue();
+  if(event.type==='saved'&&event.item?.kind==='record'){
+   announce('Saved to your account.');onSaved(event.receipt.record);
+   if(event.item.body.meta?.desktop_discuss_agent)onDiscuss(event.receipt.record,event.item.body.meta.desktop_discuss_agent);
+  }
+  if(event.type==='failed')announce(event.item?.error?.message||'Saved on this device. Account delivery did not finish.');
+  if(event.type==='feedback'||event.type==='transcription')onSaved(event.item?.receipt?.record);
+ }});
+ async function refreshQueue(){const serial=++queueSerial;try{const items=(await delivery.list()).filter(item=>item.kind==='record');if(!current()||serial!==queueSerial)return;queueRoot.hidden=!items.length;queueSummary.textContent=items.length+' pending '+(items.length===1?'save':'saves')+' on this device';queueItems.replaceChildren();for(const item of items){const row=document.createElement('article'),title=document.createElement('strong'),words=document.createElement('p');title.textContent=item.status==='failed'?'Account delivery needs review':'Queued on this device';words.textContent=item.body.text.slice(0,300);row.append(title,words);if(item.error){const error=document.createElement('p');error.textContent=item.error.message;row.append(error);}const retry=document.createElement('button');retry.type='button';retry.textContent='Retry unchanged save';retry.onclick=async()=>{if(!current())return;await delivery.retry(item.id);void delivery.flush().catch(error=>announce(error.message));};row.append(retry);if(item.body.text){const download=document.createElement('button');download.type='button';download.textContent='Download original text';download.onclick=()=>{if(current())host.exportFile({blob:new Blob([item.body.text],{type:'text/plain;charset=utf-8'}),filename:'tormie-retained-note.txt',isCurrent:current});};row.append(download);}for(const original of item.media||[]){if(!(original.blob instanceof Blob))continue;const download=document.createElement('button');download.type='button';download.textContent='Download '+original.filename;download.onclick=()=>{if(current())host.exportFile({blob:original.blob,filename:original.filename,isCurrent:current});};row.append(download);}queueItems.append(row);}}catch(error){if(current())announce(error.message);}}
+ for(const [label,symbol,action] of [['Add a tag','hash',()=>editor.insert('tag')],['Bold','type',()=>editor.insert('bold')],['Add a list','records',()=>editor.insert('list')],['Add an image or file','image',()=>media.chooseFiles()],['Markdown source','code',()=>{editor.toggleSource();if(sourceMode)mountEditor(text);}]]){
+  const button=document.createElement('button');button.type='button';button.className='icon-button';button.setAttribute('aria-label',label);button.title=label;button.innerHTML=icon(symbol,18);if(symbol==='code')button.dataset.source='';button.onclick=action;tools.append(button);
+ }
+ function updateLabel(){save.textContent=recipient==='rules'?'Save with rules':envelope.recipient_agent_ids.length>1?'Save & ask separately':envelope.recipient_agent_ids.length?'Save & ask':'Save';}
+ const choices=()=>recipients.filter(agent=>!mentionQuery?.query||agent.name.toLowerCase().includes(mentionQuery.query.toLowerCase()));
+ function renderPicker(){picker.innerHTML=mentionQuery?mentionPickerMarkup(choices(),mentionIndex,'capture',envelope.recipient_agent_ids):'';}
+ function choose(id){const agent=recipients.find(a=>a.id===id);if(!agent||!mentionQuery)return;const next=selectMention(text,mentionQuery,agent,envelope),value=editor.replaceMention(mentionQuery,next.replacement);if(value===null)return;envelope=reconcileMentions(next.text,value,next);text=value;envelope.dispatch_mode=envelope.recipient_agent_ids.length>1?'separate':'single';mentionQuery=null;recipient=envelope.recipient_agent_ids.length===1?envelope.recipient_agent_ids[0]:'';select.value=recipient;renderPicker();updateLabel();revision++;void persist();}
+ picker.onclick=event=>{const button=event.target.closest('[data-action="select-mention"]');if(button){event.preventDefault();event.stopPropagation();choose(button.dataset.id);}};
+ root.addEventListener('keydown',event=>{if(!mentionQuery||event.isComposing)return;const agents=choices();if(event.key==='Escape'){mentionQuery=null;renderPicker();event.preventDefault();event.stopPropagation();}else if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();event.stopPropagation();mentionIndex=(mentionIndex+(event.key==='ArrowDown'?1:agents.length-1))%Math.max(agents.length,1);renderPicker();}else if(event.key==='Enter'&&agents[mentionIndex]){event.preventDefault();event.stopPropagation();choose(agents[mentionIndex].id);}},true);
+ select.onchange=()=>{recipient=select.value;envelope={recipient_agent_ids:select.value&&select.value!=='rules'?[select.value]:[],mentions:[],dispatch_mode:select.value&&select.value!=='rules'?'single':'none'};mentionQuery=null;renderPicker();revision++;updateLabel();void persist();};
+ save.onclick=()=>void submit();
+ async function submit(){
+  if(!current()||saving||!ready||composing||mediaState.recording||mediaState.pendingPermission)return;
+  const value=text;if(!value.trim()&&!media.attachments().length&&!submission)return;
+  saving=true;save.disabled=true;
+  try{
+   if(!submission){const intent=validateMentionEnvelope(value,envelope,recipients);if(intent.recipient_agent_ids.some(id=>recipients.find(agent=>agent.id===id)?.enabled===false))throw Error('A selected Agent is unavailable. Choose another Agent or Save only.');if(media.attachments().length&&intent.recipient_agent_ids.some(id=>recipients.find(a=>a.id===id)?.location==='mac'))throw Error('Save these originals first, then invite the Mac Agent from their saved note.');submission={body:{id:crypto.randomUUID(),text:value,captured_at:new Date().toISOString(),meta:{source:host.source||'web'}},key:crypto.randomUUID(),media:media.attachments(),askFeedback:!!value.trim()&&intent.recipient_agent_ids.length>0,feedbackAgents:intent.recipient_agent_ids,intent:{...intent,reception:recipient==='rules'?'rules':intent.recipient_agent_ids.length?'manual':'none'},targetRevision:revision};}
+   const frozen=submission;await persist();await media.settle();if(!current())return;
+   let localReceipt;
+   if(host.captureSubmit&&!frozen.media.length){localReceipt=await host.captureSubmit(frozen);if(!current())return;if(!localReceipt?.record?.id||localReceipt.record.text!==frozen.body.text)throw Error('The original save was not confirmed. Retry this unchanged save.');onSaved(localReceipt.record,{scope:'device'});}
+   else await delivery.enqueueRecord(frozen);if(!current())return;
+   if(revision===frozen.targetRevision&&text===frozen.body.text){text='';editor.clear();recipient='';select.value='';envelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};updateLabel();}
+   for(const original of frozen.media)await media.remove(original.id);
+   submission=null;await persist();if(!current())return;
+   announce(localReceipt?'Original saved on this Mac · syncing with your account.':'Saved on this device · queued for sync.');if(!localReceipt)void delivery.flush().catch(error=>announce(error.message));
+  }catch(error){if(current()){announce(error.message||'Save was not confirmed. Your original is kept.');onError(error);}}
+  finally{if(current()){saving=false;save.disabled=!!(mediaState.recording||mediaState.pendingPermission);}}
+ }
+ function setAgents(agents){
+  if(!current())return;recipients=agents;
+  select.replaceChildren(new Option('Save only',''),...(host.receivingRules?[new Option('Receiving rules on this Mac','rules')]:[]),...agents.map(agent=>Object.assign(new Option('Brief reply from '+agent.name,agent.id),{disabled:agent.enabled===false})));
+  if(recipient&&!Array.from(select.options).some(option=>option.value===recipient))select.add(Object.assign(new Option('Selected Agent unavailable',recipient),{disabled:true}));select.value=recipient;updateLabel();
+ }
+ const initialization=(async()=>{
+  let saved=await store.read(key);
+  if(!saved)for(const legacy of host.captureDraftKeys||[]){const previous=await store.read(legacy);if(previous?.text){saved={...previous,revision:0};break;}}
+  if(!current())return;
+  await loadEditor();if(!current())return;
+  text=saved?.text||'';revision=saved?.revision||0;submission=saved?.submission||null;envelope=saved?.envelope||envelope;
+  mountEditor(text);await media.restore();if(!current())return;
+  ready=true;root.inert=false;root.dataset.captureReady='true';recipient=saved?.recipient||'';setAgents(recipients);
+  if(submission)announce('An unfinished save is kept. Save retries the same original.');
+  void delivery.flush().catch(error=>announce(error.message));
+  void refreshQueue();
+ })().catch(error=>{announce('Draft recovery did not finish. Keep this editor open.');onError(error);});
+ return {setAgents,ready:initialization,focus:()=>editor.focus(),flush:()=>delivery.flush().catch(error=>announce(error.message)),async prepareClose(){await initialization;if(mediaState.recording||mediaState.pendingPermission)await media.stopRecording();await media.settle();await writes;},dispose(){disposed=true;unbind();delivery.dispose();media.dispose();editor.dispose();root.replaceChildren();}};
+}

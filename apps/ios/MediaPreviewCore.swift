@@ -28,7 +28,7 @@ enum MediaPreviewError: LocalizedError, Equatable {
   }
 }
 
-struct MediaThumbnail: Sendable {
+struct MediaThumbnail: Codable, Sendable {
   let data: Data
   let pixelWidth: Int
   let pixelHeight: Int
@@ -139,7 +139,7 @@ enum MediaPreviewDecoder {
 }
 
 actor MediaPreviewCache {
-  static let shared = MediaPreviewCache()
+  static let shared = MediaPreviewCache(diskDirectory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("TormieImagePreviews-v1", isDirectory: true))
   struct Statistics: Sendable {
     let entryCount: Int
     let totalBytes: Int
@@ -151,6 +151,7 @@ actor MediaPreviewCache {
   }
   private struct Waiter {
     let id: UUID
+    let key: MediaPreviewKey
     let continuation: CheckedContinuation<Void, Error>
   }
   private var entries: [MediaPreviewKey: Entry] = [:]
@@ -158,10 +159,18 @@ actor MediaPreviewCache {
   private var clock: UInt64 = 0
   private let byteBudget: Int
   private let maximumDownloadBytes: Int
-  private var loading = false
+  private var activeKeys = Set<MediaPreviewKey>()
+  private let maximumConcurrentLoads: Int
+  private let diskDirectory: URL?
+  private let diskBudget: Int
+  private var ownerGenerations: [String: UInt64] = [:]
   private var waiters: [Waiter] = []
 
-  init(byteBudget: Int = 16 * 1024 * 1024, maximumDownloadBytes: Int = 8 * 1024 * 1024) {
+  init(byteBudget: Int = 16 * 1024 * 1024, maximumDownloadBytes: Int = 8 * 1024 * 1024,
+    maximumConcurrentLoads: Int = 3, diskDirectory: URL? = nil, diskBudget: Int = 64 * 1024 * 1024) {
+    self.maximumConcurrentLoads = max(1, min(3, maximumConcurrentLoads))
+    self.diskDirectory = diskDirectory
+    self.diskBudget = max(0, min(diskBudget, 64 * 1024 * 1024))
     self.byteBudget = max(0, min(byteBudget, 16 * 1024 * 1024))
     self.maximumDownloadBytes = max(1, min(maximumDownloadBytes, 8 * 1024 * 1024))
   }
@@ -171,18 +180,29 @@ actor MediaPreviewCache {
   func thumbnail(for key: MediaPreviewKey, fetch: @Sendable () async throws -> Data) async throws -> MediaThumbnail {
     try Task.checkCancellation()
     if let cached = cached(key) { return cached }
-    // Only one original is fetched/decoded at a time; a long list cannot start
-    // an unbounded number of simultaneous 8 MiB downloads.
-    try await acquireLoad()
-    defer { releaseLoad() }
+    let generation = ownerGenerations[key.ownerKey, default: 0]
+    try await acquireLoad(key)
+    defer { releaseLoad(key) }
+    guard generation == ownerGenerations[key.ownerKey, default: 0] else { throw CancellationError() }
     try Task.checkCancellation()
     if let cached = cached(key) { return cached }
+    if let disk = readDisk(key) {
+      retain(disk, for: key)
+      return disk
+    }
     let original = try await fetch()
     try Task.checkCancellation()
+    guard generation == ownerGenerations[key.ownerKey, default: 0] else { throw CancellationError() }
     guard original.count <= maximumDownloadBytes else { throw PreviewReadError.tooLarge }
     let thumbnail = try MediaPreviewDecoder.thumbnail(from: original)
     try Task.checkCancellation()
-    guard thumbnail.data.count <= byteBudget else { return thumbnail }
+    writeDisk(thumbnail, for: key)
+    retain(thumbnail, for: key)
+    return thumbnail
+  }
+  private func retain(_ thumbnail: MediaThumbnail, for key: MediaPreviewKey) {
+    guard thumbnail.data.count <= byteBudget else { return }
+    if let old = entries.removeValue(forKey: key) { totalBytes -= old.thumbnail.data.count }
     while totalBytes + thumbnail.data.count > byteBudget,
       let oldest = entries.min(by: { $0.value.lastUse < $1.value.lastUse })?.key {
       if let removed = entries.removeValue(forKey: oldest) { totalBytes -= removed.thumbnail.data.count }
@@ -190,7 +210,6 @@ actor MediaPreviewCache {
     clock &+= 1
     entries[key] = Entry(thumbnail: thumbnail, lastUse: clock)
     totalBytes += thumbnail.data.count
-    return thumbnail
   }
   private func cached(_ key: MediaPreviewKey) -> MediaThumbnail? {
     guard var entry = entries[key] else { return nil }
@@ -199,13 +218,13 @@ actor MediaPreviewCache {
     entries[key] = entry
     return entry.thumbnail
   }
-  private func acquireLoad() async throws {
+  private func acquireLoad(_ key: MediaPreviewKey) async throws {
     try Task.checkCancellation()
-    if !loading { loading = true; return }
+    if activeKeys.count < maximumConcurrentLoads && !activeKeys.contains(key) { activeKeys.insert(key); return }
     let id = UUID()
     try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
-        waiters.append(Waiter(id: id, continuation: continuation))
+        waiters.append(Waiter(id: id, key: key, continuation: continuation))
       }
     } onCancel: {
       Task { await self.cancelWaiter(id) }
@@ -215,8 +234,72 @@ actor MediaPreviewCache {
     guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
     waiters.remove(at: index).continuation.resume(throwing: CancellationError())
   }
-  private func releaseLoad() {
-    if waiters.isEmpty { loading = false }
-    else { waiters.removeFirst().continuation.resume() }
+  private func releaseLoad(_ key: MediaPreviewKey) {
+    activeKeys.remove(key)
+    while activeKeys.count < maximumConcurrentLoads,
+      let index = waiters.firstIndex(where: { !activeKeys.contains($0.key) }) {
+      let waiter = waiters.remove(at: index)
+      activeKeys.insert(waiter.key)
+      waiter.continuation.resume()
+    }
+  }
+  private func digest(_ value: String) -> String {
+    SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+  }
+  private func diskURL(_ key: MediaPreviewKey) -> URL? {
+    diskDirectory?.appendingPathComponent(digest(key.ownerKey), isDirectory: true)
+      .appendingPathComponent(digest(key.assetID + ":" + key.versionHash) + ".json")
+  }
+  private func readDisk(_ key: MediaPreviewKey) -> MediaThumbnail? {
+    guard let url = diskURL(key),
+      let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+      size > 0, size <= 3 * 1024 * 1024,
+      let data = try? Data(contentsOf: url),
+      let value = try? JSONDecoder().decode(MediaThumbnail.self, from: data),
+      value.data.count <= maximumDownloadBytes,
+      let verified = try? MediaPreviewDecoder.thumbnail(from: value.data) else { return nil }
+    try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+    return verified
+  }
+  private func writeDisk(_ thumbnail: MediaThumbnail, for key: MediaPreviewKey) {
+    guard diskBudget > 0, let url = diskURL(key),
+      let data = try? JSONEncoder().encode(thumbnail), data.count <= diskBudget else { return }
+    let manager = FileManager.default
+    do {
+      try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+        attributes: [.posixPermissions: 0o700])
+      try data.write(to: url, options: .atomic)
+      try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+      #if os(iOS)
+      try manager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
+      #endif
+      var root = diskDirectory!
+      var values = URLResourceValues(); values.isExcludedFromBackup = true
+      try root.setResourceValues(values)
+      trimDisk()
+    } catch { /* A cache failure never loses an original or fails display. */ }
+  }
+  private func trimDisk() {
+    guard let diskDirectory,
+      let iterator = FileManager.default.enumerator(at: diskDirectory,
+        includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey], options: [.skipsHiddenFiles]) else { return }
+    var files: [(URL, Int, Date)] = []
+    for case let url as URL in iterator {
+      if let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
+        values.isRegularFile == true { files.append((url, values.fileSize ?? 0, values.contentModificationDate ?? .distantPast)) }
+    }
+    var total = files.reduce(0) { $0 + $1.1 }
+    for file in files.sorted(by: { $0.2 < $1.2 }) where total > diskBudget {
+      if (try? FileManager.default.removeItem(at: file.0)) != nil { total -= file.1 }
+    }
+  }
+  func clear(ownerKey: String) {
+    ownerGenerations[ownerKey, default: 0] &+= 1
+    for key in entries.keys.filter({ $0.ownerKey == ownerKey }) {
+      if let value = entries.removeValue(forKey: key) { totalBytes -= value.thumbnail.data.count }
+    }
+    if let directory = diskDirectory?.appendingPathComponent(digest(ownerKey), isDirectory: true) {
+      try? FileManager.default.removeItem(at: directory)
+    }
   }
 }

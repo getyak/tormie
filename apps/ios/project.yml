@@ -54,6 +54,8 @@ targets:
       - path: AgentConnectionsCore.swift
       - path: AgentConnectionsModel.swift
       - path: AgentConnectionsViews.swift
+      - path: ConnectAppsCore.swift
+      - path: ConnectAppsView.swift
       - path: CapabilityCore.swift
       - path: CapabilitySetupModel.swift
       - path: CapabilitySettingsView.swift
@@ -97,6 +99,8 @@ targets:
       - path: VoiceWaveform.swift
       - path: ChatComposerMedia.swift
       - path: RecordTrashViews.swift
+      - path: AppSettings.swift
+      - path: AccountSettings.swift
       - path: LiveSheets.swift
       - path: build/release-resources/Assets.xcassets
         buildPhase: resources

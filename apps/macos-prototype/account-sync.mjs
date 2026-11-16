@@ -53,7 +53,7 @@ export function mergeRemoteRecord(store, remote, seq = null, {authoritative=fals
 export class AccountSync {
   constructor({ directory, activate, changed, checked = async () => {}, removed = async () => {}, vault, origin, request, startDemo = false }) {
     this.directory = directory; this.activate = activate; this.changed = changed; this.checked = checked; this.removed = removed; this.origin = serviceOrigin(origin || process.env.TORMIE_SERVICE_URL || defaultServiceOrigin);
-    this.request = request || serviceRequest; this.vault = vault || new SessionVault(process.env.TORMIE_KEYCHAIN_HELPER, this.origin);
+    this.request = request || serviceRequest; this.vault = vault || new SessionVault(process.env.TORMIE_KEYCHAIN_HELPER, this.origin, {namespace:process.env.TORMIE_SESSION_NAMESPACE});
     this.settingsPath = join(directory, 'account-state.json'); this.settings = existsSync(this.settingsPath) ? JSON.parse(readFileSync(this.settingsPath, 'utf8')) : { mode: startDemo ? 'demo' : 'signed_out', requiresSignIn: false };
     this.epoch = 0; this.session = null; this.store = null; this.controller = new AbortController(); this.vaultQueue = Promise.resolve(); this.syncing = false;
     this.providers = {}; this.configurationLoading = true; this.status = this.settings.mode === 'demo' ? 'demo' : 'restoring'; this.syncStatus = 'idle'; this.error = null; this.oauthAttempt = null;

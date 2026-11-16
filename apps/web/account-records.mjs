@@ -1,5 +1,5 @@
 import {voiceStateLabel} from './voice-player.mjs';
-import { escapeHTML as esc } from './api.mjs';
+import { escapeHTML as esc, supportsImagePreview } from './api.mjs';
 import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 
 // Keep raw metadata spelling in the source; only supported paths become navigation.
@@ -183,7 +183,8 @@ export function createAccountRecords({ root, request, getIdentity, drafts, shari
     voiceTimer=setTimeout(async()=>{try{const fresh=await call('/records/'+result.record.id+'/transcription',{},token);if(!valid(token))return;if(fresh.record?.id===result.record.id&&fresh.record.version>=result.record.version){const followLatest=selectedVersion===result.record.version;result={...result,record:fresh.record};if(followLatest){selectedVersion=fresh.record.version;selected=fresh.record;}onChanged(fresh.record);render();}watchVoice(token);}catch{if(valid(token))status('Saved words retained. Reopen to check transcription.');}},2000);
   }
   async function inspectAsset(asset, download = false) {
-    const token = revision, blob = await call('/assets/' + encodeURIComponent(asset.id), { responseType: 'blob' }, token);
+    const token = revision, preview = !download && capabilities.image_previews === true && supportsImagePreview(asset.mime_type);
+    const blob = await call('/assets/' + encodeURIComponent(asset.id) + (preview ? '/preview?size=1600' : ''), { responseType: 'blob' }, token);
     if (!(blob instanceof Blob)) throw new Error('Original file download was not confirmed.');
     if (!valid(token)) return;
     const url = URL.createObjectURL(blob); urls.add(url);
@@ -192,9 +193,10 @@ export function createAccountRecords({ root, request, getIdentity, drafts, shari
       else { const link = document.createElement('a'); link.href = url; link.download = asset.filename || 'original'; link.click(); }
       return;
     }
-    const viewer = document.createElement('dialog'); viewer.className = 'ar-media-viewer'; viewer.setAttribute('aria-label', 'Original file viewer');
+    const viewer = document.createElement('dialog'); viewer.className = 'ar-media-viewer'; viewer.setAttribute('aria-label', preview ? 'Image preview viewer' : 'Original file viewer');
     const mime = asset.mime_type || blob.type, raster = /^image\/(png|jpeg|gif|webp|avif|bmp)$/i.test(mime), playable = /^(audio|video)\//.test(mime);
-    viewer.innerHTML = `<header><h2>${esc(asset.filename || 'Original file')}</h2><button type="button" data-viewer-close>Close original</button></header>${raster ? '<label>Image zoom<input type="range" aria-label="Image zoom" min="100" max="300" step="25" value="100"></label><div class="ar-image-stage"><img alt="Original saved image"></div>' : playable ? `<${mime.startsWith('audio/') ? 'audio' : 'video'} controls preload="metadata"></${mime.startsWith('audio/') ? 'audio' : 'video'}>` : '<p>This file has no inline preview. Download the original to open it in an appropriate app.</p>'}`;
+    viewer.innerHTML = `<header><h2>${esc(asset.filename || 'Original file')}</h2><button type="button" data-viewer-close>Close original</button></header>${raster ? '<label>Image zoom<input type="range" aria-label="Image zoom" min="100" max="300" step="25" value="100"></label><div class="ar-image-stage"><img alt="Saved image preview"></div>' : playable ? `<${mime.startsWith('audio/') ? 'audio' : 'video'} controls preload="metadata"></${mime.startsWith('audio/') ? 'audio' : 'video'}>` : '<p>This file has no inline preview. Download the original to open it in an appropriate app.</p>'}`;
+    if (preview) { const downloadButton = document.createElement('button'); downloadButton.type = 'button'; downloadButton.textContent = 'Download original'; downloadButton.onclick = () => { void inspectAsset(asset, true).catch(error => { if(valid(token))status(error.message); }); }; viewer.querySelector('header').append(downloadButton); }
     root.append(viewer); viewers.add(viewer);
     const close = () => { viewer.querySelector('audio,video')?.pause(); viewer.remove(); viewers.delete(viewer); URL.revokeObjectURL(url); urls.delete(url); };
     viewer.querySelector('[data-viewer-close]').onclick = close; viewer.addEventListener('cancel', event => { event.preventDefault(); close(); });

@@ -306,6 +306,7 @@ test('an initial note-grounded run receives exact citation rules before any sour
   assert.match(rules,/\[short label\]\(#tormie-source\/UUID\/VERSION\/COORDINATE\)/);
   assert.match(rules,/Search and group candidates are not inspected evidence/);
   assert.match(rules,/requires note-grounded answers/);
+  assert.match(rules,/A brief greeting needs no note lookup or citation/);
 });
 
 test('reaction context obeys causal ordering and binds inherited source deletion checks',t=>{

@@ -15,12 +15,14 @@ swiftc -swift-version 5 -O -framework Cocoa -framework WebKit -framework Authent
 swiftc -swift-version 5 -O -framework Security "$source_root/SessionVault.swift" -o "$bundle_path/Contents/Resources/TormieSessionVault"
 swiftc -swift-version 5 -O -parse-as-library -framework Cocoa "$source_root/UninstallHelper.swift" -o "$bundle_path/Contents/Resources/TormieUninstall"
 cp "$source_root/"*.mjs "$source_root/pi-guard.ts" "$bundle_path/Contents/Resources/prototype/"
-mkdir -p "$bundle_path/Contents/packages/capabilities"
-cp "$source_root/../../packages/capabilities/tool-alias.mjs" "$bundle_path/Contents/packages/capabilities/"
+"$node_path" "$source_root/package-shared-capabilities.mjs" "$bundle_path/Contents/packages/capabilities"
 cp -R "$source_root/web" "$source_root/skills" "$bundle_path/Contents/Resources/prototype/"
 "$node_path" "$source_root/package-cards.mjs" "$bundle_path/Contents/Resources/prototype/card-tool-catalog.json"
 # Package the common studio from its owning source; there is no Mac fork.
 for common_file in capability-settings.mjs capability-settings.css inline-note-media.mjs chat-keyboard.mjs record-trash.mjs record-trash.css voice-player.mjs voice-player.css record-tags.mjs desktop-card-menu.mjs desktop-card-menu.css desktop-view.mjs desktop-surface.css desktop-sidebar.mjs desktop-discussion.mjs desktop-capture.mjs desktop-inline-editor.mjs desktop-tags.mjs desktop-icons.mjs desktop-sidebar.css desktop-discussion.css desktop-inline.css desktop-writing.css desktop-tags.css workspace-chat-tools.mjs workspace-reminders.mjs account-onboarding.mjs api.mjs share-core.mjs share-studio.mjs card-citations.mjs card-citations.css insight-sources.mjs card-citation-read.mjs workspace-markdown.mjs writing-editor.mjs writing-editor.css desktop-workspace.mjs desktop-workspace.css browser-workspace-host.mjs capture-media.mjs capture-media.css workspace-drafts.mjs workspace-delivery.mjs workspace-conversations.mjs reply-excerpt.mjs account-conversation.mjs account-conversation.css capture-workspace.mjs capture-workspace.css agent-workspace.mjs agent-workspace.css account-records.mjs account-records.css account-privacy.mjs account-settings.mjs account-settings-view.mjs account-settings.css account-devices.mjs account-devices.css live-caption-host.mjs; do
+  cp "$source_root/../web/$common_file" "$bundle_path/Contents/Resources/prototype/web/$common_file"
+done
+"$node_path" -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).join("\n")+"\n")' "$source_root/../web/desktop-assets.json" | while IFS= read -r common_file; do
   cp "$source_root/../web/$common_file" "$bundle_path/Contents/Resources/prototype/web/$common_file"
 done
 mkdir -p "$bundle_path/Contents/Resources/prototype/web/design"
@@ -53,9 +55,12 @@ bundle=Path(sys.argv[1])
 import shutil, os
 runtime={'node':'runtime/node','pi':''}
 runtime['service']=sys.argv[5]
+if sys.argv[4]: runtime['data']=sys.argv[4]
+if os.environ.get('TORMIE_SESSION_NAMESPACE'): runtime['sessionNamespace']=os.environ['TORMIE_SESSION_NAMESPACE']
 (bundle/'Contents/Resources/runtime.json').write_text(json.dumps(runtime))
 with (bundle/'Contents/Info.plist').open('wb') as f:
     plistlib.dump({'CFBundleName':'Tormie','CFBundleDisplayName':'Tormie','CFBundleIconFile':'Tormie.icns','CFBundleExecutable':'TormiePiPrototype','CFBundleIdentifier':'com.cubxxw.tormie.pi-prototype','CFBundleURLTypes':[{'CFBundleURLName':'com.cubxxw.tormie.records','CFBundleURLSchemes':['tormie']}],'CFBundleVersion':os.environ.get('TORMIE_MAC_BUILD','3'),'CFBundleShortVersionString':os.environ.get('TORMIE_MAC_VERSION','0.2.0'),'CFBundlePackageType':'APPL','LSMinimumSystemVersion':'14.0','NSHighResolutionCapable':True,'NSMicrophoneUsageDescription':'Record original audio when you choose voice capture.','NSCameraUsageDescription':'Record original video when you choose video capture.','NSLocationUsageDescription':'Add your current location to a note when you choose to.','NSAppTransportSecurity':{'NSAllowsLocalNetworking':True}},f)
 PY
+"$node_path" "$source_root/package-cli.mjs" "$bundle_path"
 codesign --force --deep --sign - "$bundle_path" >/dev/null 2>&1
 echo "$bundle_path"

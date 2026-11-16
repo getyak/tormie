@@ -37,9 +37,10 @@ export async function startCapabilityBridge({directory,connections=[],skills=[],
  }
  const progressive=catalog.size>32||Buffer.byteLength(JSON.stringify([...catalog.values()]))>32768;
  const frozenSkills=structuredClone(skills),metadata=selectedSkillMetadata(frozenSkills),toolNames=[...(progressive?discoveryTools.map(tool=>tool.name):catalog.keys()),...(skills.length?skillTools.map(tool=>tool.name):[])];
- const socketPath=join(directory,'c.sock'),sessions=new Set();let closed=false,cancelled=false,lease,deliveryAcknowledged=false;
+ const socketPath=join(directory,'c'),sessions=new Set();let closed=false,cancelled=false,lease,deliveryAcknowledged=false;
  const request=input=>{if(closed)throw new Error('This capability run stopped.');return broker({...input,runId});};
  const cancel=async detail=>{if(cancelled||closed)return;cancelled=true;try{await onCancel({runId,...detail});}finally{await close();}};
+ if(Buffer.byteLength(socketPath)>(process.platform==='darwin'?103:107))throw new Error('The private capability socket path is too long. Use a shorter temporary directory.');
  const check=async()=>{const result=await validateInvocationContext(()=>request({operation:'context-check'}));if(result?.valid===false)throw new Error('This invocation lease is no longer valid.');return result;};
  const validate=async()=>{try{await check();}catch(error){const timer=setTimeout(()=>void cancel({reason:'lease-validation-failed'}),10);timer.unref();throw error;}};
  const describe=async alias=>{
@@ -92,8 +93,10 @@ export async function startCapabilityBridge({directory,connections=[],skills=[],
    }catch(error){const result=errorResult(error);if(event)onEvent({type:'tool_execution_end',...event,isError:true,result});return result;}finally{extra.signal.removeEventListener('abort',abort);}
   });mcp.onerror=()=>{};void mcp.connect(transport).catch(()=>socket.destroy());
  });listener.maxConnections=2;
- await new Promise((resolve,reject)=>{listener.once('error',reject);listener.listen(socketPath,resolve);});chmodSync(socketPath,0o600);
- lease=startInvocationLease({validate:check,onFailure:()=>cancel({reason:'lease-validation-failed'}),intervalMs:leaseIntervalMs});
+ let bound=false;
+ try{await new Promise((resolve,reject)=>{listener.once('error',reject);listener.listen(socketPath,resolve);});bound=true;chmodSync(socketPath,0o600);
+  lease=startInvocationLease({validate:check,onFailure:()=>cancel({reason:'lease-validation-failed'}),intervalMs:leaseIntervalMs});
+ }catch(error){closed=true;lease?.stop();for(const {socket,mcp} of sessions){socket.destroy();await mcp.close().catch(()=>{});}sessions.clear();if(listener.listening)await new Promise(resolve=>listener.close(resolve));if(bound)await unlink(socketPath).catch(()=>{});throw error;}
  async function close(){if(closed)return;closed=true;lease?.stop();for(const {socket,mcp} of sessions){socket.destroy();await mcp.close().catch(()=>{});}sessions.clear();await new Promise(resolve=>listener.close(resolve));await unlink(socketPath).catch(error=>{if(error.code!=='ENOENT')throw error;});}
  return {socketPath,toolNames,get deliveryAcknowledged(){return deliveryAcknowledged;},manifest:[...catalog].map(([alias,{connectionId,name,schemaHash}])=>({alias,connectionId,name,schemaHash})),get closed(){return closed;},close};
 }
