@@ -19,6 +19,7 @@ codesign --force --sign - "$TORMIE_PROOF_DIR/ShareProof.app"
 xcrun simctl boot "$IOS_SIMULATOR_ID" 2>/dev/null || true
 xcrun simctl bootstatus "$IOS_SIMULATOR_ID" -b
 xcrun simctl install "$IOS_SIMULATOR_ID" "$TORMIE_PROOF_DIR/ShareProof.app"
+trap 'xcrun simctl terminate "$IOS_SIMULATOR_ID" com.tormie.qa.shareproof 2>/dev/null || true; xcrun simctl uninstall "$IOS_SIMULATOR_ID" com.tormie.qa.shareproof 2>/dev/null || true' EXIT
 if [ "${2:-}" = "--long-preview" ]; then
   SIMCTL_CHILD_TORMIE_SHARE_PROOF_LONG=1 xcrun simctl launch "$IOS_SIMULATOR_ID" com.tormie.qa.shareproof
 else
@@ -33,7 +34,8 @@ while [ ! -f "$TORMIE_PROOF_CONTAINER/Documents/native-proof.json" ]; do
 done
 sleep 1
 cp "$TORMIE_PROOF_CONTAINER"/Documents/native-* "$TORMIE_PROOF_DIR/"
-xcrun simctl io "$IOS_SIMULATOR_ID" screenshot "$TORMIE_PROOF_DIR/studio.png"
+xcrun simctl io "$IOS_SIMULATOR_ID" screenshot "$TORMIE_PROOF_CONTAINER/tmp/tormie-share-studio.png"
+cp "$TORMIE_PROOF_CONTAINER/tmp/tormie-share-studio.png" "$TORMIE_PROOF_DIR/studio.png"
 xcrun simctl terminate "$IOS_SIMULATOR_ID" com.tormie.qa.shareproof
 
 xcrun simctl uninstall "$IOS_SIMULATOR_ID" com.tormie.qa.shareproof

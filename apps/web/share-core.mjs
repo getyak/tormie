@@ -1,15 +1,14 @@
-export const SHARE_DOWNLOAD_URL = 'https://tormie.com/download/';
 const cursiveFonts = [
   { name: 'Tormie Cursive', asset: '/design/fonts/TormieCursive-Regular.woff2' },
   { name: 'Tormie Letter', asset: '/design/fonts/TormieLetter-Regular.woff2' },
 ];
 const cursiveFamily = '"Tormie Cursive", "Tormie Letter", cursive';
 export const SHARE_STYLES = [
-  { id: 'paper', title: 'Paper', paper: '#fffdf8', ink: '#282d29', accent: '#56644f', leading: 1.65 },
-  { id: 'editorial', title: 'Book', paper: '#fbf7ed', ink: '#302d29', accent: '#776a56', serif: true, leading: 1.76, left: 108, right: 108, top: 108, sizes: [68, 58, 50], fonts: [{ name: 'Tormie Book', asset: '/design/fonts/TormieBook-Regular.woff2' }], family: '"Tormie Book", "Songti SC", Georgia, serif' },
+  { id: 'paper', title: 'Paper', paper: '#fffdf8', ink: '#282d29', accent: '#71796a', leading: 1.55, left: 128, right: 128, top: 140, sizes: [72, 60, 50] },
+  { id: 'editorial', title: 'Book', paper: '#fbf7ed', ink: '#302d29', accent: '#776a56', serif: true, leading: 1.7, left: 140, right: 140, top: 152, sizes: [68, 58, 50], fonts: [{ name: 'Tormie Book', asset: '/design/fonts/TormieBook-Regular.woff2' }], family: '"Tormie Book", "Songti SC", Georgia, serif' },
   { id: 'botanical', title: 'Marker', paper: '#f9fbf3', ink: '#2e3529', accent: '#66744f', marker: '#e5edc9', leading: 1.7 },
-  { id: 'midnight', title: 'Night', paper: '#25312d', ink: '#eeeee5', accent: '#bbc8b6', leading: 1.78, left: 108, right: 108 },
-  { id: 'terracotta', title: 'Letter', paper: '#fff5ed', ink: '#583f35', accent: '#8c6753', cursive: true, leading: 1.88, left: 108, right: 108, top: 112, sizes: [68, 60, 52], fonts: cursiveFonts, family: cursiveFamily },
+  { id: 'midnight', title: 'Night', paper: '#28303b', ink: '#f1efe9', accent: '#abb6c5', serif: true, leading: 1.7, left: 140, right: 140, top: 152, fonts: [{ name: 'Tormie Book', asset: '/design/fonts/TormieBook-Regular.woff2' }], family: '"Tormie Book", "Songti SC", Georgia, serif' },
+  { id: 'terracotta', title: 'Letter', paper: '#fff5ed', ink: '#583f35', accent: '#8c6753', cursive: true, leading: 1.7, left: 132, right: 132, top: 140, sizes: [72, 64, 54], fonts: cursiveFonts, family: cursiveFamily },
   { id: 'postcard', title: 'Field notes', paper: '#edf2ef', ink: '#2b3e37', accent: '#657b6b', cursive: true, leading: 1.72, left: 72, right: 72, top: 72, photoHeight: 840, photoGap: 36, fonts: cursiveFonts, family: cursiveFamily },
   { id: 'journal', title: 'Margin', paper: '#ffffff', ink: '#313832', accent: '#75806f', leading: 1.85, left: 160, right: 90, top: 104, family: '"Avenir Next", "PingFang SC", sans-serif', margin: true },
   { id: 'typewriter', title: 'Typewriter', paper: '#f1f2ed', ink: '#303735', accent: '#68745f', leading: 1.7, left: 104, right: 104, sizes: [62, 54, 48], family: 'Menlo, "SFMono-Regular", "PingFang SC", monospace' },
@@ -33,15 +32,41 @@ export function conversationDocument(messages, selected) {
 export function noteDocument(body, { derived = false, date, assets = [] } = {}) {
   return { kind: 'note', title: derived ? 'Derived transcript' : 'Note', derived, date, blocks: [{ text: body, images: shareImages(assets) }] };
 }
+export function defaultShareStyle(document) {
+  if (document.blocks.some(block => block.images?.length)) return 'postcard';
+  return document.kind === 'note' && Array.from(documentText(document)).length <= 180 ? 'editorial' : 'paper';
+}
 export function documentText(document) {
   return document.blocks.map(block => (block.author ? block.author + '\n' : '') + block.text).join('\n\n');
 }
+export function shareMetadata(document, options = {}) {
+  const date = document.date ? new Date(document.date) : null, parts = [];
+  if (date && Number.isFinite(date.valueOf())) {
+    if (options.showsDate) parts.push(date.toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' }));
+    if (options.showsTime) parts.push(date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }));
+  }
+  if (options.showsCount) {
+    const count = document.kind === 'conversation' ? document.blocks.length : 1;
+    const noun = document.kind === 'conversation' ? 'message' : 'record';
+    parts.push(`${count} ${noun}${count === 1 ? '' : 's'}`);
+  }
+  return parts.join('   ');
+}
+export function shareTemplate(styleID, font = 'theme') {
+  const style = SHARE_STYLES.find(style => style.id === styleID) || SHARE_STYLES[0];
+  const fonts = {
+    serif: { fonts: SHARE_STYLES[1].fonts, family: SHARE_STYLES[1].family },
+    sans: { fonts: [], family: '-apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif' },
+    mono: { fonts: [], family: SHARE_STYLES[7].family },
+    cursive: { fonts: cursiveFonts, family: cursiveFamily },
+  };
+  return { ...style, ...fonts[font] };
+}
 export function shareFooterHeight(options = {}) {
-  const signature = options.showsSignature !== false, download = options.showsDownload !== false;
-  return (signature && download ? 540 : download ? 280 : signature ? 210 : 96) + (options.showsDate ? 48 : 0);
+  return options.showsSignature !== false || options.showsDate || options.showsTime || options.showsCount ? 180 : 96;
 }
 export function cardSettings(options = {}, document) {
-  const style = SHARE_STYLES.find(style => style.id === options.style) || SHARE_STYLES[0];
+  const style = shareTemplate(options.style, options.font);
   const format = SHARE_FORMATS.find(format => format.id === options.format) || SHARE_FORMATS[0];
   const length = document ? Array.from(documentText(document)).length : 200;
   const sizes = style.sizes || [64, 56, 48];
@@ -49,7 +74,7 @@ export function cardSettings(options = {}, document) {
   const fontSize = options.autoSize === false || Number(options.textSize) > 0 ? Math.max(32, Math.min(72, Number(options.textSize) || 48)) : automaticSize;
   const family = style.family || (style.serif ? '"Songti SC", "Noto Serif CJK SC", Georgia, serif' : '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif');
   const footerHeight = shareFooterHeight(options);
-  return { style, format, footerHeight, fontSize, font: `${fontSize}px ${family}`, lineHeight: Math.ceil(fontSize * style.leading), width: 1080, height: format.height, sealModule: 5, left: style.left || 90, top: style.top || 96, bottom: format.height - footerHeight, contentWidth: 1080 - (style.left || 90) - (style.right || 90) };
+  return { style, format, footerHeight, fontSize, alignment: ['center', 'right'].includes(options.alignment) ? options.alignment : 'left', font: `${fontSize}px ${family}`, lineHeight: Math.ceil(fontSize * style.leading), width: 1080, height: format.height, left: style.left || 90, top: style.top || 96, bottom: format.height - footerHeight, contentWidth: 1080 - (style.left || 90) - (style.right || 90) };
 }
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const closing = /^[，。！？；：、）】》」』〉〕］｝,.!?;:%…]/u;
@@ -94,13 +119,6 @@ export function wrapText(text, width, measure) {
 export function layoutCards(document, options = {}, measure) {
   let geometry = cardSettings(options, document);
   const measuredBlocks = document.blocks.map(block => wrapText(block.text, geometry.contentWidth, measure));
-  const imageHeight = image => Math.round(image.height * Math.min(geometry.contentWidth / image.width, Math.min(geometry.style.photoHeight || 580, geometry.bottom - geometry.top) / image.height));
-  const estimated = geometry.top + geometry.footerHeight + document.blocks.reduce((height, block, index) => height + measuredBlocks[index].length * geometry.lineHeight + (block.author ? 52 : 0) + geometry.lineHeight * .55 + (options.includesImages === false ? 0 : (block.images || []).filter(image => image.bitmap).reduce((sum, image) => sum + imageHeight(image) + (geometry.style.photoGap || 48), 0)), 0);
-  if (geometry.format.id === 'auto' && options.showsSignature !== false && options.showsDownload !== false) {
-    const sealModule = estimated > 8000 ? 13 : estimated > 3200 ? 9 : 5;
-    const footerHeight = 540 * sealModule / 5 + (options.showsDate ? 48 : 0);
-    geometry = { ...geometry, sealModule, footerHeight, bottom: geometry.height - footerHeight };
-  }
   const pages = [];
   let current, y;
   const fresh = () => { current = { lines: [], labels: [], images: [], geometry }; y = geometry.top; };
@@ -134,8 +152,12 @@ export function layoutCards(document, options = {}, measure) {
   if (occupied()) pages.push(current);
   for (const page of pages) {
     const bottom = Math.max(geometry.top, ...page.lines.map(l => l.y + l.height), ...page.images.map(i => i.y + i.height));
-    const height = geometry.format.id === 'auto' ? Math.min(geometry.height, Math.max(720, Math.ceil((bottom + geometry.footerHeight) / 2) * 2)) : geometry.height;
+    const height = geometry.format.id === 'auto' ? Math.min(geometry.height, Math.max(1080, Math.ceil((bottom + geometry.footerHeight) / 2) * 2)) : geometry.height;
     page.geometry = { ...geometry, height, bottom: height - geometry.footerHeight };
+    if (pages.length === 1 && !page.images.length && document.blocks.length === 1 && !page.labels.length) {
+      const offset = Math.max(0, (page.geometry.bottom - bottom) / 2);
+      for (const line of page.lines) line.y += offset;
+    }
   }
   return pages;
 }

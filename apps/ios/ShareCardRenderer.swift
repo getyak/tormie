@@ -1,6 +1,5 @@
 import UIKit
 import CoreText
-import CoreImage
 
 struct ShareCardPalette {
   let paper: UIColor
@@ -9,10 +8,10 @@ struct ShareCardPalette {
   init(_ style: ShareCardStyle) {
     let values: (UInt32, UInt32, UInt32)
     switch style {
-    case .paper: values = (0xFFFDF8, 0x282D29, 0x56644F)
+    case .paper: values = (0xFFFDF8, 0x282D29, 0x71796A)
     case .editorial: values = (0xFBF7ED, 0x302D29, 0x776A56)
     case .botanical: values = (0xFBFCF7, 0x282D29, 0x56644F)
-    case .midnight: values = (0x25312D, 0xF5F3EB, 0xC3CFBE)
+    case .midnight: values = (0x28303B, 0xF1EFE9, 0xABB6C5)
     case .terracotta: values = (0xFFF5ED, 0x583F35, 0x8C6753)
     case .postcard: values = (0xEDF2EF, 0x2B3E37, 0x657B6B)
     case .journal: values = (0xFFFFFF, 0x313832, 0x75806F)
@@ -28,7 +27,7 @@ struct ShareCardPalette {
 
 private enum ShareCardFonts {
   static let registration: Void = {
-    for name in ["TormieBook-Regular", "TormieLetter-Regular"] {
+    for name in ["TormieBook-Regular", "TormieLetter-Regular", "TormieCursive-Regular"] {
       if let url = Bundle.main.url(forResource: name, withExtension: "ttf", subdirectory: "TormieAssets/Fonts") {
         CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
       }
@@ -89,7 +88,6 @@ final class ShareCardLayout: @unchecked Sendable {
   private let framesetter: CTFramesetter
   private let authorRanges: [(NSRange, String)]
   private let textSize: CGFloat
-  private let sealModule: Int
   private let footerHeight: CGFloat
   private let displayBreaks: [Int]
   var reconstructedText: String {
@@ -97,27 +95,27 @@ final class ShareCardLayout: @unchecked Sendable {
     for position in displayBreaks.reversed() { value.deleteCharacters(in: NSRange(location: position, length: 1)) }
     return value as String
   }
-  private let companion: UIImage?
-  private let scanSeal: UIImage?
-  private let qr: CGImage?
   init(document: ShareCardDocument, options: ShareCardOptions, photos: [String: UIImage] = [:]) throws {
     self.document = document; self.options = options
     _ = ShareCardFonts.registration
-    let metrics = options.style.typography
+    let metrics = options.typography
     let pointSize = options.resolvedTextSize(for: document)
     textSize = pointSize
     let palette = ShareCardPalette(options.style)
     let regular = UIFont.systemFont(ofSize: pointSize)
     let selectedFont = metrics.fonts.compactMap { UIFont(name: $0, size: pointSize) }.first
-    if (options.style == .editorial || options.style == .terracotta) && selectedFont == nil { throw ShareCardError.font }
-    let font = selectedFont
-      ?? (options.style.serif ? UIFont(descriptor: regular.fontDescriptor.withDesign(.serif) ?? regular.fontDescriptor, size: pointSize) : regular)
+    if !metrics.fonts.isEmpty && selectedFont == nil { throw ShareCardError.font }
+    let base = selectedFont ?? regular
+    let fallback = metrics.fonts.dropFirst().compactMap { UIFont(name: $0, size: pointSize)?.fontDescriptor }
+    let descriptor = fallback.isEmpty ? base.fontDescriptor : base.fontDescriptor.addingAttributes([.cascadeList: fallback])
+    let font = UIFont(descriptor: descriptor, size: pointSize)
     let paragraph = NSMutableParagraphStyle()
     paragraph.minimumLineHeight = ceil(pointSize * metrics.leading)
     paragraph.maximumLineHeight = ceil(pointSize * metrics.leading)
     paragraph.paragraphSpacing = pointSize * 0.2
     paragraph.lineBreakMode = .byWordWrapping
     paragraph.lineBreakStrategy = .pushOut
+    paragraph.alignment = options.alignment == .center ? .center : options.alignment == .right ? .right : .left
     let text = NSMutableAttributedString(string: "")
     var authors: [(NSRange, String)] = [], insertedBreaks: [Int] = []
     for (index, block) in document.blocks.enumerated() {
@@ -139,14 +137,7 @@ final class ShareCardLayout: @unchecked Sendable {
     self.framesetter = framesetter
     let maxHeight = CGFloat(options.format.height)
     let selectedPhotos = options.includesImages ? document.images.compactMap { photos[$0.id] } : []
-    let textFit = CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRange(location: 0, length: text.length), nil,
-      CGSize(width: metrics.width, height: CGFloat.greatestFiniteMagnitude), nil)
-    let estimated = metrics.top + textFit.height + options.footerHeight + selectedPhotos.reduce(0) { sum, photo in
-      sum + min(metrics.photoHeight, photo.size.height * metrics.width / photo.size.width) + metrics.photoGap
-    }
-    let sealModule = options.format == .auto && options.showsSignature && options.showsDownload ? (estimated > 8000 ? 13 : estimated > 3200 ? 9 : 5) : 5
-    self.sealModule = sealModule
-    let footerHeight = options.showsSignature && options.showsDownload ? 540 * Double(sealModule) / 5 + (options.showsDate ? 48 : 0) : options.footerHeight
+    let footerHeight = options.footerHeight
     self.footerHeight = footerHeight
     let bottom = maxHeight - footerHeight
     var output: [Page] = [], offset = 0
@@ -164,7 +155,7 @@ final class ShareCardLayout: @unchecked Sendable {
       }
       let continued = offset > 0 ? authors.first(where: { NSLocationInRange(offset, $0.0) })?.1 : nil
       if continued != nil { top += 52 }
-      let content = CGRect(x: metrics.left, y: top, width: metrics.width, height: max(0, bottom - top))
+      var content = CGRect(x: metrics.left, y: top, width: metrics.width, height: max(0, bottom - top))
       var range = NSRange(location: offset, length: 0)
       if includeText && offset < text.length {
         let path = CGPath(rect: CGRect(origin: .zero, size: content.size), transform: nil)
@@ -179,7 +170,10 @@ final class ShareCardLayout: @unchecked Sendable {
           CGSize(width: metrics.width, height: CGFloat.greatestFiniteMagnitude), nil)
         usedBottom = max(usedBottom, top + ceil(fit.height))
       }
-      let height = options.format == .auto ? min(maxHeight, max(720, ceil((usedBottom + footerHeight) / 2) * 2)) : maxHeight
+      let height = options.format == .auto ? min(maxHeight, max(1080, ceil((usedBottom + footerHeight) / 2) * 2)) : maxHeight
+      if selectedPhotos.isEmpty && document.blocks.count == 1 && document.blocks.first?.author == nil && range.location == 0 && offset == text.length {
+        content.origin.y += max(0, (height - footerHeight - usedBottom) / 2)
+      }
       output.append(Page(range: range, content: content, size: CGSize(width: 1080, height: height), photos: placedPhotos))
     }
     var photoGroup: [UIImage] = [], photoBottom: CGFloat = metrics.top
@@ -194,12 +188,7 @@ final class ShareCardLayout: @unchecked Sendable {
     while offset < text.length { try makePage(photos: [], includeText: true) }
     guard !output.isEmpty else { throw ShareCardError.layout }
     pages = output
-    companion = Bundle.main.path(forResource: "idle", ofType: "png", inDirectory: "TormieAssets").flatMap { UIImage(contentsOfFile: $0) }
-    scanSeal = Bundle.main.path(forResource: "scan-seal", ofType: "png", inDirectory: "TormieAssets").flatMap { UIImage(contentsOfFile: $0) }
-    let filter = CIFilter(name: "CIQRCodeGenerator")!
-    filter.setValue(Data(ShareCardDocument.downloadURL.utf8), forKey: "inputMessage")
-    filter.setValue("M", forKey: "inputCorrectionLevel")
-    qr = filter.outputImage.flatMap { CIContext().createCGImage($0, from: $0.extent) }
+
   }
   func image(page: Int) throws -> UIImage {
     guard pages.indices.contains(page) else { throw ShareCardError.layout }
@@ -209,7 +198,7 @@ final class ShareCardLayout: @unchecked Sendable {
       let cg = renderer.cgContext
       palette.paper.setFill(); cg.fill(CGRect(origin: .zero, size: size))
       for photo in item.photos { photo.image.draw(in: photo.rect) }
-      if options.style == .journal { palette.accent.withAlphaComponent(0.35).setFill();cg.fill(CGRect(x:104,y:options.style.typography.top,width:3,height:72)) }
+      if options.style == .journal { palette.accent.withAlphaComponent(0.35).setFill();cg.fill(CGRect(x:104,y:item.content.minY,width:3,height:72)) }
       let range = item.range
       if range.length > 0 {
         if range.location > 0, let author = authorRanges.first(where: { NSLocationInRange(range.location, $0.0) })?.1 {
@@ -232,36 +221,26 @@ final class ShareCardLayout: @unchecked Sendable {
         }
         CTFrameDraw(frame, cg); cg.restoreGState()
       }
-      let scale = CGFloat(sealModule) / 5, artSize = 420 * scale, artX = (1080 - artSize) / 2
-      let sealY = size.height - 490 * scale
-      if options.showsSignature && options.showsDownload, let scanSeal {
-        scanSeal.draw(in: CGRect(x: artX, y: sealY, width: artSize, height: artSize))
-      } else if options.showsSignature && !options.showsDownload {
-        companion?.draw(in: CGRect(x: 480, y: size.height - 190, width: 120, height: 120))
+      let metadata = document.metadata(options), centered = options.style == .terracotta
+      let metrics = options.typography, footerY = size.height - 104
+      if (!metadata.isEmpty || options.showsSignature) && [.editorial, .journal, .typewriter].contains(options.style) {
+        palette.accent.withAlphaComponent(0.3).setFill(); cg.fill(CGRect(x: metrics.left, y: footerY - 30, width: metrics.width, height: 1))
       }
-      if options.showsDownload, let qr {
-        // The QR remains unobstructed, with four light modules around its data.
-        let module = CGFloat(sealModule), extent = CGFloat(qr.width), sizeQR = (extent + 6) * module
-        let integrated = options.showsSignature && scanSeal != nil
-        let rect = CGRect(x: integrated ? round(artX + 118 * scale) : round((1080 - sizeQR) / 2),
-          y: integrated ? round(sealY + 176 * scale) : size.height - sizeQR - 80, width: sizeQR, height: sizeQR)
-        UIColor.white.setFill(); cg.fill(rect)
-        cg.saveGState(); cg.interpolationQuality = .none
-        cg.translateBy(x: rect.minX + 3 * module, y: rect.minY + 3 * module + extent * module); cg.scaleBy(x: 1, y: -1)
-        cg.draw(qr, in: CGRect(x: 0, y: 0, width: extent * module, height: extent * module)); cg.restoreGState()
+      let smallFont = UIFont.systemFont(ofSize: 24)
+      let metadataWidth = (metadata as NSString).size(withAttributes: [.font: smallFont]).width
+      if !metadata.isEmpty {
+        draw(metadata, x: centered ? (1080 - metadataWidth) / 2 : metrics.left, y: footerY, font: smallFont, color: palette.accent)
       }
       if options.showsSignature {
-        let font = UIFont.systemFont(ofSize: 28, weight: .semibold)
+        let font = options.typography.fonts.compactMap { UIFont(name: $0, size: 26) }.first ?? UIFont.systemFont(ofSize: 24)
         let width = ("Tormie" as NSString).size(withAttributes: [.font: font]).width
-        draw("Tormie", x: (1080 - width) / 2, y: size.height - 62 * scale, font: font, color: palette.accent)
-      }
-      if options.showsDate, let date = document.date.flatMap(RecordTimestamp.date) {
-        draw(date.formatted(date: .abbreviated, time: .omitted), x: 90, y: size.height - footerHeight + 10,
-          font: .systemFont(ofSize: 23), color: palette.accent)
+        draw("Tormie", x: centered ? (1080 - width) / 2 : metrics.left + metrics.width - width,
+          y: centered && !metadata.isEmpty ? footerY + 42 : footerY, font: font, color: palette.accent)
       }
       if pages.count > 1 {
-        draw("\(page + 1) / \(pages.count)", x: 850, y: size.height - 62,
-          font: .monospacedDigitSystemFont(ofSize: 23, weight: .regular), color: palette.accent)
+        let label = "\(page + 1) / \(pages.count)", font = UIFont.monospacedDigitSystemFont(ofSize: 23, weight: .regular)
+        let width = (label as NSString).size(withAttributes: [.font: font]).width
+        draw(label, x: metrics.left + metrics.width - width, y: footerY + 42, font: font, color: palette.accent)
       }
     }
   }

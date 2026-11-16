@@ -927,13 +927,13 @@ import XCTest
     app.buttons["record-focus-copy"].tap()
     XCTAssertTrue(app.staticTexts["Copied"].exists)
     app.buttons["record-focus-share"].tap()
-    XCTAssertTrue(app.navigationBars["Share a moment"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.navigationBars["Share"].waitForExistence(timeout: 5))
     let preview = app.descendants(matching: .any)["share-card-preview"].firstMatch
     XCTAssertTrue(preview.waitForExistence(timeout: 5))
     let rendered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"), object: app.buttons["Share image"])
     XCTAssertEqual(XCTWaiter.wait(for: [rendered], timeout: 12), .completed, "A rendered preview must enable image export")
     snapshot("focused-record-share")
-    let closeShare = app.navigationBars["Share a moment"].buttons["Done"]
+    let closeShare = app.navigationBars["Share"].buttons["Done"]
     XCTAssertTrue(closeShare.waitForExistence(timeout: 5))
     closeShare.tap()
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: app.buttons["record-focus-edit"])
@@ -1272,13 +1272,26 @@ import XCTest
     app.buttons["record-more-" + firstID].tap()
     XCTAssertTrue(app.buttons["record-focus-share"].waitForExistence(timeout: 5))
     app.buttons["record-focus-share"].tap()
-    let studio = app.navigationBars["Share a moment"]
+    let studio = app.navigationBars["Share"]
     XCTAssertTrue(studio.waitForExistence(timeout: 8))
+    app.buttons["share-card-customize"].tap()
     for format in ["Square · 1:1", "Story · 9:16", "Portrait · 4:5"] {
       let picker = app.buttons["share-card-format"]
+      let content = app.scrollViews["share-card-content"]
+      XCTAssertTrue(content.waitForExistence(timeout: 5))
       for _ in 0..<4 {
-        if picker.isHittable, picker.frame.maxY < app.buttons["Share image"].frame.minY - 8 { break }
-        app.swipeUp(velocity: .slow)
+        let exportTop = app.buttons["Share image"].frame.minY
+        if picker.exists, picker.frame.maxY < exportTop - 8, picker.isHittable { break }
+        // Start inside the content's side padding, above the fixed export bar.
+        // An application-wide swipe can start on that bar or the image preview.
+        let frame = content.frame
+        let x = frame.minX + 10
+        let top = max(frame.minY, studio.frame.maxY) + 24
+        let bottom = min(frame.maxY, exportTop) - 24
+        XCTAssertGreaterThan(bottom - top, 100)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: x, dy: bottom)).press(forDuration: 0.05,
+          thenDragTo: origin.withOffset(CGVector(dx: x, dy: top)))
       }
       XCTAssertTrue(picker.isHittable)
       XCTAssertLessThan(picker.frame.maxY, app.buttons["Share image"].frame.minY - 8, "Scroll the picker above the fixed export actions before tapping")
@@ -1422,15 +1435,80 @@ import XCTest
     app.buttons["Remove unsent reference"].tap()
   }
 
+  func revealExactReferenceCard(_ prefix: String) throws {
+    let recordList = app.descendants(matching: .any)["workspace-records"].firstMatch
+    waitPage("Records", target: recordList)
+    func safeReferenceViewport() -> CGRect? {
+      let viewport = recordList.frame.intersection(app.frame)
+      let top = max(viewport.minY, app.buttons["workspace-menu"].frame.maxY) + 16
+      let visibleDock = ["capture-shortcut-write", "capture-direct-voice", "capture-shortcut-add"]
+        .map { app.buttons[$0] }.filter { $0.exists && $0.isHittable }
+      guard let dockTop = visibleDock.map({ $0.frame.minY }).min() else { return nil }
+      let bottom = min(viewport.maxY, dockTop) - 16
+      guard viewport.width.isFinite, top.isFinite, bottom.isFinite,
+        viewport.width > 0, bottom > top else { return nil }
+      return CGRect(x: viewport.minX, y: top,
+        width: viewport.width, height: bottom - top)
+    }
+    func referenceTargetIsFullyReachable() -> Bool {
+      guard let safe = safeReferenceViewport(), firstCard.exists else { return false }
+      let card = firstCard.frame
+      let start = CGPoint(x: card.minX + card.width * 0.85, y: card.minY + card.height * 0.4)
+      let end = CGPoint(x: card.midX, y: card.minY + card.height * 0.4)
+      return card.width > 0 && card.height > 0 && safe.contains(card)
+        && safe.contains(start) && safe.contains(end)
+    }
+    // Earlier captures remain in the shared feed; locate this exact original.
+    snapshot("\(prefix)-target-before-scroll")
+    var measuredTarget = false
+    for _ in 0..<12 {
+      if referenceTargetIsFullyReachable() { break }
+      guard let safe = safeReferenceViewport() else { break }
+      var shift = safe.height * 0.2
+      if firstCard.exists {
+        measuredTarget = true
+        let card = firstCard.frame
+        guard card.height.isFinite, card.minY.isFinite, card.maxY.isFinite,
+          card.height > 0, card.height <= safe.height else { break }
+        if card.minY < safe.minY { shift = card.minY - safe.minY - 8 }
+        else if card.maxY > safe.maxY { shift = card.maxY - safe.maxY + 8 }
+        else { break }
+      } else if measuredTarget {
+        // Once measured, disappearing is an alignment failure, not permission
+        // to keep flinging past this exact original.
+        break
+      }
+      // A tiny final correction can remain below UIKit's pan threshold.
+      // Deliver a real scroll while retaining the same bounded safe path.
+      let minimumDrag = min(32, safe.height * 0.2)
+      shift = shift > 0 ? max(minimumDrag, shift) : min(-minimumDrag, shift)
+      shift = min(safe.height * 0.2, max(-safe.height * 0.2, shift))
+      let origin = app.coordinate(withNormalizedOffset: .zero)
+      let start = origin.withOffset(CGVector(dx: safe.midX - app.frame.minX,
+        dy: safe.midY - app.frame.minY + shift / 2))
+      let end = origin.withOffset(CGVector(dx: safe.midX - app.frame.minX,
+        dy: safe.midY - app.frame.minY - shift / 2))
+      start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+    }
+    guard referenceTargetIsFullyReachable() else {
+      snapshot("\(prefix)-target-unreachable")
+      try? app.debugDescription.write(toFile: root + "/" + runName + "-" + prefix + "-target-unreachable.txt", atomically: true, encoding: .utf8)
+      XCTFail("The original Reference card and both swipe points must be inside the visible List above capture controls")
+      throw NSError(domain: "ReferenceInteractionAudit", code: 2)
+    }
+    snapshot("\(prefix)-target-visible")
+  }
+
   func test29FullNativeReferenceOncePreservesDraft() async throws {
-    launch(); conversation()
+    launch(requireFirstFixture: false); conversation()
     let input = app.textFields["Message Tormie"]
     if app.buttons["Remove unsent reference"].exists { app.buttons["Remove unsent reference"].tap() }
     input.tap()
     let old = (input.value as? String).flatMap { ["Message Tormie", "Type or hold to talk"].contains($0) ? nil : $0 } ?? ""
     let draft = "SYNTHETIC GET-410 keep this typed question " + UUID().uuidString
     input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + draft)
-    records()
+    records(requireFirstFixture: false)
+    try revealExactReferenceCard("full-reference")
     let before = try await referenceStatus()
     let initialSelections = try referenceSelections().count
     for attempt in 1...2 {
@@ -1469,7 +1547,10 @@ import XCTest
 
       try await assertNoReferenceDispatch(since: before)
       snapshot("reference-full-once-\(attempt)")
-      if attempt == 1 { records() }
+      if attempt == 1 {
+        records(requireFirstFixture: false)
+        try revealExactReferenceCard("full-reference-return")
+      }
     }
     app.buttons["Remove unsent reference"].tap()
     input.tap(); input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count))
@@ -1828,65 +1909,7 @@ import XCTest
     let before = try await referenceStatus()
     let recordList = app.descendants(matching: .any)["workspace-records"].firstMatch
     records(requireFirstFixture: false); waitPage("Records", target: recordList)
-    func safeReferenceViewport() -> CGRect? {
-      let viewport = recordList.frame.intersection(app.frame)
-      let top = max(viewport.minY, app.buttons["workspace-menu"].frame.maxY) + 16
-      let visibleDock = ["capture-shortcut-write", "capture-direct-voice", "capture-shortcut-add"]
-        .map { app.buttons[$0] }.filter { $0.exists && $0.isHittable }
-      guard let dockTop = visibleDock.map({ $0.frame.minY }).min() else { return nil }
-      let bottom = min(viewport.maxY, dockTop) - 16
-      guard viewport.width.isFinite, top.isFinite, bottom.isFinite,
-        viewport.width > 0, bottom > top else { return nil }
-      return CGRect(x: viewport.minX, y: top,
-        width: viewport.width, height: bottom - top)
-    }
-    func referenceTargetIsFullyReachable() -> Bool {
-      guard let safe = safeReferenceViewport(), firstCard.exists else { return false }
-      let card = firstCard.frame
-      let start = CGPoint(x: card.minX + card.width * 0.85, y: card.minY + card.height * 0.4)
-      let end = CGPoint(x: card.midX, y: card.minY + card.height * 0.4)
-      return card.width > 0 && card.height > 0 && safe.contains(card)
-        && safe.contains(start) && safe.contains(end)
-    }
-    // Earlier captures remain in the shared feed; locate this exact original.
-    snapshot("emoji-reference-target-before-scroll")
-    var measuredTarget = false
-    for _ in 0..<12 {
-      if referenceTargetIsFullyReachable() { break }
-      guard let safe = safeReferenceViewport() else { break }
-      var shift = safe.height * 0.2
-      if firstCard.exists {
-        measuredTarget = true
-        let card = firstCard.frame
-        guard card.height.isFinite, card.minY.isFinite, card.maxY.isFinite,
-          card.height > 0, card.height <= safe.height else { break }
-        if card.minY < safe.minY { shift = card.minY - safe.minY - 8 }
-        else if card.maxY > safe.maxY { shift = card.maxY - safe.maxY + 8 }
-        else { break }
-      } else if measuredTarget {
-        // Once measured, disappearing is an alignment failure, not permission
-        // to keep flinging past this exact original.
-        break
-      }
-      // A tiny final correction can remain below UIKit's pan threshold.
-      // Deliver a real scroll while retaining the same bounded safe path.
-      let minimumDrag = min(32, safe.height * 0.2)
-      shift = shift > 0 ? max(minimumDrag, shift) : min(-minimumDrag, shift)
-      shift = min(safe.height * 0.2, max(-safe.height * 0.2, shift))
-      let origin = app.coordinate(withNormalizedOffset: .zero)
-      let start = origin.withOffset(CGVector(dx: safe.midX - app.frame.minX,
-        dy: safe.midY - app.frame.minY + shift / 2))
-      let end = origin.withOffset(CGVector(dx: safe.midX - app.frame.minX,
-        dy: safe.midY - app.frame.minY - shift / 2))
-      start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
-    }
-    guard referenceTargetIsFullyReachable() else {
-      snapshot("emoji-reference-target-unreachable")
-      try? app.debugDescription.write(toFile: root + "/" + runName + "-reference-target-unreachable.txt", atomically: true, encoding: .utf8)
-      XCTFail("The original Reference card and both swipe points must be inside the visible List above capture controls")
-      throw NSError(domain: "EmojiInteractionAudit", code: 2)
-    }
-    snapshot("emoji-reference-target-visible")
+    try revealExactReferenceCard("emoji-reference")
     revealFirstReference()
     app.buttons["record-reference-" + firstID].tap()
     waitPage("Conversation", target: input)
