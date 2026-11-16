@@ -1,5 +1,4 @@
 import SwiftUI
-import OSLog
 
 
 private enum AgentSpaceSection:String,CaseIterable {case overview="Overview",connections="Tools",activity="Activity"}
@@ -30,23 +29,27 @@ private struct AgentSpaceWorkspace:View {
  init(store:WorkspaceStore,initialAgentID:String){self.store=store;_agentID=State(initialValue:initialAgentID)}
  var body:some View {
   NavigationStack {
-   ScrollView {
+   VStack(spacing:0) {
+    if store.conversationAgents.count > 1 {
+     roster
+     Divider()
+    }
+    ScrollView {
     VStack(spacing:24) {
-     hero
+     hero.disabled(model.loading || model.busy)
      Picker("Space section",selection:$section){ForEach(AgentSpaceSection.allCases,id:\.self){Text($0.rawValue).tag($0)}}
       .pickerStyle(.segmented).accessibilityIdentifier("agent-space-sections")
      status
      switch section {
-     case .overview: overview
-     case .connections: connections
+     case .overview: overview.disabled(model.loading || model.busy)
+     case .connections: connections.disabled(model.loading || model.busy)
      case .activity:
       if isRemoteSpace {Text("Conversation work stays in your conversation. Scheduled tasks are managed on this Mac.").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)}
       else{AgentSpaceActivity(store:store,model:model,onEdit:{editor = .task($0)})}
      }
-    }.disabled(model.loading||model.busy).padding(.horizontal,20).padding(.top,12).padding(.bottom,32).frame(maxWidth:720)
+    }.disabled(model.busy).padding(.horizontal,20).padding(.top,12).padding(.bottom,32).frame(maxWidth:720)
      .frame(maxWidth:.infinity)
-   }.safeAreaInset(edge:.top,spacing:0) {
-    VStack(spacing:0){roster;Divider()}.background(Color(.systemBackground))
+    }
    }.background(Color(.systemBackground)).navigationTitle("Agent Space").navigationBarTitleDisplayMode(.inline)
     .toolbar {
      ToolbarItem(placement:.topBarLeading){Button("New Agent",systemImage:"plus"){editor = .newAgent}.labelStyle(.iconOnly).disabled(model.busy)}
@@ -81,7 +84,7 @@ private struct AgentSpaceWorkspace:View {
       .disabled(model.busy)
     }
    }.padding(.horizontal,20).padding(.vertical,12)
-    .background(AgentSpaceRosterInsets())
+
   }.contentMargins(.vertical,0,for:.scrollContent)
    .scrollIndicators(.hidden).fixedSize(horizontal:false,vertical:true)
    .accessibilityIdentifier("agent-space-roster")
@@ -294,45 +297,6 @@ struct ConversationAgentMark:View {
  }
 }
 
-// Navigation can automatically inset an embedded horizontal UIScrollView as
-// though it were the page scroller. Only this roster owns the override.
-private struct AgentSpaceRosterInsets:UIViewRepresentable {
- func makeUIView(context:Context)->AgentSpaceRosterInsetView {AgentSpaceRosterInsetView()}
- func updateUIView(_ view:AgentSpaceRosterInsetView,context:Context){view.resolve()}
-}
-private final class AgentSpaceRosterInsetView:UIView {
- private weak var roster:UIScrollView?
- private var scheduled=false
- private let log=Logger(subsystem:"com.tormie.app",category:"AgentSpaceRosterLayout")
- override init(frame:CGRect){super.init(frame:frame);isUserInteractionEnabled=false;isAccessibilityElement=false}
- required init?(coder:NSCoder){nil}
- override func didMoveToWindow(){super.didMoveToWindow();resolve()}
- override func layoutSubviews(){super.layoutSubviews();resolve()}
- func resolve(){
-  guard !scheduled else{return};scheduled=true
-  DispatchQueue.main.async{[weak self] in
-   guard let self else{return};self.scheduled=false
-   guard self.window != nil else{return}
-   var ancestor=self.superview
-   while let view=ancestor {
-    if let scroll=view as? UIScrollView {
-     let first=self.roster !== scroll
-     if first {self.roster=scroll;self.describe(scroll,phase:"before")}
-     if scroll.contentInsetAdjustmentBehavior != .never {scroll.contentInsetAdjustmentBehavior = .never}
-     if scroll.contentInset != .zero {scroll.contentInset = .zero}
-     if scroll.contentOffset.y != 0 {scroll.setContentOffset(CGPoint(x:scroll.contentOffset.x,y:0),animated:false)}
-     if first {DispatchQueue.main.async{[weak self,weak scroll] in if let scroll {self?.describe(scroll,phase:"after")}}}
-     return
-    }
-    ancestor=view.superview
-   }
-  }
- }
- private func describe(_ scroll:UIScrollView,phase:String){
-  log.debug("roster \(phase,privacy:.public) inset=\(String(describing:scroll.contentInset),privacy:.public) adjusted=\(String(describing:scroll.adjustedContentInset),privacy:.public) offset=\(String(describing:scroll.contentOffset),privacy:.public) bounds=\(String(describing:scroll.bounds),privacy:.public)")
- }
-}
-
 private struct AgentSpaceRosterItem:View {
  let agent:AgentIdentity
  let availability:ConversationAgentAvailability
@@ -340,11 +304,13 @@ private struct AgentSpaceRosterItem:View {
  let inspect:()->Void
  var body:some View {
   Button(action:inspect) {
-   VStack(spacing:7) {
+   HStack(spacing:10) {
     ConversationAgentMark(agentID:agent.id,name:agent.name,size:36,muted:agent.isMac && !availability.canSend)
+    VStack(alignment:.leading,spacing:3) {
     Text(agent.name).font(.subheadline.weight(selected ? .semibold:.medium)).foregroundStyle(liveInk).lineLimit(2).fixedSize(horizontal:false,vertical:true)
     Text(availability.label).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-   }.frame(minWidth:62,maxWidth:110,minHeight:84).padding(10)
+    }.frame(maxWidth:160,alignment:.leading)
+   }.frame(minHeight:44).padding(.horizontal,12).padding(.vertical,8)
     .background(selected ? liveSurface:Color.clear,in:RoundedRectangle(cornerRadius:18))
     .overlay(RoundedRectangle(cornerRadius:18).stroke(selected ? liveGreen.opacity(0.45):Color.clear,lineWidth:1))
     .contentShape(RoundedRectangle(cornerRadius:18))

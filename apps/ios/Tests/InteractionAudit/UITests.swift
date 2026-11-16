@@ -119,6 +119,7 @@ import XCTest
     control("delay", ["milliseconds": 0])
     control("capture-gate", ["hold": false])
     control("shared-voice-gate", ["hold": false])
+    control("space-agent", ["enabled": false])
     app.terminate()
   }
   func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false) {
@@ -2202,6 +2203,66 @@ import XCTest
     app.buttons["Done"].tap()
     XCTAssertTrue(input.waitForExistence(timeout: 5))
     try await assertNoReferenceDispatch(since: before)
+  }
+
+  func test49AgentSpaceFitsAndRemainsUsable() {
+    launch()
+    conversation()
+    workspaceIdentity.tap()
+    let bar = app.navigationBars["Agent Space"]
+    XCTAssertTrue(bar.waitForExistence(timeout: 5))
+    snapshot("agent-space-layout")
+    XCTAssertFalse(app.buttons["agent-space-roster-tormie"].exists, "A single Agent needs only one identity header")
+    let soul = app.buttons["agent-soul"]
+    XCTAssertTrue(soul.waitForExistence(timeout: 10))
+    XCTAssertTrue(soul.isHittable, "Space content is reachable on entry")
+    XCTAssertLessThan(soul.frame.minY, app.frame.height * 0.52, "The overview starts in the upper half without a duplicate roster or blank inset")
+    XCTAssertTrue(app.buttons["agent-space-continue"].isEnabled, "Loaded Space must leave the opening state")
+    soul.tap()
+    XCTAssertTrue(app.navigationBars["Soul"].waitForExistence(timeout: 5))
+    app.buttons["Cancel"].tap()
+    XCTAssertTrue(app.buttons["agent-soul"].isEnabled, "Returning from an editor keeps the Space active")
+    app.buttons["Done"].tap()
+    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 5))
+  }
+
+  func test50AgentSpaceRosterAtAccessibilitySize() {
+    control("space-agent", ["enabled": true])
+    launch(accessibility: true, requireFirstFixture: false)
+    conversation()
+    workspaceIdentity.tap()
+    let bar = app.navigationBars["Agent Space"]
+    XCTAssertTrue(bar.waitForExistence(timeout: 5))
+    let roster = app.buttons["agent-space-roster-tormie"]
+    XCTAssertTrue(roster.waitForExistence(timeout: 10))
+    XCTAssertGreaterThanOrEqual(roster.frame.minY, bar.frame.maxY - 2)
+    XCTAssertLessThan(roster.frame.maxY, bar.frame.maxY + 220, "Large text expands the compact roster without a blank inset")
+    XCTAssertTrue(roster.isHittable)
+    snapshot("agent-space-accessibility-roster")
+    let other = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@", "agent-space-roster-", "agent-space-roster-tormie")).firstMatch
+    for _ in 0..<3 {
+      if other.isHittable {break}
+      app.scrollViews["agent-space-roster"].swipeLeft()
+    }
+    XCTAssertTrue(other.isHittable, "The second owned Agent remains reachable horizontally")
+    other.tap()
+    let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Inspecting"), object: other)
+    XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
+    let continueButton = app.buttons["agent-space-continue"]
+    XCTAssertTrue(continueButton.label.contains("SYNTHETIC writing companion"), "Inspection opens the selected Agent’s own profile")
+    app.scrollViews["agent-space-roster"].swipeRight()
+    roster.tap()
+    let memory = app.buttons["agent-memory"]
+    for _ in 0..<4 {
+      if memory.isHittable {break}
+      app.swipeUp()
+    }
+    XCTAssertTrue(memory.isHittable, "Large text content scrolls above the persistent Continue action")
+    memory.tap()
+    XCTAssertTrue(app.navigationBars["Memory"].waitForExistence(timeout: 5))
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(app.buttons["agent-space-continue"].isEnabled)
+    app.buttons["Done"].tap()
   }
 
   func test23CaptureButtonsAndTextDraft() {

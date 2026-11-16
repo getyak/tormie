@@ -49,7 +49,7 @@ import Foundation
   check(!(await model.commit(stale))&&model.incoming != nil,"Concurrent saves retain the draft and expose a reviewable newer version")
   await model.rebaseDraft()
   check(await model.save(),"An explicit rebase can save as a new version")
-  struct Counts:Decodable,Sendable{var providerCalls:Int}
+  struct Counts:Decodable,Sendable{var providerCalls:Int;var slowTaskRequests:Int}
   let count:Counts=try await ownerClient.request("__fixture_counts")
   check(count.providerCalls==0,"Opening and editing spaces never call a model")
   let delayed=AgentSpaceModel(disk:DelayedSpaceDisk(root:root.appendingPathComponent("delayed")))
@@ -62,6 +62,48 @@ import Foundation
   _=await commit.value
   let peerAfter=try await peerClient.agentSpace().space.version
   check(peerBefore==peerAfter,"An old commit cannot start a write in the next account after awaiting disk")
+  for token in ["tms_synthetic-directory-failure","tms_synthetic-activity-failure"] {
+   let auxiliary=try ServiceClient(baseURL:base,token:token)
+   await model.activate(owner:owner,client:auxiliary)
+   check(model.serviceAvailable && !model.loading && model.document.version>0,"Auxiliary failures leave the acknowledged Space usable")
+   check(model.error != nil,"An auxiliary failure exposes a retry instead of pretending everything refreshed")
+   var usable=model.document;usable.prompt="A synthetic edit after an auxiliary failure."
+   check(await model.commit(usable),"An auxiliary failure does not block explicit Space saves")
+  }
+  let slowDirectory=try ServiceClient(baseURL:base,token:"tms_synthetic-directory-slow")
+  var directoryFinished=false
+  let opening=Task{await model.activate(owner:owner,client:slowDirectory);directoryFinished=true}
+  for _ in 0..<100 {
+   if model.serviceAvailable && !model.loading {break}
+   try await Task.sleep(for:.milliseconds(10))
+  }
+  check(model.serviceAvailable && !model.loading && !directoryFinished,"The Space opens before a slow directory finishes")
+  opening.cancel();await opening.value
+  check(!model.loading,"Cancelling a same-screen refresh cannot leave Opening space stuck")
+  let cancelledOpening=Task{await model.activate(owner:owner,client:slow)}
+  try await Task.sleep(for:.milliseconds(30))
+  cancelledOpening.cancel();await cancelledOpening.value
+  check(!model.loading,"Cancelling the initial document fetch also releases the opening state")
+  let retired=Task{await model.activate(owner:owner,client:slow)}
+  try await Task.sleep(for:.milliseconds(30))
+  let newest=Task{await model.activate(owner:owner,client:slow)}
+  try await Task.sleep(for:.milliseconds(30))
+  retired.cancel();await retired.value
+  check(model.loading,"A retired activation cannot clear the newer activation’s loading state")
+  await newest.value
+  let slowTasks=try ServiceClient(baseURL:base,token:"tms_synthetic-tasks-slow")
+  let refreshingTasks=Task{await model.activate(owner:owner,client:slowTasks)}
+  for _ in 0..<100 {
+   let counts:Counts=try await ownerClient.request("__fixture_counts")
+   if counts.slowTaskRequests>0 {break}
+   try await Task.sleep(for:.milliseconds(10))
+  }
+  var newTask=AgentTaskDraft();newTask.title="Synthetic task saved during refresh";newTask.prompt="Keep this newly acknowledged task."
+  check(await model.saveTask(newTask),"Activity can save while its earlier list refresh is pending")
+  await refreshingTasks.value
+  check(model.tasks.contains{$0.id==newTask.id},"A stale activity snapshot cannot erase a task saved while it was loading")
+  await model.activate(owner:owner,client:ownerClient)
+  check(model.error==nil && model.serviceAvailable && !model.loading,"A retry restores the complete Space after an auxiliary error")
   print("\(checks) agent space model checks, 0 failures")
  }
 }

@@ -23,6 +23,8 @@ import Observation
  @ObservationIgnored private var active=false
  @ObservationIgnored private var lease:UUID?
  @ObservationIgnored private var revision=0
+ @ObservationIgnored private var directoryRevision=0
+ @ObservationIgnored private var taskRevision=0
  var dirty:Bool {document != baseline}
  var isRemote:Bool {runtime?.location == "mac"}
  func canEdit(_ field:String)->Bool { !isRemote || runtime?.editableFields?.contains(field) == true }
@@ -42,6 +44,7 @@ import Observation
   let previousOwner=self.owner,previousLease=lease,previousID=self.agentID,previousDraft=document,previousBaseline=baseline,previousRevision=revision+1
   let preservePrevious=active && (hasLocalCopy || serviceAvailable || dirty)
   generation=UUID();let stamp=generation
+  defer{if generation==stamp{loading=false}}
   active=owner != nil && client != nil
   self.owner=owner;self.client=client;self.agentID=agentID
   document = .empty;baseline = .empty;incoming=nil;runtime=nil;pendingUpdate=nil;agents=[];tasks=[];error=nil;hasLocalCopy=false;serviceAvailable=false;revision=0;busy=false;loading=true
@@ -72,22 +75,36 @@ import Observation
   guard let client,owner != nil else{return}
   let stamp=generation,id=agentID
   loading=true
-  defer{if current(stamp){loading=false}}
+  // Cancellation retires this request, but must not strand the same screen in
+  // its disabled opening state. A newer activation still owns its own flag.
+  defer{if active && generation==stamp{loading=false}}
   do {
    // Swift 6.3 can corrupt async-let teardown for these large response values
    // (swiftlang/swift#87481). Keep the settings fetches structured and sequential.
    let response=try await client.agentSpace(agentID:id)
    guard current(stamp)else{return}
-   let list=try await client.agents()
-   guard current(stamp)else{return}
-   let taskList=response.runtime?.location == "mac" ? [] : try await client.agentTasks(agentID:id)
-   guard current(stamp)else{return}
    let acknowledgesDraft=response.pendingUpdate?.status == "applied"
     && document.prompt == response.space.prompt && document.profile.name == response.space.profile.name
    if !dirty || acknowledgesDraft {document=response.space;baseline=response.space;incoming=nil}
    else if response.space.version != baseline.version {incoming=response.space}
-   runtime=response.runtime;pendingUpdate=response.pendingUpdate;agents=list;tasks=taskList;serviceAvailable=true;error=nil
+   runtime=response.runtime;pendingUpdate=response.pendingUpdate;serviceAvailable=true;error=nil;loading=false
    await keepDraft()
+   guard current(stamp)else{return}
+   // The selected Space is usable as soon as its own document arrives.
+   // Directory/task failures must not hide an acknowledged document or block
+   // Continue, editing, or the retry control.
+   do {
+    let directoryStamp=directoryRevision
+    let list=try await client.agents()
+    guard current(stamp)else{return}
+    if directoryRevision==directoryStamp{agents=list}
+    let taskStamp=taskRevision
+    let taskList=response.runtime?.location == "mac" ? [] : try await client.agentTasks(agentID:id)
+    guard current(stamp)else{return}
+    if taskRevision==taskStamp{tasks=taskList}
+   }catch {
+    if current(stamp){self.error="This space is open. The Agent list or activity couldn’t refresh. Try again."}
+   }
   }catch {
    if current(stamp){serviceAvailable=false;self.error="The agent space couldn’t be reached. Your local edits stay here. Check the service or try again."}
   }
@@ -116,6 +133,7 @@ import Observation
    if let pending=response.pendingUpdate,pending.status != "applied" {
     document=value;document.version=response.space.version;document.updatedAt=response.space.updatedAt
    }else{document=response.space}
+   directoryRevision+=1
    agents=agents.map{agent in var next=agent;if agent.id==id{next.name=response.space.profile.name};return next}
    await keepDraft();return current(stamp)
   }catch {
@@ -130,7 +148,7 @@ import Observation
  func createAgent(name:String,id:String)async->String? {
   guard active,!busy,let client else{return nil}
   let stamp=generation;busy=true;defer{if current(stamp){busy=false}}
-  do {let value=try await client.createAgent(name:name,id:id);guard current(stamp)else{return nil};agents.append(value);return value.id}
+  do {let value=try await client.createAgent(name:name,id:id);guard current(stamp)else{return nil};directoryRevision+=1;agents.append(value);return value.id}
   catch{if current(stamp){self.error=error.localizedDescription};return nil}
  }
  func saveTask(_ value:AgentTaskDraft)async->Bool {
@@ -139,6 +157,7 @@ import Observation
   do {
    let saved=try await client.saveAgentTask(value)
    guard current(stamp)else{return false}
+   taskRevision+=1
    tasks.removeAll{$0.id==saved.id};tasks.insert(saved,at:0);error=nil;return true
   }catch{if current(stamp){self.error=error.localizedDescription};return false}
  }

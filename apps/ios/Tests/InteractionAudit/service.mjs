@@ -54,6 +54,7 @@ const app = createApplication({ config, store, fetchImpl: async (url, options) =
   return fetch(url, options);
 } });
 let delay = 0;
+let spaceQAAgent;
 let captureGate = false;
 let captureTexts = [];
 let heldCaptures = [];
@@ -103,6 +104,16 @@ const server = createServer(async (req, res) => {
     if (req.url === '/qa/capture-status') {
       const rows = captureTexts.length === 2 ? store.db.prepare('SELECT id,text FROM records WHERE user_id=? AND text IN (?,?)').all(user.id, ...captureTexts) : [];
       res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({held: heldCaptures.length, records: rows})); return;
+    }
+    if (req.url === '/qa/space-agent') {
+      let body = ''; for await (const chunk of req) body += chunk;
+      if (JSON.parse(body).enabled && !spaceQAAgent) {
+        spaceQAAgent = app.agents.create(user.id, {name: 'SYNTHETIC writing companion'}, randomUUID()).id;
+      } else if (spaceQAAgent) {
+        for (const table of ['agent_module_space_versions', 'agent_module_spaces']) store.db.prepare(`DELETE FROM ${table} WHERE user_id=? AND agent_id=?`).run(user.id, spaceQAAgent);
+        store.db.prepare('DELETE FROM agents WHERE user_id=? AND id=?').run(user.id, spaceQAAgent);
+        spaceQAAgent = undefined;
+      }
     }
     if (req.url === '/qa/delay') { let body = ''; for await (const chunk of req) body += chunk; delay = Number(JSON.parse(body).milliseconds) || 0; }
     if (req.url === '/qa/message') { let body = ''; for await (const chunk of req) body += chunk; store.insertMessage(user.id, { text: 'SYNTHETIC GET-366 delayed reply. ' + JSON.parse(body).text }, 'assistant'); }
