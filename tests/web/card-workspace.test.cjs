@@ -5,6 +5,34 @@ const { workspace } = require('./helpers/workspace.cjs');
 
 const noWrites = calls => calls.filter(call => call.method === 'POST' || call.method === 'PATCH');
 
+test('scrolling the independent conversation preserves a note menu and its original version', async t => {
+  const { page, records, calls } = await workspace(t, { count: 2 });
+  await require('./helpers/ui.cjs').chooseView(page, 'split');
+  await page.locator('#messageScroller').evaluate(node => {
+    const content = document.createElement('p');
+    content.textContent = 'Synthetic conversation content.';
+    content.style.height = '3000px';
+    node.replaceChildren(content);
+  });
+  await page.locator('[data-card-menu]').first().click();
+  const menu = page.getByRole('menu', { name: 'Note actions', exact: true });
+  await menu.waitFor({ state: 'visible' });
+  await page.locator('#messageScroller').evaluate(node => new Promise(resolve => {
+    node.addEventListener('scroll', () => requestAnimationFrame(resolve), { once: true });
+    node.scrollTop = 120;
+  }));
+  assert.equal(await menu.isVisible(), true, 'a reply scrolling in another pane cannot dismiss note actions');
+  await menu.getByRole('menuitem', { name: 'More', exact: true }).click();
+  await page.locator('#messageScroller').evaluate(node => new Promise(resolve => {
+    node.addEventListener('scroll', () => requestAnimationFrame(resolve), { once: true });
+    node.scrollTop = 240;
+  }));
+  await page.getByRole('menuitem', { name: 'Original and versions', exact: true }).click();
+  await page.locator('#accountDialog .original-content').waitFor();
+  assert.equal(await page.locator('#accountDialog .original-content').innerText(), records[0].text);
+  assert.equal(noWrites(calls).length, 0);
+});
+
 test('actions on a card brought into view remain open until reading actually scrolls again', async t => {
   const { page } = await workspace(t, { count: 18, viewport: { width: 1280, height: 720 } });
   const trigger = page.locator('[data-card-menu]').nth(14);
