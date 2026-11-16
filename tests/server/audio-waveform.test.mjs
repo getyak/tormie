@@ -10,7 +10,7 @@ import { once } from 'node:events';
 import { Store, sha } from '../../server/store.mjs';
 import { AudioWaveformService } from '../../server/audio-waveform.mjs';
 
-const ffmpegPath = ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'].find(existsSync);
+const ffmpegPath = [process.env.TORMIE_FFMPEG_PATH, '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'].filter(Boolean).find(existsSync);
 // Entirely synthetic PCM: silence, loud tone, quiet tone, silence.
 function wave(seconds = 4, amplitude = null) {
   const samples = Math.round(seconds * 8000), bytes = Buffer.alloc(44 + samples * 2);
