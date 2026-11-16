@@ -87,7 +87,8 @@ struct ShareCardStudio: View {
             }.padding(.vertical, 48)
           }
         }.padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity).disabled(exporting)
-      }.background(Color(red: 0.965, green: 0.969, blue: 0.957))
+      }.accessibilityIdentifier("share-card-content")
+        .background(Color(red: 0.965, green: 0.969, blue: 0.957))
         .navigationTitle("Share").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }

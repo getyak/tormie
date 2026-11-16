@@ -1170,9 +1170,21 @@ import XCTest
     app.buttons["share-card-customize"].tap()
     for format in ["Square · 1:1", "Story · 9:16", "Portrait · 4:5"] {
       let picker = app.buttons["share-card-format"]
+      let content = app.scrollViews["share-card-content"]
+      XCTAssertTrue(content.waitForExistence(timeout: 5))
       for _ in 0..<4 {
-        if picker.isHittable, picker.frame.maxY < app.buttons["Share image"].frame.minY - 8 { break }
-        app.swipeUp(velocity: .slow)
+        let exportTop = app.buttons["Share image"].frame.minY
+        if picker.exists, picker.frame.maxY < exportTop - 8, picker.isHittable { break }
+        // Start inside the content's side padding, above the fixed export bar.
+        // An application-wide swipe can start on that bar or the image preview.
+        let frame = content.frame
+        let x = frame.minX + 10
+        let top = max(frame.minY, studio.frame.maxY) + 24
+        let bottom = min(frame.maxY, exportTop) - 24
+        XCTAssertGreaterThan(bottom - top, 100)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: x, dy: bottom)).press(forDuration: 0.05,
+          thenDragTo: origin.withOffset(CGVector(dx: x, dy: top)))
       }
       XCTAssertTrue(picker.isHittable)
       XCTAssertLessThan(picker.frame.maxY, app.buttons["Share image"].frame.minY - 8, "Scroll the picker above the fixed export actions before tapping")
