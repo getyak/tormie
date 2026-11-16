@@ -149,6 +149,25 @@ import Foundation
     let preview = try await client.previewBytes(asset: previewAsset("preview-ok"))
     check(preview == Data("synthetic-image-preview".utf8),
       "Preview GET uses the authorized asset route and explicit image headers, never asset.url")
+    var largeImage = previewAsset("preview-rendition")
+    largeImage.sizeBytes = 12 * 1024 * 1024
+    let rendition = try await client.previewBytes(asset: largeImage, rendition: true)
+    check(rendition == Data("synthetic-image-rendition".utf8),
+      "A large original loads its bounded server rendition without downloading the original")
+    let fallback = try await client.previewBytes(asset: previewAsset("preview-rendition-fallback"), rendition: true)
+    check(fallback == Data("synthetic-image-preview".utf8), "Older services retain the bounded original preview fallback")
+    do {
+      _ = try await client.previewBytes(asset: previewAsset("preview-guard"), rendition: true)
+      check(false, "Invalid rendition digests fail closed")
+    } catch PreviewReadError.invalidResponse { check(true, "Invalid rendition digests fail closed") }
+    struct PreviewGuardStatus: Decodable { let closed: Bool }
+    var guardClosed = false
+    for _ in 0..<100 {
+      let status: PreviewGuardStatus = try await client.request("preview-guard-status")
+      if status.closed { guardClosed = true; break }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    check(guardClosed, "Early rendition rejection closes only its response stream")
     var verifiedAsset = previewAsset("preview-ok")
     verifiedAsset.sha256 = "6FCE80F453F1DDCE9CFCD91AE0D9F5C7BC5BF9668EA71222A2BAD746BF0164DD"
     let verifiedPreview = try await client.previewBytes(asset: verifiedAsset)

@@ -13,7 +13,7 @@ export function requireIdentityContext(request, session, path, url) {
   if (!session) return;
   const bearer = request.headers.authorization?.startsWith('Bearer ');
   const header = request.headers['x-tormie-user-id'];
-  const media = /^\/assets\/[0-9a-f-]+$/i.test(path);
+  const media = /^\/assets\/[0-9a-f-]+(?:\/preview)?$/i.test(path);
   const linking = /^\/auth\/(google|apple)\/start$/.test(path) && url.searchParams.get('link') === 'true';
   const parameters = media || linking ? url.searchParams.getAll('owner') : [];
   const contexts = [...(header === undefined ? [] : [header]), ...parameters];

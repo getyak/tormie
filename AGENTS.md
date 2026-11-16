@@ -33,4 +33,6 @@ The assistant testing account and the owner's private account are distinct accou
 
 Routine testing uses the dedicated assistant test workspace and synthetic content. Private-account operations require the owner's specific authorization. Never use a workspace with unresolved account ownership for testing; limit necessary boundary audits to identity metadata.
 
+On November 14, 2026, the owner separately authorized copying their 5,025 notes and 203 original attachments into the production assistant test account; see [the scoped copy record](docs/test-account-note-copy-2026-11-14.md). Those copied records remain private content. This authorization does not permit publishing them in fixtures, screenshots, logs or telemetry, bulk model/ASR processing, or merging the two accounts. Continue using synthetic inputs for new test captures and provider checks.
+
 The legacy mixed binding was separated and verified on November 1, 2026; see [the dated isolation record](docs/account-isolation-2026-11-01.md). Resolve the dedicated test email against the intended service before data operations, and verify that its UUID differs from the private account. Do not reuse legacy shared-identity UUIDs, import plans or token tools.

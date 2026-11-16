@@ -69,3 +69,15 @@ test('a new card waits for its synced replacement before model dispatch',async()
  await f.service.waitForSource(f.store,{run:f.run,epoch:4,wait:async()=>{waits++;f.store.data.records=[{id:f.run.recordId,syncState:'synced'}];}});
  assert.equal(waits,1);
 });
+
+test('authorized library stats on older services return only count metadata; selected scope cannot fall back',async()=>{
+ const f=fixture(),name='tormie_notes_stats';f.service.names.add(name);f.store.data.agents[0].capabilities.connections[0].tools.push(name);const binding=f.run.profile.capabilitySnapshot.connections[0];binding.tools.push({name});binding.scope='library';
+ f.account.signedInRequest=async(path)=>{f.requests.push(path);if(path==='card-tools/call')throw Object.assign(Error('unsupported'),{status:400,code:'invalid_card_tool'});return {total:5028,records:[{text:'SYNTHETIC_PRIVATE_BODY'}],next_cursor:'next'};};
+ const result=await f.service.call({}, {...f.input,name,arguments:{}},f.store,{run:f.run,epoch:4});assert.equal(result.structuredContent.data.count,5028);assert.doesNotMatch(JSON.stringify(result),/PRIVATE_BODY/);assert.deepEqual(f.requests,['card-tools/call','records?limit=1']);
+ binding.scope='selected';f.requests.length=0;await assert.rejects(f.service.call({}, {...f.input,name,arguments:{}},f.store,{run:f.run,epoch:4}));assert.deepEqual(f.requests,['card-tools/call']);
+});
+test('revoking stats while the unsupported response is pending prevents the metadata request',async()=>{
+ const f=fixture(),name='tormie_notes_stats';f.service.names.add(name);const grant=f.store.data.agents[0].capabilities.connections[0];grant.tools.push(name);Object.assign(f.run.profile.capabilitySnapshot.connections[0],{scope:'library',tools:[{name}]});
+ f.account.signedInRequest=async(path)=>{f.requests.push(path);grant.scope='selected';throw Object.assign(Error('unsupported'),{status:400,code:'invalid_card_tool'});};
+ await assert.rejects(f.service.call({}, {...f.input,name,arguments:{}},f.store,{run:f.run,epoch:4}),/changed/);assert.deepEqual(f.requests,['card-tools/call']);
+});

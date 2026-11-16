@@ -1,6 +1,8 @@
 """Disposable synthetic-only job admission boundary; no provider, microphone or credentials."""
 import json
 import pathlib
+import select
+import socket
 import subprocess
 import sys
 import threading
@@ -12,9 +14,43 @@ records = {}
 jobs = {}
 latest_mode = ''
 uncertain_records = set()
+stream_state = {'mode': '', 'requests': 0, 'waiting': '', 'closed': 0}
+stream_release = threading.Event()
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_): pass
+    def wait_for_stream_release(self):
+        deadline = time.monotonic() + 5
+        while not stream_release.wait(.01) and time.monotonic() < deadline:
+            ready, _, _ = select.select([self.connection], [], [], 0)
+            try:
+                closed = ready and not self.connection.recv(1, socket.MSG_PEEK)
+            except ConnectionResetError:
+                closed = True
+            if closed:
+                stream_state['closed'] += 1
+                return False
+        return True
+    def stream_asset(self):
+        kind, phase = stream_state['mode'].split(':')
+        stream_state['requests'] += 1
+        if phase == 'headers':
+            stream_state['waiting'] = phase
+            if not self.wait_for_stream_release(): return
+        value = b'0123456789'
+        self.send_response(206 if kind == 'audio' else 200)
+        self.send_header('Content-Type', 'audio/wav' if kind == 'audio' else 'image/png')
+        if kind == 'audio': self.send_header('Content-Range', 'bytes 0-9/10')
+        self.send_header('Content-Length', '10'); self.end_headers()
+        try:
+            if phase == 'body':
+                self.wfile.write(value[:1]); self.wfile.flush()
+                stream_state['waiting'] = phase
+                if not self.wait_for_stream_release(): return
+                value = value[1:]
+            self.wfile.write(value)
+        except (BrokenPipeError, ConnectionResetError):
+            stream_state['closed'] += 1
     def reply(self, status, value):
         data = json.dumps(value).encode()
         self.send_response(status)
@@ -26,6 +62,7 @@ class Handler(BaseHTTPRequestHandler):
             if latest_mode == 'config-unavailable': return self.reply(503, {'error': 'synthetic_config_unavailable'})
             return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {'ai': True, 'voice': True, 'sync': True, 'voice_jobs': True, 'voice_waveforms': True}, 'voice': {'provider': 'doubao', 'record_transcript': True}})
         if self.path.endswith('/qa-counts'): return self.reply(200, state)
+        if self.path.endswith('/qa-stream-status'): return self.reply(200, stream_state)
         if self.path.endswith('/transcription'):
             if latest_mode == 'original-unavailable': return self.reply(404, {'error': {'code': 'not_found', 'message': 'SYNTHETIC original removed'}})
             record_id = self.path.split('/')[4]
@@ -37,6 +74,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {'job': job, 'record': record})
         if '/assets/' in self.path:
             if self.headers.get('Authorization') != 'Bearer synthetic-only' or self.headers.get('X-Tormie-User-ID') != '12345678-1234-4234-8234-123456789012': return self.reply(401, {})
+            if stream_state['mode']: return self.stream_asset()
             value = b'0123456789'
             start, end = map(int, self.headers['Range'].removeprefix('bytes=').split('-'))
             end = min(end, len(value) - 1); part = value[start:end + 1]
@@ -50,6 +88,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.endswith('/assets'):
             return self.reply(201, {'asset': {'id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'mime_type': 'audio/wav'}})
         body = json.loads(raw or '{}')
+        if self.path.endswith('/qa-stream-mode'):
+            mode = body.get('mode', '')
+            if mode not in ['', 'audio:headers', 'audio:body', 'preview:headers', 'preview:body']: return self.reply(400, {})
+            stream_release.clear()
+            stream_state.update(mode=mode, requests=0, waiting='', closed=0)
+            return self.reply(200, {'ok': True})
+        if self.path.endswith('/qa-stream-release'):
+            stream_release.set()
+            return self.reply(200, {'ok': True})
         if self.path.endswith('/qa-mode'):
             latest_mode = body.get('mode', '')
             return self.reply(200, {'ok': True})

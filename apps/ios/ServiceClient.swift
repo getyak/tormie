@@ -869,9 +869,14 @@ struct ServiceClient: Sendable {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.urlCache = nil; configuration.httpCookieStorage = nil; configuration.urlCredentialStorage = nil
     let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+    // Keep the session valid while Foundation creates the request task. A
+    // cancellation handler may run before, or concurrently with, its operation.
+    defer { session.invalidateAndCancel() }
+    try Task.checkCancellation()
+    let (stream, response) = try await session.bytes(for: request)
+    defer { stream.task.cancel() }
     return try await withTaskCancellationHandler {
-      defer { session.invalidateAndCancel() }
-      let (stream, response) = try await session.bytes(for: request)
+      try Task.checkCancellation()
       guard let http = response as? HTTPURLResponse else { throw WorkspaceError.invalidResponse }
       try await checkAuthentication(status: http.statusCode)
       guard http.statusCode == 206,
@@ -890,7 +895,7 @@ struct ServiceClient: Sendable {
       try Task.checkCancellation()
       guard data.count == count else { throw WorkspaceError.invalidResponse }
       return VoiceAudioRange(data: data, totalBytes: total)
-    } onCancel: { session.invalidateAndCancel() }
+    } onCancel: { stream.task.cancel() }
   }
   func sync(cursor: String) async throws -> SyncPage {
     try await request(
@@ -951,7 +956,7 @@ struct ServiceClient: Sendable {
     return result
   }
   /// Automatic image previews use a bounded, memory-only reader. Original export keeps `bytes`.
-  func previewBytes(asset: ServiceAsset, maximumBytes: Int = 8 * 1024 * 1024) async throws -> Data {
+  func previewBytes(asset: ServiceAsset, maximumBytes: Int = 8 * 1024 * 1024, rendition: Bool = false) async throws -> Data {
     guard asset.mimeType?.lowercased().hasPrefix("image/") == true else {
       throw PreviewReadError.unsupportedType
     }
@@ -959,38 +964,44 @@ struct ServiceClient: Sendable {
     guard !asset.id.isEmpty, asset.id.unicodeScalars.allSatisfy({ allowedID.contains($0) }) else {
       throw PreviewReadError.invalidResponse
     }
-    let expectedSHA = asset.sha256?.lowercased()
+    var expectedSHA = rendition ? nil : asset.sha256?.lowercased()
     if let expectedSHA {
       guard expectedSHA.utf8.count == 64,
         expectedSHA.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
       else { throw PreviewReadError.invalidResponse }
     }
     let limit = min(maximumBytes, 8 * 1024 * 1024)
-    _ = try PreviewByteBudget(maximumBytes: limit, declaredLength: asset.sizeBytes.map(Int64.init))
-    let url = baseURL.appendingPathComponent("api/v1/assets").appendingPathComponent(asset.id)
+    _ = try PreviewByteBudget(maximumBytes: limit, declaredLength: rendition ? nil : asset.sizeBytes.map(Int64.init))
+    let originalURL = baseURL.appendingPathComponent("api/v1/assets").appendingPathComponent(asset.id)
+    let url = rendition ? originalURL.appendingPathComponent("preview").appending(queryItems: [URLQueryItem(name: "size", value: "960")]) : originalURL
     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
     request.setValue("image/*", forHTTPHeaderField: "Accept")
     request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
     if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
     if let expectedUserID { request.setValue(expectedUserID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID") }
-    let configuration = URLSessionConfiguration.ephemeral
-    configuration.urlCache = nil
-    configuration.httpCookieStorage = nil
-    configuration.urlCredentialStorage = nil
-    configuration.httpShouldSetCookies = false
-    configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-    let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+    let session = Self.transport
+    try Task.checkCancellation()
+    let (stream, response) = try await session.bytes(for: request)
+    defer { stream.task.cancel() }
     return try await withTaskCancellationHandler {
-      defer { session.invalidateAndCancel() }
       try Task.checkCancellation()
-      let (stream, response) = try await session.bytes(for: request)
       guard let http = response as? HTTPURLResponse else { throw PreviewReadError.invalidResponse }
+      if rendition && [404, 422].contains(http.statusCode) {
+        stream.task.cancel()
+        return try await previewBytes(asset: asset, maximumBytes: maximumBytes, rendition: false)
+      }
       if http.statusCode == 409 {
         var failure = Data()
         for try await byte in stream { failure.append(byte); if failure.count >= 4096 { break } }
         try await checkAuthentication(status: http.statusCode, data: failure)
       } else { try await checkAuthentication(status: http.statusCode) }
       guard http.statusCode == 200 else { throw PreviewReadError.invalidResponse }
+      if rendition {
+        guard let hash = http.value(forHTTPHeaderField: "X-Content-SHA256"), hash.count == 64,
+          hash.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) })
+        else { throw PreviewReadError.invalidResponse }
+        expectedSHA = hash.lowercased()
+      }
       guard http.mimeType?.lowercased().hasPrefix("image/") == true else {
         throw PreviewReadError.unsupportedType
       }
@@ -1007,7 +1018,7 @@ struct ServiceClient: Sendable {
       }
       try Task.checkCancellation()
       return bytes.data
-    } onCancel: { session.invalidateAndCancel() }
+    } onCancel: { stream.task.cancel() }
   }
 }
 enum PreviewReadError: LocalizedError, Equatable {

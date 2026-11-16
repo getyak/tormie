@@ -53,6 +53,12 @@ private struct SavedVoiceTextKey: Hashable {
     didSet { publishWorkspace(state, replacing: oldValue) }
   }
   private(set) var identity: WorkspaceIdentity?
+  // Opaque activation identity, including a later login to the same account.
+  // Connection screens can retire without exposing a credential as a view ID.
+  var connectionOwnerEpoch: UUID? {
+    guard identity != nil, session != nil, activation == nil else { return nil }
+    return generation
+  }
   private(set) var records: [ServiceRecord] = []
   private var pendingVoiceTranscriptions: [QueuedVoiceTranscription] = []
   private var primaryMessages: [ServiceMessage] = []
@@ -940,6 +946,7 @@ private struct SavedVoiceTextKey: Hashable {
     try await VideoDiaryStore.shared.erase(owner:owner)
   }
   func logout(revoke: Bool = true) async {
+    let previewOwner = identity?.storageKey
     checkpointWritingDraft()
     onIdentityChange?(nil)
     scheduleChatDraftSave(immediate: true)
@@ -979,6 +986,7 @@ private struct SavedVoiceTextKey: Hashable {
       onboarding.bind(owner: nil, service: nil)
       recordFeed = .empty
       publishedRecordCalendar = nil
+      if let previewOwner { await MediaPreviewCache.shared.clear(ownerKey: previewOwner) }
       await recordFeedBuilder.clear()
       guard generation == stamp else { return }
       clearReference()
@@ -2608,7 +2616,28 @@ private struct SavedVoiceTextKey: Hashable {
     runAgentIDs[runID] = agentID
     if let conversationID { runConversationIDs[runID] = conversationID }
     guard agentID == "tormie" || conversationID != nil else { return }
-    if config?.capabilities.chatTools == true, !(run.toolRequests ?? []).isEmpty { toolRuns[runID] = run }
+    if config?.capabilities.chatTools == true, toolRuns[runID] != nil || !(run.toolRequests ?? []).isEmpty { toolRuns[runID] = run }
+    // History can learn the final state before the dedicated poll. Release its
+    // send exclusion immediately, retaining the tracked reply's own failure.
+    if ["complete", "failed", "cancelled"].contains(run.status) {
+      pollTasks[runID]?.cancel()
+      activeRuns.remove(runID)
+      if replyOrder.contains(runID) {
+        if run.status == "failed" {
+          replyErrors[runID] = run.error?.message ?? (agentID == "tormie" ? "Tormie couldn’t finish this reply." : "The Agent couldn’t finish this reply.")
+          runDrafts[runID] = runDrafts[runID] ?? ""
+        } else if run.status == "cancelled" {
+          runDrafts[runID] = nil; replyErrors[runID] = nil
+        } else if let messageID = run.messageID,
+          conversationMessages(agentID: agentID).contains(where: { $0.id == messageID && $0.role == "assistant" }) {
+          replyMessageIDs[messageID.lowercased()] = runID
+          runDrafts[runID] = nil; replyErrors[runID] = nil
+        }
+        // A completed tool decision may precede its message download. Keep the
+        // visible partial until that exact assistant has actually arrived.
+      }
+      return
+    }
     guard ["pending", "running", "awaiting_approval", "waiting_for_agent"].contains(run.status), let client else {
       return
     }
@@ -2631,7 +2660,7 @@ private struct SavedVoiceTextKey: Hashable {
           try await Task.sleep(for: .seconds(2))
           guard let self, self.generation == stamp, !Task.isCancelled else { return }
           let result = try await client.run(runID)
-          guard self.generation == stamp else { return }
+          guard self.generation == stamp, !Task.isCancelled else { return }
           if self.runAgentNames[runID] == nil, let name = result.agentName, !name.isEmpty { self.runAgentNames[runID] = name }
           if self.config?.capabilities.chatTools == true, !(result.toolRequests ?? []).isEmpty { self.toolRuns[runID] = result }
           if self.activeRuns.contains(runID), let partial = result.partialText,
@@ -2651,7 +2680,7 @@ private struct SavedVoiceTextKey: Hashable {
           if ["complete", "cancelled"].contains(result.status) {
             let page = try await client.messages(conversationID: usesSharedConversation ? conversationID : (agentID == "tormie" ? nil : conversationID))
             try await self.prepareMessagePresentation(page.messages, client: client, generation: stamp)
-            guard self.generation == stamp else { return }
+            guard self.generation == stamp, !Task.isCancelled else { return }
             if result.status == "complete", let messageID = result.messageID,
               page.messages.contains(where: { $0.id == messageID && $0.role == "assistant" }) {
               self.replyMessageIDs[messageID.lowercased()] = runID

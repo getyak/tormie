@@ -195,15 +195,17 @@ def prepare(root, revision, phase):
             text = text.replace('.onChange(of: tab) { _, next in stopVoiceForNavigation();', '.onChange(of: tab) { _, next in QAMetrics.mark("page-changed", ["next": next]); stopVoiceForNavigation();')
             text = text.replace('.animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)', '.animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)\n      .onChange(of: configuration.isPressed) { _, next in QAMetrics.mark("press-state", ["pressed": next]) }')
         if name == 'NativeCaptureControls.swift':
+            text = text.replace('.sensoryFeedback(.selection, trigger: cancelArmed)',
+                '.onAppear { QAMetrics.mark("voice-module-holding", ["holding": holding]) }\n      .onChange(of: holding) { _, next in QAMetrics.mark("voice-module-holding", ["holding": next]) }\n      .sensoryFeedback(.selection, trigger: cancelArmed)')
             text = text.replace('levels.append(capture.microphoneLevel())', 'levels.append(QAMetrics.microphoneLevel(capture.microphoneLevel()))')
             text = text.replace('view.activation = activation; view.interrupted = interrupted',
-                'view.activation = activation; view.interrupted = interrupted\n    if identifier == "chat-voice" { let rect = view.convert(view.bounds, to: view.window); QAMetrics.mark("chat-voice-update", ["view": String(ObjectIdentifier(view).hashValue), "active": active, "tracking": view.isTracking, "x": rect.midX, "y": rect.midY]) }')
+                'view.activation = activation; view.interrupted = interrupted\n    if identifier == "chat-voice" || identifier == "chat-input-voice" { let rect = view.convert(view.bounds, to: view.window); QAMetrics.mark("chat-voice-update", ["view": String(ObjectIdentifier(view).hashValue), "active": active, "tracking": view.isTracking, "x": rect.midX, "y": rect.midY]) }')
             text = text.replace('origin = touch.location(in: window)',
-                'origin = touch.location(in: window)\n    if accessibilityIdentifier == "chat-voice" { QAMetrics.mark("chat-voice-touch", ["phase": "begin", "view": String(ObjectIdentifier(self).hashValue)]) }')
+                'origin = touch.location(in: window)\n    if accessibilityIdentifier == "chat-voice" || accessibilityIdentifier == "chat-input-voice" { QAMetrics.mark("chat-voice-touch", ["phase": "begin", "view": String(ObjectIdentifier(self).hashValue)]) }')
             text = text.replace('override func endTracking(_ touch: UITouch?, with event: UIEvent?) {',
-                'override func endTracking(_ touch: UITouch?, with event: UIEvent?) {\n    if accessibilityIdentifier == "chat-voice" { QAMetrics.mark("chat-voice-touch", ["phase": "end", "view": String(ObjectIdentifier(self).hashValue)]) }')
+                'override func endTracking(_ touch: UITouch?, with event: UIEvent?) {\n    if accessibilityIdentifier == "chat-voice" || accessibilityIdentifier == "chat-input-voice" { QAMetrics.mark("chat-voice-touch", ["phase": "end", "view": String(ObjectIdentifier(self).hashValue)]) }')
             text = text.replace('private func send(_ next: VoicePressIntent.Action) {',
-                'private func send(_ next: VoicePressIntent.Action) {\n    if accessibilityIdentifier == "chat-voice" { QAMetrics.mark("chat-voice-action", ["action": String(describing: next), "view": String(ObjectIdentifier(self).hashValue)]) }')
+                'private func send(_ next: VoicePressIntent.Action) {\n    if accessibilityIdentifier == "chat-voice" || accessibilityIdentifier == "chat-input-voice" { QAMetrics.mark("chat-voice-action", ["action": String(describing: next), "view": String(ObjectIdentifier(self).hashValue)]) }')
         if name == 'VoiceCapture.swift':
             # Only the generated QA app substitutes permission and the audio engine.
             # Production attempt/owner guards, manifests, controller, UIKit tracking
@@ -239,8 +241,8 @@ def prepare(root, revision, phase):
         if name == 'WorkspaceStore.swift':
             # Count each reference invocation in the generated QA client only.
             # Log identity/version, never the record's original text or draft.
-            text = text.replace('referenceSelectionRevision &+= 1',
-                'referenceSelectionRevision &+= 1\n    QAMetrics.mark("reference-selected", ["id": record.id, "version": record.version, "revision": referenceSelectionRevision])')
+            text = text.replace('func referenceRecord(_ record: ServiceRecord) {\n    referenceSelectionRevision &+= 1',
+                'func referenceRecord(_ record: ServiceRecord) {\n    referenceSelectionRevision &+= 1\n    QAMetrics.mark("reference-selected", ["id": record.id, "version": record.version, "revision": referenceSelectionRevision])')
             text = text.replace('messageDraft = next\n    replySelectionRevision &+= 1',
                 'messageDraft = next\n    replySelectionRevision &+= 1\n    QAMetrics.mark("chat-reply-selected", ["id": message.id, "revision": replySelectionRevision])')
         if name == 'ChatMessageActions.swift':

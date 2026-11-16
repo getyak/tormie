@@ -18,7 +18,7 @@ import {startCodexCardBridge} from '../codex-card-bridge.mjs';
 const waitFor=async predicate=>{const until=Date.now()+5000;while(!predicate()){if(Date.now()>until)throw new Error('Native review did not arrive');await new Promise(resolve=>setTimeout(resolve,5));}};
 
 test('actual shared HTTP, native card broker and separate MCP process preserve scope and reviewed saves',{timeout:30000},async t=>{
- const directory=mkdtempSync(join(tmpdir(),'tormie-card-composition-'));
+ const directory=mkdtempSync(join(tmpdir(),'card-composition-'));
  const app=createApplication({config:configuration({TORMIE_DATA_DIR:join(directory,'shared'),TORMIE_AI_PROVIDER:'none'})});
  const http=createServer(app.handle);await new Promise(resolve=>http.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{await new Promise(resolve=>http.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});

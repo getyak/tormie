@@ -46,10 +46,10 @@ test('service worker installation retains the chat keyboard for offline loading'
   let installed, cached;
   const self = { registration: { scope: origin + '/' }, addEventListener: (type, listener) => events.set(type, listener), skipWaiting() {} };
   const caches = { open: async () => ({ addAll: async paths => { cached = paths.map(path => new URL(path, origin).pathname); } }) };
-  runInNewContext(await (await fetch(origin + '/sw.js')).text(), { self, caches, URL });
+  runInNewContext(await (await fetch(origin + '/sw.js')).text(), { self, caches, URL, fetch });
   events.get('install')({ waitUntil: promise => { installed = promise; } });
   await installed;
-  assert.ok(cached.includes('/chat-keyboard.mjs'));
+  assert.ok(cached.includes('/chat-keyboard.mjs'));assert.ok(cached.includes('/desktop-application.mjs'));assert.equal(cached.length,new Set(cached).size,'Cache.addAll rejects duplicate canonical URLs');
 });
 
 test('shutdown closes an active upgraded caption connection before waiting for HTTP drain', { timeout: 3000 }, async t => {

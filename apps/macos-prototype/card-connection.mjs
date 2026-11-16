@@ -1,4 +1,5 @@
 import {admittedEvidenceRuns} from './invocation-profile.mjs';
+import {withLibraryStatsCompatibility} from '../../packages/knowledge/library-stats.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -76,11 +77,11 @@ export class CardConnection {
   if(!run||!this.names.has(input.name))throw failure('This card tool is not available.');
   const frozen=run.profile?.capabilitySnapshot?.connections.find(item=>item.id==='tormie-cards');
   const live=store.data.agents.find(item=>item.id===run.agentId)?.capabilities?.connections.find(item=>item.id==='tormie-cards');
-  if(!frozen||!live?.tools.includes(input.name))throw failure('This card tool is not selected for this Agent.');
+  if(!frozen?.tools.some(tool=>(typeof tool==='string'?tool:tool.name)===input.name)||!live?.tools.includes(input.name))throw failure('This card tool is not selected for this Agent.');
   const scope=run.delegation?{kind:'selected',refs:run.delegation.sources}:frozen.scope==='library'&&live.scope==='library'?{kind:'library'}:{kind:'selected',refs:run.direct?[]:[{record_id:run.recordId,version:run.recordVersion}]};
   const save=input.name==='tormie_collection_save';
   if(save&&(!frozen.allowCollectionSave||!live.allowCollectionSave||!reviewed))throw failure('Review this collection save and grant derivative collection permission first.');
-  const result=await this.account.signedInRequest('card-tools/call',{method:'POST',body:{name:input.name,arguments:input.arguments,scope,...(save?{approved:true}:{} )},receipt:'card-tool:'+run.id+':'+(requestId||input.callId||hash(input.arguments))},epoch);
+  const result=await withLibraryStatsCompatibility({name:input.name,args:input.arguments,libraryAllowed:scope.kind==='library',call:()=>this.account.signedInRequest('card-tools/call',{method:'POST',body:{name:input.name,arguments:input.arguments,scope,...(save?{approved:true}:{} )},receipt:'card-tool:'+run.id+':'+(requestId||input.callId||hash(input.arguments))},epoch),readMetadata:()=>{this.assert(store,epoch,input);const grant=store.data.agents.find(item=>item.id===run.agentId)?.capabilities?.connections.find(item=>item.id==='tormie-cards');if(grant?.scope!=='library'||!grant.tools.includes(input.name))throw failure('The card permission changed before counting.');return this.account.signedInRequest('records?limit=1',{},epoch);}});
   this.assert(store,epoch,input);
   const latest=store.data.agents.find(item=>item.id===run.agentId)?.capabilities?.connections.find(item=>item.id==='tormie-cards');
   if(!latest?.tools.includes(input.name)||(scope.kind==='library'&&latest.scope!=='library')||(save&&!latest.allowCollectionSave))throw failure('The card permission changed before its result could be used.');

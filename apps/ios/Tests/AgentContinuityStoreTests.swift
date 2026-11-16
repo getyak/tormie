@@ -31,7 +31,7 @@ NAMES={'tormie':'Tormie',A:'Synthetic Alpha',B:'Synthetic Beta',C:'Unavailable'}
 HISTORY={a:[dict(id=str(uuid.uuid4()),conversation_id=c,agent_id=a,role='assistant',text='Synthetic history '+NAMES[a],sources=[],created_at='2026-11-11T00:00:00Z',status='complete')] for a,c in IDS.items()}
 selection=threading.Event();selection_release=threading.Event();send=threading.Event();send_release=threading.Event();primary_fetch=threading.Event();primary_release=threading.Event();hold_selection=False;hold_send=False;hold_primary=False;mode='partial';sent=[];runs={};changes=[];decisions=0;message_status=200
 beta_history=threading.Event();beta_release=threading.Event();hold_beta=False;beta_status=200;beta_send_status=200;sync_reads=0
-remote_status=None;directory_status=200;shared_config=False;hold_config=False;config_started=threading.Event();config_release=threading.Event()
+remote_status=None;directory_status=200;history_terminal={};shared_config=False;hold_config=False;config_started=threading.Event();config_release=threading.Event()
 def run_value(run):
  r=dict(run);r['status']='running' if mode=='partial' else ('awaiting_approval' if mode=='approval' else mode);r['partial_text']='Synthetic partial '+r['agent_id']
  if mode=='approval':r['tool_requests']=[dict(id='99999999-9999-4999-8999-999999999999',connection_id='synthetic-connection',service='Synthetic service',tool='synthetic.lookup',arguments={},status='awaiting_approval')]
@@ -48,8 +48,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
   try:self.wfile.write(raw)
   except BrokenPipeError:pass
  def do_GET(self):
-  global hold_selection,hold_send,hold_primary,mode,message_status,hold_beta,beta_status,beta_send_status,sync_reads,remote_status,directory_status,shared_config,hold_config
+  global hold_selection,hold_send,hold_primary,mode,message_status,hold_beta,beta_status,beta_send_status,sync_reads,remote_status,directory_status,shared_config,hold_config,history_terminal
   u=urllib.parse.urlsplit(self.path);q=urllib.parse.parse_qs(u.query);p=u.path
+  if p=='/qa/history-terminal':
+   for run_id in q.get('id',list(runs)):
+    history_terminal[run_id]=q.get('status',['failed'])[0]
+    if q.get('publish')==['true']:
+     r=runs[run_id];HISTORY['tormie'].append(dict(id='answer-'+run_id,conversation_id=IDS['tormie'],agent_id=r['agent_id'],role='assistant',text='Synthetic recovered final reply',sources=[],created_at='2026-11-11T00:03:00Z',status='complete'))
+   return self.reply({})
   if p=='/qa/config':shared_config=q.get('value',['false'])[0]=='true';return self.reply({})
   if p=='/qa/hold-config':hold_config=True;config_started.clear();config_release.clear();return self.reply({})
   if p=='/qa/release-config':hold_config=False;config_release.set();return self.reply({})
@@ -97,7 +103,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
    if a==B and beta_status!=200:return self.reply({'error':{'code':'beta_history','message':'Synthetic Beta history denied'}},beta_status)
    if hold_primary and a=='tormie':primary_fetch.set();primary_release.wait(10)
    values=HISTORY[a] if not older else [dict(id='older-'+a,conversation_id=c,agent_id=a,role='user',text='Synthetic older '+a,sources=[],created_at='2026-11-10T00:00:00Z',status='complete')]
-   return self.reply(dict(messages=values,conversation_id=c,next_cursor=None if older or False else 'older-'+a,runs=[run_value(r) for r in runs.values() if True]))
+   return self.reply(dict(messages=values,conversation_id=c,next_cursor=None if older or False else 'older-'+a,runs=[dict(run_value(r),status=history_terminal[r['id']],message_id='answer-'+r['id'],error={'message':'Synthetic terminal history'}) if r['id'] in history_terminal else run_value(r) for r in runs.values()]))
   if p.startswith('/api/v1/runs/'):return self.reply({'run':run_value(runs[p.split('/')[-1]])})
   if p=='/api/v1/sync':
    sync_reads+=1;cursor=int(q.get('cursor',['0'])[0]);return self.reply(dict(changes=changes[cursor:],cursor=str(len(changes)),has_more=False))
@@ -199,6 +205,24 @@ private final class SyntheticSessionPersistence:SessionPersistence {
   let serializedData=try await URLSession.shared.data(from:fixture.baseURL.appendingPathComponent("qa/state")).0
   let serialized=try JSONSerialization.jsonObject(with:serializedData) as! [String:Any]
   check((serialized["sent"] as! [[String:Any]]).count==1 && store.pendingMessages.contains(where:{$0.id==recovered.id}),"Recovered outbox work waits behind the frozen shared-conversation reply")
+  // The history endpoint can learn a terminal result before the run poll does.
+  let _=try await URLSession.shared.data(from:fixture.baseURL.appendingPathComponent("qa/history-terminal"))
+  await store.refresh()
+  check(!store.conversationActiveRuns.contains(run),"Terminal history releases a stale active run immediately")
+  check(store.replyErrors[run]=="Synthetic terminal history","Terminal history preserves a visible failed reply")
+  await store.flush()
+  check(!store.pendingMessages.contains(where:{$0.id==recovered.id}) && store.messages.contains(where:{$0.id==recovered.id.uuidString.lowercased()}),"The queued next message resumes after history reports failure")
+  let finishing=store.conversationActiveRuns.first!
+  store.runDrafts[finishing]="Synthetic visible partial before final history"
+  let terminalURL=URL(string:"qa/history-terminal?id="+finishing+"&status=complete",relativeTo:fixture.baseURL)!
+  let _=try await URLSession.shared.data(from:terminalURL)
+  await store.refresh()
+  check(!store.conversationActiveRuns.contains(finishing) && store.runDrafts[finishing]=="Synthetic visible partial before final history",
+    "A completed run retains its visible partial until the final assistant message is available")
+  let _=try await URLSession.shared.data(from:URL(string:terminalURL.absoluteString+"&publish=true")!)
+  await store.refresh()
+  check(store.runDrafts[finishing]==nil && store.conversationTimelineRows.first(where:{$0.id=="run:"+finishing})?.message?.id=="answer-"+finishing,
+    "The recovered final message replaces its partial in the same timeline row")
   let authored=try decoder.decode(ServiceMessage.self,from:Data(#"{"id":"88888888-8888-4888-8888-888888888888","conversation_id":"44444444-4444-4444-8444-444444444444","role":"assistant","text":"Synthetic authored reply","agent_id":"22222222-2222-4222-8222-222222222222","agent_name":"Original Beta","created_at":"2026-11-12T00:00:00Z","status":"complete"}"#.utf8))
   store.state?.messages.append(authored)
   check(store.messages.contains(where:{$0.id==authored.id}),"Shared history admits a reply authored by a different responder")

@@ -510,8 +510,8 @@ struct AccountWorkspace: View {
         LiveCaptureSheet(store: store, startWithPhotos: true).presentationDetents([.medium, .large])
       case .video: VideoDiarySheet(store: store)
       case .voice: LiveVoiceSheet(store: store)
-      case .settings: LiveSettings(store: store)
-      case .privacy: NavigationStack { PrivacyAccountSettings(store: store) }
+      case .settings: LiveSettings(store: store).environment(\.dynamicTypeSize, typeSize)
+      case .privacy: NavigationStack { PrivacyAccountSettings(store: store, processingOnly: true) }
       case .trash: RecordTrashSheet(store: store)
       case .agentSpace(let agentID): TormieAgentSpace(store: store, agentID: agentID)
       case .conversationAgents:
@@ -643,7 +643,7 @@ struct AccountWorkspace: View {
           }
           Button("Agent Space", systemImage: "person.crop.circle") {
             sheet = .identityButton(onChat: tab == 1, agentID: store.selectedConversationAgentID)
-          }.disabled(tab == 1 && (!store.canSwitchConversationAgent || chatVoice.active))
+          }
           Button("App settings", systemImage: "gearshape") { sheet = .settings }
           Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
         } label: { headerSymbol("line.3.horizontal") }
@@ -661,8 +661,8 @@ struct AccountWorkspace: View {
             if tab == 1 { Image(systemName: "chevron.down").font(.caption2.weight(.semibold)) }
           }.foregroundStyle(liveInk).padding(.horizontal, 12).frame(height: 34)
             .glassEffect(.regular.interactive(), in: .capsule)
+            .padding(.vertical, 5).contentShape(Capsule())
         }.frame(minHeight: 44).buttonStyle(TormiePressStyle())
-          .disabled(tab == 1 && (!store.canSwitchConversationAgent || chatVoice.active))
           .accessibilityLabel(tab == 1 ? store.selectedConversationAgentName + ", open Agent space" : "Tormie, open agent space")
           .accessibilityIdentifier(tab == 1 ? "conversation-agent-picker" : "tormie-agent-space")
           .accessibilityValue(tab == 0 ? "Records" : "Conversation")
@@ -1248,7 +1248,8 @@ struct LiveConversation: View {
       Text(store.savingMessage && store.conversationPendingMessages.last?.id == message.id
         ? "Saving on this device…" : store.deliveryStatus(message.id))
         .font(.caption).foregroundStyle(.secondary)
-      if store.error != nil {
+      if let failure = store.deliveryFailures[message.id] {
+        Text(failure).font(.caption).foregroundStyle(Color(red: 0.55, green: 0.25, blue: 0.23))
         Button("Retry sending") { Task { await store.flush() } }.font(.footnote).frame(minHeight: 44).disabled(store.syncing)
       }
     }
