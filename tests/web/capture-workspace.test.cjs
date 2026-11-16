@@ -83,6 +83,7 @@ test('keyboard formatting is authored source and survives reload and Save',async
   await input(page).fill('Synthetic selected');
   await input(page).evaluate(element=>{element.setSelectionRange(0,element.value.length);element.dispatchEvent(new KeyboardEvent('keydown',{key:'b',ctrlKey:true,bubbles:true,cancelable:true}));});
   assert.equal(await input(page).inputValue(),'**Synthetic selected**');
+  await page.evaluate(()=>capture.prepareClose());
   await page.reload();await setup();
   assert.equal(await input(page).inputValue(),'**Synthetic selected**');
   await page.getByRole('button',{name:'Save note',exact:true}).click();
