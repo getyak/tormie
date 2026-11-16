@@ -366,3 +366,18 @@
 #app .shell[data-sidebar-state="rail"] .sidebar-bottom { display:flex; justify-content:center; background:transparent; border-radius:0; padding:0; }
 #app .shell[data-sidebar-state="rail"] .sidebar .account-row { display:grid; place-items:center; flex:none; width:40px; height:40px; min-height:40px; margin:0; padding:4px; gap:0; }
 #app .shell[data-sidebar-state="rail"] .sidebar .account-avatar { width:30px; height:30px; border-radius:10px; background:#e9eee2; color:#6b805b; }
+
+/* Reference-led account footer: one quiet baseline, with device details in More. */
+#app .shell.desktop-surface .sidebar-bottom { padding:12px 0 0; border-top:1px solid #e4e7df; border-radius:0; background:transparent; }
+#app .shell.desktop-surface .sidebar .account-row { min-height:48px; padding:8px 6px; gap:10px; border-radius:8px; color:#50564e; }
+#app .shell.desktop-surface .sidebar .account-row:hover { background:#edf0e9; }
+#app .shell.desktop-surface .sidebar .account-row:focus-visible { outline:2px solid #6b805b; outline-offset:-2px; }
+#app .shell.desktop-surface .sidebar .account-avatar { width:28px; height:28px; border:0; border-radius:8px; background:transparent; color:#6b805b; font-size:17px; font-weight:500; }
+#app .shell.desktop-surface .sidebar .account-row-copy { display:flex; flex:1; min-width:0; align-items:baseline; gap:6px; overflow:hidden; }
+#app .shell.desktop-surface .sidebar .account-row-copy strong { flex:0 1 auto; min-width:32px; font-size:14px; line-height:1.5; font-weight:450; }
+#app .shell.desktop-surface .sidebar .account-row-status { display:block; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#72776d; font-size:12px; line-height:1.5; }
+#app .shell.desktop-surface .sidebar .account-row-status::before { content:"·"; margin-right:6px; color:#8b9185; }
+#app .shell.desktop-surface .sidebar .account-row > svg { flex:none; width:14px; height:14px; color:#82897a; }
+#app .shell.desktop-surface[data-sidebar-state="rail"] .sidebar-bottom { padding:0; border-top:0; }
+#app .shell.desktop-surface[data-sidebar-state="rail"] .sidebar .account-row { width:40px; min-height:40px; padding:4px; gap:0; }
+#app .shell.desktop-surface[data-sidebar-state="rail"] .sidebar .account-row-copy { display:none; }
