@@ -1,5 +1,48 @@
 # Tormie API v1 implementation contract
 
+## Agent connection setup and external tool reviews
+
+Service and scoped external Agents share the owned connection library. The
+service model loop and Pi/Codex/Claude capability bridges expose metadata-only
+catalog/list/propose/status operations when the Agent is not conversation-only.
+These operations never create a connection, authorize OAuth, or grant tools.
+
+| Route | API scope | Behavior |
+| --- | --- | --- |
+| `GET /connection-tools/catalog` | `connections:read` | Supported setup entrances and actual configured availability |
+| `GET /connection-tools?agent_id=ID&query=TEXT&offset=N&limit=N` | `connections:read` | Owned connection metadata and bounded selected tool schemas; optional `connection_id`, follow `next_offset` |
+| `POST /connection-requests` | `connections:write` | Durable setup proposal; exact `agent_id`, `preset_id` or `name`/`url`/`auth_type`; no credentials |
+| `POST /connection-tool-requests` | `connections:read`, `tools:run` | Freeze one selected tool, argument object, generation, schema and Agent grant |
+| `GET /connection-requests/:id` | `connections:read`; also `tools:run` for a call | Owner-scoped actual status and confirmed result when current authority still permits it |
+
+Both proposal routes require a stable `Idempotency-Key`; the same key and input
+reuse the saved request, and different input conflicts. Responses contain
+`request.id`, `request.status`, `request.revision`, expiry, recognizable
+requester/Agent identity and a stable `review_url`. Setup expires after 24 hours;
+call reviews expire after 10 minutes. Token/session revocation blocks pending
+requests. Credentials and Connect session tokens are absent from model/API
+proposal receipts. Default token scopes and the default MCP read allowlist do
+not include the three new scopes.
+
+The review URL opens a dedicated Tormie page that signs in, verifies the current
+account and reads the durable request. Only an active interactive owner session
+may post `/connection-requests/:id/decision`, `/connect` or `/grant`. The review
+uses expected request revisions and connection generations. Creation reuses
+`/connections`, and the person separately selects exact current tool schemas
+for the named Agent. This saves a Custom Agent setup while preserving its other
+selected connections, Skills and links; it does not change workspace defaults
+or add automatic approvals. API tokens cannot provide `approved:true` as a
+substitute for this human action.
+
+External tool proposals require an existing exact Agent tool selection. Human
+approval uses the existing session-bound durable `connection_calls` executor;
+Gmail sends retain their full-message digest confirmation. The request can be
+reopened after reload, confirmed results can be read through its status route,
+and uncertain outcomes cannot be automatically retried. Changes to the exact
+connection schema/generation, grant or Agent selection invalidate pending
+dispatch and withhold stale results. Existing service/local tool executors and
+their separately reviewed automatic grants retain their own approval policies.
+
 ## November 12 card discussions and conversation reads
 
 Use the service's advertised `conversation_contexts`, `conversation_context_management` and `conversation_tools` capabilities. Paths below are relative to `/api/v1`. The original unfiltered conversation export and the daily primary ID stay available to existing clients.
@@ -31,6 +74,7 @@ The raw conversation list preserves IDs and order for history-only tokens and us
 - A batch completes in one new content revision. Multi-original records retain each raw recognized output in `meta.transcripts[asset_id]`, with its provider and original ID. `meta.transcript.text` aggregates known per-original outputs in attachment order with a blank line between them. It identifies one `original_asset_id` or multiple `original_asset_ids`; a combined result never claims a single original. Existing derived-body behavior remains compatible and typed captions remain unchanged. A later recognition cannot regenerate a human-edited multi-original aggregate from the raw outputs: it enters `needs_review` with `edited_transcript`, retaining the human text and proposed new words.
 - An explicitly selected post-transcription follow-up waits for its exact admitted job, selected originals and completed revision. `POST /records/:id/feedback` accepts `{expected_version,include_transcript:true}` to freeze original text and attached recognized words as separate labeled source coordinates. The opt-in requires a version; an intervening edit returns 409 before any new AI run. Receipt replay retains the same frozen sources after later edits. Legacy `{}` feedback remains unchanged and does not add an attached transcript. Transcription reads/sync never create feedback authority.
 - `GET /assets/:id/waveform` requires owned source read and returns `{waveform}`. HTTP 202 represents queued/processing deterministic analysis, HTTP 200 a terminal result. Shape: `{schema_version:1,status,duration_seconds,start_seconds,end_seconds,peaks:[],rms:[],error?}`. Completed arrays contain at most 256 normalized finite values in `[0,1]` on a fixed decibel scale. Optional numeric `start`/`end` seconds select a magnified region of the same cached envelope. Original duration and quiet regions retain their positions. This operation never invokes ASR or a model.
+- `GET`/`HEAD /assets/:id/preview?size=480|960|1600` returns an owned derived WebP, with `records:read`, the same account context and source checks, digest ETag, `X-Content-SHA256`, and `private, no-cache`. Conditional reads recheck permission before 304. Unsupported/corrupt sources return 422; size/input limits return 400/413 and a full queue returns 429. Originals stay separate. See [implementation and limits](image-loading-2026-11-15.md).
 - Authenticated `GET /assets/:id` streams originals with `Accept-Ranges:bytes`, one satisfiable byte range, 206/416 and strong SHA-based ETag/If-Range behavior. `HEAD` returns full metadata and no body, ignoring Range. Ownership and account-context checks precede every range response. Credentials never enter media URLs.
 
 Waveform generation requires the existing absolute `TORMIE_FFMPEG_PATH`. Missing/unsupported conversion yields a bounded, redacted failure with original playback retained. Analysis is cached by owner, original hash and algorithm version, with duration/output/input/time limits. Queued transcription survives client closure; interrupted external dispatch is visibly retryable after service restart. Shutdown fences prevent a pending local read/conversion from beginning a new provider request after close. These are implementation contracts; provider, deployed service, Simulator, native Mac and physical-device evidence are recorded separately in the dated delivery record.
@@ -87,7 +131,7 @@ Record, message, conversation, import and feedback writes bind `Idempotency-Key`
 
 Cookie-authenticated data requests require `X-Tormie-User-ID` with the UUID bound by the client before that request. Bootstrap configuration, session discovery, email sign-in/registration, one-use exchange and ordinary provider sign-in do not require that context. Missing context returns `409 user_context_required`; a changed account returns `409 user_context_mismatch`. Clients clear the old workspace and preserve queued originals under their original owner. Bearer clients remain compatible without a context header; any provided context must match.
 
-DOM media URLs and explicit provider-link navigation may instead use `?owner=<expected UUID>` on `/assets/:id` and `/auth/google|apple/start?link=true`. Other data routes require the header. Duplicate or conflicting contexts are rejected. `/config` advertises `capabilities.identity_context: true` and `auth.identity_policy: "email-scoped-v1"`.
+DOM media URLs and explicit provider-link navigation may instead use `?owner=<expected UUID>` on `/assets/:id`, `/assets/:id/preview` and `/auth/google|apple/start?link=true`. Other data routes require the header. Duplicate or conflicting contexts are rejected. `/config` advertises `capabilities.identity_context: true` and `auth.identity_policy: "email-scoped-v1"`.
 
 Startup rejects stored provider-email/account mismatches with `identity_email_migration_required` before workers start. Offline ownership repair must precede service startup; a restored database with an invalid binding cannot reopen the old shared workspace.
 

@@ -1,32 +1,140 @@
 """Reject incomplete CI evidence without launching Xcode or a simulator."""
 import importlib.util
 from pathlib import Path
+import re
 import unittest
+from unittest.mock import patch, mock_open
+from types import SimpleNamespace
 
 spec = importlib.util.spec_from_file_location('shared_native', Path(__file__).with_name('shared_native.py'))
 native = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(native)
+watch_spec = importlib.util.spec_from_file_location('watch_ui', Path(__file__).resolve().parents[2] / 'apps/watch/Tests/run-ui.py')
+watch_ui = importlib.util.module_from_spec(watch_spec)
+watch_spec.loader.exec_module(watch_ui)
 
 
 class SummaryTests(unittest.TestCase):
     def iphone(self):
         return {'result': 'Passed', 'failedTests': 0, 'expectedFailures': 0,
-                'totalTestCount': 44, 'passedTests': 40, 'skippedTests': 4}
+                'totalTestCount': 48, 'passedTests': 44, 'skippedTests': 4}
 
     def test_full_mandatory_suites_pass(self):
         native.validate_summary(self.iphone(), 'iphone')
         native.validate_summary({**self.iphone(), 'totalTestCount': 4, 'passedTests': 4, 'skippedTests': 0}, 'watch')
 
+    def test_phone_total_matches_checked_in_methods(self):
+        source = (native.REPO / 'apps/ios/Tests/InteractionAudit/UITests.swift').read_text()
+        methods = set(re.findall(r'^\s*func\s+(test\w+)\s*\(', source, re.MULTILINE))
+        self.assertEqual(len(methods), self.iphone()['totalTestCount'])
+
     def test_zero_all_skip_cancelled_failed_and_incomplete_phone_fail(self):
         for delta in [{'result': 'Skipped'}, {'result': 'Cancelled'}, {'totalTestCount': 0, 'passedTests': 0, 'skippedTests': 0},
-                      {'passedTests': 0, 'skippedTests': 44}, {'passedTests': 39, 'skippedTests': 5},
-                      {'failedTests': 1}, {'expectedFailures': 1}, {'totalTestCount': 43}]:
+                      {'passedTests': 0, 'skippedTests': 46}, {'passedTests': 41, 'skippedTests': 5},
+                      {'failedTests': 1}, {'expectedFailures': 1}, {'totalTestCount': 45},
+                      {'totalTestCount': 44, 'passedTests': 40, 'skippedTests': 4}]:
             with self.subTest(delta=delta), self.assertRaises(ValueError):
                 native.validate_summary({**self.iphone(), **delta}, 'iphone')
 
     def test_watch_cannot_skip_or_omit_a_case(self):
         with self.assertRaises(ValueError):
             native.validate_summary({**self.iphone(), 'totalTestCount': 4, 'passedTests': 3, 'skippedTests': 1}, 'watch')
+
+
+class ArtifactTests(unittest.TestCase):
+    artifact = '/Volumes/DataSSD/BuildArtifacts/managed/ai-test-tormie-native-ci.synthetic'
+
+    def child(self, candidate, expected, directory=True):
+        env = {'RUNNER_ENVIRONMENT': 'self-hosted', 'GITHUB_REPOSITORY': 'getyak/tormie',
+               'TORMIE_LOCAL_CI_HEAD': 'reviewed-head', 'TORMIE_LOCAL_CI_BASE': 'reviewed-base',
+               'TORMIE_LOCAL_CI_REASON': 'Synthetic path validation'}
+        if expected is not None: env['TORMIE_NATIVE_ARTIFACT'] = expected
+        with patch.dict(native.os.environ, env, clear=True), patch.object(native.sys, 'argv', ['shared_native.py', '--phone', candidate]), \
+             patch.object(native.subprocess, 'check_output', return_value='reviewed-head\n'), patch.object(native, 'command'), \
+             patch.object(Path, 'is_dir', return_value=directory), patch.object(native, 'phone') as phone:
+            native.main()
+            phone.assert_called_once_with(Path(candidate).resolve())
+
+    def test_parent_registered_datassd_artifact_reaches_the_guarded_phone_stage(self):
+        try:
+            self.child(self.artifact, self.artifact)
+        except SystemExit as error:
+            self.fail('The parent-registered DataSSD artifact was rejected: ' + str(error))
+
+    def test_other_or_missing_parent_artifact_cannot_select_a_child_output_directory(self):
+        for expected in [None, '', self.artifact + '-other']:
+            with self.subTest(expected=expected), self.assertRaises(SystemExit):
+                self.child(self.artifact, expected)
+
+    def test_legacy_tmp_other_tasks_nested_paths_and_files_are_rejected(self):
+        for candidate in ['/private/tmp/ai-test-tormie-native-ci.synthetic',
+                          '/Volumes/DataSSD/BuildArtifacts/managed/ai-test-other-ci.synthetic',
+                          self.artifact + '/nested',
+                          '/Volumes/DataSSD/BuildArtifacts/managed-other/ai-test-tormie-native-ci.synthetic',
+                          '/Volumes/DataSSD/BuildArtifacts/managed/ai-test-tormie-native-ci.']:
+            with self.subTest(candidate=candidate), self.assertRaises(SystemExit):
+                self.child(candidate, candidate)
+        with self.assertRaises(SystemExit):
+            self.child(self.artifact, self.artifact, directory=False)
+
+    def test_parent_passes_its_allocated_artifact_to_both_guarded_children(self):
+        env = {'RUNNER_ENVIRONMENT': 'self-hosted', 'GITHUB_REPOSITORY': 'getyak/tormie',
+               'TORMIE_LOCAL_CI_HEAD': 'reviewed-head', 'TORMIE_LOCAL_CI_BASE': 'reviewed-base',
+               'TORMIE_LOCAL_CI_REASON': 'Synthetic path validation', 'GITHUB_RUN_ID': '123', 'GITHUB_ENV': '/synthetic/github-env'}
+        with patch.dict(native.os.environ, env, clear=True), patch.object(native.sys, 'argv', ['shared_native.py']), \
+             patch.object(native.subprocess, 'check_output', side_effect=['reviewed-head\n', self.artifact + '\n']), \
+             patch.object(native.subprocess, 'run'), patch.object(native.shutil, 'disk_usage') as usage, \
+             patch.object(Path, 'exists', return_value=False), patch.object(Path, 'is_symlink', return_value=False), \
+             patch.object(Path, 'mkdir'), patch.object(Path, 'symlink_to'), patch('builtins.open', mock_open()), \
+             patch.object(native, 'command') as command:
+            usage.return_value.free = 20 * 1024**3
+            native.main()
+        children = [call for call in command.call_args_list if 'env' in call.kwargs]
+        self.assertEqual(len(children), 2)
+        self.assertEqual([call.kwargs['env'].get('TORMIE_NATIVE_ARTIFACT') for call in children], [self.artifact, self.artifact])
+
+
+class WatchArtifactTests(unittest.TestCase):
+    artifact = '/Volumes/DataSSD/BuildArtifacts/managed/ai-test-tormie-native-ci.synthetic'
+
+    class Accepted(Exception): pass
+
+    def child(self, candidate, expected=None, ci=False, directory=True):
+        env = {'DEV_IOS_SESSION_ID': 'synthetic-session', 'DEV_IOS_PROFILE': 'watch', 'IOS_SIMULATOR_ID': 'synthetic-watch'}
+        if ci: env['RUNNER_ENVIRONMENT'] = 'self-hosted'
+        if expected is not None: env['TORMIE_NATIVE_ARTIFACT'] = expected
+        args = SimpleNamespace(artifact=candidate, device='synthetic-watch', phase='ci', only=[])
+        with patch.dict(watch_ui.os.environ, env, clear=True), patch.object(Path, 'is_dir', return_value=directory), \
+             patch.object(Path, 'mkdir', side_effect=self.Accepted), \
+             patch.object(watch_ui.subprocess, 'check_output', side_effect=AssertionError('Path checks must not query devices.')):
+            try:
+                watch_ui.run(args)
+            except self.Accepted:
+                return
+        self.fail('The Watch artifact gate did not reach its output stage.')
+
+    def test_managed_watch_qa_and_exact_self_hosted_ci_roots_are_accepted(self):
+        for candidate, ci in [(self.artifact, True), ('/Volumes/DataSSD/BuildArtifacts/managed/ai-test-watch-qa.synthetic', False)]:
+            with self.subTest(candidate=candidate):
+                try:
+                    self.child(candidate, candidate if ci else None, ci=ci)
+                except SystemExit as error:
+                    self.fail('The managed Watch artifact was rejected: ' + str(error))
+
+    def test_legacy_tmp_nested_siblings_and_non_directories_are_rejected(self):
+        for candidate in ['/private/tmp/ai-test-watch-qa.synthetic', self.artifact + '/nested',
+                          '/Volumes/DataSSD/BuildArtifacts/managed-sibling/ai-test-watch-qa.synthetic',
+                          '/Volumes/DataSSD/BuildArtifacts/managed/watch-qa.synthetic',
+                          '/Volumes/DataSSD/BuildArtifacts/managed/ai-test-']:
+            with self.subTest(candidate=candidate), self.assertRaises(SystemExit):
+                self.child(candidate)
+        with self.assertRaises(SystemExit):
+            self.child(self.artifact, directory=False)
+
+    def test_self_hosted_watch_requires_the_exact_parent_registered_root(self):
+        for expected in [None, '', self.artifact + '-other']:
+            with self.subTest(expected=expected), self.assertRaises(SystemExit):
+                self.child(self.artifact, expected, ci=True)
 
 
 if __name__ == '__main__': unittest.main()

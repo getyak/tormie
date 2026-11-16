@@ -25,6 +25,21 @@ async function fixture(t){
  return {app,owner,peer,token,request};
 }
 
+test('explicit note feedback selects an owned account Agent without fabricating a human message',async t=>{
+ const {app,owner,peer,request,token}=await fixture(t);
+ const agent=app.agents.create(owner,{name:'Synthetic reviewer'},'desktop-feedback-agent');
+ const other=app.agents.create(peer,{name:'Synthetic peer'},'desktop-feedback-peer');
+ const record=app.store.createRecord(owner,{text:'  Synthetic original for selected feedback  '},'desktop-feedback-note');
+ const before=app.store.db.prepare("SELECT count(*) n FROM messages WHERE user_id=? AND role='user'").get(owner).n;
+ const path='/records/'+record.id+'/feedback',body={agent_id:agent.id,expected_version:1};
+ const response=await request(path,'POST',body,token,'desktop-feedback');assert.equal(response.status,202);assert.equal(response.run.agent_id,agent.id);
+ assert.equal((await request(path,'POST',body,token,'desktop-feedback')).run.id,response.run.id);
+ assert.equal((await request(path,'POST',{...body,agent_id:other.id},token,'desktop-other')).status,404);
+ assert.equal(app.store.db.prepare("SELECT count(*) n FROM messages WHERE user_id=? AND role='user'").get(owner).n,before);
+ assert.equal(app.store.getRecord(owner,record.id).record.text,record.text);
+ app.store.db.prepare("UPDATE runs SET status='failed',error=? WHERE id=?").run(JSON.stringify({retryable:true,code:'provider_timeout'}),response.run.id);const retry=await request(path,'POST',{expected_version:1,retry_run_id:response.run.id},token,'desktop-selected-retry');assert.equal(retry.status,202);assert.equal(retry.run.agent_id,agent.id);assert.equal(retry.run.agent_name,agent.name);
+});
+
 test('card sends atomically reuse the exact version, workspace reads are passive, receipts and archive are owned',async t=>{
  const {app,owner,peer,token,request}=await fixture(t);
  assert.equal((await request('/config')).capabilities.conversation_contexts,true);

@@ -223,15 +223,15 @@ test('MCP-only writes appear in Web and semantic record actions preserve an unse
   assert.equal(again.structuredContent.data.record.id, saved.structuredContent.data.record.id);
   // An independent UI observes the tool write through the existing sync path.
   await page.getByText(text, { exact: true }).waitFor();
-  await page.getByRole('button', { name: /Record actions ·/ }).click();
+  await page.locator('[data-record="'+saved.structuredContent.data.record.id+'"] [data-card-menu]').click();
   await page.getByRole('menuitem',{name:'More',exact:true}).click();await page.getByRole('menuitem',{name:'Original and versions',exact:true}).click();
   await page.locator('.account-records [data-record-text]').waitFor();
   assert.equal(await page.locator('.account-records [data-record-text]').textContent(), text);
   await page.getByRole('button', { name: 'Close workspace', exact: true }).click();
-  await page.locator('[data-card-nav="conversation"]').click();
+  await page.locator('.desktop-more > summary').evaluate(node=>node.parentElement.open=true);await page.locator('.desktop-more [data-desktop-route="conversation"]').click();
   await page.locator('.account-conversation').getByRole('textbox', { name: 'Message', exact: true }).fill('Synthetic unsent draft.');
   await page.locator('[data-card-nav="records"]').click();
-  await page.getByRole('button', { name: /Record actions ·/ }).click();
+  await page.locator('[data-record="'+saved.structuredContent.data.record.id+'"] [data-card-menu]').click();
   await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();
   const conversation = page.locator('.account-conversation');
   assert.equal(await conversation.getByRole('textbox', { name: 'Message', exact: true }).inputValue(), '');
@@ -241,7 +241,7 @@ test('MCP-only writes appear in Web and semantic record actions preserve an unse
   const lookup=f.app.agents.contexts.lookupCard(f.user.id,'tormie',{record_id:saved.structuredContent.data.record.id,version:1});
   assert.equal(lookup.conversation,null);
   await page.getByRole('button',{name:'Back to note'}).click();
-  await page.locator('[data-card-nav="conversation"]').click();
+  await page.locator('.desktop-more > summary').evaluate(node=>node.parentElement.open=true);await page.locator('.desktop-more [data-desktop-route="conversation"]').click();
   await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic unsent draft.');
   assert.equal(f.app.store.listRecords(f.user.id).records.length, 1);
   assert.equal(f.app.store.listMessages(f.user.id).messages.length, 0);

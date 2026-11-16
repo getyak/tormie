@@ -1,3 +1,5 @@
+import {imagePreviewURL,supportsImagePreview} from '/api.mjs';
+import {mountMacDesktop} from './mac-desktop-entry.mjs';
 import {createReinstallPanel} from './moving-day-settings.mjs';
 import {createMovingDay} from './moving-day.mjs';
 import {createRecordTrash} from '/record-trash.mjs';
@@ -22,7 +24,7 @@ import { validateMentionEnvelope, findMentionQuery, selectMention, reconcileMent
 import { agentReadiness, harnessPresentation, localConnection, capabilityReadiness } from './agent-readiness.mjs';
 import { libraryPage, abilitiesPage, capabilityModal } from './capabilities-ui.mjs';
 import { tormieProfile, agentIdentity } from './tormie-agent-ui.mjs';
-import { workCard, workIdentity, sourceSnapshot, workSources } from './work-card.mjs';
+import { workCard, workIdentity, sourceSnapshot, workSources, requestErrorDetails, requestRecovery } from './work-card.mjs';
 import { cardInsightTarget } from './card-insight.mjs';
 import { createChatKeyboard } from '/chat-keyboard.mjs';
 import {createCapabilitySettings} from '/capability-settings.mjs';
@@ -32,6 +34,7 @@ import {createMacRequest} from './host-adapters.mjs';
 const $ = value => document.querySelector(value);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const active = run => run && ['queued', 'starting', 'running', 'cancel_requested', 'awaiting_approval', 'waiting_for_agent'].includes(run.status);
+const canQueueReply = thread => !!thread && ['pi','codex','claude'].includes(agent(thread.agentId)?.kind);
 const label = status => ({ queued: 'Waiting', starting: 'Connecting', running: 'Working', awaiting_approval: 'Needs your approval', waiting_for_agent: 'Waiting for another Agent', completed: 'Completed', failed: 'Couldn’t finish', cancelled: 'Stopped', cancel_requested: 'Stopping…', interrupted: 'Needs checking' })[status] || status;
 const time = value => new Date(value).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
 const date=value=>desktopTimestamp(value);
@@ -113,10 +116,13 @@ window.addEventListener('tormie-replay-welcome',()=>movingDay.replay());
 const reinstallPanel=createReinstallPanel({request:api,nativeRequest,getState:()=>app.state,isNative:native,prepareDraft:prepareReinstallDraft});
 window.addEventListener('tormie-prepare-reinstall',()=>void reinstallPanel.open());
 
+let commonDesktop=null,commonDesktopOwner=null,localDesktop=false;
 let sharedWorkspaceHost=null;
 let inlineMediaBinding=null,inlineMediaOwner=null;
 function accountWorkspace() {
   if(!sharedWorkspaceHost)sharedWorkspaceHost=createMacWorkspaceHost({getState:()=>app.state,hasConversationDirectory:()=>app.page==='conversations',nativeRequest:native?nativeRequest:undefined,
+    onCapture:async frozen=>{const owner=cardOwner(),intent=frozen.intent||{recipient_agent_ids:[],mentions:[],dispatch_mode:'none',reception:'none'};const result=await api('records',{text:frozen.body.text,receipt:frozen.key,capture_intent:'feedback',reception:intent.reception,agentIds:intent.recipient_agent_ids,...(intent.reception==='rules'?{}:{recipient_agent_ids:intent.recipient_agent_ids,mentions:intent.mentions,dispatch_mode:intent.dispatch_mode})});if(owner!==cardOwner())throw Error('The account changed.');updateState(result.state);const record=result.state.records.find(record=>record.id===result.recordId)||(await api('records/'+result.recordId+'/card?version=1')).record;if(owner!==cardOwner())throw Error('The account changed.');if(!record)throw Error('The saved original could not be verified.');return {record:{...record,captured_at:record.createdAt,pendingSync:record.syncState==='pending'},scope:'device'};},
+    onLocalWork:async work=>{localDesktop=true;commonDesktop?.dispose();commonDesktop=null;app.page='records';app.selectedRecord=work.record_id;app.selectedThread=work.thread_id;app.hideInspector=false;render();},
     onDeviceState:state=>updateState(state),
     onMediaChange:(_items,state)=>{app.mediaSaving=state.saving;refreshRouting();},
     onBrowseTags:path=>{if(path)selectTag(path);else{app.page='records';if(!tagNavigation.state.open)tagNavigation.toggle();else render();const shell=document.querySelector('.shell');if(shell?.dataset.sidebarMode==='drawer'&&shell.dataset.sidebarState==='closed')sidebarLayout.toggle();document.getElementById('tag-query')?.focus({preventScroll:true});}},
@@ -359,7 +365,7 @@ function refreshRouting() {
   const saving=!!(app.captureSaving||app.mediaSaving);
   const save=document.querySelector('[data-action="save-record"]');if(save){save.setAttribute?.('aria-busy',String(saving));save.innerHTML=saving?'Saving…':hasMedia?'<span>Save</span>':captureSaveMarkup();save.setAttribute?.('aria-label',saving?'Saving original note':hasMedia?'Save original note':captureSaveLabel());save.title=(hasMedia?'Save original note':captureSaveLabel())+' (⌘ Return)';save.disabled=(!app.capture.trim()&&!hasMedia)||app.busy||app.mediaSaving;}
   const picker=document.querySelector('#capture-recipient');if(picker?.tagName==='SELECT'){if(app.recipient==='mentions'&&![...picker.options].some(option=>option.value==='mentions')){const option=document.createElement('option');option.value='mentions';option.textContent='Selected Agents';picker.append(option);}picker.value=app.recipient;}
-  const reply=document.querySelector('[data-action="send-reply"]');if(reply){reply.setAttribute?.('aria-busy',String(!!app.renderedThread&&(app.replySending===app.renderedThread||app.insightSending===app.renderedThread)));reply.title='Send (Enter; Shift+Enter for a new line)';reply.setAttribute?.('aria-label',app.replyEnvelope.recipient_agent_ids.length>1?'Ask separately':'Send follow-up');reply.disabled=(currentThread()?.direct&&!canChatAgent(agent(currentThread().agentId)))||!app.reply.trim()||!app.replyEnvelope.recipient_agent_ids.length||app.busy||app.insightLoading||!!active(runForThread(currentThread()?.id))||!!currentThread()?.requiresNewConversation||!!replyDraftWrites.get(writerKey(app.renderedThread,app.renderedGeneration||0))?.conflict;}
+  const reply=document.querySelector('[data-action="send-reply"]');if(reply){reply.setAttribute?.('aria-busy',String(!!app.renderedThread&&(app.replySending===app.renderedThread||app.insightSending===app.renderedThread)));reply.title='Send (Enter; Shift+Enter for a new line)';reply.setAttribute?.('aria-label',app.replyEnvelope.recipient_agent_ids.length>1?'Ask separately':'Send follow-up');reply.disabled=(currentThread()?.direct&&!canChatAgent(agent(currentThread().agentId)))||!app.reply.trim()||!app.replyEnvelope.recipient_agent_ids.length||app.busy||app.insightLoading||!!active(runForThread(currentThread()?.id))&&!canQueueReply(currentThread())||!!currentThread()?.requiresNewConversation||!!replyDraftWrites.get(writerKey(app.renderedThread,app.renderedGeneration||0))?.conflict;}
   const replyInput=document.querySelector('#reply');replyInput?.setAttribute?.('aria-label',app.replyEnvelope.recipient_agent_ids.length?'Reply to '+composerRecipients('reply').map(item=>item.name).join(', '):'Choose an Agent with @');
   document.querySelector('.capture')?.classList?.toggle('has-recipients',!!app.captureEnvelope.recipient_agent_ids.length);
   if(picker?.tagName==='SELECT')picker.hidden=!!app.captureEnvelope.recipient_agent_ids.length;
@@ -437,7 +443,7 @@ function positionSidebarMore() {
   menu.style.top=Math.max(44,Math.min(rect.top,innerHeight-bounds.height-margin))+'px';
 }
 function topbar(authorized = true) {
-  return `<header class="topbar ${app.sidebarOpen?'drawer-open':''}"><span class="native-window-space" aria-hidden="true"></span>${authorized && !app.quickNote ? iconButton('toggle-sidebar', 'sidebar', 'Toggle sidebar', 'id="sidebar-toggle"') : ''}${app.quickNote ? '<span class="quick-title">Quick note</span>' : !authorized ? '<span class="wordmark chrome-wordmark">Tormie</span>' : ''}<div class="titlebar-drag"></div>${authorized ? `<div class="window-actions">${iconButton('toggle-pin','pin',app.pinned ? 'Stop keeping on top' : 'Keep on top',`aria-pressed="${app.pinned}"`)}${iconButton('toggle-quick',app.quickNote ? 'expand' : 'shrink',app.quickNote ? 'Expand window' : 'Quick note',`aria-pressed="${app.quickNote}"`)}</div>` : ''}</header>`;
+  return `<header class="topbar ${app.sidebarOpen?'drawer-open':''}"><span class="native-window-space" aria-hidden="true"></span>${authorized && !app.quickNote ? iconButton('toggle-sidebar', 'sidebar', 'Toggle sidebar', 'id="sidebar-toggle"') : ''}${app.quickNote ? '<span class="quick-title">Quick note</span>' : !authorized ? '<span class="wordmark chrome-wordmark">Tormie</span>' : ''}<div class="titlebar-drag"></div>${localDesktop?'<button type="button" data-action="account-workspace">Account workspace</button>':''}${authorized ? `<div class="window-actions">${iconButton('toggle-pin','pin',app.pinned ? 'Stop keeping on top' : 'Keep on top',`aria-pressed="${app.pinned}"`)}${iconButton('toggle-quick',app.quickNote ? 'expand' : 'shrink',app.quickNote ? 'Expand window' : 'Quick note',`aria-pressed="${app.quickNote}"`)}</div>` : ''}</header>`;
 }
 function sidebar() {
   const selected=app.page==='records'&&(tagNavigation.state.open||tagNavigation.state.scope)?'tags':app.page==='setup'||app.page==='profile'?'agents':app.page;
@@ -691,14 +697,14 @@ function activityMarkup(run) {
 
 function messageMarkup(message, thread) {
   const run = app.state.runs.find(item => item.id === message.runId); const author = agent(thread.agentId);
-  if (message.role === 'user') return '<div class="message user"><div class="message-head">You<span class="time">' + time(message.at) + '</span></div><div class="markdown">' + markdown(message.text) + '</div></div>';
+  if (message.role === 'user') return '<div class="message user"><div class="message-head">You<time class="time">' + time(message.at) + '</time></div><div class="markdown">' + markdown(message.text) + '</div></div>';
   const accountVersion = run?.accountSpaceVersion != null ? '<p class="small muted">Account setup v'+esc(run.accountSpaceVersion)+'</p>' : '';
-  const status = active(run) ? '<div class="run-status"><span class="spinner"></span>' + label(run.status) + '<span class="muted">' + (author?.kind==='tormie'?'in your account':'on My Mac') + '</span>' + iconButton('stop', 'stop', 'Stop this run', 'data-id="' + run.id + '"') + '</div>' : '';
+  const status = active(run) ? '<span class="reply-state" role="status">'+(run.status==='queued'?'':'<span class="spinner"></span>')+esc(run.status==='queued'?'Queued':label(run.status))+'</span>' + iconButton('stop', 'stop', run.status==='queued'?'Cancel queued reply':'Stop this run', 'data-id="' + run.id + '"') : '';
   const approval = run?.toolRequests?.find(item => item.status === 'awaiting_approval');
   const approvalMarkup = approval ? '<div class="cap-pending-call"><p><strong>' + esc(approval.connectionName) + '</strong> · ' + esc(approval.name) + '</p><button class="button primary" data-cap-action="review-tool" data-run-id="' + run.id + '" data-request-id="' + approval.id + '">Review tool call</button><p class="small muted">Waiting for your decision. This tool call has not been sent.</p></div>' : '';
   const memory = run?.memorySources?.length ? '<button class="text-button" data-action="account-memory-sources" data-run-id="'+run.id+'">Account Memory · '+run.memorySources.length+' sources</button>' : run?.memorySourcesRedacted ? '<p class="small muted">Account Memory sources are unavailable in this session.</p>' : '';
-  const details = run ? '<details class="message-details" data-keep="message-details-'+esc(run.id)+'"><summary id="discussion-details-'+esc(run.id)+'">Details'+icon('right',12)+'</summary><div>'+accountVersion+memory+serviceReceipts(run)+activityMarkup(run)+'</div></details>' : '';
-  return '<article class="message" aria-label="Reply from '+esc(author?.name||'Agent')+'" data-reply-run="'+esc(message.runId||'')+'" data-citation-run="'+esc(message.runId||'')+'"><div class="message-head"><time>'+esc(label(run?.status)||'Reply')+' · '+time(message.at)+'</time></div>'+status+approvalMarkup+'<div class="markdown">'+(message.text?markdown(message.text,{sources:insightSources(run,thread)}):active(run)?'<p class="muted small">'+esc(author?.name||'The Agent')+' has this record. Its reply will appear here.</p>':'')+'</div>'+(run?.error?'<div class="notice error">'+esc(run.error)+(author?.kind==='tormie'&&run.status==='interrupted'&&run.remoteRequest?button('reconcile-account','Check original request','subtle','data-id="'+esc(run.id)+'"'):'')+'</div>':'')+(run?.status==='cancelled'?'<p class="notice">Stopped. Any partial reply and verified files are kept below.</p>':'')+(run?.artifacts||[]).map(file=>'<button class="artifact" data-action="artifact" data-id="'+file.id+'"><span class="file-icon">'+icon('file',24)+'</span><div><strong>'+esc(file.name)+'</strong><span>Saved in '+esc(file.workspaceLabel)+'</span></div><span class="arrow">'+icon('open',17)+'</span></button>').join('')+details+'</article>';
+  const details = run ? '<details class="message-details" data-keep="message-details-'+esc(run.id)+'"><summary id="discussion-details-'+esc(run.id)+'" aria-label="Reply details">Details'+icon('right',12)+'</summary><div>'+requestErrorDetails(run)+accountVersion+memory+serviceReceipts(run)+activityMarkup(run)+'</div></details>' : '';
+  return '<article class="message assistant" aria-label="Reply from '+esc(author?.name||'Agent')+'" data-reply-run="'+esc(message.runId||'')+'" data-citation-run="'+esc(message.runId||'')+'"><div class="message-head"><span class="reply-author">'+esc(author?.name||'Agent')+'</span><time>'+time(message.at)+'</time>'+status+'</div>'+approvalMarkup+(message.text?'<div class="markdown">'+markdown(message.text,{sources:insightSources(run,thread)})+'</div>':'')+(run?.error?'<div class="notice error">'+esc(run.error)+requestRecovery(run,author)+'</div>':'')+(run?.status==='cancelled'?'<p class="notice">Stopped.</p>':'')+(run?.artifacts||[]).map(file=>'<button class="artifact" data-action="artifact" data-id="'+file.id+'"><span class="file-icon">'+icon('file',24)+'</span><div><strong>'+esc(file.name)+'</strong><span>Saved in '+esc(file.workspaceLabel)+'</span></div><span class="arrow">'+icon('open',17)+'</span></button>').join('')+details+'</article>';
 }
 
 function serviceReceipts(run, expanded = false, scope = '') {
@@ -755,7 +761,7 @@ function inspector() {
   const sharedContinuation=!thread?.provisional&&recipient?.kind==='tormie'&&app.state.account.capabilities?.conversation_context_management;
   const conflict=thread&&replyDraftWrites.get(writerKey(thread.id,thread.runtimeGeneration||0))?.conflict;
   const draftReview=conflict?button('review-draft-conflict','Review draft conflict','subtle'):previousReplyDraft(thread)?button('review-earlier-draft','Review earlier draft','subtle'):'';
-  const composer=sharedContinuation?'<div class="reply-wrap">'+button('continue-shared','Discuss','primary')+'</div>':thread?'<div class="reply-wrap">'+draftReview+'<div class="reply-composer">'+(thread.requiresNewConversation?'<div class="notice">This earlier conversation predates versioned Skills. Start with the current setup to continue.</div>'+button('ask-again','Start with current setup','primary'):'')+'<textarea id="reply" aria-label="'+esc(app.replyEnvelope.recipient_agent_ids.length?'Reply to '+composerRecipients('reply').map(item=>item.name).join(', '):'Choose an Agent with @')+'" placeholder="Ask a follow-up…" '+(active(latest)||thread.requiresNewConversation||app.insightLoading||(thread.provisional&&app.insightSending===thread.id)?'disabled':'')+'>'+esc(app.reply)+'</textarea><div id="reply-mention-picker" class="mention-anchor"></div><div class="reply-actions"><div class="reply-recipient-area"><div id="reply-routing">'+routingMarkup('reply')+'</div>'+(active(latest)?'<span class="reply-hint">You can reply when the Agent finishes.</span>':'')+'</div><button class="send" data-action="send-reply" aria-label="Send follow-up" title="Send follow-up (⌘ Return)" '+(!app.reply.trim()||active(latest)||thread.requiresNewConversation||app.busy||app.insightLoading||!recipient?.enabled?'disabled':'')+'>'+icon('send',18)+'</button></div></div></div>':'';
+  const composer=sharedContinuation?'<div class="reply-wrap">'+button('continue-shared','Discuss','primary')+'</div>':thread?'<div class="reply-wrap">'+draftReview+'<div class="reply-composer">'+(thread.requiresNewConversation?'<div class="notice">This earlier conversation predates versioned Skills. Start with the current setup to continue.</div>'+button('ask-again','Start with current setup','primary'):'')+'<textarea id="reply" aria-label="'+esc(app.replyEnvelope.recipient_agent_ids.length?'Reply to '+composerRecipients('reply').map(item=>item.name).join(', '):'Choose an Agent with @')+'" placeholder="Ask a follow-up…" '+(thread.requiresNewConversation||app.insightLoading||(thread.provisional&&app.insightSending===thread.id)?'disabled':'')+'>'+esc(app.reply)+'</textarea><div id="reply-mention-picker" class="mention-anchor"></div><div class="reply-actions"><div class="reply-recipient-area"><div id="reply-routing">'+routingMarkup('reply')+'</div>'+(active(latest)?'<span class="reply-hint">'+(canQueueReply(thread)?'Next message will wait its turn.':'You can keep writing while the Agent replies.')+'</span>':'')+'</div><button class="send" data-action="send-reply" aria-label="Send follow-up" title="Send follow-up (⌘ Return)" '+(!app.reply.trim()||active(latest)&&!canQueueReply(thread)||thread.requiresNewConversation||app.busy||app.insightLoading||!recipient?.enabled?'disabled':'')+'>'+icon('send',18)+'</button></div></div></div>':'';
   return '<aside class="inspector"><div class="inspector-heading">'+header+source+threadSelect+'</div><div class="conversation" id="conversation">'+content+'</div>'+composer+'</aside>';
 }
 
@@ -788,7 +794,7 @@ function directChatPage(){
   const item=agent(app.selectedAgent),thread=currentThread();if(!item||!thread)return '<section class="full-pane"><p>Opening conversation…</p></section>';
   const latest=runForThread(thread.id),ready=canChatAgent(item);
   const history=thread.messages.map(message=>messageMarkup(message,thread)).join('');
-  return '<section class="inspector agent-chat" aria-label="Chat with '+esc(item.name)+'"><div class="inspector-heading"><div class="discussion-header"><div class="discussion-identity"><span class="discussion-avatar">'+agentIdentityMarkup(item)+'</span><div><h2>'+esc(item.name)+'</h2><p>'+esc(agentIdentity(item))+(capabilityReadiness(item)?' · '+esc(capabilityReadiness(item)):'')+'</p></div></div>'+button('profile','Agent details','subtle','data-id="'+esc(item.id)+'"')+'</div></div><div class="conversation" id="conversation">'+(history||'<div class="direct-chat-empty"><span class="direct-chat-avatar">'+agentIdentityMarkup(item)+'</span><h3>Talk with '+esc(item.name)+'</h3><p>Ask a question or share a thought.</p></div>')+'</div><div class="reply-wrap">'+(!ready?'<p class="notice">'+esc(!item.enabled?'This Agent is paused. Open Agent details to resume.':'Check this Agent’s connection before sending.')+'</p>':'')+'<div class="reply-composer"><textarea id="reply" aria-label="Reply to '+esc(item.name)+'" placeholder="Message '+esc(item.name)+'…" '+(active(latest)?'disabled':'')+'>'+esc(app.reply)+'</textarea><div class="reply-actions"><span class="small muted">'+esc(harnessTitle(item.kind))+'</span><button class="send" data-action="send-reply" aria-label="Send follow-up" title="Send (⌘ Return)" '+(!app.reply.trim()||!ready||active(latest)||app.busy?'disabled':'')+'>'+icon('send',18)+'</button></div></div></div></section>';
+  return '<section class="inspector agent-chat" aria-label="Chat with '+esc(item.name)+'"><div class="inspector-heading"><div class="discussion-header"><div class="discussion-identity"><span class="discussion-avatar">'+agentIdentityMarkup(item)+'</span><div><h2>'+esc(item.name)+'</h2><p>'+esc(agentIdentity(item))+(capabilityReadiness(item)?' · '+esc(capabilityReadiness(item)):'')+'</p></div></div>'+button('profile','Agent details','subtle','data-id="'+esc(item.id)+'"')+'</div></div><div class="conversation" id="conversation">'+(history||'<div class="direct-chat-empty"><span class="direct-chat-avatar">'+agentIdentityMarkup(item)+'</span><h3>Talk with '+esc(item.name)+'</h3><p>Ask a question or share a thought.</p></div>')+'</div><div class="reply-wrap">'+(!ready?'<p class="notice">'+esc(!item.enabled?'This Agent is paused. Open Agent details to resume.':'Check this Agent’s connection before sending.')+'</p>':'')+'<div class="reply-composer"><textarea id="reply" aria-label="Reply to '+esc(item.name)+'" placeholder="Message '+esc(item.name)+'…">'+esc(app.reply)+'</textarea><div class="reply-actions"><span class="small muted">'+esc(active(latest)&&canQueueReply(thread)?'Next message will wait its turn.':harnessTitle(item.kind))+'</span><button class="send" data-action="send-reply" aria-label="Send follow-up" title="Send (⌘ Return)" '+(!app.reply.trim()||!ready||active(latest)&&!canQueueReply(thread)||app.busy?'disabled':'')+'>'+icon('send',18)+'</button></div></div></div></section>';
 }
 function cliSetupPage(draft,editing){
  const name=harnessTitle(draft.kind);
@@ -821,6 +827,16 @@ function runsTable(runs) {
 }
 
 function render() {
+  if(app.state?.account?.status==='signed_in'&&app.state.account.capabilities?.desktop_application&&!localDesktop){
+    const owner=cardOwner();
+    if(commonDesktopOwner!==owner){commonDesktop?.dispose();commonDesktop=null;commonDesktopOwner=owner;}
+    if(!commonDesktop)commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),onError:error=>toast(error.message),
+      onLocalWorkspace:async()=>{localDesktop=true;commonDesktop?.dispose();commonDesktop=null;app.page='agents';render();},
+      onSignOut:async()=>{await commonDesktop?.prepareClose();const result=await api('account/logout',{});await adoptWorkspace(result.account);}});
+    commonDesktop.hostChanged();return;
+  }
+  if(commonDesktop){commonDesktop.dispose();commonDesktop=null;commonDesktopOwner=null;}
+
   reinstallPanel.observe();
   if (composing || document.querySelector('.shell')?.dataset?.sidebarDragging==='true' || document.querySelector('.workspace')?.dataset?.discussionDragging==='true') { deferredRender = true; return; }
   if (!app.state) { $('#app').innerHTML = '<div class="loading">Opening your local workspace…</div>'; return; }
@@ -1305,6 +1321,7 @@ document.addEventListener('click', async event => {
     if(action==='ask-separately'){app[control.dataset.composer+'Envelope'].dispatch_mode='separate';if(control.dataset.composer==='reply')retainReply(currentThread(),app.reply,app.replyEnvelope);refreshRouting();return;}
     if(action==='remove-mention'){const composer=control.dataset.composer;app[composer+'Envelope']=removeMentionRecipient(app[composer+'Envelope'],control.dataset.id);if(composer==='capture'&&!app.captureEnvelope.recipient_agent_ids.length)app.recipient='none';if(composer==='reply')retainReply(currentThread(),app.reply,app.replyEnvelope);refreshRouting();return;}
     if(action==='save-only'){app.captureEnvelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.recipient='none';app.mentionQuery=null;refreshRouting();refreshMentionPicker();return;}
+    if(action==='account-workspace'){localDesktop=false;render();return;}
     if(action==='prepare-reinstall'){app.sidebarMoreOpen=false;render();void reinstallPanel.open();return;}
     if(action==='assistant-settings'){app.modal={type:'assistant-settings',returnFocus:control.id};renderModal();document.querySelector('#overlay [data-action=close-modal]')?.focus({preventScroll:true});return;}
     if(action==='nav'&&control.dataset.page==='conversations'){
@@ -1401,6 +1418,7 @@ document.addEventListener('click', async event => {
     if (action === 'ask-again') await inviteAgent(currentThread().agentId, true);
     if (action === 'stop') { app.state = await api('runs/' + control.dataset.id + '/cancel', {}); render(); }
     if(action==='reconcile-account'){app.state=await api('runs/'+control.dataset.id+'/reconcile',{});render();return;}
+    if(action==='review-request-privacy'){await openAccountWorkspace('settings',{section:'privacy'});return;}
     if(action==='archive-local'){const t=currentThread();app.state=await api('threads/'+t.id+'/archive',{archived:!t.archived});render();return;}
     if(action==='review-draft-conflict'||action==='review-earlier-draft'){await reviewReplyDraft(action==='review-earlier-draft');return;}
     if(action==='use-saved-draft'||action==='keep-reply-draft'){resolveReplyDraft(action==='keep-reply-draft');return;}
@@ -1427,7 +1445,7 @@ document.addEventListener('click', async event => {
       try { const result = await api('records', {text:submitted,receipt:app.captureSend.receipt,idempotency_key:app.captureSend.receipt,reception,capture_intent:intent,agentIds:envelope.recipient_agent_ids,...(reception==='rules'?{}:envelope)}); app.state=result.state;app.selectedRecord=result.recordId;app.selectedThread=null;const latestDraft=captureEditor.read()??app.capture;if(latestDraft===submitted&&JSON.stringify(app.captureEnvelope)===signature){captureEditor.clear();app.capture='';app.captureEnvelope={...envelope,mentions:[]};app.captureSend=null;}else updateComposerText('capture',latestDraft);app.mentionQuery=null;app.hideInspector=true;void refreshView();if(latestDraft===submitted)toast(app.state.account.status==='signed_in'?'Original saved. Syncing with your account.':'Original saved on this Mac.'); } finally {if(owner===cardOwner()){app.captureSaving=false;app.busy=false;render();}}
     }
     if (action === 'send-reply') {
-      const thread=currentThread();if(!thread||thread.requiresNewConversation||!app.reply.trim()||app.busy||active(runForThread(thread.id)))return;if(thread.provisional){await sendInsightDraft(thread);return;}
+      const thread=currentThread();if(!thread||thread.requiresNewConversation||!app.reply.trim()||app.busy||active(runForThread(thread.id))&&!canQueueReply(thread))return;if(thread.provisional){await sendInsightDraft(thread);return;}
       const envelope=thread.direct?{recipient_agent_ids:[thread.agentId],mentions:[],dispatch_mode:'single'}:composerEnvelope('reply');if(!envelope.recipient_agent_ids.length)throw new Error('Choose an Agent with @ before sending.');
       const generation=app.renderedGeneration||0,scope=draftKey(thread.id,generation),owner=cardOwner();
       if(thread.id!==app.renderedThread||replyDraftWrites.get(writerKey(thread.id,generation))?.conflict)throw new Error('Review this draft before sending.');
@@ -1552,7 +1570,7 @@ function mediaMarkup(item) {
   return '<div class="record-media">' + item.assets.map(asset => {
     const attributes = ' data-asset="' + esc(asset.id) + '" data-owner="' + esc(app.state.workspaceKey) + '"';
     const type = asset.mime_type || asset.mimeType || ''; const url = '/api/account/assets/' + encodeURIComponent(asset.id) + '?workspace=' + key + '&epoch=' + app.state.account.generation;
-    if (type.startsWith('image/')) return '<img' + attributes + ' loading="lazy" src="' + url + '" alt="' + esc(asset.filename || 'Original image') + '">';
+    if (type.startsWith('image/')) return '<img' + attributes + ' loading="lazy" decoding="async" src="' + (app.state.account.capabilities?.image_previews && supportsImagePreview(type) ? imagePreviewURL(url) : url) + '" alt="' + esc(asset.filename || 'Original image') + '">';
     if (type.startsWith('audio/')) return '';
     if (type.startsWith('video/')) return '<video' + attributes + ' controls preload="none" src="' + url + '"></video>';
     return '<a class="original-file" href="' + url + '" target="_blank" rel="noreferrer">' + icon('file',16) + esc(asset.filename || 'Original file') + '</a>';
@@ -1560,6 +1578,7 @@ function mediaMarkup(item) {
 }
 function emptyState(account, host = app.state?.host || {}) { return { account, host, workspaceKey: account.workspaceKey, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] }; }
 function resetWorkspace(account) {
+  commonDesktop?.dispose();commonDesktop=null;commonDesktopOwner=null;localDesktop=false;
   replyKeyboard.reset();inlineMediaBinding?.();inlineMediaBinding=null;inlineMediaOwner=null;app.mediaSaving=false;app.captureSaving=false;app.replySending=null;
   closeSidebarMore();
   cardCitations.reset();

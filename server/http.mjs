@@ -22,6 +22,7 @@ import { transcribeAudio } from './voice.mjs';
 import { VoiceJobService } from './voice-jobs.mjs';
 import { AudioWaveformService } from './audio-waveform.mjs';
 import { sendAsset } from './asset-stream.mjs';
+import { ImagePreviewService, sendImagePreview } from './image-previews.mjs';
 import { createVoiceBridge } from './voice-stream.mjs';
 import { acquireInstance } from './instance.mjs';
 import { sharedSignIn } from './shared-sign-in.mjs';
@@ -39,8 +40,9 @@ import {TrashCleanupService,TRASH_RETENTION_DAYS} from './record-trash.mjs';
 import { recordReplySummaries, recordReplies } from './record-replies.mjs';
 import {AccountPrivacy} from './privacy.mjs';
 import {deviceMetadata} from './session-devices.mjs';
+import {ConnectionManagement} from './connection-management.mjs';
 
-const SCOPES = ['feedback:read', 'feedback:write', 'records:read', 'records:write', 'collections:write', 'messages:read', 'messages:write', 'agent:run', 'space:read'];
+const SCOPES = ['feedback:read', 'feedback:write', 'records:read', 'records:write', 'collections:write', 'messages:read', 'messages:write', 'agent:run', 'space:read', 'connections:read', 'connections:write', 'tools:run'];
 const CALLBACK_FAULT_CODES = new Set(['oauth_state_mismatch', 'oauth_expired', 'oauth_invalid_flow', 'oauth_cancelled', 'oauth_code_missing', 'oauth_exchange_failed', 'oauth_token_invalid', 'oauth_unverified_email', 'oauth_jwks_invalid', 'oauth_verification_failed', 'link_session_expired', 'identity_email_mismatch', 'identity_in_use', 'explicit_link_required', 'unverified_identity', 'session_expired', 'unauthorized', 'too_large', 'invalid_origin', 'invalid_host', 'invalid_email']);
 const date = () => new Date().toISOString();
 const cookieName = 'tormie_session';
@@ -67,15 +69,16 @@ export function createApplication({ config = configuration(), store = null, fetc
   const releaseInstance = acquireInstance(config.directory);
   let agents;
   try { store ||= new Store(config.directory); assertIdentityEmailIntegrity(store); agents=new AgentModule(store); } catch (error) { try { store?.close(); } catch {} releaseInstance(); throw error; }
+  const connections = createConnectionRoutes({store,agents,config,fetchImpl});
   const privacy = new AccountPrivacy({store,config}); store.privacy=privacy;
   const feedback = new FeedbackService({ store, config: config.feedback, fetchImpl });
   oauth ||= new OAuthBroker({ store, config, fetchImpl });
   const nativeLinks = new NativeLinkTickets({ store, oauth });
   const onboarding = new OnboardingStore(store);
-  const connections = createConnectionRoutes({store,agents,config,fetchImpl});
   const cardTools = new CardToolRoutes({ store, agents });
   const conversationTools=new ConversationTools(store,agents);
   const capabilities = new CapabilityLibrary({store,agents,connections,cardTools,conversationTools});
+  const connectionManagement = new ConnectionManagement({store,agents,connections,capabilities,config});
   const agentTools = new AgentCollaboration({store,agents,config});
   capabilities.hostCatalogs=user=>agentTools.hostCapabilities(user);
   const remoteSettings = new RemoteAgentSettings({store,agents,hosts:agentTools});
@@ -84,10 +87,12 @@ export function createApplication({ config = configuration(), store = null, fetc
   const spaces = agents.spaces;
   runs ||= new RunService({ store, config, fetchImpl, spaces, agents, onboarding, connections, cardTools, conversationTools, agentTools, webTools, capabilities });
   agentTools.setRuns(runs);
+  runs.connectionManagement=connectionManagement;
   const remoteChat=new RemoteAgentChat({store,agents,hosts:agentTools,runs,capabilities,skills:capabilities.skills,connections});
   agentTools.remoteChat=remoteChat;
   capabilities.remoteContacts=user=>remoteChat.list(user);
   const remoteAgentTools=new RemoteAgentTools({store,remoteChat,cardTools,agentTools,runs,capabilities,skills:capabilities.skills,connections});
+  remoteAgentTools.connectionManagement=connectionManagement;
   remoteChat.tools=remoteAgentTools;
   runs.remoteTools=remoteAgentTools;
   const tasks = new AgentTaskService({store,runs});
@@ -128,6 +133,7 @@ export function createApplication({ config = configuration(), store = null, fetc
   }
   const voiceJobs = new VoiceJobService({ store, recognize });
   const waveforms = new AudioWaveformService({ store, ffmpegPath: config.voice.ffmpeg_path, autoStart:startBackgroundWork });
+  const imagePreviews = new ImagePreviewService(store);
   const trashCleanup=new TrashCleanupService(store);
   try { if(startBackgroundWork){trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start();} } catch (error) { remoteChat.close(); agentTools.close(); trashCleanup.close(); void voiceJobs.close(); void waveforms.close(); store.close(); releaseInstance(); throw error; }
   const originOf = request => {
@@ -208,7 +214,9 @@ export function createApplication({ config = configuration(), store = null, fetc
     const id = randomUUID();
     store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(id, user, hash, filename, String(request.headers['content-type'] || 'application/octet-stream').split(';')[0].slice(0, 120), bytes.length, target, date());
     store.recordTrash.holdUpload(user,id);
-    const asset = store.asset(user, id); delete asset.path; return asset;
+    const asset = store.asset(user, id);
+    if (/^image\/(jpeg|png|webp|gif|avif|heic|heif)$/i.test(asset.mime_type)) void imagePreviews.read(user, id).catch(() => {});
+    delete asset.path; return asset;
   }
   async function route(request, response) {
     const origin = originOf(request); const url = new URL(request.url, origin); let path = url.pathname.slice('/api/v1'.length); const method = request.method;
@@ -219,8 +227,9 @@ export function createApplication({ config = configuration(), store = null, fetc
     const requestID = randomUUID(); response.setHeader('X-Request-ID', requestID); response.setHeader('Cache-Control', 'private, no-store'); response.setHeader('X-Content-Type-Options', 'nosniff'); response.setHeader('Referrer-Policy', 'no-referrer');
     const start = performance.now();
     response.once('finish', () => { metrics.push({ route: path.replace(/[0-9a-f-]{36}/g, ':id'), status: response.statusCode, duration_ms: performance.now() - start }); if (metrics.length > 2000) metrics.splice(0, 1000); });
+    if(method==='GET'&&/^\/connection-requests\/[0-9a-f-]{36}\/review$/.test(path))return connectionManagement.reviewPage(response);
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { unified_capabilities: true, portable_skills: true, workspace_setup: true, note_stats: true, conversation_contexts: true, conversation_context_management: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { image_previews: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, note_stats: true, conversation_contexts: true, conversation_context_management: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -294,6 +303,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     if(await capabilityRoute(capabilities,request,response,{path,method,session,json,data,url,reauth:()=>store.authenticate(supplied)}))return;
     if(await conversationTools.handle(request,response,{path,method,session,json,data,key,cardTools,reauth:()=>store.authenticate(supplied)}))return;
     if(await cardTools.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
+    if(await connectionManagement.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
     if(await connections.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
     if (path === '/auth/link/native/complete' && method === 'POST') { sessionOnly(session); return json(response, 200, nativeLinks.complete(session, await data(request), origin)); }
     if (path === '/auth/link/native' && method === 'POST') { sessionOnly(session); limitRate(request, 'oauth'); return json(response, 201, nativeLinks.issue(session, await data(request), origin)); }
@@ -425,12 +435,13 @@ export function createApplication({ config = configuration(), store = null, fetc
         if (input.include_transcript === true && !expected) fail(400, 'source_version_required', 'Choose the saved transcript version before requesting feedback.');
         const retryID=Object.hasOwn(input,'retry_run_id')?validateID(input.retry_run_id):null;
         if(retryID&&(!expected||Object.hasOwn(input,'include_transcript')))fail(400,'invalid_feedback_retry','Retry the selected attempt and saved version.');
-        const payload = { record_id: id,...(retryID?{retry_run_id:retryID}:{}), ...(expected ? { expected_version: input.expected_version } : {}), ...(input.include_transcript === true ? { include_transcript: true } : {}) };
+        if(retryID&&Object.hasOwn(input,'agent_id'))fail(400,'invalid_feedback_retry','Retry retains its original Agent.');
+        const payload = { record_id: id,...(Object.hasOwn(input,'agent_id')?{agent_id:input.agent_id}:{}),...(retryID?{retry_run_id:retryID}:{}), ...(expected ? { expected_version: input.expected_version } : {}), ...(input.include_transcript === true ? { include_transcript: true } : {}) };
         const receiptKey=key(request);
         if(retryID&&(!receiptKey||receiptKey.length>200))fail(400,'idempotency_required','A bounded Idempotency-Key is required.');
         const run = store.receipt(user, retryID?'feedback-retry:'+retryID:'feedback:'+id, retryID?'retry':receiptKey, payload, () => {
           if (expected && store.getRecord(user, id).record.version !== input.expected_version) fail(409, 'version_conflict', 'This record changed. Review it before requesting feedback.');
-          return runs.insert(user, { kind: 'feedback', record_id: id, retry_run_id:retryID, include_transcript: input.include_transcript === true, include_onboarding: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') });
+          return runs.insert(user, { kind: 'feedback', agent_id: input.agent_id||'tormie', record_id: id, retry_run_id:retryID, include_transcript: input.include_transcript === true, include_onboarding: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') });
         });
         runs.wake(); return json(response, 202, { run });
       }
@@ -460,6 +471,15 @@ export function createApplication({ config = configuration(), store = null, fetc
       for (const field of ['start', 'end']) if (url.searchParams.has(field)) range[field] = Number(url.searchParams.get(field));
       const result = waveforms.read(user, validateID(waveformPath[1]), range);
       return json(response, ['queued', 'processing'].includes(result.waveform.status) ? 202 : 200, result);
+    }
+    const imagePreview = path.match(/^\/assets\/([0-9a-f-]+)\/preview$/i);
+    if (imagePreview && ['GET', 'HEAD'].includes(method)) {
+      scope(session, 'records:read');
+      const extra = [...url.searchParams.keys()].filter(name => !['size','owner'].includes(name));
+      if (extra.length || url.searchParams.getAll('size').length > 1) fail(400, 'invalid_preview_size', 'Choose a supported image preview size.');
+      const preview = await imagePreviews.read(user, validateID(imagePreview[1]), Number(url.searchParams.get('size') || 960));
+      request.assertActive?.();
+      return sendImagePreview(request, response, preview);
     }
     if (/^\/assets\/[0-9a-f-]+$/i.test(path) && ['GET', 'HEAD'].includes(method)) {
       scope(session, 'records:read');
@@ -714,10 +734,10 @@ export function createApplication({ config = configuration(), store = null, fetc
     } finally {request.releasePrivacy?.();}
   };
   let closed = false;
-  return { handle, upgrade: voiceBridge.upgrade, store, config, agents, runs, tasks, onboarding, capabilities, connections, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,trashCleanup,
+  return { handle, upgrade: voiceBridge.upgrade, store, config, agents, runs, tasks, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,imagePreviews,trashCleanup,
     async close() {
       if (closed) return; closed = true; trashCleanup.close(); voiceShutdown.abort(); voiceBridge.close(); tasks.close(); agentTools.close(); remoteChat.close();
-      try { await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
+      try { await imagePreviews.close(); await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
       finally { store.close(); releaseInstance(); }
     } };
 }

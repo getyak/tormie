@@ -1,0 +1,35 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+
+test('previously loaded cursive cards remain renderable after an offline document reload', { timeout: 25000 }, async t => {
+  const { createPreviewServer } = await import('../../scripts/serve.mjs');
+  const server = createPreviewServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ serviceWorkers: 'allow' }), page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  await page.route('**/offline-share-proof', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Synthetic offline share proof</title>' }));
+  await page.goto('http://127.0.0.1:' + server.address().port + '/offline-share-proof');
+  await page.evaluate(async () => { await navigator.serviceWorker.register('/sw.js'); await navigator.serviceWorker.ready; });
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await page.evaluate(async () => { const { prepareShareTemplate } = await import('/share-studio.mjs'); await prepareShareTemplate('terracotta'); });
+  await page.waitForFunction(async () => Boolean(await caches.match('/design/fonts/TormieCursive-Regular.woff2')) && Boolean(await caches.match('/design/fonts/TormieLetter-Regular.woff2')));
+  assert.equal(await page.evaluate(async () => Boolean(await caches.match('/design/fonts/TormieCursive-Regular.woff2'))), true);
+  await context.setOffline(true);
+  await page.reload();
+  const result = await page.evaluate(async () => {
+    const { prepareShareTemplate, openShareStudio } = await import('/share-studio.mjs');
+    await prepareShareTemplate('terracotta');
+    const fonts = [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replaceAll('"', ''));
+    openShareStudio({ document: { title: 'Note', blocks: [{ text: 'Synthetic offline note. 合成离线手写卡片。' }] } });
+    document.querySelector('[data-style="terracotta"]').click();
+    return fonts;
+  });
+  assert.ok(result.includes('Tormie Cursive') && result.includes('Tormie Letter'));
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  assert.equal(await page.locator('.share-studio canvas').evaluate(c => c.width), 1080);
+});

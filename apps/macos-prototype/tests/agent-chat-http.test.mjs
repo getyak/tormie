@@ -26,6 +26,10 @@ test('each installed CLI connects independently of Pi and has an idempotent dire
   assert.equal(state.runs.find(x=>x.id===sent.data.runId).status,'completed');assert.equal(state.recordsTotal,originalCount);
   assert.equal(state.threads.find(x=>x.id===threadId).recordId,null);assert.equal(state.threads.find(x=>x.id===threadId).messages.filter(x=>x.role==='user').length,1);
   assert.equal((await request('threads/'+threadId+'/messages',{...input,text:'Changed'})).status,409);
+  const agent=state.agents.find(x=>x.id===id);
+  const library=(await request('agents/'+id+'/capabilities',{expectedRevision:agent.revision,skills:[{id:'quiet-planning',version:1,enabled:true}],connections:agent.capabilities.connections},'PATCH'));
+  assert.equal(library.status,200,JSON.stringify(library.data));
+  assert.equal((await request('agents/'+id+'/chat',{})).data.threadId,threadId,'a capability edit keeps the existing conversation');
  }
  assert.notEqual(state.threads[0].id,state.threads[1].id);
 });

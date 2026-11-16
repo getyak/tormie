@@ -66,3 +66,26 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]])test(name+'
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  assert.deepEqual(errors,[]);
 });
+
+for(const engine of [chromium,webkit])test(engine.name()+': an active local reply keeps typing and queued sends available inside calm cards',async t=>{
+ const {page,state,errors}=await fixture(t,engine);const thread={id:'direct-one',direct:true,agentId:'one',agentRevision:1,messages:[{id:'ask',role:'user',text:'How many notes?',at:'2026-11-14T09:23:00Z',runId:'local-working'},{id:'reply',role:'assistant',text:'',at:'2026-11-14T09:23:00Z',runId:'local-working'}]};
+ state.threads.push(thread);state.runs.push({id:'local-working',threadId:thread.id,agentId:'one',status:'running',activity:[],artifacts:[]});
+ await page.route('**/api/agents/one/chat',route=>route.fulfill({json:{threadId:thread.id,state}}));
+ await page.locator('#sidebar-agent-one').click();await page.locator('.agent-chat').waitFor();
+ const input=page.getByRole('textbox',{name:'Reply to Pi',exact:true});assert.equal(await input.isEnabled(),true);
+ await input.fill('Please also show the latest note.');let sent=0;
+ await page.route('**/api/threads/direct-one/messages',route=>{sent++;assert.equal(route.request().postDataJSON().text,'Please also show the latest note.');return route.fulfill({json:{threadId:thread.id,state}});});
+ await input.press('Enter');await page.waitForFunction(()=>!document.querySelector('#reply').value);assert.equal(sent,1);
+ assert.equal(await input.isEnabled(),true);await input.fill('A draft while waiting.');
+ assert.equal(await page.locator('.message.assistant').count(),1);assert.equal(await page.locator('.reply-state').innerText(),'Working');
+ assert.doesNotMatch(await page.locator('.conversation').innerText(),/has this record|reply will appear|Completed|on My Mac/);
+ assert.equal(await page.locator('.message-details[open]').count(),0);
+ await page.locator('.message-details > summary').click();assert.equal(await page.locator('.message-details[open]').count(),1);await page.locator('.message-details > summary').click();
+ state.runs.at(-1).status='completed';thread.messages.at(-1).text='You have 42 notes.';
+ await page.evaluate(next=>window.emitSyntheticState(next),state);await page.getByText('You have 42 notes.',{exact:true}).waitFor();
+ assert.equal(await input.inputValue(),'A draft while waiting.');assert.equal(await page.locator('.reply-state').count(),0);
+ if(process.env.TORMIE_CHAT_SCREENSHOT)await page.screenshot({path:process.env.TORMIE_CHAT_SCREENSHOT+'-desktop-'+engine.name()+'.png'});
+ await page.setViewportSize({width:380,height:500});assert.equal(await input.isEnabled(),true);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ if(process.env.TORMIE_CHAT_SCREENSHOT)await page.screenshot({path:process.env.TORMIE_CHAT_SCREENSHOT+'-'+engine.name()+'.png'});
+ assert.deepEqual(errors,[]);
+});

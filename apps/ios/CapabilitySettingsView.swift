@@ -13,6 +13,8 @@ struct CapabilitySettingsView:View {
  var body:some View {
   List {
    Section {
+    Text(agentID == nil ? "Shared defaults · Opt-in Agents" : "Access for this Agent")
+     .font(.subheadline.weight(.medium))
     if agentID != nil {
      Picker("Setup",selection:$model.mode){ForEach(CapabilityMode.allCases,id:\.self){Text($0.label).tag($0)}}
       .accessibilityIdentifier("capability-mode")
@@ -20,7 +22,7 @@ struct CapabilitySettingsView:View {
      if model.mode == .workspace{NavigationLink("Review workspace setup"){CapabilitySettingsView(store:store)}}
      if model.mode == .none{Text("This Agent receives the conversation and explicitly shared references. No additional tools or portable Skills are selected.").font(.footnote).foregroundStyle(.secondary)}
     }else{
-     Text("Configure the tools and Skills that Agents can share. Each Agent chooses whether to use this setup.").font(.subheadline).foregroundStyle(.secondary)
+     Text("Choose shared tools and Skills. Only Agents set to use workspace defaults inherit this setup; Custom and conversation-only choices stay independent.").font(.subheadline).foregroundStyle(.secondary)
      if model.revision==0{Text("No workspace setup has been applied. Existing Agent permissions stay separate.").font(.footnote).foregroundStyle(.secondary)}
     }
    }
@@ -70,7 +72,7 @@ struct CapabilitySettingsView:View {
      .disabled(model.loading || model.busy || model.stale || !model.dirty).accessibilityIdentifier("capability-review")
     if saved{Text("Setup saved. New sends use the current selection.").font(.footnote).foregroundStyle(.secondary)}
    }
-  }.navigationTitle(agentID==nil ? "Connections & Skills":"Agent access").navigationBarTitleDisplayMode(.inline)
+  }.navigationTitle(agentID==nil ? "Shared setup":"Agent access").navigationBarTitleDisplayMode(.inline).settingsDone()
    .disabled(model.busy)
    .refreshable{await model.reload()}
    .sheet(item:$review){item in CapabilityReviewSheet(model:model,review:item,onSaved:{saved=true})}
@@ -148,7 +150,7 @@ private struct CapabilityConnectionEditor:View {
      DisclosureGroup("Tool details"){Text("Schema hash: "+String(tool.schemaHash.prefix(16))).font(.caption.monospaced()).textSelection(.enabled)}
     }
    }
-  }.navigationTitle(connection.name).navigationBarTitleDisplayMode(.inline)
+  }.navigationTitle(connection.name).navigationBarTitleDisplayMode(.inline).settingsDone()
  }
 }
 private struct CapabilityReviewSheet:View {

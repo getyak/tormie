@@ -6,7 +6,7 @@ struct AgentConnectionsSheet:View {
  var agentID="tormie"
  @Environment(\.dismiss) private var dismiss
  var body:some View {
-  NavigationStack {AgentConnectionsView(store:store,agentID:agentID).toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}}
+  NavigationStack {Group{if store.config?.capabilities.unifiedCapabilities==true{AccountConnectionsLibraryView(store:store)}else{AgentConnectionsView(store:store,agentID:agentID)}}.toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}}
  }
 }
 struct AgentConnectionsView:View {
@@ -18,7 +18,7 @@ struct AgentConnectionsView:View {
 }
 struct AccountConnectionsLibraryView:View {
  let store:WorkspaceStore
- var body:some View{LegacyAgentConnectionsView(store:store,accountLibrary:true)}
+ var body:some View{ConnectAppsView(store:store).id(store.connectionOwnerEpoch)}
 }
 struct LegacyAgentConnectionsView:View {
  let store:WorkspaceStore
@@ -74,7 +74,7 @@ struct LegacyAgentConnectionsView:View {
     }
    }
    if !model.loading && model.connections.isEmpty && model.error==nil {Section{Text("No remote services connected. You can use Tormie without adding one.").foregroundStyle(.secondary)}}
-  }.navigationTitle(accountLibrary ? "Account connections":"Remote services").navigationBarTitleDisplayMode(.inline)
+  }.navigationTitle(accountLibrary ? "Account connections":"Remote services").navigationBarTitleDisplayMode(.inline).settingsDone()
    .disabled(model.busy)
    .refreshable{await model.reload()}
    .toolbar{ToolbarItem(placement:.primaryAction){Button("Refresh",systemImage:"arrow.clockwise"){Task{await model.reload()}}.disabled(model.loading||model.busy)}}
@@ -88,8 +88,9 @@ struct LegacyAgentConnectionsView:View {
   openURL(url)
  }
 }
-private struct MCPConnectionForm:View {
+struct MCPConnectionForm:View {
  @Bindable var model:AgentConnectionsModel
+ var expectedOwner:String?=nil
  let onAuthorization:(MCPConnectionResponse)->Void
  @State private var name=""
  @State private var address=""
@@ -112,12 +113,12 @@ private struct MCPConnectionForm:View {
      Text("The shared service will contact this server and list its available tools. Review a tool and its arguments before running it. A tool may read or change data on the connected service.").font(.footnote).foregroundStyle(.secondary)
      if let error=model.error{Text(error).font(.footnote).foregroundStyle(.secondary)}
     }
-   }.navigationTitle("Connect a service").navigationBarTitleDisplayMode(.inline)
+   }.navigationTitle("MCP connection").navigationBarTitleDisplayMode(.inline)
     .toolbar {
      ToolbarItem(placement:.cancellationAction){Button("Cancel"){token="";dismiss()}.disabled(model.busy)}
      ToolbarItem(placement:.confirmationAction){Button(model.busy ? "Connecting…":"Connect"){
       let credential=token;token=""
-      Task{if let response=await model.add(name:name,url:address,authType:authType,token:credential){onAuthorization(response);dismiss()}}
+      Task{guard expectedOwner==nil || model.boundOwnerKey==expectedOwner else{return};if let response=await model.add(name:name,url:address,authType:authType,token:credential){onAuthorization(response);dismiss()}}
      }.disabled(model.busy || name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || address.isEmpty || (authType=="bearer" && token.isEmpty)).accessibilityIdentifier("mcp-connect")}
     }
     .interactiveDismissDisabled(model.busy)
@@ -178,8 +179,9 @@ private struct MCPArgumentsEditor:UIViewRepresentable {
  }
 }
 
-private struct MCPPresetForm:View {
+struct MCPPresetForm:View {
  @Bindable var model:AgentConnectionsModel
+ var expectedOwner:String?=nil
  let preset:MCPConnectionPreset
  let onAuthorization:(MCPConnectionResponse)->Void
  @State private var token=""
@@ -196,7 +198,7 @@ private struct MCPPresetForm:View {
      ToolbarItem(placement:.cancellationAction){Button("Cancel"){token="";dismiss()}.disabled(model.busy)}
      ToolbarItem(placement:.confirmationAction){Button(model.busy ? "Connecting…":"Connect"){
       let credential=token;token=""
-      Task{if let response=await model.add(preset:preset,token:credential){onAuthorization(response);dismiss()}}
+      Task{guard expectedOwner==nil || model.boundOwnerKey==expectedOwner else{return};if let response=await model.add(preset:preset,token:credential){onAuthorization(response);dismiss()}}
      }.disabled(model.busy || (preset.authType=="bearer" && token.isEmpty))}
     }.interactiveDismissDisabled(model.busy)
   }.onDisappear{token=""}

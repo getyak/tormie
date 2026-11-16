@@ -53,7 +53,7 @@ final class InstallationTransaction {
 }
 
 enum InstallationLifecycle {
- static let runtimeOverrideKeys:Set<String>=["data","service","pi","codex","claude","piModelKey"]
+ static let runtimeOverrideKeys:Set<String>=["data","service","pi","codex","claude","piModelKey","sessionNamespace"]
  static var preferences:UserDefaults{Bundle.main.bundleIdentifier==InstallationPolicy.bundleID ? .standard:UserDefaults(suiteName:InstallationPolicy.bundleID)!}
  static func filteredRuntimeSettings(_ settings:[String:String])->[String:String]{settings.filter{runtimeOverrideKeys.contains($0.key) && !$0.value.isEmpty && $0.value.count<4096 && !$0.value.unicodeScalars.contains(where:{$0.value<32})}}
  static func preservedRuntimeSettings()->[String:String]{filteredRuntimeSettings((preferences.dictionary(forKey:"LocalRuntimeOverrides.v1") as? [String:String]) ?? [:])}

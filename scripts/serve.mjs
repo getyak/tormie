@@ -1,3 +1,4 @@
+import desktopApplicationFiles from '../apps/web/desktop-assets.json' with {type:'json'};
 import {webEntryMode,createSharedWorkspaceEntry} from './web-entry.mjs';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -14,6 +15,7 @@ webFiles.push('assistant-ui.generated.mjs', 'workspace-chat-attachments.mjs');
 webFiles.push('card-citations.mjs', 'card-citations.css', 'card-citation-read.mjs', 'insight-sources.mjs');
 webFiles.push('chat-keyboard.mjs');
 webFiles.push('capability-settings.mjs','capability-settings.css');
+webFiles.push(...desktopApplicationFiles);
 const routes = new Map(webFiles.map(name => ['/' + name, resolve(root, 'apps/web', name)]));
 for (const name of ['share-core.mjs', 'share-studio.mjs']) routes.set('/' + name, resolve(root, 'apps/web', name));
 routes.set('/design/workspace-sharing.css', resolve(root, 'design/workspace-sharing.css'));
@@ -29,7 +31,7 @@ routes.set('/companion/', resolve(root, 'apps/web/companion-preview.html'));
 for (const name of ['app-icon', 'idle', 'wave', 'listening', 'thinking', 'saved', 'rest', 'photo', 'scan-seal']) {
   routes.set(`/design/assets/tormie/${name}.png`, resolve(root, `design/assets/tormie/${name}.png`));
 }
-for (const name of ['TormieBook-Regular.woff2', 'TormieLetter-Regular.woff2', 'Noto-OFL.txt', 'WenKai-OFL.txt']) routes.set('/design/fonts/' + name, resolve(root, 'design/fonts', name));
+for (const name of ['TormieBook-Regular.woff2', 'TormieLetter-Regular.woff2', 'TormieCursive-Regular.woff2', 'Noto-OFL.txt', 'WenKai-OFL.txt', 'Caveat-OFL.txt']) routes.set('/design/fonts/' + name, resolve(root, 'design/fonts', name));
 const specimen = resolve(homedir(), '.gstack/projects/github-com-getyak-tormie/designs/2026-10-30-foundation/preview.html');
 routes.set('/brand/', specimen);
 const mime = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', png: 'image/png', woff2: 'font/woff2', txt: 'text/plain' };

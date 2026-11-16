@@ -165,7 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let process = Process(); process.executableURL = URL(fileURLWithPath: node)
         process.arguments = [resource.appendingPathComponent("prototype/server.mjs").path]
         var environment = ProcessInfo.processInfo.environment
-        environment["PATH"] = URL(fileURLWithPath: node).deletingLastPathComponent().path + ":" + URL(fileURLWithPath: pi.isEmpty ? "/usr/bin/pi" : pi).deletingLastPathComponent().path + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        environment["PATH"] = resource.deletingLastPathComponent().appendingPathComponent("MacOS").path + ":" + FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin").path + ":" + URL(fileURLWithPath: node).deletingLastPathComponent().path + ":" + URL(fileURLWithPath: pi.isEmpty ? "/usr/bin/pi" : pi).deletingLastPathComponent().path + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         environment["TORMIE_PI_BIN"] = pi
         for kind in ["codex", "claude"] {
             let executable = optionalExecutable(kind, settings: settings)
@@ -175,6 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         environment["PI_TELEMETRY"] = "0"
         environment["TORMIE_NATIVE_SECRET"] = nativeLifecycleSecret
         if let dataRoot = settings["data"], environment["TORMIE_PROTO_DATA"] == nil { environment["TORMIE_PROTO_DATA"] = dataRoot }
+        if let namespace = settings["sessionNamespace"], environment["TORMIE_SESSION_NAMESPACE"] == nil { environment["TORMIE_SESSION_NAMESPACE"] = namespace }
         environment["TORMIE_KEYCHAIN_HELPER"] = resource.appendingPathComponent("TormieSessionVault").path
         if let service = environment["TORMIE_SERVICE_URL"] ?? settings["service"] { environment["TORMIE_SERVICE_URL"] = service; remoteService = URL(string: service) }
         process.environment = environment

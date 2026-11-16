@@ -127,9 +127,10 @@ test('Settings separates interface and reply language, recovers a failed save, a
   await page.keyboard.press('Escape');await page.locator('[data-action="card-insight"][data-id="note-1"]').click();
   await page.locator('#discussion-actions').click();await page.getByRole('button',{name:'Invite another',exact:true}).click();
   await page.locator('[data-action="invite-agent"][data-id="tormie"]').click();
-  await page.locator('.run-status').waitFor();assert.equal(f.invitations.length,1);assert.equal(f.invitations[0].expectedVersion,1);
+  await page.locator('.reply-state').waitFor();assert.equal(f.invitations.length,1);assert.equal(f.invitations[0].expectedVersion,1);
   assert.equal(await page.locator('#tormie-request').count(),0);assert.equal(await page.getByText('Your request',{exact:true}).count(),0);
-  assert.match(await page.locator('.conversation').innerText(),/Tormie has this record/);
+  assert.match(await page.locator('.reply-state').innerText(),/Queued|Connecting|Working/);
+  assert.doesNotMatch(await page.locator('.conversation').innerText(),/has this record|reply will appear/);
   const pane=await page.locator('.conversation').boundingBox(),latest=await page.locator('.conversation .message').last().boundingBox();
   assert.ok(latest.y>=pane.y&&latest.y+latest.height<=pane.y+pane.height,'Selecting an Agent must reveal its latest analysis in a long discussion');
   await screenshot(page,'direct-tormie-analysis');assert.deepEqual(f.errors,[]);

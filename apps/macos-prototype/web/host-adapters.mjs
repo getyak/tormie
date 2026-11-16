@@ -19,6 +19,19 @@ export function createMacDeviceRequest({getIdentity}) {
   };
 }
 
+// The native cache remains a host-owned, explicitly labelled read fallback.
+export function createMacNoteReader({getIdentity,request}) {
+ return async ({query='',tag='',cursor=null,signal,identity=getIdentity()})=>{
+  const params=new URLSearchParams({q:query,limit:'50'});if(tag)params.set('tag',tag);if(cursor)params.set('cursor',cursor);
+  if(!cursor?.startsWith('device:'))try{return await request('/records?'+params,{identity,signal});}catch(error){if(error.name==='AbortError'||error.status&&error.status<500||cursor)throw error;}
+  let offset=0,revision;
+  if(cursor){let scope;try{scope=JSON.parse(decodeURIComponent(cursor.slice(7)));}catch{throw changed();}if(scope.query!==query||scope.tag!==tag||!Number.isSafeInteger(scope.offset))throw changed();({offset,revision}=scope);}
+  const local=new URLSearchParams({offset:String(offset),q:query});if(tag)local.set('tag',tag);
+  const result=await hostRequest('/api/records/page?'+local,{identity,getIdentity,signal});if(revision!==undefined&&revision!==result.revision)throw Object.assign(new Error('Cached notes changed. Refresh before continuing.'),{status:409});
+  return {records:result.records.map(record=>({...record,captured_at:record.createdAt})),cached:true,tag_scope:tag||null,total:result.total,next_cursor:result.nextOffset===null?null:'device:'+encodeURIComponent(JSON.stringify({offset:result.nextOffset,revision:result.revision,query,tag}))};
+ };
+}
+
 async function hostRequest(path,{method='GET',body,headers={},identity,snapshot=bound(identity),getIdentity,signal}={}) {
   if(!identity||snapshot!==bound(getIdentity()))throw changed();
   const binary=body instanceof Blob;
@@ -77,6 +90,7 @@ export function createMacDraftAdapter({getIdentity}) {
   const query=(key,retain=false)=>'/api/client-drafts?key='+encodeURIComponent(key)+(retain?'&retain=1':'');
   function view(pinned){
     return {
+      async keys(){const identity=pinned||getIdentity();if(!active(identity))throw changed();return (await hostRequest('/api/client-drafts?keys=1',{identity,getIdentity})).keys;},
       forIdentity(identity){const owner=Object.freeze({...identity});if(!active(owner)&&!owners.has(bound(owner)))throw changed();return view(owner);},
       prepareRetention(key){const identity=pinned||getIdentity();if(!active(identity))throw changed();return this.read(key,{retain:true});},
       async read(key,{retain=false}={}){

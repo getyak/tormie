@@ -26,6 +26,11 @@ test('Mac original routes keep bytes and reject bare draft keys or stale workspa
   assert.deepEqual(Buffer.from(await (await request('/api/client-drafts/assets/'+id)).arrayBuffer()),bytes);
   assert.equal((await request('/api/client-drafts?key='+key,{headers:{'X-Tormie-Epoch':String(state.account.generation-1)}})).status,409);
   const source=await request('/share-core.mjs');assert.equal(source.status,200);assert.equal(await source.text(),readFileSync('apps/web/share-core.mjs','utf8'));
+  for (const name of ['TormieCursive-Regular.woff2', 'Caveat-OFL.txt']) {
+    const response = await request('/design/fonts/' + name);
+    assert.equal(response.status, 200);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), readFileSync('design/fonts/' + name));
+  }
 });
 
 
@@ -43,4 +48,11 @@ test('Mac page plays and displays account-owned Blob originals under its actual 
   const imageURL=URL.createObjectURL(new Blob([png],{type:'image/png'})),audioURL=URL.createObjectURL(new Blob([wave],{type:'audio/wav'}));image.src=imageURL;audio.src=audioURL;document.body.append(image,audio);
   try{await image.decode();await audio.play();return{image:image.naturalWidth===1,playing:!audio.paused};}catch(error){return{image:image.naturalWidth===1,playing:!audio.paused,error:error.name};}finally{audio.pause();URL.revokeObjectURL(imageURL);URL.revokeObjectURL(audioURL);}
  });assert.deepEqual(result,{image:true,playing:true});
+ const faces = await page.evaluate(async () => {
+   const { prepareShareTemplate } = await import('/share-studio.mjs');
+   await prepareShareTemplate('terracotta');
+   return [...document.fonts].filter(face => face.status === 'loaded').map(face => face.family.replaceAll('"', ''));
+ });
+ assert.ok(faces.includes('Tormie Cursive'));
+ assert.ok(faces.includes('Tormie Letter'));
 });

@@ -1,5 +1,25 @@
 # Decisions
 
+## 2026-11-15 — Scoped iOS settings
+
+The owner approved a compact settings home with separate account, AI/permissions, connected apps/MCP, capture/voice, devices/sync, privacy/data and help modules. Preferences identify device, account or Agent scope. Provider consent, Agent grants and per-tool automatic execution remain independent. Natural-language configuration remains a later proposal. See [the approved design](superpowers/specs/2026-11-15-ios-settings-design.md); implementation and delivery evidence are recorded separately.
+
+## 2026-11-15 — Native Connect Apps
+
+The owner requested an iOS Connect Apps experience and selected third-party services and custom MCP, reusing the existing Nango connection flow. The native direction adds searchable service discovery, verified connection management and a separate route into exact Agent tool selection. The account library and current browser authorization remain the authority; each login activation retires older connection screens, including a later login to the same account. See [the design](superpowers/specs/2026-11-15-ios-connect-apps-design.md). Native verification and distribution are reported separately.
+
+## 2026-11-15 — Derived image previews across clients
+
+The owner authorized server, Web, Mac and iOS image-loading optimization while preserving original bytes, followed by testing, PR and merge. Lists use small derived previews, details and original downloads remain distinct, and caches retain account boundaries. See [implementation and actual verification limits](image-loading-2026-11-15.md). Deployment and native distribution remain separate.
+
+## 2026-11-14 — Responsive local conversations and contained replies
+
+The owner requested continued messaging during Mac Agent work, fewer execution details and contained AI replies. Local Pi/Codex/Claude sends now use a bounded per-conversation queue, with ordered context, cancellation and visible saved messages. Replies use quiet cards and direct short-answer defaults; sources and tool approval remain reachable. The account-hosted route keeps its existing admission contract while allowing draft editing. See [behavior and acceptance boundaries](mac-conversation-responsiveness-2026-11-14.md).
+
+## 2026-11-14 — Continuous Web note browsing
+
+The owner requested progressive loading without interrupting downward reading. The Web feed now requests the next bounded page about one viewport before the end and appends it to the existing cards. Search and tag scopes use the same continuation. Loaded pages, the reading anchor, mounted originals, text selection and unsent drafts survive continuation and head refreshes. Clearing a tag restores the previous loaded feed. Failed pages wait for an explicit footer retry, and retired scopes or sessions cannot admit late results. This records the Web implementation direction; publication and native distribution require their own verification.
+
 ## 2026-11-13 — Fresh public production and formal iPhone release
 
 The owner selected the existing Singapore server for production and subsequently chose a new empty database instead of migrating the offline Mac preview. Preserve the old database, originals and recovery archives separately. Production uses a fresh account namespace at `https://api.tormie.com`, with processing off until separately granted and permanent account deletion available. Formal release candidates use an explicitly App Store eligible export; TestFlight testing and App Review can use that same eligible binary. Worldwide availability was requested, while Apple's review and regional compliance remain external gates. See [delivery evidence](production-delivery-2026-11-13.md).
@@ -289,3 +309,19 @@ Confirmed by the owner: workspace Connections, portable Skills and passive refer
 Implementation: account selections project transactionally into existing source-aware tool policies. Mac-local endpoints, credentials and file grants remain separate device ceilings. Phone execution requires the same canonical Mac, a pinned catalog, exact approval and a live dispatch check. An immutable outcome outbox may recover receipts, never a lost vendor runtime or another effect. Pi, Codex, Claude and service Tormie share portable instruction/resource reads; unsupported script dependencies remain unavailable.
 
 Verification and release boundaries are recorded in [the dated acceptance record](unified-capabilities-2026-11-13.md). Source implementation does not imply private-service deployment or distribution.
+
+## November 14, 2026 — One desktop application for Web and Mac
+
+The owner requested shared capabilities and consistent rendering. The account shell, Notes reading and capture now have one application/controller and CSS owner, with browser and Mac host ports for verified account requests, durable originals and optional native actions. Mac-local histories, receiving rules, runtime setup and cached originals remain host-owned and reachable. This does not merge accounts or histories, enable automatic AI on restored drafts, or establish production deployment. See the [design and verification contract](superpowers/specs/2026-11-14-shared-desktop-application-design.md).
+
+## November 14, 2026 — Simpler shared settings
+
+The owner requested a deeper settings refinement using flomo's simplicity as a reference. Shared Web/Mac settings now use concise grouped rows, visible processing scopes with expandable full disclosures, explicit permission saves and a separate account-deletion confirmation. Existing providers, defaults, account authority and original-record retention remain authoritative. See the [implementation and verification record](settings-refinement-2026-11-14.md); deployment and installed-app activation remain separate evidence.
+
+## November 14, 2026 — Conversation navigation follows the visible page
+
+The owner reported a local Web conversation with Notes incorrectly selected and crowded controls. The agent-selected repair gives expanded navigation a Conversations entrance, keeps collapsed-rail access in More, distinguishes full conversations from note panels and overlays, and aligns the page to its actual host frame. Departure requires confirmed retention; both original drafts remain mounted or recoverable. See the [implementation and verification record](conversation-layout-2026-11-14.md).
+
+## November 14, 2026 — Stable shared page transitions
+
+The owner reported unstable loading while switching pages. The shared desktop now waits for its complete appearance before mounting, exposes a recoverable opening state, retains one readiness promise across retries, and treats superseded navigation and Inspector continuations as retired work. Search controls stay mounted while directory results refresh. Original text and existing authorization remain unchanged. See the [implementation and verification record](web-transitions-2026-11-14.md).

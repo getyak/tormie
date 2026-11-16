@@ -13,13 +13,13 @@ export default defineConfig({
   plugins: [{
     name: 'share-font-licenses',
     generateBundle() {
-      for (const name of ['Noto-OFL.txt', 'WenKai-OFL.txt']) this.emitFile({ type: 'asset', fileName: 'assets/fonts/' + name, source: readFileSync(new URL('../../design/fonts/' + name, import.meta.url), 'utf8') });
+      for (const name of ['Noto-OFL.txt', 'WenKai-OFL.txt', 'Caveat-OFL.txt']) this.emitFile({ type: 'asset', fileName: 'assets/fonts/' + name, source: readFileSync(new URL('../../design/fonts/' + name, import.meta.url), 'utf8') });
     },
   }, {
     name: 'isolate-public-sample',
     transform(code, id) {
       if (!id.includes('/apps/web/')) return;
-      if (id.endsWith('/share-core.mjs')) return "import bookFontURL from '../../design/fonts/TormieBook-Regular.woff2';\nimport letterFontURL from '../../design/fonts/TormieLetter-Regular.woff2';\n" + code.replaceAll("'/design/fonts/TormieBook-Regular.woff2'", 'bookFontURL').replaceAll("'/design/fonts/TormieLetter-Regular.woff2'", 'letterFontURL');
+      if (id.endsWith('/share-core.mjs')) return "import bookFontURL from '../../design/fonts/TormieBook-Regular.woff2';\nimport letterFontURL from '../../design/fonts/TormieLetter-Regular.woff2';\nimport cursiveFontURL from '../../design/fonts/TormieCursive-Regular.woff2';\n" + code.replaceAll("'/design/fonts/TormieBook-Regular.woff2'", 'bookFontURL').replaceAll("'/design/fonts/TormieLetter-Regular.woff2'", 'letterFontURL').replaceAll("'/design/fonts/TormieCursive-Regular.woff2'", 'cursiveFontURL');
       if (id.endsWith('/share-studio.mjs')) return "import scanSealURL from '../../design/assets/tormie/scan-seal.png';\n" + code.replaceAll("'/design/assets/tormie/scan-seal.png'", 'scanSealURL').replaceAll('/design/assets/tormie/idle.png', '/assets/companion-small.webp');
       if (id.endsWith('/outbox.mjs')) return code.replaceAll("'tormie-outbox-v1'", "'tormie-website-sample-outbox-v1'");
       if (id.endsWith('/workspace.mjs')) return code

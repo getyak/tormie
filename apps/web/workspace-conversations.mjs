@@ -1,5 +1,6 @@
 import {createAccountConversation} from './account-conversation.mjs';
 import {workspaceIdentity,identityKey} from './workspace-drafts.mjs';
+import {icon} from './desktop-icons.mjs';
 
 function element(tag,text) {
   const node=document.createElement(tag);
@@ -35,15 +36,20 @@ export function createConversationWorkspace(options) {
   const {root,drafts,request,getIdentity,onNavigate}=options;
   const owner=workspaceIdentity(getIdentity()), ownerKey=identityKey(owner);
   const managed=options.capabilities?.conversation_context_management===true;
-  let serial=0,listSerial=0,chat=null,disposed=false,target=null,context=null,selection={},search='',filter='All',cursor=null;
+  let serial=0,listSerial=0,chat=null,disposed=false,target=null,context=null,selection={},search='',filter='All',cursor=null,directoryTouched=false;
   const live=token=>!disposed && token===serial && identityKey(workspaceIdentity(getIdentity()))===ownerKey;
   const assertLive=token=>{if(!live(token))throw new Error('This conversation changed. Open it again.');};
   const status=element('p');status.setAttribute('role','status');
   const shelf=element('details'),summary=element('summary','Conversations'),directory=element('section');
   shelf.className='conversation-directory';shelf.append(summary,directory);
-  const tools=element('div'),panel=element('section'),detail=element('div');
+  const tools=element('div'),headerTools=element('div'),panel=element('section'),detail=element('div');
+  headerTools.className='discussion-toolbar conversation-header-tools';
   tools.className='discussion-toolbar';panel.className='discussion-inspection';detail.className='discussion-detail';
   root.classList.add('discussion-workspace');root.append(shelf,tools,status,panel,detail);
+  summary.addEventListener('click',()=>{directoryTouched=true;});
+  const directoryWidth=matchMedia('(min-width:1120px)');
+  const resizeDirectory=()=>{if(!disposed&&managed&&!shelf.hidden&&!directoryTouched&&!selection.card)shelf.open=directoryWidth.matches;};
+  directoryWidth.addEventListener('change',resizeDirectory);
   function button(label,fn) {
     const node=element('button',label);node.type='button';
     node.onclick=async()=>{const token=serial;try{assertLive(token);await fn();}catch(error){if(live(token))status.textContent=error.message;}};
@@ -61,24 +67,27 @@ export function createConversationWorkspace(options) {
     await drafts.save(remembered,value);await open(value);
   }
   async function list(more=false) {
-    const ticket=++listSerial;
+    const ticket=++listSerial,view=serial;
+    try{
     const params=new URLSearchParams({view:'workspace',q:search,limit:'30',archived:String(filter==='Archived')});
     if(filter==='Needs attention' || filter==='Active')params.set('activity',filter==='Active'?'active':'attention');
     if(more && cursor)params.set('cursor',cursor);
-    const result=await call('/conversations?'+params);if(ticket!==listSerial)return;
+    const result=await call('/conversations?'+params,{},view);if(ticket!==listSerial)return;
     if(!more) {
-      directory.replaceChildren();
-      const input=element('input');input.type='search';input.placeholder='Search conversations';input.setAttribute('aria-label',input.placeholder);input.value=search;
-      const form=element('form');form.append(input,button('Search',()=>{search=input.value;return list();}));
+      const retained=directory.querySelector('input[type=search]'),retainedForm=retained?.closest('form'),retainedSelect=directory.querySelector('select');
+      const input=retained||element('input');input.type='search';input.placeholder='Search conversations';input.setAttribute('aria-label',input.placeholder);if(!retained)input.value=search;
+      const submit=retainedForm?.querySelector('button')||button('Search',()=>{search=input.value;return list();});submit.className='conversation-search-submit';submit.setAttribute('aria-label','Search');submit.title='Search conversations';submit.innerHTML=icon('search',16);
+      const form=retainedForm||element('form');if(!retainedForm)form.append(input,submit);
       form.onsubmit=e=>{e.preventDefault();form.querySelector('button').click();};
-      const select=element('select');select.setAttribute('aria-label','Conversation filter');
-      for(const value of ['All','Active','Needs attention','Archived'])select.append(element('option',value));
+      const select=retainedSelect||element('select');select.setAttribute('aria-label','Conversation filter');
+      if(!retainedSelect)for(const value of ['All','Active','Needs attention','Archived'])select.append(element('option',value));
       select.value=filter;select.onchange=()=>{filter=select.value;list().catch(error=>{if(live(serial))status.textContent=error.message;});};
-      directory.append(form,select,button('New topic',()=>pickSources(true)));
-      if(!search && filter==='All')directory.append(button('With Tormie',()=>choose(null)));
+      for(const child of [...directory.children])if(child!==retainedForm&&child!==retainedSelect)child.remove();
+      if(!retainedForm)directory.append(form);if(!retainedSelect)directory.append(select);directory.append(button('New topic',()=>pickSources(true)));
+      if(!search && filter==='All'){const daily=button('With Tormie',()=>choose(null));daily.setAttribute('aria-current',target?.kind==='daily'?'page':'false');directory.append(daily);}
     }
     directory.querySelector('[data-more]')?.remove();
-    for(const row of result.conversations.filter(row=>!row.is_primary || search || filter!=='All'))directory.append(button(row.is_primary?'With Tormie':row.title,()=>choose(row)));
+    for(const row of result.conversations.filter(row=>!row.is_primary || search || filter!=='All')){const item=button(row.is_primary?'With Tormie':row.title,()=>choose(row));item.title=row.title;item.setAttribute('aria-current',row.id===target?.conversationID?'page':'false');directory.append(item);}
     const workRows=result.note_work.filter(row=>filter==='Active'?row.status!=='failed':['failed','awaiting_approval'].includes(row.status));
     if(!more && ['Needs attention','Active'].includes(filter) && workRows.length){
       directory.append(element('h3','Note work'));
@@ -86,6 +95,7 @@ export function createConversationWorkspace(options) {
     }
     cursor=result.next_cursor;
     if(cursor){const next=button('More conversations',()=>list(true));next.dataset.more='';directory.append(next);}
+    }catch(error){if(ticket!==listSerial||!live(view))return;throw error;}
   }
   root.addEventListener('keydown',event=>{
     if(!managed || event.isComposing || event.key.toLowerCase()!=='k' || !(event.metaKey||event.ctrlKey))return;
@@ -151,10 +161,13 @@ export function createConversationWorkspace(options) {
       }
       pages.replaceChildren();if(next_cursor)pages.append(button('More notes',()=>load(next_cursor)));
     }
-    form.append(query,button('Find notes',()=>{queryText=query.value;return load();}),choices,pages);
+    const searchNotes=()=>{queryText=query.value;return load();};
+    const noteFields=element(topic?'details':'div');
+    if(topic){noteFields.className='topic-optional-notes';noteFields.append(element('summary','Add notes (optional)'));noteFields.addEventListener('toggle',()=>{if(noteFields.open&&!noteFields.dataset.loaded){noteFields.dataset.loaded='true';void load().catch(error=>{delete noteFields.dataset.loaded;if(live(token))status.textContent=error.message;});}});}
+    noteFields.append(query,button('Find notes',searchNotes),choices,pages);form.append(noteFields);
     const key=crypto.randomUUID();
-    form.onsubmit=e=>e.preventDefault();
-    form.append(button(topic?'Discuss together':'Add selected',async()=>{
+    form.onsubmit=e=>{e.preventDefault();if(document.activeElement===query)void searchNotes().catch(error=>{if(live(token))status.textContent=error.message;});else start.click();};
+    const start=button(topic?'Start topic':'Add selected',async()=>{
       const refs=[...picked.values()];
       if(topic){
         if(!name.value.trim())throw new Error('Enter a topic title.');
@@ -163,8 +176,9 @@ export function createConversationWorkspace(options) {
       }
       else if(target.conversationID || selection.topic)await editSelection([...(context?.sources||[]),...refs]);
       else {for(const ref of refs)await chat.reference(ref,{identity:owner});panel.replaceChildren();}
-    }));
-    shelf.open=false;showPanel(element('h3',topic?'New topic':'Select notes'),form);await load();
+    });form.append(start);
+    form.addEventListener('keydown',event=>{if(event.key!=='Enter'||event.isComposing||event.keyCode===229||![name,query].includes(event.target))return;event.preventDefault();if(event.target===name)start.click();else void searchNotes().catch(error=>{if(live(token))status.textContent=error.message;});});
+    shelf.open=false;showPanel(element('h3',topic?'New topic':'Select notes'),form);(topic?name:query).focus();if(!topic)await load();
   }
   async function inspectResult(message) {
     const cid=message.conversation_id || target?.conversationID;
@@ -229,10 +243,10 @@ export function createConversationWorkspace(options) {
     await drafts.save(remembered,value);await open(value);
   }
   function toolbar(){
-    for(const node of tools.querySelectorAll('[data-context-action]'))node.remove();if(!managed)return;
-    const group=element('div');group.dataset.contextAction='';tools.prepend(group);group.append(button('Context',inspectContext));
+    headerTools.replaceChildren();for(const node of tools.querySelectorAll('[data-context-action],[data-configuration-warning]'))node.remove();if(!managed)return;
+    const group=element('div');group.dataset.contextAction='';(options.composeConversationHeader?headerTools:tools).prepend(group);group.append(button('Context',inspectContext));
     if(context?.configuration_changed && (context.anchor || target.kind==='topic')){
-      group.append(element('span','Assistant settings changed'),button('Use updated settings',()=>context.anchor?open({card:context.anchor,agentID:selection.agentID,updated:true}):startUpdatedTopic()));
+      const warning=element('div');warning.dataset.configurationWarning='';warning.append(element('span','Assistant settings changed'),button('Use updated settings',()=>context.anchor?open({card:context.anchor,agentID:selection.agentID,updated:true}):startUpdatedTopic()));tools.append(warning);
     }
     if(target?.conversationID && target.kind && !['daily','primary'].includes(target.kind)){
       const more=element('details');more.append(element('summary','More'),button(target.archived?'Restore':'Archive',async()=>{await write('/conversations/'+target.conversationID,'PATCH',{archived:!target.archived});target.archived=!target.archived;toolbar();if(shelf.open)await list();}));group.append(more);
@@ -250,7 +264,7 @@ export function createConversationWorkspace(options) {
   }
   async function open(detailOptions={}) {
     const token=++serial;await chat?.prepareClose?.();if(!live(token))return;++listSerial;chat?.dispose();chat=null;target=null;context=null;
-    tools.replaceChildren();panel.replaceChildren();detail.replaceChildren();directory.replaceChildren();shelf.open=false;shelf.hidden=!managed||!!options.hasConversationDirectory?.();status.textContent='';
+    tools.replaceChildren();headerTools.replaceChildren();root.insertBefore(tools,status);panel.replaceChildren();detail.replaceChildren();directory.replaceChildren();shelf.open=false;shelf.hidden=!managed||!!options.hasConversationDirectory?.();status.textContent='';directoryTouched=false;
     let value={...detailOptions};
     if(!Object.keys(value).length && managed)value=await drafts.read(remembered)||{daily:true};
     assertLive(token);selection=value;
@@ -339,7 +353,9 @@ export function createConversationWorkspace(options) {
         if(live(token)){context=result.context;target.revision=context.revision;toolbar();}
       }).catch(error=>{if(live(token))status.textContent=error.message;});
     }
-    chat=createAccountConversation({...options,root:detail,target,
+    const composedHeader=managed&&options.composeConversationHeader===true;
+    root.dataset.composedHeader=String(composedHeader);
+    chat=createAccountConversation({...options,root:detail,target,headerActions:composedHeader?headerTools:null,onBack:composedHeader?options.onBack:null,
       getIdentity:()=>identityKey(workspaceIdentity(getIdentity()))===ownerKey?owner:null,
       onOriginal:source=>sourceView(source),onInspect:inspectResult,onReviewContext:reviewChanged,onResolved:resolved});
     // A daily conversation's nominal owner is not a request to replace this
@@ -348,5 +364,5 @@ export function createConversationWorkspace(options) {
     await chat.open(sharedDaily?(value.agentID?{agentID:value.agentID}:{}):{agentID:conversation?.agent_id||agentID});
     assertLive(token);if(value.work)await workView(value.work);
   }
-  return {open,selectedAgent:()=>chat?.selectedAgent?.()||{id:selection.agentID||'tormie',name:'Tormie'},focusAgent:()=>chat?.focusAgent?.(),selectAgent:agent=>context?.anchor?open({card:context.anchor,agentID:agent.id}):target?.kind==='topic'?open({agentID:agent.id,topic:{id:crypto.randomUUID(),title:target.title,sources:context?.sources||[]}}):chat?.selectAgent?.(agent),newTopic:()=>managed&&pickSources(true),prepareClose:()=>chat?.prepareClose?.(),reference:(...args)=>chat?.reference(...args),refresh:()=>chat?.refresh(),dispose(){disposed=true;serial++;chat?.dispose();root.replaceChildren();}};
+  return {open,selectedAgent:()=>chat?.selectedAgent?.()||{id:selection.agentID||'tormie',name:'Tormie'},focusAgent:()=>chat?.focusAgent?.(),selectAgent:agent=>context?.anchor?open({card:context.anchor,agentID:agent.id}):target?.kind==='topic'?open({agentID:agent.id,topic:{id:crypto.randomUUID(),title:target.title,sources:context?.sources||[]}}):chat?.selectAgent?.(agent),newTopic:()=>managed&&pickSources(true),prepareClose:()=>chat?.prepareClose?.(),reference:(...args)=>chat?.reference(...args),refresh:()=>chat?.refresh(),dispose(){disposed=true;serial++;directoryWidth.removeEventListener('change',resizeDirectory);chat?.dispose();root.replaceChildren();}};
 }

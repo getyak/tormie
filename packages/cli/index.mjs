@@ -6,6 +6,9 @@ import { importFlomo } from '../importer/index.mjs';
 import { exportWorkspace } from './export.mjs';
 import { runHarness } from './harness.mjs';
 import { workspaceStatus } from './workspace.mjs';
+import { runKnowledgeCli, parseKnowledgeArgs } from './knowledge.mjs';
+import { MacProfile } from './mac-profile.mjs';
+import { CliError, errorResult } from './catalog.mjs';
 
 const HELP = `Tormie CLI — local and remote account-scoped API client
 
@@ -14,6 +17,8 @@ Global options: --base-url ORIGIN and --token-stdin (never a token argument).
 Writes: --idempotency-key KEY (1–200 visible ASCII characters, no whitespace).
 auth login --email ADDRESS [--password-stdin] [--token-stdout]
 auth session | auth logout
+auth connect [--app PATH] [--base-url ORIGIN] [--expected-email ADDRESS]
+auth status | auth disconnect (Mac read-only Keychain profile)
 notes list [--limit 60] [--cursor VALUE] [--q TEXT]
 notes read --id UUID | notes create --text TEXT [--tags TAG,TAG]
 notes search --q TEXT
@@ -25,6 +30,11 @@ messages create --text TEXT [--conversation-id UUID] [--request-ai]
 agent run --text TEXT [--conversation-id UUID]
 agent status [--expected-user-id UUID] [--expected-email ADDRESS]
 runs read --id UUID
+connections catalog | connections list [--agent-id ID] [--q TEXT] [--offset N]
+connections propose --preset-id ID [--agent-id ID] --idempotency-key KEY
+connections propose --name NAME --url HTTPS_ENDPOINT --auth-type oauth --idempotency-key KEY
+connections status --id UUID
+tools propose --connection-id UUID --name TOOL --arguments JSON [--agent-id ID] --idempotency-key KEY
 tokens list | tokens create --name NAME [--scopes records:read,messages:read]
 tokens revoke --id UUID
 import flomo --input ZIP [--timezone Asia/Shanghai] [--dry-run | --apply] [--batch-size 100]
@@ -50,16 +60,26 @@ export function parseArgs(args) {
 }
 function required(flags, name) { if (!flags[name]) throw new Error(`Provide --${name}.`); return flags[name]; }
 function integer(value, fallback) { const n = value === undefined ? fallback : Number(value); if (!Number.isInteger(n) || n < 1 || n > 100) throw new Error('Page and batch limits must be 1–100.'); return n; }
-export async function runCli(args, { client, stdin = process.stdin } = {}) {
+export async function runCli(args, { client, stdin = process.stdin, profile = new MacProfile() } = {}) {
+  let authIndex=0;while(args[authIndex]?.startsWith('--')){const option=args[authIndex].slice(2);authIndex+=option.includes('=')||['help','json'].includes(option)?1:2;}
+  const parsed = args[authIndex]==='auth'&&['connect','status','disconnect'].includes(args[authIndex+1])?parseKnowledgeArgs(args):{words:[],flags:{}};
+  if(parsed.words[0]==='auth'&&['connect','status','disconnect'].includes(parsed.words[1])&&!parsed.flags.help){
+    if(parsed.words.length!==2||Object.keys(parsed.flags).some(key=>key!=='json'&&!(parsed.words[1]==='connect'?['app','base-url','expected-email','expected-user-id']:[]).includes(key)))throw new CliError('invalid_arguments','Use auth connect [--app PATH] [--base-url ORIGIN] [--expected-email ADDRESS].');
+    if(parsed.words[1]==='status')return profile.status();
+    if(parsed.words[1]==='disconnect')return profile.disconnect();
+    return profile.connect(parsed.flags.app,{baseUrl:parsed.flags['base-url'],expectedUserId:parsed.flags['expected-user-id']??process.env.TORMIE_EXPECTED_USER_ID,expectedEmail:parsed.flags['expected-email']??process.env.TORMIE_EXPECTED_EMAIL});
+  }
+  const modern = await runKnowledgeCli(args, { client, stdin, profile, legacyHelp: HELP });
+  if (modern.handled) return modern.result;
   const { words: [group, command], flags } = parseArgs(args);
   if (!group || flags.help || group === 'help') return { help: HELP };
   if (flags['token-stdin'] && flags['password-stdin']) throw new Error('Use stdin for either the bearer token or password.');
   let token = process.env.TORMIE_TOKEN;
   if (flags['token-stdin']) { const chunks = []; for await (const chunk of stdin) chunks.push(Buffer.from(chunk)); token = Buffer.concat(chunks).toString('utf8').trim(); }
-  client ??= new TormieClient({ baseUrl: flags['base-url'], token });
+  if(!client){const authority=group==='auth'&&command==='login'?{baseUrl:flags['base-url'],token}:await profile.authority({baseUrl:flags['base-url']??process.env.TORMIE_API_URL,token});client=new TormieClient(authority);client.expectedEmail=authority.expectedEmail;}
   const key = flags['idempotency-key'];
   if (group === 'config') return client.config();
-  if (group === 'agent' && command === 'status') return workspaceStatus(client, { expectedUserId: flags['expected-user-id'], expectedEmail: flags['expected-email'] });
+  if (group === 'agent' && command === 'status') return workspaceStatus(client, { expectedUserId: flags['expected-user-id']??process.env.TORMIE_EXPECTED_USER_ID??client.expectedUserId, expectedEmail: flags['expected-email']??process.env.TORMIE_EXPECTED_EMAIL??client.expectedEmail });
   if (group === 'auth' && command === 'session') return client.session();
   if (group === 'auth' && command === 'logout') return client.request('/auth/logout', { method: 'POST', body: {}, key });
   if (group === 'auth' && command === 'login') {
@@ -89,6 +109,15 @@ export async function runCli(args, { client, stdin = process.stdin } = {}) {
   if (group === 'messages' && command === 'create') return client.createMessage({ text: required(flags, 'text'), conversation_id: flags['conversation-id'], request_ai: Boolean(flags['request-ai']) }, key);
   if (group === 'agent' && command === 'run') return client.agentRun({ text: required(flags, 'text'), conversation_id: flags['conversation-id'], sources: [] }, key);
   if (group === 'runs' && command === 'read') return client.run(required(flags, 'id'));
+  if(group==='connections'&&command==='catalog')return client.connectionCatalog();
+  if(group==='connections'&&command==='list')return client.connections(flags['agent-id']||'tormie',Object.fromEntries([['query',flags.q],['connection_id',flags['connection-id']],['offset',flags.offset===undefined?undefined:Number(flags.offset)],['limit',flags.limit===undefined?undefined:integer(flags.limit,10)]].filter(([,value])=>value!==undefined)));
+  if(group==='connections'&&command==='status')return client.connectionRequest(required(flags,'id'));
+  if(group==='connections'&&command==='propose')return client.proposeConnection(Object.fromEntries([['agent_id',flags['agent-id']],['preset_id',flags['preset-id']],['name',flags.name],['url',flags.url],['auth_type',flags['auth-type']]].filter(([,value])=>value!==undefined)),required(flags,'idempotency-key'));
+  if(group==='tools'&&command==='propose'){
+    let args;try{args=JSON.parse(required(flags,'arguments'));}catch{throw new Error('Provide a JSON argument object.');}
+    if(!args||typeof args!=='object'||Array.isArray(args))throw new Error('Provide a JSON argument object.');
+    return client.proposeTool({agent_id:flags['agent-id']||'tormie',connection_id:required(flags,'connection-id'),name:required(flags,'name'),arguments:args},required(flags,'idempotency-key'));
+  }
   if (group === 'sync') return client.sync({ cursor: flags.cursor ?? '0', limit: integer(flags.limit, 100) });
   if (group === 'tokens' && command === 'list') return client.request('/tokens');
   if (group === 'tokens' && command === 'create') return client.request('/tokens', { method: 'POST', body: { name: required(flags, 'name'), scopes: flags.scopes?.split(',') ?? ['records:read', 'messages:read'], expires_in_days: Number(flags.days ?? 30) }, key });
@@ -104,10 +133,10 @@ export async function runCli(args, { client, stdin = process.stdin } = {}) {
 if (process.argv[1] && existsSync(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     const result = await runCli(process.argv.slice(2));
-    process.stdout.write(result.secret !== undefined ? result.secret : result.help ?? JSON.stringify(result, null, 2) + '\n');
+    process.stdout.write(result.secret !== undefined ? result.secret : result.help ?? JSON.stringify(result) + '\n');
   } catch (error) {
     // Known messages contain no note bodies, paths from ZIPs or credentials.
-    process.stderr.write(JSON.stringify({ error: error?.name === 'AssertionError' ? 'Harness verification failed.' : error.message }) + '\n');
-    process.exitCode = 1;
+    process.stderr.write(JSON.stringify(errorResult(error)) + '\n');
+    process.exitCode = error instanceof CliError && error.status === 400 ? 2 : 1;
   }
 }

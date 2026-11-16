@@ -30,7 +30,7 @@ export class AccountPrivacy {
   this.store.db.prepare('INSERT INTO account_privacy VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET ai_processing=excluded.ai_processing,voice_transcription=excluded.voice_transcription,disclosure_version=excluded.disclosure_version,updated_at=excluded.updated_at').run(user,input.ai_processing?1:0,input.voice_transcription?1:0,disclosure.version,new Date().toISOString());this.onRevoke?.(user,{ai:previous.ai_processing&&!input.ai_processing,voice:previous.voice_transcription&&!input.voice_transcription});return this.read(user);
  }
  assertOpen(user){this.store.publicUser(user);if(this.deleting.has(user))fail(409,'account_deleting','Account deletion is in progress. Try again shortly.');}
- require(user,kind){this.assertOpen(user);const value=this.read(user);if(!value[kind])fail(403,kind==='ai_processing'?'ai_consent_required':'voice_consent_required',kind==='ai_processing'?'Review AI processing in Settings > Privacy & account before requesting a reply.':'Review audio transcription in Settings > Privacy & account before transcribing or using live captions.');}
+ require(user,kind){this.assertOpen(user);const value=this.read(user);if(!value[kind])fail(403,kind==='ai_processing'?'ai_consent_required':'voice_consent_required',kind==='ai_processing'?'Review AI processing in Settings > Privacy before requesting a reply.':'Review audio transcription in Settings > Privacy before transcribing or using live captions.');}
  requireRun(user,input){this.require(user,'ai_processing');if(input?.privacy_disclosure_version!==this.disclosure().version)fail(403,'privacy_request_expired','Processing permissions changed after this request. Review your message and explicitly send it again.');}
  track(user,response){this.assertOpen(user);this.requests.set(user,(this.requests.get(user)||0)+1);let done=false,handlerDone=false,responseDone=false;const release=()=>{if(done||!handlerDone||!responseDone)return;done=true;this.requests.set(user,Math.max(0,(this.requests.get(user)||0)-1));};const ended=()=>{responseDone=true;release();};response.once('finish',ended);response.once('close',ended);return ()=>{handlerDone=true;release();};}
  assertIdle(user,{voiceBusy=false,runs}={}){
@@ -45,6 +45,7 @@ export class AccountPrivacy {
   // All ownership columns are discovered from the live schema. Deferred FK
   // validation keeps future owner tables fail-closed, rather than deleting peers.
   this.store.transaction(()=>{
+   this.store.queueBrokerCleanup?.(user);
    this.store.db.exec('PRAGMA defer_foreign_keys=ON');
    if(this.hasTable('connection_call_decisions'))this.store.db.prepare('DELETE FROM connection_call_decisions WHERE call_id IN (SELECT id FROM connection_calls WHERE user_id=?)').run(user);
    if(this.hasTable('connection_dispatch_claims')){
