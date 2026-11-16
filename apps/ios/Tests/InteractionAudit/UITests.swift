@@ -2229,7 +2229,6 @@ import XCTest
   func test50AgentSpaceRosterAtAccessibilitySize() {
     control("space-agent", ["enabled": true])
     launch(accessibility: true, requireFirstFixture: false)
-    conversation()
     workspaceIdentity.tap()
     let bar = app.navigationBars["Agent Space"]
     XCTAssertTrue(bar.waitForExistence(timeout: 5))
