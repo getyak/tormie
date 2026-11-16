@@ -135,9 +135,11 @@ import XCTest
     let goal = app.textFields["setup-goal"]
     XCTAssertTrue(goal.waitForExistence(timeout: 10))
     goal.tap(); goal.typeText("Help me find related ideas in the notes I share")
+    XCTAssertEqual(goal.value as? String, "Help me find related ideas in the notes I share")
     app.buttons["setup-submit"].tap()
     let card = app.descendants(matching: .any)["setup-suggestion-card"].firstMatch
     XCTAssertTrue(card.waitForExistence(timeout: 20))
+    XCTAssertEqual(app.keyboards.count, 0, "Submitting setup dismisses the keyboard so the proposal is readable")
     snapshot("setup-proposal")
     let proposed = try await setupStatus()
     XCTAssertEqual(proposed["messages"] as? Int, before["messages"] as? Int)
@@ -161,6 +163,34 @@ import XCTest
     XCTAssertTrue(input.waitForExistence(timeout: 5))
     XCTAssertEqual(input.value as? String, "SYNTHETIC unsent ordinary draft")
     snapshot("setup-draft-restored")
+  }
+
+  func test43ConnectAppsAccessibilityAndChatEntry() {
+    launch(reduced: true, dark: true, accessibility: true, requireFirstFixture: false)
+    conversation(); openSettingsHome(); settingsControl("settings-connect-apps").tap()
+    XCTAssertTrue(app.buttons["connect-setup-assistant"].waitForExistence(timeout: 10))
+    snapshot("connect-accessibility")
+    settingsControl("connect-app-notion")
+    XCTAssertTrue(app.textFields["connect-apps-search"].exists)
+    app.buttons["settings-done"].tap()
+    app.buttons["workspace-menu"].tap(); app.buttons["conversation-setup"].tap()
+    XCTAssertTrue(app.textFields["setup-goal"].waitForExistence(timeout: 10))
+    snapshot("setup-accessibility")
+    let goal = app.textFields["setup-goal"]
+    goal.tap(); goal.typeText("Find related notes")
+    XCTAssertEqual(goal.value as? String, "Find related notes")
+    app.buttons["setup-submit"].tap()
+    XCTAssertTrue(app.descendants(matching: .any)["setup-suggestion-card"].firstMatch.waitForExistence(timeout: 20))
+    XCTAssertEqual(app.keyboards.count, 0)
+    let review = app.buttons["Review setup"]
+    let list = app.descendants(matching: .any)["workspace-conversation"].firstMatch.collectionViews.firstMatch
+    for _ in 0..<6 where !review.isHittable {
+      list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
+    }
+    XCTAssertTrue(review.isHittable, "Review remains reachable at accessibility text sizes")
+    snapshot("setup-proposal-accessibility")
+    app.buttons["Close"].tap()
+    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 5))
   }
 
   override func tearDownWithError() throws {

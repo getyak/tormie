@@ -22,7 +22,7 @@ enum ConnectAppsCatalog {
   return order.compactMap{id in values.first{$0.id==id && $0.available && matches(query,in:[$0.name,$0.description,detail($0)])}}
  }
  static func recommendationReason(_ id:String)->String {
-  switch id{case "notion":"Bring workspace pages into a conversation.";case "linear":"Turn project questions into clear next steps.";case "github":"Explore the code and issues behind your work.";case "context7":"Check current documentation while building.";default:"Learn how a public repository works."}
+  switch id{case "notion":"Bring pages into your notes.";case "linear":"Connect notes with project work.";case "github":"Keep code close to your ideas.";case "context7":"Find current library docs.";default:"Understand public repositories."}
  }
  static func connections(_ values:[MCPConnection],query:String)->[MCPConnection] {
   values.filter{matches(query,in:[$0.name,$0.url])}

@@ -38,6 +38,7 @@ import Observation
     guard catalog==latest,presets==latestPresets else{throw SetupSuggestionMerge.invalid()}
     try SetupSuggestionMerge.validate(suggestion,catalog:catalog,presets:presets)
     self.proposal=SetupProposal(context:context,suggestion:suggestion,catalog:catalog,presets:presets);self.busy=false
+    if self.goal.trimmingCharacters(in:.whitespacesAndNewlines)==text{self.goal=""}
    }catch {
     guard let self,self.generation==stamp,self.isCurrent(context),isCurrent(),!Task.isCancelled else{return}
     self.busy=false
