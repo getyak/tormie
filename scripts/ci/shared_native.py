@@ -77,6 +77,7 @@ def phone(root):
           '-derivedDataPath', root / 'extensions', '-jobs', '1', 'CODE_SIGNING_ALLOWED=NO', 'ONLY_ACTIVE_ARCH=YES', 'build'])
     stage(root, 'writing-editor', ['bash', 'apps/ios/test-markdown-editor.sh', device])
     stage(root, 'keychain', ['bash', 'apps/ios/test-keychain.sh', device])
+    stage(root, 'voice-tracking', ['bash', 'apps/ios/test-voice-tracking.sh', device])
     try:
         stage(root, 'iphone-ui', ['python3', 'apps/ios/Tests/InteractionAudit/run.py', '--artifact', root,
               '--phase', 'ci', '--device', device, '--fresh-app', '--inside-session', '--pause-exception-reason',

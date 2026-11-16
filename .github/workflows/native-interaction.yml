@@ -64,6 +64,7 @@ jobs:
         run: |
           bash apps/ios/test-keychain.sh "$TORMIE_CI_DEVICE"
           bash apps/ios/test-markdown-editor.sh "$TORMIE_CI_DEVICE"
+          bash apps/ios/test-voice-tracking.sh "$TORMIE_CI_DEVICE"
       - name: Exercise the synthetic workspace
         if: runner.environment != 'self-hosted'
         run: |

@@ -2158,7 +2158,10 @@ import XCTest
     let idleBefore = try await referenceStatus()
     let idleStart = idleInput.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     idleStart.press(forDuration: 0.4, thenDragTo: idleStart.withOffset(CGVector(dx: 0, dy: -100)), withVelocity: .slow, thenHoldForDuration: 0.2)
-    XCTAssertTrue(app.staticTexts["Hands-free"].waitForExistence(timeout: 4))
+    let inputLocked = app.staticTexts["Hands-free"].waitForExistence(timeout: 4)
+    if !inputLocked { snapshot("composer-input-hold-failed") }
+    XCTAssertTrue(inputLocked)
+    guard inputLocked else { return }
     XCTAssertFalse(app.keyboards.firstMatch.exists)
     idleInput.tap()
     idleInput.typeText("SYNTHETIC caption added after input hold locks")
@@ -2395,11 +2398,26 @@ import XCTest
     XCTAssertTrue(soul.exists, "Both cards must be realized before comparing their layout")
     XCTAssertGreaterThan(memory.frame.minY, soul.frame.minY + 30, "Accessibility sizes stack the overview cards vertically")
     snapshot("agent-space-accessibility-overview")
+    func continueIsVisible() -> Bool {
+      let frame = continueButton.frame
+      let visible = continueButton.exists && continueButton.isHittable && frame.width > 0 && frame.height > 0
+        && frame.minY >= bar.frame.maxY && frame.maxY <= app.frame.maxY
+        && frame.minX >= app.frame.minX && frame.maxX <= app.frame.maxX
+      XCTAssertTrue(visible, "The fixed Continue action stays visible and reachable after scrolling or returning")
+      return visible
+    }
+    guard continueIsVisible() else { return }
     memory.tap()
     XCTAssertTrue(app.navigationBars["Memory"].waitForExistence(timeout: 5))
     app.navigationBars.buttons.firstMatch.tap()
     XCTAssertTrue(app.buttons["agent-space-continue"].isEnabled)
-    app.buttons["Done"].tap()
+    snapshot("agent-space-accessibility-return")
+    guard continueIsVisible() else { return }
+    continueButton.tap()
+    let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: bar)
+    XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 5), .completed, "Continue closes Space")
+    XCTAssertTrue(workspaceIdentity.isHittable)
+    XCTAssertEqual(workspaceIdentity.value as? String, "Records", "Continue preserves the page that opened Space")
   }
 
   func test23CaptureButtonsAndTextDraft() {
