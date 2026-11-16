@@ -16,8 +16,31 @@ import XCTest
   }
   func settingsControl(_ identifier: String) -> XCUIElement {
     let element = app.descendants(matching: .any)[identifier].firstMatch
-    for _ in 0..<8 where !element.isHittable { app.swipeUp() }
+    // SwiftUI can expose an unrealized row with an empty/offscreen frame.
+    // Asking XCTest for its hit point before scrolling raises an error.
+    func finiteFrame(_ frame: CGRect) -> Bool {
+      !frame.isEmpty && [frame.minX, frame.minY, frame.width, frame.height].allSatisfy { $0.isFinite }
+    }
+    func inVisibleScrollArea() -> Bool {
+      guard element.exists else { return false }
+      let frame = element.frame
+      guard finiteFrame(frame) else { return false }
+      var viewport = app.frame
+      let list = app.collectionViews.firstMatch
+      if list.exists, finiteFrame(list.frame) { viewport = viewport.intersection(list.frame) }
+      let search = app.textFields["connect-apps-search"]
+      if search.exists, finiteFrame(search.frame), search.frame.intersects(viewport) {
+        viewport.size.height = max(0, min(viewport.maxY, search.frame.minY) - viewport.minY)
+      }
+      return finiteFrame(viewport) && viewport.insetBy(dx: 1, dy: 1).contains(CGPoint(x: frame.midX, y: frame.midY))
+    }
+    for _ in 0..<8 {
+      if inVisibleScrollArea(), element.isHittable { break }
+      let list = app.collectionViews.firstMatch
+      if list.exists { list.swipeUp() } else { app.swipeUp() }
+    }
     XCTAssertTrue(element.waitForExistence(timeout: 5), identifier)
+    XCTAssertTrue(inVisibleScrollArea(), identifier + " is inside the visible scroll area")
     XCTAssertTrue(element.isHittable, identifier + " is reachable")
     return element
   }
@@ -147,7 +170,10 @@ import XCTest
     XCTAssertEqual(proposed["setupProviderRequests"] as? Int, (before["setupProviderRequests"] as! Int) + 1)
     app.buttons["Review setup"].tap()
     settingsControl("capability-review").tap()
-    settingsControl("capability-apply").tap()
+    let apply = app.buttons["capability-apply"]
+    XCTAssertTrue(apply.waitForExistence(timeout: 5))
+    XCTAssertTrue(apply.isHittable)
+    apply.tap()
     XCTAssertTrue(app.staticTexts["Setup saved. New sends use the current selection."].waitForExistence(timeout: 10))
     let applied = try await setupStatus()
     let agent = try XCTUnwrap(applied["agent"] as? [String: Any])
