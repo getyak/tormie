@@ -2250,6 +2250,10 @@ import XCTest
     XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
     let continueButton = app.buttons["agent-space-continue"]
     XCTAssertTrue(continueButton.label.contains("SYNTHETIC writing companion"), "Inspection opens the selected Agent’s own profile")
+    XCTAssertTrue(app.staticTexts["Shared space · v1"].waitForExistence(timeout: 10), "The second Agent’s acknowledged document has loaded")
+    app.buttons["Edit agent profile"].tap()
+    XCTAssertEqual(app.textFields["Name"].value as? String, "SYNTHETIC writing companion")
+    app.buttons["Cancel"].tap()
     app.scrollViews["agent-space-roster"].swipeRight()
     roster.tap()
     let memory = app.buttons["agent-memory"]

@@ -44,7 +44,7 @@ import Observation
   let previousOwner=self.owner,previousLease=lease,previousID=self.agentID,previousDraft=document,previousBaseline=baseline,previousRevision=revision+1
   let preservePrevious=active && (hasLocalCopy || serviceAvailable || dirty)
   generation=UUID();let stamp=generation
-  defer{if generation==stamp{loading=false}}
+  defer{if generation==stamp{loading=false;if Task.isCancelled && active && !serviceAvailable{error="Opening this space was interrupted. Try again."}}}
   active=owner != nil && client != nil
   self.owner=owner;self.client=client;self.agentID=agentID
   document = .empty;baseline = .empty;incoming=nil;runtime=nil;pendingUpdate=nil;agents=[];tasks=[];error=nil;hasLocalCopy=false;serviceAvailable=false;revision=0;busy=false;loading=true
@@ -77,7 +77,7 @@ import Observation
   loading=true
   // Cancellation retires this request, but must not strand the same screen in
   // its disabled opening state. A newer activation still owns its own flag.
-  defer{if active && generation==stamp{loading=false}}
+  defer{if active && generation==stamp{loading=false;if Task.isCancelled && !serviceAvailable{error="Opening this space was interrupted. Try again."}}}
   do {
    // Swift 6.3 can corrupt async-let teardown for these large response values
    // (swiftlang/swift#87481). Keep the settings fetches structured and sequential.

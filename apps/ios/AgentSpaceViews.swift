@@ -36,16 +36,16 @@ private struct AgentSpaceWorkspace:View {
     }
     ScrollView {
     VStack(spacing:24) {
-     hero.disabled(model.loading || model.busy)
+     hero.disabled(contentUnavailable)
      Picker("Space section",selection:$section){ForEach(AgentSpaceSection.allCases,id:\.self){Text($0.rawValue).tag($0)}}
       .pickerStyle(.segmented).accessibilityIdentifier("agent-space-sections")
      status
      switch section {
-     case .overview: overview.disabled(model.loading || model.busy)
-     case .connections: connections.disabled(model.loading || model.busy)
+     case .overview: overview.disabled(contentUnavailable)
+     case .connections: connections.disabled(contentUnavailable)
      case .activity:
       if isRemoteSpace {Text("Conversation work stays in your conversation. Scheduled tasks are managed on this Mac.").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)}
-      else{AgentSpaceActivity(store:store,model:model,onEdit:{editor = .task($0)})}
+      else{AgentSpaceActivity(store:store,model:model,onEdit:{editor = .task($0)}).disabled(contentUnavailable)}
      }
     }.disabled(model.busy).padding(.horizontal,20).padding(.top,12).padding(.bottom,32).frame(maxWidth:720)
      .frame(maxWidth:.infinity)
@@ -73,6 +73,7 @@ private struct AgentSpaceWorkspace:View {
    .onDisappear{model.deactivate()}
  }
  private var isRemoteSpace:Bool {inspectedAgent?.isMac == true || model.isRemote}
+ private var contentUnavailable:Bool {model.loading || model.busy || (!model.hasLocalCopy && !model.serviceAvailable)}
  private var inspectedAgent:AgentIdentity? {store.conversationAgents.first{$0.id==agentID}}
  private var inspectedName:String {model.hasLocalCopy || model.serviceAvailable ? model.document.profile.name : inspectedAgent?.name ?? "Agent"}
  private var inspectedAvailability:ConversationAgentAvailability {inspectedAgent.map(store.conversationAvailability) ?? .unavailable}

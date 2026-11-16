@@ -84,6 +84,7 @@ import Foundation
   try await Task.sleep(for:.milliseconds(30))
   cancelledOpening.cancel();await cancelledOpening.value
   check(!model.loading,"Cancelling the initial document fetch also releases the opening state")
+  check(model.error != nil,"An interrupted initial load exposes a reachable retry")
   let retired=Task{await model.activate(owner:owner,client:slow)}
   try await Task.sleep(for:.milliseconds(30))
   let newest=Task{await model.activate(owner:owner,client:slow)}
@@ -93,11 +94,13 @@ import Foundation
   await newest.value
   let slowTasks=try ServiceClient(baseURL:base,token:"tms_synthetic-tasks-slow")
   let refreshingTasks=Task{await model.activate(owner:owner,client:slowTasks)}
+  var sawSlowTaskRequest=false
   for _ in 0..<100 {
    let counts:Counts=try await ownerClient.request("__fixture_counts")
-   if counts.slowTaskRequests>0 {break}
+   if counts.slowTaskRequests>0 {sawSlowTaskRequest=true;break}
    try await Task.sleep(for:.milliseconds(10))
   }
+  check(sawSlowTaskRequest,"The stale activity response is genuinely pending before the new save")
   var newTask=AgentTaskDraft();newTask.title="Synthetic task saved during refresh";newTask.prompt="Keep this newly acknowledged task."
   check(await model.saveTask(newTask),"Activity can save while its earlier list refresh is pending")
   await refreshingTasks.value
