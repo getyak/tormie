@@ -2206,7 +2206,7 @@ import XCTest
   }
 
   func test49AgentSpaceFitsAndRemainsUsable() {
-    launch()
+    launch(requireFirstFixture: false)
     conversation()
     workspaceIdentity.tap()
     let bar = app.navigationBars["Agent Space"]
