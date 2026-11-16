@@ -10,4 +10,4 @@ The selected Space becomes usable when its own acknowledged document arrives. Di
 
 ## Verification
 
-Tracking: GET-577. Native checks cover a single-Agent layout, a multiple-Agent roster at accessibility size, editor/reader return, partial-load failure, delayed directory loading, cancellation and retry. Actual run results and distribution status are recorded after execution. Synthetic localhost evidence does not establish physical-device or TestFlight delivery.
+Tracking: GET-577. Native checks cover a single-Agent layout, a multiple-Agent roster at accessibility size, editor/reader return, partial-load failure, delayed directory loading, cancellation and retry. The focused production-view Simulator run passed both cases (normal single-Agent entry and multiple-Agent accessibility navigation/profile inspection). The live localhost model suite passed 30 checks, including auxiliary 503s, delayed requests, cancellation, explicit saves and stale activity snapshots. Complete latest-head CI and distribution status are recorded separately. Synthetic localhost evidence does not establish physical-device or TestFlight delivery.
