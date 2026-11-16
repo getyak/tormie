@@ -72,7 +72,7 @@ export class RunService {
   insert(user, { kind, conversation_id, message_id, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
-    const responder=this.agents.resolve(user,agent_id);
+    let responder=this.agents.resolve(user,agent_id);
     if(responder.location==='mac')fail(400,'remote_conversation_required','Send a direct message to this Mac Agent while it is online.');
     let input; let conversation;
     if (kind === 'scheduled' || kind === 'delegation') {
@@ -95,6 +95,8 @@ export class RunService {
           !this.conversationTools.evidence.sourcesAvailable(user,frozen.sources))
           fail(409,'feedback_retry_unavailable','Review the selected feedback attempt and its original sources.');
         agent_id=frozen.agent_id||'tormie';
+        responder=this.agents.resolve(user,agent_id);
+        if(responder.location==='mac')fail(400,'remote_conversation_required','Send a direct message to this Mac Agent while it is online.');
         references=frozen.sources;
       }else if(include_transcript && primary.coordinate!=='derived_transcript'){
         recordTextLayer(record,'derived_transcript');
@@ -431,7 +433,7 @@ export class RunService {
     const agentSpace = this.agents.context(row.user_id,input);
     if(agentSpace)agentSpace.memory=agentSpace.memory.filter(item=>contextAllows(input,item.sources));
     const compiled = compileContext({ messages: history, sources, referencedFeedback, budget: (this.config.ai.input_budget || 36000)-reservedInput, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', noteGrounded:input.note_grounding === true, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections });
-    if(input.note_grounding)compiled.messages[0].content+='\nThis conversation requires note-grounded answers. Read relevant permitted notes with the supplied tools, or use the exact selected and historical source versions already admitted here, before making personal-history claims. Cite the inspected sources. If searches return no support or note access is absent, say that plainly. Do not claim a page or selected batch covers the whole library. You may explain a connected tool result confirmed in this run, or the owner\'s recorded refusal, without inventing note citations. Identify it as a tool outcome; it supplies no evidence about personal history. Never describe pending, failed or uncertain work as successful.';
+    if(input.note_grounding)compiled.messages[0].content+='\nThis conversation requires note-grounded answers. Read relevant permitted notes with the supplied tools, or use the exact selected and historical source versions already admitted here, before making personal-history claims. Cite the inspected sources. A brief greeting needs no note lookup or citation: answer a simple greeting with "Hi! I’m here." in English or "你好，我在。" in Chinese, without adding claims about the user. If searches return no support or note access is absent, say that plainly. Do not claim a page or selected batch covers the whole library. You may explain a connected tool result confirmed in this run, or the owner\'s recorded refusal, without inventing note citations. Identify it as a tool outcome; it supplies no evidence about personal history. Never describe pending, failed or uncertain work as successful.';
     const admittedReactions = new Set(compiled.reaction_message_ids);
     const reactionDependencies=reactionTargets.filter(m=>admittedReactions.has(m.id)).map(m=>this.eligibleHistory(row,input,m));
     for(const entry of summary.dependencies||[])candidates.set(entry.id,entry);
@@ -479,7 +481,7 @@ export class RunService {
     this.store.transaction(() => {
       if (!this.current(row)) return;
       this.sources(row, input);
-      if(input.note_grounding&&!['verified_sources','verified_metadata'].includes(prepareGroundedReply({store:this.store,user:row.user_id,input,text,cardTools:this.cardTools}).receipt.state))return;
+      if(input.note_grounding&&!['verified_sources','verified_metadata'].includes(prepareGroundedReply({store:this.store,user:row.user_id,input,text,cardTools:this.cardTools,connectionManagement:this.connectionManagement}).receipt.state))return;
       this.store.db.prepare("UPDATE runs SET partial_text=?,metrics=?,updated_at=? WHERE id=? AND status='running' AND lease=?").run(text, json(metrics), now(), row.id, row.lease);
       this.store.event(row.user_id, 'run', row.id, this.get(row.user_id, row.id));
     });
@@ -488,7 +490,7 @@ export class RunService {
     this.store.transaction(() => {
       if (!this.current(row)) return;
       let sources = this.sources(row, input);
-      if(input.note_grounding){const grounded=prepareGroundedReply({store:this.store,user:row.user_id,input,text,cardTools:this.cardTools});sources=grounded.sources;text=grounded.text;input.note_grounding_receipt=grounded.receipt;}
+      if(input.note_grounding){const grounded=prepareGroundedReply({store:this.store,user:row.user_id,input,text,cardTools:this.cardTools,connectionManagement:this.connectionManagement});sources=grounded.sources;text=grounded.text;input.note_grounding_receipt=grounded.receipt;}
       const output = ['scheduled','delegation'].includes(row.kind) ? (row.kind === 'delegation' ? 'Delegated task · ' : 'Scheduled task · ') + input.task_title + '\n\n' + text : text;
       if (input.reaction_action) this.store.setMessageReaction(row.user_id,input.message_id,input.reaction_action.emoji,'assistant');
       const message = this.store.insertMessage(row.user_id, { conversation_id: row.conversation_id, text:output, sources, agent_id:input.agent_id||'tormie',agent_name:input.agent_name||'Tormie' }, 'assistant');
@@ -569,8 +571,21 @@ export class RunService {
             if (Date.now() - lastFlush >= 250) { this.progress(row, input, text, metrics); lastFlush = Date.now(); }
           };
           let calls;
-          if ((response.headers.get('content-type') || '').includes('text/event-stream')) calls = await this.readSse(response, controller.signal, append, metrics, !!toolRuntime);
-          else calls = await this.readJson(response, controller.signal, append, metrics, !!toolRuntime);
+          try {
+            if ((response.headers.get('content-type') || '').includes('text/event-stream')) calls = await this.readSse(response, controller.signal, append, metrics, true);
+            else calls = await this.readJson(response, controller.signal, append, metrics, true);
+            if (calls?.length > 1) throw failure('tool_parallel_unsupported', 'Only one reviewed tool call can run at a time.');
+          } catch (error) {
+            // No call in this rejected turn has reached admission or dispatch.
+            // Retry once within the same deadline and persisted turn budget.
+            // Earlier completed calls remain in the durable continuation ledger.
+            if (error.code !== 'tool_parallel_unsupported') throw error;
+            if (metrics.parallel_tool_corrections) throw failure('tool_parallel_unsupported', 'The model could not prepare one tool at a time. Your message is saved. Try sending it again.');
+            metrics.parallel_tool_corrections = 1;
+            context.messages[0].content += '\nReturn exactly one tool call per turn. The previous multi-tool turn was rejected and none of its calls ran. Wait for that single result before choosing another tool.';
+            text = ''; this.progress(row, input, text, metrics);
+            continue;
+          }
           toolRuntime?.validateEvidence();
           if(calls?.length) {
             if(input.reaction_action) throw new ReactionToolError();

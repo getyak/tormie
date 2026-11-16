@@ -1,16 +1,17 @@
+import {localConnection} from './agent-readiness.mjs';
 import { WorkspaceDelivery } from './workspace-delivery.mjs';
 import {createMacDeviceSettings} from './device-settings.mjs';
 import { createCaptionTransport } from './live-caption-host.mjs';
 import { acknowledgeFirstRecord } from './account-onboarding.mjs';
 import { createLiveCaptionBridge } from './capture-media.mjs';
 import { WorkspaceDrafts } from './workspace-drafts.mjs';
-import { createMacRequest, createMacDraftAdapter, createMacDeviceRequest } from './host-adapters.mjs';
+import { createMacRequest, createMacDraftAdapter, createMacDeviceRequest, createMacNoteReader } from './host-adapters.mjs';
 import { createDesktopWorkspace } from './desktop-workspace.mjs';
 import { createMacSharing } from './sharing.mjs';
 import { createInlineNoteMedia } from '/inline-note-media.mjs';
 
 const stamp=value=>value?JSON.stringify([value.origin,value.userId,value.generation,value.workspaceKey]):'';
-export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDirectory,onSaved=()=>{},onQueued=()=>{},onMediaChange=()=>{},onSignOut,onMoreSettings,onBrowseTags,onDeviceState=()=>{},onDeviceReview=()=>{},onError=()=>{}}) {
+export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDirectory,onCapture,onLocalWork,onSaved=()=>{},onQueued=()=>{},onMediaChange=()=>{},onSignOut,onMoreSettings,onBrowseTags,onDeviceState=()=>{},onDeviceReview=()=>{},onError=()=>{}}) {
   const getIdentity=()=>{const account=getState()?.account;return account?.status==='signed_in'&&account.userId?{origin:account.origin,userId:account.userId,generation:account.generation,workspaceKey:account.workspaceKey}:null;};
   const request=createMacRequest({getIdentity});
   const draftAdapter=createMacDraftAdapter({getIdentity});
@@ -61,6 +62,22 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
   const editAction=(key,operation)=>{const identity=stamp(getIdentity());const pending=(editQueues.get(key)||Promise.resolve()).catch(()=>{}).then(()=>{if(!identity||identity!==stamp(getIdentity()))throw new Error('The account changed. Reopen this edit.');return operation();});editQueues.set(key,pending);return pending;};
   const cardEdits={read:key=>editAction(key,()=>drafts.read(key)),save:(key,value)=>editAction(key,()=>drafts.save(key,value)),remove:(key,options)=>editAction(key,()=>draftAdapter.remove(drafts.context(key).key,options))};
   return {
+    desktopHost(){return {source:'macos',getIdentity,request,readNotes:createMacNoteReader({getIdentity,request}),drafts,user:{email:getState()?.account?.email},capabilities:()=>getState()?.account?.capabilities||{},captureDraftKeys:['mac-inline-record'],receivingRules:true,captureSubmit:onCapture,
+      captureAgents:()=>getState()?.agents.map(agent=>({...agent,enabled:!!agent.enabled&&(agent.kind==='tormie'?agent.accountSetup?.status==='ready':!!localConnection(agent,getState()).connected),location:agent.kind==='tormie'?'cloud':'mac'}))||[],
+      pendingRecords:()=>(getState()?.records||[]).filter(record=>record.syncState==='pending').map(record=>({...record,captured_at:record.createdAt,pendingSync:true})),
+      async workForNotes(ids){let shared={work:[]};try{shared=await request('/record-work?record_ids='+ids.join(','));}catch(error){if(error.status&&error.status<500)throw error;}const state=getState(),local=[];for(const thread of state.threads||[]){if(!ids.includes(thread.recordId))continue;const run=state.runs?.findLast(run=>run.threadId===thread.id);if(!run||run.remoteRunId&&shared.work?.some(work=>work.run_id===run.remoteRunId))continue;const agent=state.agents.find(agent=>agent.id===thread.agentId);local.push({record_id:thread.recordId,version:thread.recordVersion,coordinate:thread.sourceLayer||'original_text',run_id:run.id,agent_id:agent?.id,agent_name:agent?.name||'Agent',kind:'feedback',status:run.status==='completed'?'complete':run.status,text:run.text||thread.messages?.filter(message=>message.role==='assistant'&&message.runId===run.id).at(-1)?.text||'',scope:'local',thread_id:thread.id});}return {work:[...(shared.work||[]),...local]};},
+      inspectLocalWork:onLocalWork,
+      initialPins:Object.fromEntries((getState()?.records||[]).filter(record=>record.pinned).map(record=>[record.id,true])),
+      shareNote:sharing.shareNote,shareMessages:sharing.shareMessages,copyText:text=>navigator.clipboard.writeText(text),exportFile:sharing.exportFile,openExternal:external,linkProvider,deviceSettings,
+      onSaved:()=>onSaved(),
+      assetURL:asset=>'/api/account/assets/'+encodeURIComponent(asset.id)+'?workspace='+encodeURIComponent(getIdentity()?.workspaceKey||'')+'&epoch='+getIdentity()?.generation,
+      recordURL:record=>{const origin=getIdentity()?.origin,url=new URL('/',origin);url.searchParams.set('record',record.id);url.searchParams.set('version',String(record.version));return url.href;},
+      liveCaptions:()=>availableCaptions(),platformActions:nativeRequest?{
+        openRecordWindow:(record,floating)=>checkedNative('openRecordWindow',{recordID:record.id,version:record.version,floating}),
+        scheduleReminder:payload=>checkedNative('scheduleReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id,recordID:payload.source.record_id,version:payload.source.version,at:payload.at,sound:payload.sound===true,requestPermission:payload.requestPermission===true}),
+        cancelReminder:payload=>checkedNative('cancelReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id}),
+        getLocation:async()=>{const result=await checkedNative('location',{});if(!Number.isFinite(result?.latitude)||!Number.isFinite(result?.longitude))throw Error('Location could not be read.');return result;},
+      }:undefined};},
     cardEdits,voiceDrafts:drafts,voiceRequest:request,inlineMedia,
     open:(kind,detail)=>desktop.open(kind,detail),
     reference:source=>desktop.reference(source),

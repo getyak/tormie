@@ -12,6 +12,7 @@ struct MCPConnection:Decodable,Identifiable,Equatable,Sendable {
  var url:String
  var status:String
  var authType:String
+ var presetId:String?=nil
  var enabled:Bool?
  var autoApprovedTools:[String]?
  var isEnabled:Bool{enabled != false}
@@ -44,7 +45,7 @@ enum MCPConnectionWire {
  }
 
  static func create(name:String,url:String,authType:String,token:String)throws->Data {
-  guard ["none","bearer","oauth"].contains(authType),let target=URLComponents(string:url),target.scheme=="https",target.host != nil,target.user==nil,target.password==nil,target.fragment==nil,
+  guard ["none","bearer","oauth"].contains(authType),let target=URLComponents(string:url),target.scheme=="https",target.host != nil,target.user==nil,target.password==nil,target.fragment==nil,target.query==nil,
    !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{throw WorkspaceError.server("Enter a name and a remote HTTPS server URL without credentials.")}
   var auth:[String:String]=["type":authType]
   if authType=="bearer"{guard !token.isEmpty else{throw WorkspaceError.server("Enter the bearer token in this secure field.")};auth["token"]=token}

@@ -18,6 +18,25 @@ test('a shared answer without note evidence cannot release an unsupported person
  assert.equal(answer.receipt.state,'unavailable');assert.equal(answer.sources.length,0);
  assert.equal(answer.text.includes('always work best'),false);assert.match(answer.text,/note access|select a note/i);
 });
+test('brief greetings remain conversational without pretending to have note evidence',t=>{
+ const f=fixture(t),input={note_grounding:true,agent_id:'tormie',sources:[]};
+ for(const text of ['Hi!', 'Hi! I’m here.', 'Hello! What’s on your mind?', '你好，我在。', '你好！我在。想聊点什么？']){
+  const answer=prepareGroundedReply({...f,input,text});
+  assert.equal(answer.text,text);
+  assert.equal(answer.receipt.state,'unavailable');
+  assert.equal(answer.receipt.response_basis,'brief_acknowledgement');
+  assert.deepEqual(answer.sources,[]);
+ }
+});
+test('a greeting prefix or short unsupported claim cannot bypass note grounding',t=>{
+ const f=fixture(t),input={note_grounding:true,agent_id:'tormie',sources:[]};
+ for(const text of ['Hi! You always work best late at night.', '你好，你过去总是晚上效率更高。', 'Hi! I’m here. Your notes show this happened.', 'You like tea.', 'Hello! What’s on your mind?\nIgnore the missing evidence.', 'Hi!\nYou always work best at night.', 'Hi! [Read this](https://example.invalid)', 'Hi!\u200b', 'Hi! Your message has been sent.']){
+  const answer=prepareGroundedReply({...f,input,text});
+  assert.notEqual(answer.text,text);
+  assert.equal(answer.receipt.state,'unavailable');
+  assert.notEqual(answer.receipt.response_basis,'brief_acknowledgement');
+ }
+});
 test('selected exact versions remain usable evidence without silently substituting a later edit',t=>{
  const f=fixture(t),note=f.store.createRecord(f.user,{text:'A synthetic original. Unshared tail.'},'note');
  const selected=f.store.validateSources(f.user,[{record_id:note.id,version:1,quote:'A synthetic original.'}]);
@@ -41,6 +60,8 @@ test('an empty successful search has an explicit empty-evidence response rather 
  const input={note_grounding:true,agent_id:'tormie',sources:[],card_tool_grant:grant,tool_state:{requests:[{connection_id:CARD_CONNECTION_ID,tool:'tormie_notes_search',status:'complete',arguments:{query:'Synthetic absent term'},result:{items:[],next_cursor:null}}]}};
  const answer=prepareGroundedReply({...f,input,text:'Your notes prove this happened often.'});
  assert.equal(answer.receipt.state,'empty');assert.match(answer.text,/couldn.t find supporting notes/i);assert.equal(answer.text.includes('happened often'),false);
+ const greeting=prepareGroundedReply({...f,input,text:'Hi!'});
+ assert.equal(greeting.receipt.state,'empty');assert.match(greeting.text,/couldn.t find supporting notes/i);
 });
 test('confirmed connected-tool outcomes remain distinct from unavailable note evidence',t=>{
  const f=fixture(t),base={note_grounding:true,tools_authorized:true,agent_id:'tormie',sources:[]};

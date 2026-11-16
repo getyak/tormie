@@ -142,3 +142,41 @@ test('trusted review is visible and forces confirmation even with an automatic p
 });
 
 test('confirmed automatic account result is durable but withheld after postresponse permission revocation',async t=>{let f;f=fixture(t,{auto:true,transport:async args=>{const result={content:[{type:'text',text:'SYNTHETIC_CONFIRMED_PRIVATE_RESULT'}]};args.on_confirmed(result);f.setEnabled(false);return result;}});const run=f.enqueue();f.service.start();const done=await f.wait(run,'failed'),request=done.tool_requests[0];assert.equal(request.status,'complete');assert.equal(request.evidence_withheld,true);assert.equal(request.result,undefined);assert.equal(JSON.stringify(done).includes('SYNTHETIC_CONFIRMED_PRIVATE_RESULT'),false);const input=JSON.parse(f.store.db.prepare('SELECT input FROM runs WHERE id=?').get(run.id).input);assert.ok(input.tool_state.requests[0].confirmed_result);assert.equal(f.bodies.length,2);assert.equal(f.effects(),2);await f.restart();await pause(20);assert.equal(f.effects(),2);});
+
+for (const sse of [false,true]) test(`a rejected parallel tool turn recovers with one serial call (${sse?'SSE':'JSON'})`,async t=>{
+ const f=fixture(t,{auto:true}),provider=f.service.fetch;let injected=false,corrected=false;
+ f.service.fetch=async(url,options)=>{
+  const body=JSON.parse(options.body);
+  if(!injected){
+   injected=true;
+   const calls=[call('search_tools',{query:'counter add'},'parallel-a').tool_calls[0],call('search_tools',{query:'counter add'},'parallel-b').tool_calls[0]];
+   if(!sse)return response({content:null,tool_calls:calls});
+   const event=(delta,finish_reason=null)=>'data: '+JSON.stringify({choices:[{delta,finish_reason}]})+'\n\n';
+   return new Response(event({tool_calls:calls.map((item,index)=>({...item,index}))})+event({},'tool_calls')+'data: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
+  }
+  if(!corrected){corrected=true;assert.equal(f.effects(),0);assert.match(body.messages[0].content,/one tool call/i);}
+  return provider(url,options);
+ };
+ const run=f.enqueue();f.service.start();const done=await f.wait(run,'complete');
+ assert.equal(corrected,true);assert.equal(done.metrics.parallel_tool_corrections,1);assert.equal(f.effects(),2);assert.equal(done.tool_requests.length,1);
+});
+
+test('parallel correction retains completed effects and still requires approval for the next call',async t=>{
+ const f=fixture(t),provider=f.service.fetch;let injected=false;
+ f.service.fetch=async(url,options)=>{
+  const body=JSON.parse(options.body),results=body.messages.filter(turn=>turn.role==='tool');
+  if(results.length===2&&!injected){
+   injected=true;assert.equal(f.effects(),2);
+   return response({content:null,tool_calls:[call('mcp_synthetic_add',{amount:3},'rejected-a').tool_calls[0],call('mcp_synthetic_add',{amount:4},'rejected-b').tool_calls[0]]});
+  }
+  if(results.length===2&&injected){assert.equal(f.effects(),2);return response(call('mcp_synthetic_add',{amount:3},'next-reviewed-call'));}
+  return provider(url,options);
+ };
+ const run=f.enqueue();f.service.start();const first=await f.wait(run,'awaiting_approval');
+ f.service.decideTool(f.user.id,run.id,first.tool_requests[0].id,true,'first',f.sessionHash);
+ const next=await until(()=>{const current=f.service.get(f.user.id,run.id);return current.tool_requests.length===2&&current.status==='awaiting_approval'?current:null;});
+ assert.equal(f.effects(),2);assert.equal(next.metrics.parallel_tool_corrections,1);assert.equal(next.tool_requests[0].status,'complete');
+ assert.deepEqual(next.tool_requests[1].arguments,{amount:3});
+ f.service.decideTool(f.user.id,run.id,next.tool_requests[1].id,true,'next',f.sessionHash);
+ const done=await f.wait(run,'complete');assert.equal(f.effects(),5);assert.equal(done.tool_requests.length,2);
+});

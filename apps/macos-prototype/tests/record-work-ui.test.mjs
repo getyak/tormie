@@ -369,3 +369,20 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: long sidebar conte
  }
  assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
 });
+
+for(const engine of [chromium,webkit])test(`${engine.name()}: a permission rejection opens the real privacy panel without changing consent or resending`,async t=>{
+ const {page,state,errors}=await fixture(t,engine,{signedIn:true});
+ const shared=[];const owner=state.account.userId;
+ await page.route('**/api/shared/**',route=>{
+  const request=route.request(),path=new URL(request.url()).pathname.replace('/api/shared','');shared.push({path,method:request.method()});
+  const data=path==='/privacy'?{user_id:owner,ai_processing:false,voice_transcription:false,disclosure:{version:'synthetic-disclosure',ai:{provider:'Synthetic provider',description:'Synthetic selected text only.'},voice:{provider:'Synthetic voice',description:'Synthetic original audio.'},terms:'Synthetic disclosure.'}}:path==='/auth/session'?{user:{id:owner,email:'qa@example.invalid',providers:['email']}}:path==='/config'?{auth:{providers:{email:true}},capabilities:{privacy_consent:true}}:path==='/onboarding'?{status:'complete',step:'done',version:1}:{};
+  return route.fulfill({json:data});
+ });
+ const next=structuredClone(state);next.agents.find(a=>a.id==='two').kind='tormie';next.agents.find(a=>a.id==='two').name='Tormie';
+ const run=next.runs.find(r=>r.id==='working');run.status='failed';run.error='AI processing is off. Review AI processing in Settings > Privacy & account before requesting a reply.';run.remoteRequest={id:'synthetic-frozen-request'};run.requestError={kind:'rejected',status:403,code:'ai_consent_required',recovery:'privacy'};
+ await page.evaluate(next=>window.emitSyntheticState(next),next);
+ const card=page.locator('[data-record-run="working"]');await card.getByRole('button',{name:'Review AI permissions',exact:true}).click();
+ await page.getByLabel('Allow AI processing',{exact:true}).waitFor();assert.equal(await page.getByLabel('Allow AI processing',{exact:true}).isChecked(),false);
+ assert.ok(shared.some(c=>c.path==='/privacy'));assert.ok(shared.every(c=>c.method==='GET'),'opening recovery never enables permissions or dispatches another message');
+ assert.equal(state.records[0].text,'Synthetic current version.');assert.deepEqual(errors,[]);
+});

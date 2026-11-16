@@ -1,9 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,readFileSync,rmSync,statSync} from 'node:fs';
+import {mkdtempSync,readFileSync,readdirSync,rmSync,statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,posix} from 'node:path';
 import {runtimeManifest,validateRuntimeLibraries,packageNodeRuntime} from '../package-runtime.mjs';
+
+test('shared browser modules keep their import dependencies in the installed Mac bundle',()=>{
+ const script=readFileSync(new URL('../build.sh',import.meta.url),'utf8');
+ const common=script.match(/for common_file in ([\s\S]*?); do/)[1].trim().split(/\s+/);
+ const packaged=new Set([...readdirSync(new URL('../web/',import.meta.url)),...common]);
+ for(const name of common.filter(name=>name.endsWith('.mjs'))){
+  const source=readFileSync(new URL('../../web/'+name,import.meta.url),'utf8');
+  for(const match of source.matchAll(/(?:from\s*|import\s*\(?\s*)['"]([^'"]+\.mjs)['"]/g)){
+   const dependency=match[1];
+   if(!dependency.startsWith('./')&&!dependency.startsWith('/'))continue;
+   assert.ok(packaged.has(posix.normalize(dependency.replace(/^\//,''))),name+' imports unpackaged '+dependency);
+  }
+ }
+});
 
 test('release runtime is relative and carries no build-machine executables or data override',()=>{
  const r=runtimeManifest({service:'https://example.test',version:'0.2.0',build:'2'});

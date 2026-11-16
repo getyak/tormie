@@ -279,6 +279,28 @@ build/onboarding-service-tests "http://127.0.0.1:$(cat "$TORMIE_ONBOARDING_PORT"
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AgentConnectionsCore.swift Tests/ChatToolsTests.swift -o build/chat-tools-tests
 build/chat-tools-tests
 
+# Native Connect Apps discovery and safe custom endpoint input.
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AgentConnectionsCore.swift ConnectAppsCore.swift Tests/ConnectAppsTests.swift -o build/connect-apps-tests
+build/connect-apps-tests
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AgentConnectionsCore.swift Tests/ConnectURLTests.swift -o build/connect-url-tests
+build/connect-url-tests
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AgentConnectionsCore.swift AgentConnectionsModel.swift Tests/ConnectAppsLifecycleTests.swift -o build/connect-lifecycle-tests
+TORMIE_CONNECT_APPS_PORT="$TORMIE_TEST_TMP/connect-apps-port"
+python3 Tests/connect-apps-fixture.py "$TORMIE_CONNECT_APPS_PORT" > "$TORMIE_TEST_TMP/connect-apps-fixture.log" 2>&1 &
+TORMIE_CONNECT_APPS_PID=$!
+trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" "$TORMIE_BOUNDARY_PID" "$TORMIE_AGENT_PID" "$TORMIE_ONBOARDING_PID" "$TORMIE_CONNECT_APPS_PID" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
+TORMIE_CONNECT_APPS_WAIT=0
+while [ ! -s "$TORMIE_CONNECT_APPS_PORT" ]; do
+ if ! kill -0 "$TORMIE_CONNECT_APPS_PID" 2>/dev/null; then echo 'Connect Apps fixture stopped before readiness.' >&2; exit 1; fi
+ TORMIE_CONNECT_APPS_WAIT=$((TORMIE_CONNECT_APPS_WAIT+1))
+ if [ "$TORMIE_CONNECT_APPS_WAIT" -gt 150 ]; then echo 'Connect Apps fixture readiness timed out.' >&2; exit 1; fi
+ sleep 0.1
+done
+build/connect-lifecycle-tests "http://127.0.0.1:$(cat "$TORMIE_CONNECT_APPS_PORT")"
+kill "$TORMIE_CONNECT_APPS_PID" 2>/dev/null || true
+wait "$TORMIE_CONNECT_APPS_PID" 2>/dev/null || true
+trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" "$TORMIE_BOUNDARY_PID" "$TORMIE_AGENT_PID" "$TORMIE_ONBOARDING_PID" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
+
 # Actual native chat -> discovery -> consent -> local MCP result, with no real provider.
 TORMIE_TOOLS_PORT="$TORMIE_TEST_TMP/chat-tools-port"
 NODE_TEST_CONTEXT=tormie-native node Tests/chat-tools-fixture.mjs "$TORMIE_TOOLS_PORT" > "$TORMIE_TEST_TMP/chat-tools-fixture.log" 2>&1 &

@@ -146,7 +146,7 @@ test('conversion failures, oversized output and timeouts retain no stderr detail
   assert.equal(slow.seen.killed, true);
 });
 
-const ffmpegPath = ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'].find(existsSync);
+const ffmpegPath = [process.env.TORMIE_FFMPEG_PATH, '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'].filter(Boolean).find(existsSync);
 test('actual local FFmpeg converts synthetic WebM and M4A to mono 16kHz PCM WAV before the mocked Doubao call', { skip: !ffmpegPath }, async () => {
   for (const container of ['webm', 'm4a']) {
     const flags = container === 'webm' ? ['-c:a', 'libopus', '-f', 'webm'] : ['-c:a', 'aac', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4'];

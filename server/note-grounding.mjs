@@ -4,6 +4,21 @@ import {CARD_CONNECTION_ID} from './card-tool-routes.mjs';
 const key=ref=>`${ref.record_id}:${ref.version}:${ref.coordinate||'original_text'}`;
 const reading=new Set(['tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_related','tormie_notes_terms','tormie_context_build','tormie_eval']);
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
+const acknowledgementKey=text=>text.trim().toLowerCase().replace(/[’‘]/gu,"'").replace(/\s+/gu,' ').replace(/[.!?。！？]+$/u,'');
+// Only complete, source-independent phrases qualify. A greeting prefix, length
+// limit or model-supplied classification cannot authorize arbitrary prose.
+const acknowledgements=new Set([
+ 'Hi','Hello','Hey',"I'm here",'What’s on your mind?','How can I help?',
+ ...['Hi','Hello','Hey'].flatMap(greeting=>[
+  `${greeting}! I’m here.`,`${greeting}! What’s on your mind?`,
+  `${greeting}! How can I help?`,`${greeting}! What would you like to talk about?`,
+  `${greeting}! I’m here. What’s on your mind?`,
+ ]),
+ '你好','嗨','您好','我在','我在这里','想聊点什么？',
+ '你好，我在。','你好！我在。','嗨，我在。',
+ '你好！想聊点什么？','你好！我在。想聊点什么？',
+].map(acknowledgementKey));
+function briefAcknowledgement(text){return typeof text==='string'&&text.length<=180&&acknowledgements.has(acknowledgementKey(text));}
 function quotedRefs(value,refs=[],depth=0){
  if(depth>40)fail(400,'invalid_note_evidence','The note evidence is too deeply nested.');
  if(Array.isArray(value)){for(const item of value)quotedRefs(item,refs,depth+1);return refs;}
@@ -17,7 +32,7 @@ function prefix(value,budget){let result='',used=0;for(const char of value){cons
 
 /** Quoted excerpts stay excerpts. No source projection expands an ID into an
  * uninspected body, or rewrites an original with the model's interpretation. */
-export function prepareGroundedReply({store,user,input,text,cardTools}){
+export function prepareGroundedReply({store,user,input,text,cardTools,connectionManagement}){
  if(!input.note_grounding)return {text,sources:input.sources||[],receipt:{state:'not_required'}};
  const refs=quotedRefs(input.sources||[]);
  refs.push(...quotedRefs(input.context_sources||[]),...quotedRefs(input.history_sources||[]),...quotedRefs(input.conversation_record_sources||[]));
@@ -48,6 +63,12 @@ export function prepareGroundedReply({store,user,input,text,cardTools}){
  let quoteBudget=12000,truncatedQuotes=0;
  const sources=validated.slice(0,20).map(ref=>{const quote=prefix(ref.quote,Math.min(2000,quoteBudget));if(quote!==ref.quote)truncatedQuotes++;quoteBudget-=Buffer.byteLength(quote);return {...ref,quote};});
  const receipt={state:sources.length?'verified_sources':metadataResults?'verified_metadata':retrieved?'empty':'unavailable',checked_sources:validated.length,included_sources:sources.length,omitted_sources:Math.max(0,validated.length-sources.length),truncated_quotes:truncatedQuotes,retrieved,...(metadataResults?{metadata_results:metadataResults}:{})};
+ const setupReceipts=input.tools_authorized===true?input.tool_state?.setup_receipts:[];
+ if(setupReceipts?.length){
+  if(!connectionManagement)fail(409,'connection_metadata_unavailable','Connection metadata is unavailable.');
+  const count=connectionManagement.metadataEvidence(user,input.agent_id||'tormie',input.tool_session_hash,input.capability_manifest,setupReceipts);
+  if(!sources.length&&!metadataResults)return {text,sources,receipt:{...receipt,state:'connection_metadata',response_basis:'connection_setup',setup_metadata:count}};
+ }
  // These are service-owned current-run receipts, never model-supplied events.
  // A confirmed external result or refusal is usable evidence of that operation,
  // while the note evidence still remains empty/unavailable.
@@ -57,6 +78,7 @@ export function prepareGroundedReply({store,user,input,text,cardTools}){
  ).map(request=>({request_id:request.id,connection_id:request.connection_id,tool:request.tool,status:request.status})):[];
  if(!sources.length&&metadataResults)return {text,sources,receipt:{...receipt,response_basis:'scoped_metadata'}};
  if(!sources.length&&outcomes.length)return {text,sources,receipt:{...receipt,response_basis:'tool_outcome',tool_outcomes:outcomes}};
+ if(!sources.length&&!retrieved&&briefAcknowledgement(text))return {text,sources,receipt:{...receipt,response_basis:'brief_acknowledgement'}};
  if(!sources.length)return {text:retrieved?"I couldn't find supporting notes for this question. Try another date or wording, or select a note.":'Select a note or enable note access in Agent Space so I can answer from your notes.',sources,receipt};
  return {text,sources,receipt};
 }

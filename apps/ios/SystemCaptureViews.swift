@@ -108,7 +108,7 @@ struct SystemCaptureSettings: View {
             Link("Open Shortcuts", destination: URL(string: "shortcuts://")!)
           }
           Section("Originals first") { Text("System capture keeps your originals on this device before syncing. AI replies and transcription are separate actions.") }
-        }.navigationTitle("System Shortcuts")
+        }.navigationTitle("System Shortcuts").settingsDone()
       } label: { Label("System Shortcuts", systemImage: "square.stack.3d.up") }
       if bridge.pendingCount > 0 { LabeledContent("Waiting to sync", value: String(bridge.pendingCount)) }
       if let notice = bridge.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }

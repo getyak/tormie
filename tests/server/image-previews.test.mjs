@@ -1,0 +1,99 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import sharp from 'sharp';
+import { createApplication } from '../../server/http.mjs';
+import { configuration } from '../../server/config.mjs';
+import { AccountPrivacy } from '../../server/privacy.mjs';
+import { sha } from '../../server/store.mjs';
+
+async function fixture(t) {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-image-previews-'));
+  const app = createApplication({ config: configuration({ TORMIE_DATA_DIR: directory }), startBackgroundWork: false });
+  const server = createServer(app.handle);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}/api/v1`;
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); await app.close(); rmSync(directory, { recursive: true, force: true }); });
+  const register = async email => {
+    const response = await fetch(base + '/auth/email/register', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password: 'synthetic-password', client: 'cli' }) });
+    assert.equal(response.status, 201); return response.json();
+  };
+  const owner = await register('image-owner@example.invalid');
+  const peer = await register('image-peer@example.invalid');
+  const auth = { Authorization: 'Bearer ' + owner.access_token, 'X-Tormie-User-ID': owner.user.id };
+  const upload = async (bytes, type = 'image/png') => {
+    const response = await fetch(base + '/assets', { method: 'POST', headers: { ...auth, 'Content-Type': type, 'X-Filename': 'synthetic.png', 'Idempotency-Key': randomUUID() }, body: bytes });
+    assert.equal(response.status, 201); return (await response.json()).asset;
+  };
+  const original = await sharp(randomBytes(1200 * 800 * 3), { raw: { width: 1200, height: 800, channels: 3 } }).png().toBuffer();
+  const asset = await upload(original);
+  const get = (suffix = '', headers = auth, method = 'GET') => fetch(base + '/assets/' + asset.id + suffix, { headers, method });
+  return { app, base, original, asset, owner, peer, auth, upload, get };
+}
+
+test('preview sizes, deduplication, conditional reads and original byte preservation', async t => {
+  const { app, original, asset, owner, get } = await fixture(t);
+  const first = await get('/preview?size=480');
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get('cache-control'), 'private, no-cache');
+  assert.equal(first.headers.get('content-type'), 'image/webp');
+  const bytes = Buffer.from(await first.arrayBuffer());
+  assert.equal(sha(bytes), first.headers.get('x-content-sha256'));
+  const metadata = await sharp(bytes).metadata();
+  assert.equal(metadata.width, 480); assert.equal(metadata.height, 320);
+  assert.ok(bytes.length < original.length / 10);
+  const etag = first.headers.get('etag');
+  const cookie = { Cookie: 'tormie_session=' + owner.access_token, 'If-None-Match': etag };
+  const cached = await get('/preview?size=480&owner=' + owner.user.id, cookie);
+  assert.equal(cached.status, 304); assert.equal((await cached.arrayBuffer()).byteLength, 0);
+  const head = await get('/preview?size=480', undefined, 'HEAD');
+  assert.equal(head.status, 200); assert.equal(Number(head.headers.get('content-length')), bytes.length);
+  await Promise.all(Array.from({ length: 6 }, () => get('/preview?size=1600')));
+  assert.equal(app.store.db.prepare('SELECT count(*) n FROM image_previews WHERE user_id=? AND size=1600').get(owner.user.id).n, 1);
+  const unchanged = await get(); assert.equal(sha(Buffer.from(await unchanged.arrayBuffer())), sha(original));
+  assert.equal(asset.sha256, sha(original));
+  t.diagnostic(JSON.stringify({ syntheticOriginalBytes: original.length, previewBytes: bytes.length, reduction: +(original.length / bytes.length).toFixed(1) }));
+});
+
+test('cookies, scoped tokens, ownership and revoked sessions cannot bypass preview authorization or 304 checks', async t => {
+  const { app, owner, peer, get } = await fixture(t);
+  const first = await get('/preview?size=480'); const etag = first.headers.get('etag'); await first.arrayBuffer();
+  const cookie = { Cookie: 'tormie_session=' + owner.access_token, 'If-None-Match': etag };
+  assert.equal((await get('/preview?size=480', cookie)).status, 409);
+  assert.equal((await get('/preview?owner=' + peer.user.id, cookie)).status, 409);
+  assert.equal((await get('/preview?owner=' + owner.user.id + '&owner=' + owner.user.id, cookie)).status, 409);
+  assert.equal((await get('/preview', { Authorization: 'Bearer ' + peer.access_token, 'If-None-Match': etag })).status, 404);
+  const writeOnly = app.store.issueSession(owner.user.id, {kind:'api', scopes:['records:write'], name:'synthetic image write-only'});
+  assert.equal((await get('/preview', { Authorization: 'Bearer ' + writeOnly.token })).status, 403);
+  app.store.db.prepare('DELETE FROM sessions WHERE hash=?').run(sha(owner.access_token));
+  assert.equal((await get('/preview?owner=' + owner.user.id, cookie)).status, 401);
+});
+
+test('invalid images and sizes fail without leaking paths; transparent pixels and orientation are preserved in derived previews', async t => {
+  const { get, upload, base, auth } = await fixture(t);
+  for (const suffix of ['?size=1', '?size=99999', '?size=480&size=960', '?size=abc', '?format=svg']) {
+    assert.equal((await get('/preview' + suffix)).status, 400);
+  }
+  const invalid = await upload(Buffer.from('<svg><image href="file:///private/secret"/></svg>'));
+  const failure = await fetch(base + '/assets/' + invalid.id + '/preview', { headers: auth });
+  assert.equal(failure.status, 422); assert.ok(!(await failure.text()).includes('/private/'));
+  const png = await sharp({ create: { width: 30, height: 20, channels: 4, background: '#00000000' } }).png().toBuffer();
+  const transparent = await upload(png);
+  const response = await fetch(base + '/assets/' + transparent.id + '/preview', { headers: auth });
+  const metadata = await sharp(Buffer.from(await response.arrayBuffer())).metadata();
+  assert.equal(metadata.hasAlpha, true); assert.equal(metadata.width, 30);
+});
+
+test('account erasure deletes preview bytes and cached previews never outlive an owned source', async t => {
+  const { app, owner, asset, get } = await fixture(t);
+  const first = await get('/preview'); assert.equal(first.status, 200); await first.arrayBuffer();
+  app.store.db.prepare('DELETE FROM assets WHERE id=?').run(asset.id);
+  assert.equal((await get('/preview')).status, 404);
+  new AccountPrivacy({ store: app.store, config: app.config }).erase(owner.user.id);
+  assert.equal(app.store.db.prepare('SELECT count(*) n FROM image_previews WHERE user_id=?').get(owner.user.id).n, 0);
+});

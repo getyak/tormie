@@ -2,6 +2,7 @@
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const id = `(?:${uuid}|tormie)`;
 const routes = [
+  ['GET|PUT', /^privacy$/],
   ['GET', /^capability-library$/],
   ['GET|PATCH', /^workspace-setup$/],
   ['GET|POST', /^skills$/],
@@ -28,7 +29,7 @@ const routes = [
   ['GET', new RegExp(`^records/${uuid}$`, 'i')],
   ['PATCH|DELETE', new RegExp(`^records/${uuid}$`, 'i')],
   ['POST', new RegExp(`^records/${uuid}/(?:feedback|transcript)$`, 'i')],
-  ['GET', new RegExp(`^assets/${uuid}$`, 'i')],
+  ['GET', new RegExp(`^assets/${uuid}(?:/preview)?$`, 'i')],
   ['GET|POST', new RegExp(`^records/${uuid}/transcription$`, 'i')],
   ['GET', new RegExp(`^assets/${uuid}/waveform$`, 'i')],
   ['PUT', new RegExp(`^messages/${uuid}/reaction$`, 'i')],
@@ -61,12 +62,15 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
   const query = separator < 0 ? '' : path.slice(separator + 1);
   if (!routes.some(([methods, expression]) => methods.split('|').includes(method) && expression.test(pathname))) throw fail('This shared account route is unavailable.', 404);
   const params = new URLSearchParams(query), seen = new Set();
+  const imagePreview=new RegExp(`^assets/${uuid}/preview$`,'i').test(pathname);
   const exactSkill=new RegExp(`^skills/${uuid}$`,'i').test(pathname);
-  const contextParams=pathname==='conversations/card-context'?['record_id','version','coordinate','space_version']:pathname==='conversations'?['view','archived','activity']:pathname==='record-work'?['record_ids']:exactSkill?['version']:[];
+  const contextParams=imagePreview?['size']:pathname==='conversations/card-context'?['record_id','version','coordinate','space_version']:pathname==='conversations'?['view','archived','activity']:pathname==='record-work'?['record_ids']:exactSkill?['version']:[];
   for (const [name] of params) {
+    if(imagePreview&&name!=='size')throw fail('This image preview query is unavailable.');
     if (![...contextParams,'limit','cursor','q','tag','conversation_id','agent_id','before','after','unattached','start','end'].includes(name) || seen.has(name)) throw fail('This account query is unavailable.');
     seen.add(name);
   }
+  if(imagePreview&&params.has('size')&&!['480','960','1600'].includes(params.get('size')))throw fail('Choose a supported image preview size.');
   if(exactSkill&&params.has('version')&&(!/^[1-9]\d*$/.test(params.get('version'))||!Number.isSafeInteger(Number(params.get('version')))))throw fail('Use an exact positive Skill version.');
   if(params.has('start')||params.has('end')){
     const start=Number(params.get('start')),end=Number(params.get('end'));
@@ -90,7 +94,7 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
     for (const name of ['user_id','owner','account_id','access_token','token','origin']) if (Object.hasOwn(body,name)) throw fail('Account authority cannot be overridden.');
     if (Buffer.byteLength(JSON.stringify(body)) > 2 * 1024 * 1024) throw fail('This account request is too large.', 413);
   }
-  if (new RegExp(`^assets/${uuid}$`, 'i').test(pathname) && method === 'GET') options.binary = true;
+  if (new RegExp(`^assets/${uuid}(?:/preview)?$`, 'i').test(pathname) && method === 'GET') options.binary = true;
   const result = await account.signedInRequest(path, options, epoch);
   if (!pinned()) throw fail('The account changed before this request finished.', 409);
   if (pathname === 'auth/link/native/complete') {

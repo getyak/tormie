@@ -1,5 +1,15 @@
 # Chat composer and direct voice input
 
+## November 15 — Hold the advertised input region
+
+GET-565 fixes the gap between the `Type or hold to talk` prompt and its touch target. An empty, unfocused input now uses the same 280 ms UIKit tracker as the microphone: tap to type, hold and release to send, slide up to lock, or slide left to cancel. The transparent tracker stays mounted through its own held gesture. Focused or nonempty drafts retain native editing and text selection; the hold prompt appears only where that gesture is available.
+
+Hands-free recording exposes the native field again. Tapping it to add words does not finish or interrupt the recording, including after an input-region hold is locked. Changed text still requires explicit Send through the existing context guard. VoiceOver retains the native text field and separately labeled microphone rather than an extra transparent button.
+
+Each input tracker forwards feedback only while owning its held gesture. Unmounting the untouched input tracker cannot clear the microphone's slide/lock feedback. The existing synthetic UI cases 33–35 now cover that idle-microphone path, input-region hold/release, stable touch ownership, tap-to-type, selection on typed text, delayed permission release, lock-then-type and left cancellation. Case 36 retains the visible-primary and changed-draft boundary. These use a recorder stand-in; microphone quality, physical haptics and distribution remain separate evidence.
+
+## Original composer implementation
+
 GET-412 implements the owner's quiet input-bar request on the existing native conversation. The field remains a native multiline input with Return newline, full-editor access, account-bound draft saving and exact source/reply attachments. A single primary microphone becomes Send whenever complete draft text, a reference or media exists. Whitespace-only and oversized drafts retain disabled Send rather than exposing a microphone in its place.
 
 The empty field says `Type or hold to talk`. Chat uses the shared UIKit tracker with an explicit 280 ms hold; Notes retains touch-down behavior. Short taps and accessibility activation enter hands-free recording. The shared inline module preserves the existing lock/cancel grammar, measured input level, original capture and visible transcription/live-text settings. The same UIKit view stays mounted during starting, recording and finishing; touch deltas use window coordinates so layout changes cannot fabricate finger travel. Held entry keeps the keyboard; short hands-free taps may dismiss it. Larger text stacks the field and action row with 44 pt controls. The leading action group permits a later Emoji button without implementing it here.

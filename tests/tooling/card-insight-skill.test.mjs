@@ -58,8 +58,10 @@ test('insight selection needs a separate grant and frozen versions survive user 
 });
 
 test('card package installs self-contained insight in an isolated app with no repository fallback',async t=>{
- const store=fixture(t),prototype=join(store.directory,'prototype'),catalog=join(prototype,'card-tool-catalog.json');
+ const store=fixture(t),prototype=join(store.directory,'Contents/Resources/prototype'),catalog=join(prototype,'card-tool-catalog.json');
  cpSync(join(root,'apps/macos-prototype'),prototype,{recursive:true,filter:source=>source===join(root,'apps/macos-prototype')||/(?:card-connection|invocation-profile)\.mjs$/.test(source)});
+ // Match the shared module location installed by packageMacCli in a real bundle.
+ cpSync(join(root,'packages/knowledge/library-stats.mjs'),join(store.directory,'Contents/packages/knowledge/library-stats.mjs'));
  execFileSync(process.execPath,[join(root,'apps/macos-prototype/package-cards.mjs'),catalog]);
  const packaged=await import(pathToFileURL(join(prototype,'card-connection.mjs')).href);
  const definitions=await packaged.loadCardCatalog();assert.deepEqual(definitions,cardToolDefinitions);

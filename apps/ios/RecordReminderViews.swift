@@ -84,7 +84,7 @@ struct RecordReminderSettings: View {
           }
           if let notice = reminders.notice { Section { Text(notice).foregroundStyle(.secondary) } }
           if let error = reminders.error { Section { Text(error).foregroundStyle(.red) } }
-        }.navigationTitle("Record Reminders")
+        }.navigationTitle("Record Reminders").settingsDone()
           .sheet(item: $editing) { RecordReminderEditor(target: $0) }
           .task { await reminders.bind(SystemCaptureBridge.shared.context?.account) }
       } label: { Label("Record Reminders", systemImage: "bell") }

@@ -40,3 +40,6 @@ apps/ios/Tormie.xcodeproj/
 
 # Bundled from the editable assistant-ui components
 apps/web/assistant-ui.generated.mjs
+
+# Built macOS CLI Keychain helper
+packages/cli/TormieCliVault
