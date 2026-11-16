@@ -203,7 +203,9 @@ import XCTest
     XCTAssertTrue(app.textFields["setup-goal"].waitForExistence(timeout: 10))
     snapshot("setup-accessibility")
     let goal = app.textFields["setup-goal"]
-    goal.tap(); goal.typeText("Find related notes")
+    goal.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "The first goal tap opens the keyboard")
+    goal.typeText("Find related notes")
     XCTAssertEqual(goal.value as? String, "Find related notes")
     app.buttons["setup-submit"].tap()
     XCTAssertTrue(app.descendants(matching: .any)["setup-suggestion-card"].firstMatch.waitForExistence(timeout: 20))

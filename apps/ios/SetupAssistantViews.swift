@@ -20,6 +20,7 @@ struct SetupAssistantComposer:View {
     HStack(alignment:.bottom,spacing:8) {
      TextField("What would you like help with?",text:$model.goal,prompt:Text("What would you like help with?").foregroundColor(liveInk.opacity(0.65)),axis:.vertical).lineLimit(1...(typeSize.isAccessibilitySize ? 2:4))
       .focused($focused).frame(minHeight:44).fixedSize(horizontal:false,vertical:true).layoutPriority(1)
+      .contentShape(Rectangle()).simultaneousGesture(TapGesture().onEnded{focused=true})
       .accessibilityIdentifier("setup-goal")
      Button{submit()}label:{Image(systemName:"arrow.up").font(.body.weight(.semibold)).frame(width:44,height:44).background(liveGreen,in:Circle()).foregroundStyle(.white)}
       .disabled(model.busy || model.goal.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty).accessibilityLabel("Suggest setup").accessibilityIdentifier("setup-submit")
