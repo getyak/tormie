@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-16 — Connect Apps and conversational setup
+
+The owner selected a quiet app directory combined with AI setup in the existing conversation. For You starts with curated use cases rather than claiming inferred habits. Built-in notes and Skills remain separate from provider connections. An explicit goal produces a temporary, metadata-only draft; it never grants access or sends an ordinary message. Exact tools and immutable Skill versions are reviewed through existing Agent access settings, preserving existing grants. See [the approved direction](superpowers/specs/2026-11-16-connect-for-you-design.md). Implementation checks, service deployment and native distribution remain separate evidence.
+
 ## 2026-11-15 — Scoped iOS settings
 
 The owner approved a compact settings home with separate account, AI/permissions, connected apps/MCP, capture/voice, devices/sync, privacy/data and help modules. Preferences identify device, account or Agent scope. Provider consent, Agent grants and per-tool automatic execution remain independent. Natural-language configuration remains a later proposal. See [the approved design](superpowers/specs/2026-11-15-ios-settings-design.md); implementation and delivery evidence are recorded separately.
@@ -19,6 +23,10 @@ The owner requested continued messaging during Mac Agent work, fewer execution d
 ## 2026-11-14 — Continuous Web note browsing
 
 The owner requested progressive loading without interrupting downward reading. The Web feed now requests the next bounded page about one viewport before the end and appends it to the existing cards. Search and tag scopes use the same continuation. Loaded pages, the reading anchor, mounted originals, text selection and unsent drafts survive continuation and head refreshes. Clearing a tag restores the previous loaded feed. Failed pages wait for an explicit footer retry, and retired scopes or sessions cannot admit late results. This records the Web implementation direction; publication and native distribution require their own verification.
+
+## 2026-11-14 — Owner-authorized test note corpus
+
+The owner requested copying their notes into the dedicated production assistant test account for representative testing. This is a separate copy of notes and their original attachments with independent destination IDs, not an account merge or a transfer of conversations, credentials or processing authority. The copied corpus remains private, and new provider checks continue to use synthetic inputs. See [the operation and actual verification](test-account-note-copy-2026-11-14.md).
 
 ## 2026-11-13 — Fresh public production and formal iPhone release
 

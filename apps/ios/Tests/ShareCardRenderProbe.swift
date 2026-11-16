@@ -2,17 +2,20 @@
 import UIKit
 import SwiftUI
 
-@main final class ShareCardRenderProbe: UIResponder, UIApplicationDelegate {
-  var window: UIWindow?
-  func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-    let sample = ShareCardDocument(title: "Note", blocks: [ShareCardBlock(text: "把日子过慢一点，\n让值得记住的事浮上来。")])
-    var visibleSample = sample
-    if ProcessInfo.processInfo.environment["TORMIE_SHARE_PROOF_LONG"] == "1" { visibleSample.blocks = [ShareCardBlock(text: String(repeating: "今天沿着河边散步，把看见的小事慢慢记下来。\n\n", count: 60))] }
-    window = UIWindow(frame: UIScreen.main.bounds)
-    window?.rootViewController = UIHostingController(rootView: ShareCardStudio(document: visibleSample))
-    window?.makeKeyAndVisible()
-    do { try prove() } catch { fatalError("Share render proof failed: \(error)") }
-    return true
+@main struct ShareCardRenderProbe: App {
+  var sample: ShareCardDocument {
+    var document = ShareCardDocument(title: "Note", blocks: [ShareCardBlock(text: "把日子过慢一点，\n让值得记住的事浮上来。")], date: "2026-11-14T02:30:00Z")
+    if ProcessInfo.processInfo.environment["TORMIE_SHARE_PROOF_LONG"] == "1" {
+      document.blocks = [ShareCardBlock(text: String(repeating: "今天沿着河边散步，把看见的小事慢慢记下来。\n\n", count: 60))]
+    }
+    return document
+  }
+  var body: some Scene {
+    WindowGroup {
+      ShareCardStudio(document: sample).task {
+        do { try prove() } catch { fatalError("Share render proof failed: \(error)") }
+      }
+    }
   }
   func save(_ image: UIImage, at url: URL) throws {
     try image.pngData()!.write(to: url)
@@ -39,14 +42,29 @@ import SwiftUI
         let image = try layout.image(page: page)
         try save(image, at: directory.appendingPathComponent("native-\(name)-\(page).png"))
         precondition(image.size.height >= 720 && image.size.height <= 12000)
-        precondition(layout.pages[page].content.minY == style.typography.top)
+        precondition(layout.pages[page].content.minY >= style.typography.top)
       }
       let font = layout.attributed.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
       if style == .editorial { precondition(font?.fontName == "TormieBook-Regular") }
-      if style == .terracotta { precondition(font?.fontName == "TormieLetter-Regular") }
+      if style == .terracotta { precondition(font?.fontName == "TormieCursive-Regular") }
       evidence.append(["case": name, "pages": layout.ranges.count, "exactRangeCoverage": true, "font": font?.fontName ?? "unknown"])
     }
     let hugeDocument = ShareCardDocument(title: "Note", blocks: [ShareCardBlock(text: String(repeating: paragraph, count: 90))])
+    for font in ShareCardFont.allCases {
+      for alignment in ShareCardAlignment.allCases {
+        let document = ShareCardDocument(title: "Note", blocks: [ShareCardBlock(text: "Synthetic: An unexpected afternoon.\n合成示例：把今天记下来。")], date: "2026-11-14T02:30:00Z")
+        var options = ShareCardOptions(); options.font = font; options.alignment = alignment
+        options.showsTime = true; options.showsCount = true
+        let layout = try ShareCardLayout(document: document, options: options)
+        precondition(layout.reconstructedText == document.copyText)
+        precondition(document.metadata(options).contains("1 record"))
+        let paragraph = layout.attributed.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as! NSParagraphStyle
+        precondition(paragraph.alignment == (alignment == .center ? .center : alignment == .right ? .right : .left))
+        let image = try layout.image(page: 0)
+        if alignment == .center { try save(image, at: directory.appendingPathComponent("native-font-\(font.rawValue).png")) }
+        evidence.append(["case": "font-\(font.rawValue)-\(alignment.rawValue)", "exactRangeCoverage": true, "metadata": true])
+      }
+    }
     let hugeLayout = try ShareCardLayout(document: hugeDocument, options: ShareCardOptions())
     precondition(hugeLayout.pages.count > 1 && hugeLayout.pages.allSatisfy { $0.size.height <= 12000 })
     precondition(hugeLayout.ranges.reduce(0) { $0 + $1.length } == hugeLayout.attributed.length)

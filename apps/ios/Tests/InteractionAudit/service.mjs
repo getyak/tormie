@@ -58,15 +58,26 @@ let spaceQAAgent;
 let captureGate = false;
 let captureTexts = [];
 let heldCaptures = [];
-let providerRequests = 0;
+let providerRequests = 0, setupProviderRequests = 0;
 function releaseCaptures() { for (const release of heldCaptures.splice(0)) release(); }
 const server = createServer(async (req, res) => {
   if (req.url === '/synthetic-provider/v1/chat/completions') {
-    providerRequests += 1;
     let body = '';
     for await (const chunk of req) { body += chunk; if (body.length > 2_000_000) { res.writeHead(413).end(); return; } }
     // Correlate only this request's last user input; never reuse an older reply.
-    const messages = JSON.parse(body).messages ?? [];
+    const input = JSON.parse(body);
+    const messages = input.messages ?? [];
+    if (input.stream === false) {
+      const draft = JSON.parse(messages.findLast(message => message.role === 'user').content);
+      const notes = draft.catalog.connections.find(connection => connection.name === 'Tormie notes');
+      const tool = notes.tools.find(tool => tool.name === 'tormie_notes_search');
+      setupProviderRequests++;
+      const suggestion = { summary: 'Use the notes you share to find related ideas. This is a synthetic setup suggestion.', connections: [{ key: notes.key, tools: [tool.key] }], skills: [], presets: [] };
+      res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({choices: [{message: {content: JSON.stringify(suggestion)}, finish_reason: 'stop'}]}));
+      return;
+    }
+    providerRequests++;
+
     const latest = messages.findLast(message => message.role === 'user');
     const marker = JSON.stringify(latest?.content ?? '').match(/TAIL-[0-9a-f-]{36}/i)?.[0];
     res.writeHead(200, {'Content-Type': 'text/event-stream'});
@@ -89,6 +100,11 @@ const server = createServer(async (req, res) => {
     if (req.url === '/qa/shared-voice-gate') {
       let body = ''; for await (const chunk of req) body += chunk;
       voiceGate = JSON.parse(body).hold === true; if (!voiceGate) releaseVoice();
+    }
+    if (req.url === '/qa/setup-status') {
+      const count = table => store.db.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE user_id=?`).get(user.id).count;
+      const agent = app.capabilities.getAgent(user.id, 'tormie');
+      res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({setupProviderRequests, messages: count('messages'), runs: count('runs'), agent})); return;
     }
     if (req.url === '/qa/reference-status') {
       const count = table => store.db.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE user_id=?`).get(user.id).count;

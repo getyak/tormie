@@ -39,6 +39,28 @@ import Foundation
   check(await model.save(try model.prepareReview()),"A selected Skill pins its exact immutable version")
   agent.mode = .workspace;await agent.reload(discardDraft:true)
   check(agent.manifest?.skills.first?.version==skill.version,"An inheriting Agent receives the selected portable version")
+  // Conversational setup starts from effective workspace grants, not the
+  // dormant per-Agent draft. New scopes are safe; old choices remain exact.
+  let proposalEpoch=UUID(),assistant=CapabilitySetupModel()
+  await assistant.activate(owner:owner,client:client,agentID:"tormie",ownerEpoch:proposalEpoch)
+  let addedTool=assistant.library.connections.first{$0.id=="tormie-cards"}!.tools.first{$0.name=="tormie_notes_read"}!
+  let setupSuggestion=SetupSuggestion(summary:"Read explicitly selected sources.",setup:CapabilitySetup(connections:[CapabilitySelection(id:"tormie-cards",tools:[addedTool.name],schemaHashes:[addedTool.name:addedTool.schemaHash],scope:"selected",allowCollectionSave:false)]),presets:[])
+  let assistantContext=SetupAssistantContext(owner:owner.storageKey,epoch:proposalEpoch,agentID:"tormie")
+  let proposal=SetupProposal(context:assistantContext,suggestion:setupSuggestion,catalog:assistant.library,presets:[])
+  let previousEffective=assistant.effectiveDraft
+  try assistant.applySuggestion(proposal)
+  check(assistant.mode == .custom && previousEffective.skills.allSatisfy{assistant.draft.skills.contains($0)},"A suggestion preserves effective workspace Skill grants when moving to Custom")
+  check(assistant.draft.connections.first{$0.id=="tormie-cards"}?.scope==(previousEffective.connections.first{$0.id=="tormie-cards"}?.scope ?? "selected"),"An additive suggestion preserves the existing effective note scope")
+  var changedCatalog=proposal.catalog;changedCatalog.connections[0].tools[0].schemaHash="changed-synthetic-hash"
+  let staleProposal=SetupProposal(context:assistantContext,suggestion:setupSuggestion,catalog:changedCatalog,presets:[])
+  do{try assistant.applySuggestion(staleProposal);check(false,"A changed catalog must reject proposal application")}catch{check(true,"A changed catalog must reject proposal application")}
+  await assistant.activate(owner:owner,client:client,agentID:"tormie",ownerEpoch:UUID())
+  do{try assistant.applySuggestion(proposal);check(false,"Reauthentication to the same account retires the prior setup")}catch{check(true,"Reauthentication to the same account retires the prior setup")}
+  var contextAlive=true
+  await assistant.activate(owner:owner,client:client,agentID:"tormie",ownerEpoch:proposalEpoch,ownerIsCurrent:{contextAlive})
+  try assistant.applySuggestion(proposal)
+  let retiredReview=try assistant.prepareReview();contextAlive=false
+  check(!(await assistant.save(retiredReview)),"An account or Agent change fences a previously prepared review before saving")
   let info:CapabilitySkillReadResponse=try await client.readCapabilitySkill(agentID:"tormie",skill:skill,path:"references/guide.txt")
   check(info.result.text=="Synthetic resource only","Scoped resource reads use real version/hash-bound HTTP")
   struct FixtureInfo:Decodable,Sendable{var remoteUrl:String}

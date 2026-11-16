@@ -305,3 +305,13 @@ Host-local selections additionally require `allowHostLocal`, `catalogHash`, `hos
 The existing leased `/agent-hosts/:host/chats/:task/tools/{discover,call}` transport carries selected account tools, history and Skills. A host-local call persists an exact review, issues one dispatch nonce and requires a live `dispatch-check` after local discovery immediately before the physical request. `dispatch-result` records the same nonce/arguments/outcome; `receipt_only` recovery acknowledges immutable receipts without exposing evidence, restoring a model or permitting another effect. Confirmed tool errors are not successful grounding. Lost external responses remain uncertain and are never automatically dispatched again.
 
 See [the implementation and verification record](unified-capabilities-2026-11-13.md) for adapter guarantees and executed platform checks.
+
+## Temporary AI setup suggestions
+
+`GET /config.capabilities.setup_suggestions` is true only when the service has a supported configured AI provider. `POST /setup-suggestions` accepts exactly `{ "goal": "explicit short goal", "agent_id": "owned Agent ID" }` from an interactive session with current AI processing consent. Goals allow normal multiline whitespace and at most 4,000 UTF-8 bytes.
+
+The result is `{ "suggestion": { "summary": "...", "setup": { "connections": [], "skills": [], "links": [] }, "presets": [] } }`. Connections use current exact tool schema hashes and no newly automatic calls; note access is selected sources with collection saving off. Skill versions are immutable. Presets are supported, available services to connect separately, each with a short reason.
+
+Only the goal and bounded app/tool/Skill names with opaque keys reach the configured provider. Note contents, conversation history, credentials, connection addresses, local paths and Skill bodies are excluded. Provider output is untrusted: unknown keys, extra fields, unavailable Skill dependencies, stale catalogs and incomplete output fail closed. The response never saves permissions, messages, runs or tool calls. The client separately merges the draft additively and uses the existing immutable review/apply endpoints.
+
+One request per account, a 30-second provider deadline, a 32 KiB response cap, authenticated ownership readback and consent/catalog fences bound the request. Cancellation, consent revocation or a service shutdown retires the request. Failures offer retry or manual setup, without simulated success.

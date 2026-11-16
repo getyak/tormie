@@ -19,6 +19,9 @@ import Foundation
   check(ConnectAppsCatalog.presets(presets,category:.other,query:"").map(\.id)==["future-provider"],"Unknown and unavailable service entries stay visible")
   check(ConnectAppsCatalog.connections(connections,query:"SYNTHETIC workspace").map(\.id)==["notion"],"Connected-service search uses the actual account display name")
   check(ConnectAppsCatalog.connections(connections,query:"synthetic.invalid/docs").map(\.id)==["old"],"Disconnected entries remain discoverable in management")
+  check(ConnectAppsCatalog.recommendations(presets).map(\.id)==["notion","linear","context7"],"For You uses available authenticated presets in a curated order")
+  check(ConnectAppsCatalog.recommendations([presets[3]]).isEmpty,"Unavailable services never become recommendations")
+  check(ConnectAppsCatalog.recommendations(presets,query:"documentation").map(\.id)==["context7"],"Recommendation search stays tied to actual catalog text")
   print("\(checks) Connect Apps catalog checks, 0 failures")
  }
 }

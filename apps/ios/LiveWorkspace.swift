@@ -390,6 +390,7 @@ struct AccountWorkspace: View {
   @State private var editingCapture: CaptureEditSelection?
   @State private var voiceCapture = VoiceCapture()
   @State private var chatVoice = ChatVoiceController()
+  @State private var setupAssistant = SetupAssistantModel()
   @State private var chatVoiceHeight: CGFloat = 420
   @State private var voiceStartTask: Task<Void, Never>?
   @State private var reviewVoice = false
@@ -440,7 +441,7 @@ struct AccountWorkspace: View {
           .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-records").environment(\.dynamicTypeSize, typeSize)
           .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
       } conversation: {
-        LiveConversation(store: store, isActive: tab == 1, onCapture: { action in
+        LiveConversation(store: store, setupAssistant: setupAssistant, isActive: tab == 1, onCapture: { action in
           switch action {
           case .text: sheet = .capture
           case .voice: openShortcut(.voice)
@@ -450,7 +451,7 @@ struct AccountWorkspace: View {
           .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { chatVoiceHeight = max(140, $0 - 100) }
           .safeAreaInset(edge: .bottom, spacing: 0) {
             if !store.selectingMessages {
-            LiveMessageComposer(store: store, chatVoice: chatVoice, isActive: tab == 1,
+            LiveMessageComposer(store: store, chatVoice: chatVoice, setupAssistant: setupAssistant, isActive: tab == 1,
               maximumVoiceHeight: chatVoiceHeight).padding(.vertical, 8)
               .background {
                 Color(white: 0.975).ignoresSafeArea(edges: .bottom)
@@ -497,6 +498,10 @@ struct AccountWorkspace: View {
       changePage(0)
       Task { await store.recordTagScope.select(tag) }
     })
+    .onChange(of:store.requestedConnectionSetup){_,requested in
+      if requested { sheet=nil;consumeConnectionSetup() }
+    }
+    .onChange(of:store.setupAssistantContext){_,_ in setupAssistant.retire()}
     .onChange(of:store.requestedProcessingPrivacy) { _, requested in
       if requested { stopVoiceForNavigation();sheet = .privacy;store.requestedProcessingPrivacy=false }
     }
@@ -625,6 +630,13 @@ struct AccountWorkspace: View {
         Menu {
           Button(tab == 0 ? "Open conversation" : "Back to records",
             systemImage: tab == 0 ? "bubble.left.and.bubble.right" : "rectangle.stack") { changePage(tab == 0 ? 1 : 0) }
+          if tab == 1 {
+            Button("Set up with Tormie", systemImage: "slider.horizontal.3") {
+              guard let context = store.setupAssistantContext else { return }
+              setupAssistant.start(context: context)
+            }.disabled(store.setupAssistantContext == nil || store.savingMessage || store.preparingChatMedia || chatVoice.active || chatVoice.finishing)
+              .accessibilityIdentifier("conversation-setup")
+          }
           Divider()
           Menu {
             Button("Write a record", systemImage: "keyboard") { sheet = .capture }
@@ -688,7 +700,11 @@ struct AccountWorkspace: View {
     case .search: sheet = .search; systemCapture.finishRoute()
     }
   }
-  private func consumePendingEntry() { consumeReminder(); consumeSystemRoute() }
+  private func consumeConnectionSetup() {
+    guard store.requestedConnectionSetup,let context=store.setupAssistantContext else{return}
+    store.requestedConnectionSetup=false;stopVoiceForNavigation();changePage(1);setupAssistant.start(context:context)
+  }
+  private func consumePendingEntry() { consumeConnectionSetup();consumeReminder(); consumeSystemRoute() }
   private func consumeReminder() {
     guard let next = reminders.pendingOpen, store.identity?.storageKey == next.account.key,
       sheet == nil, editingRecord == nil, editingCapture == nil, store.selectedRecord == nil,
@@ -1124,6 +1140,7 @@ struct SourcePresentation: Identifiable {
 }
 struct LiveConversation: View {
   @Bindable var store: WorkspaceStore
+  @Bindable var setupAssistant: SetupAssistantModel
   var isActive = true
   var onCapture: (OnboardingCaptureAction) -> Void = { _ in }
   var onConnections: () -> Void = {}
@@ -1290,7 +1307,8 @@ struct LiveConversation: View {
             ChatToolCard(runID: runID, request: request, store: store)
           }
         }
-        if store.selectedConversationAgentID == "tormie" {
+        SetupAssistantConversation(store:store,model:setupAssistant)
+        if store.selectedConversationAgentID == "tormie", !setupAssistant.active {
         OnboardingGuidance(model: store.onboarding, connectionsAvailable: store.config?.capabilities.mcpConnections == true,
           onCapture: onCapture, onConnections: onConnections)
         }
@@ -1334,7 +1352,7 @@ struct LiveConversation: View {
     .scrollDismissesKeyboard(.immediately)
     .background(Color(white: 0.975))
     .overlay {
-      if (!store.onboarding.isActive || store.selectedConversationAgentID != "tormie") && store.messages.isEmpty && store.conversationPendingMessages.isEmpty && store.conversationActiveRuns.isEmpty && store.conversationToolRuns.isEmpty {
+      if !setupAssistant.active && (!store.onboarding.isActive || store.selectedConversationAgentID != "tormie") && store.messages.isEmpty && store.conversationPendingMessages.isEmpty && store.conversationActiveRuns.isEmpty && store.conversationToolRuns.isEmpty {
         if store.refreshing || (!store.hasLoadedWorkspace && store.error == nil) {
           WorkspaceStateView(kind: .loading, title: "Opening your conversation…")
         } else if let error = store.error {
@@ -1370,6 +1388,16 @@ struct LiveConversation: View {
       tracker.active = false
       tracker.interactionRevision &+= 1
     }
+    .onChange(of:setupAssistant.active){_,active in
+      if active, isActive {
+        tracker.interactionRevision &+= 1
+        tracker.policy.resume(); following = true
+        proxy.scrollTo("bottom",anchor:.bottom)
+        settleViewport(proxy)
+      }
+    }
+    .onChange(of:setupAssistant.submittedGoal){_,_ in if tracker.active{proxy.scrollTo("bottom",anchor:.bottom)}}
+    .onChange(of:setupAssistant.proposal?.id){_,_ in if tracker.active{proxy.scrollTo("bottom",anchor:.bottom)}}
     .onChange(of: store.conversationEntryRevision) { _, _ in
       tracker.interactionRevision &+= 1; tracker.policy.pause(); following = false
       if let id = store.conversationTargetMessageID { proxy.scrollTo(store.chatRowID(id), anchor: .center) }

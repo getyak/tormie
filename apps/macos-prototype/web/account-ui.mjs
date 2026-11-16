@@ -11,8 +11,13 @@ export function syncLabel(account) {
   return 'Up to date';
 }
 export function accountRow(account) {
-  return '<button id="sidebar-account" class="account-row" data-action="account" aria-label="Open Settings" title="Settings (⌘ ,)"><span class="account-avatar">' + (account.status === 'demo' ? icon('logo', 19) : esc((account.email || 'T')[0].toUpperCase())) + '</span><span class="account-row-copy"><strong title="' + esc(account.email || 'Example workspace') + '">' + esc(account.email || 'Example workspace') + '</strong><span><span class="dot ' + (account.status === 'signed_in' && account.syncStatus === 'synced' ? 'sage' : 'offline') + '"></span>' + esc(syncLabel(account)) + '</span></span>' + icon('down', 14) + '</button>';
+  const email = account.email || 'Example workspace';
+  const name = account.email?.split('@')[0] || 'Example workspace';
+  const status = syncLabel(account);
+  const label = email + ' · ' + status;
+  return '<button id="sidebar-account" class="account-row" data-action="account" aria-label="Open Settings" title="' + esc(label) + ' — Settings (⌘ ,)"><span class="account-avatar" aria-hidden="true">' + (account.status === 'demo' ? icon('logo', 22) : esc(name[0].toUpperCase())) + '</span><span class="account-row-copy"><strong title="' + esc(email) + '">' + esc(name) + '</strong><span class="account-row-status" title="' + esc(status) + '">' + esc(status) + '</span></span>' + icon('down', 14) + '</button>';
 }
+
 export function loginView(account, auth, native, gate = false) {
   const restoring = account.status === 'restoring'; const busy = account.status === 'signing_in' || auth.busy;
   if (gate) return '<section class="sign-in-shell"><div class="sign-in-content"><img class="sign-in-companion" src="/wave.png" alt="Tormie"><h1>Your workspace changed</h1><p class="sign-in-message">Open the current workspace to continue.</p><button class="button primary auth-button" data-action="adopt-workspace">Continue' + (account.email ? ' as ' + esc(account.email) : '') + '</button></div></section>';

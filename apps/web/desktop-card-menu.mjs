@@ -86,7 +86,15 @@ export function createCardMenu({getIdentity,onAction,icon=()=>'',unavailable=()=
   timer=setInterval(()=>{if(!current())return close();if(!anchor?.isConnected){const next=resolveAnchor?.();if(!next?.isConnected)return close();anchor=next;anchor.setAttribute('aria-expanded','true');position(main,anchor.getBoundingClientRect());}},100);
  }
  const outside=event=>{if(main&&!main.contains(event.target)&&!sub?.contains(event.target)&&!anchor?.contains(event.target))close();};
- const movement=event=>{if(event.type==='scroll'&&scrollAnchors.has(event.target)){const old=scrollAnchors.get(event.target),node=event.target===document?document.scrollingElement:event.target;if(node.scrollTop===old[0]&&node.scrollLeft===old[1])return;}if(main&&!(event.target instanceof Node&&main.contains(event.target))&&!(sub&&event.target instanceof Node&&sub.contains(event.target)))close();};
+ const movement=event=>{
+  if(event.type==='scroll'){
+   // Independent panes can scroll when a reply arrives without moving this note.
+   if(!scrollAnchors.has(event.target))return;
+   const old=scrollAnchors.get(event.target),node=event.target===document?document.scrollingElement:event.target;
+   if(node.scrollTop===old[0]&&node.scrollLeft===old[1])return;
+  }
+  if(main&&!(event.target instanceof Node&&main.contains(event.target))&&!(sub&&event.target instanceof Node&&sub.contains(event.target)))close();
+ };
  document.addEventListener('pointerdown',outside,true);document.addEventListener('scroll',movement,true);window.addEventListener('resize',movement);
  return {open,close,get isOpen(){return main!==null;},dispose(){close();document.removeEventListener('pointerdown',outside,true);document.removeEventListener('scroll',movement,true);window.removeEventListener('resize',movement);}};
 }
