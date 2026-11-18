@@ -3,6 +3,10 @@ const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const id = `(?:${uuid}|tormie)`;
 const routes = [
   ['GET|PUT', /^privacy$/],
+  ['GET|PATCH', /^library\/settings$/],
+  ['POST', /^library\/(?:captures|search|recall|changes)$/],
+  ['GET', new RegExp(`^library/(?:entities/${uuid}|records/${uuid}/organization|changes/${uuid})$`, 'i')],
+  ['POST', new RegExp(`^library/changes/${uuid}/confirm$`, 'i')],
   ['GET', /^capability-library$/],
   ['GET|PATCH', /^workspace-setup$/],
   ['GET|POST', /^skills$/],

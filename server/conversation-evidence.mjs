@@ -1,6 +1,7 @@
 import {digest,unique,validExcerpt} from '../packages/conversation-tools/contract.mjs';
 import {fail} from './store.mjs';
 import {connectionManagementNames} from '../packages/capabilities/connection-management.mjs';
+import {LIBRARY_CONNECTION_ID} from '../packages/knowledge/library-tools.mjs';
 
 export const memoryRevision=item=>digest(JSON.stringify([item.id,item.title,item.text,item.sources||[]]));
 export const historyScopes=['messages:read','records:read','space:read'];
@@ -25,10 +26,21 @@ export function mergeCapabilityEvidence(input,addition={}){
  for(const kind of ['skills','tools','sources']){result[kind]=unique([...(previous[kind]||[]),...(addition?.[kind]||[])]);if(result[kind].length>256)fail(413,'capability_evidence_limit','This reply reached its capability provenance budget. Start a fresh bounded request.');}
  input.capability_evidence=result;return result;
 }
+export function libraryRequests(input) {
+ return (input.tool_state?.requests||[]).filter(request=>request.status==='complete'&&request.connection_id===LIBRARY_CONNECTION_ID);
+}
 export const messageReference=(m)=>({location:'account',conversation_id:m.conversation_id,message_id:m.id,message_hash:digest(m.text)});
 export class ConversationEvidence {
  constructor(store,agents){this.store=store;this.agents=agents;}
  message(user,id){return this.store.db.prepare('SELECT id,conversation_id,text,role,status FROM messages WHERE user_id=? AND id=?').get(user,id);}
+ libraryEvidenceAvailable(user,requests,context) {
+  if(!requests.length)return true;
+  if(!this.store.library?.settings(user).agent_read_enabled)return false;
+  try {
+   const mode=context?.capability_manifest?.mode??(context?.agent_id&&this.capabilities?.rawAgent(user,context.agent_id).mode);
+   return mode!=='none'&&requests.every(request=>this.store.library.validateEvidence(user,request.result?.evidence));
+  } catch {return false;}
+ }
  sourcesAvailable(user,refs){
   try{return refs.every(ref=>{
    const [actual]=this.store.validateSources(user,[{...ref,quote:''}]);return actual.source_hash===ref.source_hash&&(!ref.coordinate||actual.coordinate===ref.coordinate);
@@ -91,7 +103,7 @@ export class ConversationEvidence {
   if(run.capability_evidence?.skills?.length||run.capability_evidence?.tools?.length)return true;
   if(run.tool_state?.turns?.some(turn=>turn.tool_calls?.some(call=>['tormie_skill_read','tormie_skills_list','search_tools'].includes(call.function?.name))))return true;
   const manifest=this.capabilityManifest(run);
-  if(run.tool_state?.requests?.some(req=>req.status==='complete'&&(manifest||req.connection_id!=='tormie_conversations'&&!(req.connection_id==='tormie_cards'&&Array.isArray(run.card_record_sources)))))return true;
+  if(run.tool_state?.requests?.some(req=>req.status==='complete'&&req.connection_id!==LIBRARY_CONNECTION_ID&&(manifest||req.connection_id!=='tormie_conversations'&&!(req.connection_id==='tormie_cards'&&Array.isArray(run.card_record_sources)))))return true;
   if(run.remote_task_id&&this.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='remote_agent_tool_calls'").get()){
    const calls=this.store.db.prepare("SELECT name FROM remote_agent_tool_calls WHERE user_id=? AND task_id=? AND status='complete'").all(user,run.remote_task_id);
    if(calls.some(call=>manifest||['tormie_skill_read','tormie_skills_list'].includes(call.name)))return true;
@@ -125,7 +137,7 @@ export class ConversationEvidence {
    ORDER BY m.rowid DESC LIMIT 129`).all(user,message.conversation_id,user,message.id);
   if(candidates.length>128)return null;
   const sources=[];
-  for(const candidate of candidates){const prior=JSON.parse(candidate.input);if(!this.directCapabilityUse(user,prior)&&!prior.capability_evidence?.sources?.length)continue;const evidence=this.inspect(user,this.message(user,candidate.id),scopes,context,proof);if(evidence.state!=='eligible')return null;sources.push(...(evidence.capability_evidence?.sources||[]));}
+  for(const candidate of candidates){const prior=JSON.parse(candidate.input);if(!this.directCapabilityUse(user,prior)&&!prior.capability_evidence?.sources?.length&&!libraryRequests(prior).length)continue;const evidence=this.inspect(user,this.message(user,candidate.id),scopes,context,proof);if(evidence.state!=='eligible')return null;sources.push(...(evidence.capability_evidence?.sources||[]));}
   return unique(sources);
  }
  inspect(user,message,scopes=historyScopes,context,proof){
@@ -169,11 +181,13 @@ export class ConversationEvidence {
   if(sources.length&&!scopes.includes('records:read')||((requiresSpace||inherited.memory_sources.length||inherited.space_references.length)&&!scopes.includes('space:read')))return {state:'scope_required'};
   // Historical external tool payloads have no owned source contract. Only the
   // canonical conversation adapter can bind external excerpts to messages.
-  if(run.tool_state?.requests?.some(req=>req.status==='complete'&&req.connection_id!=='tormie_conversations'&&
+  if(run.tool_state?.requests?.some(req=>req.status==='complete'&&req.connection_id!==LIBRARY_CONNECTION_ID&&req.connection_id!=='tormie_conversations'&&
     !(req.connection_id==='tormie_cards'&&Array.isArray(run.card_record_sources))))return unavailable;
+  const recalled=libraryRequests(run);
+  if(!this.libraryEvidenceAvailable(user,recalled,context))return unavailable;
   if(!this.sourcesAvailable(user,sources)||!memoryAvailable(this.agents.spaces,user,mem)||!this.checkReferences(user,history,scopes,context))return unavailable;
   for(const ref of history)if(ref.message_id&&this.inspect(user,this.message(user,ref.message_id),scopes,context,proof).state!=='eligible')return unavailable;
-  const capability_evidence=direct||capabilitySources.length?{sources:unique([...capabilitySources,messageReference(message)])}:null;
+  const capability_evidence=direct||recalled.length||capabilitySources.length?{sources:unique([...capabilitySources,messageReference(message)])}:null;
   return {state:'eligible',sources,memory:mem,history,requiresSpace,...(capability_evidence?{capability_evidence}:{})};
  }
  validate(user,refs,scopes=historyScopes,context){

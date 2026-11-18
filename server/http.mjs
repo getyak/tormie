@@ -42,8 +42,10 @@ import {AccountPrivacy} from './privacy.mjs';
 import {deviceMetadata} from './session-devices.mjs';
 import {ConnectionManagement} from './connection-management.mjs';
 import {SetupSuggestions} from './setup-suggestions.mjs';
+import { Library } from './library.mjs';
+import { libraryRoute } from './library-routes.mjs';
 
-const SCOPES = ['feedback:read', 'feedback:write', 'records:read', 'records:write', 'collections:write', 'messages:read', 'messages:write', 'agent:run', 'space:read', 'connections:read', 'connections:write', 'tools:run'];
+const SCOPES = ['feedback:read', 'feedback:write', 'records:read', 'records:write', 'library:read', 'library:write', 'collections:write', 'messages:read', 'messages:write', 'agent:run', 'space:read', 'connections:read', 'connections:write', 'tools:run'];
 const CALLBACK_FAULT_CODES = new Set(['oauth_state_mismatch', 'oauth_expired', 'oauth_invalid_flow', 'oauth_cancelled', 'oauth_code_missing', 'oauth_exchange_failed', 'oauth_token_invalid', 'oauth_unverified_email', 'oauth_jwks_invalid', 'oauth_verification_failed', 'link_session_expired', 'identity_email_mismatch', 'identity_in_use', 'explicit_link_required', 'unverified_identity', 'session_expired', 'unauthorized', 'too_large', 'invalid_origin', 'invalid_host', 'invalid_email']);
 const date = () => new Date().toISOString();
 const cookieName = 'tormie_session';
@@ -66,12 +68,14 @@ const cookies = request => Object.fromEntries((request.headers.cookie || '').spl
 const bearer = request => request.headers.authorization?.startsWith('Bearer ') ? request.headers.authorization.slice(7) : cookies(request)[cookieName];
 const key = request => request.headers['idempotency-key'] || null;
 
-export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, oauth = null, runs = null, voiceProvider = undefined, startBackgroundWork = true, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata)) } = {}) {
+export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, oauth = null, runs = null, voiceProvider = undefined, libraryExtract, startBackgroundWork = true, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata)) } = {}) {
   const releaseInstance = acquireInstance(config.directory);
   let agents;
   try { store ||= new Store(config.directory); assertIdentityEmailIntegrity(store); agents=new AgentModule(store); } catch (error) { try { store?.close(); } catch {} releaseInstance(); throw error; }
   const connections = createConnectionRoutes({store,agents,config,fetchImpl});
   const privacy = new AccountPrivacy({store,config}); store.privacy=privacy;
+  const library = new Library(store, { config, privacy, fetchImpl, extract: libraryExtract });
+  store.library = library;
   const feedback = new FeedbackService({ store, config: config.feedback, fetchImpl });
   oauth ||= new OAuthBroker({ store, config, fetchImpl });
   const nativeLinks = new NativeLinkTickets({ store, oauth });
@@ -90,6 +94,7 @@ export function createApplication({ config = configuration(), store = null, fetc
   runs ||= new RunService({ store, config, fetchImpl, spaces, agents, onboarding, connections, cardTools, conversationTools, agentTools, webTools, capabilities });
   agentTools.setRuns(runs);
   runs.connectionManagement=connectionManagement;
+  runs.library=library;
   const remoteChat=new RemoteAgentChat({store,agents,hosts:agentTools,runs,capabilities,skills:capabilities.skills,connections});
   agentTools.remoteChat=remoteChat;
   capabilities.remoteContacts=user=>remoteChat.list(user);
@@ -137,7 +142,7 @@ export function createApplication({ config = configuration(), store = null, fetc
   const waveforms = new AudioWaveformService({ store, ffmpegPath: config.voice.ffmpeg_path, autoStart:startBackgroundWork });
   const imagePreviews = new ImagePreviewService(store);
   const trashCleanup=new TrashCleanupService(store);
-  try { if(startBackgroundWork){trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start();} } catch (error) { remoteChat.close(); agentTools.close(); trashCleanup.close(); void voiceJobs.close(); void waveforms.close(); store.close(); releaseInstance(); throw error; }
+  try { if(startBackgroundWork){library.start(); trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start();} } catch (error) { remoteChat.close(); agentTools.close(); trashCleanup.close(); void voiceJobs.close(); void waveforms.close(); store.close(); releaseInstance(); throw error; }
   const originOf = request => {
     if (config.public_url) return new URL(config.public_url).origin;
     const host = request.headers.host || '127.0.0.1';
@@ -164,6 +169,15 @@ export function createApplication({ config = configuration(), store = null, fetc
     if(ai){setupSuggestions.revoke(user);for(const {id} of store.db.prepare("SELECT id FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval','waiting_for_agent')").all(user))runs.cancel(user,id);remoteChat.reconcile();}
     if(voice){for(const controller of voiceControllers.get(user)||[])controller.abort('consent_revoked');voiceBridge.stopUser(user);for(const row of store.db.prepare("SELECT * FROM record_voice_jobs WHERE user_id=? AND status='queued'").all(user))voiceJobs.change(row,'failed',{code:'voice_consent_required',message:'Transcription permission was turned off. The original is retained.',retryable:false});}
   };
+  const hasExcludedSource = (user, groups) => groups.flat().some(ref => typeof ref?.record_id === 'string' && library.isExcluded(user,ref.record_id));
+  const contextView = (session, value) => {
+    if(session.kind!=='api'||!value)return value;
+    const visible = ref => !hasExcludedSource(session.user_id,[[ref]]);
+    return { ...value, ...(value.anchor&&!visible(value.anchor)?{anchor:null}:{}),
+      ...(Array.isArray(value.sources)?{sources:value.sources.filter(visible)}:{}) };
+  };
+  const memoryItemsView = (session, items) => session.kind==='api' ?
+    items.filter(item=>!hasExcludedSource(session.user_id,[item.sources||[]])) : items;
   const provenanceView=(session,value)=>{
     if(value?.reply_to_message_id && session.kind==='session'){
       const quoted=store.db.prepare('SELECT role,text FROM messages WHERE user_id=? AND conversation_id=? AND id=?')
@@ -171,6 +185,18 @@ export function createApplication({ config = configuration(), store = null, fetc
       if(quoted)return {...value,reply_to:{message_id:value.reply_to_message_id,role:quoted.role,quote:replyExcerpt(quoted.text)}};
     }
     if(session.kind!=='api'||!value)return value;
+    const user=session.user_id;
+    const groups=[value.sources||[],value.history_sources||[],value.memory_sources||[],value.citation_sources||[]];
+    if (value.role && value.id) groups.push(...Object.values(agents.contexts.messageEvidence(user,value.id)));
+    if (value.kind && value.id && !value.role) {
+      const row=store.db.prepare('SELECT input FROM runs WHERE user_id=? AND id=?').get(user,value.id);
+      if(row){const input=JSON.parse(row.input);groups.push(input.sources||[],input.context_sources||[],input.card_record_sources||[],
+        input.conversation_record_sources||[],input.memory_sources||[],input.space_references||[]);}
+    }
+    if(hasExcludedSource(user,groups)){
+      const {id,conversation_id,agent_id,role,status,kind,created_at}=value;
+      return {id,conversation_id,agent_id,role,status,kind,created_at,...(role?{text:'',evidence_state:'unavailable'}:{partial_text:''}),sources:[],evidence_withheld:true};
+    }
     const view={...value};
     if(!session.scopes.includes('space:read')){
       if(value.memory_manifest?.length)view.memory_manifest=[];
@@ -181,9 +207,15 @@ export function createApplication({ config = configuration(), store = null, fetc
     if(Array.isArray(value.citation_sources)&&!session.scopes.includes('records:read'))Object.assign(view,{citation_sources:[],citation_sources_redacted:true});
     return view;
   };
+  const workView = (session, items) => session.kind==='api'?items.map(item=>{
+    const view=provenanceView(session,{id:item.run_id,kind:item.kind});
+    return view.evidence_withheld?{...item,text:'',truncated:false,text_redacted:true}:item;
+  }):items;
   const taskView=(session,task)=>{
-    if(session.kind!=='api'||(session.scopes.includes('messages:read')&&session.scopes.includes('records:read')))return task;
+    if(session.kind!=='api')return task;
     const latest=task.last_run;
+    if(latest&&session.scopes.includes('messages:read')&&session.scopes.includes('records:read'))
+      return {...task,last_run:{...latest,run:provenanceView(session,latest.run)}};
     return {...task,last_run:latest?{slot:latest.slot,created_at:latest.created_at,output_redacted:true,run:{id:latest.run.id,status:latest.run.status,kind:latest.run.kind,agent_id:latest.run.agent_id,space_version:latest.run.space_version}}:null};
   };
   function setCookie(response, origin, token, expires) {
@@ -231,7 +263,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     response.once('finish', () => { metrics.push({ route: path.replace(/[0-9a-f-]{36}/g, ':id'), status: response.statusCode, duration_ms: performance.now() - start }); if (metrics.length > 2000) metrics.splice(0, 1000); });
     if(method==='GET'&&/^\/connection-requests\/[0-9a-f-]{36}\/review$/.test(path))return connectionManagement.reviewPage(response);
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { image_previews: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, image_previews: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -301,12 +333,29 @@ export function createApplication({ config = configuration(), store = null, fetc
     if (!session) fail(401, 'unauthorized', 'Sign in to continue.');
     renew();
     const user = session.user_id;
+    const agentSource = id => { if (session.kind==='api') store.requireAgentSource(user,id); };
+    const readAssetID = value => {
+      const id=validateID(value);
+      if(session.kind==='api'&&store.excludedAgentAssets(user).has(id))fail(404,'not_found','Asset not found.');
+      return id;
+    };
+    const checkAssetReferences = records => {
+      if(session.kind!=='api'||!Array.isArray(records))return;
+      const hidden=store.excludedAgentAssets(user);
+      if(!hidden.size)return;
+      for(const record of records) {
+        const assets=Array.isArray(record?.assets)?record.assets:[];
+        if(assets.some(value=>hidden.has(typeof value==='string'?value:value?.id))||hidden.has(record?.meta?.viewing_copy?.asset_id))
+          fail(404,'not_found','Asset not found.');
+      }
+    };
     if(path==='/setup-suggestions'&&method==='POST'){
       sessionOnly(session);const input=await data(request,8192),controller=new AbortController();
       const closed=()=>{if(!response.writableEnded)controller.abort();};response.once('close',closed);
       try{return json(response,200,await setupSuggestions.suggest(session,input,{reauth:()=>store.authenticate(supplied),signal:controller.signal}));}
       finally{response.removeListener('close',closed);}
     }
+    if (await libraryRoute(library, request, response, { path, method, session, origin, url, json, data, key, scope, sessionOnly, reauth:() => store.authenticate(supplied) })) return;
     if(await collaborationRoute(agentTools,request,response,{path,method,session,json,data,remoteChat}))return;
     if(await capabilityRoute(capabilities,request,response,{path,method,session,json,data,url,reauth:()=>store.authenticate(supplied)}))return;
     if(await conversationTools.handle(request,response,{path,method,session,json,data,key,cardTools,reauth:()=>store.authenticate(supplied)}))return;
@@ -355,7 +404,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       if(agents.resolve(user,agentID).location==='mac')return json(response,200,remoteSettings.read(user,agentID));
       const document=agents.readSpace(user,agentID);
       if(document.memory.some(item=>item.sources.length)) scope(session,'records:read');
-      return json(response, 200, {space: document, runtime: {configured: !!config.ai.enabled, provider: config.ai.provider || 'none', model: config.ai.model || null, behavior_version: personalityVersion, skills_mode: 'instructions', external_tools: !!config.ai.enabled, tool_discovery:'search_tools', scheduled_tasks:true, agent_collaboration:true, web_search:webTools.available}});
+      return json(response, 200, {space: {...document,memory:memoryItemsView(session,document.memory)}, runtime: {configured: !!config.ai.enabled, provider: config.ai.provider || 'none', model: config.ai.model || null, behavior_version: personalityVersion, skills_mode: 'instructions', external_tools: !!config.ai.enabled, tool_discovery:'search_tools', scheduled_tasks:true, agent_collaboration:true, web_search:webTools.available}});
     }
     if (path === '/agent-space' && method === 'PUT') {
       sessionOnly(session); const input = await data(request);
@@ -369,50 +418,77 @@ export function createApplication({ config = configuration(), store = null, fetc
     if(taskPath) {
       const id=validateID(taskPath[1]);
       if((tasks.get(user,id).agent_id||'tormie')!==agentID) fail(404,'not_found','Task not found for this agent.');
-      if(method==='GET') {scope(session,'space:read');if(taskPath[2]==='runs'){scope(session,'messages:read');scope(session,'records:read');return json(response,200,{history:tasks.history(user,id)});}return json(response,200,{task:taskView(session,tasks.get(user,id))});}
+      if(method==='GET') {
+        scope(session,'space:read');
+        if(taskPath[2]==='runs'){
+          scope(session,'messages:read');scope(session,'records:read');
+          const history=tasks.history(user,id).map(item=>({...item,run:provenanceView(session,item.run)}));
+          return json(response,200,{history});
+        }
+        return json(response,200,{task:taskView(session,tasks.get(user,id))});
+      }
       sessionOnly(session);
       if(method==='PUT'&&!taskPath[2]) return json(response,200,{task:tasks.save(user,{...await data(request),id,agent_id:agentID},key(request))});
       if(method==='DELETE'&&!taskPath[2]) return json(response,200,tasks.remove(user,id,key(request)));
       if(method==='POST'&&taskPath[2]==='run') return json(response,202,{run:tasks.runNow(user,id,key(request))});
     }
     const spaceVersion = path.match(/^\/agent-space\/versions\/(\d+)$/);
-    if (spaceVersion && method === 'GET') { scope(session, 'space:read');const document=agents.spaceVersion(user, Number(spaceVersion[1]),agentID);if(document.memory.some(x=>x.sources.length))scope(session,'records:read');return json(response, 200, {space:document}); }
+    if (spaceVersion && method === 'GET') { scope(session, 'space:read');const document=agents.spaceVersion(user, Number(spaceVersion[1]),agentID);if(document.memory.some(x=>x.sources.length))scope(session,'records:read');return json(response, 200, {space:{...document,memory:memoryItemsView(session,document.memory)}}); }
     if (path === '/tags' && method === 'GET') { scope(session, 'records:read'); return json(response, 200, store.listTags(user)); }
-    if(path==='/records/trash'&&method==='GET'){scope(session,'records:read');return json(response,200,store.listTrashedRecords(user,Object.fromEntries(url.searchParams)));}
+    if(path==='/records/trash'&&method==='GET'){scope(session,'records:read');return json(response,200,store.listTrashedRecords(user,Object.fromEntries(url.searchParams),{agent:session.kind==='api'}));}
     const restorePath=path.match(/^\/records\/([0-9a-f-]+)\/restore$/i);
-    if(restorePath&&method==='POST'){scope(session,'records:write');scope(session,'records:read');return json(response,200,store.restoreRecord(user,validateID(restorePath[1]),await data(request),key(request)));}
+    if(restorePath&&method==='POST'){
+      scope(session,'records:write');scope(session,'records:read');
+      const id=validateID(restorePath[1]), input=await data(request);
+      agentSource(id);
+      return json(response,200,store.restoreRecord(user,id,input,key(request)));
+    }
     if (path === '/record-activity' && method === 'GET') { sessionOnly(session); return json(response, 200, recordActivity(store, runs, user, url.searchParams.get('ids'))); }
     if(path==='/record-replies'&&method==='GET') {
       scope(session,'records:read');scope(session,'messages:read');
       const ids=[...new Set((url.searchParams.get('record_ids')||'').split(',').filter(Boolean))];
       if(ids.length>100)fail(400,'too_many_records','Use at most 100 original records.');
       ids.forEach(validateID);
-      const records=ids.length?store.db.prepare(`SELECT id FROM records WHERE user_id=? AND deleted_at IS NULL AND id IN (${ids.map(()=>'?').join(',')})`).all(user,...ids):[];
+      const visible=ids.filter(id=>session.kind==='session'||!library.isExcluded(user,id));
+      const records=visible.length?store.db.prepare(`SELECT id FROM records WHERE user_id=? AND deleted_at IS NULL AND id IN (${visible.map(()=>'?').join(',')})`).all(user,...visible):[];
       return json(response,200,{reply_summaries:recordReplySummaries(store,user,records)});
     }
     if (path === '/records' && method === 'GET') {
       scope(session, 'records:read');
       const includeReplies=url.searchParams.get('include_replies')==='true';
       if(includeReplies)scope(session,'messages:read');
-      const page=store.listRecords(user,Object.fromEntries(url.searchParams));
+      const page=store.listRecords(user,Object.fromEntries(url.searchParams), { agent:session.kind==='api' });
+      if (session.kind==='session') page.records=page.records.map(record=>library.decorate(user, record));
       if(includeReplies)page.reply_summaries=recordReplySummaries(store,user,page.records);
       return json(response,200,page);
     }
-    if (path === '/records' && method === 'POST') { scope(session, 'records:write'); const input = await data(request); const record = store.createRecord(user, input, key(request)); return json(response, 201, { record, feedback: { status: 'not_requested', text: null } }); }
-    if (path === '/records/import' && method === 'POST') { scope(session, 'records:write'); const input = await data(request); return json(response, 200, store.importRecords(user, input.records, key(request) || input.batch_id)); }
+    if (path === '/records' && method === 'POST') {
+      scope(session, 'records:write'); const input = await data(request); checkAssetReferences([input]);
+      const record = store.createRecord(user, input, key(request)); agentSource(record.id);
+      return json(response, 201, { record, feedback: { status: 'not_requested', text: null } });
+    }
+    if (path === '/records/import' && method === 'POST') {
+      scope(session, 'records:write'); const input = await data(request); checkAssetReferences(input.records);
+      const result = store.importRecords(user, input.records, key(request) || input.batch_id);
+      if(session.kind==='api')result.record_ids=result.record_ids.filter(id=>!library.isExcluded(user,id));
+      return json(response, 200, result);
+    }
     const transcriptionPath = path.match(/^\/records\/([0-9a-f-]+)\/transcription$/i);
     if (transcriptionPath && ['GET', 'POST'].includes(method)) {
       scope(session, 'records:read');
       const id = validateID(transcriptionPath[1]);
+      agentSource(id);
       if (method === 'GET') return json(response, 200, voiceJobs.get(user, id));
       scope(session, 'records:write'); scope(session, 'agent:run');
       const input = await data(request);
+      agentSource(id);
       privacy.require(user,'voice_transcription'); return json(response, 202, voiceJobs.submit(user, id, input, key(request)));
     }
     const transcriptPath = path.match(/^\/records\/([0-9a-f-]+)\/transcript$/i);
     if (transcriptPath && method === 'POST') {
       scope(session, 'records:read'); scope(session, 'records:write'); scope(session, 'agent:run');
       const id = validateID(transcriptPath[1]), input = await data(request);
+      agentSource(id);
       const payload = { expected_version: input.expected_version };
       const prior = store.lookupReceipt(user, 'records:transcript:' + id, key(request), payload);
       if (prior) return json(response, 200, { record: prior });
@@ -421,19 +497,22 @@ export function createApplication({ config = configuration(), store = null, fetc
         const asset = record.assets.find(item => item.mime_type?.startsWith('audio/'));
         if (!asset) fail(422, 'voice_required', 'Choose an original audio recording.');
         const transcript = await recognize(user, asset);
+        agentSource(id);
         return json(response, 200, { record: store.saveRecordTranscript(user, id, input.expected_version, transcript, asset.id, key(request)) });
       } finally { release(); }
     }
     const recordReplyPath=path.match(/^\/records\/([0-9a-f-]+)\/replies$/i);
     if(recordReplyPath&&method==='GET') {
       scope(session,'records:read');scope(session,'messages:read');
-      const result=recordReplies(store,user,validateID(recordReplyPath[1]),Object.fromEntries(url.searchParams));
+      const id=validateID(recordReplyPath[1]);agentSource(id);
+      const result=recordReplies(store,user,id,Object.fromEntries(url.searchParams));
       result.messages=result.messages.map(message=>provenanceView(session,message));
       return json(response,200,result);
     }
     const recordPath = path.match(/^\/records\/([0-9a-f-]+)(\/feedback)?$/i);
     if (recordPath) {
       const id = validateID(recordPath[1]);
+      agentSource(id);
       if (recordPath[2] && method === 'POST') {
         scope(session, 'agent:run'); scope(session, 'records:read'); scope(session, 'messages:write');
         const input = (request.headers['content-type'] || '').startsWith('application/json') ? await data(request) : {};
@@ -453,18 +532,27 @@ export function createApplication({ config = configuration(), store = null, fetc
         });
         runs.wake(); return json(response, 202, { run });
       }
-      if (method === 'GET') { scope(session, 'records:read'); return json(response, 200, store.getRecord(user, id)); }
+      if (method === 'GET') {
+        scope(session, 'records:read');
+        const result=store.getRecord(user,id);
+        if(session.kind==='session') result.record=library.decorate(user,result.record);
+        return json(response,200,result);
+      }
       if (method === 'PATCH') {
         scope(session, 'records:write'); const input = await data(request);
+        agentSource(id);
         if (Object.hasOwn(input, 'transcript_text')) scope(session, 'records:read');
         return json(response, 200, { record: store.updateRecord(user, id, input, key(request)) });
       }
-      if (method === 'DELETE' && !recordPath[2]) { scope(session, 'records:write'); return json(response, 200, store.deleteRecord(user, id, await data(request), key(request))); }
+      if (method === 'DELETE' && !recordPath[2]) {
+        scope(session, 'records:write'); const input = await data(request); agentSource(id);
+        return json(response, 200, store.deleteRecord(user, id, input, key(request)));
+      }
     }
     if (path === '/assets' && method === 'POST') { scope(session, 'records:write'); return json(response, 201, { asset: await putAsset(user, request) }); }
     if (path === '/assets' && method === 'GET') {
       scope(session, 'records:read');
-      const referenced = new Set();
+      const referenced = session.kind==='api' ? store.excludedAgentAssets(user) : new Set();
       if (url.searchParams.get('unattached') === 'true') for (const row of store.db.prepare('SELECT assets,meta FROM records WHERE user_id=?').all(user)) { for (const asset of JSON.parse(row.assets)) referenced.add(typeof asset === 'string' ? asset : asset.id); const view=JSON.parse(row.meta)?.viewing_copy; if(view?.derived === true) referenced.add(view.asset_id); }
       const cursor = url.searchParams.get('cursor') || ''; if (cursor) validateID(cursor);
       const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit')) || 100));
@@ -477,7 +565,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       scope(session, 'records:read');
       const range = {};
       for (const field of ['start', 'end']) if (url.searchParams.has(field)) range[field] = Number(url.searchParams.get(field));
-      const result = waveforms.read(user, validateID(waveformPath[1]), range);
+      const result = waveforms.read(user, readAssetID(waveformPath[1]), range);
       return json(response, ['queued', 'processing'].includes(result.waveform.status) ? 202 : 200, result);
     }
     const imagePreview = path.match(/^\/assets\/([0-9a-f-]+)\/preview$/i);
@@ -485,19 +573,20 @@ export function createApplication({ config = configuration(), store = null, fetc
       scope(session, 'records:read');
       const extra = [...url.searchParams.keys()].filter(name => !['size','owner'].includes(name));
       if (extra.length || url.searchParams.getAll('size').length > 1) fail(400, 'invalid_preview_size', 'Choose a supported image preview size.');
-      const preview = await imagePreviews.read(user, validateID(imagePreview[1]), Number(url.searchParams.get('size') || 960));
+      const preview = await imagePreviews.read(user, readAssetID(imagePreview[1]), Number(url.searchParams.get('size') || 960));
       request.assertActive?.();
       return sendImagePreview(request, response, preview);
     }
     if (/^\/assets\/[0-9a-f-]+$/i.test(path) && ['GET', 'HEAD'].includes(method)) {
       scope(session, 'records:read');
-      return await sendAsset(request, response, store.asset(user, validateID(path.split('/')[2])));
+      return await sendAsset(request, response, store.asset(user, readAssetID(path.split('/')[2])));
     }
     const contexts=agents.contexts;
     const previewScopes=session.kind==='api'?session.scopes:null;
     if(path==='/record-work' && method==='GET') {
       scope(session,'messages:read');scope(session,'records:read');
-      return json(response,200,{work:contexts.work(user,{recordIDs:(url.searchParams.get('record_ids')||'').split(',')},previewScopes)});
+      const work=contexts.work(user,{recordIDs:(url.searchParams.get('record_ids')||'').split(',')},previewScopes);
+      return json(response,200,{work:workView(session,work)});
     }
     if(path==='/conversations/card-context' && method==='GET'){
       scope(session,'messages:read');scope(session,'records:read');scope(session,'space:read');
@@ -508,7 +597,9 @@ export function createApplication({ config = configuration(), store = null, fetc
       const ref={record_id:query.record_id,version:integer(query.version),coordinate:query.coordinate,
         ...(Object.hasOwn(query,'space_version')?{space_version:integer(query.space_version)}:{})};
       const {conversation,space,anchor}=contexts.lookupCard(user,agent,ref);
-      return json(response,200,{anchor,conversation,context:conversation?contexts.settings(user,conversation):null,latest_space_version:space.version,latest_configuration_key:configurationHash(space)});
+      return json(response,200,{anchor,conversation:contextView(session,conversation),
+        context:conversation?contextView(session,contexts.settings(user,conversation)):null,
+        latest_space_version:space.version,latest_configuration_key:configurationHash(space)});
     }
     const contextRoute=path.match(/^\/conversations\/([^/]+)\/context$/);
     if(contextRoute && ['GET','PATCH'].includes(method)){
@@ -517,7 +608,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       const id=validateID(contextRoute[1]),conversation=contexts.get(user,id);
       const context=contexts.settings(user,conversation);
       if(context.anchor||context.sources.length||context.excluded_sources.length)scope(session,'records:read');
-      if(method==='GET')return json(response,200,{context});
+      if(method==='GET')return json(response,200,{context:contextView(session,context)});
       const input=await data(request),current=store.authenticate(supplied);
       sessionOnly(current);
       if(current.user_id!==user)fail(403,'user_context_mismatch','Your account changed.');
@@ -527,7 +618,9 @@ export function createApplication({ config = configuration(), store = null, fetc
       scope(session,'messages:read');
       if(url.searchParams.get('view')==='workspace'){
         scope(session,'records:read');
-        return json(response,200,contexts.workspace(user,Object.fromEntries(url.searchParams),previewScopes));
+        const workspace=contexts.workspace(user,Object.fromEntries(url.searchParams),previewScopes);
+        return json(response,200,{...workspace,conversations:workspace.conversations.map(item=>contextView(session,item)),
+          note_work:workView(session,workspace.note_work)});
       }
       store.transaction(() => store.primaryConversation(user));
       const narrow=session.kind==='api'&&!session.scopes.includes('records:read');
@@ -544,14 +637,14 @@ export function createApplication({ config = configuration(), store = null, fetc
         const agent=agents.resolve(user,input.agent_id||'tormie');
         return contexts.topic(user,agent.id,input);
       });
-      return json(response,201,{conversation});
+      return json(response,201,{conversation:contextView(session,conversation)});
     }
     if(/^\/conversations\/[^/]+$/.test(path) && method==='PATCH'){
       scope(session,'messages:write');const input=await data(request),id=validateID(path.split('/')[2]);
       scope(session,'messages:read');
       const conversation=contexts.get(user,id);
       if(conversation.anchor || conversation.sources?.length)scope(session,'records:read');
-      return json(response,200,{conversation:store.receipt(user,'conversations:patch:'+id,key(request),input,()=>contexts.patch(user,id,input))});
+      return json(response,200,{conversation:contextView(session,store.receipt(user,'conversations:patch:'+id,key(request),input,()=>contexts.patch(user,id,input)))});
     }
     if (/^\/messages\/[^/]+\/reaction$/.test(path) && method === 'PUT') {
       scope(session, 'messages:read'); scope(session, 'messages:write');
@@ -576,7 +669,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       if(inspection[2]==='memory'){
         const items=spaces.historicalMemory(user,message);
         if(items.some(item=>item.sources?.length))scope(session,'records:read');
-        return json(response,200,{items});
+        return json(response,200,{items:memoryItemsView(session,items)});
       }
       return json(response,200,{message:provenanceView(session,message)});
     }
@@ -604,7 +697,9 @@ export function createApplication({ config = configuration(), store = null, fetc
         return json(response,200,{messages:archived,conversation_id:result.conversation_id,next_cursor:result.next_cursor});
       }
       result.work=historySession.kind==='session'||historySession.scopes.includes('records:read')?contexts.work(user,{conversationID:result.conversation_id},historySession.kind==='api'?historySession.scopes:null):[];
+      result.work=workView(historySession,result.work);
       result.messages=result.messages.map(message=>provenanceView(historySession,message));
+      result.conversation=contextView(historySession,result.conversation);
       if(session.kind==='session') {
         const conversation=result.conversation;
         // Active approvals remain reachable even after later queue-full failures.
@@ -661,7 +756,8 @@ export function createApplication({ config = configuration(), store = null, fetc
       });
       if(result.message?.sources?.length||result.conversation?.anchor||result.conversation?.sources?.length)scope(session,'records:read');
       if(result.run?.space_version!=null)scope(session,'space:read');
-      runs.wake(); return json(response, 201, result);
+      runs.wake(); return json(response, 201, {...result,conversation:contextView(session,result.conversation),
+        message:provenanceView(session,result.message),run:provenanceView(session,result.run)});
     }
     const toolDecision=path.match(/^\/runs\/([0-9a-f-]+)\/tools\/([0-9a-f-]+)\/decision$/i);
     if(toolDecision&&method==='POST') {
@@ -680,8 +776,8 @@ export function createApplication({ config = configuration(), store = null, fetc
       scope(session, 'messages:read');
       if (Number.isInteger(runInput.space_version)||runInput.context_requires_space||runInput.memory_manifest?.length) scope(session, 'space:read');
       if (row.kind === 'scheduled' || runInput.sources?.length || runInput.context_sources?.length || runInput.conversation_record_sources?.length || runInput.space_references?.length) scope(session, 'records:read');
-      if (method === 'GET') return json(response, 200, { run: runs.get(user, id) });
-      if (method === 'DELETE' || (method === 'POST' && path.endsWith('/cancel'))) return json(response, 200, { run: runs.cancel(user, id) });
+      if (method === 'GET') return json(response, 200, { run: provenanceView(session,runs.get(user, id)) });
+      if (method === 'DELETE' || (method === 'POST' && path.endsWith('/cancel'))) return json(response, 200, { run: provenanceView(session,runs.cancel(user, id)) });
     }
     if (path === '/voice/transcribe' && method === 'POST') {
       privacy.require(user,'voice_transcription');
@@ -690,7 +786,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       if ((request.headers['content-type'] || '').startsWith('application/json')) {
         scope(session, 'records:read');
         const input = await data(request);
-        asset = store.asset(user, validateID(input.asset_id)); delete asset.path;
+        asset = store.asset(user, readAssetID(input.asset_id)); delete asset.path;
       } else { asset = await putAsset(user, request); }
       const payload = { asset_id: asset.id };
       // Legacy binary callers without a key retain their existing behavior.
@@ -710,6 +806,8 @@ export function createApplication({ config = configuration(), store = null, fetc
       scope(session, 'records:read');scope(session, 'messages:read');
       const result=store.sync(user,url.searchParams.get('cursor')||'0',url.searchParams.get('limit'));
       if(session.kind==='api')result.changes=result.changes.map(change=>{
+        if(change.entity==='record' && library.isExcluded(user,change.id))return {...change,operation:'delete',data:{id:change.id}};
+        if(change.entity==='conversation')return {...change,data:contextView(session,change.data)};
         if(change.entity==='message')return {...change,data:provenanceView(session,change.data)};
         if(change.entity!=='run')return change;
         const row=store.db.prepare('SELECT input FROM runs WHERE id=? AND user_id=?').get(change.id,user);
@@ -742,10 +840,10 @@ export function createApplication({ config = configuration(), store = null, fetc
     } finally {request.releasePrivacy?.();}
   };
   let closed = false;
-  return { handle, upgrade: voiceBridge.upgrade, store, config, agents, runs, tasks, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,imagePreviews,trashCleanup,
+  return { handle, upgrade: voiceBridge.upgrade, store, library, config, agents, runs, tasks, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,imagePreviews,trashCleanup,
     async close() {
       if (closed) return; closed = true; setupSuggestions.close(); trashCleanup.close(); voiceShutdown.abort(); voiceBridge.close(); tasks.close(); agentTools.close(); remoteChat.close();
-      try { await imagePreviews.close(); await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
+      try { await library.stop(); await imagePreviews.close(); await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
       finally { store.close(); releaseInstance(); }
     } };
 }

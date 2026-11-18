@@ -8,12 +8,12 @@ const row=(label,value='',description='',action='',descriptionAttribute='')=>`<d
 const syncMarkup=device=>row('Synchronization',`<span data-device-sync>${esc(device.syncLabel||'Status unavailable')}</span>`,Number.isFinite(device.total)?Number(device.total).toLocaleString()+(device.total===1?' note':' notes'):'',button('Sync now','data-device-sync-now'),'data-device-total')+`<p class="as-note as-error" data-device-error ${device.error?'':'hidden'}>${esc(device.error)}</p>`+button('Review '+Number(device.needsReview||0)+(device.needsReview===1?' note':' notes'),'data-device-review '+(device.needsReview?'':'hidden'));
 const description={general:'A few preferences for this Mac.',account:'Your identity and workspace, in one place.',security:'Choose how you sign in to Tormie.',privacy:'You decide what Tormie can process.',advanced:'Connection details and tools for this device.'};
 
-export function settingsSections(device){
- return [...(device?[['general','General']]:[]),['account','Account'],['security','Security'],['devices','Devices'],['privacy','Privacy'],['advanced','Advanced']];
+export function settingsSections(device,libraryAvailable=false){
+ return [...(device?[['general','General']]:[]),['account','Account'],['security','Security'],['devices','Devices'],['privacy','Privacy'],...(libraryAvailable?[['library','Library']]:[]),['advanced','Advanced']];
 }
 
-export function accountSettingsMarkup({section,user,session,config,onboarding,busy,message,messageKind,canLink,embedded,hasSignOut,device,passwordOpen,guideOpen,hasDeviceTools,identity,loading,loadError,guideReady,devicesState,privacyState,deletionState}){
- const sections=settingsSections(device),title=sections.find(([id])=>id===section)?.[1]||'Account',providers=user?.providers||[];
+export function accountSettingsMarkup({section,user,session,config,onboarding,busy,message,messageKind,canLink,embedded,hasSignOut,device,passwordOpen,guideOpen,hasDeviceTools,identity,loading,loadError,guideReady,devicesState,privacyState,deletionState,libraryAvailable,libraryState}){
+ const sections=settingsSections(device,libraryAvailable),title=sections.find(([id])=>id===section)?.[1]||'Account',providers=user?.providers||[];
  let body='';
  if(!user&&section!=='general'&&section!=='advanced'){
   body=`<div class="as-empty">${loading?'<div class="as-loading" aria-hidden="true"><span></span><span></span></div>':''}<p>${loading?'Opening your settings…':'Account details are unavailable right now.'}</p></div>${device?syncMarkup(device):''}${hasSignOut?`<div class="as-account-footer">${button('Sign out','data-settings-signout')}</div>`:''}`;
@@ -29,6 +29,11 @@ export function accountSettingsMarkup({section,user,session,config,onboarding,bu
   body=privacyMarkup(privacyState);
  }else if(section==='devices'){
   body=devicesMarkup(devicesState);
+ }else if(section==='library'){
+  const {enabled,agent_read_enabled,loading:libraryLoading,error}=libraryState;
+  const control=typeof enabled==='boolean'?button(enabled?'On':'Off',`id="as-library-organize" data-library-organize role="switch" aria-checked="${enabled}" aria-label="Automatically organize new text notes"`):'';
+  const agentControl=typeof enabled==='boolean'?button(agent_read_enabled?'On':'Off',`id="as-library-agent" data-library-agent role="switch" aria-checked="${!!agent_read_enabled}" aria-label="Use Library in Agent replies"`):'';
+  body=`<section class="as-group">${row('Automatically organize new text notes','','Applies to new text notes saved to this account.',control)}${row('Use Library in Agent replies','','Agents can look up organized entries when they answer.',agentControl)}${libraryLoading?'<p class="as-note" role="status">Reading Library settings…</p>':''}${error?`<p class="as-note as-error" role="status">${esc(error)}</p>${button('Retry Library settings','data-library-settings-retry')}`:''}</section>`;
  }else if(section==='security'){
   body=`<section class="as-group" aria-label="Password"><h3>Password</h3>${row('Email and password','',providers.includes('email')?'Update the password you use to sign in.':'Add a password for your email address.',button(providers.includes('email')?'Change password':'Add a password',`id="as-password-toggle" data-password-toggle aria-expanded="${passwordOpen}"`))}${passwordOpen?`<form data-password-form class="as-password-form"><label>New password<input name="password" type="password" autocomplete="new-password" minlength="6" maxlength="1024" aria-label="New password" required></label><label>Confirm password<input name="confirmation" type="password" autocomplete="new-password" minlength="6" maxlength="1024" aria-label="Confirm password" required></label><p class="as-note">At least 6 characters. Passwords are never saved in local drafts.</p><div class="as-form-actions">${button('Cancel','data-password-cancel')}<button class="as-primary" type="submit" ${busy?'disabled':''}>${busy?'Saving…':'Save password'}</button></div></form>`:''}</section>
    <section class="as-group" aria-label="Linked sign-in methods"><h3>Sign-in methods</h3>${providers.includes('email')?row('Email','<span class="as-connected">Connected</span>'):''}${['google','apple'].map(provider=>providers.includes(provider)?row(providerName(provider),'<span class="as-connected">Connected</span>'):config?.auth?.providers?.[provider]?row(providerName(provider),'','',button('Link '+providerName(provider),`data-link-provider="${provider}" ${busy||!canLink?'disabled':''}`)):'').join('')}<p class="as-note">Use the same verified email to link a method: ${esc(user.email)}.</p>${canLink?'':'<p class="as-note">Linking is unavailable in this client or service configuration.</p>'}</section>

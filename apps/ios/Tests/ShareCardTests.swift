@@ -16,6 +16,12 @@ import Foundation
     precondition(ShareCardDocument.messages([omitted], selected: []).blocks.isEmpty)
     let record = ServiceRecord(id: "record", text: first.text, kind: "text", capturedAt: first.createdAt, version: 1)
     precondition(ShareCardDocument.record(record).copyText == first.text)
+    let entry = LibraryEntry(id: "selected-entry", type: "film.watch", revision: 1, summary: "Watched a synthetic film.",
+      occurredAt: first.createdAt, evidenceKind: "direct_experience",
+      entities: [LibraryEntity(id: "synthetic-film", type: "film", name: hidden, revision: 1)],
+      source: LibrarySource(recordID: "source-note", version: 2, coordinate: "original_text", sourceHash: "synthetic-hash", quote: hidden))
+    let entryDocument = ShareCardDocument.libraryEntry(entry)
+    precondition(entryDocument.copyText == entry.summary && entryDocument.date == nil && entryDocument.images.isEmpty)
     precondition(ShareCardStyle.allCases.count == 8 && ShareCardFormat.allCases.count == 4)
     precondition(ShareCardFormat.story.height == 1920)
     precondition(ShareCardOptions().format == .auto && ShareCardOptions().textSize == 0)

@@ -29,6 +29,7 @@ function inspectedReferences(name, result) {
     .filter(item=>object(item) && typeof item.text === 'string').map(exact).filter(Boolean);
   if (name === 'tormie_context_build') return array(data.evidence)
     .filter(item=>object(item) && typeof (item.text ?? item.preview) === 'string').map(exact).filter(Boolean);
+  if (name === 'tormie_library_recall') return array(data.evidence).map(item=>reference(item.source)).filter(Boolean);
   return [];
 }
 
@@ -45,7 +46,7 @@ export function projectCitationSources({sources = [],input,remotePayload,remoteC
   if (!known) return undefined;
   const inspected=[...explicit];
   for (const request of array(input.tool_state?.requests)) {
-    if (!object(request) || !['tormie-cards','tormie_cards'].includes(request.connection_id) || request.status !== 'complete') continue;
+    if (!object(request) || !['tormie-cards','tormie_cards','tormie-library'].includes(request.connection_id) || request.status !== 'complete') continue;
     inspected.push(...inspectedReferences(request.tool,request.result));
   }
   if (input.remote_chat === true) {

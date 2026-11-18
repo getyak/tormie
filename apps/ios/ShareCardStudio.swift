@@ -64,12 +64,14 @@ struct ShareCardStudio: View {
                 if !document.images.isEmpty { Toggle("Include photos", isOn: $options.includesImages).frame(minHeight: 44) }
                 VStack(alignment: .leading, spacing: 0) {
                   Text("Information").font(.caption).foregroundStyle(.secondary)
-                  Toggle("Record date", isOn: $options.showsDate).frame(minHeight: 44)
+                  if document.title != "Library entry" { Toggle("Record date", isOn: $options.showsDate).frame(minHeight: 44) }
                   Toggle("Tormie signature", isOn: $options.showsSignature).frame(minHeight: 44)
-                  Toggle("Record time", isOn: $options.showsTime).frame(minHeight: 44)
+                  if document.title != "Library entry" { Toggle("Record time", isOn: $options.showsTime).frame(minHeight: 44) }
                   Toggle("Selection count", isOn: $options.showsCount).frame(minHeight: 44)
-                  Text("Only the selected original’s date, time and count.")
-                    .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                  if document.title != "Library entry" {
+                    Text("Only the selected original’s date, time and count.")
+                      .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                  }
                 }
               }.padding(.top, 8)
             }
@@ -97,7 +99,11 @@ struct ShareCardStudio: View {
           if document.hasContent {
             HStack(spacing: 24) {
               Menu {
-                Button(copied ? "Copied" : "Copy text") { UIPasteboard.general.string = document.copyText; copied = true }
+                Button(copied ? "Copied" : "Copy text") {
+                  guard isCurrent() else { return }
+                  UIPasteboard.general.string = document.copyText
+                  copied = true
+                }
                   .disabled(!document.hasWords)
                 if (layout?.ranges.count ?? 0) > 1 {
                   Button("Share all \(layout?.ranges.count ?? 0) pages") { prepareExport(all: true) }

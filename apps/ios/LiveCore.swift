@@ -92,6 +92,9 @@ struct RecordWritingDraft: Codable, Sendable {
   var context: RecordCaptureContext
   var attachmentID: UUID? = nil
 }
+enum CaptureRoute: String, Codable, Sendable {
+  case resolve, records, library
+}
 struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   var id = UUID()
   var text: String
@@ -111,6 +114,8 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   // Older queues and recovered originals without a choice remain opt-out.
   var askFeedback: Bool? = nil
   var captureContext: RecordCaptureContext? = nil
+  // Old queue entries have no route and keep using the original Records API.
+  var route: CaptureRoute? = nil
   func canUndo(at now: Date) -> Bool { localMedia != nil && notBefore.map { $0 != .distantFuture && now < $0 } == true }
 }
 struct CaptureOutbox: Codable, Sendable {

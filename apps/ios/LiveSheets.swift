@@ -634,6 +634,13 @@ struct LiveRecordDetail: View {
             WorkspaceStateView(kind: .loading, title: "Saving this version…", compact: true)
           }
           if !editing {
+            if store.config?.capabilities.sharedLibrary == true, detailOwner == store.identity,
+              let epoch = store.connectionOwnerEpoch {
+              NavigationLink {
+                LibraryOrganizationDetail(access: LibraryAccess(store: store, epoch: epoch), record: current)
+              } label: { Label("Library organization", systemImage: "books.vertical") }
+                .frame(minHeight: 44).accessibilityIdentifier("record-library-organization")
+            }
             if let owner = detailOwner, owner == store.identity {
               Button("Remind Me", systemImage: "bell") {
                 if let account = try? SystemCaptureAccount(origin: owner.origin, userID: owner.userID) {

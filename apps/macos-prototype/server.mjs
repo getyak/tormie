@@ -356,7 +356,11 @@ async function execute(run, ownerStore) {
     const epoch=account.epoch;
     await account.signedInRequest('card-tools/validate',{method:'POST',body:{scope:{kind:'selected',refs:run.delegation.sources.map(({record_id,version})=>({record_id,version}))},refs:run.delegation.sources.map(({record_id,version,source_hash})=>({record_id,version,source_hash}))}},epoch);
     if(store!==ownerStore||!account.current(epoch,ownerStore))throw error('The delegated account changed.',409);
-  }else if(!thread.direct)await cards.waitForSource(ownerStore,{run,epoch:account.epoch});
+  }else if(!thread.direct){
+    const epoch=account.epoch;
+    await cards.waitForSource(ownerStore,{run,epoch});
+    await cards.validateAnchor(ownerStore,{run,epoch,isCurrent:()=>run.status==='starting'});
+  }
   if (run.status !== 'starting') return;
   capabilityRuntime.begin(run, ownerStore, account.epoch); publish(ownerStore);
   const historyEpoch=account.epoch;
@@ -736,7 +740,8 @@ async function route(method, path, input, query, context) {
     const authored = Object.hasOwn(input,'recipient_agent_ids') ? authoredRecipients(input.text,input,store.data.agents,{piConnected:host.connected,accountConnected:account.status==='signed_in',harnesses}) : null;
     const receipt = String(input.receipt || randomUUID());
     if(!receipt||receipt.length>150)throw error('Use a stable capture identity.');
-    const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,...(input.capture_intent==='feedback'?{capture_intent:'feedback'}:{}),authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
+    const organizeInLibrary = input.organizeInLibrary === true;
+    const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,...(input.capture_intent==='feedback'?{capture_intent:'feedback'}:{}),...(organizeInLibrary?{organizeInLibrary:true}:{}),authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
     const prior=Object.hasOwn(store.data.captureReceipts||{},receipt)?store.data.captureReceipts[receipt]:null;
     if(prior){
       if(prior.requestHash?prior.requestHash!==requestHash:prior.textHash!==createHash('sha256').update(String(input.text||'')).digest('hex'))throw error('This send identity was used for another draft.',409);
@@ -750,7 +755,7 @@ async function route(method, path, input, query, context) {
     if(store.data.reinstallDraft?.text===input.text)delete store.data.reinstallDraft;
     // queueCapture commits the original and outbox before notifying. A local
     // capture needs that same durable boundary, once, before any Agent runs.
-    if (account.status === 'signed_in') account.queueCapture(record); else publish();
+    if (account.status === 'signed_in') account.queueCapture(record, 'macos', organizeInLibrary); else publish();
     const recipients = new Set(authored ? authored.envelope.recipient_agent_ids : input.reception === 'none' ? [] : Array.isArray(input.agentIds) ? input.agentIds : []);
     for (const agent of store.data.agents.filter(agent => !authored && agent.enabled && input.reception !== 'none' && input.reception !== 'manual')) {
       if (agent.routing === 'all' || (agent.routing === 'tags' && agent.tags.some(tag => recordTags(record.text).has(tag)))) recipients.add(agent.id);

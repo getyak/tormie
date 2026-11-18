@@ -95,6 +95,7 @@ targets:
       - path: CaptureDelivery.swift
       - path: ChatAttachmentPicker.swift
       - path: LiveWorkspace.swift
+      - path: LibraryViews.swift
       - path: LiveChatComposer.swift
       - path: ChatComposerVoice.swift
       - path: ChatComposerEmoji.swift

@@ -239,6 +239,7 @@ export class ConversationContexts {
  }
  work(user,{recordIDs,conversationID,transient=false,includeDiscussed=false}={},previewScopes) {
   const where=['r.user_id=?'],args=[user];
+  if(previewScopes)where.push(this.store.agentSourcePredicate('rec'));
   if(recordIDs) {
    if(!Array.isArray(recordIDs)||!recordIDs.length||recordIDs.length>50) fail(400,'invalid_record_ids','Choose one to fifty record IDs.');
    recordIDs.forEach(id=>validateID(id));

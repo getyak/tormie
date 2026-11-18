@@ -74,7 +74,7 @@ export function createCardMenu({getIdentity,onAction,icon=()=>'',unavailable=()=
  }
  function openMore(){
   if(!current())return close();if(sub){sub.remove();sub=null;moreButton.setAttribute('aria-expanded','false');return;}
-  sub=document.createElement('div');sub.className='card-menu card-menu-sub';sub.role='menu';sub.setAttribute('aria-label','More note actions');sub.addEventListener('keydown',keydown);sub.append(...more.map(item));document.body.append(sub);position(sub,moreButton.getBoundingClientRect(),true);moreButton.setAttribute('aria-expanded','true');items(sub)[0]?.focus();
+  sub=document.createElement('div');sub.className='card-menu card-menu-sub';sub.role='menu';sub.setAttribute('aria-label','More note actions');sub.addEventListener('keydown',keydown);sub.append(...more.map(item));if(record.canOpenLibrary)sub.append(item(['library','View in Library','library']));document.body.append(sub);position(sub,moreButton.getBoundingClientRect(),true);moreButton.setAttribute('aria-expanded','true');items(sub)[0]?.focus();
  }
  function open({anchor:entrance,record:value,resolveAnchor:resolve}){
   if(main&&anchor===entrance)return close({focus:true});close();if(!entrance?.isConnected||!value)return;

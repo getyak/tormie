@@ -47,9 +47,10 @@ export class RecordTrash {
       DO UPDATE SET deleted_at=excluded.deleted_at,expires_at=excluded.expires_at,restored_at=NULL,purged_at=NULL WHERE record_trash.user_id=excluded.user_id`).run(id,user,deletedAt,expiresAt);
     return {deleted_at:deletedAt,expires_at:expiresAt};
   }
-  list(user,{limit=60,cursor=null}={}){
+  list(user,{limit=60,cursor=null}={},{agent=false}={}){
     limit=boundedLimit(limit);
     const where=['t.user_id=?','r.user_id=t.user_id','r.deleted_at=t.deleted_at','t.restored_at IS NULL','t.purged_at IS NULL','t.expires_at>?'];
+    if(agent)where.push(this.store.agentSourcePredicate('r'));
     const args=[user,this.now()];
     const total=this.store.db.prepare(`SELECT count(*) n FROM record_trash t JOIN records r ON r.id=t.record_id WHERE ${where.join(' AND ')}`).get(...args).n;
     if(cursor){

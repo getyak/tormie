@@ -7,10 +7,12 @@ import {createCapabilitySettings} from './capability-settings.mjs';
 
 /** Passwords exist only in the submitted form/request. Provider authorization
  * and native completion are host-owned; this module never handles OAuth tokens. */
-export function createAccountSettings({ root, request, getIdentity, drafts, linkProvider, onNavigate = () => {}, onClose, openExternal, embedded=false, onSignOut, deviceSettings, onDeviceTools }) {
+export function createAccountSettings({ root, request, getIdentity, drafts, linkProvider, onNavigate = () => {}, onClose, openExternal, embedded=false, onSignOut, deviceSettings, onDeviceTools, capabilities }) {
   let identity = null, disposed = false, revision = 0, config = null, session = null, onboarding = null, busy = false, message = '', messageKind = '', mutation = null, storage = drafts;
   let privacy=null,privacyDraft=null,privacyLoading=false,privacyError='',privacyReviewRequired=false,deleteOpen=false,deleteError='',navigationObserver=null;
   let section='account',passwordOpen=false,guideOpen=false,loading=false,loadError='',guideReady=false;
+  let libraryState={enabled:null,loading:false,error:''};
+  const libraryAvailable=()=>config?.capabilities?.shared_library===true||(!config&&capabilities?.shared_library===true);
   let devices=null,devicesLoading=false,devicesError='',confirmation=null,devicesVersion=0,lastDeviceAttempt=0,confirmationFocus='';
   const capabilitySettings=createCapabilitySettings({request:(path,extra)=>call(path,extra),getIdentity,openExternal});
   const options = () => ({ identity: structuredClone(identity), expectedUserID: identity?.userId, expectedOrigin: identity?.origin, expectedGeneration: identity?.generation });
@@ -74,7 +76,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     const historyOpen=sameSection&&root.querySelector('.ad-history details')?.open;
     const disclosureOpen=sameSection?[...root.querySelectorAll('details[data-settings-disclosure][open]')].map(node=>node.dataset.settingsDisclosure):[];
     const user=session?.user,device=deviceSettings?.read();
-    clearSecrets();root.innerHTML=accountSettingsMarkup({section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
+    clearSecrets();root.innerHTML=accountSettingsMarkup({libraryAvailable:libraryAvailable(),libraryState,section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
     if(focus)root.querySelector('#'+CSS.escape(focus))?.focus({preventScroll:true});
     if(historyOpen&&root.querySelector('.ad-history details'))root.querySelector('.ad-history details').open=true;
     for(const id of disclosureOpen){const detail=root.querySelector('[data-settings-disclosure="'+CSS.escape(id)+'"]');if(detail)detail.open=true;}
@@ -82,7 +84,21 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     const navigation=root.querySelector('.as-nav'),selected=root.querySelector('#as-nav-'+section);
     navigationObserver?.disconnect();
     if(navigation&&selected){if(navScroll!==null)navigation.scrollLeft=navScroll;else revealCategory();let width=navigation.clientWidth,height=navigation.clientHeight;navigationObserver=new ResizeObserver(()=>{if(width!==navigation.clientWidth||height!==navigation.clientHeight){width=navigation.clientWidth;height=navigation.clientHeight;revealCategory();}});navigationObserver.observe(navigation);}
-    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device).some(([id])=>id===next))return;section=next;passwordOpen=false;guideOpen=false;confirmation=null;deleteOpen=false;deleteError='';message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});if(section==='devices')void loadDevices();if(section==='privacy')void loadPrivacy();});
+    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device,libraryAvailable()).some(([id])=>id===next))return;section=next;passwordOpen=false;guideOpen=false;confirmation=null;deleteOpen=false;deleteError='';message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});if(section==='devices')void loadDevices();if(section==='privacy')void loadPrivacy();if(section==='library')void loadLibrary();});
+    bind('[data-library-settings-retry]','click',()=>loadLibrary());
+    const updateLibrary = field => act(async token=>{
+      if(typeof libraryState.enabled!=='boolean'||!libraryAvailable())return;
+      const next=!libraryState[field];
+      try {
+        const result=await call('/library/settings',{method:'PATCH',body:{[field]:next}},token);
+        if(result[field]!==next)throw new Error('The Library setting was not confirmed.');
+        libraryState={...libraryState,...result,loading:false,error:''};status('Saved.');
+      } catch {
+        if(valid(token)){await loadLibrary();if(valid(token))status('The change was not confirmed.','error');}
+      }
+    });
+    bind('[data-library-organize]','click',()=>updateLibrary('enabled'));
+    bind('[data-library-agent]','click',()=>updateLibrary('agent_read_enabled'));
     bind('[data-privacy-refresh]','click',()=>loadPrivacy());
     bind('[data-privacy-form] input','change',(_,node)=>{
       const form=node.form;if(!privacy||busy||privacyLoading||!form?.isConnected||!root.contains(form)||form.dataset.disclosureVersion!==privacy.disclosure.version)return;
@@ -177,6 +193,19 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     bind('[data-guide-restart]', 'click', () => act(token => updateGuide({ restart: true }, token)));
     bind('[data-guide-skip]', 'click', () => act(token => updateGuide({ status: 'skipped', step: 'finish' }, token)));
   }
+  async function loadLibrary(){
+    if(!valid()||!libraryAvailable()||libraryState.loading)return;
+    const token=revision;
+    libraryState={enabled:null,loading:true,error:''};render();
+    try {
+      const result=await call('/library/settings',{},token);
+      if(typeof result.enabled!=='boolean')throw new Error('Invalid Library setting.');
+      if(valid(token))libraryState={enabled:result.enabled,agent_read_enabled:result.agent_read_enabled===true,loading:false,error:''};
+    } catch {
+      if(valid(token))libraryState={enabled:null,loading:false,error:'Library settings could not load.'};
+    }
+    if(valid(token)&&section==='library')render();
+  }
   async function loadPrivacy(){
     if(!valid()||privacyLoading)return;const token=revision;privacyLoading=true;privacyError='';render();
     try{const next=validatePrivacy(await call('/privacy',{},token),identity.userId);if(valid(token)){const draft=privacyDraft,sameVersion=draft?.version===next.disclosure.version;if(draft&&!sameVersion)privacyReviewRequired=true;privacyDraft={version:next.disclosure.version,ai:sameVersion&&draft.editedAi?draft.ai:next.ai_processing,voice:sameVersion&&draft.editedVoice?draft.voice:next.voice_transcription,editedAi:!!(sameVersion&&draft.editedAi&&draft.ai!==next.ai_processing),editedVoice:!!(sameVersion&&draft.editedVoice&&draft.voice!==next.voice_transcription)};privacy=next;}}
@@ -204,8 +233,9 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     identity = workspaceIdentity(getIdentity()); revision++; const token = revision;
     if (!identity) { root.replaceChildren(); root.textContent = 'Sign in to open Account.'; return; }
     privacy=null;privacyLoading=false;privacyError='';privacyReviewRequired=false;
+    libraryState={enabled:null,loading:false,error:''};
     devicesVersion++;devices=null;devicesLoading=false;devicesError='';confirmation=null;
-    section=settingsSections(deviceSettings).some(([id])=>id===(detail.section||section))?(detail.section||section):'account';passwordOpen=false;guideOpen=false;storage = drafts.forIdentity?.(identity) || drafts; busy = false; message = '';loadError='';loading=true;guideReady=false;session = null; config = null; onboarding = null; render();
+    section=settingsSections(deviceSettings,libraryAvailable()||detail.section==='library').some(([id])=>id===(detail.section||section))?(detail.section||section):'account';passwordOpen=false;guideOpen=false;storage = drafts.forIdentity?.(identity) || drafts; busy = false; message = '';loadError='';loading=true;guideReady=false;session = null; config = null; onboarding = null; render();
     const [configuration,account,progress,retry]=await Promise.allSettled([call('/config',{},token),call('/auth/session',{},token),call('/onboarding',{},token),storage.read('account-settings-onboarding-request')]);
     if(!valid(token))return;
     const unavailable=[];
@@ -220,7 +250,8 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     if(progress.status==='fulfilled')onboarding=progress.value.onboarding;else unavailable.push('Getting started');
     guideReady=progress.status==='fulfilled'&&retry.status==='fulfilled';
     if(retry.status==='fulfilled')mutation=retry.value;else unavailable.push('Guide recovery');
-    loading=false;loadError=unavailable.length?unavailable.join(', ')+' unavailable. You can retry without leaving Settings.':'';message=loadError;messageKind=loadError?'error':'';render();if(section==='devices'&&session?.user)await loadDevices();if(section==='privacy'&&session?.user)await loadPrivacy();
+    if(section==='library'&&!libraryAvailable())section='account';
+    loading=false;loadError=unavailable.length?unavailable.join(', ')+' unavailable. You can retry without leaving Settings.':'';message=loadError;messageKind=loadError?'error':'';render();if(section==='devices'&&session?.user)await loadDevices();if(section==='privacy'&&session?.user)await loadPrivacy();if(section==='library'&&session?.user)await loadLibrary();
   }
   return { open, refresh: open, dispose() { if (disposed) return;capabilitySettings.dispose(); disposed = true; revision++; clearInterval(monitor);clearInterval(deviceMonitor);clearTransient();clearSecrets(); root.replaceChildren(); } };
 }

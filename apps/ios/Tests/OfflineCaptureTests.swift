@@ -381,6 +381,50 @@ extension WorkspaceDisk {
     }
     intentStore.pause(); intentRestart.pause(); enabledStore.pause(); disabledLater.pause(); oldQueue.pause(); mediaIntent.pause()
 
+    let libraryCache = WorkspaceCache(root: root.appendingPathComponent("library-capture"))
+    let libraryDisk = WorkspaceDisk(cache: libraryCache)
+    let libraryStore = makeStore("library-capture", disk: libraryDisk)
+    libraryStore.syncing = true
+    libraryStore.recordDraft = "Synthetic Library lost acknowledgement"
+    check(await libraryStore.saveRecord(), "The Library-capable app journals a note before capability discovery")
+    check(try await libraryDisk.load(identity: owner)?.pending.items.first?.route == .resolve,
+      "The unsent note waits to choose a route when connectivity returns")
+    let savedLibraryID = libraryStore.pending[0].id.uuidString.lowercased()
+    _ = try await control("library-on")
+    libraryStore.syncing = false
+    await libraryStore.flush()
+    let libraryCheckpoint = try await libraryDisk.load(identity: owner)!
+    check(libraryCheckpoint.pending.items.first?.route == .library && libraryCheckpoint.pending.items.first?.frozenBody != nil,
+      "The Library route and body are both durable after a lost acknowledgement")
+    libraryStore.pause()
+
+    _ = try await control("library-off")
+    let restartedLibrary = makeStore("library-capture", disk: WorkspaceDisk(cache: libraryCache))
+    restartedLibrary.state = libraryCheckpoint
+    await restartedLibrary.discoverConfiguration()
+    await restartedLibrary.flush()
+    let libraryAttempts = (try await control("status")["capture_routes"] as! [[String: String]]).filter { $0["id"] == savedLibraryID }
+    check(libraryAttempts.count == 2 && libraryAttempts.allSatisfy { $0["path"] == "/api/v1/library/captures" && $0["key"] == savedLibraryID },
+      "The original and idempotency key survive a relaunch and capability change on the exact same Library route")
+    check(restartedLibrary.pending.isEmpty && restartedLibrary.records.contains { $0.id == savedLibraryID },
+      "The replay acknowledges the saved original without requiring the organization to finish")
+    var citedVersion = LibrarySource(recordID: "8b29ec75-4651-4fd4-b9b3-ab158a3f3349", version: 1,
+      coordinate: "original_text", sourceHash: "synthetic-hash", quote: "verified excerpt")
+    let libraryClient = restartedLibrary.client!
+    let source = try await libraryClient.librarySource(citedVersion)
+    check(source.text == "First synthetic original with a verified excerpt.",
+      "Library source opens the complete cited revision after the record was edited")
+    citedVersion.version = 2
+    let mismatched = try? await libraryClient.librarySource(citedVersion)
+    check(mismatched == nil, "A mismatched source quote never falls back to the current note")
+    let preferences = try await libraryClient.librarySettings()
+    check(preferences.enabled && preferences.agentReadEnabled == false, "Library settings distinguish organization from Agent read opt-in")
+    let optedIn = try await libraryClient.setLibraryPreference(.agentReplies, enabled: true)
+    check(optedIn.enabled && optedIn.agentReadEnabled == true, "Agent read opt-in preserves organization")
+    let pausedOrganization = try await libraryClient.setLibraryPreference(.organization, enabled: false)
+    check(!pausedOrganization.enabled && pausedOrganization.agentReadEnabled == true, "Turning off organization preserves Agent read opt-in")
+    restartedLibrary.pause()
+
     let returning = makeStore("returning")
     returning.syncing = true; returning.recordDraft = "Synthetic automatic recovery"
     _ = await returning.saveRecord(); returning.syncing = false

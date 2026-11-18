@@ -505,32 +505,7 @@ struct AccountWorkspace: View {
     .onChange(of:store.requestedProcessingPrivacy) { _, requested in
       if requested { stopVoiceForNavigation();sheet = .privacy;store.requestedProcessingPrivacy=false }
     }
-    .sheet(item: $sheet, onDismiss: { consumePendingEntry() }) { item in
-      switch item {
-      case .capture:
-        LiveCaptureSheet(store: store).presentationDetents([.medium, .large])
-      case .attachment:
-        LiveCaptureSheet(store: store, startWithAttachment: true).presentationDetents([.medium, .large])
-      case .photos:
-        LiveCaptureSheet(store: store, startWithPhotos: true).presentationDetents([.medium, .large])
-      case .video: VideoDiarySheet(store: store)
-      case .voice: LiveVoiceSheet(store: store)
-      case .settings: LiveSettings(store: store).environment(\.dynamicTypeSize, typeSize)
-      case .privacy: NavigationStack { PrivacyAccountSettings(store: store, processingOnly: true) }
-      case .trash: RecordTrashSheet(store: store)
-      case .agentSpace(let agentID): TormieAgentSpace(store: store, agentID: agentID).environment(\.dynamicTypeSize, typeSize)
-      case .conversationAgents:
-        ConversationAgentPicker(store: store, onSelected: { changePage(1) }, onOpenSpace: { sheet = store.selectedAgentSettings })
-          .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
-      case .connections: AgentConnectionsSheet(store: store)
-      case .captureDrafts: CaptureDraftLibrary(store: store)
-      case .search:
-        LiveSearch(store: store, onSelect: { record in
-          sheet = nil
-          reference(record)
-        })
-      }
-    }
+    .sheet(item: $sheet, onDismiss: { consumePendingEntry() }) { workspaceSheet($0) }
     .sheet(item: $editingRecord, onDismiss: { consumePendingEntry() }) { record in
       LiveRecordEditor(store: store, record: record).presentationDragIndicator(.visible)
     }
@@ -569,7 +544,7 @@ struct AccountWorkspace: View {
     }
     .sheet(isPresented: $reviewVoice, onDismiss: { consumePendingEntry() }) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
   }
-  var body: some View {
+  private var workspaceCaptureLifecycle: some View {
     workspacePresentation.task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.identity, client: store.client, liveCaptionsAvailable: store.canUseLiveCaptions) }
     .onChange(of: tab) { _, next in stopVoiceForNavigation(); store.setChatVoiceActive(next == 1 && scenePhase == .active); controls.restoreDock?.cancel(); restoreControls() }
     .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
@@ -582,7 +557,9 @@ struct AccountWorkspace: View {
     .onChange(of: voiceActive) { _, active in
       if !active { controls.dock.holdsPosition = false; voiceHolding = false; voiceLocked = false }
     }
-    .onChange(of: scenePhase) { _, next in
+  }
+  var body: some View {
+    workspaceCaptureLifecycle.onChange(of: scenePhase) { _, next in
       store.setChatVoiceActive(next == .active && tab == 1)
       if next != .active { stopVoiceForNavigation(); focusedRecord = nil; Task { await store.saveWritingDraft() } }
     }
@@ -595,6 +572,34 @@ struct AccountWorkspace: View {
     }
     .onChange(of: tab) { old, new in if old != new { focusedRecord = nil } }
     .onDisappear { controls.restoreDock?.cancel(); voiceStartTask?.cancel(); voiceCapture.stop(); chatVoice.interrupt(); store.setChatVoiceActive(false) }
+  }
+  @ViewBuilder private func workspaceSheet(_ item: WorkspaceSheet) -> some View {
+    switch item {
+    case .capture:
+      LiveCaptureSheet(store: store).presentationDetents([.medium, .large])
+    case .attachment:
+      LiveCaptureSheet(store: store, startWithAttachment: true).presentationDetents([.medium, .large])
+    case .photos:
+      LiveCaptureSheet(store: store, startWithPhotos: true).presentationDetents([.medium, .large])
+    case .video: VideoDiarySheet(store: store)
+    case .voice: LiveVoiceSheet(store: store)
+    case .settings: LiveSettings(store: store).environment(\.dynamicTypeSize, typeSize)
+    case .privacy: NavigationStack { PrivacyAccountSettings(store: store, processingOnly: true) }
+    case .trash: RecordTrashSheet(store: store)
+    case .library(let epoch):
+      SharedLibrarySheet(access: LibraryAccess(store: store, epoch: epoch))
+    case .agentSpace(let agentID): TormieAgentSpace(store: store, agentID: agentID).environment(\.dynamicTypeSize, typeSize)
+    case .conversationAgents:
+      ConversationAgentPicker(store: store, onSelected: { changePage(1) }, onOpenSpace: { sheet = store.selectedAgentSettings })
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
+    case .connections: AgentConnectionsSheet(store: store)
+    case .captureDrafts: CaptureDraftLibrary(store: store)
+    case .search:
+      LiveSearch(store: store, onSelect: { record in
+        sheet = nil
+        reference(record)
+      })
+    }
   }
   @ViewBuilder private var recordFocusOverlay: some View {
       if let item = focusedRecord, let owner = focusedIdentity, owner == store.identity {
@@ -649,6 +654,10 @@ struct AccountWorkspace: View {
             Button("Unsent captures", systemImage: "tray") { sheet = .captureDrafts }
           }
           Divider()
+          if store.config?.capabilities.sharedLibrary == true, let epoch = store.connectionOwnerEpoch {
+            Button("Library", systemImage: "books.vertical") { sheet = .library(epoch) }
+              .accessibilityIdentifier("workspace-library")
+          }
           if store.supportsRecordTrash {
             Button("Trash", systemImage: "trash") { sheet = .trash }
               .accessibilityIdentifier("workspace-trash")
