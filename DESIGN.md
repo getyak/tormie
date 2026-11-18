@@ -1,5 +1,7 @@
 # Tormie design baseline
 
+The November 18 shared account workspace brings the Web Notes surface closer to the Mac app. Notes, Conversations and Tags use compact rows with sage selection. The account footer shows one line and collapses to the account avatar. More opens beside its trigger when space allows and fits inside a narrow drawer. The writing toolbar groups formatting and media, with a separate Save control and a dedicated search field below. The toolbar reflows to fit the writing column, including when someone resizes the sidebar. Use translucent material for the floating menu and opaque paper for the editor and saved originals.
+
 The November 16 native Agent Space refinement shows one identity header for a single Agent and compact horizontal entries when multiple Agents are available. The roster sits in the page layout; long content scrolls above Continue. See [implementation and verification](docs/agent-space-layout-2026-11-16.md).
 
 The November 15 iPhone Connect Apps direction uses native search, quiet horizontal category controls and concise service rows with a reachable Connect action. Verified account connections have their own manager; exact Agent permissions remain an explicit next step. Initial loading, failed reads and successful empty lists are visually distinct. The scope is third-party services and custom MCP over the existing broker; see [the design](docs/superpowers/specs/2026-11-15-ios-connect-apps-design.md) for lifecycle and verification boundaries.

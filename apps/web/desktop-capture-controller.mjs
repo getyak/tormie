@@ -10,11 +10,15 @@ import {findMentionQuery,selectMention,reconcileMentions,validateMentionEnvelope
 export function createDesktopCapture({root,host,onSaved=()=>{},onDiscuss=()=>{},onError=()=>{}}){
  const identity=workspaceIdentity(host.getIdentity()),owner=identityKey(identity),key='desktop-capture-v1:'+(host.composerID||'main');
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
- let disposed=false,text='',revision=0,writes=Promise.resolve(),submission=null,saving=false,ready=false,recipients=[],mediaState={},sourceMode=true,mentionQuery=null,mentionIndex=0,composing=false,recipient='',mediaSignature='[]';
+ let disposed=false,text='',revision=0,writes=Promise.resolve(),submission=null,saving=false,ready=false,recipients=[],mediaState={},sourceMode=true,mentionQuery=null,mentionIndex=0,composing=false,recipient='',mediaSignature='[]',attachmentCount=0;
  let envelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};
  root.inert=true;
- root.innerHTML='<section id="captureForm" class="capture" aria-label="Capture a note"><div data-capture-editor></div><div data-capture-media></div><div class="capture-footer"><div class="capture-tools" role="toolbar" aria-label="Note tools"></div><label class="desktop-capture-recipient"><span>After saving</span> <select aria-label="After saving"><option value="">Save only</option></select></label><button type="button" class="capture-save" data-capture-save>Save</button></div><p data-capture-status role="status"></p></section>';
+ root.innerHTML='<section id="captureForm" class="capture" aria-label="Capture a note"><div data-capture-editor></div><div data-capture-media></div><div class="capture-footer"><div class="capture-tools" role="group" aria-label="Note tools"></div><label class="desktop-capture-recipient"><span>After saving</span> <select aria-label="After saving"><option value="">Save only</option></select></label><button type="button" class="capture-save" data-capture-save disabled>Save</button></div><p data-capture-status role="status"></p></section>';
  const slot=root.querySelector('[data-capture-editor]'),mediaRoot=root.querySelector('[data-capture-media]'),tools=root.querySelector('.capture-tools'),select=root.querySelector('select'),save=root.querySelector('[data-capture-save]'),status=root.querySelector('[data-capture-status]');
+ const mediaTools=document.createElement('div');
+ mediaTools.className='capture-media-tools';
+ mediaTools.setAttribute('role','group');
+ mediaTools.setAttribute('aria-label','Media');
  const picker=document.createElement('div');picker.className='mention-anchor';slot.after(picker);
  const queueRoot=document.createElement('details'),queueSummary=document.createElement('summary'),queueItems=document.createElement('div');queueRoot.className='desktop-pending-delivery';queueRoot.hidden=true;queueSummary.textContent='Pending saves on this device';queueRoot.append(queueSummary,queueItems);root.append(queueRoot);let queueSerial=0;
  const store=host.drafts.forIdentity?.(identity)||host.drafts;
@@ -25,9 +29,9 @@ export function createDesktopCapture({root,host,onSaved=()=>{},onDiscuss=()=>{},
  const editor=createCaptureEditor({owner:()=>current()?{key:owner,generation:identity.generation}:null,inputID:'desktop-capture',accessibilityName:'New record',change:()=>{},authored:info=>{if(!current()||!ready||info?.isComposing)return;const next=editor.read()??text;envelope=reconcileMentions(text,next,envelope);text=next;mentionQuery=info?.collapsed?findMentionQuery(text,info.caret,info):null;mentionIndex=0;renderPicker();updateLabel();revision++;void persist();},save:()=>void submit(),modeChanged:(source,initialized)=>{sourceMode=source;if(initialized||!window.Vditor)root.dataset.editorReady='true';tools.querySelector('[data-source]')?.setAttribute('aria-pressed',String(source));}});
  const mountEditor=value=>{const anchor=document.createElement('div');slot.append(anchor);editor.mount(anchor,{key:owner,generation:identity.generation},value);};
  function commitComposition(){if(!current()||!ready)return;const next=editor.read()??text;envelope=reconcileMentions(text,next,envelope);text=next;mentionQuery=null;renderPicker();revision++;void persist();}
- slot.addEventListener('compositionstart',()=>{composing=true;save.disabled=true;});
- slot.addEventListener('compositionend',()=>{composing=false;queueMicrotask(()=>{commitComposition();if(current())save.disabled=saving||!!(mediaState.recording||mediaState.pendingPermission);});});
- const media=createCaptureMedia({getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,draftKey:key+':media',compact:false,deferTranscription:true,exportFile:host.exportFile,liveCaptions:typeof host.liveCaptions==='function'?host.liveCaptions():host.liveCaptions,onChange:(_items,state)=>{mediaState=state;save.disabled=saving||composing||state.recording||state.pendingPermission;const signature=JSON.stringify(_items.map(item=>[item.id,item.transcriptionRequested===true,item.transcript?.text]));if(ready&&signature!==mediaSignature)revision++;mediaSignature=signature;},onError:error=>{announce(error.message);onError(error);}});
+ slot.addEventListener('compositionstart',()=>{composing=true;updateSaveState();});
+ slot.addEventListener('compositionend',()=>{composing=false;queueMicrotask(()=>{commitComposition();if(current())updateSaveState();});});
+ const media=createCaptureMedia({getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,draftKey:key+':media',toolbar:{root:mediaTools,icon},deferTranscription:true,exportFile:host.exportFile,liveCaptions:typeof host.liveCaptions==='function'?host.liveCaptions():host.liveCaptions,onChange:(_items,state)=>{mediaState=state;attachmentCount=_items.length;updateSaveState();const signature=JSON.stringify(_items.map(item=>[item.id,item.transcriptionRequested===true,item.transcript?.text]));if(ready&&signature!==mediaSignature)revision++;mediaSignature=signature;},onError:error=>{announce(error.message);onError(error);}});
  media.mount(mediaRoot);const unbind=media.bindInput(slot);
  const delivery=WorkspaceDelivery({getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,onChange:event=>{
   if(!current())return;
@@ -40,10 +44,12 @@ export function createDesktopCapture({root,host,onSaved=()=>{},onDiscuss=()=>{},
   if(event.type==='feedback'||event.type==='transcription')onSaved(event.item?.receipt?.record);
  }});
  async function refreshQueue(){const serial=++queueSerial;try{const items=(await delivery.list()).filter(item=>item.kind==='record');if(!current()||serial!==queueSerial)return;queueRoot.hidden=!items.length;queueSummary.textContent=items.length+' pending '+(items.length===1?'save':'saves')+' on this device';queueItems.replaceChildren();for(const item of items){const row=document.createElement('article'),title=document.createElement('strong'),words=document.createElement('p');title.textContent=item.status==='failed'?'Account delivery needs review':'Queued on this device';words.textContent=item.body.text.slice(0,300);row.append(title,words);if(item.error){const error=document.createElement('p');error.textContent=item.error.message;row.append(error);}const retry=document.createElement('button');retry.type='button';retry.textContent='Retry unchanged save';retry.onclick=async()=>{if(!current())return;await delivery.retry(item.id);void delivery.flush().catch(error=>announce(error.message));};row.append(retry);if(item.body.text){const download=document.createElement('button');download.type='button';download.textContent='Download original text';download.onclick=()=>{if(current())host.exportFile({blob:new Blob([item.body.text],{type:'text/plain;charset=utf-8'}),filename:'tormie-retained-note.txt',isCurrent:current});};row.append(download);}for(const original of item.media||[]){if(!(original.blob instanceof Blob))continue;const download=document.createElement('button');download.type='button';download.textContent='Download '+original.filename;download.onclick=()=>{if(current())host.exportFile({blob:original.blob,filename:original.filename,isCurrent:current});};row.append(download);}queueItems.append(row);}}catch(error){if(current())announce(error.message);}}
- for(const [label,symbol,action] of [['Add a tag','hash',()=>editor.insert('tag')],['Bold','type',()=>editor.insert('bold')],['Add a list','records',()=>editor.insert('list')],['Add an image or file','image',()=>media.chooseFiles()],['Markdown source','code',()=>{editor.toggleSource();if(sourceMode)mountEditor(text);}]]){
+ for(const [label,symbol,action] of [['Add a tag','hash',()=>editor.insert('tag')],['Bold','type',()=>editor.insert('bold')],['Add a list','records',()=>editor.insert('list')],['Markdown source','code',()=>{editor.toggleSource();if(sourceMode)mountEditor(text);}]]){
   const button=document.createElement('button');button.type='button';button.className='icon-button';button.setAttribute('aria-label',label);button.title=label;button.innerHTML=icon(symbol,18);if(symbol==='code')button.dataset.source='';button.onclick=action;tools.append(button);
  }
- function updateLabel(){save.textContent=recipient==='rules'?'Save with rules':envelope.recipient_agent_ids.length>1?'Save & ask separately':envelope.recipient_agent_ids.length?'Save & ask':'Save';}
+ tools.append(mediaTools);
+ function updateSaveState(){save.disabled=!ready||saving||composing||mediaState.recording||mediaState.pendingPermission||!(text.trim()||attachmentCount||submission);}
+ function updateLabel(){updateSaveState();save.textContent=recipient==='rules'?'Save with rules':envelope.recipient_agent_ids.length>1?'Save & ask separately':envelope.recipient_agent_ids.length?'Save & ask':'Save';}
  const choices=()=>recipients.filter(agent=>!mentionQuery?.query||agent.name.toLowerCase().includes(mentionQuery.query.toLowerCase()));
  function renderPicker(){picker.innerHTML=mentionQuery?mentionPickerMarkup(choices(),mentionIndex,'capture',envelope.recipient_agent_ids):'';}
  function choose(id){const agent=recipients.find(a=>a.id===id);if(!agent||!mentionQuery)return;const next=selectMention(text,mentionQuery,agent,envelope),value=editor.replaceMention(mentionQuery,next.replacement);if(value===null)return;envelope=reconcileMentions(next.text,value,next);text=value;envelope.dispatch_mode=envelope.recipient_agent_ids.length>1?'separate':'single';mentionQuery=null;recipient=envelope.recipient_agent_ids.length===1?envelope.recipient_agent_ids[0]:'';select.value=recipient;renderPicker();updateLabel();revision++;void persist();}
@@ -54,7 +60,7 @@ export function createDesktopCapture({root,host,onSaved=()=>{},onDiscuss=()=>{},
  async function submit(){
   if(!current()||saving||!ready||composing||mediaState.recording||mediaState.pendingPermission)return;
   const value=text;if(!value.trim()&&!media.attachments().length&&!submission)return;
-  saving=true;save.disabled=true;
+  saving=true;updateSaveState();
   try{
    if(!submission){const intent=validateMentionEnvelope(value,envelope,recipients);if(intent.recipient_agent_ids.some(id=>recipients.find(agent=>agent.id===id)?.enabled===false))throw Error('A selected Agent is unavailable. Choose another Agent or Save only.');if(media.attachments().length&&intent.recipient_agent_ids.some(id=>recipients.find(a=>a.id===id)?.location==='mac'))throw Error('Save these originals first, then invite the Mac Agent from their saved note.');submission={body:{id:crypto.randomUUID(),text:value,captured_at:new Date().toISOString(),meta:{source:host.source||'web'}},key:crypto.randomUUID(),media:media.attachments(),askFeedback:!!value.trim()&&intent.recipient_agent_ids.length>0,feedbackAgents:intent.recipient_agent_ids,intent:{...intent,reception:recipient==='rules'?'rules':intent.recipient_agent_ids.length?'manual':'none'},targetRevision:revision};}
    const frozen=submission;await persist();await media.settle();if(!current())return;
@@ -66,7 +72,7 @@ export function createDesktopCapture({root,host,onSaved=()=>{},onDiscuss=()=>{},
    submission=null;await persist();if(!current())return;
    announce(localReceipt?'Original saved on this Mac · syncing with your account.':'Saved on this device · queued for sync.');if(!localReceipt)void delivery.flush().catch(error=>announce(error.message));
   }catch(error){if(current()){announce(error.message||'Save was not confirmed. Your original is kept.');onError(error);}}
-  finally{if(current()){saving=false;save.disabled=!!(mediaState.recording||mediaState.pendingPermission);}}
+  finally{if(current()){saving=false;updateSaveState();}}
  }
  function setAgents(agents){
   if(!current())return;recipients=agents;

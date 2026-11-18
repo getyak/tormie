@@ -28,13 +28,14 @@
 .shell[data-sidebar-state="rail"] .sidebar-scroll { padding-inline:0; scrollbar-width:none; }
 .shell[data-sidebar-state="rail"] .sidebar-title,
 .shell[data-sidebar-state="rail"] .agent-group>p,
-.shell[data-sidebar-state="rail"] .nav button>span,
+.shell[data-sidebar-state="rail"] .nav button:not([role="menuitem"])>span,
 .shell[data-sidebar-state="rail"] .agent-nav-copy,
 .shell[data-sidebar-state="rail"] .agent-nav.add-agent>span,
 .shell[data-sidebar-state="rail"] .agent-nav>.name,
 .shell[data-sidebar-state="rail"] .agent-nav>.local-glyph,
 .shell[data-sidebar-state="rail"] .account-row-copy,
 .shell[data-sidebar-state="rail"] .account-row>svg,
+.shell[data-sidebar-state="rail"] .account-caret,
 .shell[data-sidebar-state="rail"] .host-state>span:not(.dot) { display:none; }
 .shell[data-sidebar-state="rail"] .sidebar-bottom { padding:3px; }
 .shell[data-sidebar-state="rail"] .sidebar .nav button,
