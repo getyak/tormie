@@ -1,5 +1,4 @@
 import { WorkspaceDrafts, workspaceIdentity, identityKey } from './workspace-drafts.mjs';
-import { icon } from './desktop-icons.mjs';
 
 const id = () => crypto.randomUUID();
 const stopTracks = stream => { for (const track of stream?.getTracks?.() || []) track.stop(); };
@@ -345,11 +344,12 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   function cancelRecording() { permission = null; cancelActiveRecording(false); caption = ''; status = 'Recording cancelled.'; emit(); }
   function element(tag, text, properties = {}) { const node = document.createElement(tag); if (text) node.textContent = text; Object.assign(node, properties); return node; }
   function button(text, action, disabled = false) { const node = element('button', text, { type: 'button', disabled, className: 'quiet-button' }); node.onclick = action; return node; }
+  const toolStrip=toolbar?.root;
   function render() {
     if (!root || disposed) return;
     const activeElement=document.activeElement;
     const focused = root.contains(activeElement) ? activeElement.dataset.focusKey : null;
-    const toolbarFocus=toolbar?.contains(activeElement)?activeElement.dataset.mediaAction:null;
+    const toolbarFocus=toolStrip?.contains(activeElement)?activeElement.dataset.mediaAction:null;
     root.replaceChildren(); root.classList.add('capture-media');
     const controls = element('div', '', { className: 'capture-media-controls' });
     const picker = element('input', '', { type: 'file', multiple: true, hidden: true });
@@ -364,16 +364,16 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     ];
     const buttons=actions.map(([key,label,symbol,action,disabled])=>{
       const control=button(label,action,disabled);
-      if(toolbar){
+      if(toolStrip){
         control.className='icon-button';
         control.dataset.mediaAction=key;
         control.title=label;
         control.setAttribute('aria-label',label);
-        control.innerHTML=icon(symbol,18);
+        control.innerHTML=toolbar.icon(symbol,18);
       }
       return control;
     });
-    if(toolbar)toolbar.replaceChildren(...buttons);
+    if(toolStrip)toolStrip.replaceChildren(...buttons);
     else controls.append(...buttons);
     controls.append(picker,camera);
     if (!idle) {
@@ -411,7 +411,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     // Keep keyboard focus on the same original action across progress updates.
     if (focused) {
       const matching=[...root.querySelectorAll('[data-focus-key]')].find(node=>node.dataset.focusKey===focused);
-      const recordingEnded=toolbar&&idle&&['finish-recording','cancel-recording'].includes(focused);
+      const recordingEnded=toolStrip&&idle&&['finish-recording','cancel-recording'].includes(focused);
       (matching||(recordingEnded?buttons.find(node=>node.dataset.mediaAction===recordAction&&!node.disabled):null))?.focus({preventScroll:true});
     }
     if (toolbarFocus) {
@@ -421,7 +421,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     }
   }
   function mount(element) { if (!element?.replaceChildren) throw new TypeError('Capture needs a mount element.'); unbindRoot?.(); root = element; unbindRoot = bindInput(root); refreshIdentity(); render(); return api; }
-  function dispose() { if (disposed) return; epoch++; permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs(); for (const unbind of inputBindings) unbind(); disposed = true; root?.replaceChildren(); toolbar?.replaceChildren(); root = null; items = []; }
+  function dispose() { if (disposed) return; epoch++; permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs(); for (const unbind of inputBindings) unbind(); disposed = true; root?.replaceChildren(); toolStrip?.replaceChildren(); root = null; items = []; }
   const api = { mount, settle, attachments, selectFiles, handlePaste, handleDrop, handleDragOver, bindInput, startRecording, stopRecording, clear, restore, dispose, remove, cancelRecording, refreshIdentity,
     chooseFiles: () => { if (refreshIdentity()) root?.querySelector('input[type="file"]')?.click(); },
     upload: itemId => processOriginal(itemId, 'upload'),
