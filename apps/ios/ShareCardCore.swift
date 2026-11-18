@@ -102,7 +102,11 @@ struct ShareCardDocument: Identifiable, Sendable {
     }
     if options.showsCount {
       let count = title == "Conversation" ? blocks.count : 1
-      let noun = title == "Conversation" ? "message" : "record"
+      let noun = switch title {
+      case "Conversation": "message"
+      case "Library entry": "entry"
+      default: "record"
+      }
       parts.append("\(count) \(noun)\(count == 1 ? "" : "s")")
     }
     return parts.joined(separator: "   ")
@@ -112,6 +116,9 @@ struct ShareCardDocument: Identifiable, Sendable {
   static func record(_ record: ServiceRecord) -> Self {
     Self(title: record.bodyIsDerivedTranscript ? "Derived transcript" : "Note",
       blocks: [ShareCardBlock(text: record.text)], date: record.capturedAt, images: (record.assets ?? []).filter { $0.mimeType?.hasPrefix("image/") == true })
+  }
+  static func libraryEntry(_ entry: LibraryEntry) -> Self {
+    Self(title: "Library entry", blocks: [ShareCardBlock(text: entry.summary)])
   }
   static func messages(_ messages: [ServiceMessage], selected: Set<String>) -> Self {
     let chosen = messages.filter { selected.contains($0.id) && ["user", "assistant"].contains($0.role) }

@@ -9,5 +9,8 @@
   "browser-desktop-entry.mjs",
   "record-text-layer.mjs",
   "desktop-mentions.mjs",
-  "desktop-mentions.css"
+  "desktop-mentions.css",
+  "desktop-library.mjs",
+  "desktop-library.css",
+  "library-status.mjs"
 ]

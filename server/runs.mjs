@@ -3,7 +3,7 @@ import {messageCitationSources,projectCitationSources} from './citation-sources.
 import {replyExcerpt} from '../apps/web/reply-excerpt.mjs';
 import { reactionTool, ReactionToolTurn, ReactionToolError, reactionToolInstruction, modelInputCost, reactionToolReserve } from './reaction-tool.mjs';
 import { ConversationTools, resultReferences } from './conversation-tools.mjs';
-import { memoryAvailable,compactSources,historyScopes,contextAllows,mergeCapabilityEvidence } from './conversation-evidence.mjs';
+import { memoryAvailable,compactSources,historyScopes,contextAllows,mergeCapabilityEvidence,libraryRequests } from './conversation-evidence.mjs';
 import { unique } from '../packages/conversation-tools/contract.mjs';
 import { AgentModule } from './agents.mjs';
 import {selectedImageParts} from './vision.mjs';
@@ -12,8 +12,10 @@ import { compileContext } from './context.mjs';
 import { RunTools, publicToolRequests, decideRunTool, reconcileToolDispatch, reconcileOrphanToolRuns } from './run-tools.mjs';
 import { Fault, fail, validateID } from './store.mjs';
 import { recordTextLayer } from './record-text.mjs';
+import { LIBRARY_CONNECTION_ID } from '../packages/knowledge/library-tools.mjs';
 
 const now = () => new Date().toISOString();
+const usedLibrary = input => input.tool_state?.requests?.some(request => request.connection_id === LIBRARY_CONNECTION_ID && request.status === 'complete');
 const json = JSON.stringify;
 const MAX_ATTEMPTS = 2;
 const MAX_WIRE_BYTES = 2 * 1024 * 1024;
@@ -253,6 +255,7 @@ export class RunService {
         for(const name of new Set(input.conversation_sources.map(ref=>ref.admission_tool_name||ref.tool_name)))this.conversationTools.toolPolicy(row.user_id,input.agent_id,name,frozen);
       }
       if(!this.validReferences(row.user_id,[...(input.conversation_record_sources||[]),...(input.card_record_sources||[])]))throw new Error('History sources changed.');
+      if (!this.conversationTools.evidence.libraryEvidenceAvailable(row.user_id,libraryRequests(input),input)) throw new Error('Library evidence changed.');
       return validated;
     } catch {
       throw Object.assign(failure('source_unavailable', 'A selected original source is unavailable. Review its reference before requesting another reply.'),{status:404});
@@ -481,7 +484,7 @@ export class RunService {
     this.store.transaction(() => {
       if (!this.current(row)) return;
       this.sources(row, input);
-      if(input.note_grounding&&!['verified_sources','verified_metadata'].includes(prepareGroundedReply({store:this.store,user:row.user_id,input,text,cardTools:this.cardTools,connectionManagement:this.connectionManagement}).receipt.state))return;
+      if((input.note_grounding||usedLibrary(input))&&!['verified_sources','verified_metadata'].includes(prepareGroundedReply({store:this.store,user:row.user_id,input:{...input,note_grounding:true},text,cardTools:this.cardTools,connectionManagement:this.connectionManagement}).receipt.state))return;
       this.store.db.prepare("UPDATE runs SET partial_text=?,metrics=?,updated_at=? WHERE id=? AND status='running' AND lease=?").run(text, json(metrics), now(), row.id, row.lease);
       this.store.event(row.user_id, 'run', row.id, this.get(row.user_id, row.id));
     });
@@ -490,7 +493,7 @@ export class RunService {
     this.store.transaction(() => {
       if (!this.current(row)) return;
       let sources = this.sources(row, input);
-      if(input.note_grounding){const grounded=prepareGroundedReply({store:this.store,user:row.user_id,input,text,cardTools:this.cardTools,connectionManagement:this.connectionManagement});sources=grounded.sources;text=grounded.text;input.note_grounding_receipt=grounded.receipt;}
+      if(input.note_grounding||usedLibrary(input)){const grounded=prepareGroundedReply({store:this.store,user:row.user_id,input:{...input,note_grounding:true},text,cardTools:this.cardTools,connectionManagement:this.connectionManagement});sources=grounded.sources;text=grounded.text;input.note_grounding_receipt=grounded.receipt;}
       const output = ['scheduled','delegation'].includes(row.kind) ? (row.kind === 'delegation' ? 'Delegated task · ' : 'Scheduled task · ') + input.task_title + '\n\n' + text : text;
       if (input.reaction_action) this.store.setMessageReaction(row.user_id,input.message_id,input.reaction_action.emoji,'assistant');
       const message = this.store.insertMessage(row.user_id, { conversation_id: row.conversation_id, text:output, sources, agent_id:input.agent_id||'tormie',agent_name:input.agent_name||'Tormie' }, 'assistant');

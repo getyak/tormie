@@ -1,5 +1,6 @@
 import {fail} from './store.mjs';
 import {CARD_CONNECTION_ID} from './card-tool-routes.mjs';
+import {LIBRARY_CONNECTION_ID} from '../packages/knowledge/library-tools.mjs';
 
 const key=ref=>`${ref.record_id}:${ref.version}:${ref.coordinate||'original_text'}`;
 const reading=new Set(['tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_related','tormie_notes_terms','tormie_context_build','tormie_eval']);
@@ -37,6 +38,7 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
  const refs=quotedRefs(input.sources||[]);
  refs.push(...quotedRefs(input.context_sources||[]),...quotedRefs(input.history_sources||[]),...quotedRefs(input.conversation_record_sources||[]));
  let retrieved=false,metadataResults=0;
+ let ambiguity;
  for(const request of input.tool_state?.requests||[]){
   if(request.connection_id!==CARD_CONNECTION_ID||request.tool!=='tormie_notes_stats'||request.status!=='complete')continue;
   if(!cardTools)fail(403,'card_tools_unavailable','The note metadata cannot be verified.');
@@ -46,6 +48,11 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
   metadataResults++;
  }
  for(const request of input.tool_state?.requests||[]){
+  if(request.connection_id===LIBRARY_CONNECTION_ID&&request.status==='complete'){
+   refs.push(...quotedRefs(request.result));retrieved=true;
+   if(!ambiguity&&request.result?.ambiguous?.length)ambiguity={match:request.result.ambiguous[0],question:request.arguments.question};
+   continue;
+  }
   if(request.connection_id!==CARD_CONNECTION_ID||request.status!=='complete'||!reading.has(request.tool))continue;
   if(!cardTools)fail(403,'card_tools_unavailable','The note evidence cannot be verified.');
   cardTools.validateEvidence(user,input.agent_id||'tormie',input.card_tool_grant,{arguments:request.arguments,result:request.result});
@@ -73,11 +80,21 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
  // A confirmed external result or refusal is usable evidence of that operation,
  // while the note evidence still remains empty/unavailable.
  const outcomes=input.tools_authorized===true?(input.tool_state?.requests||[]).filter(request=>
-  request.id&&request.call_id&&request.connection_id&&request.tool&&request.connection_id!==CARD_CONNECTION_ID&&request.connection_id!=='tormie_conversations'&&
+  request.id&&request.call_id&&request.connection_id&&request.tool&&![CARD_CONNECTION_ID,LIBRARY_CONNECTION_ID,'tormie_conversations'].includes(request.connection_id)&&
   (request.status==='denied'||(request.status==='complete'&&request.result!==undefined&&request.result?.isError!==true))
  ).map(request=>({request_id:request.id,connection_id:request.connection_id,tool:request.tool,status:request.status})):[];
  if(!sources.length&&metadataResults)return {text,sources,receipt:{...receipt,response_basis:'scoped_metadata'}};
  if(!sources.length&&outcomes.length)return {text,sources,receipt:{...receipt,response_basis:'tool_outcome',tool_outcomes:outcomes}};
+ if(!sources.length&&ambiguity){
+  const label=ambiguity.match.name;
+  const chinese=/\p{Script=Han}/u.test(ambiguity.question);
+  const options=(ambiguity.match.candidates||[]).map(item=>item.qualifier).filter(Boolean).slice(0,3);
+  const choices=options.length>1?options.join(chinese?'、':', '):'';
+  const prompt=chinese
+   ? (label?`有多个叫「${label}」的条目。你指的是哪一个？`:'我找到了多个可能匹配的条目。你指的是哪一个？')
+   : (label?`I found more than one match for “${label}”. Which one did you mean?`:'I found multiple matches. Which one did you mean?');
+  return {text:prompt+(choices?' '+choices:''),sources,receipt:{...receipt,state:'clarification'}};
+ }
  if(!sources.length&&!retrieved&&briefAcknowledgement(text))return {text,sources,receipt:{...receipt,response_basis:'brief_acknowledgement'}};
  if(!sources.length)return {text:retrieved?"I couldn't find supporting notes for this question. Try another date or wording, or select a note.":'Select a note or enable note access in Agent Space so I can answer from your notes.',sources,receipt};
  return {text,sources,receipt};

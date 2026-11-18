@@ -71,6 +71,7 @@ struct ServiceConfig: Decodable, Sendable {
     var recordTags: Bool? = nil
     var voiceJobs: Bool? = nil
     var voiceWaveforms: Bool? = nil
+    var sharedLibrary: Bool? = nil
   }
   var auth: Auth
   var capabilities: Capabilities
@@ -308,6 +309,103 @@ struct RecordVersion: Decodable, Identifiable, Sendable {
   var assets: [ServiceAsset]? = nil
   var meta: RecordMetadata? = nil
   var id: Int { version }
+}
+
+struct LibrarySource: Decodable, Hashable, Sendable {
+  var recordID: String
+  var version: Int
+  var coordinate: String
+  var sourceHash: String
+  var quote: String
+
+  enum CodingKeys: String, CodingKey {
+    case recordID = "recordId"
+    case version, coordinate, sourceHash, quote
+  }
+}
+
+struct LibraryEntity: Decodable, Hashable, Identifiable, Sendable {
+  var id: String
+  var type: String
+  var name: String
+  var revision: Int
+  var role: String?
+  var qualifier: String?
+}
+
+struct LibraryEntry: Decodable, Identifiable, Sendable {
+  struct Fields: Decodable, Sendable {
+    var datePrecision: String?
+    var occurredOn: String?
+  }
+  var id: String
+  var type: String
+  var revision: Int
+  var summary: String
+  var occurredAt: String?
+  var evidenceKind: String
+  var entities: [LibraryEntity]
+  var source: LibrarySource
+  var fields: Fields?
+}
+
+struct LibrarySearchPage: Decodable, Sendable {
+  var entities: [LibraryEntity]
+  var entries: [LibraryEntry]
+  var nextCursor: String?
+}
+
+struct LibraryEntityPage: Decodable, Sendable {
+  var entity: LibraryEntity
+  var entries: [LibraryEntry]
+  var nextCursor: String?
+}
+
+struct LibraryRecordOrganization: Decodable, Sendable {
+  struct Review: Decodable, Sendable {
+    var entryId: String
+    var type: String
+    var name: String
+    var role: String
+    var candidates: [LibraryEntity]
+  }
+  struct Result: Decodable, Sendable {
+    var status: String
+    var entries: [LibraryEntry]
+    var excluded: Bool?
+    var review: [Review]?
+  }
+  var recordId: String
+  var version: Int
+  var organization: Result
+}
+
+struct LibrarySettings: Decodable, Sendable {
+  enum Preference: String, Sendable {
+    case organization = "enabled"
+    case agentReplies = "agent_read_enabled"
+  }
+  var enabled: Bool
+  var agentReadEnabled: Bool?
+}
+
+struct LibrarySourceSnapshot: Sendable {
+  var text: String
+  var assets: [ServiceAsset]
+}
+
+struct LibraryChange: Decodable, Sendable {
+  enum Operation: String, Decodable, Sendable {
+    case correct, relink
+    case excludeSource = "exclude_source"
+  }
+  var id: String
+  var status: String
+  var operation: Operation
+  var targetId: String
+  var expectedRevision: Int
+  var entityId: String?
+  var summary: String?
 }
 struct MessageReaction: Codable, Equatable, Sendable {
   var actor: String
@@ -718,7 +816,86 @@ struct ServiceClient: Sendable {
   }
   func create(_ capture: QueuedCapture, frozenBody: Data? = nil) async throws -> RecordResponse {
     let body = try frozenBody ?? captureBody(capture)
-    return try await request("records", method: "POST", body: body, idempotency: capture.id.uuidString)
+    guard capture.route != .resolve else { throw WorkspaceError.invalidResponse }
+    let path = capture.route == .library ? "library/captures" : "records"
+    return try await request(path, method: "POST", body: body, idempotency: capture.id.uuidString)
+  }
+
+  func librarySearch(query: String = "", entityType: String? = nil, cursor: String? = nil) async throws -> LibrarySearchPage {
+    var payload: [String: Any] = ["limit": 20]
+    if !query.isEmpty { payload["query"] = String(decoding: query.utf16.prefix(500), as: UTF16.self) }
+    if let entityType { payload["entity_type"] = entityType }
+    if let cursor { payload["cursor"] = cursor }
+    return try await request("library/search", method: "POST", body: json(payload), timeout: 20)
+  }
+
+  func libraryEntity(_ id: String, cursor: String? = nil) async throws -> LibraryEntityPage {
+    var query = [URLQueryItem(name: "limit", value: "20")]
+    if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+    let page: LibraryEntityPage = try await request("library/entities/" + id, query: query, timeout: 20)
+    guard page.entity.id == id else { throw WorkspaceError.invalidResponse }
+    return page
+  }
+
+  func libraryOrganization(recordID: String) async throws -> LibraryRecordOrganization {
+    let result: LibraryRecordOrganization = try await request("library/records/" + recordID + "/organization", timeout: 20)
+    guard result.recordId == recordID else { throw WorkspaceError.invalidResponse }
+    return result
+  }
+
+  func librarySettings() async throws -> LibrarySettings {
+    try await request("library/settings", timeout: 20)
+  }
+
+  func setLibraryPreference(_ preference: LibrarySettings.Preference, enabled: Bool) async throws -> LibrarySettings {
+    try await request("library/settings", method: "PATCH", body: json([preference.rawValue: enabled]), timeout: 20)
+  }
+
+  func proposeLibraryChange(_ operation: LibraryChange.Operation, targetID: String, revision: Int,
+    entityID: String? = nil, summary: String? = nil, requestID: UUID) async throws -> LibraryChange
+  {
+    var payload: [String: Any] = ["operation": operation.rawValue, "target_id": targetID, "expected_revision": revision]
+    if let entityID { payload["entity_id"] = entityID }
+    if let summary { payload["summary"] = summary }
+    let proposal: LibraryChange = try await request("library/changes", method: "POST", body: json(payload),
+      idempotency: requestID.uuidString, timeout: 20)
+    guard proposal.operation == operation, proposal.targetId == targetID, proposal.expectedRevision == revision,
+      proposal.entityId == entityID, proposal.summary == summary else { throw WorkspaceError.invalidResponse }
+    return proposal
+  }
+
+  func confirmLibraryChange(_ proposal: LibraryChange, requestID: UUID) async throws -> LibraryChange {
+    let result: LibraryChange = try await request("library/changes/" + proposal.id + "/confirm", method: "POST", body: json([:]),
+      idempotency: requestID.uuidString, timeout: 20)
+    guard result.id == proposal.id, result.operation == proposal.operation, result.targetId == proposal.targetId,
+      result.expectedRevision == proposal.expectedRevision, result.entityId == proposal.entityId,
+      result.summary == proposal.summary else { throw WorkspaceError.invalidResponse }
+    return result
+  }
+
+  func librarySource(_ source: LibrarySource) async throws -> LibrarySourceSnapshot {
+    let response = try await record(source.recordID)
+    guard response.record.id == source.recordID,
+      let exact = response.versions?.first(where: { $0.version == source.version })
+    else { throw WorkspaceError.invalidResponse }
+    let derivedBody = exact.meta?.textLayer == "derived_transcript"
+      || (exact.meta?.textLayer == nil && exact.meta?.source == "ios" && response.record.kind == "audio" && exact.meta?.transcript?.derived == true)
+    let words: String
+    switch source.coordinate {
+    case "original_text" where !derivedBody:
+      words = exact.text
+    case "derived_transcript" where derivedBody:
+      words = exact.text
+    case "derived_transcript":
+      guard let transcript = exact.meta?.transcript, transcript.derived, let text = transcript.text
+      else { throw WorkspaceError.invalidResponse }
+      words = text
+    default:
+      throw WorkspaceError.invalidResponse
+    }
+    guard source.quote.isEmpty || (words as NSString).range(of: source.quote, options: .literal).location != NSNotFound
+    else { throw WorkspaceError.invalidResponse }
+    return LibrarySourceSnapshot(text: words, assets: exact.assets ?? [])
   }
   func edit(_ record: ServiceRecord, text: String) async throws -> RecordResponse {
     try await request(

@@ -1,0 +1,88 @@
+import { fail, validateID } from './store.mjs';
+import { libraryReadScopes, libraryWriteScopes, librarySearchInput, libraryRecallInput, libraryChangeInput, libraryReadInput } from '../packages/knowledge/library-tools.mjs';
+
+function parse(schema, value) {
+  const result = schema.safeParse(value);
+  if (!result.success) fail(400, 'invalid_library_input', 'Check the Library fields and try again.');
+  return result.data;
+}
+
+function requireKey(value) {
+  if (!/^[\x21-\x7e]{1,200}$/.test(value || '')) fail(400, 'idempotency_required', 'Use a stable Idempotency-Key for this Library action.');
+  return value;
+}
+
+export async function libraryRoute(library, request, response, context) {
+  const { path, method, session, origin, url, json, data, key, scope, sessionOnly, reauth } = context;
+  if (!path.startsWith('/library/')) return false;
+  const user = session.user_id;
+  const requireRead = () => libraryReadScopes.forEach(value => scope(session, value));
+  const requireLive = () => {
+    const current = reauth();
+    if (!current || current.user_id !== user || current.hash !== session.hash) fail(401, 'unauthorized', 'Sign in to the intended workspace.');
+  };
+  const send = (status, value) => { json(response, status, value); return true; };
+  const read = async schema => parse(schema, await data(request, 16000));
+  const ownerView = session.kind === 'session';
+
+  if (path === '/library/settings') {
+    sessionOnly(session);
+    if (method === 'GET') return send(200, library.settings(user));
+    if (method === 'PATCH') {
+      const input = await data(request, 2048);
+      requireLive();
+      const fields = Object.entries(input);
+      if (!fields.length || fields.some(([name,value]) => !['enabled','agent_read_enabled'].includes(name) || typeof value !== 'boolean')) {
+        fail(400, 'invalid_library_input', 'Choose a Library setting to update.');
+      }
+      return send(200, library.setSettings(user, input));
+    }
+  }
+  if (path === '/library/captures' && method === 'POST') {
+    libraryWriteScopes.forEach(value => scope(session, value));
+    const input = await data(request);
+    requireLive();
+    if ((input.kind && input.kind !== 'text') || input.assets?.length) fail(400, 'invalid_library_capture', 'Library capture supports original text. Save media through Notes.');
+    const result = library.capture(user, input, requireKey(key(request)), { ownerView });
+    return send(201, result);
+  }
+  if (path === '/library/search' && method === 'POST') {
+    requireRead(); const input = await read(librarySearchInput); requireLive();
+    return send(200, library.search(user, input));
+  }
+  if (path === '/library/recall' && method === 'POST') {
+    requireRead(); const input = await read(libraryRecallInput); requireLive();
+    return send(200, library.recall(user, input));
+  }
+  if (path === '/library/changes' && method === 'POST') {
+    requireRead(); scope(session, 'library:write'); const input = await read(libraryChangeInput); requireLive();
+    const result = library.propose(user, input, requireKey(key(request)), session.kind === 'api' ? session.hash : null, { ownerView });
+    return send(201, { ...result, review_url: new URL('/?library_change=' + encodeURIComponent(result.id), origin).href });
+  }
+  const proposal = path.match(/^\/library\/changes\/([^/]+)(\/confirm)?$/);
+  if (proposal) {
+    const id = validateID(proposal[1]);
+    if (method === 'GET' && !proposal[2]) { requireRead(); return send(200, library.change(user, id, { ownerView })); }
+    if (method === 'POST' && proposal[2]) {
+      sessionOnly(session); await data(request, 2048); requireLive();
+      return send(200, library.confirm(user, id, requireKey(key(request)), hash => {
+        const requester = library.store.db.prepare("SELECT scopes FROM sessions WHERE hash=? AND user_id=? AND kind='api' AND expires_at>?").get(hash, user, new Date().toISOString());
+        return !!requester && [...libraryReadScopes, 'library:write'].every(required => JSON.parse(requester.scopes).includes(required));
+      }));
+    }
+  }
+  const organization = path.match(/^\/library\/records\/([^/]+)\/organization$/);
+  if (organization && method === 'GET') {
+    requireRead();
+    const id = validateID(organization[1]);
+    if (!ownerView && library.isExcluded(user, id)) fail(404, 'not_found', 'Record not found.');
+    return send(200, library.organization(user, id));
+  }
+  const entity = path.match(/^\/library\/entities\/([^/]+)$/);
+  if (entity && method === 'GET') {
+    requireRead();
+    const id = validateID(entity[1]), page = parse(libraryReadInput, { target:'entity', id, ...(url.searchParams.has('cursor') ? { cursor:url.searchParams.get('cursor') } : {}), ...(url.searchParams.has('limit') ? { limit:Number(url.searchParams.get('limit')) } : {}) });
+    return send(200, library.entity(user, id, { limit:page.limit, cursor:page.cursor }));
+  }
+  fail(404, 'not_found', 'Library action not found.');
+}

@@ -4,7 +4,8 @@ import {workspaceStatus} from './workspace.mjs';
 import {CliError,globals,aliases,discovery,help,schemaFor} from './catalog.mjs';
 import {memoryRead} from './memory.mjs';
 import {withLibraryStatsCompatibility} from '../knowledge/library-stats.mjs';
-const modernRoots=new Set(['search','read','related','on-date','terms','stats','context','memory','schema','help']);
+import {callLibraryClient} from '../knowledge/library-tools.mjs';
+const modernRoots=new Set(['search','read','related','on-date','terms','stats','context','memory','library','schema','help']);
 const booleanFlags=new Set(['help','json','input-stdin','token-stdin','metadata-only','include-memory']);
 const bad=()=>new CliError('invalid_arguments','Invalid, unknown or conflicting command arguments.','Run tormie help COMMAND or tormie schema COMMAND; use the documented fields.');
 export function parseKnowledgeArgs(argv){
@@ -55,7 +56,7 @@ export async function runKnowledgeCli(argv,{client,stdin=process.stdin,legacyHel
  if(flags.input!==undefined&&flags['input-stdin']||flags['token-stdin']&&flags['input-stdin']||inputFlags.length&&(flags.input!==undefined||flags['input-stdin']))throw bad();
  let args=flags.input!==undefined?argumentObject(flags.input):flags['input-stdin']?argumentObject(await inputBytes(stdin)):{};
  for(const key of inputFlags){
-  let field=aliases[key]??key.replaceAll('-','_');if(name.startsWith('memory ')&&key==='id')field='id';
+  let field=aliases[key]??key.replaceAll('-','_');if((name.startsWith('memory ')||name.startsWith('library '))&&key==='id')field='id';
   const schema=allowed[key];let value=flags[key];
   if(schema.type==='integer'){if(!/^\d+$/.test(value))throw bad();value=Number(value);}
   else if(schema.type==='array'||schema.type==='object')value=argumentValue(value);
@@ -77,6 +78,11 @@ export async function runKnowledgeCli(argv,{client,stdin=process.stdin,legacyHel
  const state=await workspaceStatus(client,{expectedUserId:flags['expected-user-id']??process.env.TORMIE_EXPECTED_USER_ID??client.expectedUserId,expectedEmail:flags['expected-email']??process.env.TORMIE_EXPECTED_EMAIL??client.expectedEmail});
  const pinned=Object.assign(Object.create(Object.getPrototypeOf(client)),client,{expectedUserId:state.account.id});
  for(const scope of [...def.required_scopes,...(args.include_memory?['space:read']:[])])if(state.effective_scopes&&!state.effective_scopes.includes(scope))throw new ApiError(403,'scope_denied');
+ if (name.startsWith('library ')) {
+  if (agent !== undefined) throw new CliError('invalid_arguments','Library is shared across the account. Omit the Agent selector.');
+  if (state.capabilities.shared_library !== true) throw new CliError('capability_unavailable','This service does not advertise the shared Library.');
+  return {handled:true,result:await callLibraryClient(pinned,def.tool,args)};
+ }
  if(name.startsWith('memory ')){
   if(state.capabilities.agent_space!==true)throw new CliError('capability_unavailable','This service does not advertise Agent Space.','Use a service supporting curated Memory reads.',503);
   return {handled:true,result:await memoryRead(pinned,name.split(' ')[1],args,agent)};

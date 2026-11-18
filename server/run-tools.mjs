@@ -7,6 +7,8 @@ import { CONVERSATION_CONNECTION_ID, resultReferences } from './conversation-too
 import { CARD_CONNECTION_ID } from './card-tool-routes.mjs';
 import { cardToolBudget } from './card-tools.mjs';
 import {connectionManagementDefinitions,connectionManagementNames,connectionManagementReceipt} from './connection-management.mjs';
+import { z } from 'zod';
+import { LIBRARY_CONNECTION_ID, libraryRecallInput, libraryToolDefinitions } from '../packages/knowledge/library-tools.mjs';
 
 const stamp = () => new Date().toISOString();
 const activeToolSession = (service, user, hash) => typeof hash === 'string' && !!service.store.db.prepare("SELECT 1 FROM sessions WHERE hash=? AND user_id=? AND kind='session' AND expires_at>?").get(hash, user, stamp());
@@ -14,6 +16,10 @@ const bytes = value => Buffer.byteLength(JSON.stringify(value));
 const MAX_TURNS = 12;
 const MAX_CALLS = 8;
 const MAX_TOOLS = 8;
+const libraryRecall = libraryToolDefinitions.find(tool => tool.name === 'tormie_library_recall');
+const libraryParameters = z.toJSONSchema(libraryRecallInput);
+delete libraryParameters.$schema;
+const libraryRecallTool = { type:'function', function:{ name:libraryRecall.name, description:libraryRecall.description, parameters:libraryParameters } };
 export const searchTool = { type: 'function', function: { name: 'search_tools', description: 'Find relevant available tools for Agent discovery and delegation, public web research, cards, or services connected to this Agent. This only discovers tools; it never executes them or grants permission. Unconfigured abilities are not returned.', parameters: { type: 'object', properties: { query: { type: 'string', maxLength: 500 }, limit: { type: 'integer', minimum: 1, maximum: 5 } }, required: ['query'], additionalProperties: false } } };
 const skillTools = [
  {type:'function',function:{name:'tormie_skills_list',description:'List selected portable Skills and missing dependencies. Discovery never grants tools.',parameters:{type:'object',properties:{},additionalProperties:false}}},
@@ -118,7 +124,8 @@ export class RunTools {
   }
   definitions() {
     if(this.input.capability_manifest?.mode==='none')return [];
-    return [searchTool, ...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]), ...(this.input.capability_manifest?.skills.length?skillTools:[]), ...this.state.tools.map(tool => ({ type: 'function', function: { name: tool.function_name, description: tool.description, parameters: tool.inputSchema } }))];
+    const workspaceTools = this.service.library?.settings(this.row.user_id).agent_read_enabled ? [libraryRecallTool] : [];
+    return [...workspaceTools, searchTool, ...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]), ...(this.input.capability_manifest?.skills.length?skillTools:[]), ...this.state.tools.map(tool => ({ type: 'function', function: { name: tool.function_name, description: tool.description, parameters: tool.inputSchema } }))];
   }
   validateEvidence() {
     if(this.input.capability_manifest)this.service.capabilities?.assertCurrent(this.row.user_id,this.input.agent_id,this.input.capability_manifest);
@@ -165,9 +172,26 @@ export class RunTools {
     if (!Array.isArray(calls) || calls.length !== 1) fail(502, 'tool_parallel_unsupported', 'Only one reviewed tool call can run at a time.');
     const call = calls[0];
     if (call.type !== 'function' || typeof call.id !== 'string' || !call.id || call.id.length > 200 || this.state.turns.some(turn => turn.tool_calls?.some(prior => prior.id === call.id))) fail(502, 'tool_protocol', 'The requested tool call is invalid.');
-    if(this.input.capability_manifest?.mode==='none')fail(403,'tools_unavailable','This Agent is configured for conversation only.');
     const args = argsObject(call.function?.arguments);
     const name = call.function?.name;
+    if(this.input.capability_manifest?.mode==='none')fail(403,'tools_unavailable','This Agent is configured for conversation only.');
+    if (name === libraryRecall.name) {
+      if (!this.service.library?.settings(this.row.user_id).agent_read_enabled) fail(403,'library_agent_access_disabled','Enable Library access in workspace settings.');
+      if (this.state.requests.length >= MAX_CALLS) fail(413, 'tool_call_limit', 'This run reached its connected-tool limit.');
+      const parsed = libraryRecallInput.safeParse(args);
+      if (!parsed.success) fail(400, 'invalid_library_input', 'Use a short question and valid Library filters.');
+      const result = this.service.library.recall(this.row.user_id, parsed.data, { includeOriginals:false });
+      if (!result.evidence.every(item => item.source?.record_id && item.source?.source_hash)) fail(502, 'invalid_library_evidence', 'Library evidence is unavailable.');
+      if (bytes(result) > 4000) fail(502, 'library_output_budget', 'Narrow the Library question to fewer sources.');
+      const refs = result.evidence.map(item => item.source);
+      this.service.requireAllowed(this.input, refs);
+      this.input.card_record_sources = unique([...(this.input.card_record_sources || []), ...refs]);
+      const request = { id:randomUUID(), call_id:call.id, connection_id:LIBRARY_CONNECTION_ID, service:'Tormie Library',
+        tool:name, arguments:args, status:'complete', result };
+      this.state.requests.push(request);
+      this.state.turns.push(assistantToolTurn(calls,text), quotedResult(request));
+      this.checkBudget(); this.persist(); return true;
+    }
     if(connectionManagementNames.has(name)){
       if(!this.service.connectionManagement)fail(403,'tools_unavailable','Connection setup is unavailable.');
       if(this.state.turns.length>=MAX_TURNS*2)fail(413,'tool_loop_limit','The discovery limit was reached.');

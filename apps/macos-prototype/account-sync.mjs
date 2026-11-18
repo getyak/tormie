@@ -285,11 +285,11 @@ export class AccountSync {
     finally { this.syncing = false; }
   }
   persist(store) { store.data.records.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || b.id.localeCompare(a.id)); store.save(); }
-  queueCapture(record, source = 'macos') {
+  queueCapture(record, source = 'macos', organizeInLibrary = false) {
     if (!this.store || !this.session) return;
     record.cloud = true; record.syncState = 'pending';
     const payload = { id: record.id, text: record.text, kind: 'text', captured_at: record.createdAt, tags: [], assets: [], meta: { source, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } };
-    this.store.data.outbox.push({ id: randomUUID(), kind: 'create', recordId: record.id, receipt: 'mac-create-' + record.id, payload, status: 'pending' }); this.store.save(); this.notify(); void this.synchronize();
+    this.store.data.outbox.push({ id: randomUUID(), kind: 'create', recordId: record.id, receipt: 'mac-create-' + record.id, payload, status: 'pending', ...(organizeInLibrary ? { organizeInLibrary:true } : {}) }); this.store.save(); this.notify(); void this.synchronize();
   }
   queueEdit(record, text) {
     if (!this.store || !this.session) throw failure('Sign in to save this edit.');
@@ -320,9 +320,10 @@ export class AccountSync {
     for (const item of [...store.data.outbox]) {
       if (!this.current(epoch, store) || item.status === 'conflict') continue;
       try {
-        const result = await this.signedInRequest(item.kind === 'create' ? 'records' : 'records/' + item.recordId, { method: item.kind === 'create' ? 'POST' : 'PATCH', body: item.payload, receipt: item.receipt }, epoch);
+        const path = item.kind === 'edit' ? 'records/' + item.recordId : item.organizeInLibrary ? 'library/captures' : 'records';
+        const result = await this.signedInRequest(path, { method: item.kind === 'create' ? 'POST' : 'PATCH', body: item.payload, receipt: item.receipt }, epoch);
         if (!this.current(epoch, store)) return;
-        mergeRemoteRecord(store, result.record);
+        mergeRemoteRecord(store, result.organization ? { ...result.record, library_organization:result.organization } : result.record);
         const record = store.data.records.find(record => record.id === item.recordId); if (record) { delete record.pendingEdit; record.syncState = 'synced'; }
         store.data.outbox = store.data.outbox.filter(row => row.id !== item.id); this.persist(store); this.notify();
       } catch (error) {

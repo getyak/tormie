@@ -163,7 +163,7 @@ export class CardTools {
   }
   stats(user,args,scope,excludedSources=[]) {
     if(Object.keys(args).some(k=>k!=='filters'))fail(400,'invalid_card_arguments','Stats accepts supported metadata filters only.');
-    const filters=normalizeFilters(args.filters),where=['r.user_id=?','r.deleted_at IS NULL'],parameters=[user];
+    const filters=normalizeFilters(args.filters),where=['r.user_id=?','r.deleted_at IS NULL',this.store.agentSourcePredicate('r')],parameters=[user];
     if(scope.kind==='selected'){
       where.push(scope.refs.length?'('+scope.refs.map(ref=>{parameters.push(ref.record_id,ref.version);return '(v.record_id=? AND v.version=?)';}).join(' OR ')+')':'0');
     }else where.push('v.version=r.version');
@@ -205,7 +205,7 @@ export class CardTools {
     return { sql: `SELECT r.id,v.version,v.hash,v.snapshot,json_extract(v.snapshot,'$.text') AS text,
       CASE WHEN ${bodyDerived} THEN 'derived_transcript' ELSE 'original_text' END AS coordinate,
       CASE WHEN ${bodyDerived} THEN NULL WHEN json_type(v.snapshot,'$.meta.transcript.derived')='true' AND json_type(v.snapshot,'$.meta.transcript.text')='text' THEN json_extract(v.snapshot,'$.meta.transcript.text') END AS transcript_text,
-      json_extract(v.snapshot,'$.tags') AS tags,json_extract(v.snapshot,'$.kind') AS kind,json_extract(v.snapshot,'$.captured_at') AS captured_at,json_extract(v.snapshot,'$.created_at') AS created_at,json_extract(v.snapshot,'$.updated_at') AS updated_at FROM records r JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id WHERE r.user_id=? AND v.user_id=? AND r.deleted_at IS NULL AND ${selected}`, parameters };
+      json_extract(v.snapshot,'$.tags') AS tags,json_extract(v.snapshot,'$.kind') AS kind,json_extract(v.snapshot,'$.captured_at') AS captured_at,json_extract(v.snapshot,'$.created_at') AS created_at,json_extract(v.snapshot,'$.updated_at') AS updated_at FROM records r JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id WHERE r.user_id=? AND v.user_id=? AND r.deleted_at IS NULL AND ${this.store.agentSourcePredicate('r')} AND ${selected}`, parameters };
   }
   query(user, args, scope, budget, extra = {}) {
     const mode = args.mode ?? (extra.seedRefs ? 'literal' : 'auto');

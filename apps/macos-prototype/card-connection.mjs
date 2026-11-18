@@ -46,6 +46,17 @@ export class CardConnection {
    await wait();
   }
  }
+ async validateAnchor(store,{run,epoch,isCurrent=()=>true}) {
+  if(run.direct||run.delegation||this.account.status!=='signed_in')return {valid:true};
+  const record=store.data.records?.find(item=>item.id===run.recordId);
+  if(!record?.cloud||record.syncState!=='synced'&&!record.cloudSeq)return {valid:true};
+  this.assert(store,epoch,{isCurrent});
+  const refs=[{record_id:run.recordId,version:run.recordVersion}];
+  const result=await this.account.signedInRequest('card-tools/validate',{method:'POST',body:{scope:{kind:'selected',refs},refs}},epoch);
+  this.assert(store,epoch,{isCurrent});
+  if(result?.valid!==true)throw failure('The original is unavailable for this Agent.');
+  return result;
+ }
  async validateTurn(store,{run,epoch,isCurrent=()=>true}){
   if(run.delegation){
    this.assert(store,epoch,{isCurrent});
@@ -58,7 +69,7 @@ export class CardConnection {
   }
   const frozen=run.profile?.capabilitySnapshot?.connections.find(item=>item.id==='tormie-cards');
   const previous=admittedEvidenceRuns(store,run).flatMap(item=>(item.toolRequests||[]).filter(request=>request.connectionId==='tormie-cards'));
-  if(!frozen?.tools?.length&&!previous.length)return {valid:true};
+  if(!frozen?.tools?.length&&!previous.length)return this.validateAnchor(store,{run,epoch,isCurrent});
   const input={isCurrent};this.assert(store,epoch,input);
   const live=store.data.agents.find(item=>item.id===run.agentId)?.capabilities?.connections.find(item=>item.id==='tormie-cards');
   if(!frozen?.tools?.length||!live?.tools.length||previous.some(request=>!live.tools.includes(request.name)&&request.name))throw failure('Card access changed. Start a new conversation under the current grant.');

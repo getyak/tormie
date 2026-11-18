@@ -1,0 +1,227 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { join } = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { workspace } = require('./helpers/workspace.cjs');
+
+async function libraryWorkspace(t, viewport, setup) {
+  const fixture = await workspace(t, { count: 1, viewport });
+  const { context, page } = fixture;
+  await context.route('**/api/v1/config', route => route.fulfill({ json: {
+    auth: { providers: { email: true }, identity_policy: 'email-scoped-v1' },
+    capabilities: { desktop_application: true, shared_workspace: true, shared_library: true, record_tags: true, ai: false }
+  } }));
+  await context.route('**/api/v1/conversation-agents', route => route.fulfill({ json: { agents: [] } }));
+  await context.route('**/api/v1/record-work?*', route => route.fulfill({ json: { work: [] } }));
+  await setup(fixture);
+  await page.reload();
+  await page.locator('[data-desktop-application]').waitFor();
+  return fixture;
+}
+
+function screenshot(page, name) {
+  return process.env.TORMIE_UI_EVIDENCE_DIR ? page.screenshot({ path: join(process.env.TORMIE_UI_EVIDENCE_DIR, (process.env.TORMIE_TEST_BROWSER || 'chromium') + '-' + name + '.png'), animations: 'disabled' }) : Promise.resolve();
+}
+
+async function openLibrary(page) {
+  const library = page.locator('#sidebar-nav-library');
+  if (!(await library.isVisible())) await page.getByRole('button', { name: 'Toggle sidebar' }).click();
+  await library.click();
+  assert.equal(await library.getAttribute('aria-current'), 'page');
+  await page.getByRole('heading', { name: 'Library', exact: true }).waitFor();
+}
+
+test('text capture retains its exact original and reports service organization after delivery', async t => {
+  const original = '  Synthetic film capture with exact words 中文  ';
+  const receipts = [];
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  t.after(release);
+  const { page, records } = await libraryWorkspace(t, undefined, async ({ context, records }) => {
+    await context.route('**/api/v1/library/captures', async route => {
+      const request = route.request(), body = request.postDataJSON();
+      receipts.push({ body, key: request.headers()['idempotency-key'] });
+      assert.equal(body.text, original);
+      assert.ok(receipts[0].key);
+      assert.equal(Object.hasOwn(body, 'assets'), false);
+      await delayed;
+      const organization = { status: 'queued' };
+      const record = { ...body, version: 1, assets: [], library_organization: organization };
+      records.unshift(record);
+      await route.fulfill({ json: { record, organization } });
+    });
+    await context.route('**/api/v1/library/records/*/organization', route => route.fulfill({ json: {
+      record_id: records[0].id, version: 1, organization: { status: 'ready', entries: [], entities: [] }
+    } }));
+  });
+  await page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();
+  await page.getByRole('button', { name: 'Markdown source', exact: true }).click();
+  await page.getByRole('textbox', { name: 'New record Markdown source', exact: true }).fill(original);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByText('Saved on this device · queued for sync.', { exact: true }).waitFor();
+  assert.equal(await page.getByText('Organized in your Library.', { exact: true }).count(), 0);
+  release();
+  await page.getByText('Saved to your account. Library organization queued.', { exact: true }).waitFor();
+  assert.equal(records.filter(record => record.text === original).length, 1);
+  await page.getByRole('button', { name: 'Library organization queued.', exact: true }).click();
+  await page.getByText('No Library entries found.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Open original', exact: true }).click();
+  await page.locator('[data-record-text]').waitFor();
+  assert.equal(await page.locator('[data-record-text]').textContent(), original);
+});
+
+test('narrow Library browses collections, opens the cited revision and shares only the chosen summary', async t => {
+  const film = { id: randomUUID(), type: 'film', name: 'Synthetic Glass River', revision: 1, role: 'primary' };
+  const book = { id: randomUUID(), type: 'book', name: 'Synthetic Island Index', revision: 1 };
+  const person = { id: randomUUID(), type: 'person', name: 'Synthetic Ada', revision: 1 };
+  const summary = 'Watched Synthetic Glass River at sunset.';
+  const previous = 'Watched it at sunset. Private note that belongs only to the original.';
+  let selectedEntry, enabled = true;
+  const searches = [];
+  const { page } = await libraryWorkspace(t, { width: 390, height: 844 }, async ({ context, records }) => {
+    const record = records[0];
+    selectedEntry = { id: randomUUID(), type: 'film.watch', summary, revision: 1, evidence_kind: 'direct_experience',
+      fields: { unrelated: 'Should never be shared' }, entities: [film], source: {
+        record_id: record.id, version: 1, coordinate: 'original_text', quote: 'Watched it at sunset.', source_hash: 'a'.repeat(64), span: { start: 0, end: 'Watched it at sunset.'.length, unit: 'utf16' }
+      } };
+    await context.route('**/api/v1/records/' + record.id, route => route.fulfill({ json: {
+      record: { ...record, version: 2, text: 'Newer notes should not open from an older citation.' },
+      versions: [{ version: 1, snapshot: { ...record, text: previous } }]
+    } }));
+    await context.route('**/api/v1/library/search', route => {
+      const body = route.request().postDataJSON();
+      assert.ok(body.limit >= 1 && body.limit <= 20);
+      searches.push(body);
+      const entities = [film, person, book].filter(entity => !body.entity_type || entity.type === body.entity_type);
+      return route.fulfill({ json: { entities, entries: body.entity_type === 'book' || body.query ? [] : [selectedEntry], next_cursor: null } });
+    });
+    await context.route('**/api/v1/library/entities/' + film.id + '?*', route => route.fulfill({ json: {
+      entity: film, entries: [selectedEntry], next_cursor: null
+    } }));
+    await context.route('**/api/v1/library/settings', route => {
+      if (route.request().method() === 'PATCH') enabled = route.request().postDataJSON().enabled;
+      return route.fulfill({ json: { enabled } });
+    });
+  });
+  await openLibrary(page);
+  await page.getByRole('button', { name: /Synthetic Island Index/ }).waitFor();
+  assert.equal(await page.locator('[data-desktop-library]').evaluate(node => node.scrollWidth <= node.clientWidth), true);
+  await screenshot(page, 'library-narrow');
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await screenshot(page, 'library-desktop');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Books', exact: true }).click();
+  await page.getByRole('button', { name: /Synthetic Island Index/ }).waitFor();
+  assert.equal(searches.at(-1).entity_type, 'book');
+  assert.equal(await page.getByRole('button', { name: /Synthetic Glass River/ }).count(), 0);
+  await page.getByRole('button', { name: 'Films', exact: true }).click();
+  await page.getByRole('button', { name: 'Synthetic Glass River Film', exact: true }).click();
+  await page.getByRole('heading', { name: 'Timeline' }).waitFor();
+  await page.getByRole('button', { name: /Watched Synthetic Glass River at sunset/ }).click();
+  await screenshot(page, 'library-entry-narrow');
+  await page.getByRole('button', { name: /Open original · version 1/ }).click();
+  await page.locator('.ar-library-source').waitFor();
+  assert.equal(await page.locator('.ar-library-source').textContent(), selectedEntry.source.quote);
+  assert.equal(await page.locator('[data-record-text]').textContent(), previous);
+  await page.getByRole('button', { name: 'Close workspace' }).click();
+  await page.getByRole('button', { name: 'Share entry', exact: true }).click();
+  const studio = page.getByRole('dialog', { name: 'Share', exact: true });
+  await studio.waitFor();
+  assert.equal(await studio.locator('.share-readable pre').textContent(), summary);
+  assert.equal(await studio.locator('[data-images-label]').isVisible(), false);
+  assert.equal(await studio.getByRole('img', { name: 'Selected words as a share card' }).count(), 1);
+  await page.waitForFunction(() => document.querySelector('.share-studio button[data-share]:enabled'));
+  await screenshot(page, 'library-share-narrow');
+  await studio.getByRole('button', { name: 'Close sharing' }).click();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.getByRole('button', { name: 'Library settings', exact: true }).click();
+  const toggle = page.getByRole('switch', { name: 'Automatically organize new text notes' });
+  await toggle.waitFor();
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  await toggle.click();
+  await page.waitForFunction(() => document.querySelector('[data-library-organize]')?.getAttribute('aria-checked') === 'false');
+  assert.equal(enabled, false);
+});
+
+test('a Library change link displays the proposal and only then confirms with a stable key', async t => {
+  const change = { id: randomUUID(), operation: 'correct', target_id: randomUUID(), expected_revision: 3, summary: 'Synthetic correction', status: 'pending', entry: { summary: 'Synthetic first summary', revision: 3 } };
+  const confirmations = [];
+  const { page } = await libraryWorkspace(t, undefined, async ({ context }) => {
+    await context.route('**/api/v1/library/changes/' + change.id, route => route.fulfill({ json: change }));
+    await context.route('**/api/v1/library/changes/' + change.id + '/confirm', route => {
+      confirmations.push(route.request().headers()['idempotency-key']);
+      if (confirmations.length === 1) return route.abort('failed');
+      return route.fulfill({ json: { ...change, status: 'applied' } });
+    });
+  });
+  await page.goto(new URL('?library_change=' + change.id, page.url()).href);
+  await page.getByText(change.entry.summary, { exact: true }).waitFor();
+  await page.getByText(change.summary, { exact: true }).waitFor();
+  assert.equal(confirmations.length, 0);
+  const confirm = page.getByRole('button', { name: 'Confirm change', exact: true });
+  await confirm.click();
+  await page.getByText('The change was not confirmed. Try again.', { exact: true }).waitFor();
+  await confirm.click();
+  await page.getByText('Change applied.', { exact: true }).waitFor();
+  assert.equal(confirmations.length, 2);
+  assert.ok(confirmations[0]);
+  assert.equal(confirmations[0], confirmations[1]);
+});
+
+test('the owner can choose a qualified match and separately stop Agent access to the original', async t => {
+  const destination = { id: randomUUID(), type: 'person', name: 'Synthetic Lin', qualifier: 'design', revision: 1 };
+  const other = { ...destination, id: randomUUID(), qualifier: 'research' };
+  const entry = { id: randomUUID(), summary: 'Synthetic note about a film night.', type: 'film.watch', revision: 2, entities: [] };
+  const proposed = [], applied = [];
+  let organization = { status: 'needs_review', entries: [entry], entities: [], review: [{ entry_id: entry.id, type: 'person', name: 'Synthetic Lin', role: 'participant', candidates: [destination, other] }] };
+  const { page } = await libraryWorkspace(t, undefined, async ({ context, records }) => {
+    const [record] = records;
+    record.library_organization = { status: 'needs_review' };
+    await context.route('**/api/v1/library/records/' + record.id + '/organization', route => route.fulfill({ json: {
+      record_id: record.id, version: record.version, organization
+    } }));
+    await context.route('**/api/v1/library/changes', route => {
+      const body = route.request().postDataJSON();
+      const proposal = { id: randomUUID(), ...body, status: 'pending', ...(body.operation === 'relink' ? { entry, entity: destination } : {}) };
+      proposed.push(proposal);
+      return route.fulfill({ json: proposal });
+    });
+    await context.route('**/api/v1/library/changes/*/confirm', route => {
+      const proposal = proposed.at(-1);
+      applied.push(proposal.operation);
+      if (proposal.operation === 'relink') {
+        organization = { status: 'ready', entries: [entry], entities: [destination] };
+        record.library_organization = { status: 'ready', entry_count: 1 };
+      } else {
+        organization = { status: 'not_requested', excluded: true, entries: [], entities: [] };
+        record.library_organization = { status: 'not_requested', excluded: true };
+      }
+      return route.fulfill({ json: { ...proposal, status: 'applied' } });
+    });
+    await context.route('**/api/v1/library/search', route => route.fulfill({ json: { entities: [], entries: [], next_cursor: null } }));
+  });
+  await page.getByRole('button', { name: 'Library organization needs review.', exact: true }).click();
+  const candidate = page.locator('.library-candidates li').filter({ hasText: 'Synthetic Lin (design)' });
+  await candidate.getByRole('button', { name: 'Review link', exact: true }).click();
+  await page.getByText('Synthetic Lin (design) · Person', { exact: true }).waitFor();
+  assert.equal(proposed[0].entity_id, destination.id);
+  assert.equal(proposed[0].expected_revision, entry.revision);
+  assert.deepEqual(applied, []);
+  await page.getByRole('button', { name: 'Confirm change', exact: true }).click();
+  await page.getByText('Change applied.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Notes', exact: true }).click();
+  await page.getByRole('button', { name: 'Organized in your Library.', exact: true }).click();
+  await page.getByRole('button', { name: 'Stop Agent use…', exact: true }).click();
+  await page.getByText('The original stays in Notes. Agents will lose access to this source.', { exact: true }).waitFor();
+  assert.deepEqual(applied, ['relink']);
+  await page.getByRole('button', { name: 'Confirm change', exact: true }).click();
+  await page.getByText('Change applied.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Notes', exact: true }).click();
+  await page.getByRole('button', { name: 'Agent access stopped.', exact: true }).click();
+  await page.getByRole('region', { name: 'Library', exact: true }).getByText('Agent access stopped.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Open original', exact: true }).click();
+  await page.locator('[data-record-text]').waitFor();
+  assert.equal(await page.locator('[data-record-text]').textContent(), 'Synthetic imported note 1.');
+});

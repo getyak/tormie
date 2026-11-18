@@ -4,6 +4,7 @@ import {createCaptureMedia} from './capture-media.mjs';
 import {WorkspaceDelivery} from './workspace-delivery.mjs';
 import {identityKey,workspaceIdentity} from './workspace-drafts.mjs';
 import {icon} from './desktop-icons.mjs';
+import {organizationLabel} from './library-status.mjs';
 import {findMentionQuery,selectMention,reconcileMentions,validateMentionEnvelope,mentionPickerMarkup} from './desktop-mentions.mjs';
 
 /** Persistent authoring surface: neither routing nor a feed update remounts it. */
@@ -37,7 +38,9 @@ export function createDesktopCapture({root,host,onSaved=()=>{},onDiscuss=()=>{},
   if(!current())return;
   void refreshQueue();
   if(event.type==='saved'&&event.item?.kind==='record'){
-   announce('Saved to your account.');onSaved(event.receipt.record);
+   const organization=event.receipt.organization;
+   const label=organizationLabel(organization);
+   announce(label?'Saved to your account. '+label:'Saved to your account.');onSaved(event.receipt.record,{organization});
    if(event.item.body.meta?.desktop_discuss_agent)onDiscuss(event.receipt.record,event.item.body.meta.desktop_discuss_agent);
   }
   if(event.type==='failed')announce(event.item?.error?.message||'Saved on this device. Account delivery did not finish.');
@@ -62,15 +65,16 @@ export function createDesktopCapture({root,host,onSaved=()=>{},onDiscuss=()=>{},
   const value=text;if(!value.trim()&&!media.attachments().length&&!submission)return;
   saving=true;updateSaveState();
   try{
-   if(!submission){const intent=validateMentionEnvelope(value,envelope,recipients);if(intent.recipient_agent_ids.some(id=>recipients.find(agent=>agent.id===id)?.enabled===false))throw Error('A selected Agent is unavailable. Choose another Agent or Save only.');if(media.attachments().length&&intent.recipient_agent_ids.some(id=>recipients.find(a=>a.id===id)?.location==='mac'))throw Error('Save these originals first, then invite the Mac Agent from their saved note.');submission={body:{id:crypto.randomUUID(),text:value,captured_at:new Date().toISOString(),meta:{source:host.source||'web'}},key:crypto.randomUUID(),media:media.attachments(),askFeedback:!!value.trim()&&intent.recipient_agent_ids.length>0,feedbackAgents:intent.recipient_agent_ids,intent:{...intent,reception:recipient==='rules'?'rules':intent.recipient_agent_ids.length?'manual':'none'},targetRevision:revision};}
+   if(!submission){const attachments=media.attachments();const intent=validateMentionEnvelope(value,envelope,recipients);if(intent.recipient_agent_ids.some(id=>recipients.find(agent=>agent.id===id)?.enabled===false))throw Error('A selected Agent is unavailable. Choose another Agent or Save only.');if(attachments.length&&intent.recipient_agent_ids.some(id=>recipients.find(a=>a.id===id)?.location==='mac'))throw Error('Save these originals first, then invite the Mac Agent from their saved note.');submission={body:{id:crypto.randomUUID(),text:value,captured_at:new Date().toISOString(),meta:{source:host.source||'web'}},key:crypto.randomUUID(),media:attachments,organizeInLibrary:host.capabilities?.()?.shared_library===true&&!attachments.length&&!!value.trim(),askFeedback:!!value.trim()&&intent.recipient_agent_ids.length>0,feedbackAgents:intent.recipient_agent_ids,intent:{...intent,reception:recipient==='rules'?'rules':intent.recipient_agent_ids.length?'manual':'none'},targetRevision:revision};}
    const frozen=submission;await persist();await media.settle();if(!current())return;
    let localReceipt;
-   if(host.captureSubmit&&!frozen.media.length){localReceipt=await host.captureSubmit(frozen);if(!current())return;if(!localReceipt?.record?.id||localReceipt.record.text!==frozen.body.text)throw Error('The original save was not confirmed. Retry this unchanged save.');onSaved(localReceipt.record,{scope:'device'});}
+   if(host.captureSubmit&&!frozen.media.length){localReceipt=await host.captureSubmit(frozen);if(!current())return;if(!localReceipt?.record?.id||localReceipt.record.text!==frozen.body.text)throw Error('The original save was not confirmed. Retry this unchanged save.');onSaved(localReceipt.record,{scope:'device',organization:localReceipt.organization});}
    else await delivery.enqueueRecord(frozen);if(!current())return;
    if(revision===frozen.targetRevision&&text===frozen.body.text){text='';editor.clear();recipient='';select.value='';envelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};updateLabel();}
    for(const original of frozen.media)await media.remove(original.id);
    submission=null;await persist();if(!current())return;
-   announce(localReceipt?'Original saved on this Mac · syncing with your account.':'Saved on this device · queued for sync.');if(!localReceipt)void delivery.flush().catch(error=>announce(error.message));
+   const localLabel=organizationLabel(localReceipt?.organization);
+   announce(localLabel?'Saved to your account. '+localLabel:localReceipt?.record.pendingSync===false?'Saved to your account.':localReceipt?'Original saved on this Mac · syncing with your account.':'Saved on this device · queued for sync.');if(!localReceipt)void delivery.flush().catch(error=>announce(error.message));
   }catch(error){if(current()){announce(error.message||'Save was not confirmed. Your original is kept.');onError(error);}}
   finally{if(current()){saving=false;updateSaveState();}}
  }

@@ -12,6 +12,9 @@ message_ack_release = threading.Event()
 records = {}
 messages = {}
 attempts = []
+capture_routes = []
+library_enabled = threading.Event()
+library_preferences = {'enabled': True, 'agent_read_enabled': False}
 upload_attempts = []
 upload_keys = []
 feedback_record_ids = []
@@ -46,12 +49,36 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {})
         if route == '/qa/status':
             with lock:
-                return self.reply(200, {'attempts': list(attempts), 'upload_attempts': list(upload_attempts), 'upload_keys': list(upload_keys), 'feedback_record_ids': list(feedback_record_ids), 'records': len(records), 'messages': len(messages)})
+                return self.reply(200, {'attempts': list(attempts), 'capture_routes': list(capture_routes), 'upload_attempts': list(upload_attempts), 'upload_keys': list(upload_keys), 'feedback_record_ids': list(feedback_record_ids), 'records': len(records), 'messages': len(messages)})
+        if route == '/qa/library-on':
+            library_enabled.set()
+            return self.reply(200, {})
+        if route == '/qa/library-off':
+            library_enabled.clear()
+            return self.reply(200, {})
         if route.endswith('/sync') or route.endswith('/auth/session'):
             return self.reply(503, {'error': {'message': 'Synthetic pull unavailable; independent writes work.'}})
         if route.endswith('/config'):
-            return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {'ai': False, 'voice': False, 'sync': True}})
+            return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {'ai': False, 'voice': False, 'sync': True, 'shared_library': library_enabled.is_set()}})
+        if route == '/api/v1/library/settings':
+            with lock:
+                return self.reply(200, dict(library_preferences))
+        if route == '/api/v1/records/8b29ec75-4651-4fd4-b9b3-ab158a3f3349':
+            common = {'id': route.split('/')[-1], 'kind': 'text', 'captured_at': '2026-11-18T00:00:00Z', 'assets': []}
+            original = dict(common, version=1, text='First synthetic original with a verified excerpt.')
+            edited = dict(common, version=2, text='Later synthetic wording.')
+            return self.reply(200, {'record': edited, 'versions': [original, edited]})
         return self.reply(404, {})
+
+    def do_PATCH(self):
+        if urlsplit(self.path).path != '/api/v1/library/settings':
+            return self.reply(404, {})
+        value = json.loads(self.rfile.read(int(self.headers.get('Content-Length', '0'))))
+        if len(value) != 1 or any(field not in library_preferences or type(enabled) is not bool for field, enabled in value.items()):
+            return self.reply(400, {'error': {'message': 'Synthetic preference updates must change exactly one field.'}})
+        with lock:
+            library_preferences.update(value)
+            return self.reply(200, dict(library_preferences))
 
     def do_POST(self):
         route = urlsplit(self.path).path
@@ -69,8 +96,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(503, {'error': {'message': 'Synthetic service outage.'}})
             return self.reply(422, {'error': {'message': 'Synthetic media rejected; independent items remain valid.'}})
         value = json.loads(raw)
+        is_capture = route in ('/api/v1/records', '/api/v1/library/captures')
         with lock:
             attempts.append(value.get('text', ''))
+            if is_capture:
+                capture_routes.append({'path': route, 'id': value['id'], 'key': self.headers.get('Idempotency-Key', '').lower()})
         if value.get('text') == 'Synthetic rejected first message' and route.endswith('/messages'):
             return self.reply(422, {'error': {'message': 'Synthetic first chat message rejected.'}})
         if value.get('text') == 'Synthetic held original':
@@ -79,22 +109,24 @@ class Handler(BaseHTTPRequestHandler):
             ack_release.wait(10)
         if value.get('text') == 'Synthetic ack checkpoint message':
             message_ack_release.wait(10)
-        key = (self.headers.get('X-Tormie-User-ID'), value['id'])
+        key = (self.headers.get('X-Tormie-User-ID'), route, value['id'])
         with lock:
-            store = records if route.endswith('/records') else messages
+            store = records if is_capture else messages
             prior = store.get(key)
             if prior and prior[0] != raw:
                 return self.reply(409, {'error': {'message': 'Synthetic frozen request changed.'}})
             if prior:
                 return self.reply(200, prior[1])
-            if route.endswith('/records'):
+            if is_capture:
                 result = {'record': dict(value, version=1, assets=[])}
+                if route == '/api/v1/library/captures':
+                    result['organization'] = {'status': 'queued'}
             elif route.endswith('/messages'):
                 result = {'message': dict(value, role='user', created_at='2026-11-06T00:00:00Z', status='complete'), 'run': {'status': 'not_requested'}}
             else:
                 return self.reply(404, {})
             store[key] = (raw, result)
-        if value.get('text') == 'Synthetic checkpoint original':
+        if value.get('text') in ('Synthetic checkpoint original', 'Synthetic Library lost acknowledgement'):
             return self.reply(503, {'error': {'message': 'Synthetic lost acknowledgement after remote commit.'}})
         return self.reply(200, result)
 

@@ -274,9 +274,34 @@ export class Store {
     const versions = this.db.prepare('SELECT snapshot FROM revisions WHERE record_id=? AND user_id=? ORDER BY version').all(id, user).map(row => parsed(row.snapshot));
     return { record, versions };
   }
-  listRecords(user, { limit = 60, cursor = null, q = '', tag = '' } = {}) {
+  agentSourcePredicate(alias) {
+    return this.library ? `NOT EXISTS(SELECT 1 FROM library_exclusions lx WHERE lx.user_id=${alias}.user_id AND lx.record_id=${alias}.id)` : '1';
+  }
+  requireAgentSource(user, id) {
+    if (this.library?.isExcluded(user, id)) fail(404, 'source_unavailable', 'This source is unavailable for Agent use.');
+  }
+  excludedAgentAssets(user) {
+    if (!this.library || !this.db.prepare('SELECT 1 FROM library_exclusions WHERE user_id=? LIMIT 1').get(user)) return new Set();
+    const assetID = "CASE WHEN a.type='text' THEN a.value ELSE json_extract(a.value,'$.id') END";
+    const rows = this.db.prepare(`WITH hidden(id) AS (
+      SELECT ${assetID} FROM library_exclusions x JOIN revisions v ON v.user_id=x.user_id AND v.record_id=x.record_id
+      JOIN json_each(v.snapshot,'$.assets') a WHERE x.user_id=?
+      UNION
+      SELECT json_extract(v.snapshot,'$.meta.viewing_copy.asset_id') FROM library_exclusions x
+      JOIN revisions v ON v.user_id=x.user_id AND v.record_id=x.record_id WHERE x.user_id=?
+    ), visible(id) AS (
+      SELECT ${assetID} FROM records r JOIN json_each(r.assets) a
+      WHERE r.user_id=? AND r.deleted_at IS NULL AND ${this.agentSourcePredicate('r')}
+      UNION
+      SELECT json_extract(r.meta,'$.viewing_copy.asset_id') FROM records r
+      WHERE r.user_id=? AND r.deleted_at IS NULL AND ${this.agentSourcePredicate('r')}
+    ) SELECT id FROM hidden WHERE id IS NOT NULL EXCEPT SELECT id FROM visible`).all(user,user,user,user);
+    return new Set(rows.map(row=>row.id));
+  }
+  listRecords(user, { limit = 60, cursor = null, q = '', tag = '' } = {}, { agent = false } = {}) {
     limit = Math.min(100, Math.max(1, Number(limit) || 60)); q = String(q).slice(0, 500);
     const where = ['user_id=?', 'deleted_at IS NULL']; const args = [user];
+    if (agent) where.push(this.agentSourcePredicate('records'));
     let tagScope = null;
     if (tag !== '') {
       const path = normalizeTag(tag);
@@ -326,6 +351,7 @@ export class Store {
       this.indexTags(result);
       const snapshot = contentSnapshot(result);
       this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, version, json(snapshot), sha(json(snapshot)));
+      this.library?.onRecordEdited(user, result);
       this.event(user, 'record', id, result); return result;
     });
   }
@@ -354,7 +380,7 @@ export class Store {
     if(result.expires_at&&Date.parse(result.expires_at)<=this.recordTrash.clock().getTime())fail(410,'trash_expired','The seven-day recovery period has ended.');
     return result;
   }
-  listTrashedRecords(user,options){return this.recordTrash.list(user,options);}
+  listTrashedRecords(user,options,view){return this.recordTrash.list(user,options,view);}
   restoreRecord(user,id,input,key){validateID(id);return this.recordTrash.restore(user,id,input,key);}
   beginRecordTranscription(user, id, expectedVersion) {
     // Validation and acquisition are synchronous with deletion's transaction;
@@ -399,6 +425,7 @@ export class Store {
   validateSources(user, sources = []) {
     if (!Array.isArray(sources) || sources.length > 20) fail(400, 'invalid_sources', 'Use at most 20 source references.');
     return sources.map(source => {
+      this.requireAgentSource(user, source.record_id);
       const { record } = this.getRecord(user, source.record_id);
       const version = source.version || record.version;
       const row = this.db.prepare('SELECT snapshot,hash FROM revisions WHERE user_id=? AND record_id=? AND version=?').get(user, record.id, version);

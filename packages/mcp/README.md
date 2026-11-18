@@ -89,6 +89,10 @@ service/local Agent automatic grants continue through their existing executors.
 
 ## Consumer context bounds
 
+### Shared Library
+
+On services advertising `shared_library`, the same verified account supplies `tormie_library_search`, `tormie_library_read` and `tormie_library_recall` with `records:read,library:read`. Include both scopes in the local allowlist and the issued token. `tormie_library_capture` requires `records:write,library:write` and returns separate original and organization states. `tormie_library_propose_change` requires Library read access and `library:write`; its review link opens the owner’s Tormie workspace. The app confirms that proposal interactively. Use the existing exact note reader for cited originals.
+
 Each serialized tool result is at most 32 KiB, including both its text and
 structured payload. This limit is separate from the backend model-input budget.
 Lists/searches clamp the actual API request to 20 records and retain the API's

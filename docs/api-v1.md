@@ -172,6 +172,16 @@ Record shape: `{ "id": "uuid", "user_id": "uuid", "text": "unaltered original", 
 - `POST /assets`: binary body with `Content-Type`, `X-Filename` (URL-encoded UTF-8), `X-Content-SHA256`; optional `X-Record-ID`. -> `{ "asset": { "id": "uuid", "sha256": "...", "filename": "...", "mime_type": "...", "size_bytes": 0, "url": "/api/v1/assets/id" } }`.
 - `GET /assets/:id`: authenticated, account-scoped bytes. Never render imported HTML as active document content.
 
+## Shared Library
+
+The `shared_library` capability advertises a private account-wide Library. Interactive text captures can use `POST /library/captures` with the existing record input and a stable `Idempotency-Key`. The saved record is returned immediately with a separate `organization.status`. At `GET/PATCH /library/settings`, owners can control organization of newly admitted captures (`enabled`) and allow built-in Agents to recall organized entries (`agent_read_enabled`). The latter starts off. Conversation-only Agents retain their tool-free mode. Ordinary record saves and imports retain their existing behavior.
+
+- `POST /library/search` filters objects and typed entries. `GET /library/entities/:id` pages through an object’s entries. `GET /library/records/:id/organization` reports actual preparation progress and related entries. `POST /library/recall` returns a bounded evidence pack with exact version and quote coordinates.
+- `POST /library/changes` creates a version-bound correction or source exclusion proposal. `POST /library/changes/:id/confirm` requires an interactive owner and a stable request key. Read confirmed status through `GET /library/changes/:id`. Excluded originals remain available in the owner’s Notes and are removed from Agent search and evidence.
+- API reads require both `records:read` and `library:read`. Capture requires both `records:write` and `library:write`. Proposals require Library read access plus `library:write`. Existing token grants remain as issued.
+
+Films, people and books use the same tools and source shape. Each typed entry references the saved original and distinguishes a direct experience, a personal observation and a reported statement. The built-in organization pass uses local recognition rules with no provider call.
+
 ## Conversation, AI and bounded context
 
 - `GET /conversations` -> `{ "conversations": [{ "id": "uuid", "title": "With Tormie", "updated_at": "ISO" }] }`.

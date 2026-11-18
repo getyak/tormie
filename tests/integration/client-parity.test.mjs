@@ -22,7 +22,7 @@ const waitUntil = async (read, predicate, label, timeout=20000) => {
   while(Date.now()<end){value=await read();if(predicate(value))return value;await new Promise(r=>setTimeout(r,35));}
   throw new Error(label+' did not settle: '+JSON.stringify(value));
 };
-const artifactRoot = resolve('.local/parity');
+const artifactRoot = resolve(process.env.TORMIE_PARITY_EVIDENCE_DIR || '.local/parity');
 
 test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineName+')', {timeout:300000}, async t => {
   const directory=await mkdtemp(join(tmpdir(),'tormie-client-parity-'));
@@ -80,10 +80,10 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     await common(page).waitFor();await page.waitForFunction(()=>document.querySelector('.desktop-workspace-dialog')?.getAttribute('aria-busy')==='false');
   }
   const step=async(name,work)=>{let failed;await t.test(name,async()=>{try{await work();evidence.push({name,status:'passed'});}catch(error){const status=await mac.request.get(helperURL+'/api/account/status').then(r=>r.json()).catch(()=>null);failed=error;evidence.push({name,status:'failed',message:error.message,helperAccount:status?.account?{status:status.account.status,userId:status.account.userId,generation:status.account.generation,workspaceKey:status.account.workspaceKey}:null});await Promise.allSettled([web.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-'+evidence.length+'-web.png')}),mac.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-'+evidence.length+'-mac.png')})]);throw error;}});if(failed)throw failed;};
-  await step('shipping entrypoints sign in to the same synthetic UUID and expose common Notes/Chat/Agent/Account navigation',async()=>{
+  await step('shipping entrypoints sign in to the same synthetic UUID and expose common workspace navigation',async()=>{
     await web.goto(origin,{waitUntil:'domcontentloaded'});await web.locator('#authEmail').fill(accounts[0].user.email);await web.locator('#authPassword').fill('synthetic-password');await web.locator('#authSubmit').click();await web.locator('#captureForm').waitFor({state:'attached'});await web.locator('[data-card-nav="records"]').waitFor();
     await mac.goto(helperURL,{waitUntil:'domcontentloaded'});await mac.locator('#auth-email').fill(accounts[0].user.email);await mac.locator('#auth-password').fill('synthetic-password');await mac.locator('#sign-in-form button[type="submit"]').click();await mac.locator('#sidebar-more-toggle').waitFor();
-    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await visible(page)).includes(accounts[0].user.id));assert.deepEqual(await page.locator('.sidebar [id^=sidebar-nav-] > span:first-of-type').allTextContents(),['Notes','Conversations','Tags']);await close(page);}
+    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await visible(page)).includes(accounts[0].user.id));assert.deepEqual(await page.locator('.sidebar [id^=sidebar-nav-]:visible > span:first-of-type').allTextContents(),['Notes','Conversations','Library','Tags']);await close(page);}
     const status=await mac.request.get(helperURL+'/api/account/status');assert.equal((await status.json()).account.userId,accounts[0].user.id);
   });
   await step('shared Notes surfaces use the same controls and material in Web and Mac',async()=>{
@@ -213,6 +213,25 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   await step('closed Web tab recovery saves exact draft and original bytes through the actual service',async()=>{
     const draft=await webContext.newPage();await draft.goto(origin);await draft.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();await draft.getByRole('button',{name:'Markdown source',exact:true}).click();await draft.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('  Synthetic recovered Web tab 中文  ');await draft.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'recovered-tab.bin',mimeType:'application/octet-stream',buffer:fileBytes});await draft.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();await draft.close();
     const recovered=await webContext.newPage();try{await recovered.goto(origin);await recovered.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();await recovered.locator('.desktop-other-drafts > summary').click();await recovered.getByRole('button',{name:'Find other drafts',exact:true}).click();await recovered.getByRole('button',{name:'Recover this draft',exact:true}).click();await recovered.getByText('Recovered copy on this device · not sent. The earlier draft is kept.',{exact:true}).waitFor();await recovered.locator('[data-capture-save]').click();await recovered.getByText('Saved to your account.',{exact:true}).waitFor();const saved=await waitUntil(async()=>(await api('/records')).records.find(record=>record.text==='  Synthetic recovered Web tab 中文  '),Boolean,'recovered tab original');assert.equal(saved.assets.length,1);const bytes=await fetch(origin+'/api/v1/assets/'+saved.assets[0].id,{headers:{Authorization:'Bearer '+accounts[0].access_token,'X-Tormie-User-ID':accounts[0].user.id}});assert.deepEqual(Buffer.from(await bytes.arrayBuffer()),fileBytes);}finally{await recovered.close();}
+  });
+  await step('Web and Mac open the same organized film and exact original from Library',async()=>{
+    const original='Tonight I watched The Shared Lighthouse.';
+    const {record}=await api('/library/captures',{method:'POST',body:{text:original}});
+    const {organization}=await waitUntil(()=>api('/library/records/'+record.id+'/organization'),
+      result=>result.organization.status==='ready','organized film');
+    assert.equal(organization.entries[0].type,'film.watch');
+    for(const page of [web,mac]){
+      await close(page);
+      const library=page.locator('#sidebar-nav-library');
+      await library.click();
+      await page.getByRole('button',{name:'The Shared Lighthouse Film',exact:true}).click();
+      await page.locator('[data-library-action="entry"]').filter({hasText:organization.entries[0].summary}).click();
+      assert.equal(await library.getAttribute('aria-current'),'page');
+      await page.getByRole('button',{name:'Open original · version 1',exact:true}).click();
+      assert.equal(await common(page).locator('[data-record-text]').textContent(),original);
+      await close(page);
+      await page.locator('#sidebar-nav-records').click();
+    }
   });
   await step('Mac keeps cached originals readable offline and retains the explicit local workspace entrance',async()=>{
     await close(mac);const reject=route=>route.fulfill({status:503,json:{error:{message:'Synthetic service interruption'}}});await mac.route('**/api/shared/records?*',reject);await mac.reload();await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await mac.locator('[data-record="'+note.id+'"] .record-body').waitFor();assert.match(await mac.locator('[data-record="'+note.id+'"] .record-body').innerText(),/Mac v2/);await mac.unroute('**/api/shared/records?*',reject);await mac.evaluate(()=>window.dispatchEvent(new Event('online')));await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor({state:'hidden'});

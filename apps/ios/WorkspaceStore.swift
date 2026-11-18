@@ -6,6 +6,7 @@ private struct RecordTrashSyncRestart: Error {}
 
 enum WorkspaceSheet: Hashable, Identifiable {
   case capture, attachment, photos, voice, video, settings, privacy, search, conversationAgents, captureDrafts, connections, trash
+  case library(UUID)
   case agentSpace(String)
   var id: Self { self }
   static func identityButton(onChat: Bool, agentID: String = "tormie") -> Self { .agentSpace(onChat ? agentID : "tormie") }
@@ -1236,7 +1237,7 @@ private struct SavedVoiceTextKey: Hashable {
     guard let text = OriginalText.validate(recordDraft), let owner = state?.identity else { return false }
     let stamp = generation
     let capture = QueuedCapture(text: text, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier,
-      askFeedback: aiAfterCapture && aiProcessingAllowed, captureContext: recordContext)
+      askFeedback: aiAfterCapture && aiProcessingAllowed, captureContext: recordContext, route: .resolve)
     let previousDraft = state?.writingDraft
     // The visible in-memory row is not a saved receipt until its journal commits.
     committingCaptures.insert(capture.id)
@@ -1707,8 +1708,14 @@ private struct SavedVoiceTextKey: Hashable {
               capture.transcriptProvider = media.transcript?.provider
             }
           }
-          // Text requests need the same immutable retry body as media, including
-          // across restarts and timezone changes before an acknowledgement.
+          if capture.route == .resolve {
+            if config == nil { await discoverConfiguration() }
+            guard stamp == generation else { return }
+            guard let config else { throw WorkspaceError.server("This note is saved here. Try syncing again when the service is available.") }
+            capture.route = config.capabilities.sharedLibrary == true ? .library : .records
+          }
+          // Persist the route and body together before sending. A retry after an
+          // acknowledgement is lost must use the same original, route and bytes.
           if capture.frozenBody == nil { capture.frozenBody = try client.captureBody(capture) }
           guard let index = state?.pending.items.firstIndex(where: { $0.id == capture.id }) else { throw CancellationError() }
           state?.pending.items[index] = capture

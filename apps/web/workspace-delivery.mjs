@@ -54,7 +54,7 @@ export function transcriptionFeedbackCheckpoint(intent, receipt) {
 const reviewError = { code: 'transcription_followup_review', permanent: true, message: 'Original saved to your account. Review the saved record before requesting a brief response. This pending response will not run automatically.' };
 
 /** Durable original delivery, shared by Notes and Conversation.
- * enqueueRecord({body,media=[],askFeedback=false,key?}) and
+ * enqueueRecord({body,media=[],askFeedback=false,organizeInLibrary=false,key?}) and
  * enqueueMessage({body,media=[],key?}) commit before returning a queued receipt.
  * Enqueue never starts network work. Call flush explicitly (including retries).
  * media uses capture-media attachment values; original Blobs remain until the
@@ -139,15 +139,16 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     }
     const feedbackAgents=kind==='record'&&Array.isArray(input.feedbackAgents)?[...new Set(input.feedbackAgents)]:[];
     if(feedbackAgents.length>8||feedbackAgents.some(id=>id!=='tormie'&&!UUID.test(id)))throw fail('delivery_agent','Choose at most eight valid Agents.');
-    const fingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body, media: originals.map(m => [m.id,m.key,m.filename,m.mime,m.sha256,m.transcript,m.transcriptionRequested]), askFeedback: !!input.askFeedback,...(feedbackAgents.length?{feedbackAgents}:{}) }))));
+    const organizeInLibrary = kind === 'record' && input.organizeInLibrary === true && body.kind === 'text' && !!body.text.trim() && !body.assets.length && !originals.length;
+    const fingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body, media: originals.map(m => [m.id,m.key,m.filename,m.mime,m.sha256,m.transcript,m.transcriptionRequested]), askFeedback: !!input.askFeedback,...(feedbackAgents.length?{feedbackAgents}:{}),...(organizeInLibrary?{organizeInLibrary}:{}) }))));
     const legacyFingerprint=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({body,media:originals.map(m=>[m.id,m.key,m.filename,m.mime,m.sha256,m.transcript]),askFeedback:!!input.askFeedback}))));
     const key = input.key || input.idempotencyKey || uuid();
-    const item = { id: body.id, key, kind, owner: bound, body, ...(body.card_context && input.draftScope?{draftScope:input.draftScope}:{}), media: originals, fingerprint, askFeedback: kind === 'record' && input.askFeedback === true,...(feedbackAgents.length?{feedbackAgents}:{}), feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
+    const item = { id: body.id, key, kind, owner: bound, body, ...(organizeInLibrary?{organizeInLibrary}:{}), ...(body.card_context && input.draftScope?{draftScope:input.draftScope}:{}), media: originals, fingerprint, askFeedback: kind === 'record' && input.askFeedback === true,...(feedbackAgents.length?{feedbackAgents}:{}), feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
     const receipt = await change(bound, state => {
       ensure(bound);
       const prior = state.items.find(value => value.id === item.id);
       if (prior) {
-        if (prior.key !== key || prior.fingerprint !== fingerprint&&!(feedbackAgents.length===0&&prior.media.every(m=>m.transcriptionRequested===undefined)&&originals.every(m=>!m.transcriptionRequested)&&prior.fingerprint===legacyFingerprint)) throw fail('delivery_conflict', 'A different original already uses this save identity. Keep the current draft.');
+        if (prior.key !== key || prior.fingerprint !== fingerprint&&!(!organizeInLibrary&&!prior.organizeInLibrary&&feedbackAgents.length===0&&prior.media.every(m=>m.transcriptionRequested===undefined)&&originals.every(m=>!m.transcriptionRequested)&&prior.fingerprint===legacyFingerprint)) throw fail('delivery_conflict', 'A different original already uses this save identity. Keep the current draft.');
         return { id: prior.id, key: prior.key, kind: prior.kind, status: prior.status, owner: prior.owner };
       }
       if (state.items.length >= 100 || originals.reduce((n,m)=>n+m.blob.size,0) + state.items.reduce((n,value)=>n+value.media.reduce((s,m)=>s+(m.blob?.size||0),0),0) > 128*1024*1024) throw fail('delivery_quota', 'Device delivery storage is full. Keep this draft and sync pending originals first.');
@@ -222,7 +223,11 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     }
     let result = item.receipt;
     if (!['feedback','transcription','transcription_wait','transcription_review'].includes(item.stage)) {
-      result = await call(bound, controller, item.kind === 'record' ? '/records' : '/messages', { method: 'POST', body: item.deliveryBody, idempotencyKey: item.key });
+      const libraryCapture = item.kind === 'record' && item.organizeInLibrary === true;
+      const path = libraryCapture ? '/library/captures' : item.kind === 'record' ? '/records' : '/messages';
+      const body = { ...item.deliveryBody };
+      if (libraryCapture) delete body.assets;
+      result = await call(bound, controller, path, { method: 'POST', body, idempotencyKey: item.key });
       if (item.kind === 'record') checkRecord(result.record, item.id, bound);
       else if (result.message?.id !== item.id || (result.message.user_id && result.message.user_id !== bound.userId)) throw fail('delivery_ack', 'The service did not confirm this message. Its device copy is retained.');
       if (item.kind === 'message') {

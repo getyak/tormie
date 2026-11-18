@@ -137,7 +137,8 @@ const server = createServer(async (req, res) => {
   }
   if (req.url.startsWith('/api/v1/assets/' + voiceAssetID + '/waveform')) voiceWaveformRequests++;
   if (req.url === '/api/v1/assets/' + voiceAssetID && req.headers.range) voiceRangeRequests++;
-  if (captureGate && req.method === 'POST' && req.url === '/api/v1/records') await new Promise(resolve => heldCaptures.push(resolve));
+  const isTextCapture = req.method === 'POST' && ['/api/v1/records', '/api/v1/library/captures'].includes(req.url);
+  if (captureGate && isTextCapture) await new Promise(resolve => heldCaptures.push(resolve));
   if (delay && req.url.includes('/sync')) await new Promise(resolve => setTimeout(resolve, delay));
   await app.handle(req, res);
 });
