@@ -1,4 +1,5 @@
 import { WorkspaceDrafts, workspaceIdentity, identityKey } from './workspace-drafts.mjs';
+import { icon } from './desktop-icons.mjs';
 
 const id = () => crypto.randomUUID();
 const stopTracks = stream => { for (const track of stream?.getTracks?.() || []) track.stop(); };
@@ -53,7 +54,7 @@ export function recordingMimeType({video=false}={}) {
   return candidates.find(type=>globalThis.MediaRecorder?.isTypeSupported?.(type));
 }
 
-export function createCaptureMedia({ request, getIdentity, onChange = () => {}, onError = () => {}, drafts, draftKey = 'capture-media', liveCaptions = null, exportFile, deferTranscription = false, compact = false } = {}) {
+export function createCaptureMedia({ request, getIdentity, onChange = () => {}, onError = () => {}, drafts, draftKey = 'capture-media', liveCaptions = null, exportFile, deferTranscription = false, compact = false, toolbar = null } = {}) {
   if (typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Capture requires an account request and identity.');
   drafts ||= new WorkspaceDrafts({ getIdentity });
   let identity = workspaceIdentity(getIdentity()), epoch = 0, disposed = false;
@@ -264,10 +265,12 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     } catch (error) { if (current(bound, generation)) fail(problem(error.code || 'transcript_request', 'Transcription did not complete. The saved original is unchanged.')); return null; }
     finally { if (jobs.get(slot) === controller) jobs.delete(slot); }
   }
+  let recordAction='voice';
   async function startRecording({ video = false } = {}) {
     if (!refreshIdentity() || recording || permission || disposed) return;
     if (items.length >= 20) return fail(problem('capture_limit', 'Remove an attachment before recording another original.'));
     const bound = identity, generation = epoch, token = {};
+    recordAction=video?'video':'voice';
     permission = token; status = video ? 'Requesting camera and microphone access…' : 'Requesting microphone access…'; emit();
     let stream;
     try {
@@ -344,15 +347,40 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   function button(text, action, disabled = false) { const node = element('button', text, { type: 'button', disabled, className: 'quiet-button' }); node.onclick = action; return node; }
   function render() {
     if (!root || disposed) return;
-    const focused = root.contains(document.activeElement) ? document.activeElement?.dataset?.focusKey : null;
+    const activeElement=document.activeElement;
+    const focused = root.contains(activeElement) ? activeElement.dataset.focusKey : null;
+    const toolbarFocus=toolbar?.contains(activeElement)?activeElement.dataset.mediaAction:null;
     root.replaceChildren(); root.classList.add('capture-media');
     const controls = element('div', '', { className: 'capture-media-controls' });
     const picker = element('input', '', { type: 'file', multiple: true, hidden: true });
     picker.setAttribute('aria-label', 'Choose original files'); picker.onchange = () => { const files = [...picker.files]; picker.value = ''; selectFiles(files); };
     const camera = element('input', '', { type: 'file', accept: 'image/*', hidden: true }); camera.setAttribute('capture', 'environment'); camera.setAttribute('aria-label', 'Take or choose a photo'); camera.onchange = () => { const files = [...camera.files]; camera.value = ''; selectFiles(files); };
     const idle = !recording && !permission;
-    controls.append(button('Add files', () => picker.click(), !identity), button('Photo', () => camera.click(), !identity), button('Record voice', () => startRecording(), !idle || !identity), button('Record video', () => startRecording({ video: true }), !idle || !identity), picker, camera);
-    if (!idle) controls.append(button('Finish recording', () => stopRecording()), button('Cancel recording', cancelRecording));
+    const actions = [
+      ['files','Add files','paperclip',() => picker.click(),!identity],
+      ['photo','Photo','camera',() => camera.click(),!identity],
+      ['voice','Record voice','mic',() => startRecording(),!idle || !identity],
+      ['video','Record video','video',() => startRecording({ video: true }),!idle || !identity],
+    ];
+    const buttons=actions.map(([key,label,symbol,action,disabled])=>{
+      const control=button(label,action,disabled);
+      if(toolbar){
+        control.className='icon-button';
+        control.dataset.mediaAction=key;
+        control.title=label;
+        control.setAttribute('aria-label',label);
+        control.innerHTML=icon(symbol,18);
+      }
+      return control;
+    });
+    if(toolbar)toolbar.replaceChildren(...buttons);
+    else controls.append(...buttons);
+    controls.append(picker,camera);
+    if (!idle) {
+      const finish=button('Finish recording',() => stopRecording()),cancel=button('Cancel recording',cancelRecording);
+      finish.dataset.focusKey='finish-recording';cancel.dataset.focusKey='cancel-recording';
+      controls.append(finish,cancel);
+    }
     if (liveCaptions?.enabled && typeof liveCaptions.start === 'function') {
       const label = element('label'), checkbox = element('input', '', { type: 'checkbox', checked: liveEnabled, disabled: !idle }); checkbox.onchange = () => { liveEnabled = checkbox.checked; }; label.append(checkbox, document.createTextNode(' Live text (sends microphone audio)')); controls.append(label);
     }
@@ -381,10 +409,19 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     }
     root.append(list);
     // Keep keyboard focus on the same original action across progress updates.
-    if (focused) [...root.querySelectorAll('[data-focus-key]')].find(node => node.dataset.focusKey === focused)?.focus();
+    if (focused) {
+      const matching=[...root.querySelectorAll('[data-focus-key]')].find(node=>node.dataset.focusKey===focused);
+      const recordingEnded=toolbar&&idle&&['finish-recording','cancel-recording'].includes(focused);
+      (matching||(recordingEnded?buttons.find(node=>node.dataset.mediaAction===recordAction&&!node.disabled):null))?.focus({preventScroll:true});
+    }
+    if (toolbarFocus) {
+      const replacement=buttons.find(node=>node.dataset.mediaAction===toolbarFocus);
+      const target=replacement.disabled?controls.querySelector('[data-focus-key="finish-recording"]'):replacement;
+      target?.focus({preventScroll:true});
+    }
   }
   function mount(element) { if (!element?.replaceChildren) throw new TypeError('Capture needs a mount element.'); unbindRoot?.(); root = element; unbindRoot = bindInput(root); refreshIdentity(); render(); return api; }
-  function dispose() { if (disposed) return; epoch++; permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs(); for (const unbind of inputBindings) unbind(); disposed = true; root?.replaceChildren(); root = null; items = []; }
+  function dispose() { if (disposed) return; epoch++; permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs(); for (const unbind of inputBindings) unbind(); disposed = true; root?.replaceChildren(); toolbar?.replaceChildren(); root = null; items = []; }
   const api = { mount, settle, attachments, selectFiles, handlePaste, handleDrop, handleDragOver, bindInput, startRecording, stopRecording, clear, restore, dispose, remove, cancelRecording, refreshIdentity,
     chooseFiles: () => { if (refreshIdentity()) root?.querySelector('input[type="file"]')?.click(); },
     upload: itemId => processOriginal(itemId, 'upload'),

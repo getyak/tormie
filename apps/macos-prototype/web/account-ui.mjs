@@ -1,4 +1,5 @@
 import { icon } from './icons.mjs';
+import { desktopAccountContents } from './desktop-view.mjs';
 import { readPreferences, replyLanguages } from './preferences.mjs';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 export function syncLabel(account) {
@@ -15,7 +16,8 @@ export function accountRow(account) {
   const name = account.email?.split('@')[0] || 'Example workspace';
   const status = syncLabel(account);
   const label = email + ' · ' + status;
-  return '<button id="sidebar-account" class="account-row" data-action="account" aria-label="Open Settings" title="' + esc(label) + ' — Settings (⌘ ,)"><span class="account-avatar" aria-hidden="true">' + (account.status === 'demo' ? icon('logo', 22) : esc(name[0].toUpperCase())) + '</span><span class="account-row-copy"><strong title="' + esc(email) + '">' + esc(name) + '</strong><span class="account-row-status" title="' + esc(status) + '">' + esc(status) + '</span></span>' + icon('down', 14) + '</button>';
+  const contents=desktopAccountContents({email,name,status,avatar:account.status==='demo'?icon('logo',22):undefined});
+  return '<button id="sidebar-account" class="account-row" data-action="account" aria-label="Open Settings" title="' + esc(label) + ' — Settings (⌘ ,)">' + contents + '</button>';
 }
 
 export function loginView(account, auth, native, gate = false) {

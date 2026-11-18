@@ -325,59 +325,59 @@
 @media(max-width:650px) and (max-height:600px) { .note-filter { display:none; } }
 
 /* Quiet Mac chrome, including the fully collapsed 60px rail. */
-#app > .topbar { padding-inline:12px; gap:10px; background:#f9faf7; }
-#app > .topbar .icon-button { width:28px; height:28px; color:#87917f; border-radius:7px; }
-#app > .topbar .icon-button:hover { background:#eef2e9; color:#5e7052; }
-#app > .topbar .icon-button[aria-pressed="true"] { background:#eaf0e3; color:#667e56; }
-#app > .topbar .window-actions { gap:6px; }
+#app:where(:not(.common-desktop-root)) > .topbar { padding-inline:12px; gap:10px; background:#f9faf7; }
+#app:where(:not(.common-desktop-root)) > .topbar .icon-button { width:28px; height:28px; color:#87917f; border-radius:7px; }
+#app:where(:not(.common-desktop-root)) > .topbar .icon-button:hover { background:#eef2e9; color:#5e7052; }
+#app:where(:not(.common-desktop-root)) > .topbar .icon-button[aria-pressed="true"] { background:#eaf0e3; color:#667e56; }
+#app:where(:not(.common-desktop-root)) > .topbar .window-actions { gap:6px; }
 .native #app > .topbar .native-window-space { width:58px; }
 .native #app > .topbar #sidebar-toggle,
-.native #app > .topbar .window-actions { align-self:flex-start; }
-#app .shell.desktop-surface .sidebar { background:#f9faf7; }
-#app .shell.desktop-surface { --desktop-canvas:#f5f7f1; }
-#app .shell.desktop-surface .capture:focus-within { border-color:#8ba47d; box-shadow:0 0 0 1px #8ba47d33; }
-#app .shell .sidebar .nav > button { color:#65725d; }
-#app .shell .sidebar .nav > button > svg { color:#87937e; }
-#app .shell .sidebar .nav > button.selected { background:#edf2e7; color:#4c6440; }
-#app .shell .sidebar-more > button { display:flex; align-items:center; gap:11px; width:100%; min-height:38px; padding:10px 12px; color:#75816d; font:inherit; font-size:13px; border-radius:9px; text-align:left; }
-#app .shell .sidebar-more > button:hover,
-#app .shell .sidebar-more > button[aria-expanded="true"] { background:#eef2e9; color:#526746; }
-#app .shell .sidebar-more-menu { position:fixed; z-index:30; width:216px; max-width:calc(100vw - 16px); max-height:calc(100dvh - 52px); overflow:auto; padding:5px; border:1px solid #e3e8df; border-radius:12px; background:#fdfefb; box-shadow:0 8px 28px #28352014; }
-#app .shell .sidebar-more-menu [role="menuitem"] { display:flex; align-items:center; justify-content:flex-start; gap:10px; width:100%; min-height:36px; padding:8px 10px; border-radius:7px; color:#5e6c54; font-size:12px; font-weight:400; text-align:left; }
-#app .shell .sidebar-more-menu [role="menuitem"] > span { display:block; }
-#app .shell .sidebar-more-menu [role="menuitem"]:hover,
-#app .shell .sidebar-more-menu [role="menuitem"]:focus-visible { background:#edf2e7; outline-offset:-2px; }
-#app .shell .sidebar-more-menu [role="separator"] { height:1px; background:#e8ece3; margin:5px 7px; }
-#app .shell[data-sidebar-state="rail"] > .sidebar { padding-inline:6px; gap:10px; }
-#app .shell[data-sidebar-state="rail"] .sidebar-section { margin-bottom:16px; }
-#app .shell[data-sidebar-state="rail"] .sidebar .nav > button,
-#app .shell[data-sidebar-state="rail"] .sidebar-more > button { display:flex; align-items:center; justify-content:center; width:40px; min-height:40px; margin-inline:auto; padding:0; gap:0; border-radius:11px; }
-#app .shell[data-sidebar-state="rail"] .sidebar-more > button > span,
-#app .shell[data-sidebar-state="rail"] .sidebar .sidebar-title,
-#app .shell[data-sidebar-state="rail"] .sidebar .nav > button > span,
-#app .shell[data-sidebar-state="rail"] .agent-nav-copy,
-#app .shell[data-sidebar-state="rail"] .agent-nav > .local-glyph,
-#app .shell[data-sidebar-state="rail"] .agent-nav.add-agent,
-#app .shell[data-sidebar-state="rail"] .agent-group .agent-nav:nth-of-type(n+4),
-#app .shell[data-sidebar-state="rail"] .account-row-copy,
-#app .shell[data-sidebar-state="rail"] .account-row > svg,
-#app .shell[data-sidebar-state="rail"] .host-state { display:none; }
-#app .shell[data-sidebar-state="rail"] .sidebar .agent-nav { width:40px; min-height:40px; padding:4px; margin-inline:auto; gap:0; }
-#app .shell[data-sidebar-state="rail"] .sidebar-bottom { display:flex; justify-content:center; background:transparent; border-radius:0; padding:0; }
-#app .shell[data-sidebar-state="rail"] .sidebar .account-row { display:grid; place-items:center; flex:none; width:40px; height:40px; min-height:40px; margin:0; padding:4px; gap:0; }
-#app .shell[data-sidebar-state="rail"] .sidebar .account-avatar { width:30px; height:30px; border-radius:10px; background:#e9eee2; color:#6b805b; }
+.native #app:where(:not(.common-desktop-root)) > .topbar .window-actions { align-self:flex-start; }
+#app:where(:not(.common-desktop-root)) .shell.desktop-surface .sidebar { background:#f9faf7; }
+#app:where(:not(.common-desktop-root)) .shell.desktop-surface { --desktop-canvas:#f5f7f1; }
+#app:where(:not(.common-desktop-root)) .shell.desktop-surface .capture:focus-within { border-color:#8ba47d; box-shadow:0 0 0 1px #8ba47d33; }
+#app:where(:not(.common-desktop-root)) .shell .sidebar .nav > button { color:#65725d; }
+#app:where(:not(.common-desktop-root)) .shell .sidebar .nav > button > svg { color:#87937e; }
+#app:where(:not(.common-desktop-root)) .shell .sidebar .nav > button.selected { background:#edf2e7; color:#4c6440; }
+#app:where(:not(.common-desktop-root)) .shell .sidebar-more > button { display:flex; align-items:center; gap:11px; width:100%; min-height:38px; padding:10px 12px; color:#75816d; font:inherit; font-size:13px; border-radius:9px; text-align:left; }
+#app:where(:not(.common-desktop-root)) .shell .sidebar-more > button:hover,
+#app:where(:not(.common-desktop-root)) .shell .sidebar-more > button[aria-expanded="true"] { background:#eef2e9; color:#526746; }
+#app:where(:not(.common-desktop-root)) .shell .sidebar-more-menu { position:fixed; z-index:30; width:216px; max-width:calc(100vw - 16px); max-height:calc(100dvh - 52px); overflow:auto; padding:5px; border:1px solid #e3e8df; border-radius:12px; background:#fdfefb; box-shadow:0 8px 28px #28352014; }
+#app:where(:not(.common-desktop-root)) .shell .sidebar-more-menu [role="menuitem"] { display:flex; align-items:center; justify-content:flex-start; gap:10px; width:100%; min-height:36px; padding:8px 10px; border-radius:7px; color:#5e6c54; font-size:12px; font-weight:400; text-align:left; }
+#app:where(:not(.common-desktop-root)) .shell .sidebar-more-menu [role="menuitem"] > span { display:block; }
+#app:where(:not(.common-desktop-root)) .shell .sidebar-more-menu [role="menuitem"]:hover,
+#app:where(:not(.common-desktop-root)) .shell .sidebar-more-menu [role="menuitem"]:focus-visible { background:#edf2e7; outline-offset:-2px; }
+#app:where(:not(.common-desktop-root)) .shell .sidebar-more-menu [role="separator"] { height:1px; background:#e8ece3; margin:5px 7px; }
+#app:where(:not(.common-desktop-root)) .shell[data-sidebar-state="rail"] > .sidebar { padding-inline:6px; gap:10px; }
+#app:where(:not(.common-desktop-root)) .shell[data-sidebar-state="rail"] .sidebar-section { margin-bottom:16px; }
+#app:where(:not(.common-desktop-root)) .shell[data-sidebar-state="rail"] .sidebar .nav > button,
+#app:where(:not(.common-desktop-root)) .shell[data-sidebar-state="rail"] .sidebar-more > button { display:flex; align-items:center; justify-content:center; width:40px; min-height:40px; margin-inline:auto; padding:0; gap:0; border-radius:11px; }
+#app:where(:not(.common-desktop-root)) .shell[data-sidebar-state="rail"] .sidebar-more > button > span,
+#app:where(:not(.common-desktop-root)) .shell[data-sidebar-state="rail"] .sidebar .sidebar-title,
+#app:where(:not(.common-desktop-root)) .shell[data-sidebar-state="rail"] .sidebar .nav > button > span,
+#app:where(:not(.common-desktop-root)) .shell[data-sidebar-state="rail"] .agent-nav-copy,
+#app:where(:not(.common-desktop-root)) .shell[data-sidebar-state="rail"] .agent-nav > .local-glyph,
+#app:where(:not(.common-desktop-root)) .shell[data-sidebar-state="rail"] .agent-nav.add-agent,
+#app:where(:not(.common-desktop-root)) .shell[data-sidebar-state="rail"] .agent-group .agent-nav:nth-of-type(n+4),
+#app:where(:not(.common-desktop-root)) .shell[data-sidebar-state="rail"] .account-row-copy,
+#app:where(:not(.common-desktop-root)) .shell[data-sidebar-state="rail"] .account-row > svg,
+#app:where(:not(.common-desktop-root)) .shell[data-sidebar-state="rail"] .host-state { display:none; }
+#app:where(:not(.common-desktop-root)) .shell[data-sidebar-state="rail"] .sidebar .agent-nav { width:40px; min-height:40px; padding:4px; margin-inline:auto; gap:0; }
+#app:where(:not(.common-desktop-root)) .shell[data-sidebar-state="rail"] .sidebar-bottom { display:flex; justify-content:center; background:transparent; border-radius:0; padding:0; }
+#app:where(:not(.common-desktop-root)) .shell[data-sidebar-state="rail"] .sidebar .account-row { display:grid; place-items:center; flex:none; width:40px; height:40px; min-height:40px; margin:0; padding:4px; gap:0; }
+#app:where(:not(.common-desktop-root)) .shell[data-sidebar-state="rail"] .sidebar .account-avatar { width:30px; height:30px; border-radius:10px; background:#e9eee2; color:#6b805b; }
 
 /* Reference-led account footer: one quiet baseline, with device details in More. */
-#app .shell.desktop-surface .sidebar-bottom { padding:12px 0 0; border-top:1px solid #e4e7df; border-radius:0; background:transparent; }
-#app .shell.desktop-surface .sidebar .account-row { min-height:48px; padding:8px 6px; gap:10px; border-radius:8px; color:#50564e; }
-#app .shell.desktop-surface .sidebar .account-row:hover { background:#edf0e9; }
-#app .shell.desktop-surface .sidebar .account-row:focus-visible { outline:2px solid #6b805b; outline-offset:-2px; }
-#app .shell.desktop-surface .sidebar .account-avatar { width:28px; height:28px; border:0; border-radius:8px; background:transparent; color:#6b805b; font-size:17px; font-weight:500; }
-#app .shell.desktop-surface .sidebar .account-row-copy { display:flex; flex:1; min-width:0; align-items:baseline; gap:6px; overflow:hidden; }
-#app .shell.desktop-surface .sidebar .account-row-copy strong { flex:0 1 auto; min-width:32px; font-size:14px; line-height:1.5; font-weight:450; }
-#app .shell.desktop-surface .sidebar .account-row-status { display:block; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#72776d; font-size:12px; line-height:1.5; }
-#app .shell.desktop-surface .sidebar .account-row-status::before { content:"·"; margin-right:6px; color:#8b9185; }
-#app .shell.desktop-surface .sidebar .account-row > svg { flex:none; width:14px; height:14px; color:#82897a; }
-#app .shell.desktop-surface[data-sidebar-state="rail"] .sidebar-bottom { padding:0; border-top:0; }
-#app .shell.desktop-surface[data-sidebar-state="rail"] .sidebar .account-row { width:40px; min-height:40px; padding:4px; gap:0; }
-#app .shell.desktop-surface[data-sidebar-state="rail"] .sidebar .account-row-copy { display:none; }
+#app:where(:not(.common-desktop-root)) .shell.desktop-surface .sidebar-bottom { padding:12px 0 0; border-top:1px solid #e4e7df; border-radius:0; background:transparent; }
+#app:where(:not(.common-desktop-root)) .shell.desktop-surface .sidebar .account-row { min-height:48px; padding:8px 6px; gap:10px; border-radius:8px; color:#50564e; }
+#app:where(:not(.common-desktop-root)) .shell.desktop-surface .sidebar .account-row:hover { background:#edf0e9; }
+#app:where(:not(.common-desktop-root)) .shell.desktop-surface .sidebar .account-row:focus-visible { outline:2px solid #6b805b; outline-offset:-2px; }
+#app:where(:not(.common-desktop-root)) .shell.desktop-surface .sidebar .account-avatar { width:28px; height:28px; border:0; border-radius:8px; background:transparent; color:#6b805b; font-size:17px; font-weight:500; }
+#app:where(:not(.common-desktop-root)) .shell.desktop-surface .sidebar .account-row-copy { display:flex; flex:1; min-width:0; align-items:baseline; gap:6px; overflow:hidden; }
+#app:where(:not(.common-desktop-root)) .shell.desktop-surface .sidebar .account-row-copy strong { flex:0 1 auto; min-width:32px; font-size:14px; line-height:1.5; font-weight:450; }
+#app:where(:not(.common-desktop-root)) .shell.desktop-surface .sidebar .account-row-status { display:block; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#72776d; font-size:12px; line-height:1.5; }
+#app:where(:not(.common-desktop-root)) .shell.desktop-surface .sidebar .account-row-status::before { content:"·"; margin-right:6px; color:#8b9185; }
+#app:where(:not(.common-desktop-root)) .shell.desktop-surface .sidebar .account-row .account-caret { flex:none; width:14px; height:14px; color:#82897a; }
+#app:where(:not(.common-desktop-root)) .shell.desktop-surface[data-sidebar-state="rail"] .sidebar-bottom { padding:0; border-top:0; }
+#app:where(:not(.common-desktop-root)) .shell.desktop-surface[data-sidebar-state="rail"] .sidebar .account-row { width:40px; min-height:40px; padding:4px; gap:0; }
+#app:where(:not(.common-desktop-root)) .shell.desktop-surface[data-sidebar-state="rail"] .sidebar .account-row-copy { display:none; }

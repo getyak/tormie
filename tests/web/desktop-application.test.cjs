@@ -34,6 +34,28 @@ async function sourceInput(page){
  if(!await raw.isVisible()){await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();await page.getByRole('button',{name:'Markdown source',exact:true}).click();}
  return raw;
 }
+test('a compact Notes workspace keeps Save, media and search reachable without changing the draft',async t=>{
+ const {page}=await current(t,{count:3,viewport:{width:320,height:640},hasTouch:true});
+ const save=page.locator('[data-capture-save]'),draft=await sourceInput(page);
+ assert.equal(await save.isDisabled(),true);
+ await draft.fill('Draft kept across resizing and search');
+ assert.equal(await save.isEnabled(),true);
+ for(const width of [320,390,820,1440]){
+  await page.setViewportSize({width,height:640});
+  const outside=await page.locator('.capture-footer :is(button,select)').evaluateAll(controls=>controls.filter(control=>{
+   const box=control.getBoundingClientRect(),card=control.closest('.capture').getBoundingClientRect();
+   return box.left<card.left||box.right>card.right||box.bottom>card.bottom||box.width<24||box.height<24;
+  }).map(control=>control.getAttribute('aria-label')||control.textContent));
+  assert.deepEqual(outside,[],width+'px capture controls');
+ }
+ const search=page.getByRole('searchbox',{name:'Search your records'});
+ await search.fill('note 2');
+ await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] .record').length===1);
+ await page.getByRole('button',{name:'Clear search',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] .record').length===3);
+ assert.equal(await search.evaluate(node=>node===document.activeElement),true);
+ assert.equal(await draft.inputValue(),'Draft kept across resizing and search');
+});
 test('recording has an explicit finish and keeps Save disabled until the original is retained',async t=>{
  const {page,context}=await current(t,{count:0});await context.grantPermissions(['microphone']);const input=await sourceInput(page);await input.fill('Synthetic microphone caption');
  await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor({timeout:5000});

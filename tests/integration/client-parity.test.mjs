@@ -86,6 +86,23 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await visible(page)).includes(accounts[0].user.id));assert.deepEqual(await page.locator('.sidebar [id^=sidebar-nav-] > span:first-of-type').allTextContents(),['Notes','Conversations','Tags']);await close(page);}
     const status=await mac.request.get(helperURL+'/api/account/status');assert.equal((await status.json()).account.userId,accounts[0].user.id);
   });
+  await step('shared Notes surfaces use the same controls and material in Web and Mac',async()=>{
+    for(const width of [1440,820,390]){
+      for(const page of [web,mac]){
+        await page.setViewportSize({width,height:860});
+        await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
+        await page.mouse.move(width/2,1);
+        await page.evaluate(()=>document.activeElement?.blur());
+        await page.waitForFunction(()=>!document.querySelector('.account-row').getAnimations().length);
+      }
+      const ownership=page=>page.evaluate(()=>Object.fromEntries(['.records-pane','.capture','.capture-footer','.capture-tools','.capture-save','.desktop-search-field','.account-row','.account-avatar'].map(selector=>{
+        const style=getComputedStyle(document.querySelector(selector));
+        return [selector,[style.display,style.borderRadius,style.fontSize,style.color,style.backgroundColor,style.padding]];
+      })));
+      assert.deepEqual(await ownership(web),await ownership(mac),width+'px shared Notes appearance');
+    }
+    for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
+  });
   await step('full conversations share navigation, frame and readable controls on both actual hosts',async()=>{
     for(const page of [web,mac]){await commonPage(page,'conversation');await common(page).getByRole('heading',{name:'With Tormie',exact:true}).waitFor();assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'false');assert.equal(await page.locator('#sidebar-nav-conversation').getAttribute('aria-current'),'page');assert.equal(await page.locator('.records-pane').isVisible(),false);}
     for(const width of [1440,820]){
