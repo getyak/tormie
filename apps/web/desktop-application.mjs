@@ -1,4 +1,4 @@
-import {desktopSidebar,desktopNavItem,desktopAccountContents} from './desktop-view.mjs';
+import {desktopSidebar,desktopNavItem,desktopAccountContents,desktopMoreMenu} from './desktop-view.mjs';
 import {createSidebarLayout} from './desktop-sidebar.mjs';
 import {createTagNavigation} from './desktop-tags.mjs';
 import {createDesktopWorkspace,loadWorkspaceStyles} from './desktop-workspace.mjs';
@@ -37,8 +37,9 @@ function mountDesktopApplication({root,host}){
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
  const report=error=>{if(!current())return;root.querySelector('[data-desktop-status]').textContent=error.message||String(error);host.onError?.(error);};
 
+ const email=host.user?.email,name=email?.split('@')[0]||'Your account';
  root.className='common-desktop-root';root.dataset.desktopApplication='';
- root.innerHTML=`<header class="topbar desktop-app-titlebar"><span class="native-window-space" aria-hidden="true"></span><button type="button" class="icon-button" id="sidebar-toggle" data-desktop-route="sidebar" aria-label="Toggle sidebar">${icon('sidebar',18)}</button><span class="titlebar-drag"></span></header><main class="shell desktop-surface" data-capture-position="pinned">${desktopSidebar({navigation:'<div data-desktop-navigation></div>',contacts:'<div data-desktop-contacts></div>',footer:`<button type="button" id="accountButton" class="account-row" data-desktop-route="settings">${desktopAccountContents({email:host.user?.email})}</button>`})}<div id="sidebar-resize" class="sidebar-resize" data-sidebar-resize role="separator" aria-label="Resize sidebar" aria-orientation="vertical" tabindex="0"></div><button id="sidebar-scrim" class="sidebar-scrim" type="button" aria-label="Close navigation"></button><div class="workspace card-main-frame"><section class="records-pane" aria-label="Notes"><div class="feed-column"><div class="capture-dock"><div class="pane-header feed-heading"><h1 class="wordmark">Tormie</h1></div><div data-desktop-capture></div></div><div data-desktop-notes></div></div></section><section class="desktop-account-page" data-desktop-page hidden></section><section class="desktop-library" aria-label="Library" data-desktop-library hidden></section></div></main><p class="desktop-app-status" data-desktop-status role="status"></p>`;
+ root.innerHTML=`<header class="topbar desktop-app-titlebar"><span class="native-window-space" aria-hidden="true"></span><button type="button" class="icon-button" id="sidebar-toggle" data-desktop-route="sidebar" aria-label="Toggle sidebar" aria-controls="workspace-sidebar">${icon('sidebar',18)}</button><span class="titlebar-drag"></span></header><main class="shell desktop-surface" data-capture-position="pinned">${desktopSidebar({navigation:'<div data-desktop-navigation></div>',contacts:'<div data-desktop-contacts></div>',footer:`<button type="button" id="accountButton" class="account-row" data-desktop-route="settings" aria-label="Open Settings" title="${esc(email||name)}">${desktopAccountContents({email,name,status:"Signed in",chevron:"right"})}</button>`})}<div id="sidebar-resize" class="sidebar-resize" data-sidebar-resize role="separator" aria-label="Resize sidebar" aria-orientation="vertical" tabindex="0"></div><button id="sidebar-scrim" class="sidebar-scrim" type="button" aria-label="Close navigation"></button><div class="workspace card-main-frame"><section class="records-pane" aria-label="Notes"><div class="feed-column"><div class="capture-dock"><div class="pane-header feed-heading"><h1 class="wordmark">Tormie</h1></div><div data-desktop-capture></div></div><div data-desktop-notes></div></div></section><section class="desktop-account-page" data-desktop-page hidden></section><section class="desktop-library" aria-label="Library" data-desktop-library hidden></section></div></main><p class="desktop-app-status" data-desktop-status role="status"></p>`;
  const shell=root.querySelector('.shell'),notesPane=root.querySelector('.records-pane'),pageRoot=root.querySelector('[data-desktop-page]'),libraryRoot=root.querySelector('[data-desktop-library]'),nav=root.querySelector('[data-desktop-navigation]'),contacts=root.querySelector('[data-desktop-contacts]');
  const layout=createSidebarLayout({getIdentity:()=>owner,defaultWidth:252});layout.attach(shell);
  const trash=createRecordTrash({request:host.request,getOwner:host.getIdentity,onDeleted:id=>notes.remove(id),onRestored:()=>notes.restored(),onError:report});
@@ -53,8 +54,27 @@ function mountDesktopApplication({root,host}){
  function renderPage(){libraryRoot.hidden=page!=='library'||!!workspacePage;notesPane.hidden=page!=='notes'||!!workspacePage;pageRoot.hidden=page!=='trash'||!!workspacePage;}
  function renderNavigation(){
   if(!current())return;
-  if(!nav.children.length)nav.innerHTML=desktopNavItem({id:'sidebar-nav-records',label:'Notes',symbol:icon('records',18),selected:page==='notes'&&!workspacePage,attributes:'data-desktop-route="notes" data-card-nav="records"'})+desktopNavItem({id:'sidebar-nav-conversation',label:'Conversations',symbol:icon('conversation',18),attributes:'data-desktop-route="conversation" data-card-nav="conversation"'})+desktopNavItem({id:'sidebar-nav-library',label:'Library',symbol:icon('library',18),attributes:'data-desktop-route="library"'})+desktopNavItem({id:'sidebar-nav-tags',label:'Tags',symbol:icon('hash',18),attributes:'data-desktop-route="tags"'})+'<div data-desktop-tag-directory></div>'+`<details class="desktop-more"><summary id="sidebar-more-toggle" aria-label="More">${icon('more',18)}<span>More</span></summary><div>${[['capture','Write a note','edit'],['conversation','Conversations','conversation'],['agent','Agents','agents'],['settings','Settings','settings'],['trash','Trash','trash'],...(host.onRecovery?[['recovery','Data on this device','records']]:[]),...(host.onLocalWorkspace?[['local','On this Mac','laptop']]:[])].map(([id,label,symbol])=>`<button type="button" data-desktop-route="${id}">${icon(symbol,17)}${label}</button>`).join('')}</div></details>`;
-  const noteButton=nav.querySelector('#sidebar-nav-records');noteButton.classList.toggle('selected',page==='notes'&&!workspacePage);noteButton.setAttribute('aria-current',page==='notes'&&!workspacePage?'page':'false');const conversationButton=nav.querySelector('#sidebar-nav-conversation');conversationButton.classList.toggle('selected',workspacePage==='conversation');conversationButton.setAttribute('aria-current',workspacePage==='conversation'?'page':'false');const libraryButton=nav.querySelector('[data-desktop-route="library"]');libraryButton.hidden=!libraryAvailable();libraryButton.classList.toggle('selected',page==='library'&&!workspacePage);libraryButton.setAttribute('aria-current',page==='library'&&!workspacePage?'page':'false');nav.querySelector('#sidebar-nav-tags').setAttribute('aria-expanded',String(tags.state.open));
+  if(!nav.children.length){
+   const destinations=[
+    ['capture','Write a note','edit'],
+    ['conversation','Conversations','conversation'],
+    ['agent','Agents','agents'],
+    ['settings','Settings','settings'],
+    ['trash','Trash','trash'],
+    ...(host.onRecovery?[['recovery','Data on this device','records']]:[]),
+    ...(host.onLocalWorkspace?[['local','On this Mac','laptop']]:[]),
+   ];
+   nav.innerHTML=desktopNavItem({id:'sidebar-nav-records',label:'Notes',symbol:icon('records',18),attributes:'data-desktop-route="notes" data-card-nav="records"'})+
+    desktopNavItem({id:'sidebar-nav-conversation',label:'Conversations',symbol:icon('conversation',18),attributes:'data-desktop-route="conversation" data-card-nav="conversation"'})+
+    desktopNavItem({id:'sidebar-nav-library',label:'Library',symbol:icon('library',18),attributes:'data-desktop-route="library"'})+
+    desktopNavItem({id:'sidebar-nav-tags',label:'Tags',symbol:icon('hash',18),attributes:'data-desktop-route="tags"'})+
+    '<div data-desktop-tag-directory></div>'+desktopMoreMenu(destinations);
+  }
+  const noteButton=nav.querySelector('#sidebar-nav-records');noteButton.classList.toggle('selected',page==='notes'&&!workspacePage);noteButton.setAttribute('aria-current',page==='notes'&&!workspacePage?'page':'false');const conversationButton=nav.querySelector('#sidebar-nav-conversation');conversationButton.classList.toggle('selected',workspacePage==='conversation');conversationButton.setAttribute('aria-current',workspacePage==='conversation'?'page':'false');nav.querySelector('#sidebar-nav-tags').setAttribute('aria-expanded',String(tags.state.open));
+  const libraryButton=nav.querySelector('#sidebar-nav-library'),librarySelected=page==='library'&&!workspacePage;
+  libraryButton.hidden=!libraryAvailable();
+  libraryButton.classList.toggle('selected',librarySelected);
+  libraryButton.setAttribute('aria-current',librarySelected?'page':'false');
   const markup=tags.markup(),holder=nav.querySelector('[data-desktop-tag-directory]');
   if(!tagComposing&&markup!==tagMarkup){const input=holder.querySelector('#tag-query'),template=document.createElement('template');template.innerHTML=markup;const replacement=template.content.querySelector('#tag-query');const focused=input===document.activeElement,range=input?[input.selectionStart,input.selectionEnd]:null;if(input&&replacement&&input.value===replacement.value)replacement.replaceWith(input);holder.replaceChildren(template.content);if(focused&&input?.isConnected){input.focus({preventScroll:true});if(range)input.setSelectionRange(...range);}tagMarkup=markup;}
   const next=agents.map(agent=>`<button type="button" class="agent-nav" data-desktop-agent="${esc(agent.id)}" aria-label="${esc(agent.name)}"><span class="agent-nav-avatar">${agent.id==='tormie'?'<img src="/design/assets/tormie/idle.png" alt="" width="28" height="28">':esc(agent.name.slice(0,1))}</span><span class="agent-nav-copy"><span class="name">${esc(agent.name)}</span><span class="agent-nav-caption">${esc(agent.location==='mac'?(agent.host_name||'On Mac')+' · '+(agent.status||'Status unknown'):'Your account'+(agent.status?' · '+agent.status:''))}</span></span></button>`).join('');
@@ -71,21 +91,74 @@ function mountDesktopApplication({root,host}){
   }catch(error){if(current()&&serial===navigationSerial)throw error;}
  }
  const more=()=>nav.querySelector('.desktop-more');
- function closeMore(restore=false){const menu=more();if(!menu?.open)return;menu.open=false;menu.querySelector('summary').setAttribute('aria-expanded','false');if(restore)menu.querySelector('summary').focus({preventScroll:true});}
- function positionMore(){const menu=more();if(!menu?.open)return;const trigger=menu.querySelector('summary'),panel=menu.querySelector('[role=menu]'),bounds=trigger.getBoundingClientRect();trigger.setAttribute('aria-expanded','true');panel.style.maxHeight=Math.max(80,innerHeight-24)+'px';const width=Math.min(232,innerWidth-24);panel.style.width=width+'px';panel.style.left=Math.max(12,Math.min(bounds.right+8,innerWidth-width-12))+'px';panel.style.top=Math.max(12,Math.min(bounds.top,innerHeight-panel.offsetHeight-12))+'px';}
- root.addEventListener('toggle',event=>{if(event.target===more()){more().querySelector('summary').setAttribute('aria-expanded',String(more().open));positionMore();}}, {capture:true,signal:events.signal});
- window.addEventListener('resize',()=>closeMore(true),{signal:events.signal});
- document.addEventListener('pointerdown',event=>{if(more()?.open&&!more().contains(event.target))closeMore();},{capture:true,signal:events.signal});
- root.addEventListener('keydown',event=>{if(event.key==='Tab'&&more()?.open)requestAnimationFrame(()=>{if(current()&&!more().contains(document.activeElement))closeMore();});},{signal:events.signal});
- root.addEventListener('keydown',event=>{const menu=more();if(!menu?.contains(event.target)||event.isComposing)return;const keys=['ArrowDown','ArrowUp','Home','End','Escape'];if(!keys.includes(event.key))return;event.preventDefault();event.stopPropagation();if(event.key==='Escape'){closeMore(true);return;}menu.open=true;positionMore();const items=[...menu.querySelectorAll('[role=menuitem]:not([hidden])')],index=items.indexOf(document.activeElement);items[event.key==='Home'?0:event.key==='End'||index<0&&event.key==='ArrowUp'?items.length-1:(index+(event.key==='ArrowUp'?-1:1)+items.length)%items.length]?.focus();},{signal:events.signal});
+ function closeMore(restoreFocus=false){
+  const menu=more();
+  if(!menu?.open)return;
+  menu.open=false;
+  const trigger=menu.querySelector('summary');
+  trigger.setAttribute('aria-expanded','false');
+  if(restoreFocus)trigger.focus({preventScroll:true});
+ }
+ function positionMore(menu){
+  const trigger=menu.querySelector('summary'),panel=menu.querySelector('[role=menu]');
+  const bounds=trigger.getBoundingClientRect(),margin=8;
+  const width=Math.min(232,innerWidth-2*margin);
+  const beside=bounds.right+margin+width<=innerWidth-margin;
+  const left=beside?bounds.right+margin:Math.min(bounds.left,innerWidth-width-margin);
+  panel.style.width=width+'px';
+  panel.style.maxHeight=(innerHeight-2*margin)+'px';
+  const top=Math.max(margin,Math.min(beside?bounds.top:bounds.bottom+margin,innerHeight-panel.offsetHeight-margin));
+  panel.style.left=Math.max(margin,left)+'px';
+  panel.style.top=top+'px';
+  panel.style.transformOrigin=`left ${Math.max(0,Math.min(panel.offsetHeight,bounds.top+bounds.height/2-top))}px`;
+ }
+ function showMore(menu){
+  if(shell.dataset.sidebarMode==='desktop')layout.dismiss();
+  menu.open=true;
+  menu.querySelector('summary').setAttribute('aria-expanded','true');
+  positionMore(menu);
+ }
+ const eventOptions={signal:events.signal};
+ window.addEventListener('resize',()=>closeMore(true),eventOptions);
+ window.addEventListener('blur',()=>closeMore(),eventOptions);
+ document.addEventListener('pointerdown',event=>{
+  if(more()?.open&&!more().contains(event.target))closeMore();
+ },{capture:true,...eventOptions});
+ root.addEventListener('keydown',event=>{
+  const menu=more();
+  if(!menu?.contains(event.target)||event.isComposing)return;
+  const {key}=event;
+  if(key==='Escape'){
+   if(menu.open){event.preventDefault();event.stopPropagation();closeMore(true);}
+   return;
+  }
+  if(key==='Tab'&&menu.open){closeMore(true);return;}
+  if(!['ArrowDown','ArrowUp','Home','End'].includes(key))return;
+  event.preventDefault();event.stopPropagation();
+  if(!menu.open)showMore(menu);
+  const items=[...menu.querySelectorAll('[role=menuitem]')];
+  const index=items.indexOf(document.activeElement);
+  const next=key==='Home'?0:key==='End'||(key==='ArrowUp'&&index<=0)?items.length-1:(index+(key==='ArrowUp'?-1:1))%items.length;
+  items[next]?.focus();
+ },eventOptions);
  const click=event=>{
-  if(event.target.closest('#sidebar-more-toggle')){event.preventDefault();event.stopPropagation();const menu=more();if(shell.dataset.sidebarMode==='desktop')layout.dismiss();menu.open=!menu.open;menu.querySelector('summary').setAttribute('aria-expanded',String(menu.open));positionMore();return;}
+  if(event.target.closest('#sidebar-more-toggle')){
+   event.preventDefault();event.stopPropagation();
+   const menu=more();
+   if(menu.open)closeMore(true);
+   else{
+    showMore(menu);
+    const target=event.detail===0?menu.querySelector('[role=menuitem]'):menu.querySelector('summary');
+    target.focus({preventScroll:true});
+   }
+   return;
+  }
   const route=event.target.closest('[data-desktop-route]'),agent=event.target.closest('[data-desktop-agent]'),tag=event.target.closest('[data-action]');
-  if(route){event.preventDefault();event.stopPropagation();closeMore();const next=route.dataset.desktopRoute;if(next==='sidebar')layout.toggle();else void navigate(next).catch(report);}
+  if(route){event.preventDefault();event.stopPropagation();closeMore(!!route.closest('.desktop-more'));const next=route.dataset.desktopRoute;if(next==='sidebar')layout.toggle();else void navigate(next).catch(report);}
   else if(agent){event.preventDefault();event.stopPropagation();const contact=agents.find(a=>a.id===agent.dataset.desktopAgent);if(contact)void open('conversation',{agentID:contact.id,agentName:contact.name});}
   else if(tag&&tag.closest('.sidebar')){event.preventDefault();event.stopPropagation();if(tag.dataset.action==='select-tag')void tags.select(tag.dataset.tag);else if(tag.dataset.action==='tag-branch')tags.branch(tag.dataset.tag);else if(tag.dataset.action==='retry-tags')void tags.catalog();}
  };
- root.addEventListener('click',click,{signal:events.signal});root.querySelector('#sidebar-scrim').onclick=()=>layout.dismiss();
+ root.addEventListener('click',click,eventOptions);
  root.addEventListener('input',event=>{if(event.target.id==='tag-query'){event.stopPropagation();if(!tagComposing)tags.setFilter(event.target.value);}},{signal:events.signal});
  root.addEventListener('compositionstart',event=>{if(event.target.id==='tag-query')tagComposing=true;},{signal:events.signal});
  root.addEventListener('compositionend',event=>{if(event.target.id==='tag-query'){tagComposing=false;tags.setFilter(event.target.value);renderNavigation();}},{signal:events.signal});
@@ -96,7 +169,8 @@ function mountDesktopApplication({root,host}){
  window.addEventListener('online',resume);
  const monitor=setInterval(()=>{if(!current())dispose();},100);
  const poll=setInterval(()=>{if(current()&&!document.hidden){void notes.refresh();void host.onResume?.().catch(report);}},1500);const agentPoll=setInterval(()=>{if(current()&&!document.hidden)void refreshAgents();},15000);
- renderNavigation();const menu=more();menu.classList.add('sidebar-more');menu.querySelector('summary').setAttribute('aria-expanded','false');menu.querySelector('summary').setAttribute('aria-haspopup','menu');menu.querySelector('summary').setAttribute('aria-controls','desktop-more-menu');const menuPanel=menu.querySelector('div');menuPanel.id='desktop-more-menu';menuPanel.setAttribute('role','menu');menuPanel.setAttribute('aria-label','More');for(const item of menuPanel.querySelectorAll('button'))item.setAttribute('role','menuitem');const ready=Promise.all([notes.ready,capture.ready,refreshAgents()]);
+ renderNavigation();
+ const ready=Promise.all([notes.ready,capture.ready,refreshAgents()]);
  const params=new URLSearchParams(location.search),recordID=params.get('record'),version=Number(params.get('version'));
  const libraryLink=libraryRoute(location.search);
  if(libraryLink&&libraryAvailable())void ready.then(()=>navigate('library',libraryLink)).catch(report);else if(recordID&&Number.isSafeInteger(version)&&version>0)void ready.then(()=>open('records',{source:{record_id:recordID,version}}));else if(['chat','conversation','agent'].includes(params.get('view')))void ready.then(()=>open(params.get('view')==='agent'?'agent':'conversation'));

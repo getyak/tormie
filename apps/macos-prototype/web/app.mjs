@@ -431,7 +431,7 @@ function composerEnvelope(composer) {
 function closeSidebarMore(focus=false) {
   app.sidebarMoreOpen=false;
   const menu=$('#sidebar-more-menu');if(menu)menu.hidden=true;
-  const toggle=$('#sidebar-more-toggle');toggle?.setAttribute('aria-expanded','false');
+  const toggle=menu?.parentElement.querySelector('#sidebar-more-toggle');toggle?.setAttribute('aria-expanded','false');
   if(focus)toggle?.focus({preventScroll:true});
 }
 function positionSidebarMore() {
@@ -601,7 +601,8 @@ function clearRecordFilter() {
   app.search = ''; app.searchResult = null; app.searchNext = null; app.reviewMode = false; app.viewRefreshing = false; app.noteFilterOpen=false; app.noteFilterError=null;
 }
 function recordReadKey() { return JSON.stringify([app.state.workspaceKey,app.search,app.reviewMode,tagNavigation.state.scope]); }
-function recordViewport(){return document.querySelector('.record-scroll');}
+// The shared workspace owns its own feed and reading anchor.
+function recordViewport(){return document.querySelector('.record-scroll[data-read-key]');}
 let recordPageAttempt=null,recordPageFailure=null,recordContinuationFrame=0;
 function recordPageKey(){
   if(!app.state||app.reviewMode)return null;
