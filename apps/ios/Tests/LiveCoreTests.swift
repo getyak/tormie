@@ -136,6 +136,13 @@ import Foundation
     check(CapturePlace.resolved(locality: "西湖区", subLocality: "某某公园", subAdministrativeArea: "杭州市",
       administrativeArea: "浙江省", countryCode: "CN", precise: true)?.label == "杭州市 · 西湖区",
       "A landmark never takes the district’s place")
+    check(CapturePlace.resolved(locality: "Beijing", subLocality: "Dongcheng", subAdministrativeArea: nil,
+      administrativeArea: nil, countryCode: "CN", precise: true, formattedCity: "Beijing",
+      postalDistrict: "Dongcheng")?.label == "Beijing · Dongcheng",
+      "A romanized postal district does not need an English district suffix")
+    check(CapturePlace.resolved(locality: "Guangshui", subLocality: nil, subAdministrativeArea: "Suizhou",
+      administrativeArea: "Hubei", countryCode: "CN", precise: true, formattedCity: "Guangshui")?.label == "Guangshui",
+      "Unconfirmed romanized names do not invent a city and district hierarchy")
     check(CapturePlace.resolved(locality: "海淀区", subLocality: nil, subAdministrativeArea: nil,
       administrativeArea: "北京市", countryCode: "CN", precise: false)?.label == "北京市",
       "Approximate permission never implies a district")

@@ -90,11 +90,13 @@ struct CapturePlace: Codable, Equatable, Sendable {
   }
 
   static func resolved(locality: String?, subLocality: String?, subAdministrativeArea: String?,
-    administrativeArea: String?, countryCode: String?, precise: Bool) -> Self? {
+    administrativeArea: String?, countryCode: String?, precise: Bool, formattedCity: String? = nil,
+    postalDistrict: String? = nil) -> Self? {
     let locality = clean(locality)
     let subLocality = clean(subLocality)
     let county = clean(subAdministrativeArea)
-    var city = locality
+    let formattedCity = clean(formattedCity)
+    var city = locality ?? formattedCity
     var district = subLocality.flatMap { isDistrictName($0) ? $0 : nil } ?? county
     if countryCode == "CN" {
       // Placemark locality can be the county-level city or district. Use the
@@ -102,14 +104,19 @@ struct CapturePlace: Codable, Equatable, Sendable {
       let municipalities = ["北京市", "上海市", "天津市", "重庆市", "重慶市",
         "Beijing", "Shanghai", "Tianjin", "Chongqing"]
       let municipality = clean(administrativeArea).flatMap { municipalities.contains($0) ? $0 : nil }
-      let prefecture = county.flatMap { $0.hasSuffix("市") ? $0 : nil }
+      let prefecture = county.flatMap { name in
+        isCityName(name) || (!isDistrictName(name) && formattedCity?.localizedCaseInsensitiveCompare(name) == .orderedSame)
+          ? name : nil
+      }
       let enclosingCity = municipality ?? prefecture
-      city = enclosingCity ?? locality
+      if let enclosingCity { city = enclosingCity }
+      else if let name = city, isDistrictName(name) {
+        city = formattedCity.flatMap { isDistrictName($0) ? nil : $0 }
+      }
       district = [subLocality, locality, county].compactMap { $0 }.first { name in
         guard name != city else { return false }
-        return isDistrictName(name) || (enclosingCity != nil && name.hasSuffix("市"))
-      }
-      if enclosingCity == nil, let locality, isDistrictName(locality) { return nil }
+        return isDistrictName(name) || (enclosingCity != nil && isCityName(name))
+      } ?? clean(postalDistrict)
     }
     guard let city else { return nil }
     let distinctDistrict = precise ? district.flatMap {
@@ -128,6 +135,10 @@ struct CapturePlace: Codable, Equatable, Sendable {
     let key = name.lowercased()
     return ["区", "區", "县", "縣", "旗", " district", " county", " borough", " banner"]
       .contains { key.hasSuffix($0) }
+  }
+
+  private static func isCityName(_ name: String) -> Bool {
+    name.hasSuffix("市") || name.lowercased().hasSuffix(" city")
   }
 }
 struct RecordCaptureContext: Codable, Equatable, Sendable {

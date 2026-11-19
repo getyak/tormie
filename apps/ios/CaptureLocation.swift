@@ -1,3 +1,4 @@
+import Contacts
 import CoreLocation
 import MapKit
 import SwiftUI
@@ -68,11 +69,8 @@ import SwiftUI
         let mark = item.placemark
         return CapturePlace.resolved(locality: mark.locality, subLocality: mark.subLocality,
           subAdministrativeArea: mark.subAdministrativeArea, administrativeArea: mark.administrativeArea,
-          countryCode: mark.isoCountryCode, precise: precise)
-          ?? item.addressRepresentations?.cityName.flatMap {
-            CapturePlace.resolved(locality: $0, subLocality: nil, subAdministrativeArea: nil,
-              administrativeArea: nil, countryCode: mark.isoCountryCode, precise: false)
-          }
+          countryCode: mark.isoCountryCode, precise: precise, formattedCity: item.addressRepresentations?.cityName,
+          postalDistrict: mark.postalAddress?.subLocality)
       }
       // Use the first resolved result so we never mix fields across addresses.
       guard let place = places.first else { self.fail("Couldn’t find a place name. Tap location to try again."); return }
