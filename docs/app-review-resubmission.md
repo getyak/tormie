@@ -7,14 +7,14 @@ Apple reviewed build 1030 and raised two issues on November 18, 2026. It could n
 **2.5.4 — User-started audio recording**
 
 1. Sign in to Tormie on iPhone with the demo account in App Review Information.
-2. From the workspace, open the top-right menu and tap **Record with screen locked**. Allow microphone access on first use. The recorder starts and displays a Live Activity.
+2. From the workspace, tap the three-line menu at the top left and tap **Record with screen locked**. Allow microphone access on first use. The recorder starts and displays a Live Activity.
 3. Go to the Home Screen or lock iPhone while continuing to speak. Tap **Finish & Save** from the Live Activity or return to the recording screen to finish.
 4. Open the saved recording in Tormie and play it. The original includes the audio recorded while Tormie was in the background. The user starts and ends each recording. Recording audio for a note is the intended use of the background audio mode.
 
 **2.1(a) — Apple Watch companion**
 
 1. Install Tormie on the paired Apple Watch and leave the signed-in Tormie app open on the unlocked iPhone. Open Tormie on the Watch. It checks the connection automatically during first launch.
-2. If the connection screen remains, tap **Check connection** after the current check finishes. On iPhone, **App settings → Devices & sync → Apple Watch** shows the connection status and offers **Retry connection and sync**.
+2. If the connection screen remains, tap **Check connection** after the current check finishes. On iPhone, **App settings → Devices & sync → Apple Watch** shows the connection status. If **Retry connection and sync** appears, tap it.
 3. Once the microphone button is visible on Watch, record a short sample, tap **Finish**, then open the new recording on iPhone after sync. Watch Recents contains recordings made on that Watch, so the list is empty on a fresh installation. Microphone access is needed for recording. Audio transcription is optional and separate from original recording and sync.
 
 ## Release verification
