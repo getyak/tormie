@@ -1231,6 +1231,7 @@ em {
 }
 .footer > div {
   display: flex;
+  flex-wrap: wrap;
   gap: 30px;
   font-size: 9px;
   color: #7c8e6c;
