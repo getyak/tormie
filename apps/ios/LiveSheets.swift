@@ -55,6 +55,7 @@ struct LiveCaptureSheet: View {
       }
         .safeAreaInset(edge: .bottom, spacing: 0) {
           VStack(spacing: 0) {
+          placeRow
           HStack(spacing: 8) {
             WritingTools(control: editorControl, sourceMode: $sourceMode, compact: true)
             Button { focused = false; choosePhoto = true } label: {
@@ -67,18 +68,21 @@ struct LiveCaptureSheet: View {
             }.disabled(saving || importing).accessibilityLabel("Insert file").accessibilityIdentifier("record-attach")
             Button {
               let owner = store.identity, session = store.writingSessionID
-              location.request { snapshot in
+              location.request { place in
                 guard owner != nil, owner == pickerOwner, owner == store.identity, session == store.writingSessionID else { return }
-                if editorControl.insert("\n\n" + snapshot.markdown + "\n") { store.recordContext.location = snapshot }
+                store.recordContext.place = place
               }
             } label: {
-              if location.requesting { ProgressView().frame(width: 44, height: 44) }
-              else { Image(systemName: "location").frame(width: 44, height: 44).contentShape(Rectangle()) }
-            }.disabled(location.requesting).accessibilityLabel("Insert current location")
+              Image(systemName: "location").frame(width: 44, height: 44).contentShape(Rectangle())
+            }.disabled(location.requesting).accessibilityLabel("Add current location")
               .accessibilityIdentifier("record-insert-location")
             Spacer(minLength: 0)
           }.buttonStyle(.plain).disabled(saving || importing)
-          if let error = location.error { Text(error).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("record-location-error") }
+          if let error = location.error {
+            Text(error).font(.footnote).foregroundStyle(.secondary)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .accessibilityIdentifier("record-location-error")
+          }
           Text("Your original words and files stay intact.").font(.caption).foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
           }.padding(.horizontal, 20).padding(.bottom, 4)
@@ -156,11 +160,37 @@ struct LiveCaptureSheet: View {
         .onChange(of: store.recordDraft) { _, value in
           if let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: value, context: store.recordContext) }
         }
+        .onChange(of: store.recordContext.place) { _, _ in
+          if let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: store.recordDraft, context: store.recordContext) }
+        }
         .onDisappear {
           cancelImport(); location.cancel()
           Task { await store.saveWritingDraft() }
           if let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: store.recordDraft, immediate: true, context: store.recordContext) }
         }
+    }
+  }
+  @ViewBuilder private var placeRow: some View {
+    if location.requesting || store.recordContext.place != nil {
+      HStack(spacing: 0) {
+        if location.requesting {
+          ProgressView("Finding location…").controlSize(.small).font(.footnote)
+        } else if let place = store.recordContext.place {
+          RecordPlaceLabel(place: place).accessibilityIdentifier("record-draft-place")
+        }
+        Button {
+          if location.requesting { location.cancel() }
+          else { location.cancel(); store.recordContext.place = nil }
+        } label: {
+          Image(systemName: "xmark").font(.caption.weight(.semibold))
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(saving)
+        .accessibilityLabel(location.requesting ? "Cancel location lookup" : "Remove location")
+        .accessibilityIdentifier("record-clear-location")
+      }
+      .foregroundStyle(.secondary).padding(.leading, 10)
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
   }
   private func cancelImport() { importSession.cancel(); importTask?.cancel(); importing = false }
@@ -512,6 +542,7 @@ struct LiveRecordDetail: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
           Text(current.capturedAt).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+          if let place = current.meta?.captureContext?.place { RecordPlaceLabel(place: place) }
           if editing {
             TextEditor(text: $draft).font(.body).frame(minHeight: 230)
           } else {

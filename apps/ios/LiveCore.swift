@@ -74,10 +74,60 @@ struct CaptureLocationSnapshot: Codable, Equatable, Sendable {
   var capturedAt: String
   var precision: String
   var source = "device_one_shot"
+  // Matches the generated text in drafts from older clients.
   var markdown: String {
     let coordinate = String(format: "%.5f, %.5f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude)
     let link = String(format: "https://maps.apple.com/?ll=%.5f,%.5f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude)
     return "Location: [\(coordinate)](\(link)) · ±\(Int(horizontalAccuracyMeters.rounded(.up))) m · \(capturedAt)"
+  }
+}
+struct CapturePlace: Codable, Equatable, Sendable {
+  let city: String
+  let district: String?
+
+  var label: String {
+    [city, district].compactMap { $0 }.joined(separator: " · ")
+  }
+
+  static func resolved(locality: String?, subLocality: String?, subAdministrativeArea: String?,
+    administrativeArea: String?, countryCode: String?, precise: Bool) -> Self? {
+    let locality = clean(locality)
+    let subLocality = clean(subLocality)
+    let county = clean(subAdministrativeArea)
+    var city = locality
+    var district = subLocality.flatMap { isDistrictName($0) ? $0 : nil } ?? county
+    if countryCode == "CN" {
+      // Placemark locality can be the county-level city or district. Use the
+      // enclosing city when Apple exposes it as a prefecture or municipality.
+      let municipalities = ["北京市", "上海市", "天津市", "重庆市", "重慶市",
+        "Beijing", "Shanghai", "Tianjin", "Chongqing"]
+      let municipality = clean(administrativeArea).flatMap { municipalities.contains($0) ? $0 : nil }
+      let prefecture = county.flatMap { $0.hasSuffix("市") ? $0 : nil }
+      let enclosingCity = municipality ?? prefecture
+      city = enclosingCity ?? locality
+      district = [subLocality, locality, county].compactMap { $0 }.first { name in
+        guard name != city else { return false }
+        return isDistrictName(name) || (enclosingCity != nil && name.hasSuffix("市"))
+      }
+      if enclosingCity == nil, let locality, isDistrictName(locality) { return nil }
+    }
+    guard let city else { return nil }
+    let distinctDistrict = precise ? district.flatMap {
+      $0.localizedCaseInsensitiveCompare(city) == .orderedSame ? nil : $0
+    } : nil
+    return Self(city: city, district: distinctDistrict)
+  }
+
+  private static func clean(_ name: String?) -> String? {
+    guard let name else { return nil }
+    let compact = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    return compact.isEmpty ? nil : compact
+  }
+
+  private static func isDistrictName(_ name: String) -> Bool {
+    let key = name.lowercased()
+    return ["区", "區", "县", "縣", "旗", " district", " county", " borough", " banner"]
+      .contains { key.hasSuffix($0) }
   }
 }
 struct RecordCaptureContext: Codable, Equatable, Sendable {
@@ -86,6 +136,7 @@ struct RecordCaptureContext: Codable, Equatable, Sendable {
   var timezone = TimeZone.current.identifier
   var locale = Locale.current.identifier
   var location: CaptureLocationSnapshot? = nil
+  var place: CapturePlace? = nil
 }
 struct RecordWritingDraft: Codable, Sendable {
   var text: String
