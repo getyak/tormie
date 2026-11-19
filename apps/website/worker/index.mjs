@@ -6,6 +6,7 @@ const UNAVAILABLE = "Please try again later.";
 function secure(response, url) {
   const headers = new Headers(response.headers);
   const playground = url.pathname === '/playground/' || url.pathname === '/playground/index.html';
+  const webEntry = ['/', '/index.html', '/download', '/download/', '/download/index.html'].includes(url.pathname);
   // Keep the authored document intact; do not inject an analytics script that
   // conflicts with its CSP. Cloudflare Web Analytics honors no-transform.
   if (headers.get('Content-Type')?.includes('text/html')) {
@@ -14,7 +15,7 @@ function secure(response, url) {
   }
   headers.set(
     "Content-Security-Policy",
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self'; connect-src " + (playground ? "'none'" : "'self'") + "; object-src 'none'; base-uri 'self'; form-action " + (playground ? "'none'" : "'self'") + "; frame-ancestors " + (playground ? "'self'" : "'none'"),
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self'; connect-src " + (playground ? "'none'" : webEntry ? "'self' https://app.tormie.com" : "'self'") + "; object-src 'none'; base-uri 'self'; form-action " + (playground ? "'none'" : "'self'") + "; frame-ancestors " + (playground ? "'self'" : "'none'"),
   );
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "strict-origin-when-cross-origin");

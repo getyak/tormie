@@ -21,6 +21,18 @@ export function configuration(values = environment()) {
       sharedServiceURL = url.origin;
     } catch { throw new Error('TORMIE_SHARED_SERVICE_URL must be an HTTPS origin without credentials, path, query or fragment.'); }
   }
+  let webURL = null;
+  if (values.TORMIE_WEB_URL) {
+    try {
+      const url = new URL(values.TORMIE_WEB_URL);
+      if (!values.TORMIE_PUBLIC_URL || url.protocol !== 'https:' || url.pathname !== '/' || url.username || url.password || url.search || url.hash || url.origin === new URL(values.TORMIE_PUBLIC_URL).origin) throw new Error();
+      webURL = url.origin;
+    } catch { throw new Error('TORMIE_WEB_URL requires its own HTTPS origin and a configured TORMIE_PUBLIC_URL.'); }
+  }
+  const websitePreviewURL = values.TORMIE_WEBSITE_PREVIEW_URL || null;
+  if (websitePreviewURL && (values.TORMIE_PUBLIC_URL || !URL.canParse(websitePreviewURL) || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(websitePreviewURL))) {
+    throw new Error('TORMIE_WEBSITE_PREVIEW_URL is for a loopback website and a local account service.');
+  }
   let managedMCP = null;
   if (values.TORMIE_MANAGED_MCP_URL || values.TORMIE_MANAGED_MCP_TOKEN) {
     try {
@@ -39,6 +51,8 @@ export function configuration(values = environment()) {
     web_search: { enabled: values.TORMIE_WEB_SEARCH_ENABLED === 'true' || values.TORMIE_WEB_SEARCH_ENABLED === '1', key: values.DEEPSEEK_API_KEY || '', timeout_ms: number('TORMIE_WEB_SEARCH_TIMEOUT_MS', 15000, 100, 60000) },
     directory: resolve(values.TORMIE_DATA_DIR || '.private/data'),
     public_url: values.TORMIE_PUBLIC_URL || null,
+    web_url: webURL,
+    website_preview_url: websitePreviewURL,
     trust_cloudflare_proxy: values.TORMIE_TRUST_CLOUDFLARE_PROXY === '1',
     shared_service_url: sharedServiceURL,
     port: number('TORMIE_PORT', 4173, 1, 65535), host: values.TORMIE_HOST || '127.0.0.1',

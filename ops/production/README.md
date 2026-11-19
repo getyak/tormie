@@ -6,6 +6,12 @@ The owner selected a new empty production database on November 13, 2026. The can
 
 Run the application as `tormie`, bound only to `127.0.0.1:18483`, with public traffic entering through the approved Cloudflare tunnel at `https://api.tormie.com`. `TORMIE_TRUST_CLOUDFLARE_PROXY=1` is appropriate only for this exact loopback edge arrangement; direct requests and arbitrary forwarded headers are not an authentication boundary.
 
+### Web hostname
+
+Route `app.tormie.com` through the same Cloudflare tunnel to `http://127.0.0.1:18483`, preserving its HTTP Host header, and enable `TORMIE_WEB_URL=https://app.tormie.com` in the service environment. The Web app calls its API on the same origin and issues a host-only session cookie there. Existing Web sessions on the API origin can still finish pending local work. A browser signs in once on the new Web origin.
+
+Add `https://app.tormie.com/api/v1/auth/callback` to the existing Google and Apple sign-in clients before switching the public site. Add `app.tormie.com` to the Apple Services ID website domains. Keep the API hostname’s registered callbacks for native clients. Verify email sign-in, Google and Apple round trips, and the homepage’s signed-in link before rolling out the website asset change.
+
 Create fresh production assistant/reviewer accounts using synthetic content, with distinct newly issued UUIDs. Reusing the dedicated test email is not reuse of its legacy UUID, tokens or workspace. Do not copy a legacy SQLite database, original assets, account/session/identity rows, connection records, `connections.key` or `apple-credentials.key`. Configure approved operator provider/OAuth secrets privately; per-user vault keys are generated for the new environment. AI and audio permissions start off even when providers are configured.
 
 The operator verified `/etc/tormie/production.env` is `tormie:tormie` mode 0600, inside `/etc/tormie` owned `root:tormie` mode 0750. Both units deliberately keep Node’s exact `--env-file` loading behavior. Service-user parsing was checked against the source configuration parser, including the escaped-newline Apple private key, without emitting secrets. Preserve this parser/ownership policy for both application and backup units; verify writable data/backup directories separately. Keep secrets out of repository files, output and review credentials.

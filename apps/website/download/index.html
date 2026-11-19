@@ -19,6 +19,7 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Get Tormie for iPhone, Apple Watch, Mac &amp; Web</title>
     <link rel="stylesheet" href="/src/download.css" />
+    <script type="module" src="/src/web-entry.js"></script>
   </head>
   <body class="download-page">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -30,8 +31,8 @@
     </svg>
     <header class="header">
       <a href="/" class="wordmark" aria-label="Tormie home"><svg viewBox="0 0 36 40" aria-hidden="true"><path d="M5 9 26 3 32 29 16 37 4 29Z" fill="currentColor"/><path d="m26 3-1 11 7 15" fill="none" stroke="#f4f2eb" stroke-width="1.5"/><circle cx="13" cy="21" r="1.5" fill="#f4f2eb"/><circle cx="23" cy="19" r="1.5" fill="#f4f2eb"/></svg><span>tormie</span></a>
-      <nav aria-label="Main navigation"><a href="/#playground">The story</a><a href="/download/" aria-current="page">Platforms</a><a href="/#principles">Our approach</a></nav>
-      <a class="nav-cta" href="/#testflight">Request an invite</a>
+      <nav aria-label="Main navigation"><a href="/#playground">The story</a><a href="/download/" aria-current="page">Download</a><a href="/#principles">Our approach</a></nav>
+      <a class="nav-cta web-entry" data-web-entry href="https://app.tormie.com/"><span class="web-entry-dot" hidden></span><span data-web-entry-label>Open Web</span><span aria-hidden="true">↗</span></a>
     </header>
     <main id="main">
       <section class="download-hero" aria-labelledby="download-title">
@@ -39,7 +40,7 @@
         <h1 id="download-title">Get Tormie<br />for your devices</h1>
         <p class="download-intro">Catch something on your wrist. Come back to it on a bigger screen.<br class="desktop-break" /> Find the Tormie that fits the moment.</p>
         <div class="download-hero-actions"><a class="get-button" href="/#testflight">Join the iPhone beta <span aria-hidden="true">↗</span></a><a class="text-button" href="/playground/?platform=web">Try the browser demo <span aria-hidden="true">↗</span></a></div>
-        <p class="preview-note">Private preview. iPhone access is by invitation.</p>
+        <p class="preview-note">iPhone access is by invitation.</p>
       </section>
 
       <nav class="device-jump" aria-label="Choose a platform">
@@ -63,10 +64,10 @@
           </article>
           <article id="web" class="platform-card web-card" aria-labelledby="web-title">
             <div class="platform-card-copy">
-              <div class="platform-title-row"><h3 id="web-title"><svg aria-hidden="true"><use href="#icon-web"/></svg>Tormie on the web</h3><span class="availability">Browser demo</span></div>
+              <div class="platform-title-row"><h3 id="web-title"><svg aria-hidden="true"><use href="#icon-web"/></svg>Tormie on the web</h3><span class="availability">Web app</span></div>
               <p>Open a little space for your thoughts. No installation needed.</p>
-              <a class="platform-action" href="/playground/?platform=web">Try the web demo <span aria-hidden="true">↗</span></a>
-              <p class="platform-detail">Sample workspace. Resets when you reload.</p>
+              <a class="platform-action" href="https://app.tormie.com/">Open Web <span aria-hidden="true">↗</span></a>
+              <p class="platform-detail"><a href="/playground/?platform=web">Try with sample notes</a></p>
             </div>
             <div class="platform-visual web-visual"><div class="preview-browser"><div class="preview-browser-bar"><span aria-hidden="true">● ● ●</span><span>Tormie</span><svg aria-hidden="true"><use href="#icon-web"/></svg></div><img src="/assets/platforms/web.webp" alt="Tormie’s web workspace with synthetic multilingual Kyoto notes." width="1440" height="880" loading="lazy" decoding="async" /></div></div>
           </article>

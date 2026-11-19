@@ -53,7 +53,7 @@
         ><span>tormie</span></a
       >
       <nav aria-label="Main navigation">
-        <a href="#playground">The story</a><a href="/download/">Platforms</a><a href="#principles">Our approach</a>
+        <a href="#playground">The story</a><a class="nav-download" href="/download/">Download</a><a href="#principles">Our approach</a>
       </nav>
       <div class="header-actions">
         <button
@@ -70,31 +70,43 @@
               stroke-width="1.6"
             />
           </svg></button
-        ><a class="nav-cta" href="/download/"
-          >Get Tormie <span aria-hidden="true">↗</span></a
+        ><a class="nav-cta web-entry" data-web-entry href="https://app.tormie.com/"
+          ><span class="web-entry-dot" hidden></span><span data-web-entry-label>Open Web</span><span aria-hidden="true">↗</span></a
         >
       </div>
     </header>
     <main id="main">
-      <section id="playground" class="film" aria-labelledby="hero-title">
+      <section id="playground" class="film film-static" aria-labelledby="hero-title">
         <span id="demo" aria-hidden="true"></span>
         <div class="film-stage" hidden aria-hidden="true">
           <div class="film-light"></div><div class="film-world"></div><div class="film-grain"></div>
           <div class="film-headings"></div>
           <svg class="film-threads" aria-hidden="true"><path data-thread="0"/><path data-thread="1"/><path data-thread="2"/></svg>
           <div class="film-objects"></div>
-          <div class="film-meta"><span class="film-current-label">Import</span></div>
-          <div class="film-guide"><div class="film-guide-line"><i></i></div><span class="film-scroll-cue">Scroll to unfold <span aria-hidden="true">↓</span></span><span class="film-progress-label">Import <i>—</i> Connect <i>—</i> Make</span></div>
+          <div class="film-meta"><span>Example · Kyoto</span></div>
+          <div class="film-guide">
+            <div class="film-guide-line" aria-hidden="true"><i></i></div>
+            <button class="film-guide-action" type="button" data-film-guide><span data-film-guide-label>See the connection</span> <span aria-hidden="true">↓</span></button>
+            <nav aria-label="Example chapters" class="film-chapters">
+              <button type="button" data-film-jump="0" aria-current="step">Capture</button>
+              <button type="button" data-film-jump="4.2">Connect</button>
+              <button type="button" data-film-jump="6.9">Make</button>
+            </nav>
+          </div>
         </div>
         <div class="film-transcript">
-          <article data-film-step="0"><h1 id="hero-title">Private notes.<br />A place to think.</h1><p>Save voice notes, text, and photos. Ask AI about your notes and follow the answers back to the originals.</p></article>
-          <article data-film-step="1"><h2>One more thought.</h2><p>A photo essay on slow mornings. Something you could finish this weekend.</p></article>
-          <article data-film-step="2"><h2>The pieces<br />find each other.</h2><p>A walk you noticed. A rule you set yourself. The earlier notes come back into focus.</p></article>
-          <article data-film-step="3"><h2>Three notes.<br />One clear thread.</h2><p>The idea, the details, your limits. Tormie gathers the context, keeping the originals intact.</p></article>
-          <article data-film-step="4"><h2>Now there’s<br />a place to start.</h2><p>Three photographs. Your phone. One morning. A plan grounded in what you actually wrote.</p></article>
-          <article data-film-step="5"><h2>Your context.<br />Your agents.</h2><p>The selected notes and outline become words for each photograph.</p></article>
-          <article data-film-step="6"><h2>And the idea<br />becomes a thing.</h2><p>The same material becomes a little gallery. Open it, change it, keep it.</p></article>
+          <article data-film-step="0"><h1 id="hero-title">Notes you can<br />talk to.</h1><p>Keep voice notes, text, and photos in one private place. Ask AI about them and open the originals behind each answer.</p></article>
+          <article data-film-step="1"><h2>Could this be<br />a photo essay?</h2><p>One new thought on a Saturday morning.</p></article>
+          <article data-film-step="2"><h2>Two old notes<br />come back.</h2><p>One remembers the walk. One says to keep the project small.</p></article>
+          <article data-film-step="3"><h2>The pieces<br />fit together.</h2><p>Three originals give Tormie the places to look and the limits you set.</p></article>
+          <article data-film-step="4"><h2>Three photos.<br />One morning.</h2><p>A weekend plan from the things you already noticed.</p></article>
+          <article data-film-step="5"><h2>Give each photo<br />a few words.</h2><p>Claude takes the outline and drafts three captions in this example.</p></article>
+          <article data-film-step="6"><h2>A little gallery<br />to take home.</h2><p>Codex assembles the photos and captions into a page you can keep.</p></article>
         </div>
+        <dialog class="film-source-dialog" aria-labelledby="film-source-title">
+          <div class="film-source-header"><h2 id="film-source-title">The original notes</h2><form method="dialog"><button type="submit" autofocus>Close</button></form></div>
+          <div data-film-source-list></div>
+        </dialog>
         <div class="film-artifact"><a class="gallery-download" download="slow-mornings.html">Keep the gallery <span aria-hidden="true">↓</span></a></div>
       </section>
 
@@ -208,10 +220,9 @@
           <p class="eyebrow">
             <span class="status-dot"></span>Now testing on TestFlight
           </p>
-          <h2 id="access-title">A little more<br />room for <em>you.</em></h2>
+          <h2 id="access-title">Try Tormie<br />on <em>iPhone.</em></h2>
           <p>
-            Tormie is taking shape, one thought at a time.<br />Request an
-            invitation to the iPhone beta.
+            Capture a thought when it comes to you. Pick it back up on the web.
           </p>
         </div>
         <form
@@ -259,8 +270,7 @@
             </p></noscript
           >
           <p class="form-note">
-            An application, not an instant download. Invitations depend on beta
-            availability.
+            We’ll email you when a TestFlight spot opens.
           </p>
           <p
             id="access-status"
@@ -286,7 +296,7 @@
       <a href="/" class="wordmark">tormie<span class="footer-period">.</span></a
       ><span>Your notes. Your next idea.</span>
       <div>
-        <a href="/download/">Platforms</a><a href="/support/">Support</a><a href="/privacy/">Privacy</a
+        <a href="/download/">Download</a><a href="/support/">Support</a><a href="/privacy/">Privacy</a
         ><a href="#testflight">TestFlight access ↗</a
         ><span>© <span id="year">2026</span> Tormie</span>
       </div>
