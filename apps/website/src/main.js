@@ -1,4 +1,5 @@
 import "./style.css";
+import "./web-entry.js";
 import { initPlayground } from "./playground.js";
 import { mountDeviceRelay } from "./device-relay.js";
 import { gsap } from "gsap";

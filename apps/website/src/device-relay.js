@@ -23,7 +23,7 @@ export function mountDeviceRelay(root,{paused=false}={}){
   let quiet=Boolean(paused),animated=false,suspended=false,disposed=false,visible=false,current=0,target=0,raf=0,last=0,start=0,travel=1;
   const listeners=[];
   const on=(node,name,callback)=>{node.addEventListener(name,callback,{passive:true});listeners.push(()=>node.removeEventListener(name,callback));};
-  function measure(){start=scrollY+root.getBoundingClientRect().top;travel=Math.max(1,root.offsetHeight-innerHeight);}
+  function measure(){start=scrollY+root.getBoundingClientRect().top;travel=Math.max(1,root.offsetHeight-(stage.clientHeight||innerHeight));}
   function paint(){
     if(!animated)return;
     for(const [key,p] of Object.entries(sampleRelay(current,{width:innerWidth,height:innerHeight}))){const el=objects[key];el.style.transform=`translate3d(${p.x}px,${p.y}px,${p.z}px) translate(-50%,-50%) rotateX(${p.rx}deg) rotateY(${p.ry}deg) rotateZ(${p.rz}deg) scale(${p.scale})`;el.style.opacity=String(p.opacity);}
@@ -32,7 +32,7 @@ export function mountDeviceRelay(root,{paused=false}={}){
     root.querySelectorAll('[data-relay-platform]').forEach(el=>el.classList.toggle('is-current',Math.min(4,Math.round(current))===Number(el.dataset.relayPlatform)||(Number(el.dataset.relayPlatform)===1&&current>=1.5&&current<2.7)));
     root.dataset.relayTime=current.toFixed(4);root.style.setProperty('--relay-progress',String(current/relayDuration));
   }
-  function tick(now){raf=0;if(disposed||suspended||!animated||!visible||document.hidden)return;const dt=last?Math.min(50,now-last):16;last=now;current+=(target-current)*(1-Math.exp(-dt/85));if(Math.abs(current-target)<.00015)current=target;paint();if(Math.abs(current-target)>.0001)raf=requestAnimationFrame(tick);}
+  function tick(now){raf=0;if(disposed||suspended||!animated||!visible||document.hidden)return;const dt=last?Math.min(50,now-last):16;last=now;current+=(target-current)*(1-Math.exp(-dt/38));if(Math.abs(current-target)<.00015)current=target;paint();if(Math.abs(current-target)>.0001)raf=requestAnimationFrame(tick);}
   function request(){if(!raf&&animated&&visible&&!suspended&&!disposed&&!document.hidden)raf=requestAnimationFrame(tick);}
   function readScroll(){if(animated){target=clamp((scrollY-start)/travel)*relayDuration;request();}}
   function nearestStep(){return steps.reduce((best,step,i)=>Math.abs(step.getBoundingClientRect().top-innerHeight*.3)<Math.abs(steps[best].getBoundingClientRect().top-innerHeight*.3)?i:best,0);}
