@@ -6,7 +6,38 @@ import Foundation
     checks += 1; precondition(value, "Assertion \(checks) at line \(line): " + message)
   }
   static func rejects(_ work: () throws -> Void) { do { try work(); fatalError("Invalid operation was accepted") } catch { checks += 1 } }
-  static func main() throws {
+  @MainActor static func main() async throws {
+    var connectionAttempts = 0
+    var connectionDelays: [Duration] = []
+    let connection = WatchConnectionCheck()
+    await connection.run(pause: { connectionDelays.append($0) }) {
+      connectionAttempts += 1
+      return connectionAttempts == 3
+    }
+    check(connectionAttempts == 3 && connectionDelays == [.seconds(1), .seconds(2)],
+      "A delayed first Watch connection should recover automatically and stop after it succeeds")
+    connectionAttempts = 0
+    await connection.run(pause: { _ in }) {
+      connectionAttempts += 1
+      return false
+    }
+    check(connectionAttempts == 4, "First-connection retries must end when the iPhone stays unavailable")
+    connectionAttempts = 0
+    await connection.run(pause: { _ in throw CancellationError() }) {
+      connectionAttempts += 1
+      return false
+    }
+    check(connectionAttempts == 1, "Cancellation must stop first-connection retries")
+    connectionAttempts = 0
+    await connection.run(pause: { _ in }) {
+      connectionAttempts += 1
+      if connectionAttempts == 4 {
+        await connection.run { fatalError("An overlapping check must not start a parallel request") }
+      }
+      return false
+    }
+    check(connectionAttempts == 5 && !connection.isChecking,
+      "A reachability change during the last request must get one follow-up check")
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("tormie-watch-test-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let now = Date(), account = try SystemCaptureAccount(origin: "https://example.com", userID: UUID())

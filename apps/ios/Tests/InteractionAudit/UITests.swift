@@ -2473,8 +2473,12 @@ import XCTest
     app.terminate(); launch(requireFirstFixture: false)
     XCTAssertTrue(app.buttons["capture-shortcut-search"].waitForExistence(timeout: 8), "Custom shortcuts must survive relaunch without a fixture reset")
     XCTAssertFalse(write.exists)
-    // A custom dock without text retains a deliberate text entrance in the menu.
+    // The lock-screen recorder is discoverable without opening a submenu or starting the microphone.
     app.buttons["workspace-menu"].tap()
+    let lockedRecording = app.buttons["capture-lock-screen-recording"]
+    XCTAssertTrue(lockedRecording.waitForExistence(timeout: 5))
+    XCTAssertTrue(lockedRecording.isHittable)
+    // A custom dock without text retains a deliberate text entrance in the menu.
     let newRecord = app.buttons["New record"]
     XCTAssertTrue(newRecord.waitForExistence(timeout: 5)); newRecord.tap()
     let menuWrite = app.buttons["Write a record"]

@@ -647,9 +647,10 @@ struct AccountWorkspace: View {
             Button("Write a record", systemImage: "keyboard") { sheet = .capture }
             Button("Voice recording", systemImage: "mic") { openShortcut(.voice) }
             attachmentActions
-            Divider()
-            Button("Record with screen locked", systemImage: "mic.circle") { systemRecordingID = nil; startSystemRecording = true; showSystemRecording = true }
           } label: { Label("New record", systemImage: "square.and.pencil") }
+          Button("Record with screen locked", systemImage: "mic.circle") {
+            systemRecordingID = nil; startSystemRecording = true; showSystemRecording = true
+          }.accessibilityIdentifier("capture-lock-screen-recording")
           if !store.recoverableCaptures.isEmpty {
             Button("Unsent captures", systemImage: "tray") { sheet = .captureDrafts }
           }
