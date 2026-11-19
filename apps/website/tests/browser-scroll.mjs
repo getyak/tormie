@@ -16,7 +16,11 @@ try {
   const page = await browser.newPage();
   const errors = [], api = [];
   page.on('pageerror', error => errors.push(error.message));
-  page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/api/')) api.push(request.method()); });
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/v1/auth/web-status' && request.method() === 'GET') return;
+    if (path.startsWith('/api/')) api.push(request.method() + ' ' + path);
+  });
   await page.goto(base, { waitUntil: 'networkidle' });
   for (const [width, height] of [[1440, 900], [390, 844]]) {
     await page.setViewportSize({ width, height });
@@ -25,8 +29,10 @@ try {
     await page.locator('#why').evaluate(el => scrollTo({ top: scrollY + el.getBoundingClientRect().top - innerHeight, behavior: 'instant' }));
     await page.waitForTimeout(150);
     await page.mouse.move(width * .6, height * .6);
+    const travel = await page.locator('#why').evaluate(el => el.offsetHeight - el.querySelector('.relay-stage').clientHeight);
     async function wheel(direction) {
-      for (let i = 0; i < 11; i++) { await page.mouse.wheel(0, direction * height / 5); await page.waitForTimeout(50); }
+      const distance = height + travel * .23;
+      for (let i = 0; i < 11; i++) { await page.mouse.wheel(0, direction * distance / 11); await page.waitForTimeout(50); }
       await page.waitForTimeout(500);
       return Number(await page.locator('#why').getAttribute('data-relay-time'));
     }

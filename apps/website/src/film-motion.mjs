@@ -1,9 +1,9 @@
 export const clamp = (value, low = 0, high = 1) => Math.min(high, Math.max(low, value));
 export function sampleHeading(time,index) {
   const ease=(a,b)=>{const x=clamp((time-a)/(b-a));return x*x*(3-2*x);};
-  const incoming=index===0?1:ease(index-.32,index-.02);
-  const outgoing=index===6?1:1-ease(index+.35,index+.65);
-  return {opacity:incoming*outgoing,y:(1-incoming)*35-(1-outgoing)*25};
+  const incoming=index===0?1:ease(index-.31,index-.10);
+  const outgoing=index===6?1:1-ease(index+.51,index+.69);
+  return {opacity:incoming*outgoing,y:(1-incoming)*20-(1-outgoing)*14};
 }
 const defaults = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, scale: 1, opacity: 1 };
 /** Interpolate persistent objects, including between narrative beats. */

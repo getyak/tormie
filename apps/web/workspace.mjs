@@ -195,6 +195,20 @@ function dialog(title, html) {
   $('#dialogBody').innerHTML = html;
   motion.openDialog($('#accountDialog'));
 }
+const supportLauncher = `<button type="button" class="web-support-trigger web-support-corner" data-web-support aria-haspopup="dialog" aria-label="Help & support" title="Help & support">${desktopIcon('conversation', 18)}<span>Help &amp; support</span></button>`;
+document.addEventListener('click', event => {
+  if (!event.target.closest('button[data-web-support]')) return;
+  dialog('Help & support', `<div class="web-support-content">
+    <p>Find a quick answer, or send us an email.</p>
+    <details><summary>I can’t find my notes</summary><p>Check the email in Settings. Use the same sign-in method and email you used when you saved the notes.</p></details>
+    <details><summary>A note is waiting to sync</summary><p>Reconnect and check the note’s save status. Keep the original device and its app data until the upload finishes.</p></details>
+    <details><summary>How do I restore a deleted note?</summary><p>Open Trash from the sidebar and select Restore. Notes stay there for seven days.</p></details>
+    <div class="web-support-links">
+      <a href="https://tormie.com/support/" target="_blank" rel="noopener noreferrer">Read the help guide <span aria-hidden="true">↗</span></a>
+      <a href="mailto:3293172751nss@gmail.com?subject=Tormie%20support">Email support <span aria-hidden="true">↗</span></a>
+    </div>
+  </div>`);
+});
 function setStatus(message = '') {
   state.status=message;cardWorkspace?.update();
   const label = message || (navigator.onLine ? 'Connected' : 'Offline · save on this device');
@@ -314,6 +328,7 @@ function authGate(message = '', unavailable = false) {
   $('#application').removeAttribute('role');
   $('#application').removeAttribute('aria-busy');
   $('#application').innerHTML = `<main class="auth-card" aria-labelledby="authTitle"><div class="auth-identity"><tormie-companion state="wave" motion="once"></tormie-companion><a class="auth-wordmark" href="/">Tormie</a></div><h1 id="authTitle">Your words, a place to return.</h1><p class="auth-intro">Keep your originals and carry the conversation with you.</p>${retryOnly ? `<div class="auth-service-feedback"><p class="inline-error" role="alert">${esc(message || 'Sign-in is not available on this service yet.')}</p><button id="retryBoot" class="solid-button" type="button">Try again</button><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie" hidden>Cancel</button></div>` : `${emailAvailable ? `<form id="authForm" aria-busy="false"><div class="auth-field"><label for="authEmail">Email</label><input id="authEmail" name="email" type="email" autocomplete="username" spellcheck="false" autocapitalize="none" aria-describedby="authError authRecovery" required maxlength="254"></div><div class="auth-field"><label for="authPassword">Password</label><input id="authPassword" name="password" type="password" autocomplete="current-password" aria-describedby="authPasswordHint authError authRecovery" required minlength="6" maxlength="256"><p id="authPasswordHint" class="auth-hint" hidden>Use at least 6 characters.</p></div><div id="authFeedback" class="auth-feedback" data-visible="${!!message}"><div><p id="authError" class="inline-error" role="alert" ${message ? '' : 'hidden'}>${esc(message)}</p><p id="authRecovery" class="auth-recovery" ${message ? '' : 'hidden'}>Check your details, then try again.</p></div></div><button id="authSubmit" class="solid-button" type="submit">Sign in</button><button id="cancelAuth" class="quiet-button auth-cancel" type="button" aria-label="Cancel sign-in" hidden>Cancel</button><button id="switchAuth" class="quiet-button" type="button">Create an account</button></form>` : `${message ? `<p class="inline-error" role="alert">${esc(message)}</p>` : ''}`}${providers ? `<section class="auth-alternatives${emailAvailable ? '' : ' auth-provider-only'}" aria-label="Other sign-in options">${emailAvailable ? '<p class="auth-alternative-label">Or continue with</p>' : ''}<div class="provider-group">${providers}</div></section>` : ''}${sharedProviders}`}<p class="auth-scope">Try Tormie with sample notes in the <a href="/?demo=1">synthetic demo</a>.</p></main>`;
+  $('#application').insertAdjacentHTML('beforeend', supportLauncher);
   if (retryOnly) {
     $('#retryBoot').onclick = boot;
     return;
@@ -787,6 +802,7 @@ function shell() {
       <form id="messageForm" class="chat-input-wrap"><div id="contextTray" class="context-tray" hidden></div><div class="chat-input"><div id="chatAttachmentPreview" class="aui-attachment-list" hidden></div><input id="chatAttachmentInput" type="file" multiple hidden><label class="visually-hidden" for="chatInput">Conversation input</label><textarea id="chatInput" placeholder="Talk with Tormie…" rows="1" maxlength="30000"></textarea><div class="chat-input-bottom"><button id="chatAttach" class="aui-attach-button" type="button" aria-label="Add chat attachments" title="Attach photos or files">+</button><div class="companion-input-cue"><tormie-companion id="liveConversationCompanion" state="idle"></tormie-companion><div id="chatStatus" role="status"></div></div><button id="sendButton" class="solid-button" type="submit" aria-label="Send">Send</button></div></div></form>
     </aside>
   </main>`;
+  if (!state.config.synthetic_preview) $('#application').insertAdjacentHTML('beforeend', supportLauncher);
   $('#accountButton').onclick = account;
   $('#outboxButton').onclick = showOutbox;
   $('#refreshButton').onclick = refresh;

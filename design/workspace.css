@@ -178,3 +178,53 @@ textarea::placeholder, input::placeholder { color: var(--tormie-muted); opacity:
   .connected-app .prototype-footer > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .connected-app .prototype-footer button { font-size: 10px; }
 }
+
+/* Web help is available beside the account controls and on sign-in. */
+button.web-support-trigger {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #4b6053;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+button.web-support-trigger:hover { background: #e7eee6; color: #243f32; }
+.web-support-trigger svg { flex: none; }
+.shell[data-sidebar-state="rail"] .web-support-trigger { justify-content: center; }
+.shell[data-sidebar-state="rail"] .web-support-trigger span { display: none; }
+button.web-support-corner {
+  position: fixed;
+  inset: auto auto max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  z-index: 5;
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+  background: #fff;
+  border: 1px solid #dfe5dc;
+  box-shadow: 0 3px 10px #243f3214;
+}
+.connected-workspace .web-support-corner span { display: none; }
+#accountDialog:has(.web-support-content) {
+  inset: auto auto max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  margin: 0;
+  width: min(360px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 20px;
+  border-radius: 14px;
+}
+#accountDialog:has(.web-support-content)::backdrop { background: #203e2d14; backdrop-filter: none; -webkit-backdrop-filter: none; }
+#accountDialog:has(.web-support-content) .dialog-heading h2 { font-size: 19px; margin: 0; }
+.web-support-content p { margin: 0 0 15px; color: #4b5a50; font-size: 14px; line-height: 1.55; }
+.web-support-content details { border-top: 1px solid #e4eae3; }
+.web-support-content summary { padding: 12px 0; color: #29392d; cursor: pointer; }
+.web-support-links { border-top: 1px solid #e4eae3; padding-top: 10px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.web-support-links a { display: inline-flex; align-items: center; gap: 4px; min-height: 38px; color: #345b45; text-underline-offset: 3px; }
+@media (max-width: 699px) {
+  .auth-screen .web-support-corner span { display: none; }
+}

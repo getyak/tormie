@@ -60,6 +60,91 @@ test('interactive sign-in lasts 400 days and legacy browser sessions renew witho
   assert.equal((await request('/records', null, token)).response.status, 401);
 });
 
+function requestWithHost(url, { headers, method = 'GET', body } = {}) {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(url, { method, headers }, response => {
+      const chunks = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('error', reject);
+      response.on('end', () => resolve(new Response(Buffer.concat(chunks), {
+        status: response.statusCode, headers: response.headers,
+      })));
+    });
+    request.on('error', reject);
+    request.end(body);
+  });
+}
+
+test('website status exposes only the active browser session bit to tormie.com', async t => {
+  const { app, origin, token, user } = await fixture(t, { configValues: {
+    TORMIE_PUBLIC_URL: 'https://api.tormie.com', TORMIE_WEB_URL: 'https://app.tormie.com',
+  } });
+  const website = 'https://tormie.com';
+  const status = headers => requestWithHost(origin + '/api/v1/auth/web-status', {
+    headers: { Host: 'app.tormie.com', ...headers },
+  });
+  const cookie = { Cookie: 'tormie_session=' + token };
+  const expiry = new Date(Date.now() + 86400000).toISOString();
+  app.store.db.prepare('UPDATE sessions SET expires_at=? WHERE hash=?').run(expiry, sha(token));
+
+  const active = await status({ Origin: website, ...cookie });
+  assert.equal(active.status, 200);
+  assert.equal(active.headers.get('access-control-allow-origin'), website);
+  assert.equal(active.headers.get('access-control-allow-credentials'), 'true');
+  assert.match(active.headers.get('cache-control'), /no-store/);
+  assert.equal(active.headers.get('set-cookie'), null);
+  assert.deepEqual(await active.json(), { signed_in: true });
+  assert.equal(app.store.authenticate(token).expires_at, expiry);
+
+  const apiHost = await status({ Host: 'api.tormie.com', 'X-Forwarded-Host': 'app.tormie.com', Origin: website, ...cookie });
+  assert.equal(apiHost.status, 403);
+  assert.equal(apiHost.headers.get('access-control-allow-origin'), null);
+  const otherSite = await status({ Origin: 'https://example.invalid', ...cookie });
+  assert.equal(otherSite.status, 403);
+  assert.equal(otherSite.headers.get('access-control-allow-origin'), null);
+  const api = app.store.issueSession(user.id, { kind: 'api', scopes: ['records:read'] });
+  const inactive = [
+    {},
+    { Authorization: 'Bearer ' + token },
+    { Cookie: 'tormie_session=' + api.token },
+  ];
+  for (const headers of inactive) {
+    assert.deepEqual(await (await status({ Origin: website, ...headers })).json(), { signed_in: false });
+  }
+  app.store.revoke(token);
+  assert.deepEqual(await (await status({ Origin: website, ...cookie })).json(), { signed_in: false });
+});
+
+test('Web sign-in uses the App host and native callbacks keep the API host', async t => {
+  const api = 'https://api.tormie.com', web = 'https://app.tormie.com';
+  const { origin, user } = await fixture(t, { configValues: {
+    TORMIE_PUBLIC_URL: api, TORMIE_WEB_URL: web,
+    TORMIE_GOOGLE_CLIENT_ID: 'synthetic-google-client', TORMIE_GOOGLE_CLIENT_SECRET: 'synthetic-google-secret',
+  } });
+  const host = 'app.tormie.com';
+  const login = requestOrigin => requestWithHost(origin + '/api/v1/auth/email/login', {
+    method: 'POST',
+    headers: { Host: host, Origin: requestOrigin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: user.email, password: 'synthetic-pass' }),
+  });
+  assert.equal((await login(api)).status, 403);
+  const response = await login(web);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).session.realm, web);
+  const cookie = response.headers.get('set-cookie');
+  assert.match(cookie, /HttpOnly.*SameSite=Lax.*Secure/);
+  assert.doesNotMatch(cookie, /Domain=/i);
+
+  for (const target of [api, web]) {
+    const response = await requestWithHost(origin + '/api/v1/auth/google/start', {
+      headers: { Host: new URL(target).host },
+    });
+    assert.equal(response.status, 302);
+    const redirect = new URL(response.headers.get('location')).searchParams.get('redirect_uri');
+    assert.equal(redirect, target + '/api/v1/auth/callback');
+  }
+});
+
 test('renewal does not extend scoped, expired or wrong-account sessions', async t => {
   const { app, origin, request, token, user } = await fixture(t);
   const scoped = app.store.issueSession(user.id, { kind: 'api', scopes: ['records:read'], days: 2 });

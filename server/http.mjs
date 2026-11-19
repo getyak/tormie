@@ -69,6 +69,8 @@ const bearer = request => request.headers.authorization?.startsWith('Bearer ') ?
 const key = request => request.headers['idempotency-key'] || null;
 
 export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, oauth = null, runs = null, voiceProvider = undefined, libraryExtract, startBackgroundWork = true, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata)) } = {}) {
+  const apiOrigin = config.public_url ? new URL(config.public_url).origin : null;
+  const webOrigin = config.web_url ? new URL(config.web_url) : null;
   const releaseInstance = acquireInstance(config.directory);
   let agents;
   try { store ||= new Store(config.directory); assertIdentityEmailIntegrity(store); agents=new AgentModule(store); } catch (error) { try { store?.close(); } catch {} releaseInstance(); throw error; }
@@ -144,7 +146,8 @@ export function createApplication({ config = configuration(), store = null, fetc
   const trashCleanup=new TrashCleanupService(store);
   try { if(startBackgroundWork){library.start(); trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start();} } catch (error) { remoteChat.close(); agentTools.close(); trashCleanup.close(); void voiceJobs.close(); void waveforms.close(); store.close(); releaseInstance(); throw error; }
   const originOf = request => {
-    if (config.public_url) return new URL(config.public_url).origin;
+    if (webOrigin && request.headers.host === webOrigin.host) return webOrigin.origin;
+    if (apiOrigin) return apiOrigin;
     const host = request.headers.host || '127.0.0.1';
     if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(host)) fail(400, 'invalid_host', 'Use the configured service origin.');
     return 'http://' + host;
@@ -267,6 +270,26 @@ export function createApplication({ config = configuration(), store = null, fetc
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
+    // The public homepage can see only whether its first-party Web session is active.
+    if (method === 'GET' && path === '/auth/web-status') {
+      response.setHeader('Vary', 'Origin');
+      const website = webOrigin?.origin === origin ? 'https://tormie.com' : !apiOrigin ? config.website_preview_url : null;
+      if (!website || request.headers.origin !== website) return json(response, 403, { signed_in: false });
+      response.setHeader('Access-Control-Allow-Origin', website);
+      response.setHeader('Access-Control-Allow-Credentials', 'true');
+      let signedIn = false;
+      const token = cookies(request)[cookieName];
+      if (token?.startsWith('tms_')) {
+        try {
+          const session = store.authenticate(token);
+          privacy.assertOpen(session.user_id);
+          signedIn = session.kind === 'session';
+        } catch (error) {
+          if (![401, 404, 409].includes(error.status)) throw error;
+        }
+      }
+      return json(response, 200, { signed_in: signedIn });
+    }
     const supplied = bearer(request); let session = null;
     const publicAuth = ['/auth/link/native/start', '/auth/session', '/auth/email/login', '/auth/email/register', '/auth/exchange', '/auth/callback'].includes(path)
       || (/^\/auth\/(google|apple)\/start$/.test(path) && url.searchParams.get('link') !== 'true');

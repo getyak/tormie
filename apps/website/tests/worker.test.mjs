@@ -413,6 +413,16 @@ test("redirects public www hostname and secures preview static responses", async
   }
 });
 
+test('the homepage and download page can check the app session', async () => {
+  const env = { ASSETS: { fetch: async () => new Response('page', { headers: { 'Content-Type': 'text/html' } }) } };
+  for (const path of ['/', '/download/']) {
+    const response = await worker.fetch(new Request(origin + path), env);
+    assert.match(response.headers.get('Content-Security-Policy'), /connect-src 'self' https:\/\/app\.tormie\.com;/);
+  }
+  const support = await worker.fetch(new Request(origin + '/support/'), env);
+  assert.match(support.headers.get('Content-Security-Policy'), /connect-src 'self';/);
+});
+
 test('only the exact playground documents allow same-origin framing', async () => {
   const env = { ASSETS: { fetch: async () => new Response('sample', { headers: { 'Content-Type': 'text/html' } }) } };
   for (const path of ['/playground/', '/playground/index.html']) {

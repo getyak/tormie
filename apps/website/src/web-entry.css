@@ -1,0 +1,27 @@
+.header .web-entry {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  border-radius: 24px;
+  border-color: #294f3c;
+  background: #294f3c;
+  color: #fbfcf3;
+  white-space: nowrap;
+  font-weight: 550;
+  transition: background-color .18s, border-color .18s;
+}
+.header .web-entry:hover { background: #1e3f2e; border-color: #1e3f2e; }
+.header .web-entry span {
+  margin: 0;
+  font-size: inherit;
+  transform: none;
+}
+.header .web-entry [aria-hidden] { font-size: 15px; }
+.web-entry-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #bcd69e;
+}

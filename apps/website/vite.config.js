@@ -3,6 +3,11 @@ import { fileURLToPath } from 'node:url';
 import { readdirSync, readFileSync } from 'node:fs';
 
 const sharedStyles = readdirSync(new URL('../web/', import.meta.url)).filter(name => name.endsWith('.css'));
+const webPreview = process.env.TORMIE_WEB_PREVIEW_URL;
+if (webPreview && (!URL.canParse(webPreview) || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(webPreview))) {
+  throw new Error('TORMIE_WEB_PREVIEW_URL must point to a loopback Web workspace.');
+}
+
 export default defineConfig({
   resolve: { alias: { ...Object.fromEntries(sharedStyles.map(name => ['/' + name, fileURLToPath(new URL('../web/' + name, import.meta.url))])), '/vendor/markdown-it': fileURLToPath(new URL('../../node_modules/markdown-it', import.meta.url)) } },
   build: { rollupOptions: { input: {
@@ -11,6 +16,12 @@ export default defineConfig({
     playground: fileURLToPath(new URL('./playground/index.html', import.meta.url)),
   } } },
   plugins: [{
+    name: 'local-web-entry',
+    apply: 'serve',
+    transformIndexHtml(html) {
+      if (webPreview) return html.replaceAll('href="https://app.tormie.com/"', `href="${webPreview}/"`);
+    },
+  }, {
     name: 'share-font-licenses',
     generateBundle() {
       for (const name of ['Noto-OFL.txt', 'WenKai-OFL.txt', 'Caveat-OFL.txt']) this.emitFile({ type: 'asset', fileName: 'assets/fonts/' + name, source: readFileSync(new URL('../../design/fonts/' + name, import.meta.url), 'utf8') });
