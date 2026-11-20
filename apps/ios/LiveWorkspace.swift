@@ -129,11 +129,14 @@ struct LiveWorkspace: View {
         let current = try? SystemCaptureJournal.live().currentContext().account.key
         if expected == nil || current != expected?.storageKey { SystemCaptureBridge.shared.invalidate() }
       }
+      store.onSyncCycle = { SystemCaptureBridge.shared.retryPending() }
       store.onRecordDeletion = { RecordReminders.shared.cancelRecords($0) }
       await store.configure(); await SystemCaptureBridge.shared.resume(store); await RecordReminders.shared.bind(SystemCaptureBridge.shared.context?.account)
       await WatchPhoneBridge.shared.resume()
     }
-    .onChange(of: store.identity?.storageKey) { _, _ in SystemCaptureBridge.shared.bind(store) }
+    .task(id: store.identity?.storageKey) {
+      if store.identity != nil { await SystemCaptureBridge.shared.resume(store) }
+    }
     .onOpenURL { url in
       if let mode = SystemCaptureMode(url: url) { SystemCaptureBridge.shared.open(mode) }
       else if let id = SystemRecordingLink.sessionID(url: url) { SystemCaptureBridge.shared.openRecording(id) }
@@ -145,9 +148,10 @@ struct LiveWorkspace: View {
     .onChange(of: phase) { _, next in
       if next == .active {
         Task {
-          if store.session != nil { await store.resume() }
-          else if store.config == nil { await store.configure() }
-          await SystemCaptureBridge.shared.resume(store)
+          if store.session != nil {
+            await SystemCaptureBridge.shared.resume(store)
+            await store.resume()
+          } else if store.config == nil { await store.configure() }
           await RecordReminders.shared.bind(SystemCaptureBridge.shared.context?.account)
           await WatchPhoneBridge.shared.resume()
         }
@@ -428,6 +432,10 @@ struct AccountWorkspace: View {
             focusedIdentity = store.identity
             withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .smooth(duration: 0.24)) { focusedRecord = item }
           },
+          onShareLocal: { document in
+            stopVoiceForNavigation()
+            recordShare = document
+          },
           onScrollGeometry: scrollGeometry,
           onScrollActivity: scrollActivity, onReturnLatest: restoreControls)
           .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { voicePanelHeight = max(140, $0 - 80) }
@@ -483,6 +491,18 @@ struct AccountWorkspace: View {
           }
         }
     }
+  }
+  @Sendable private func loadRecordPhoto(_ asset: ServiceAsset, owner: WorkspaceIdentity) async throws -> Data? {
+    do {
+      if let bytes = try await systemCapture.photoBytes(asset, owner: owner) { return bytes }
+    } catch is CancellationError { throw CancellationError() }
+    catch {
+      // Acknowledging a share can retire its app-group file in flight. The
+      // verified retained original is written before the journal is retired.
+      if let bytes = try await store.recordPhotoBytes(asset, owner: owner) { return bytes }
+      throw error
+    }
+    return try await store.recordPhotoBytes(asset, owner: owner)
   }
   private var workspacePresentation: some View {
     workspaceNavigation.tint(liveInk)
@@ -544,6 +564,7 @@ struct AccountWorkspace: View {
         }, onPreparing: { preparingCapturePhoto = $0 })
     }
     .sheet(isPresented: $reviewVoice, onDismiss: { consumePendingEntry() }) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
+    .environment(\.recordPhotoLoader, loadRecordPhoto)
   }
   private var workspaceCaptureLifecycle: some View {
     workspacePresentation.task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.identity, client: store.client, liveCaptionsAvailable: store.canUseLiveCaptions) }
@@ -881,16 +902,19 @@ struct AccountWorkspace: View {
 struct WorkspaceStatus: View {
   @Bindable var store: WorkspaceStore
   var showError = true
+  var showsSaveNotice = true
+  var showsQueueSummary = true
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       if showError, let error = store.error {
         WorkspaceStateView(kind: .error, title: "Couldn’t update right now", message: error,
           compact: true, actionTitle: "Try again", action: { Task { await store.refresh() } })
       } else if let notice = store.notice,
+        showsSaveNotice || !["Saved and synced.", "Saved on this device. Waiting to sync."].contains(notice),
         !["Up to date", "Checking for changes…", "Syncing earlier changes…"].contains(notice) {
         WorkspaceStateView(kind: .notice, title: notice, compact: true)
       }
-      if store.savedPendingCount > 0 {
+      if showsQueueSummary, store.savedPendingCount > 0 {
         Label("Saved here · waiting to sync", systemImage: "arrow.triangle.2.circlepath")
           .font(.footnote).foregroundStyle(.secondary)
       }
@@ -905,6 +929,7 @@ struct LiveRecords: View {
   var onOpen: (ServiceRecord) -> Void
   var onEdit: (ServiceRecord) -> Void = { _ in }
   var onFocus: (RecordCardItem) -> Void = { _ in }
+  var onShareLocal: (ShareCardDocument) -> Void = { _ in }
   var onScrollGeometry: (ReadingScrollMetrics, ReadingScrollMetrics) -> Void = { _, _ in }
   var onScrollActivity: (Bool) -> Void = { _ in }
   var onReturnLatest: () -> Void = {}
@@ -912,6 +937,7 @@ struct LiveRecords: View {
   @Environment(\.timeZone) private var timeZone
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var latest = LatestScrollState()
+  @State private var systemCapture = SystemCaptureBridge.shared
   @State private var paging = RecordPagingTracker()
   @State private var returnRecordID: String?
   @State private var replyContext: RecordReplyContext?
@@ -926,20 +952,28 @@ struct LiveRecords: View {
   }
   var body: some View {
     let replyIndex = store.recordReplyIndex
+    let owner = feed.identity ?? store.identity
+    let localNotes = scope.selectedTag == nil ? store.localNoteCaptures : []
+    let systemNotes = scope.selectedTag == nil && owner != nil &&
+      systemCapture.context?.account.key == owner?.storageKey ? systemCapture.pending : []
+    let localRecords = localNotes.map(\.localRecord) + systemNotes.compactMap(\.localRecord)
+    let localIDs = Set(localRecords.map(\.id))
+    let rows = feed.rows(including: localRecords.map(RecordCardItem.init))
     ScrollViewReader { proxy in
     List {
         Color.clear.frame(height: 64).id("records-start").accessibilityHidden(true)
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
-        RecordListStatus(store: store)
+        RecordListStatus(store: store, hasLocalNotes: !localIDs.isEmpty)
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
         if scope.selectedTag != nil {
           RecordTagScopeHeader(scope: scope)
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
         if scope.selectedTag == nil { PendingRecordSection(store: store) }
-        ForEach(feed.rows) { item in
+        ForEach(rows) { item in
+            let isLocal = localIDs.contains(item.id)
             LiveRecordRow(
-              item: item, client: store.client, identity: feed.identity, isActive: isActive,
+              item: item, client: isLocal ? nil : store.client, identity: owner, isActive: isActive,
               onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
               onEdit: { onEdit(item.record) }, onFocus: { onFocus(item) },
               replySummary: replyIndex[item.id],
@@ -949,11 +983,12 @@ struct LiveRecords: View {
                 replyContext = RecordReplyContext(record: item.record, owner: owner, sessionID: store.writingSessionID)
               },
               onRetryTranscription: { request in await store.transcribeSavedVoice(item.record, requestID: request) },
-              transcriptionState: store.voiceTextState(for: item.record))
+              transcriptionState: store.voiceTextState(for: item.record),
+              localActions: isLocal ? localActions(for: item, native: localNotes) : nil)
               // ForEach already supplies the stable record ID. An additional
               // row ID forces List to discover IDs through the row content.
-              .task(id: isActive && scope.selectedTag == nil) {
-                await store.prefetchRecords(near: item.id, isActive: isActive && scope.selectedTag == nil)
+              .task(id: !isLocal && isActive && scope.selectedTag == nil) {
+                if !isLocal { await store.prefetchRecords(near: item.id, isActive: isActive && scope.selectedTag == nil) }
               }
               .environment(\.selectRecordTag, { tag in
                 if scope.selectedTag == nil { returnRecordID = item.id }
@@ -962,9 +997,11 @@ struct LiveRecords: View {
               .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
               .listRowSeparator(.hidden).listRowBackground(Color.clear)
               .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                Button { onReference(item.record) } label: {
-                  Label("Reference", systemImage: "quote.bubble")
-                }.tint(liveGreen).accessibilityIdentifier("record-reference-" + item.id)
+                if !isLocal {
+                  Button { onReference(item.record) } label: {
+                    Label("Reference", systemImage: "quote.bubble")
+                  }.tint(liveGreen).accessibilityIdentifier("record-reference-" + item.id)
+                }
               }
         }
         if scope.selectedTag != nil, scope.snapshot.isEmpty, !scope.loading {
@@ -1015,7 +1052,7 @@ struct LiveRecords: View {
       .sheet(item: $replyContext) { context in RecordRepliesSheet(store: store, context: context) }
     .onScrollPhaseChange { _, phase in
       onScrollActivity(phase == .interacting || phase == .decelerating)
-    }.overlay { if scope.selectedTag == nil { RecordListPlaceholder(store: store) } }
+    }.overlay { if scope.selectedTag == nil && rows.isEmpty { RecordListPlaceholder(store: store) } }
       .refreshable { if scope.selectedTag != nil { await scope.reload() } else { await store.refresh() } }.scrollDismissesKeyboard(.interactively)
       .background(Color(.systemBackground))
       .onChange(of: scope.selectedTag) { _, next in
@@ -1032,22 +1069,39 @@ struct LiveRecords: View {
       }
     }
   }
+  private func localActions(for item: RecordCardItem, native: [QueuedCapture]) -> LocalRecordActions? {
+    guard let id = UUID(uuidString: item.id) else { return nil }
+    let document = ShareCardDocument.record(item.record)
+    let share: (() -> Void)? = document.hasContent ? { onShareLocal(document) } : nil
+    if let capture = native.first(where: { $0.id == id }) {
+      let retry: (() -> Void)? = capture.syncBlocked == true && !store.syncing
+        ? { Task { await store.retryCapture(id) } } : nil
+      return LocalRecordActions(status: store.deliveryStatus(id), share: share, retry: retry)
+    }
+    let status = systemCapture.deliveringID == id ? "Syncing…" :
+      systemCapture.failedID == id ? "Saved here · needs attention" : "Saved here · waiting to sync"
+    return LocalRecordActions(status: status, share: share,
+      retry: systemCapture.failedID == id ? { systemCapture.retryPending(immediately: true) } : nil)
+  }
 }
 // Queue and status reads remain in small child views. An outbox/cursor change
 // must not invalidate the entire record list through CachedWorkspace.
 private struct RecordListStatus: View {
   @Bindable var store: WorkspaceStore
+  let hasLocalNotes: Bool
   var body: some View {
     WorkspaceStatus(store: store,
-      showError: !store.recordFeed.isEmpty || !store.pending.isEmpty)
+      showError: !store.recordFeed.isEmpty || !store.pending.isEmpty || hasLocalNotes,
+      showsSaveNotice: !hasLocalNotes, showsQueueSummary: !hasLocalNotes)
   }
 }
 private struct PendingRecordSection: View {
   @Bindable var store: WorkspaceStore
   var body: some View {
-    if !store.pending.isEmpty {
+    let recordings = store.pending.filter { !$0.presentsInRecordFeed }
+    if !recordings.isEmpty {
       Section {
-        ForEach(store.pending) { capture in
+        ForEach(recordings) { capture in
           VStack(alignment: .leading, spacing: 8) {
             if !capture.text.isEmpty {
               Text(capture.text).font(.body).foregroundStyle(liveInk).textSelection(.enabled)

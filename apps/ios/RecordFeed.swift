@@ -10,6 +10,15 @@ extension ServiceRecord {
   }
 }
 
+extension QueuedCapture {
+  var presentsInRecordFeed: Bool { kind != "audio" && kind != "video" }
+  var localRecord: ServiceRecord {
+    ServiceRecord(id: id.uuidString.lowercased(), text: text, kind: kind ?? "text",
+      capturedAt: createdAt, version: 0, assets: (localMedia?.previewAsset ?? asset).map { [$0] },
+      meta: RecordMetadata(captureContext: captureContext, timezone: timezone))
+  }
+}
+
 struct RecordTextPreview: Equatable, Sendable {
   let text: String
   let hasOmittedText: Bool
@@ -59,6 +68,26 @@ struct RecordFeedSnapshot: Equatable, Sendable {
     self.identity = identity; self.sections = sections; self.count = count
     rows = sections.flatMap(\.records)
     positions = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
+  }
+  func rows(including local: [RecordCardItem]) -> [RecordCardItem] {
+    var seen = Set<String>()
+    let waiting = local.filter { positions[$0.id] == nil && seen.insert($0.id).inserted }.sorted(by: Self.newer)
+    guard !waiting.isEmpty else { return rows }
+    var merged: [RecordCardItem] = []
+    merged.reserveCapacity(rows.count + waiting.count)
+    var next = waiting.startIndex
+    for item in rows {
+      while next < waiting.endIndex, Self.newer(waiting[next], item) {
+        merged.append(waiting[next]); next += 1
+      }
+      merged.append(item)
+    }
+    merged.append(contentsOf: waiting[next...])
+    return merged
+  }
+  private static func newer(_ lhs: RecordCardItem, _ rhs: RecordCardItem) -> Bool {
+    let left = lhs.capturedDate ?? .distantPast, right = rhs.capturedDate ?? .distantPast
+    return left == right ? lhs.id > rhs.id : left > right
   }
   func shouldPrefetch(near recordID: String, total: Int) -> Bool {
     guard total > count, let index = positions[recordID] else { return false }

@@ -229,11 +229,13 @@ import XCTest
     control("space-agent", ["enabled": false])
     app.terminate()
   }
-  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: Bool = false) {
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: Bool = false, systemJournal: Bool = false, systemShareID: String? = nil) {
     print("Audit harness phase: \(phase)")
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
     app.launchEnvironment["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] = resetCaptureShortcuts ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_IMPORT_PHOTO"] = importPhoto ? "1" : "0"
+    app.launchEnvironment["TORMIE_QA_SYSTEM_JOURNAL"] = systemJournal ? "1" : "0"
+    app.launchEnvironment["TORMIE_QA_SYSTEM_SHARE_ID"] = systemShareID
     app.launch()
     if voice { XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 20)) }
     else {
@@ -601,7 +603,8 @@ import XCTest
   }
   func test10ImageAndReferenceControls() {
     launch()
-    let preview = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Image preview")).firstMatch
+    let preview = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label == %@",
+      "record-image-" + id, "Image preview")).firstMatch
     for _ in 0..<3 { if preview.exists { break }; app.swipeUp(velocity: .slow) }
     XCTAssertTrue(preview.waitForExistence(timeout: 10))
     for _ in 0..<3 where !preview.isHittable { app.swipeUp(velocity: .slow) }
@@ -2493,7 +2496,10 @@ import XCTest
     restore.tap(); app.buttons["Done"].tap()
     XCTAssertTrue(write.waitForExistence(timeout: 8))
   }
-  func test50WritingWithAnImportedPhoto() {
+  func test50WritingWithAnImportedPhoto() async throws {
+    let caption = "SYNTHETIC photo caption"
+    control("capture-gate", ["hold": true, "texts": [caption, "SYNTHETIC unused capture sentinel"]])
+    defer { control("share-photo", [:]) }
     launch(requireFirstFixture: false, resetCaptureShortcuts: true, importPhoto: true)
     app.buttons["capture-shortcut-write"].tap()
     let editor = app.textViews["record-draft"]
@@ -2503,7 +2509,7 @@ import XCTest
     XCTAssertTrue(photo.waitForExistence(timeout: 8))
     editor.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-    editor.typeText("SYNTHETIC photo caption")
+    editor.typeText(caption)
     XCTAssertTrue(photo.isHittable)
     XCTAssertTrue(tools.isHittable)
     XCTAssertLessThanOrEqual(photo.frame.maxY, tools.frame.minY, "The attached image stays above the writing toolbar")
@@ -2512,6 +2518,69 @@ import XCTest
     snapshot("writing-with-photo-and-keyboard")
     app.buttons["record-save"].tap()
     XCTAssertTrue(app.buttons["capture-shortcut-write"].waitForExistence(timeout: 8))
+
+    let pending = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "identifier BEGINSWITH %@", "pending-record-")).firstMatch
+    XCTAssertTrue(pending.waitForExistence(timeout: 8))
+    let id = String(pending.identifier.dropFirst("pending-record-".count))
+    let preview = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Image preview")).firstMatch
+    XCTAssertTrue(preview.waitForExistence(timeout: 5), "The record shows its photo while its write is held")
+    snapshot("saved-local-photo")
+    let menu = app.buttons["record-more-" + id]
+    menu.tap()
+    app.buttons["Share"].tap()
+    let export = app.buttons["share-card-export"]
+    let photoReady = NSPredicate(format: "enabled == true AND label == %@", "Share image")
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: photoReady, object: export)], timeout: 8), .completed,
+      "The device photo is exportable before the note exists on the service")
+    snapshot("share-local-photo")
+    app.terminate()
+    launch(requireFirstFixture: false)
+    XCTAssertTrue(app.descendants(matching: .any)["pending-record-" + id].firstMatch.waitForExistence(timeout: 8))
+    XCTAssertTrue(preview.waitForExistence(timeout: 5), "Relaunch restores the local original")
+    let statusURL = URL(string: (config["origin"] as! String) + "/qa/capture-status")!
+    let (beforeBytes, _) = try await URLSession.shared.data(from: statusURL)
+    let before = try XCTUnwrap(JSONSerialization.jsonObject(with: beforeBytes) as? [String: Any])
+    XCTAssertGreaterThan(before["held"] as? Int ?? 0, 0)
+    XCTAssertEqual((before["records"] as? [[String: String]])?.count, 0)
+    control("share-photo", ["deviceCapture": true])
+    control("capture-gate", ["hold": false])
+    let confirmed = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(confirmed.waitForExistence(timeout: 15), "The same card ID appears after acknowledgement")
+    XCTAssertFalse(pending.exists)
+    XCTAssertTrue(preview.waitForExistence(timeout: 5), "The image stays available with the remote asset endpoint blocked")
+    let (afterBytes, _) = try await URLSession.shared.data(from: statusURL)
+    let after = try XCTUnwrap(JSONSerialization.jsonObject(with: afterBytes) as? [String: Any])
+    XCTAssertEqual((after["records"] as? [[String: String]])?.compactMap { $0["id"] }, [id])
+    snapshot("synced-local-photo")
+    control("share-photo", [:])
+    app.terminate()
+    verifySystemPhotoAppearsBeforeAcknowledgement()
+  }
+
+  private func verifySystemPhotoAppearsBeforeAcknowledgement() {
+    let id = UUID().uuidString.lowercased()
+    control("capture-gate", ["hold": true])
+    launch(requireFirstFixture: false, systemJournal: true, systemShareID: id)
+    let pending = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    XCTAssertTrue(pending.waitForExistence(timeout: 8))
+    let preview = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label == %@",
+      "record-image-" + id, "Image preview")).firstMatch
+    XCTAssertTrue(preview.waitForExistence(timeout: 5), "The main timeline displays the app-group original before the server receipt")
+    app.buttons["record-more-" + id].tap()
+    app.buttons["Share"].tap()
+    let export = app.buttons["share-card-export"]
+    let photoReady = NSPredicate(format: "enabled == true AND label == %@", "Share image")
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: photoReady, object: export)], timeout: 8), .completed)
+    snapshot("system-local-photo-share")
+    app.terminate()
+    launch(requireFirstFixture: false, systemJournal: true)
+    XCTAssertTrue(pending.waitForExistence(timeout: 8))
+    XCTAssertTrue(preview.waitForExistence(timeout: 5))
+    control("capture-gate", ["hold": false])
+    XCTAssertTrue(app.descendants(matching: .any)["record-card-" + id].firstMatch.waitForExistence(timeout: 15))
+    XCTAssertFalse(pending.exists)
+    XCTAssertTrue(preview.waitForExistence(timeout: 5))
   }
 
   func test51ShareBeforePhotoLoadsAndReuseItAfterRelaunch() {

@@ -7,29 +7,36 @@ import Observation
   var route: SystemCaptureRoute?
   var notice: String?
   var error: String?
-  private(set) var pendingCount = 0
+  private(set) var pending: [SystemCaptureReceipt] = []
+  private(set) var deliveringID: UUID?
+  private(set) var failedID: UUID?
+  var pendingCount: Int { pending.count }
+  @ObservationIgnored private var pendingRevision = 0
+  @ObservationIgnored private var nextRetry = Date.distantPast
   @ObservationIgnored private weak var store: WorkspaceStore?
-  @ObservationIgnored private var draining = false
+  @ObservationIgnored private var drainTask: Task<Void, Never>?
   @ObservationIgnored private var routeQueue = SystemCaptureRouteBuffer()
 
-  func bind(_ store: WorkspaceStore) {
+  private func bind(_ store: WorkspaceStore) throws {
     self.store = store
     if store.busy || store.restoringSession, store.session == nil, store.state == nil { return }
     guard let identity = store.identity, store.session != nil else { invalidate(); return }
-    do {
-      let account = try SystemCaptureAccount(origin: identity.origin, userID: identity.userID)
-      let next = try SystemCaptureJournal.live().activate(account)
-      if let previous = context?.account, previous != next.account { route = nil; routeQueue.clear(); notice = nil; error = nil }
-      routeQueue.retain(context: next)
-      context = next
-      WatchPhoneBridge.shared.bind(store, context: next)
-    } catch { context = nil; route = nil; routeQueue.clear(); self.error = error.localizedDescription }
+    let account = try SystemCaptureAccount(origin: identity.origin, userID: identity.userID)
+    let next = try SystemCaptureJournal.live().activate(account)
+    if let previous = context, previous != next {
+      resetDelivery()
+      route = nil; routeQueue.clear(); notice = nil; error = nil
+    }
+    routeQueue.retain(context: next)
+    context = next
+    WatchPhoneBridge.shared.bind(store, context: next)
   }
   func invalidate() {
     WatchPhoneBridge.shared.invalidate()
     SystemRecordingCoordinator.shared.accountWillChange()
     RecordReminders.shared.invalidate()
-    context = nil; route = nil; routeQueue.clear(); pendingCount = 0; notice = nil
+    resetDelivery()
+    context = nil; route = nil; routeQueue.clear(); notice = nil
     do { try SystemCaptureJournal.live().deactivate() }
     catch SystemCaptureError.unavailable { /* Historical prototype has no group entitlement. */ }
     catch { self.error = "Quick capture could not be closed. Open Tormie again before using system capture." }
@@ -39,17 +46,83 @@ import Observation
       identity.origin == expected.account.origin, identity.userID == expected.account.userID else { return false }
     return (try? SystemCaptureJournal.live().currentContext()) == expected
   }
+  private func replacePending(_ receipts: [SystemCaptureReceipt]) {
+    pending = receipts
+    pendingRevision += 1
+  }
+  private func resetDelivery() {
+    drainTask?.cancel(); drainTask = nil
+    deliveringID = nil; failedID = nil; nextRetry = .distantPast
+    replacePending([])
+  }
   func resume(_ store: WorkspaceStore) async {
-    bind(store)
-    guard let context, accepts(context) else { return }
-    do {
-      let journal = try SystemCaptureJournal.live()
-      for next in try journal.takeRoutes(context: context) { try routeQueue.enqueue(next) }
-      nextRoute()
-      try await drain(journal, context: context)
-    } catch {
-      if accepts(context) { self.error = "Saved captures remain on this device. " + error.localizedDescription }
+    let owner = store.identity, session = store.writingSessionID
+    for attempt in 0..<5 {
+      guard !Task.isCancelled, store.identity == owner, store.writingSessionID == session else { return }
+      do {
+        try bind(store)
+        guard let active = context, accepts(active) else { return }
+        let journal = try SystemCaptureJournal.live()
+        // Publish the app-group journal before starting any network work.
+        let revision = pendingRevision
+        let saved = try await Task.detached { try journal.pending(account: active.account) }.value
+        guard accepts(active), !Task.isCancelled else { return }
+        if revision != pendingRevision { continue }
+        replacePending(saved)
+        retryPending()
+        for next in try journal.takeRoutes(context: active) { try routeQueue.enqueue(next) }
+        nextRoute()
+        return
+      } catch SystemCaptureError.signIn {
+        return
+      } catch SystemCaptureError.busy where attempt < 4 {
+        do { try await Task.sleep(for: .milliseconds(200 * (attempt + 1))) } catch { return }
+      } catch {
+        if store.writingSessionID == session, !Task.isCancelled {
+          self.error = "Saved captures remain on this device. " + error.localizedDescription
+        }
+        return
+      }
     }
+  }
+  func retryPending(immediately: Bool = false) {
+    guard !pending.isEmpty, drainTask == nil, immediately || Date() >= nextRetry,
+      let expected = context, accepts(expected), store?.client != nil else { return }
+    drainTask = Task {
+      defer {
+        if context == expected {
+          drainTask = nil
+          deliveringID = nil
+        }
+      }
+      do {
+        let journal = try SystemCaptureJournal.live()
+        repeat {
+          try await drain(journal, context: expected)
+        } while accepts(expected) && !Task.isCancelled && !pending.isEmpty
+        if accepts(expected), !Task.isCancelled { failedID = nil; error = nil; nextRetry = .distantPast }
+      } catch is CancellationError {
+        return
+      } catch {
+        if accepts(expected), !Task.isCancelled {
+          failedID = deliveringID
+          nextRetry = Date().addingTimeInterval(10)
+          self.error = "Saved here. Sync didn’t finish. " + error.localizedDescription
+        }
+      }
+    }
+  }
+  func photoBytes(_ asset: ServiceAsset, owner: WorkspaceIdentity) async throws -> Data? {
+    guard let expected = context, expected.account.key == owner.storageKey else { return nil }
+    for receipt in pending {
+      guard let file = receipt.files.first(where: { $0.localAsset == asset }) else { continue }
+      guard accepts(expected) else { throw CancellationError() }
+      let journal = try SystemCaptureJournal.live()
+      let data = try await Task.detached(priority: .userInitiated) { try journal.bytes(file, receipt: receipt) }.value
+      guard accepts(expected) else { throw CancellationError() }
+      return data
+    }
+    return nil
   }
   func open(_ mode: SystemCaptureMode) {
     guard let expected = context ?? (try? SystemCaptureJournal.live().currentContext()) else { error = SystemCaptureError.signIn.localizedDescription; return }
@@ -71,31 +144,37 @@ import Observation
   func save(id: UUID, text: String, files: [SystemCaptureFileInput] = []) async throws {
     guard let expected = context, accepts(expected) else { throw SystemCaptureError.signIn }
     let journal = try SystemCaptureJournal.live()
-    _ = try await Task.detached(priority: .userInitiated) {
+    let receipt = try await Task.detached(priority: .userInitiated) {
       try journal.stage(id: id, context: expected, text: text, channel: "quick-editor", files: files)
     }.value
     guard accepts(expected) else { throw SystemCaptureError.signIn }
     notice = "Saved on this device. Waiting to sync."
-    pendingCount = (try? journal.pending(account: expected.account).count) ?? pendingCount + 1
-    Task {
-      do { try await self.drain(journal, context: expected) }
-      catch { if self.accepts(expected) { self.error = "Saved here. Sync didn’t finish. " + error.localizedDescription } }
-    }
+    if !pending.contains(where: { $0.id == receipt.id }) { replacePending(pending + [receipt]) }
+    retryPending(immediately: true)
   }
   private func drain(_ journal: SystemCaptureJournal, context expected: SystemCaptureContext) async throws {
-    guard !draining, accepts(expected), let store, let client = store.client else { return }
-    draining = true; defer { draining = false }
+    guard accepts(expected), let store, let client = store.client, let owner = store.identity else { throw CancellationError() }
+    // Reload the actual checkpoints so a retry cannot replace a frozen request
+    // with the earlier presentation snapshot.
+    let revision = pendingRevision
     let saved = try await Task.detached { try journal.pending(account: expected.account) }.value
-    guard accepts(expected) else { return }
-    pendingCount = saved.count
+    guard accepts(expected), !Task.isCancelled else { return }
+    if revision == pendingRevision { replacePending(saved) }
     for var receipt in saved {
       guard accepts(expected), !Task.isCancelled else { return }
-      for file in receipt.files where receipt.uploadedAssets[file.id] == nil {
+      deliveringID = receipt.id
+      for file in receipt.files {
+        let needsUpload = receipt.uploadedAssets[file.id] == nil
+        let photo = file.localAsset.mimeType?.hasPrefix("image/") == true
+        if !needsUpload && !photo { continue }
         let original = receipt
         let bytes = try await Task.detached { try journal.bytes(file, receipt: original) }.value
-        guard accepts(expected) else { return }
+        guard accepts(expected), !Task.isCancelled else { return }
+        if photo { try await store.retainSystemPhoto(bytes, asset: file.localAsset, owner: owner) }
+        guard accepts(expected), !Task.isCancelled else { return }
+        if !needsUpload { continue }
         let asset = try await client.upload(data: bytes, filename: file.filename, contentType: file.mime, sha256: file.sha256, id: file.id)
-        guard accepts(expected) else { return }
+        guard accepts(expected), !Task.isCancelled else { return }
         guard asset.sha256 == file.sha256, asset.sizeBytes == file.size else { throw SystemCaptureError.damaged }
         let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
         receipt.uploadedAssets[file.id] = try encoder.encode(asset)
@@ -105,22 +184,38 @@ import Observation
         receipt.frozenBody = try receipt.recordBody()
         try journal.checkpoint(receipt, context: expected)
       }
-      guard accepts(expected) else { return }
+      guard accepts(expected), !Task.isCancelled else { return }
       let input = QueuedCapture(id: receipt.id, text: receipt.text, createdAt: ISO8601DateFormatter().string(from: receipt.createdAt))
       let response = try await client.create(input, frozenBody: receipt.frozenBody)
-      guard accepts(expected) else { return }
+      guard accepts(expected), !Task.isCancelled else { return }
       guard response.record.id.lowercased() == receipt.id.uuidString.lowercased(), response.record.text == receipt.text,
         Set(response.record.assets?.map(\.id) ?? []) == Set(try receipt.uploadedAssets.values.map { try JSONDecoder.systemCaptureAsset.decode(ServiceAsset.self, from: $0).id })
       else { throw SystemCaptureError.damaged }
+      try await store.acceptSystemRecord(response.record, owner: owner)
+      guard accepts(expected), !Task.isCancelled else { return }
       try journal.acknowledge(receipt, context: expected)
-      pendingCount -= 1
-    }
-    if accepts(expected), !saved.isEmpty {
-      error = nil; notice = "Saved and synced."
-      await store.refresh()
+      replacePending(pending.filter { $0.id != receipt.id })
+      notice = "Saved and synced."
     }
   }
+
 }
 private extension JSONDecoder {
   static var systemCaptureAsset: JSONDecoder { let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase; return decoder }
+}
+
+extension SystemCaptureFile {
+  var localAsset: ServiceAsset {
+    ServiceAsset(id: id.uuidString.lowercased(), sha256: sha256, filename: filename,
+      mimeType: mime.lowercased(), sizeBytes: size, url: nil)
+  }
+}
+
+extension SystemCaptureReceipt {
+  var localRecord: ServiceRecord? {
+    guard kind != "audio", kind != "video" else { return nil }
+    return ServiceRecord(id: id.uuidString.lowercased(), text: text, kind: kind,
+      capturedAt: ISO8601DateFormatter().string(from: createdAt), version: 0,
+      assets: files.map(\.localAsset), meta: RecordMetadata(timezone: timezone))
+  }
 }

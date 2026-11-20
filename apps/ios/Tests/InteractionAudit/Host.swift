@@ -167,6 +167,16 @@ extension UIApplication {
       if let auth = try? decoder.decode(AuthResponse.self, from: bytes), let user = auth.user, let token = auth.accessToken {
         try? SessionVault(origin: origin).save(ServiceSession(user: user, accessToken: token, expiresAt: auth.expiresAt, verifiedEmail: user.email))
         UserDefaults.standard.set(false, forKey: "tormie.live.capture-ai")
+        if let rawID = env["TORMIE_QA_SYSTEM_SHARE_ID"], let id = UUID(uuidString: rawID) {
+          do {
+            // Stage through the same journal writer the Share extension uses.
+            let journal = try SystemCaptureJournal.live()
+            let context = try journal.activate(SystemCaptureAccount(origin: origin, userID: user.id))
+            let file = URL(fileURLWithPath: QAMetrics.root + "/synthetic-system.HEIC")
+            try journal.stage(id: id, context: context, text: "SYNTHETIC system shared photo",
+              channel: "share", files: [.init(url: file, filename: file.lastPathComponent, mime: "image/heic")])
+          } catch { QAMetrics.mark("system-share-stage-failed", ["error": error.localizedDescription]) }
+        }
       }
     }
     if QAMetrics.chatVoiceStandIn {

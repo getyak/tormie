@@ -170,6 +170,11 @@ def prepare(root, revision, phase):
     for name in names:
         text = source_text(name, revision)
         text = text.replace('@Environment(\\.accessibilityReduceMotion) private var reduceMotion', 'private var reduceMotion: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_REDUCE_MOTION"] == "1" || UIAccessibility.isReduceMotionEnabled }')
+        if name == 'SystemCaptureCore.swift':
+            text = text.replace('  static func live() throws -> Self {', """  static func live() throws -> Self {
+    if ProcessInfo.processInfo.environment["TORMIE_QA_SYSTEM_JOURNAL"] == "1" {
+      return Self(root: URL(fileURLWithPath: QAMetrics.root).appendingPathComponent("synthetic-system-journal"))
+    }""", 1)
         if name == 'LiveSheets.swift':
             # Feed the generated photo to the same staging path as Files/Photos.
             text = text.replace('if startWithPhotos {\n', """if ProcessInfo.processInfo.environment["TORMIE_QA_IMPORT_PHOTO"] == "1",
@@ -325,7 +330,12 @@ def seed_image(root, config):
     def chunk(kind, data):
         return struct.pack('!I', len(data)) + kind + data + struct.pack('!I', binascii.crc32(kind + data) & 0xffffffff)
     png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('!2I5B', width, height, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(b''.join(rows))) + chunk(b'IEND', b'')
-    (root / 'synthetic-image.png').write_bytes(png)
+    # The captured original has its own fingerprint. The separately seeded
+    # remote-only share fixture must still need a download after this capture.
+    capture = png[:-12] + chunk(b'tEXt', b'Synthetic source\0device capture') + png[-12:]
+    (root / 'synthetic-image.png').write_bytes(capture)
+    command(['sips', '-Z', '960', '-s', 'format', 'heic', root / 'synthetic-image.png',
+             '--out', root / 'synthetic-system.HEIC'], stdout=subprocess.DEVNULL)
     auth = json.loads((root / 'synthetic-auth.json').read_text())
     headers = {'Authorization': 'Bearer ' + auth['access_token'], 'X-Filename': 'synthetic-get366.png', 'Content-Type': 'image/png', 'X-Content-SHA256': hashlib.sha256(png).hexdigest()}
     endpoint = config['origin'] + '/api/v1/'

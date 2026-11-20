@@ -139,8 +139,12 @@ const server = createServer(async (req, res) => {
     }
     if (req.url === '/qa/share-photo') {
       let body = ''; for await (const chunk of req) body += chunk;
-      const { id, reopen } = JSON.parse(body);
-      if (reopen) {
+      const { id, reopen, deviceCapture } = JSON.parse(body);
+      if (deviceCapture) {
+        const image = store.db.prepare("SELECT id FROM assets WHERE user_id=? AND filename='synthetic-image.png'").get(user.id);
+        if (!image) { res.writeHead(404).end('Synthetic capture has not uploaded yet'); return; }
+        heldPhotoAsset = image.id;
+      } else if (reopen) {
         const record = store.getRecord(user.id, reopen).record;
         heldPhotoAsset = record.assets[0].id;
       } else if (!id) releasePhotos();

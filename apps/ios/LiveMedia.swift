@@ -21,19 +21,24 @@ struct LiveImagePreview: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.verticalSizeClass) private var verticalSize
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
+  @Environment(\.recordPhotoLoader) private var recordPhotoLoader
   @State private var availableWidth: CGFloat = 280
   @State private var photoPresentation: PhotoPresentation?
   @State private var image: UIImage?
   @State private var failed = false
   @State private var activeRequest: Request?
   var previewKey: MediaPreviewKey? {
-    identity.map { MediaPreviewKey(identity: $0, asset: asset) }
+    identity.map {
+      if recordPhotoLoader != nil, let local = MediaPreviewKey(identity: $0, recordPhoto: asset) { return local }
+      return MediaPreviewKey(identity: $0, asset: asset)
+    }
   }
   private struct Request: Hashable {
     let key: MediaPreviewKey?
+    let assetID: String
     let reloadToken: Int
   }
-  private var request: Request { Request(key: previewKey, reloadToken: reloadToken) }
+  private var request: Request { Request(key: previewKey, assetID: asset.id, reloadToken: reloadToken) }
   private var currentImage: UIImage? { activeRequest?.key == request.key ? image : nil }
   private var currentFailure: Bool { activeRequest == request && failed }
   private var fittedHeight: CGFloat {
@@ -68,7 +73,7 @@ struct LiveImagePreview: View {
       .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { availableWidth = max(1, $0) }
       .gesture(TapGesture().onEnded { openPhoto() }, including: opensViewer ? .all : .none)
       .fullScreenCover(item: $photoPresentation) { PhotoViewer(image: $0.image) }
-      .onChange(of: request) { _, _ in photoPresentation = nil }
+      .onChange(of: previewKey) { _, _ in photoPresentation = nil }
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(currentFailure ? "Image preview unavailable"
         : (currentImage == nil ? "Loading image preview" : "Image preview"))
@@ -90,7 +95,8 @@ struct LiveImagePreview: View {
     guard let identity, requested.key != nil,
       asset.mimeType?.lowercased().hasPrefix("image/") == true else { failed = true; onFailure?(); return }
     do {
-      let decoded = try await MediaPreviewCache.displayImage(asset: asset, owner: identity, client: client)
+      let decoded = try await MediaPreviewCache.displayImage(asset: asset, owner: identity, client: client,
+        localPhoto: recordPhotoLoader)
       guard activeRequest == requested else { return }
       withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { image = decoded }
     } catch {

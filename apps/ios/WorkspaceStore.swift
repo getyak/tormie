@@ -238,6 +238,9 @@ private struct SavedVoiceTextKey: Hashable {
   var syncing = false
   private(set) var deliveryActivity: VoiceDeliveryActivity?
   private(set) var deliveryFailures: [UUID: String] = [:]
+  var localNoteCaptures: [QueuedCapture] {
+    pending.filter { $0.presentsInRecordFeed && !committingCaptures.contains($0.id) }
+  }
   func deliveryStatus(_ id: UUID) -> String {
     if committingCaptures.contains(id) || committingMessages.contains(id) { return "Saving on this device…" }
     if deliveryActivity?.id == id { return deliveryActivity!.stage.label }
@@ -374,6 +377,7 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private let sessionVault: (String) -> any SessionPersistence
   @ObservationIgnored private let cache: WorkspaceDisk
   @ObservationIgnored var onIdentityChange: ((WorkspaceIdentity?) -> Void)?
+  @ObservationIgnored var onSyncCycle: (() -> Void)?
   @ObservationIgnored var onRecordDeletion: ((Set<String>) -> Void)?
   @ObservationIgnored private let recordFeedBuilder = RecordFeedBuilder()
   @ObservationIgnored private var recordCalendar = Calendar.current
@@ -1397,6 +1401,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
     guard stamp == generation else { return false }
     committingCaptures.remove(draft.id)
+    if capture.presentsInRecordFeed { notice = "Saved on this device. Waiting to sync." }
     Task { await flush() }
     return true
   }
@@ -1684,10 +1689,16 @@ private struct SavedVoiceTextKey: Hashable {
             if capture.asset == nil {
               deliveryActivity = VoiceDeliveryActivity(id: capture.id, stage: .uploading)
               let bytes = try await chatFiles.bytes(media, owner: owner)
+              if media.kind == "image" { try await chatFiles.retainRecordPhoto(media, owner: owner) }
               guard stamp == generation else { return }
               let asset = try await client.upload(data: bytes, filename: media.filename, contentType: media.mime, sha256: media.sha256, id: media.id)
               guard stamp == generation else { return }
               media.asset = asset; capture.asset = asset; capture.localMedia = media
+            } else if media.kind == "image" {
+              // An older checkpoint may have uploaded before local retention
+              // was introduced. Its acknowledged original can still deliver.
+              try? await chatFiles.retainRecordPhoto(media, owner: owner)
+              guard stamp == generation else { return }
             }
             if media.transcribeOnSend == true, capture.frozenBody == nil, config == nil {
               await discoverConfiguration()
@@ -2443,6 +2454,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   func referenceRecord(_ record: ServiceRecord) {
+    guard record.version > 0 else { return }
     referenceSelectionRevision &+= 1
     if let existing = reference, existing.contextKey == record.reference.contextKey {
       // Reopening an immutable cited version reuses its first quote and presentation snapshot.
@@ -2751,6 +2763,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
     pollingGeneration = stamp
     defer { if pollingGeneration == stamp { pollingGeneration = nil } }
+    onSyncCycle?()
     // Writes do not depend on the remote change feed being available. This
     // remains serial with its own owner checks and original request IDs.
     await flush()
@@ -3285,6 +3298,30 @@ private struct SavedVoiceTextKey: Hashable {
     if !retainsLocalMedia(id) {
       Task { try? await chatFiles.remove(media, owner: owner) }
     }
+  }
+  func recordPhotoBytes(_ asset: ServiceAsset, owner: WorkspaceIdentity) async throws -> Data? {
+    guard state?.identity == owner, activation == nil else { throw CancellationError() }
+    let stamp = generation
+    let localDraft = pending.lazy.compactMap(\.localMedia).first {
+      $0.id.uuidString.lowercased() == asset.id && $0.sha256 == asset.sha256 && $0.size == asset.sizeBytes
+    }
+    let data: Data?
+    if let localDraft { data = try await chatFiles.bytes(localDraft, owner: owner) }
+    else { data = try await chatFiles.recordPhotoBytes(asset, owner: owner) }
+    guard generation == stamp, state?.identity == owner else { throw CancellationError() }
+    return data
+  }
+  func retainSystemPhoto(_ data: Data, asset: ServiceAsset, owner: WorkspaceIdentity) async throws {
+    guard state?.identity == owner, activation == nil else { throw CancellationError() }
+    try await chatFiles.retainRecordPhoto(data, asset: asset, owner: owner)
+  }
+  func acceptSystemRecord(_ record: ServiceRecord, owner: WorkspaceIdentity) async throws {
+    guard state?.identity == owner, activation == nil else { throw CancellationError() }
+    let stamp = generation
+    try await applyRecords([record])
+    guard generation == stamp, state?.identity == owner else { throw CancellationError() }
+    try await persist()
+    guard generation == stamp, state?.identity == owner else { throw CancellationError() }
   }
   func chatMediaURL(_ media: ChatMediaDraft) async throws -> URL {
     guard let owner = state?.identity else { throw WorkspaceError.notAuthenticated }

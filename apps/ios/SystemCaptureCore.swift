@@ -150,6 +150,13 @@ struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
     if let suppliedText { provenance["supplied_text"] = suppliedText }
     return ["source": channel == "watch" ? "watchos" : "ios", "timezone": timezone, "text_layer": "original_text", "system_capture": provenance]
   }
+  var kind: String {
+    guard let mime = files.first?.mime.lowercased() else { return "text" }
+    if mime.hasPrefix("audio/") { return "audio" }
+    if mime.hasPrefix("image/") { return "image" }
+    if mime.hasPrefix("video/") { return "video" }
+    return "file"
+  }
   func recordBody() throws -> Data {
     let assets: [Any] = try files.map { file in
       guard let data = uploadedAssets[file.id], let asset = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -157,8 +164,6 @@ struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
         asset["sha256"] as? String == file.sha256, asset["size_bytes"] as? Int == file.size else { throw SystemCaptureError.damaged }
       return asset
     }
-    let mime = files.first?.mime ?? ""
-    let kind = files.isEmpty ? "text" : mime.hasPrefix("audio/") ? "audio" : mime.hasPrefix("image/") ? "image" : mime.hasPrefix("video/") ? "video" : "file"
     return try JSONSerialization.data(withJSONObject: [
       "id": id.uuidString.lowercased(), "text": text, "kind": kind,
       "captured_at": ISO8601DateFormatter().string(from: createdAt), "assets": assets,

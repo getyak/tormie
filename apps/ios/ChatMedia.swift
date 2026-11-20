@@ -31,6 +31,10 @@ struct ChatMediaDraft: Codable, Identifiable, Equatable, Sendable {
   var voiceJobID: String? = nil
   var voiceJobExpectedVersion: Int? = nil
   var voiceJobAssetID: String? = nil
+  var previewAsset: ServiceAsset {
+    ServiceAsset(id: id.uuidString.lowercased(), sha256: sha256, filename: filename,
+      mimeType: mime, sizeBytes: size, url: nil)
+  }
   var supportsPhotoUnderstanding: Bool {
     kind == "image" && viewingMime != nil
   }
@@ -172,6 +176,47 @@ actor ChatMediaStore {
     let data = try Data(contentsOf: file, options: .mappedIfSafe)
     guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == draft.sha256 else { throw ChatMediaError.missing }
     return data
+  }
+  // Keep locally captured originals addressable after the server assigns a
+  // different asset ID. The local and remote identities meet at the checksum.
+  func retainRecordPhoto(_ draft: ChatMediaDraft, owner: WorkspaceIdentity) throws {
+    guard !erased.contains(owner.storageKey), draft.owner == owner else { throw ChatMediaError.wrongOwner }
+    guard let target = recordPhotoFile(draft.previewAsset, owner: owner) else { throw ChatMediaError.unsupported }
+    guard !FileManager.default.fileExists(atPath: target.path) else { return }
+    try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.linkItem(at: url(draft, owner: owner), to: target)
+  }
+  func retainRecordPhoto(_ data: Data, asset: ServiceAsset, owner: WorkspaceIdentity) throws {
+    guard !erased.contains(owner.storageKey) else { throw ChatMediaError.wrongOwner }
+    guard let target = recordPhotoFile(asset, owner: owner),
+      data.count == asset.sizeBytes, recordPhotoHash(data) == target.lastPathComponent
+    else { throw ChatMediaError.unsupported }
+    guard !FileManager.default.fileExists(atPath: target.path) else { return }
+    try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+    #if os(iOS)
+    try data.write(to: target, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    #else
+    try data.write(to: target, options: .atomic)
+    #endif
+  }
+  func recordPhotoBytes(_ asset: ServiceAsset, owner: WorkspaceIdentity) throws -> Data? {
+    guard !erased.contains(owner.storageKey), let file = recordPhotoFile(asset, owner: owner),
+      let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size == asset.sizeBytes
+    else { return nil }
+    let data = try Data(contentsOf: file, options: .mappedIfSafe)
+    guard data.count == size, recordPhotoHash(data) == file.lastPathComponent else { throw ChatMediaError.missing }
+    return data
+  }
+  private func recordPhotoFile(_ asset: ServiceAsset, owner: WorkspaceIdentity) -> URL? {
+    guard asset.mimeType?.lowercased().hasPrefix("image/") == true,
+      let size = asset.sizeBytes, (1...Self.maximumBytes).contains(size),
+      let hash = asset.sha256?.lowercased(), hash.utf8.count == 64,
+      hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+    else { return nil }
+    return folder(owner).appendingPathComponent("record-photos", isDirectory: true).appendingPathComponent(hash)
+  }
+  private func recordPhotoHash(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
   func saveViewingCopy(_ data: Data, mime: String, media: ChatMediaDraft, owner: WorkspaceIdentity) throws -> ChatMediaDraft {
     guard !erased.contains(owner.storageKey) else { throw ChatMediaError.wrongOwner }

@@ -13,6 +13,12 @@ struct RecordPlaceLabel: View {
   }
 }
 
+struct LocalRecordActions {
+  let status: String
+  let share: (() -> Void)?
+  var retry: (() -> Void)? = nil
+}
+
 struct LiveRecordRow: View {
   let item: RecordCardItem
   var client: ServiceClient? = nil
@@ -28,6 +34,7 @@ struct LiveRecordRow: View {
   var onRetryTranscription: ((UUID) async -> Bool)? = nil
   var transcriptionState: SavedVoiceTextState = .idle
   var showsFullText = false
+  var localActions: LocalRecordActions? = nil
   @ScaledMetric(relativeTo: .body) private var readingSize: CGFloat = 16
   @State private var expanded = false
   @State private var overflows = false
@@ -79,19 +86,29 @@ struct LiveRecordRow: View {
           RecordReplyIndicator(summary: replySummary, unread: replyUnread, action: onReplies)
         }
         if !showsFullText {
-        Button(action: focus) {
-          Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(recordMetadataInk).frame(width: 44, height: 44)
-            .contentShape(Rectangle())
-        }.buttonStyle(.borderless).tint(liveInk)
-          .accessibilityLabel("More record actions")
-          .accessibilityIdentifier("record-more-" + record.id)
-          .padding(.trailing, -10)
+          if let localActions {
+            if localActions.share != nil || localActions.retry != nil {
+              Menu {
+                if let share = localActions.share { Button("Share", action: share) }
+                if let retry = localActions.retry { Button("Retry syncing this original", action: retry) }
+              } label: { moreLabel }
+              .buttonStyle(.borderless).tint(liveInk).padding(.trailing, -10)
+              .accessibilityLabel("More record actions").accessibilityIdentifier("record-more-" + record.id)
+            }
+          } else {
+            Button(action: focus) { moreLabel }
+              .buttonStyle(.borderless).tint(liveInk).padding(.trailing, -10)
+              .accessibilityLabel("More record actions").accessibilityIdentifier("record-more-" + record.id)
+          }
         }
       }.font(.caption2).foregroundStyle(recordMetadataInk)
       recordContent
       if let place = record.meta?.captureContext?.place {
         RecordPlaceLabel(place: place).padding(.top, 2)
+      }
+      if let localActions {
+        Text(localActions.status).font(.caption).foregroundStyle(.secondary)
+          .accessibilityIdentifier("capture-delivery-status")
       }
       if !showsFullText && (canExpand || expanded) {
         Button(expanded ? "Collapse" : "Show More") { setExpansion(!expanded) }
@@ -107,18 +124,30 @@ struct LiveRecordRow: View {
         RoundedRectangle(cornerRadius: 16)
           .stroke(Color(red: 0.90, green: 0.90, blue: 0.89), lineWidth: 0.5)
       }.contentShape(RoundedRectangle(cornerRadius: 16))
-      .background(RecordSwipePriority(recordID: record.id, isActive: isActive, onHold: showsFullText ? nil : focus))
+      .background(RecordSwipePriority(recordID: record.id, isActive: isActive, onHold: showsFullText || localActions != nil ? nil : focus))
       .accessibilityElement(children: .contain)
-      .accessibilityIdentifier((showsFullText ? "focused-record-card-" : "record-card-") + record.id)
-      .accessibilityAction(named: Text("Show record actions"), focus)
+      .accessibilityIdentifier((showsFullText ? "focused-record-card-" : localActions == nil ? "record-card-" : "pending-record-") + record.id)
       .accessibilityAction(named: Text("Expand record")) { setExpansion(true) }
-      .accessibilityAction(named: Text("Edit record"), onEdit)
-      .accessibilityAction(named: Text("View original and versions"), onOpen)
-      .accessibilityAction(named: Text("Reference in conversation"), onReference)
-      .accessibilityAction(named: Text("Copy original")) { UIPasteboard.general.string = record.text }
-      .onChange(of: record.version) { _, _ in
-        expanded = false
+      .accessibilityActions {
+        if let localActions {
+          if let share = localActions.share { Button("Share", action: share) }
+          if let retry = localActions.retry { Button("Retry syncing this original", action: retry) }
+        } else {
+          Button("Show record actions", action: focus)
+          Button("Edit record", action: onEdit)
+          Button("View original and versions", action: onOpen)
+          Button("Reference in conversation", action: onReference)
+        }
       }
+      .accessibilityAction(named: Text("Copy original")) { UIPasteboard.general.string = record.text }
+      .onChange(of: record.version) { previous, next in
+        if previous != 0 || next != 1 { expanded = false }
+      }
+  }
+  private var moreLabel: some View {
+    Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold))
+      .foregroundStyle(recordMetadataInk).frame(width: 44, height: 44)
+      .contentShape(Rectangle())
   }
   // Content leads; original audio and recovery remain directly reachable.
   private var recordContent: some View {
@@ -136,12 +165,14 @@ struct LiveRecordRow: View {
             originalText
             LiveImagePreview(client: client, identity: identity, asset: imageAsset,
               height: 76, compact: true, opensViewer: true).frame(width: 96)
+              .accessibilityIdentifier("record-image-" + record.id)
           }
         } else { originalText }
       }
       if audioAsset == nil { attachedWords }
       if let imageAsset, record.text.isEmpty {
         LiveImagePreview(client: client, identity: identity, asset: imageAsset, height: 340, adaptive: true, opensViewer: true)
+          .accessibilityIdentifier("record-image-" + record.id)
       }
       if audioAsset == nil && imageAsset == nil && (record.kind != "text" || !(record.assets ?? []).isEmpty) {
         Label(attachmentName, systemImage: attachmentSymbol)
@@ -186,7 +217,7 @@ struct LiveRecordRow: View {
       try? await Task.sleep(for: .milliseconds(30))
       guard !Task.isCancelled, isActive, attemptedAt - tagActivatedAt > 0.6,
         attemptedAt - longPressedAt > 0.6 else { return }
-      if editing { onEdit() }
+      if editing && localActions == nil { onEdit() }
       else if canExpand || expanded { toggleExpansion() }
     }
   }
