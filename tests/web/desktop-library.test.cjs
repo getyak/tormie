@@ -28,7 +28,7 @@ async function openLibrary(page) {
   const library = page.locator('#sidebar-nav-library');
   if (!(await library.isVisible())) await page.getByRole('button', { name: 'Toggle sidebar' }).click();
   await library.click();
-  assert.equal(await library.getAttribute('aria-current'), 'page');
+  await page.locator('#sidebar-nav-library[aria-current="page"]').waitFor({ state: 'attached' });
   await page.getByRole('heading', { name: 'Library', exact: true }).waitFor();
 }
 
