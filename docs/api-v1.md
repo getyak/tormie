@@ -229,9 +229,11 @@ Assistant messages and runs may contain `agent_id`, `space_version` and `memory_
 
 `GET /messages` now includes its resolved top-level `conversation_id`, including empty pages. Omitting a conversation always selects the existing primary conversation. Account-wide `/sync` still includes other owned Agents' conversations: a client displaying only Tormie's default chat must filter messages by that primary ID while advancing the shared cursor. Clients interoperating with older responses can infer it from a populated primary page; they must not infer it from an arbitrary sync event.
 
-## Native authored capture context (November 8)
+## Native authored capture context
 
-Native writing optionally supplies `meta.capture_context` with `format: "markdown"`, `writing_started_at`, `timezone`, `locale` and `location`. The explicit location snapshot contains `latitude`, `longitude`, `horizontal_accuracy_meters`, `captured_at`, `precision` (`full` or `reduced`) and `source: "device_one_shot"`. It is additive provenance in the existing bounded metadata object, not inferred Memory. The corresponding visible location text remains part of the original; ordinary exact-version source selection controls what text reaches a model. Existing record timestamps, original asset descriptors and frozen retry bodies remain unchanged. See [native writing](native-writing-2026-11-08.md).
+Native writing optionally supplies `meta.capture_context` with `format: "markdown"`, `writing_started_at`, `timezone`, and `locale`. Explicitly added iPhone places use `place: { city, district? }`. The district is optional. The iPhone displays the place alongside the record, and `text` contains the user's original writing. The coordinate fix used to look up a place is discarded after the request.
+
+Older iPhone clients and Web capture can supply a `location` snapshot containing `latitude`, `longitude`, `horizontal_accuracy_meters`, `captured_at`, `precision` (`full` or `reduced`) and `source: "device_one_shot"`. Existing location text remains in its original version. The original capture behavior is documented in [native writing](native-writing-2026-11-08.md).
 
 ## Onboarding and connections (local October 31 continuation)
 

@@ -83,7 +83,7 @@
 		</dict>
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Add your current location to a record when you choose Insert Location. Tormie does not track your location in the background.</string>
+	<string>Add your city and district to a record when you choose Add Current Location.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>

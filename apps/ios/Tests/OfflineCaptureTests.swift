@@ -436,8 +436,14 @@ extension WorkspaceDisk {
     writing.recordContext.writingStartedAt = "2000-01-01T00:00:00Z"
     writing.beginWriting()
     check(writing.recordContext.writingStartedAt != "2000-01-01T00:00:00Z", "Writing start belongs to opening a fresh editor rather than app launch")
-    writing.recordDraft = exactWriting
+    let place = CapturePlace(city: "武汉市", district: "武昌区")
+    writing.recordContext.place = place
     let writingStarted = writing.recordContext.writingStartedAt
+    check(await writing.saveWritingDraft(), "A place added before typing is saved with the draft")
+    writing.beginWriting()
+    check(writing.recordContext.place == place && writing.recordContext.writingStartedAt == writingStarted,
+      "Reopening a place-only draft retains its location and start")
+    writing.recordDraft = exactWriting
     writing.beginWriting()
     check(writing.recordContext.writingStartedAt == writingStarted, "Reopening an existing draft never invents a later writing start")
     check(await writing.saveWritingDraft(), "Closing writing commits the latest original to disk")
@@ -445,16 +451,30 @@ extension WorkspaceDisk {
     restoredWriting.serverAddress = origin.absoluteString
     try await restoredWriting.activate(ServiceSession(user: user, accessToken: "synthetic-offline"))
     check(restoredWriting.recordDraft == exactWriting, "Relaunch restores exact Markdown bytes and whitespace")
+    check(restoredWriting.recordContext.place == place, "Relaunch restores the separate place label")
     let otherWriter = ServiceUser(id: UUID(), email: "other-synthetic@example.test")
     try await restoredWriting.activate(ServiceSession(user: otherWriter, accessToken: "synthetic-other"))
     check(restoredWriting.recordDraft.isEmpty, "Account switching never exposes the previous writer's draft")
+    check(restoredWriting.recordContext.place == nil, "Account switching never exposes the previous draft’s place")
     try await restoredWriting.activate(ServiceSession(user: user, accessToken: "synthetic-offline"))
     check(restoredWriting.recordDraft == exactWriting, "Returning to the original identity restores its own writing")
     let point = CaptureLocationSnapshot(latitude: 1, longitude: 2, horizontalAccuracyMeters: 30, capturedAt: "2026-11-08T12:00:00Z", precision: "full")
     restoredWriting.recordDraft += point.markdown
     restoredWriting.recordContext.location = point
     restoredWriting.recordDraft = exactWriting
-    check(restoredWriting.recordContext.location == nil, "Deleting visible location also removes its structured metadata")
+    check(restoredWriting.recordContext.location == nil && restoredWriting.recordContext.place == place,
+      "Editing text clears deleted legacy location metadata and retains the new place label")
+    restoredWriting.syncing = true
+    check(await restoredWriting.saveRecord(), "Writing with a place can be saved offline")
+    check(restoredWriting.pending.last?.text == exactWriting && restoredWriting.pending.last?.captureContext?.place == place,
+      "The pending original keeps its place outside the text")
+    check(restoredWriting.recordContext.place == nil, "The next draft starts without the saved place")
+    restoredWriting.recordDraft = "Synthetic writing after removing its place"
+    restoredWriting.recordContext.place = place
+    restoredWriting.recordContext.place = nil
+    check(await restoredWriting.saveRecord(), "Removing a place leaves the draft ready to save")
+    check(restoredWriting.pending.last?.text == "Synthetic writing after removing its place"
+      && restoredWriting.pending.last?.captureContext?.place == nil, "A removed place is absent from the saved capture")
     writing.pause(); restoredWriting.pause()
     print("\(checks) offline capture checks, \(failures) failures")
     if failures > 0 { exit(1) }

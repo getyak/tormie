@@ -1230,7 +1230,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   func beginWriting() {
-    guard activation == nil, state != nil, recordDraft.isEmpty, recordAttachmentID == nil else { return }
+    guard activation == nil, state != nil, currentWritingDraft == nil else { return }
     recordContext = RecordCaptureContext()
   }
   func saveRecord() async -> Bool {
@@ -3076,9 +3076,14 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   var writingSessionID: UUID { generation }
+  private var currentWritingDraft: RecordWritingDraft? {
+    guard !recordDraft.isEmpty || recordContext.location != nil || recordContext.place != nil
+      || recordAttachmentID != nil else { return nil }
+    return RecordWritingDraft(text: recordDraft, context: recordContext, attachmentID: recordAttachmentID)
+  }
   private func scheduleWritingDraftSave() {
     guard activation == nil, state != nil, recordDraft.utf8.count <= 256_000 else { return }
-    state?.writingDraft = recordDraft.isEmpty && recordContext.location == nil && recordAttachmentID == nil ? nil : RecordWritingDraft(text: recordDraft, context: recordContext, attachmentID: recordAttachmentID)
+    state?.writingDraft = currentWritingDraft
     writingDraftTask?.cancel()
     let stamp = generation
     writingDraftTask = Task { [weak self] in
@@ -3091,7 +3096,7 @@ private struct SavedVoiceTextKey: Hashable {
   @discardableResult func saveWritingDraft() async -> Bool {
     writingDraftTask?.cancel(); writingDraftTask = nil
     guard activation == nil, state != nil, recordDraft.utf8.count <= 256_000 else { return false }
-    state?.writingDraft = recordDraft.isEmpty && recordContext.location == nil && recordAttachmentID == nil ? nil : RecordWritingDraft(text: recordDraft, context: recordContext, attachmentID: recordAttachmentID)
+    state?.writingDraft = currentWritingDraft
     let stamp = generation
     do { try await persist(); return stamp == generation } catch {
       if stamp == generation { self.error = "Your latest writing couldn’t be saved on this device. Keep the editor open and try again." }

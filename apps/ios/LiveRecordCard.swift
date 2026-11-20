@@ -3,6 +3,16 @@ import UIKit
 
 private let recordMetadataInk = Color.secondary
 
+struct RecordPlaceLabel: View {
+  let place: CapturePlace
+
+  var body: some View {
+    Label(place.label, systemImage: "mappin")
+      .font(.caption).foregroundStyle(.secondary)
+      .fixedSize(horizontal: false, vertical: true)
+  }
+}
+
 struct LiveRecordRow: View {
   let item: RecordCardItem
   var client: ServiceClient? = nil
@@ -80,6 +90,9 @@ struct LiveRecordRow: View {
         }
       }.font(.caption2).foregroundStyle(recordMetadataInk)
       recordContent
+      if let place = record.meta?.captureContext?.place {
+        RecordPlaceLabel(place: place).padding(.top, 2)
+      }
       if !showsFullText && (canExpand || expanded) {
         Button(expanded ? "Collapse" : "Show More") { setExpansion(!expanded) }
           .font(.subheadline).foregroundStyle(liveGreen)

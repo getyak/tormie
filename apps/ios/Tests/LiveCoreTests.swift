@@ -126,7 +126,40 @@ import Foundation
     let foreignMetadata = try decoder.decode(RecordMetadata.self, from: Data("{\"capture_context\":{\"future_schema\":2},\"source\":\"another-client\"}".utf8))
     check(foreignMetadata.captureContext == nil && foreignMetadata.source == "another-client", "Unknown optional capture schemas never hide another client's original")
     check(decodedMetadata.captureContext == context, "Location precision, time, source and locale survive the service wire format")
-    check(location.markdown.contains("1.35208, 103.81984") && location.markdown.contains("±120 m"), "Visible location includes coordinates, uncertainty and map destination for later source quoting")
+    check(location.markdown.contains("1.35208, 103.81984") && location.markdown.contains("±120 m"), "Legacy location text remains recognizable in old drafts")
+    let district = CapturePlace.resolved(locality: "武汉市", subLocality: "武昌区", subAdministrativeArea: nil,
+      administrativeArea: "湖北省", countryCode: "CN", precise: true)
+    check(district?.label == "武汉市 · 武昌区", "A mainland city and district form one short label")
+    check(CapturePlace.resolved(locality: "广水市", subLocality: nil, subAdministrativeArea: "随州市",
+      administrativeArea: "湖北省", countryCode: "CN", precise: true)?.label == "随州市 · 广水市",
+      "A county-level city can be paired with the prefecture-level city")
+    check(CapturePlace.resolved(locality: "西湖区", subLocality: "某某公园", subAdministrativeArea: "杭州市",
+      administrativeArea: "浙江省", countryCode: "CN", precise: true)?.label == "杭州市 · 西湖区",
+      "A landmark never takes the district’s place")
+    check(CapturePlace.resolved(locality: "Beijing", subLocality: "Dongcheng", subAdministrativeArea: nil,
+      administrativeArea: nil, countryCode: "CN", precise: true, formattedCity: "Beijing",
+      postalDistrict: "Dongcheng")?.label == "Beijing · Dongcheng",
+      "A romanized postal district does not need an English district suffix")
+    check(CapturePlace.resolved(locality: "Guangshui", subLocality: nil, subAdministrativeArea: "Suizhou",
+      administrativeArea: "Hubei", countryCode: "CN", precise: true, formattedCity: "Guangshui")?.label == "Guangshui",
+      "Unconfirmed romanized names do not invent a city and district hierarchy")
+    check(CapturePlace.resolved(locality: "海淀区", subLocality: nil, subAdministrativeArea: nil,
+      administrativeArea: "北京市", countryCode: "CN", precise: false)?.label == "北京市",
+      "Approximate permission never implies a district")
+    check(CapturePlace.resolved(locality: "Cupertino", subLocality: "Apple Park", subAdministrativeArea: "Santa Clara County",
+      administrativeArea: "California", countryCode: "US", precise: true)?.label == "Cupertino · Santa Clara County",
+      "A structured county is usable outside mainland China")
+    check(CapturePlace.resolved(locality: "Oslo", subLocality: nil, subAdministrativeArea: " oslo ",
+      administrativeArea: nil, countryCode: "NO", precise: true)?.label == "Oslo", "Duplicate names collapse to a city")
+    check(CapturePlace.resolved(locality: nil, subLocality: "Street name", subAdministrativeArea: nil,
+      administrativeArea: "Some province", countryCode: nil, precise: true) == nil, "A missing city never produces a guessed place")
+    contextual.captureContext = RecordCaptureContext(place: district)
+    let placePayload = try JSONSerialization.jsonObject(with: client.captureBody(contextual)) as! [String: Any]
+    let placeMetadata = placePayload["meta"] as! [String: Any]
+    let placeWire = placeMetadata["capture_context"] as! [String: Any]
+    let decodedPlace = try decoder.decode(RecordMetadata.self, from: JSONSerialization.data(withJSONObject: placeMetadata))
+    check(decodedPlace.captureContext?.place == district && placeWire["location"] == nil && placePayload["text"] as? String == capture.text,
+      "New places round-trip as metadata with no raw location or changes to the original")
     var writingState = state
     writingState.writingDraft = RecordWritingDraft(text: "**Original**\n" + location.markdown, context: context, attachmentID: capture.id)
     try cache.save(writingState)
