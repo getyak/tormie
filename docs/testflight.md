@@ -1,5 +1,13 @@
 # TestFlight releases
 
+## Version selection for internal updates
+
+App Store Connect groups TestFlight builds by the displayed version (`CFBundleShortVersionString`) and records the build number (`CFBundleVersion`) separately. [Apple’s build metadata guide](https://developer.apple.com/help/app-store-connect/manage-builds/view-builds-and-metadata/) describes the version grouping. On November 20, 2026, the **1.0.0 (1034)** App Review candidate was available in Private Preview alongside **1.0.3 (1033)**. A tester reported seeing 1.0.3 without an update prompt. The candidate's higher build number left its displayed version below 1.0.3.
+
+Before shipping an internal update to a new displayed version, read back the highest iOS version available to the existing internal group and the highest uploaded build number. Compare version components numerically, then select a higher displayed version and a fresh, higher build number. Repeat the checks immediately before upload. For this update, the two baselines are **1.0.3** and **1034**, so the internal release uses **1.0.4 (1035)**. Use the App Review version separately when preparing a formal review candidate.
+
+After upload, verify the exact version and build in Private Preview, including `VALID` processing, `IN_BETA_TESTING` and the expected audience. TestFlight on a physical device is the place to confirm the update button or notification.
+
 ## 1.0.3 settings publication — November 16, 2026
 
 The owner requested publication after the settings redesign in [PR #106](https://github.com/getyak/tormie/pull/106). The local signed binary uses merged source `93df7bc3c6e41ebfa69cf7260c5a329296a58b84`, whose tree matches the successful complete PR checks. At `2026-11-16T04:43:11.117Z`, independent Apple readback confirmed **1.0.3 (1033)** as `VALID`, `INTERNAL_ONLY`, an exact member of the existing automatic **Private Preview** group and `IN_BETA_TESTING`, with matching English notes.
