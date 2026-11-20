@@ -16,6 +16,7 @@ struct WatchFaceState {
   var captionPhase: WatchCaptionUpdate.Phase = .connecting
   var savedScope = "Saved on Watch"
   var note: String?
+  var checkingConnection = false
 }
 
 /// Shared production content also used by the native offline layout gallery.
@@ -116,7 +117,7 @@ struct WatchCaptureFace: View {
     case .connect:
       Image(systemName: "applewatch").font(.system(size: 20)).foregroundStyle(WatchPalette.sage)
       Text("Open Tormie\non iPhone").font(.headline).multilineTextAlignment(.center)
-      Text("Sign in once. Watch connects automatically.").font(.caption2).foregroundStyle(WatchPalette.secondary).multilineTextAlignment(.center)
+      Text("Sign in and keep Tormie open, then tap Check connection.").font(.caption2).foregroundStyle(WatchPalette.secondary).multilineTextAlignment(.center)
     }
   }
   private var recordingLabel: String { state.elapsed >= 270 ? "\(max(0, 300 - Int(state.elapsed)))s left" : "Recording" }
@@ -154,7 +155,9 @@ struct WatchCaptureFace: View {
     case .saved, .interrupted:
       WatchPill("Record again", style: .primary, action: primary).accessibilityIdentifier("watch-record-again")
     case .recovery: WatchPill("Try saving again", style: .primary, action: primary)
-    case .connect: WatchPill("Check connection", action: primary)
+    case .connect:
+      WatchPill(state.checkingConnection ? "Checking…" : "Check connection", action: primary)
+        .disabled(state.checkingConnection).accessibilityIdentifier("watch-check-connection")
     case .starting, .saving: WatchPill(state.mode == .starting ? "Starting…" : "Saving…", action: {}).disabled(true)
     }
   }

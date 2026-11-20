@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Observation
 
 enum WatchCaptureError: LocalizedError, Equatable {
   case connect, busy, damaged, tooLarge, empty, conflict, expired, unavailable
@@ -13,6 +14,33 @@ enum WatchCaptureError: LocalizedError, Equatable {
     case .conflict: "This recording has a different original. Both copies are kept for recovery."
     case .expired: "Open Tormie on iPhone to verify your account again."
     case .unavailable: "Connect iPhone to continue. Your recording stays on Watch."
+    }
+  }
+}
+
+@MainActor @Observable final class WatchConnectionCheck {
+  private(set) var isChecking = false
+  @ObservationIgnored private var recheck = false
+
+  func run(
+    retryInitial: Bool = true,
+    pause: (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+    attempt: () async -> Bool
+  ) async {
+    guard !isChecking else { recheck = true; return }
+    isChecking = true
+    defer { isChecking = false; recheck = false }
+    let delays: [Duration] = retryInitial ? [.zero, .seconds(1), .seconds(2), .seconds(4)] : [.zero]
+    for delay in delays {
+      do {
+        if delay > .zero { try await pause(delay) }
+        try Task.checkCancellation()
+      } catch { return }
+      if await attempt() { return }
+    }
+    while recheck, !Task.isCancelled {
+      recheck = false
+      if await attempt() { return }
     }
   }
 }

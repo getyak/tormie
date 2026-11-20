@@ -33,6 +33,8 @@ enum WatchRoute: Hashable, Identifiable {
   @ObservationIgnored private var lastTransfers: [UUID: Date] = [:]
   @ObservationIgnored private var backgroundTasks: [WKWatchConnectivityRefreshBackgroundTask] = []
   @ObservationIgnored private var contextEpoch = 0
+  @ObservationIgnored private var isForeground = false
+  let connectionCheck = WatchConnectionCheck()
   @ObservationIgnored private var contentObserver: NSKeyValueObservation?
   init(journal: WatchJournal = .live()) {
     self.journal = journal; recorder = WatchRecorder(journal: journal)
@@ -81,20 +83,33 @@ enum WatchRoute: Hashable, Identifiable {
     catch { self.error = "Saved recordings could not be listed. Their originals are kept." }
   }
   func foreground() {
+    isForeground = true
     if let binding, !binding.isValid() { stopPreview(); self.binding = nil; reminder = nil; recordings = [] }
     if recorder.policy.canNavigate { restore() }
     reachable = WCSession.isSupported() && WCSession.default.isReachable
     queueOriginals()
     Task { await refreshConnection() }
   }
+  func background() {
+    isForeground = false
+    recorder.backgrounded()
+  }
   func refreshConnection() async {
+    guard isForeground || binding != nil else { return }
+    await connectionCheck.run(retryInitial: binding == nil) {
+      guard self.isForeground || self.binding != nil else { return true }
+      return await self.requestBinding()
+    }
+  }
+  private func requestBinding() async -> Bool {
     let epoch = contextEpoch
     do {
       let response = try await request(WatchRequest(kind: .hello))
-      guard epoch == contextEpoch else { return }
-      if let context = response.context { receive(context) }
-      error = nil; queueOriginals()
-    } catch { if binding == nil { self.error = "Open Tormie on iPhone and sign in. Your Watch connects automatically." } }
+      if epoch == contextEpoch, let context = response.context { receive(context) }
+    } catch {
+      // Keep an existing offline approval and let the initial connection retry.
+    }
+    return binding != nil
   }
   private func receive(_ envelope: WatchContextEnvelope) {
     guard envelope.version == 1 else { return }

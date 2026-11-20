@@ -39,7 +39,7 @@ struct WatchRootView: View {
     }.tint(WatchPalette.sage)
       .onChange(of: scenePhase) { _, next in
         if next == .active { session.foreground() }
-        else if next == .background { session.recorder.backgrounded() }
+        else if next == .background { session.background() }
       }
       .task { session.foreground() }
   }
@@ -60,7 +60,8 @@ struct WatchRootView: View {
       canRetryText: session.binding?.allowsLiveText(for: recorder.active) == true,
       caption: session.captionText, captionPhase: session.captionPhase,
       savedScope: latest.map { $0.phase == .onWatch ? "Saved on Watch" : $0.phase.label } ?? "Saved on Watch",
-      note: recorder.error ?? session.error ?? (mode == .ready && !session.reachable ? "Works offline." : nil))
+      note: recorder.error ?? session.error ?? (mode == .ready && !session.reachable ? "Works offline." : nil),
+      checkingConnection: session.connectionCheck.isChecking)
   }
 }
 
@@ -68,7 +69,7 @@ struct WatchRecentsView: View {
   let session: WatchSession
   var body: some View {
     List {
-      if session.recordings.isEmpty { Text("Your next recording starts here.").foregroundStyle(WatchPalette.secondary) }
+      if session.recordings.isEmpty { Text("Recordings made on this Watch appear here.").foregroundStyle(WatchPalette.secondary) }
       ForEach(session.recordings) { item in
         NavigationLink { WatchOriginalView(session: session, id: item.id) } label: {
           VStack(alignment: .leading, spacing: 4) {
