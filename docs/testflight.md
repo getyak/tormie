@@ -8,6 +8,12 @@ Before shipping an internal update to a new displayed version, read back the hig
 
 After upload, verify the exact version and build in Private Preview, including `VALID` processing, `IN_BETA_TESTING` and the expected audience. TestFlight on a physical device is the place to confirm the update button or notification.
 
+## 1.0.5 photo editing and sharing — November 20, 2026
+
+The internal iPhone update **1.0.5 (1036)** uses merged source `d2a214de4a23b7845fb03c31710446d15133d804`, whose tree matches the passing service/Web and native PR checks. It keeps the writing toolbar clear of attached photos, makes loaded note previews available offline, and lets people share a text card while photos load. [Photo fixes and checks](https://github.com/getyak/tormie/pull/119).
+
+App, Widget, Share and Watch were signed and independently verified at the same version and build number. Apple validation passed and the signed package was uploaded once to the existing automatic **Private Preview** group. [Release and distribution evidence](https://linear.app/getyak/issue/GET-587/publish-tormie-105-with-the-iphone-photo-fixes).
+
 ## 1.0.3 settings publication — November 16, 2026
 
 The owner requested publication after the settings redesign in [PR #106](https://github.com/getyak/tormie/pull/106). The local signed binary uses merged source `93df7bc3c6e41ebfa69cf7260c5a329296a58b84`, whose tree matches the successful complete PR checks. At `2026-11-16T04:43:11.117Z`, independent Apple readback confirmed **1.0.3 (1033)** as `VALID`, `INTERNAL_ONLY`, an exact member of the existing automatic **Private Preview** group and `IN_BETA_TESTING`, with matching English notes.
