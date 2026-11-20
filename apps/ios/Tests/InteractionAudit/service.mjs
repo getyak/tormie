@@ -188,5 +188,5 @@ server.listen(0, '127.0.0.1', () => {
   writeFileSync(root + '/synthetic-config.json', JSON.stringify({ origin, fixtures, records: 5001, messages: 100, voice_record: voiceRecord.id, conversation_id: shared.id, grounding_source: store.validateSources(user.id, context.sources)[0] }));
   console.log(JSON.stringify({ origin, records: 5001, messages: 100, synthetic: true }));
 });
-const stop = () => { captureGate = false; voiceGate = false; releaseVoice(); releaseCaptures(); server.close(async () => { await app.close(); process.exit(0); }); };
+const stop = () => { captureGate = false; voiceGate = false; releaseVoice(); releaseCaptures(); releasePhotos(); server.close(async () => { await app.close(); process.exit(0); }); };
 process.once('SIGINT', stop); process.once('SIGTERM', stop);

@@ -300,6 +300,10 @@ def prepare(root, revision, phase):
     assets.mkdir(exist_ok=True)
     for name in ['app-icon', 'idle', 'wave', 'listening', 'thinking', 'saved', 'rest', 'photo']:
         shutil.copy2(REPO / 'design/assets/tormie' / f'{name}.png', assets / f'{name}.png')
+    fonts = assets / 'Fonts'
+    fonts.mkdir(exist_ok=True)
+    for font in (REPO / 'design/fonts').glob('*.ttf'):
+        shutil.copy2(font, fonts / font.name)
     project = {
         'name': 'InteractionQA', 'options': {'deploymentTarget': {'iOS': '26.0'}},
         'settings': {'base': {'SWIFT_VERSION': '5.0', 'CODE_SIGNING_ALLOWED': 'NO', 'SWIFT_OPTIMIZATION_LEVEL': '-O', 'SWIFT_COMPILATION_MODE': 'wholemodule'}},
