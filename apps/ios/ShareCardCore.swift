@@ -84,6 +84,7 @@ struct ShareCardDocument: Identifiable, Sendable {
   var blocks: [ShareCardBlock]
   var date: String?
   var images: [ServiceAsset] = []
+  var isLocalRecord = false
   var copyText: String {
     blocks.map { block in block.author.map { $0 + "\n" + block.text } ?? block.text }.joined(separator: "\n\n")
   }
@@ -115,7 +116,9 @@ struct ShareCardDocument: Identifiable, Sendable {
   var hasWords: Bool { blocks.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
   static func record(_ record: ServiceRecord) -> Self {
     Self(title: record.bodyIsDerivedTranscript ? "Derived transcript" : "Note",
-      blocks: [ShareCardBlock(text: record.text)], date: record.capturedAt, images: (record.assets ?? []).filter { $0.mimeType?.hasPrefix("image/") == true })
+      blocks: [ShareCardBlock(text: record.text)], date: record.capturedAt,
+      images: (record.assets ?? []).filter { $0.mimeType?.lowercased().hasPrefix("image/") == true },
+      isLocalRecord: record.version == 0)
   }
   static func libraryEntry(_ entry: LibraryEntry) -> Self {
     Self(title: "Library entry", blocks: [ShareCardBlock(text: entry.summary)])

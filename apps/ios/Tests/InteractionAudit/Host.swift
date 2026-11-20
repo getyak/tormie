@@ -44,7 +44,7 @@ import AVFAudio
     mark("voice-playhead-probe", ["ticks": playheadTicks, "samples": playheadSamples,
       "first": playheadFirst ?? 0, "last": playheadLast ?? 0])
   }
-  static let root = "__AUDIT_ROOT__"
+  nonisolated static let root = "__AUDIT_ROOT__"
   static var run: String { ProcessInfo.processInfo.environment["TORMIE_QA_RUN"] ?? "manual" }
   static func mark(_ name: String, _ fields: [String: Any] = [:]) {
     var row = fields; row["event"] = name; row["time"] = CACurrentMediaTime(); events.append(row)
@@ -167,6 +167,16 @@ extension UIApplication {
       if let auth = try? decoder.decode(AuthResponse.self, from: bytes), let user = auth.user, let token = auth.accessToken {
         try? SessionVault(origin: origin).save(ServiceSession(user: user, accessToken: token, expiresAt: auth.expiresAt, verifiedEmail: user.email))
         UserDefaults.standard.set(false, forKey: "tormie.live.capture-ai")
+        if let rawID = env["TORMIE_QA_SYSTEM_SHARE_ID"], let id = UUID(uuidString: rawID) {
+          do {
+            // Stage through the same journal writer the Share extension uses.
+            let journal = try SystemCaptureJournal.live()
+            let context = try journal.activate(SystemCaptureAccount(origin: origin, userID: user.id))
+            let file = URL(fileURLWithPath: QAMetrics.root + "/synthetic-system.HEIC")
+            _ = try journal.stage(id: id, context: context, text: "SYNTHETIC system shared photo",
+              channel: "share", files: [.init(url: file, filename: file.lastPathComponent, mime: "image/heic")])
+          } catch { QAMetrics.mark("system-share-stage-failed", ["error": error.localizedDescription]) }
+        }
       }
     }
     if QAMetrics.chatVoiceStandIn {

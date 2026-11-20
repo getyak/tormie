@@ -135,7 +135,7 @@ import WatchConnectivity
       }
       // Reuse the existing original-only serial uploader. Missing outbox state
       // is never guessed to mean service success: verify the actual record.
-      await SystemCaptureBridge.shared.resume(store)
+      await SystemCaptureBridge.shared.resume(store, awaitingDelivery: true)
       guard accepts(expected) else { return }
       for item in try inbox.originals(context: expected) where item.phase == .staged || item.phase == .synced {
         guard accepts(expected), !Task.isCancelled else { return }

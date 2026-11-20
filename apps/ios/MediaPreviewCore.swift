@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import ImageIO
 #if os(iOS)
+import SwiftUI
 import UIKit
 #endif
 
@@ -19,7 +20,19 @@ struct MediaPreviewKey: Hashable, Sendable {
     let encoded = (try? JSONEncoder().encode(metadata)) ?? Data()
     versionHash = SHA256.hash(data: encoded).map { String(format: "%02x", $0) }.joined()
   }
+  init?(identity: WorkspaceIdentity, recordPhoto: ServiceAsset) {
+    guard recordPhoto.mimeType?.lowercased().hasPrefix("image/") == true,
+      let hash = recordPhoto.sha256?.lowercased(), hash.utf8.count == 64,
+      hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+      let size = recordPhoto.sizeBytes, (1...ChatMediaStore.maximumBytes).contains(size)
+    else { return nil }
+    ownerKey = identity.storageKey
+    assetID = "local-record-photo"
+    versionHash = hash + ":" + String(size)
+  }
 }
+
+typealias RecordPhotoLoader = @MainActor @Sendable (ServiceAsset, WorkspaceIdentity) async throws -> Data?
 
 enum MediaPreviewError: LocalizedError, Equatable {
   case invalidImage, excessiveDimensions, unavailable
@@ -209,6 +222,22 @@ actor MediaPreviewCache {
     retain(thumbnail, for: key)
     return thumbnail
   }
+  // Local work does not wait for a free network slot. The caller supplies
+  // verified owner-bound bytes, with the capture limit instead of the HTTP cap.
+  func localThumbnail(for key: MediaPreviewKey, read: @Sendable () async throws -> Data?) async throws -> MediaThumbnail? {
+    try Task.checkCancellation()
+    if let cached = cachedThumbnail(key) { return cached }
+    let generation = ownerGenerations[key.ownerKey, default: 0]
+    let bytes = try await read()
+    try Task.checkCancellation()
+    guard generation == ownerGenerations[key.ownerKey, default: 0] else { throw CancellationError() }
+    if let cached = cachedThumbnail(key) { return cached }
+    guard let bytes, bytes.count <= ChatMediaStore.maximumBytes else { return nil }
+    let thumbnail = try MediaPreviewDecoder.thumbnail(from: bytes)
+    _ = writeDisk(thumbnail, for: key)
+    retain(thumbnail, for: key)
+    return thumbnail
+  }
   private func cachedThumbnail(_ key: MediaPreviewKey) -> MediaThumbnail? {
     if let memory = cached(key) { return memory }
     guard diskBudget > 0 else { return nil }
@@ -329,13 +358,29 @@ actor MediaPreviewCache {
 }
 
 #if os(iOS)
+extension EnvironmentValues {
+  @Entry var recordPhotoLoader: RecordPhotoLoader? = nil
+}
+
 extension MediaPreviewCache {
-  static func displayImage(asset: ServiceAsset, owner: WorkspaceIdentity, client: ServiceClient?) async throws -> UIImage {
+  static func displayImage(asset: ServiceAsset, owner: WorkspaceIdentity, client: ServiceClient?,
+    localPhoto: RecordPhotoLoader? = nil) async throws -> UIImage {
+    if let localPhoto, let key = MediaPreviewKey(identity: owner, recordPhoto: asset) {
+      do {
+        if let thumbnail = try await shared.localThumbnail(for: key, read: { try await localPhoto(asset, owner) }) {
+          return try await displayImage(thumbnail)
+        }
+      } catch is CancellationError { throw CancellationError() }
+      catch { if client == nil { throw error } }
+    }
     let key = MediaPreviewKey(identity: owner, asset: asset)
     let thumbnail = try await shared.thumbnail(for: key) {
       guard let client else { throw MediaPreviewError.unavailable }
       return try await client.ownedPreviewBytes(asset: asset, owner: owner)
     }
+    return try await displayImage(thumbnail)
+  }
+  private static func displayImage(_ thumbnail: MediaThumbnail) async throws -> UIImage {
     let decoded = await Task.detached(priority: .utility) {
       UIImage(data: thumbnail.data)?.preparingForDisplay()
     }.value

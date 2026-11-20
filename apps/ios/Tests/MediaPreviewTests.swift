@@ -115,6 +115,35 @@ private actor DeferredImage {
     catch { check(budget.data.count == 3, "Actual streaming bytes cannot exceed the byte limit") }
     do { _ = try PreviewByteBudget(maximumBytes: 0, declaredLength: nil); check(false, "Invalid byte budgets fail closed") }
     catch { check(true, "Invalid byte budgets fail closed") }
+    let photoRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: photoRoot, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: photoRoot) }
+    let input = photoRoot.appendingPathComponent("Synthetic.jpg")
+    try original.write(to: input)
+    let originalsRoot = photoRoot.appendingPathComponent("owned-photos")
+    let originals = ChatMediaStore(root: originalsRoot)
+    let staged = try await originals.stage(input, owner: owner, mime: "image/jpeg")
+    try await originals.retainRecordPhoto(staged, owner: owner)
+    try await originals.remove(staged, owner: owner)
+    var receipt = staged.previewAsset
+    receipt.id = UUID().uuidString
+    let restarted = ChatMediaStore(root: originalsRoot)
+    check(try await restarted.recordPhotoBytes(receipt, owner: owner) == original,
+      "A server asset ID change and relaunch still resolve the unchanged local photo bytes")
+    check(try await restarted.recordPhotoBytes(receipt, owner: peer) == nil,
+      "An identical photo fingerprint does not cross account boundaries")
+    let localPool = MediaPreviewCache(maximumConcurrentLoads: 1)
+    let remoteGate = DeferredImage()
+    let remoteLoad = Task { try await localPool.thumbnail(for: key) { await remoteGate.bytes() } }
+    await remoteGate.waitUntilStarted()
+    let localKey = MediaPreviewKey(identity: owner, recordPhoto: receipt)!
+    check(localKey == MediaPreviewKey(identity: owner, recordPhoto: staged.previewAsset),
+      "The timeline and share preview keep the same photo identity after acknowledgement")
+    let local = try await localPool.localThumbnail(for: localKey) { original }
+    check(local?.pixelWidth == thumbnail.pixelWidth, "A local preview displays while the remote slot is blocked")
+    await remoteGate.finish(original)
+    _ = try await remoteLoad.value
+
     let cache = MediaPreviewCache(byteBudget: thumbnail.data.count * 2)
     let count = FetchCount()
     let fetch: @Sendable () async throws -> Data = { await count.increment(); return original }

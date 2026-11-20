@@ -64,8 +64,10 @@ final class ShareViewController: UIViewController {
               content = try await Self.content(provider, type: UTType.plainText.identifier, into: temporary)
               isSourceURL = false
             } else {
-              guard let type = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .data) == true }) else { throw SystemCaptureError.unsupported }
-              content = .file(try await Self.file(provider, type: type, into: temporary))
+              let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }.filter { $0.conforms(to: .data) }
+              guard let type = types.first(where: { $0.preferredMIMEType?.hasPrefix("image/") == true }) ?? types.first
+              else { throw SystemCaptureError.unsupported }
+              content = .file(try await Self.file(provider, type: type.identifier, into: temporary))
               isSourceURL = false
             }
             switch content {
@@ -117,12 +119,17 @@ final class ShareViewController: UIViewController {
             else if let text = value as? String { original = URL(string: text) }
             guard let url = original as? URL, url.isFileURL else { throw SystemCaptureError.unsupported }
           }
-          let mime = (original as? URL).flatMap { UTType(filenameExtension: $0.pathExtension)?.preferredMIMEType }
-            ?? UTType(type)?.preferredMIMEType ?? "application/octet-stream"
+          let mime = Self.mime(type: type, url: original as? URL)
           continuation.resume(returning: try SystemSharedContent.decode(original, mime: mime, into: folder))
         } catch { continuation.resume(throwing: error) }
       }
     }
+  }
+  nonisolated private static func mime(type: String, url: URL?) -> String {
+    let supplied = UTType(type)?.preferredMIMEType
+    if let url, url.isFileURL, let inferred = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType,
+      inferred != "application/octet-stream" { return inferred }
+    return supplied ?? "application/octet-stream"
   }
   private static func file(_ provider: NSItemProvider, type: String, into folder: URL) async throws -> SystemCaptureFileInput {
     try await withCheckedThrowingContinuation { continuation in
@@ -137,7 +144,7 @@ final class ShareViewController: UIViewController {
           let target = folder.appendingPathComponent(UUID().uuidString)
           try SystemCaptureJournal.copyOriginal(url, to: target, maximumBytes: SystemCaptureJournal.maximumBytes)
           continuation.resume(returning: SystemCaptureFileInput(url: target, filename: url.lastPathComponent,
-            mime: UTType(type)?.preferredMIMEType ?? "application/octet-stream"))
+            mime: Self.mime(type: type, url: url)))
         } catch { continuation.resume(throwing: error) }
       }
     }

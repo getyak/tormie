@@ -28,6 +28,17 @@ import Foundation
     check(first.snapshot.sections.first?.records.first?.record.id == short.id,
       "Newest originals lead the feed")
     check(first.snapshot.rows.map(\.id) == [short.id, long.id, invalid.id], "Prepared flat rows retain stable chronology including undated originals")
+    let queued = QueuedCapture(text: "Synthetic waiting note", createdAt: "2026-10-30T00:00:00Z")
+    let local = RecordCardItem(queued.localRecord)
+    check(first.snapshot.rows(including: [local]).map(\.id) == [short.id, local.id, long.id, invalid.id],
+      "A saved local note uses its real time and identity in the main feed")
+    var acknowledged = queued.localRecord
+    acknowledged.version = 1
+    let confirmed = await builder.merge(existing: first.records, incoming: [acknowledged], deleting: [],
+      identity: owner, calendar: calendar)
+    let handoff = confirmed.snapshot.rows(including: [local])
+    check(handoff.map(\.id) == [short.id, local.id, long.id, invalid.id] && handoff[1].record.version == 1,
+      "When the receipt arrives the feed keeps one card with its original identity and position")
     let readingRecords = (0..<60).map { i in
       ServiceRecord(id: "reading-\(i)", text: "Synthetic reading \(i)", kind: "text",
         capturedAt: Date(timeIntervalSince1970: 1_800_000_000 - Double(i) * 3600).formatted(.iso8601), version: 1)

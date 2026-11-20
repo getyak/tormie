@@ -31,6 +31,7 @@ struct WorkspaceStore {
     referenceSelectionRevision &+= 1; replySelectionRevision &+= 1
   }
   mutating func referenceRecord(_ record: ServiceRecord) {
+    guard record.version > 0 else { return }
     referenceSelectionRevision &+= 1
   }
 }

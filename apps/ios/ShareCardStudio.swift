@@ -22,6 +22,7 @@ struct ShareCardStudio: View {
   @State private var preparedKey: ShareCardPreviewKey?
   @State private var previewRevision = 0
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.recordPhotoLoader) private var recordPhotoLoader
   @State private var options: ShareCardOptions
   @State private var layout: ShareCardLayout?
   @State private var preview: UIImage?
@@ -224,13 +225,16 @@ struct ShareCardStudio: View {
     photoLoadFinished = false
     guard let owner else { photoLoadFinished = true; return }
     let existing = photos
-    let remaining = document.images.filter { existing[$0.id] == nil }, client = client
+    let remaining = document.images.filter { existing[$0.id] == nil }
+    let client = document.isLocalRecord ? nil : client
     guard !remaining.isEmpty else { photoLoadFinished = true; return }
-    let loaded = await withTaskGroup(of: SharePhotoResult.self, returning: [String: UIImage].self) { group in
+    let localPhoto = recordPhotoLoader
+    await withTaskGroup(of: SharePhotoResult.self) { group in
       for asset in remaining {
         group.addTask {
           do {
-            return .loaded(asset.id, try await MediaPreviewCache.displayImage(asset: asset, owner: owner, client: client))
+            return .loaded(asset.id, try await MediaPreviewCache.displayImage(asset: asset, owner: owner,
+              client: client, localPhoto: localPhoto))
           } catch { return .unavailable }
         }
       }
@@ -239,20 +243,19 @@ struct ShareCardStudio: View {
         return .deadline
       }
       defer { group.cancelAll() }
-      var settled = 0, images = existing
+      var settled = 0
       for await result in group {
+        guard !Task.isCancelled, isCurrent() else { return }
         switch result {
-        case .loaded(let id, let image): images[id] = image
+        case .loaded(let id, let image): photos[id] = image
         case .unavailable: break
-        case .deadline: return images
+        case .deadline: return
         }
         settled += 1
-        if settled == remaining.count { return images }
+        if settled == remaining.count { return }
       }
-      return images
     }
     guard !Task.isCancelled, isCurrent() else { return }
-    photos = loaded
     photoLoadFinished = true
   }
 

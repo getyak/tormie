@@ -804,6 +804,7 @@ struct LiveAssetView: View {
   let asset: ServiceAsset
   var identity: WorkspaceIdentity? = nil
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.recordPhotoLoader) private var recordPhotoLoader
   @State private var previewFailed = false
   @State private var reloadToken = 0
   @State private var url: URL?
@@ -876,10 +877,21 @@ struct LiveAssetView: View {
     let requested = requestKey
     defer { if activeRequest == requested { loading = false } }
     do {
-      guard let client, let identity,
-        (try? WorkspaceIdentity(baseURL: client.baseURL, userID: identity.userID).origin) == identity.origin
-      else { throw WorkspaceError.notAuthenticated }
-      let data = try await client.bytes(asset: asset)
+      guard let identity else { throw WorkspaceError.notAuthenticated }
+      var local: Data?
+      if asset.mimeType?.lowercased().hasPrefix("image/") == true {
+        do { local = try await recordPhotoLoader?(asset, identity) }
+        catch is CancellationError { throw CancellationError() }
+        catch { if client == nil { throw error } }
+      }
+      let data: Data
+      if let local { data = local }
+      else {
+        guard let client,
+          (try? WorkspaceIdentity(baseURL: client.baseURL, userID: identity.userID)) == identity
+        else { throw WorkspaceError.notAuthenticated }
+        data = try await client.bytes(asset: asset)
+      }
       try Task.checkCancellation()
       guard activeRequest == requested else { return }
       let owner = identity.storageKey
