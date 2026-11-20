@@ -26,69 +26,17 @@ struct LiveCaptureSheet: View {
   @Environment(\.scenePhase) private var scenePhase
   var body: some View {
     NavigationStack {
-      GeometryReader { geometry in
-      ScrollView {
-      VStack(alignment: .leading, spacing: 16) {
-        MarkdownEditor(text: $store.recordDraft, focused: $focused, sourceMode: sourceMode, control: editorControl)
-          .padding(.horizontal, 4)
-          .overlay(alignment: .topLeading) {
-            if store.recordDraft.isEmpty {
-              Text("What would you like to keep?").font(.body).foregroundStyle(.tertiary)
-                .padding(.horizontal, 9).padding(.top, 8)
-                .allowsHitTesting(false).accessibilityHidden(true)
-            }
+      VStack(spacing: 0) {
+        GeometryReader { geometry in
+          ScrollView {
+            writingContent(height: geometry.size.height)
           }
-          .frame(height: max(160, geometry.size.height - (stagedAttachment == nil ? 24 : 260)))
-          .accessibilityLabel("Original record").accessibilityIdentifier("record-draft")
-        if let error = localError {
-          WorkspaceStateView(
-            kind: .error, title: "Couldn’t save this record", message: error, compact: true)
+          .scrollDismissesKeyboard(.interactively)
+          .clipped()
         }
-        if let capture = stagedAttachment, let media = capture.localMedia {
-          if media.kind == "image" { ChatLocalImage(store: store, media: media, height: 180, opensViewer: true) }
-          else { Label(media.filename, systemImage: media.kind == "video" ? "video" : "doc").font(.callout) }
-          Text("Original kept on this device. Save when you’re ready.").font(.footnote).foregroundStyle(.secondary)
-        }
-        if importing { ProgressView("Preparing original…") }
-      }.padding(.horizontal, 20).padding(.top, 12)
+        writingToolbar
       }
-      }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-          VStack(spacing: 0) {
-          placeRow
-          HStack(spacing: 8) {
-            WritingTools(control: editorControl, sourceMode: $sourceMode, compact: true)
-            Button { focused = false; choosePhoto = true } label: {
-              Image(systemName: "photo").frame(width: 44, height: 44).contentShape(Rectangle())
-            }.accessibilityLabel("Insert image").accessibilityIdentifier("record-insert-image")
-            Menu {
-              Button("Files", systemImage: "folder") { focused = false; chooseFile = true }
-            } label: {
-              Image(systemName: "paperclip").frame(width: 44, height: 44).contentShape(Rectangle())
-            }.disabled(saving || importing).accessibilityLabel("Insert file").accessibilityIdentifier("record-attach")
-            Button {
-              let owner = store.identity, session = store.writingSessionID
-              location.request { place in
-                guard owner != nil, owner == pickerOwner, owner == store.identity, session == store.writingSessionID else { return }
-                store.recordContext.place = place
-              }
-            } label: {
-              Image(systemName: "location").frame(width: 44, height: 44).contentShape(Rectangle())
-            }.disabled(location.requesting).accessibilityLabel("Add current location")
-              .accessibilityIdentifier("record-insert-location")
-            Spacer(minLength: 0)
-          }.buttonStyle(.plain).disabled(saving || importing)
-          if let error = location.error {
-            Text(error).font(.footnote).foregroundStyle(.secondary)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .accessibilityIdentifier("record-location-error")
-          }
-          Text("Your original words and files stay intact.").font(.caption).foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
-          }.padding(.horizontal, 20).padding(.bottom, 4)
-        }
-        .scrollDismissesKeyboard(.interactively).navigationTitle("New Record").navigationBarTitleDisplayMode(.inline).toolbar
-      {
+      .navigationTitle("New Record").navigationBarTitleDisplayMode(.inline).toolbar {
         ToolbarItem(placement: .topBarLeading) {
           Button("Close", systemImage: "xmark") { cancelImport(); location.cancel(); Task { if await store.saveWritingDraft() { dismiss() } else { localError = store.error } } }.labelStyle(.iconOnly).disabled(saving)
         }
@@ -193,6 +141,67 @@ struct LiveCaptureSheet: View {
       .frame(maxWidth: .infinity, alignment: .leading)
     }
   }
+  private func writingContent(height: CGFloat) -> some View {
+    let photoHeight: CGFloat = focused ? 110 : 180
+    let attachmentSpace: CGFloat = stagedAttachment == nil ? 0 : photoHeight + 48
+    return VStack(alignment: .leading, spacing: 16) {
+      MarkdownEditor(text: $store.recordDraft, focused: $focused, sourceMode: sourceMode, control: editorControl)
+        .padding(.horizontal, 4)
+        .overlay(alignment: .topLeading) {
+          if store.recordDraft.isEmpty {
+            Text("What would you like to keep?").font(.body).foregroundStyle(.tertiary)
+              .padding(.horizontal, 9).padding(.top, 8)
+              .allowsHitTesting(false).accessibilityHidden(true)
+          }
+        }
+        .frame(height: max(120, height - attachmentSpace - 24))
+      if let error = localError {
+        WorkspaceStateView(kind: .error, title: "Couldn’t save this record", message: error, compact: true)
+      }
+      if let media = stagedAttachment?.localMedia {
+        if media.kind == "image" {
+          ChatLocalImage(store: store, media: media, height: photoHeight, opensViewer: true)
+            .accessibilityIdentifier("record-attached-photo")
+        } else { Label(media.filename, systemImage: media.kind == "video" ? "video" : "doc").font(.callout) }
+        Text("Original kept on this device.").font(.footnote).foregroundStyle(.secondary)
+      }
+      if importing { ProgressView("Preparing original…") }
+    }.padding(.horizontal, 20).padding(.vertical, 12)
+  }
+
+  private var writingToolbar: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Divider()
+      placeRow.padding(.horizontal, 20)
+      HStack(spacing: 8) {
+        WritingTools(control: editorControl, sourceMode: $sourceMode, compact: true)
+        Button { focused = false; choosePhoto = true } label: {
+          Image(systemName: "photo").frame(width: 44, height: 44).contentShape(Rectangle())
+        }.accessibilityLabel("Insert image").accessibilityIdentifier("record-insert-image")
+        Menu {
+          Button("Files", systemImage: "folder") { focused = false; chooseFile = true }
+        } label: {
+          Image(systemName: "paperclip").frame(width: 44, height: 44).contentShape(Rectangle())
+        }.accessibilityLabel("Insert file").accessibilityIdentifier("record-attach")
+        Button {
+          let owner = store.identity, session = store.writingSessionID
+          location.request { place in
+            guard owner != nil, owner == pickerOwner, owner == store.identity, session == store.writingSessionID else { return }
+            store.recordContext.place = place
+          }
+        } label: {
+          Image(systemName: "location").frame(width: 44, height: 44).contentShape(Rectangle())
+        }.disabled(location.requesting).accessibilityLabel("Add current location")
+          .accessibilityIdentifier("record-insert-location")
+        Spacer(minLength: 0)
+      }.buttonStyle(.plain).disabled(saving || importing).padding(.horizontal, 20)
+      if let error = location.error {
+        Text(error).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("record-location-error")
+          .padding(.horizontal, 20).padding(.bottom, 8)
+      }
+    }.background(Color(.systemBackground))
+  }
+
   private func cancelImport() { importSession.cancel(); importTask?.cancel(); importing = false }
   private func attach(_ url: URL) async {
     guard !Task.isCancelled, let owner = pickerOwner, owner == store.identity else { return }

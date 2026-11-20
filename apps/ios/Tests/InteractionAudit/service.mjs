@@ -54,6 +54,12 @@ const app = createApplication({ config, store, fetchImpl: async (url, options) =
   return fetch(url, options);
 } });
 let delay = 0;
+let heldPhotoAsset;
+const photoResponses = new Set();
+function releasePhotos() {
+  heldPhotoAsset = undefined;
+  for (const release of photoResponses) release();
+}
 let spaceQAAgent;
 let captureGate = false;
 let captureTexts = [];
@@ -131,9 +137,31 @@ const server = createServer(async (req, res) => {
         spaceQAAgent = undefined;
       }
     }
+    if (req.url === '/qa/share-photo') {
+      let body = ''; for await (const chunk of req) body += chunk;
+      const { id, reopen } = JSON.parse(body);
+      if (reopen) {
+        const record = store.getRecord(user.id, reopen).record;
+        heldPhotoAsset = record.assets[0].id;
+      } else if (!id) releasePhotos();
+      else {
+        const image = store.db.prepare("SELECT * FROM assets WHERE user_id=? AND filename='synthetic-get366.png'").get(user.id);
+        heldPhotoAsset = randomUUID();
+        store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(heldPhotoAsset, user.id, image.sha256,
+          heldPhotoAsset + '.png', image.mime_type, image.size_bytes, image.path, new Date().toISOString());
+        store.insertRecord(user.id, { id, kind: 'image', text: 'SYNTHETIC share while the photo loads.', assets: [heldPhotoAsset] });
+      }
+    }
     if (req.url === '/qa/delay') { let body = ''; for await (const chunk of req) body += chunk; delay = Number(JSON.parse(body).milliseconds) || 0; }
     if (req.url === '/qa/message') { let body = ''; for await (const chunk of req) body += chunk; store.insertMessage(user.id, { text: 'SYNTHETIC GET-366 delayed reply. ' + JSON.parse(body).text }, 'assistant'); }
     res.writeHead(200, {'Content-Type': 'application/json'}).end('{"ok":true}'); return;
+  }
+  if (heldPhotoAsset && req.url.startsWith('/api/v1/assets/' + heldPhotoAsset)) {
+    await new Promise(resolve => {
+      const release = () => { photoResponses.delete(release); resolve(); };
+      photoResponses.add(release); res.once('close', release);
+    });
+    if (res.destroyed) return;
   }
   if (req.url.startsWith('/api/v1/assets/' + voiceAssetID + '/waveform')) voiceWaveformRequests++;
   if (req.url === '/api/v1/assets/' + voiceAssetID && req.headers.range) voiceRangeRequests++;

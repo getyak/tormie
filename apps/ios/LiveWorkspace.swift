@@ -520,8 +520,9 @@ struct AccountWorkspace: View {
       foreground: { systemVoiceFallback = true; showSystemRecording = false }) }
     .sheet(item: $store.selectedRecord, onDismiss: { consumePendingEntry() }) { record in LiveRecordDetail(store: store, record: record) }
     .sheet(item: $recordShare) { document in
-      let owner = store.identity
-      ShareCardStudio(document: document, client: store.client, isCurrent: { store.identity == owner })
+      let owner = store.identity, session = store.writingSessionID
+      ShareCardStudio(document: document, client: store.client, owner: owner,
+        isCurrent: { store.identity == owner && store.writingSessionID == session })
     }
     .sheet(isPresented: $showCaptureAttachments, onDismiss: {
       guard capturePickerOwner == store.identity else {

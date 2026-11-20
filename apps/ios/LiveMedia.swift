@@ -34,7 +34,7 @@ struct LiveImagePreview: View {
     let reloadToken: Int
   }
   private var request: Request { Request(key: previewKey, reloadToken: reloadToken) }
-  private var currentImage: UIImage? { activeRequest == request ? image : nil }
+  private var currentImage: UIImage? { activeRequest?.key == request.key ? image : nil }
   private var currentFailure: Bool { activeRequest == request && failed }
   private var fittedHeight: CGFloat {
     guard adaptive, let image = currentImage else { return height }
@@ -84,33 +84,21 @@ struct LiveImagePreview: View {
   }
   @MainActor private func load() async {
     let requested = request
+    if activeRequest?.key != requested.key { image = nil }
     activeRequest = requested
-    image = nil
     failed = false
-    guard let client, let identity, let requestedKey = requested.key,
-      asset.mimeType?.lowercased().hasPrefix("image/") == true,
-      (try? WorkspaceIdentity(baseURL: client.baseURL, userID: identity.userID).origin) == identity.origin
-    else { failed = true; onFailure?(); return }
+    guard let identity, requested.key != nil,
+      asset.mimeType?.lowercased().hasPrefix("image/") == true else { failed = true; onFailure?(); return }
     do {
-      let thumbnail = try await MediaPreviewCache.shared.thumbnail(for: requestedKey) {
-        try await client.previewBytes(asset: asset, rendition: true)
-      }
-      try Task.checkCancellation()
-      // Decode/decompress before returning to the UI actor. Cold image arrivals
-      // must not consume the frame in which a recycled row becomes visible.
-      let decoded = await Task.detached(priority: .utility) {
-        UIImage(data: thumbnail.data)?.preparingForDisplay()
-      }.value
-      try Task.checkCancellation()
-      guard activeRequest == requested, let decoded else {
-        if activeRequest == requested { failed = true; onFailure?() }
-        return
-      }
+      let decoded = try await MediaPreviewCache.displayImage(asset: asset, owner: identity, client: client)
+      guard activeRequest == requested else { return }
       withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { image = decoded }
     } catch {
       guard !Task.isCancelled, activeRequest == requested else { return }
-      failed = true
-      onFailure?()
+      if image == nil {
+        failed = true
+        onFailure?()
+      }
     }
   }
 }

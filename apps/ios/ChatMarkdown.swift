@@ -231,6 +231,9 @@ struct WritingSpan: Equatable {
 /// syntax normalization, remote image fetch or source replacement is involved.
 enum MarkdownWriting {
   static func spans(_ source: String) -> [WritingSpan] {
+    // Ordinary prose does not need a regex pass.
+    let markup = "#*>[_`~".utf8
+    guard source.utf8.contains(where: markup.contains) else { return [] }
     let text = source as NSString
     var spans: [WritingSpan] = []
     var fenced = false
@@ -248,6 +251,7 @@ enum MarkdownWriting {
       return expression.matches(in: body, range: NSRange(location: 0, length: (body as NSString).length))
     }
     for line in source.components(separatedBy: "\n") {
+      guard !Task.isCancelled else { return [] }
       let count = (line as NSString).length
       let range = NSRange(location: offset, length: count)
       let fenceMatch = matches("^ {0,3}(`{3,}|~{3,})(.*)$", line).first

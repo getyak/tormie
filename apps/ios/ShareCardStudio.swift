@@ -1,14 +1,25 @@
-import ImageIO
 import SwiftUI
 import UIKit
 
-private struct ShareCardPreviewKey: Equatable { let options: ShareCardOptions; let page: Int }
+private struct ShareCardPreviewKey: Equatable {
+  let options: ShareCardOptions
+  let page: Int
+  let photoIDs: [String]
+}
+
+private enum SharePhotoResult: Sendable {
+  case loaded(String, UIImage), unavailable, deadline
+}
 
 struct ShareCardStudio: View {
   let document: ShareCardDocument
   var client: ServiceClient? = nil
+  var owner: WorkspaceIdentity? = nil
   var isCurrent: @MainActor () -> Bool = { true }
   @State private var photos: [String: UIImage] = [:]
+  @State private var photoLoadFinished = false
+  @State private var photoRetry = 0
+  @State private var preparedKey: ShareCardPreviewKey?
   @State private var previewRevision = 0
   @Environment(\.dismiss) private var dismiss
   @State private var options: ShareCardOptions
@@ -22,18 +33,53 @@ struct ShareCardStudio: View {
   @State private var customizing = false
   @State private var export: ShareCardExport?
   @State private var exportTask: Task<Void, Never>?
-  init(document: ShareCardDocument, client: ServiceClient? = nil, isCurrent: @escaping @MainActor () -> Bool = { true }) {
-    self.document = document; self.client = client; self.isCurrent = isCurrent
+  init(document: ShareCardDocument, client: ServiceClient? = nil, owner: WorkspaceIdentity? = nil,
+    isCurrent: @escaping @MainActor () -> Bool = { true }) {
+    self.document = document; self.client = client; self.owner = owner; self.isCurrent = isCurrent
     var initial = ShareCardOptions()
     initial.style = !document.images.isEmpty ? .postcard : document.blocks.count == 1 && document.blocks.first?.author == nil && document.copyText.count <= 180 ? .editorial : .paper
     _options = State(initialValue: initial)
   }
+  private var missingPhotos: Bool {
+    options.includesImages && document.images.contains { photos[$0.id] == nil }
+  }
+  private var waitingForPhotos: Bool { missingPhotos && !photoLoadFinished }
+  private var renderKey: ShareCardPreviewKey {
+    let ids = options.includesImages ? document.images.compactMap { photos[$0.id] == nil ? nil : $0.id } : []
+    var effectiveOptions = options
+    if ids.isEmpty { effectiveOptions.includesImages = false }
+    return ShareCardPreviewKey(options: effectiveOptions, page: page, photoIDs: ids)
+  }
+  private var canExport: Bool { preview != nil && preparedKey == renderKey && !rendering && !exporting }
+  private var exportTitle: String {
+    if exporting { return "Preparing images…" }
+    if !document.images.isEmpty {
+      if renderKey.photoIDs.isEmpty, document.hasWords { return "Share text-only card" }
+      if missingPhotos && !renderKey.photoIDs.isEmpty { return "Share available photos" }
+    }
+    return "Share image"
+  }
+
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(spacing: 18) {
           if document.hasContent {
             previewCard
+            if waitingForPhotos {
+              Label {
+                Text("Loading photos…")
+              } icon: {
+                ProgressView().controlSize(.small)
+              }.font(.footnote).foregroundStyle(.secondary)
+                .accessibilityIdentifier("share-card-photos-loading")
+            } else if missingPhotos {
+              VStack(spacing: 4) {
+                Text("Some photos couldn’t load.").font(.footnote).foregroundStyle(.secondary)
+                  .accessibilityIdentifier("share-card-photos-unavailable")
+                Button("Retry photos") { photoRetry += 1 }.frame(minHeight: 44)
+              }
+            }
             if (layout?.ranges.count ?? 1) > 1 { pageControls }
             stylePicker
             Button(customizing ? "Done customizing" : "Customize") { customizing.toggle() }
@@ -78,9 +124,6 @@ struct ShareCardStudio: View {
             if let error {
               Text(error).font(.footnote).foregroundStyle(.red).accessibilityAddTraits(.updatesFrequently)
               Button("Retry preview") { Task { await updatePreview() } }.frame(minHeight: 44)
-              if document.hasWords && options.includesImages && document.images.contains(where: { photos[$0.id] == nil }) {
-                Button("Share text only") { options.includesImages = false }.frame(minHeight: 44)
-              }
             }
           } else {
             VStack(spacing: 12) {
@@ -105,23 +148,24 @@ struct ShareCardStudio: View {
                   copied = true
                 }
                   .disabled(!document.hasWords)
-                if (layout?.ranges.count ?? 0) > 1 {
+                if (layout?.ranges.count ?? 0) > 1, !missingPhotos {
                   Button("Share all \(layout?.ranges.count ?? 0) pages") { prepareExport(all: true) }
-                    .disabled(rendering || preview == nil || layout?.options != options)
+                    .disabled(!canExport)
                 }
               } label: { Text("More ways").font(.subheadline).foregroundStyle(.secondary).frame(minHeight: 44) }
               .disabled(exporting)
               Button { prepareExport(all: false) } label: {
-                Text(exporting ? "Preparing images…" : "Share image")
+                Text(exportTitle)
                   .frame(maxWidth: .infinity, minHeight: 44)
               }.buttonStyle(.borderedProminent).tint(liveGreen)
-                .disabled(rendering || exporting || preview == nil || layout?.options != options)
+                .disabled(!canExport).accessibilityIdentifier("share-card-export")
             }.padding(.horizontal, 24).padding(.vertical, 10).background(.bar)
           }
         }
     }
     .tint(liveGreen)
-    .task(id: ShareCardPreviewKey(options: options, page: page)) { await updatePreview() }
+    .task(id: photoRetry) { await loadPhotos() }
+    .task(id: renderKey) { await updatePreview() }
     .sheet(item: $export) { payload in ShareCardActivity(payload: payload) { error = $0 } }
     .onDisappear { exportTask?.cancel() }
   }
@@ -175,56 +219,84 @@ struct ShareCardStudio: View {
       }
     }.scrollIndicators(.hidden)
   }
-  private func updatePreview() async {
-    guard document.hasContent else { return }
-    previewRevision += 1
-    let requestedRevision = previewRevision
-    rendering = true; error = nil
-    guard isCurrent() else { dismiss(); return }
-    let document = document, options = options, old = layout
-    let reflow = old?.options != options
-    let requested = reflow ? 0 : page
-    do {
-      if reflow { try await Task.sleep(for: .milliseconds(100)) }
-      if options.includesImages {
-        for asset in document.images where photos[asset.id] == nil {
-          guard let client else { throw ShareCardError.layout }
-          let data = try await client.previewBytes(asset: asset)
-          try Task.checkCancellation()
-          guard isCurrent() else { dismiss(); return }
-          let image = try await Task.detached(priority: .userInitiated) { () throws -> UIImage in
-            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 1800, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
-            else { throw ShareCardError.layout }
-            return UIImage(cgImage: cg)
-          }.value
-          try Task.checkCancellation()
-          guard isCurrent() else { dismiss(); return }
-          photos[asset.id] = image
+  private func loadPhotos() async {
+    guard isCurrent(), !document.images.isEmpty else { return }
+    photoLoadFinished = false
+    guard let owner else { photoLoadFinished = true; return }
+    let existing = photos
+    let remaining = document.images.filter { existing[$0.id] == nil }, client = client
+    guard !remaining.isEmpty else { photoLoadFinished = true; return }
+    let loaded = await withTaskGroup(of: SharePhotoResult.self, returning: [String: UIImage].self) { group in
+      for asset in remaining {
+        group.addTask {
+          do {
+            return .loaded(asset.id, try await MediaPreviewCache.displayImage(asset: asset, owner: owner, client: client))
+          } catch { return .unavailable }
         }
       }
-      let loadedPhotos = photos
+      group.addTask {
+        try? await Task.sleep(for: .seconds(4))
+        return .deadline
+      }
+      defer { group.cancelAll() }
+      var settled = 0, images = existing
+      for await result in group {
+        switch result {
+        case .loaded(let id, let image): images[id] = image
+        case .unavailable: break
+        case .deadline: return images
+        }
+        settled += 1
+        if settled == remaining.count { return images }
+      }
+      return images
+    }
+    guard !Task.isCancelled, isCurrent() else { return }
+    photos = loaded
+    photoLoadFinished = true
+  }
+
+  private func updatePreview() async {
+    guard !Task.isCancelled, document.hasContent, isCurrent() else { return }
+    let key = renderKey
+    if preparedKey == key, preview != nil {
+      rendering = false; error = nil
+      return
+    }
+    previewRevision += 1
+    let requestedRevision = previewRevision
+    error = nil
+    guard document.hasWords || !key.photoIDs.isEmpty else {
+      preparedKey = nil; layout = nil; preview = nil; rendering = false
+      return
+    }
+    rendering = true
+    let document = document, loadedPhotos = photos
+    let old = preparedKey?.options == key.options && preparedKey?.photoIDs == key.photoIDs ? layout : nil
+    do {
+      // Let a slider settle before composing another bitmap.
+      if let preparedKey, preparedKey.options != key.options, preparedKey.photoIDs == key.photoIDs {
+        try await Task.sleep(for: .milliseconds(100))
+      }
       let task = Task.detached(priority: .userInitiated) { () throws -> (ShareCardLayout, UIImage, Int) in
         try Task.checkCancellation()
-        let next: ShareCardLayout
-        if let old, !reflow { next = old }
-        else { next = try ShareCardLayout(document: document, options: options, photos: loadedPhotos) }
-        let index = min(requested, max(0, next.ranges.count - 1))
+        let next = try old ?? ShareCardLayout(document: document, options: key.options, photos: loadedPhotos)
+        let index = old == nil ? 0 : min(key.page, max(0, next.ranges.count - 1))
         return (next, try next.image(page: index), index)
       }
       let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
-      guard !Task.isCancelled, isCurrent(), self.options == options, previewRevision == requestedRevision else { return }
+      guard !Task.isCancelled, isCurrent(), renderKey == key, previewRevision == requestedRevision else { return }
       layout = result.0; preview = result.1; page = result.2; rendering = false
+      preparedKey = renderKey
     } catch {
-      guard !Task.isCancelled, isCurrent(), previewRevision == requestedRevision else { return }
-      layout = nil; preview = nil
+      guard !Task.isCancelled, isCurrent(), renderKey == key, previewRevision == requestedRevision else { return }
+      preparedKey = nil; layout = nil; preview = nil; rendering = false
       if let shareError = error as? ShareCardError, case .font = shareError { self.error = shareError.localizedDescription }
-      else { self.error = "The preview couldn’t be prepared. Try again, or turn off Include photos to share text only." }
-      rendering = false
+      else { self.error = "The preview couldn’t be prepared. Try again." }
     }
   }
   private func prepareExport(all: Bool) {
-    guard isCurrent(), !exporting, !rendering, let layout, layout.options == options else { return }
+    guard isCurrent(), canExport, let layout else { return }
     exporting = true; error = nil
     let indices = all ? Array(layout.ranges.indices) : [page]
     exportTask = Task {

@@ -44,12 +44,18 @@ struct MarkdownEditor: UIViewRepresentable {
     if focused, !view.isFirstResponder, view.window != nil { view.becomeFirstResponder() }
     else if !focused, view.isFirstResponder { view.resignFirstResponder() }
   }
-  static func dismantleUIView(_ view: UITextView, coordinator: Coordinator) { view.delegate = nil }
+  static func dismantleUIView(_ view: UITextView, coordinator: Coordinator) {
+    coordinator.pendingDecoration?.cancel()
+    view.delegate = nil
+  }
   final class Coordinator: NSObject, UITextViewDelegate {
     var parent: MarkdownEditor
     var styling = false
     var typeSize: DynamicTypeSize?
     var lastActive: NSRange?
+    var pendingDecoration: Task<Void, Never>?
+    private var styledSource: String?
+    private var styledSpans: [WritingSpan] = []
     init(_ parent: MarkdownEditor) { self.parent = parent }
     func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
       guard let range = Range(range, in: view.text) else { return false }
@@ -60,16 +66,34 @@ struct MarkdownEditor: UIViewRepresentable {
     func textViewDidChange(_ view: UITextView) {
       guard !styling else { return }
       parent.text = view.text
+      pendingDecoration?.cancel()
       guard view.markedTextRange == nil else { return }
-      decorate(view)
+      let source = view.text ?? "", sourceMode = parent.sourceMode
+      pendingDecoration = Task { [weak self, weak view] in
+        do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        let parse = Task.detached(priority: .userInitiated) { sourceMode ? [] : MarkdownWriting.spans(source) }
+        let spans = await withTaskCancellationHandler { await parse.value } onCancel: { parse.cancel() }
+        guard let self, let view, !Task.isCancelled, view.text == source,
+          view.markedTextRange == nil, self.parent.sourceMode == sourceMode else { return }
+        let needsStyle = !self.styledSpans.isEmpty || !spans.isEmpty
+        self.styledSource = source
+        self.styledSpans = spans
+        if needsStyle { self.apply(spans, to: view) }
+      }
     }
     func textViewDidChangeSelection(_ view: UITextView) {
-      guard !styling, view.markedTextRange == nil else { return }
+      guard !styling, view.markedTextRange == nil, styledSource == view.text, !styledSpans.isEmpty else { return }
       let next = MarkdownWriting.activeParagraph(in: view.text, selection: view.selectedRange)
-      if lastActive != next { decorate(view) }
+      if lastActive != next { apply(styledSpans, to: view) }
     }
     func decorate(_ view: UITextView) {
       guard !styling, view.markedTextRange == nil else { return }
+      pendingDecoration?.cancel()
+      styledSource = view.text
+      styledSpans = parent.sourceMode ? [] : MarkdownWriting.spans(view.text)
+      apply(styledSpans, to: view)
+    }
+    private func apply(_ spans: [WritingSpan], to view: UITextView) {
       styling = true; defer { styling = false }
       let selection = view.selectedRange, offset = view.contentOffset
       let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: view.traitCollection)
@@ -81,27 +105,25 @@ struct MarkdownEditor: UIViewRepresentable {
       if undoEnabled { undo?.disableUndoRegistration() }
       view.textStorage.beginEditing()
       view.textStorage.setAttributes(base, range: NSRange(location: 0, length: view.textStorage.length))
-      if !parent.sourceMode {
-        for span in MarkdownWriting.spans(view.text) {
-          switch span.kind {
-          case .heading(let level):
-            let style: UIFont.TextStyle = level == 1 ? .title2 : (level == 2 ? .title3 : .headline)
-            view.textStorage.addAttribute(.font, value: UIFont.preferredFont(forTextStyle: style, compatibleWith: view.traitCollection), range: span.range)
-          case .strong:
-            view.textStorage.addAttribute(.font, value: UIFont(descriptor: font.fontDescriptor.withSymbolicTraits(.traitBold) ?? font.fontDescriptor, size: 0), range: span.range)
-          case .emphasis:
-            view.textStorage.addAttribute(.font, value: UIFont(descriptor: font.fontDescriptor.withSymbolicTraits(.traitItalic) ?? font.fontDescriptor, size: 0), range: span.range)
-          case .code:
-            view.textStorage.addAttribute(.font, value: UIFont.monospacedSystemFont(ofSize: font.pointSize * 0.92, weight: .regular), range: span.range)
-            view.textStorage.addAttribute(.backgroundColor, value: UIColor.secondarySystemBackground, range: span.range)
-          case .quote:
-            view.textStorage.addAttribute(.foregroundColor, value: UIColor.secondaryLabel, range: span.range)
-          case .marker:
-            if view.isFirstResponder && NSIntersectionRange(span.range, active).length > 0 {
-              view.textStorage.addAttribute(.foregroundColor, value: UIColor.tertiaryLabel, range: span.range)
-            } else {
-              view.textStorage.addAttributes([.foregroundColor: UIColor.clear, .font: UIFont.systemFont(ofSize: 0.1)], range: span.range)
-            }
+      for span in spans {
+        switch span.kind {
+        case .heading(let level):
+          let style: UIFont.TextStyle = level == 1 ? .title2 : (level == 2 ? .title3 : .headline)
+          view.textStorage.addAttribute(.font, value: UIFont.preferredFont(forTextStyle: style, compatibleWith: view.traitCollection), range: span.range)
+        case .strong:
+          view.textStorage.addAttribute(.font, value: UIFont(descriptor: font.fontDescriptor.withSymbolicTraits(.traitBold) ?? font.fontDescriptor, size: 0), range: span.range)
+        case .emphasis:
+          view.textStorage.addAttribute(.font, value: UIFont(descriptor: font.fontDescriptor.withSymbolicTraits(.traitItalic) ?? font.fontDescriptor, size: 0), range: span.range)
+        case .code:
+          view.textStorage.addAttribute(.font, value: UIFont.monospacedSystemFont(ofSize: font.pointSize * 0.92, weight: .regular), range: span.range)
+          view.textStorage.addAttribute(.backgroundColor, value: UIColor.secondarySystemBackground, range: span.range)
+        case .quote:
+          view.textStorage.addAttribute(.foregroundColor, value: UIColor.secondaryLabel, range: span.range)
+        case .marker:
+          if view.isFirstResponder && NSIntersectionRange(span.range, active).length > 0 {
+            view.textStorage.addAttribute(.foregroundColor, value: UIColor.tertiaryLabel, range: span.range)
+          } else {
+            view.textStorage.addAttributes([.foregroundColor: UIColor.clear, .font: UIFont.systemFont(ofSize: 0.1)], range: span.range)
           }
         }
       }
