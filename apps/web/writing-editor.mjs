@@ -1,3 +1,5 @@
+const capturePlaceholder = 'What’s on your mind?';
+
 // One editor per account epoch. Application renders move this node, not its document.
 export function createCaptureEditor({ owner, change, save, modeChanged, authored = () => {}, inputID = 'capture', accessibilityName = 'New record' }) {
   let session;
@@ -8,8 +10,31 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
     if (session.ready && !session.source) return session.live.getValue();
     return session.raw.value;
   }
+  function syncEmptyLine(current) {
+    const input = editable(current);
+    if (!input || current.source) return;
+    if (current.composing) {
+      input.removeAttribute('data-writing-empty');
+      return;
+    }
+
+    // An empty PRE has no line box for WebKit to align the insertion point to.
+    // A blank Vditor paragraph establishes the same first line as authored text.
+    const first = input.firstChild;
+    if (!first || (input.childNodes.length === 1 && first.nodeName === 'BR')) {
+      const line = document.createElement('p');
+      line.dataset.block = '0';
+      line.append(document.createElement('br'));
+      input.replaceChildren(line);
+      if (document.activeElement === input) window.getSelection()?.collapse(line, 0);
+    }
+    const line = input.firstChild;
+    input.toggleAttribute('data-writing-empty', input.childNodes.length === 1
+      && line.nodeName === 'P' && line.childNodes.length === 1 && line.firstChild.nodeName === 'BR');
+  }
   function notify(current) {
     if (!owned(current) || !current.host.isConnected || current.updating) return;
+    syncEmptyLine(current);
     const value = read(); current.value = value; change(value);
   }
   function selectionInfo() {
@@ -45,12 +70,22 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
     const hadFocus = document.activeElement === current.raw;
     current.raw.hidden = true; current.surface.hidden = false;
     const input = editable(current); input.setAttribute('aria-label', accessibilityName); input.setAttribute('role', 'textbox'); input.setAttribute('aria-multiline', 'true');
+    input.setAttribute('aria-placeholder', capturePlaceholder);
+    syncEmptyLine(current);
+    // Vditor can clear the editor root after its input callback on last-character
+    // deletion. Observe direct children to catch that transition without watching
+    // every glyph edit in the document.
+    current.lineObserver = new MutationObserver(() => {
+      if (owned(current) && input.isConnected) syncEmptyLine(current);
+    });
+    current.lineObserver.observe(input, { childList: true });
     current.updating = false; current.value = current.live.getValue(); change(current.value); modeChanged(false, true);
     if (hadFocus) input.focus({ preventScroll: true });
   }
   function dispose() {
     const previous = session; session = undefined;
     if (!previous) return;
+    previous.lineObserver?.disconnect();
     try { previous.live?.destroy(); } catch { /* Redaction must survive a third-party teardown failure. */ }
     previous.host.replaceChildren(); previous.host.remove();
   }
@@ -60,7 +95,7 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
     if (!session) {
       const host = document.createElement('div'); host.className = 'capture-editor';
       const raw = document.createElement('textarea'); raw.id = inputID; raw.setAttribute('aria-label', accessibilityName + ' Markdown source');
-      raw.placeholder = 'What’s on your mind?'; raw.spellcheck = true; raw.value = value;
+      raw.placeholder = capturePlaceholder; raw.spellcheck = true; raw.value = value;
       const surface = document.createElement('div'); surface.className = 'capture-live';
       host.append(raw, surface);
       const current = session = { ...identity, host, raw, surface, value, source: true, ready: false, updating: false };
@@ -69,8 +104,15 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
       raw.addEventListener('compositionend', () => { current.composing = false; if (!current.ready) activateLive(current); });
       host.addEventListener('beforeinput',event=>{current.inputType=event.inputType;},true);
       host.addEventListener('paste',()=>{current.pasted=true;authored({inputType:'insertFromPaste'});},true);
-      host.addEventListener('compositionstart',()=>{current.composing=true;authored({isComposing:true});},true);
-      host.addEventListener('compositionend',()=>{current.composing=false;},true);
+      host.addEventListener('compositionstart', () => {
+        current.composing = true;
+        syncEmptyLine(current);
+        authored({ isComposing: true });
+      }, true);
+      host.addEventListener('compositionend', () => {
+        current.composing = false;
+        queueMicrotask(() => { if (owned(current)) syncEmptyLine(current); });
+      }, true);
       host.addEventListener('input',event=>{
         if(event.target===raw)return;
         Promise.resolve().then(()=>{if(owned(current)){notify(current);authoredInput(current,event);}});
@@ -90,7 +132,7 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
           current.live = new window.Vditor(surface, {
             mode: 'ir', value, lang: 'en_US', i18n: window.VditorI18n, cdn: '/vendor/vditor',
             icon: '', toolbar: ['bold'], cache: { enable: false }, counter: { enable: false },
-            placeholder: 'What’s on your mind?', height: 'auto', minHeight: 96,
+            placeholder: '', height: 'auto', minHeight: 96,
             hint: { parse: false, emoji: {}, extend: [] }, link: { isOpen: false }, image: { isPreview: false },
             preview: { delay: 120, actions: [], hljs: { enable: false }, theme: { current: '', path: '' },
               markdown: { autoSpace: false, fixTermTypo: false, sanitize: true, codeBlockPreview: false, mathBlockPreview: false },
@@ -109,7 +151,10 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
       slot.replaceWith(current.host);
       if (value !== current.value) {
         current.updating = true; current.raw.value = value;
-        if (current.ready) current.live.setValue(value, value === '');
+        if (current.ready) {
+          current.live.setValue(value, value === '');
+          syncEmptyLine(current);
+        }
         current.value = current.ready && !current.source ? current.live.getValue() : value; current.updating = false;
       }
       const selection = current.selection;
@@ -140,12 +185,16 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
     if (current.source) current.live.setValue(value);
     else current.raw.value = value;
     current.source = !current.source; current.raw.hidden = !current.source; current.surface.hidden = current.source;
+    syncEmptyLine(current);
     current.updating = false; current.value = read(); change(current.value); modeChanged(current.source, true); focus();
   }
   function clear() {
     if (!session) return;
     session.updating = true; session.raw.value = '';
-    if (session.ready) session.live.setValue('', true);
+    if (session.ready) {
+      session.live.setValue('', true);
+      syncEmptyLine(session);
+    }
     session.value = ''; session.updating = false;
   }
   function replaceMention(query, token) {

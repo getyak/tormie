@@ -83,6 +83,40 @@ test('legacy actual Vditor reproduces a bounded long draft', async () => {
 });
 
 for (const [name, engine] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  test(`${name}: the blank capture anchors the system caret and restores its hint after deletion`, async () => {
+    const browser = await engine.launch({ headless: true });
+    try {
+      const page = await browser.newPage({ viewport: { width: 800, height: 640 } });
+      const errors = await fixture(page);
+      const editor = page.getByRole('textbox', { name: 'New record', exact: true });
+      const assertBlank = async () => {
+        await page.waitForFunction(() => document.querySelector('.vditor-ir pre')?.hasAttribute('data-writing-empty'));
+        assert.deepEqual(await editor.evaluate(node => ({
+          hint: node.getAttribute('aria-placeholder'),
+          line: node.innerHTML,
+          selectionOnLine: node.firstChild?.contains(getSelection().anchorNode),
+          serialized: writer.read()
+        })), {
+          hint: 'What’s on your mind?', line: '<p data-block="0"><br></p>',
+          selectionOnLine: true, serialized: '\n'
+        });
+      };
+      await editor.click({ position: { x: 14, y: 10 } });
+      await assertBlank();
+      await page.keyboard.insertText('中文 👩🏽‍💻');
+      assert.equal(await editor.getAttribute('data-writing-empty'), null);
+      assert.equal(await page.evaluate(() => writer.read()), '中文 👩🏽‍💻\n');
+      await editor.press('ControlOrMeta+a');
+      await editor.press('Backspace');
+      await assertBlank();
+      await page.keyboard.insertText('Back here');
+      assert.equal(await page.evaluate(() => writer.read()), 'Back here\n');
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   test(`${name}: measuring a long raw draft preserves outer scroll during selection and passive refresh`,async()=>{
     const browser=await engine.launch({headless:true});
     try {
