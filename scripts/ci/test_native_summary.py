@@ -17,7 +17,7 @@ watch_spec.loader.exec_module(watch_ui)
 class SummaryTests(unittest.TestCase):
     def iphone(self):
         return {'result': 'Passed', 'failedTests': 0, 'expectedFailures': 0,
-                'totalTestCount': 52, 'passedTests': 48, 'skippedTests': 4}
+                'totalTestCount': 54, 'passedTests': 50, 'skippedTests': 4}
 
     def test_full_mandatory_suites_pass(self):
         native.validate_summary(self.iphone(), 'iphone')
@@ -30,8 +30,9 @@ class SummaryTests(unittest.TestCase):
 
     def test_zero_all_skip_cancelled_failed_and_incomplete_phone_fail(self):
         for delta in [{'result': 'Skipped'}, {'result': 'Cancelled'}, {'totalTestCount': 0, 'passedTests': 0, 'skippedTests': 0},
-                      {'passedTests': 0, 'skippedTests': 52}, {'passedTests': 47, 'skippedTests': 5},
+                      {'passedTests': 0, 'skippedTests': 54}, {'passedTests': 49, 'skippedTests': 5},
                       {'failedTests': 1}, {'expectedFailures': 1}, {'totalTestCount': 45},
+                      {'totalTestCount': 52, 'passedTests': 48, 'skippedTests': 4},
                       {'totalTestCount': 50, 'passedTests': 46, 'skippedTests': 4},
                       {'totalTestCount': 48, 'passedTests': 44, 'skippedTests': 4},
                       {'totalTestCount': 44, 'passedTests': 40, 'skippedTests': 4}]:

@@ -41,6 +41,24 @@ private actor DeferredImage {
     return data as Data
   }
 
+  static func layeredPNG() throws -> Data {
+    let width = 1200, height = 1200
+    // Deterministic high-entropy alpha and color bytes produce a large disk entry.
+    var seed: UInt32 = 42
+    let pixels = Data((0..<(width * height * 4)).map { _ -> UInt8 in
+      seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5
+      return UInt8(truncatingIfNeeded: seed)
+    })
+    let source = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+      bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+      provider: CGDataProvider(data: pixels as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    let output = NSMutableData()
+    let destination = CGImageDestinationCreateWithData(output, "public.png" as CFString, 1, nil)!
+    CGImageDestinationAddImage(destination, source, nil)
+    guard CGImageDestinationFinalize(destination) else { throw MediaPreviewError.invalidImage }
+    return output as Data
+  }
+
   static func main() async throws {
     var checks = 0, failures = 0
     func check(_ condition: Bool, _ name: String) {
@@ -154,6 +172,30 @@ private actor DeferredImage {
     let afterLogout = MediaPreviewCache(diskDirectory: diskRoot)
     _ = try await afterLogout.thumbnail(for: key, fetch: diskFetch)
     check(await diskCount.value == 3, "Signing out removes this account's disk previews")
+
+    let legacyRoot = diskRoot.appendingPathComponent("legacy"), persistentRoot = diskRoot.appendingPathComponent("durable")
+    let legacy = MediaPreviewCache(diskDirectory: legacyRoot)
+    let layered = try layeredPNG()
+    let legacyPhoto = try await legacy.thumbnail(for: key) { layered }
+    check((try JSONEncoder().encode(legacyPhoto)).count > 3 * 1024 * 1024, "The PNG regression exceeds the old disk reader limit")
+    let durable = MediaPreviewCache(diskDirectory: persistentRoot, legacyDirectory: legacyRoot)
+    let offline: @Sendable () async throws -> Data = { throw URLError(.notConnectedToInternet) }
+    let migrated = try await durable.thumbnail(for: key, fetch: offline)
+    check(migrated.data == legacyPhoto.data, "A large image cached by an older build still works offline after upgrade")
+    // A new instance can use the durable directory alone, even after the cache folder is purged.
+    try FileManager.default.removeItem(at: legacyRoot)
+    let reopened = MediaPreviewCache(diskDirectory: persistentRoot)
+    let durablePhoto = try await reopened.thumbnail(for: key, fetch: offline)
+    check(durablePhoto.data == legacyPhoto.data, "The promoted preview survives a purge of the old cache folder")
+    _ = try await legacy.thumbnail(for: secondKey) { original }
+    await durable.clear(ownerKey: key.ownerKey)
+    let signedOut = MediaPreviewCache(diskDirectory: persistentRoot, legacyDirectory: legacyRoot)
+    for revoked in [key, secondKey] {
+      do {
+        _ = try await signedOut.thumbnail(for: revoked, fetch: offline)
+        check(false, "Signing out clears both old and durable preview directories")
+      } catch { check(true, "Signing out clears both old and durable preview directories") }
+    }
 
     let parallel = MediaPreviewCache()
     let one = DeferredImage(), two = DeferredImage(), three = DeferredImage()

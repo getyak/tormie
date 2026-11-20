@@ -229,10 +229,11 @@ import XCTest
     control("space-agent", ["enabled": false])
     app.terminate()
   }
-  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false) {
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: Bool = false) {
     print("Audit harness phase: \(phase)")
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
     app.launchEnvironment["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] = resetCaptureShortcuts ? "1" : "0"
+    app.launchEnvironment["TORMIE_QA_IMPORT_PHOTO"] = importPhoto ? "1" : "0"
     app.launch()
     if voice { XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 20)) }
     else {
@@ -2492,4 +2493,61 @@ import XCTest
     restore.tap(); app.buttons["Done"].tap()
     XCTAssertTrue(write.waitForExistence(timeout: 8))
   }
+  func test50WritingWithAnImportedPhoto() {
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, importPhoto: true)
+    app.buttons["capture-shortcut-write"].tap()
+    let editor = app.textViews["record-draft"]
+    let photo = app.descendants(matching: .any)["record-attached-photo"].firstMatch
+    let tools = app.buttons["record-insert-image"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertTrue(photo.waitForExistence(timeout: 8))
+    editor.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    editor.typeText("SYNTHETIC photo caption")
+    XCTAssertTrue(photo.isHittable)
+    XCTAssertTrue(tools.isHittable)
+    XCTAssertLessThanOrEqual(photo.frame.maxY, tools.frame.minY, "The attached image stays above the writing toolbar")
+    XCTAssertLessThanOrEqual(tools.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
+    XCTAssertEqual(editor.value as? String, "SYNTHETIC photo caption")
+    snapshot("writing-with-photo-and-keyboard")
+    app.buttons["record-save"].tap()
+    XCTAssertTrue(app.buttons["capture-shortcut-write"].waitForExistence(timeout: 8))
+  }
+
+  func test51ShareBeforePhotoLoadsAndReuseItAfterRelaunch() {
+    let id = UUID().uuidString.lowercased()
+    control("share-photo", ["id": id])
+    defer { control("share-photo", [:]) }
+    func openShare() {
+      let menu = app.buttons["record-more-" + id]
+      XCTAssertTrue(menu.waitForExistence(timeout: 12))
+      menu.tap()
+      let share = app.buttons["record-focus-share"]
+      XCTAssertTrue(share.waitForExistence(timeout: 5))
+      share.tap()
+      XCTAssertTrue(app.navigationBars["Share"].waitForExistence(timeout: 5))
+    }
+    let export = app.buttons["share-card-export"]
+    launch(requireFirstFixture: false)
+    openShare()
+    let textReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND label == %@", "Share text-only card"), object: export)
+    XCTAssertEqual(XCTWaiter.wait(for: [textReady], timeout: 4), .completed, "Text export works without a response from the photo endpoint")
+    let unavailable = app.staticTexts["share-card-photos-unavailable"]
+    XCTAssertTrue(unavailable.waitForExistence(timeout: 6), "The cold photo wait has a deadline")
+    XCTAssertTrue(export.isEnabled, "A failed photo leaves the rendered text card available")
+    snapshot("share-photo-unavailable")
+    control("share-photo", [:])
+    app.buttons["Retry photos"].tap()
+    let photoReady = NSPredicate(format: "enabled == true AND label == %@", "Share image")
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: photoReady, object: export)], timeout: 8), .completed)
+    snapshot("share-photo-recovered")
+    app.terminate()
+    // Re-block the same endpoint after the app has persisted its preview.
+    control("share-photo", ["reopen": id])
+    launch(requireFirstFixture: false)
+    openShare()
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: photoReady, object: export)], timeout: 5), .completed)
+    snapshot("share-previously-loaded-photo")
+  }
+
 }

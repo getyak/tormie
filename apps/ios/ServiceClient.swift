@@ -1133,6 +1133,12 @@ struct ServiceClient: Sendable {
     if Task.isCancelled { try? FileManager.default.removeItem(at: result); throw CancellationError() }
     return result
   }
+  func ownedPreviewBytes(asset: ServiceAsset, owner: WorkspaceIdentity) async throws -> Data {
+    guard token != nil, expectedUserID == owner.userID,
+      try WorkspaceIdentity(baseURL: baseURL, userID: owner.userID) == owner
+    else { throw WorkspaceError.notAuthenticated }
+    return try await previewBytes(asset: asset, rendition: true)
+  }
   /// Automatic image previews use a bounded, memory-only reader. Original export keeps `bytes`.
   func previewBytes(asset: ServiceAsset, maximumBytes: Int = 8 * 1024 * 1024, rendition: Bool = false) async throws -> Data {
     guard asset.mimeType?.lowercased().hasPrefix("image/") == true else {

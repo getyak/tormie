@@ -2,6 +2,9 @@ import CoreGraphics
 import CryptoKit
 import Foundation
 import ImageIO
+#if os(iOS)
+import UIKit
+#endif
 
 struct MediaPreviewKey: Hashable, Sendable {
   let ownerKey: String
@@ -139,7 +142,14 @@ enum MediaPreviewDecoder {
 }
 
 actor MediaPreviewCache {
-  static let shared = MediaPreviewCache(diskDirectory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("TormieImagePreviews-v1", isDirectory: true))
+  static let shared = MediaPreviewCache(
+    diskDirectory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+      .appendingPathComponent("TormieImagePreviews-v1", isDirectory: true),
+    legacyDirectory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+      .appendingPathComponent("TormieImagePreviews-v1", isDirectory: true))
+  // A 1200px RGBA PNG can exceed 3 MiB with its JSON/base64 envelope.
+  private static let maximumDiskEntryBytes = 8 * 1024 * 1024
+
   struct Statistics: Sendable {
     let entryCount: Int
     let totalBytes: Int
@@ -162,15 +172,18 @@ actor MediaPreviewCache {
   private var activeKeys = Set<MediaPreviewKey>()
   private let maximumConcurrentLoads: Int
   private let diskDirectory: URL?
+  private let legacyDirectory: URL?
   private let diskBudget: Int
   private var ownerGenerations: [String: UInt64] = [:]
   private var waiters: [Waiter] = []
 
   init(byteBudget: Int = 16 * 1024 * 1024, maximumDownloadBytes: Int = 8 * 1024 * 1024,
-    maximumConcurrentLoads: Int = 3, diskDirectory: URL? = nil, diskBudget: Int = 64 * 1024 * 1024) {
+    maximumConcurrentLoads: Int = 3, diskDirectory: URL? = nil, legacyDirectory: URL? = nil,
+    diskBudget: Int = 128 * 1024 * 1024) {
     self.maximumConcurrentLoads = max(1, min(3, maximumConcurrentLoads))
     self.diskDirectory = diskDirectory
-    self.diskBudget = max(0, min(diskBudget, 64 * 1024 * 1024))
+    self.legacyDirectory = legacyDirectory
+    self.diskBudget = max(0, min(diskBudget, 128 * 1024 * 1024))
     self.byteBudget = max(0, min(byteBudget, 16 * 1024 * 1024))
     self.maximumDownloadBytes = max(1, min(maximumDownloadBytes, 8 * 1024 * 1024))
   }
@@ -179,24 +192,33 @@ actor MediaPreviewCache {
   }
   func thumbnail(for key: MediaPreviewKey, fetch: @Sendable () async throws -> Data) async throws -> MediaThumbnail {
     try Task.checkCancellation()
-    if let cached = cached(key) { return cached }
+    if let cached = cachedThumbnail(key) { return cached }
     let generation = ownerGenerations[key.ownerKey, default: 0]
     try await acquireLoad(key)
     defer { releaseLoad(key) }
     guard generation == ownerGenerations[key.ownerKey, default: 0] else { throw CancellationError() }
     try Task.checkCancellation()
-    if let cached = cached(key) { return cached }
-    if let disk = readDisk(key) {
-      retain(disk, for: key)
-      return disk
-    }
+    if let cached = cachedThumbnail(key) { return cached }
     let original = try await fetch()
     try Task.checkCancellation()
     guard generation == ownerGenerations[key.ownerKey, default: 0] else { throw CancellationError() }
     guard original.count <= maximumDownloadBytes else { throw PreviewReadError.tooLarge }
     let thumbnail = try MediaPreviewDecoder.thumbnail(from: original)
     try Task.checkCancellation()
-    writeDisk(thumbnail, for: key)
+    _ = writeDisk(thumbnail, for: key)
+    retain(thumbnail, for: key)
+    return thumbnail
+  }
+  private func cachedThumbnail(_ key: MediaPreviewKey) -> MediaThumbnail? {
+    if let memory = cached(key) { return memory }
+    guard diskBudget > 0 else { return nil }
+    if let disk = readDisk(diskURL(key, directory: diskDirectory)) {
+      retain(disk, for: key)
+      return disk
+    }
+    let legacy = diskURL(key, directory: legacyDirectory)
+    guard let thumbnail = readDisk(legacy) else { return nil }
+    if writeDisk(thumbnail, for: key), let legacy { try? FileManager.default.removeItem(at: legacy) }
     retain(thumbnail, for: key)
     return thumbnail
   }
@@ -246,38 +268,40 @@ actor MediaPreviewCache {
   private func digest(_ value: String) -> String {
     SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
   }
-  private func diskURL(_ key: MediaPreviewKey) -> URL? {
-    diskDirectory?.appendingPathComponent(digest(key.ownerKey), isDirectory: true)
+  private func diskURL(_ key: MediaPreviewKey, directory: URL?) -> URL? {
+    directory?.appendingPathComponent(digest(key.ownerKey), isDirectory: true)
       .appendingPathComponent(digest(key.assetID + ":" + key.versionHash) + ".json")
   }
-  private func readDisk(_ key: MediaPreviewKey) -> MediaThumbnail? {
-    guard let url = diskURL(key),
-      let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-      size > 0, size <= 3 * 1024 * 1024,
+  private func readDisk(_ url: URL?) -> MediaThumbnail? {
+    guard let url, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+      size > 0, size <= Self.maximumDiskEntryBytes,
       let data = try? Data(contentsOf: url),
       let value = try? JSONDecoder().decode(MediaThumbnail.self, from: data),
-      value.data.count <= maximumDownloadBytes,
-      let verified = try? MediaPreviewDecoder.thumbnail(from: value.data) else { return nil }
+      let verified = try? MediaPreviewDecoder.thumbnail(from: value.data),
+      verified.pixelWidth == value.pixelWidth, verified.pixelHeight == value.pixelHeight else { return nil }
     try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
-    return verified
+    return value
   }
-  private func writeDisk(_ thumbnail: MediaThumbnail, for key: MediaPreviewKey) {
-    guard diskBudget > 0, let url = diskURL(key),
-      let data = try? JSONEncoder().encode(thumbnail), data.count <= diskBudget else { return }
+  private func writeDisk(_ thumbnail: MediaThumbnail, for key: MediaPreviewKey) -> Bool {
+    guard let diskDirectory, let url = diskURL(key, directory: diskDirectory),
+      let data = try? JSONEncoder().encode(thumbnail),
+      data.count <= min(diskBudget, Self.maximumDiskEntryBytes) else { return false }
     let manager = FileManager.default
     do {
       try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
         attributes: [.posixPermissions: 0o700])
-      try data.write(to: url, options: .atomic)
-      try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-      #if os(iOS)
-      try manager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
-      #endif
-      var root = diskDirectory!
+      var root = diskDirectory
       var values = URLResourceValues(); values.isExcludedFromBackup = true
       try root.setResourceValues(values)
+      #if os(iOS)
+      try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      #else
+      try data.write(to: url, options: .atomic)
+      #endif
+      try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
       trimDisk()
-    } catch { /* A cache failure never loses an original or fails display. */ }
+      return true
+    } catch { return false }
   }
   private func trimDisk() {
     guard let diskDirectory,
@@ -298,8 +322,26 @@ actor MediaPreviewCache {
     for key in entries.keys.filter({ $0.ownerKey == ownerKey }) {
       if let value = entries.removeValue(forKey: key) { totalBytes -= value.thumbnail.data.count }
     }
-    if let directory = diskDirectory?.appendingPathComponent(digest(ownerKey), isDirectory: true) {
-      try? FileManager.default.removeItem(at: directory)
+    for root in [diskDirectory, legacyDirectory].compactMap({ $0 }) {
+      try? FileManager.default.removeItem(at: root.appendingPathComponent(digest(ownerKey), isDirectory: true))
     }
   }
 }
+
+#if os(iOS)
+extension MediaPreviewCache {
+  static func displayImage(asset: ServiceAsset, owner: WorkspaceIdentity, client: ServiceClient?) async throws -> UIImage {
+    let key = MediaPreviewKey(identity: owner, asset: asset)
+    let thumbnail = try await shared.thumbnail(for: key) {
+      guard let client else { throw MediaPreviewError.unavailable }
+      return try await client.ownedPreviewBytes(asset: asset, owner: owner)
+    }
+    let decoded = await Task.detached(priority: .utility) {
+      UIImage(data: thumbnail.data)?.preparingForDisplay()
+    }.value
+    try Task.checkCancellation()
+    guard let decoded else { throw MediaPreviewError.invalidImage }
+    return decoded
+  }
+}
+#endif

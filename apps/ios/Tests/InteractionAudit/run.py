@@ -170,6 +170,13 @@ def prepare(root, revision, phase):
     for name in names:
         text = source_text(name, revision)
         text = text.replace('@Environment(\\.accessibilityReduceMotion) private var reduceMotion', 'private var reduceMotion: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_REDUCE_MOTION"] == "1" || UIAccessibility.isReduceMotionEnabled }')
+        if name == 'LiveSheets.swift':
+            # Feed the generated photo to the same staging path as Files/Photos.
+            text = text.replace('if startWithPhotos {\n', """if ProcessInfo.processInfo.environment["TORMIE_QA_IMPORT_PHOTO"] == "1",
+          stagedAttachment == nil {
+          await attach(URL(fileURLWithPath: QAMetrics.root + "/synthetic-image.png"))
+        } else if startWithPhotos {
+""", 1)
         if name == 'LiveRecordCard.swift':
             text = text.replace('private func setExpansion(_ next: Bool) {', 'private func setExpansion(_ next: Bool) {\n    QAMetrics.mark("set-expansion", ["id": record.id, "old": expanded, "next": next])')
             text = text.replace('longPressedAt = ProcessInfo.processInfo.systemUptime', 'QAMetrics.mark("card-long-press", ["id": record.id]); longPressedAt = ProcessInfo.processInfo.systemUptime')
@@ -293,6 +300,10 @@ def prepare(root, revision, phase):
     assets.mkdir(exist_ok=True)
     for name in ['app-icon', 'idle', 'wave', 'listening', 'thinking', 'saved', 'rest', 'photo']:
         shutil.copy2(REPO / 'design/assets/tormie' / f'{name}.png', assets / f'{name}.png')
+    fonts = assets / 'Fonts'
+    fonts.mkdir(exist_ok=True)
+    for font in (REPO / 'design/fonts').glob('*.ttf'):
+        shutil.copy2(font, fonts / font.name)
     project = {
         'name': 'InteractionQA', 'options': {'deploymentTarget': {'iOS': '26.0'}},
         'settings': {'base': {'SWIFT_VERSION': '5.0', 'CODE_SIGNING_ALLOWED': 'NO', 'SWIFT_OPTIMIZATION_LEVEL': '-O', 'SWIFT_COMPILATION_MODE': 'wholemodule'}},
