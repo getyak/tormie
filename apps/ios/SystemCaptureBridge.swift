@@ -36,7 +36,7 @@ import Observation
     SystemRecordingCoordinator.shared.accountWillChange()
     RecordReminders.shared.invalidate()
     resetDelivery()
-    context = nil; route = nil; routeQueue.clear(); notice = nil
+    context = nil; route = nil; routeQueue.clear(); notice = nil; error = nil
     do { try SystemCaptureJournal.live().deactivate() }
     catch SystemCaptureError.unavailable { /* Historical prototype has no group entitlement. */ }
     catch { self.error = "Quick capture could not be closed. Open Tormie again before using system capture." }
@@ -55,7 +55,7 @@ import Observation
     deliveringID = nil; failedID = nil; nextRetry = .distantPast
     replacePending([])
   }
-  func resume(_ store: WorkspaceStore) async {
+  func resume(_ store: WorkspaceStore, awaitingDelivery: Bool = false) async {
     let owner = store.identity, session = store.writingSessionID
     for attempt in 0..<5 {
       guard !Task.isCancelled, store.identity == owner, store.writingSessionID == session else { return }
@@ -72,6 +72,7 @@ import Observation
         retryPending()
         for next in try journal.takeRoutes(context: active) { try routeQueue.enqueue(next) }
         nextRoute()
+        if awaitingDelivery { await drainTask?.value }
         return
       } catch SystemCaptureError.signIn {
         return
