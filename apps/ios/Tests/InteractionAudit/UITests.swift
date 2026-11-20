@@ -603,8 +603,7 @@ import XCTest
   }
   func test10ImageAndReferenceControls() {
     launch()
-    let preview = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label == %@",
-      "record-image-" + id, "Image preview")).firstMatch
+    let preview = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Image preview")).firstMatch
     for _ in 0..<3 { if preview.exists { break }; app.swipeUp(velocity: .slow) }
     XCTAssertTrue(preview.waitForExistence(timeout: 10))
     for _ in 0..<3 where !preview.isHittable { app.swipeUp(velocity: .slow) }
@@ -2523,7 +2522,8 @@ import XCTest
       .matching(NSPredicate(format: "identifier BEGINSWITH %@", "pending-record-")).firstMatch
     XCTAssertTrue(pending.waitForExistence(timeout: 8))
     let id = String(pending.identifier.dropFirst("pending-record-".count))
-    let preview = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Image preview")).firstMatch
+    let preview = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label == %@",
+      "record-image-" + id, "Image preview")).firstMatch
     XCTAssertTrue(preview.waitForExistence(timeout: 5), "The record shows its photo while its write is held")
     snapshot("saved-local-photo")
     let menu = app.buttons["record-more-" + id]
