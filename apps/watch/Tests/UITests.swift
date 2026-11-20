@@ -11,8 +11,9 @@ import XCTest
     app.launch()
     XCTAssertTrue(app.buttons["watch-check-connection"].waitForExistence(timeout: 15))
     XCTAssertFalse(app.buttons["watch-record"].exists)
-    let guidance = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'keep Tormie open' AND label CONTAINS 'Check connection'")).firstMatch
+    let guidance = app.staticTexts["watch-connection-guidance"]
     XCTAssertTrue(guidance.isHittable)
+    XCTAssertTrue(guidance.label.contains("Sign in"))
     XCTAssertLessThanOrEqual(guidance.frame.maxY, app.buttons["watch-check-connection"].frame.minY - 2)
     capture("watch-connect")
   }
