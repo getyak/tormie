@@ -6,10 +6,12 @@ import { createCaptureEditor } from '../web/capture-editor.mjs';
 // actual Vditor; this harness checks ownership and IME takeover ordering.
 function harness() {
   class Element {
-    constructor() { this.children=[]; this.handlers={}; this.isConnected=true; this.value=''; this.selectionStart=0; this.selectionEnd=0; }
+    constructor(tag='div') { this.nodeName=tag.toUpperCase(); this.children=[]; this.handlers={}; this.isConnected=true; this.value=''; this.selectionStart=0; this.selectionEnd=0; }
+    get childNodes() { return this.children; }
+    get firstChild() { return this.children[0]; }
     append(...nodes) { this.children.push(...nodes); for (const node of nodes) node.parentElement=this; }
-    setAttribute() {} addEventListener(name,fn) { this.handlers[name]=fn; }
-    replaceWith(node) { this.replacement=node; } replaceChildren() { this.children=[]; }
+    setAttribute() {} toggleAttribute() {} addEventListener(name,fn) { this.handlers[name]=fn; }
+    replaceWith(node) { this.replacement=node; } replaceChildren(...nodes) { this.children=[]; this.append(...nodes); }
     remove() { this.isConnected=false; } contains(node) { return this===node || this.children.some(child=>child.contains(node)); }
     focus() { document.activeElement=this; }
     setSelectionRange(start,end) { this.selectionStart=start; this.selectionEnd=end; }
@@ -18,10 +20,17 @@ function harness() {
   const instances=[];
   class Live {
     constructor(element,options) { this.options=options; this.value=options.value; this.vditor={ir:{element:new Element()}}; instances.push(this); }
-    setValue(value) { this.value=value; } getValue() { return this.value; } destroy() { this.destroyed=true; }
+    setValue(value) {
+      this.value=value;
+      const line=new Element('p');
+      line.append(new Element(value ? '#text' : 'br'));
+      this.vditor.ir.element.replaceChildren(line);
+    }
+    getValue() { return this.value; } destroy() { this.destroyed=true; }
   }
-  const saved={document:globalThis.document,window:globalThis.window};
-  globalThis.document={createElement:()=>new Element()}; globalThis.window={Vditor:Live,Lute:{},VditorI18n:{}};
+  const saved={document:globalThis.document,window:globalThis.window,MutationObserver:globalThis.MutationObserver};
+  globalThis.document={createElement:tag=>new Element(tag)}; globalThis.window={Vditor:Live,Lute:{},VditorI18n:{}};
+  globalThis.MutationObserver=class { observe() {} disconnect() {} };
   let owner={key:'a',generation:1}; const changes=[];
   const editor=createCaptureEditor({owner:()=>owner,change:value=>changes.push(value),save(){},modeChanged(){}});
   const slot=new Element(); editor.mount(slot,owner,'Earlier source');

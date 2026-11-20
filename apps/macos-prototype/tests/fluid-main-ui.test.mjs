@@ -119,7 +119,10 @@ for(const engine of [chromium,webkit]) {
     const {page,state,errors,mutations}=await fixture(t,engine);
     const editor=page.getByRole('textbox',{name:'New record',exact:true});
     await editor.focus();
-    assert.equal(await page.locator('.capture').evaluate(node=>getComputedStyle(node).borderTopColor),'rgb(139, 164, 125)');
+    assert.deepEqual(await page.locator('.capture').evaluate(node=>{
+      const style=getComputedStyle(node);
+      return [style.borderTopColor,style.boxShadow];
+    }),['rgb(124, 148, 120)','none']);
     const empty=await page.locator('.capture').boundingBox();
     const text=Array.from({length:44},(_,i)=>`Synthetic paragraph ${i}. 你好 🦦 — an original thought with room to grow.`).join('\n\n');
     await editor.fill(text);

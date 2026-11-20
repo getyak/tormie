@@ -335,7 +335,7 @@
 .native #app:where(:not(.common-desktop-root)) > .topbar .window-actions { align-self:flex-start; }
 #app:where(:not(.common-desktop-root)) .shell.desktop-surface .sidebar { background:#f9faf7; }
 #app:where(:not(.common-desktop-root)) .shell.desktop-surface { --desktop-canvas:#f5f7f1; }
-#app:where(:not(.common-desktop-root)) .shell.desktop-surface .capture:focus-within { border-color:#8ba47d; box-shadow:0 0 0 1px #8ba47d33; }
+#app:where(:not(.common-desktop-root)) .shell.desktop-surface .capture:focus-within { border-color:#7c9478; box-shadow:none; }
 #app:where(:not(.common-desktop-root)) .shell .sidebar .nav > button { color:#65725d; }
 #app:where(:not(.common-desktop-root)) .shell .sidebar .nav > button > svg { color:#87937e; }
 #app:where(:not(.common-desktop-root)) .shell .sidebar .nav > button.selected { background:#edf2e7; color:#4c6440; }

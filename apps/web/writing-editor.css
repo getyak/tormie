@@ -181,3 +181,27 @@
 
 .capture textarea,
 .reply-composer textarea { font-size: var(--writing-size); line-height: var(--writing-leading); }
+
+/* The system owns the pointer, insertion point and selection. The hint follows
+   the opening line independently of the editable document. */
+.capture-live .vditor-ir .vditor-reset[contenteditable="true"] {
+  position: relative;
+}
+.capture-live .vditor-ir .vditor-reset[data-writing-empty]::before {
+  content: attr(aria-placeholder);
+  content: attr(aria-placeholder) / "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  font: inherit;
+  color: var(--writing-muted);
+  pointer-events: none;
+  user-select: none;
+}
+.capture-live .vditor-reset[contenteditable="true"],
+.capture-editor > textarea,
+.reply-composer > textarea {
+  cursor: text;
+  caret-color: var(--accent, #425c48);
+}
+.capture-editor > textarea::placeholder { color: var(--writing-muted); }
