@@ -174,7 +174,7 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
 
 // Each case gets the actual served workspace, a fresh synthetic owner and an
 // isolated persistent profile, so a prior owner's provisional keys cannot help it.
-async function reviewWorkspace(t,{legacy=false}={}) {
+async function reviewWorkspace(t,{legacy=false,desktop=false}={}) {
  const [{createPreviewServer},{createApplication},{configuration}]=await Promise.all([import('../../scripts/serve.mjs'),import('../../server/http.mjs'),import('../../server/config.mjs')]);
  const dir=await mkdtemp(join(tmpdir(),'tormie-card-review-'));
  const app=createApplication({config:configuration({TORMIE_DATA_DIR:dir,TORMIE_AI_PROVIDER:'none'}),fetchImpl:()=>{throw Error('Unexpected provider call');}});
@@ -188,11 +188,11 @@ async function reviewWorkspace(t,{legacy=false}={}) {
  const note=text=>app.store.createRecord(owner,{text},randomUUID());
  const a=note('Synthetic review anchor'),b=note('Synthetic peer choice');
  browser=await chromium.launchPersistentContext(join(dir,'browser'),{viewport:{width:1280,height:900},serviceWorkers:'block'});
- const page=await browser.newPage();await legacyShell(page);page.setDefaultTimeout(5000);
+ const page=await browser.newPage();if(!desktop)await legacyShell(page);page.setDefaultTimeout(5000);
  if(legacy)await page.route('**/api/v1/config',async route=>{const response=await route.fetch(),value=await response.json();delete value.capabilities.desktop_application;delete value.capabilities.conversation_contexts;delete value.capabilities.conversation_context_management;await route.fulfill({response,json:value});});
  await browser.addCookies([{name:'tormie_session',value:bearer,url:origin}]);
  const writes=[];page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/api/v1/messages')writes.push({body:r.postDataJSON(),key:r.headers()['idempotency-key']});});
- await page.goto(origin);await page.locator('[data-card-menu]').first().waitFor();
+ await page.goto(origin);await page.locator(desktop?'[data-desktop-menu]':'[data-card-menu]').first().waitFor();
  const msg=page.getByLabel('Message',{exact:true});
  const openMenu=async()=>{await page.locator('[data-card-menu="'+a.id+'"]').click();};
  const discuss=async()=>{await openMenu();await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();await msg.waitFor();await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));};
@@ -409,4 +409,43 @@ test('previous service keeps an unsupported Reply draft and exact audio Retry ma
  await sent.locator('blockquote').waitFor();assert.equal(await sent.locator('blockquote').textContent(),daily.text);
  assert.deepEqual(writes,['/api/v1/messages']);
  assert.equal(f.writes[0].body.reply_to_message_id,daily.id);assert.equal(f.writes[0].body.text,'Keep the exact selection');
+});
+
+test('the desktop note menu attaches a draft to the primary conversation without opening a discussion',async t=>{
+ const f=await reviewWorkspace(t,{desktop:true});
+ const select=async note=>{
+  await f.page.locator('[data-desktop-menu="'+note.id+'"]').click();
+  await f.page.getByRole('menuitem',{name:'Reference in conversation',exact:true}).click();
+  await f.page.locator('.conversation-reference').getByText(note.text,{exact:true}).waitFor();
+ };
+ await select(f.a);
+ await f.page.locator("[data-desktop-route=notes]").click();
+ await select(f.b);
+ await f.page.locator('.conversation-reference').getByText(f.a.text,{exact:true}).waitFor();
+ assert.equal(f.writes.length,0);
+ assert.equal(f.app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE kind='card'").get().n,0);
+ await f.msg.fill('Compare both exact notes.');
+ await f.page.getByRole('button',{name:'Send',exact:true}).click();
+ await f.page.locator('[data-account-messages]').getByText('Compare both exact notes.',{exact:true}).waitFor();
+ assert.equal(f.writes.length,1);
+ assert.equal(f.writes[0].body.conversation_id,f.app.store.primaryConversation(f.owner).id);
+ assert.deepEqual(f.writes[0].body.sources.map(source=>[source.record_id,source.version]),[[f.a.id,1],[f.b.id,1]]);
+});
+
+test('pinning the latest note from the version chooser resumes the prior card discussion',async t=>{
+ const f=await reviewWorkspace(t);
+ const first=await f.request('/messages','POST',{text:'Original discussion',card_context:{record_id:f.a.id,version:1},request_ai:false});
+ await f.request('/records/'+f.a.id,'PATCH',{text:'New synthetic version',expected_version:1});
+ await f.page.reload();
+ await f.page.locator('[data-card-menu="'+f.a.id+'"]').click();
+ await f.page.getByRole('menuitem',{name:'Discuss',exact:true}).click();
+ await f.page.getByText('The existing discussion is anchored to version 1. You opened version 2.').waitFor();
+ assert.equal(f.writes.length,0);
+ await f.page.getByRole('button',{name:'Pin version 2 in existing discussion'}).click();
+ await f.page.locator('[data-account-messages]').getByText('Original discussion',{exact:true}).waitFor();
+ const {context}=await f.request('/conversations/'+first.conversation.id+'/context');
+ assert.equal(context.anchor.version,1);
+ assert.deepEqual(context.sources.map(source=>source.version),[2]);
+ assert.equal(f.writes.length,0);
+ assert.equal(f.app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE kind='card'").get().n,1);
 });
