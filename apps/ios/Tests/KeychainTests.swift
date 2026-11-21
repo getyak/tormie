@@ -117,7 +117,8 @@ import Foundation
       await verifiedWorkspace.configure()
       guard verifiedWorkspace.session?.user.id == user.id, verifiedWorkspace.state?.identity == identity,
         try audioStore.recoverable(identity: verifiedWorkspace.state!.identity).first?.id == draft.id,
-        verifiedWorkspace.config == nil, verifiedWorkspace.error != nil
+        verifiedWorkspace.config == nil, verifiedWorkspace.workspaceRefreshIssue != nil,
+        verifiedWorkspace.workspaceActionError == nil
       else {
         print(
           "FAIL Offline startup did not restore the authenticated owner needed to recover audio")
@@ -186,7 +187,8 @@ import Foundation
             }
           } else if token == "synthetic-service-restart" {
             guard returning.session?.accessToken == token, returning.records.count == 1,
-              returning.error != nil, try onlineVault.read()?.accessToken == token else {
+              returning.workspaceRefreshIssue != nil, returning.workspaceActionError == nil,
+              try onlineVault.read()?.accessToken == token else {
               print("FAIL Temporary service failure discarded the saved sign-in")
               exit(1)
             }
