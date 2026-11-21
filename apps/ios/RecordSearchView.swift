@@ -34,7 +34,12 @@ private struct NoteSearchSelection: Hashable {
 struct LiveSearch: View {
   let store: WorkspaceStore
   let epoch: UUID?
-  let onReference: (ServiceRecord) -> Void
+  enum Destination {
+    case browse(onReference: (ServiceRecord) -> Void)
+    case choose(onSelect: (ServiceRecord) -> Void)
+  }
+
+  let destination: Destination
   @Environment(\.dismiss) private var dismiss
   @Environment(\.calendar) private var calendar
   @Environment(\.timeZone) private var timeZone
@@ -55,6 +60,10 @@ struct LiveSearch: View {
   @State private var moreRequest: PageRequest?
 
   private var ownsSearch: Bool { epoch != nil && store.connectionOwnerEpoch == epoch }
+  private var choosingSource: Bool { if case .choose = destination { true } else { false } }
+  private func showsRecord(_ record: ServiceRecord) -> Bool {
+    !store.searchDeletedRecordIDs.contains(record.id) && (!choosingSource || record.version > 0)
+  }
   private var request: NoteSearchRequest { NoteSearchRequest(query: RecordSearchHit.query(query), filter: filter) }
   private var visibleTag: String? { store.recordTagScope.selectedTag }
   private var queuedRecords: [ServiceRecord] {
@@ -83,7 +92,9 @@ struct LiveSearch: View {
           RecordSearchFilters(filter: $filter, currentTag: visibleTag)
         }
         .navigationDestination(item: $selected) { selection in
-          RecordSearchReader(store: store, epoch: epoch, snapshot: selection.record, onReference: onReference)
+          if case .browse(let onReference) = destination {
+            RecordSearchReader(store: store, epoch: epoch, snapshot: selection.record, onReference: onReference)
+          }
         }
       }
     }
@@ -240,10 +251,8 @@ struct LiveSearch: View {
     guard !ids.isEmpty else { return [] }
     let owned = (store.records + queuedRecords)
       .filter { ids.contains($0.id) }
-    return ids.compactMap { id in
-      guard !store.searchDeletedRecordIDs.contains(id) else { return nil }
-      return owned.first { $0.id == id } ?? recentRemote[id]
-    }
+    let recent = ids.compactMap { id in owned.first { $0.id == id } ?? recentRemote[id] }
+    return recent.filter(showsRecord)
   }
 
   @ViewBuilder private var searchResults: some View {
@@ -292,21 +301,28 @@ struct LiveSearch: View {
     let queued = RecordSearchHit.local(RecordMerge.apply(existing: queuedRecords, incoming: acknowledged),
       query: request.query, filter: filter, cutoff: filter.cutoff(in: searchCalendar), excluding: deleted)
     return (queued.filter { !syncedIDs.contains($0.id) } + synced)
-      .filter { !deleted.contains($0.id) }
+      .filter(showsRecord)
   }
 
   private func hitRow(_ record: ServiceRecord, query: String) -> some View {
     let hit = RecordSearchHit(record, query: query)
     return VStack(spacing: 0) {
       Button {
+        guard ownsSearch, showsRecord(record) else { return }
         searchFocused = false
-        if record.version > 0 { recentRemote[record.id] = record }
-        selected = NoteSearchSelection(record: record)
-        Task { await store.rememberSearch(query: query, openedID: record.id, epoch: epoch) }
+        switch destination {
+        case .browse:
+          if record.version > 0 { recentRemote[record.id] = record }
+          selected = NoteSearchSelection(record: record)
+          Task { await store.rememberSearch(query: query, openedID: record.id, epoch: epoch) }
+        case .choose(let onSelect):
+          Task { await store.rememberSearch(query: query, epoch: epoch) }
+          onSelect(record)
+        }
       } label: {
         RecordSearchRow(hit: hit, query: query)
       }.buttonStyle(.plain)
-        .accessibilityHint("Opens this note")
+        .accessibilityHint(choosingSource ? "Selects this note" : "Opens this note")
         .accessibilityIdentifier("record-search-hit-" + record.id)
       Divider().padding(.leading, 44).accessibilityHidden(true)
     }
