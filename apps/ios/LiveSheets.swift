@@ -418,114 +418,6 @@ struct LiveVoiceSheet: View {
   }
 
 }
-struct LiveSearch: View {
-  @Bindable var store: WorkspaceStore
-  var onSelect: (ServiceRecord) -> Void
-  @Environment(\.dismiss) private var dismiss
-  @State private var results: [ServiceRecord] = []
-  @State private var cursor: String?
-  @State private var busy = true
-  @State private var query = ""
-  @State private var completedQuery: String?
-  @State private var error: String?
-  @FocusState private var searchFocused: Bool
-  var body: some View {
-    NavigationStack {
-      List {
-        if let error, !results.isEmpty, completedQuery == query {
-          WorkspaceStateView(
-            kind: .error, title: "Search didn’t finish", message: error, compact: true,
-            actionTitle: "Try again", action: { Task { await search(more: false) } })
-            .listRowSeparator(.hidden)
-        }
-        ForEach(results) { record in
-          Button {
-            onSelect(record)
-          } label: {
-            VStack(alignment: .leading, spacing: 8) {
-              Text(record.text.isEmpty ? "Attachment" : record.text).font(.body).lineLimit(4)
-              Text(String(record.capturedAt.prefix(10)) + " · " + (record.meta?.source ?? "record"))
-                .font(.caption).foregroundStyle(.secondary)
-            }.padding(.vertical, 8)
-          }.buttonStyle(.plain)
-        }
-        if cursor != nil {
-          if busy || completedQuery != query {
-            WorkspaceStateView(
-              kind: .loading,
-              title: completedQuery == query ? "Loading more results…" : "Searching…", compact: true)
-              .listRowSeparator(.hidden)
-          } else {
-            Button("Load more results") { Task { await search(more: true) } }
-          }
-        }
-      }.listStyle(.plain).overlay {
-        if results.isEmpty {
-          if busy || completedQuery != query {
-            WorkspaceStateView(kind: .loading, title: "Searching…")
-          } else if let error {
-            WorkspaceStateView(
-              kind: .error, title: "Search didn’t finish", message: error,
-              actionTitle: "Try again", action: { Task { await search(more: false) } })
-          } else {
-            WorkspaceStateView(
-              kind: .empty,
-              title: query.isEmpty ? "No records yet" : "No matching records",
-              message: query.isEmpty
-                ? "Your saved records will appear here."
-                : "Try another word or tag from your original records.")
-          }
-        }
-      }.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search original words or tags")
-        .searchPresentationToolbarBehavior(.avoidHidingContent)
-        .searchFocused($searchFocused)
-        .textInputAutocapitalization(.never).autocorrectionDisabled()
-        .onAppear { searchFocused = true }
-        .navigationTitle("Search records").navigationBarTitleDisplayMode(.inline).toolbar {
-          ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
-        }.task(id: query) {
-          busy = true
-          do {
-            try await Task.sleep(for: .milliseconds(300))
-            try Task.checkCancellation()
-            await search(more: false)
-          } catch {}
-        }
-    }
-  }
-  private func search(more: Bool) async {
-    let originalQuery = query
-    let tag = store.recordTagScope.selectedTag
-    let owner = store.identity
-    guard let client = store.client else {
-      busy = false
-      completedQuery = originalQuery
-      error = "Search is unavailable. Please try again."
-      return
-    }
-    busy = true
-    error = nil
-    defer {
-      if !Task.isCancelled, query == originalQuery {
-        completedQuery = originalQuery
-        busy = false
-      }
-    }
-    do {
-      let page = try await client.records(cursor: more ? cursor : nil, query: originalQuery, tag: tag)
-      guard !Task.isCancelled, RecordTags.same(query, originalQuery), store.identity == owner,
-        RecordTags.same(store.recordTagScope.selectedTag ?? "", tag ?? "") else { return }
-      if let tag, !RecordTags.same(page.tagScope ?? "", tag) {
-        error = "This service doesn’t support tag filtering yet. Return to Records to search cached notes."
-        if !more { results = []; cursor = nil }
-        return
-      }
-      results = more ? results + page.records : page.records
-      cursor = page.nextCursor
-      error = nil
-    } catch { if !Task.isCancelled { self.error = "Search did not finish. Please try again." } }
-  }
-}
 struct LiveRecordDetail: View {
   @Bindable var store: WorkspaceStore
   let record: ServiceRecord
@@ -660,11 +552,9 @@ struct LiveRecordDetail: View {
             }
           }
           if store.detailLoading {
-            WorkspaceStateView(kind: .loading, title: "Loading previous versions…", compact: true)
-          } else if let error = store.detailError {
-            WorkspaceStateView(
-              kind: .error, title: "Couldn’t load previous versions", message: error, compact: true,
-              actionTitle: "Try again", action: { Task { await store.open(record) } })
+            ProgressView().accessibilityLabel("Loading previous versions")
+          } else if store.detailError != nil {
+            WorkspaceRetryControl(title: "Retry version history") { Task { await store.open(record) } }
           }
           if let error = store.error {
             WorkspaceStateView(
@@ -842,7 +732,7 @@ struct LiveAssetView: View {
         LiveImagePreview(client: client, identity: identity, asset: asset, height: 440, adaptive: true, opensViewer: true,
           reloadToken: reloadToken, onFailure: { previewFailed = true })
         if previewFailed {
-          Button("Reload image") { previewFailed = false; reloadToken += 1 }.frame(minHeight: 44)
+          WorkspaceRetryControl(title: "Reload image") { previewFailed = false; reloadToken += 1 }
         }
       } else if asset.mimeType?.hasPrefix("video/") == true {
         ZStack {
@@ -862,11 +752,9 @@ struct LiveAssetView: View {
           Label("Open or export original", systemImage: "square.and.arrow.up").frame(minHeight: 44)
         }
       } else if activeRequest == requestKey, loading {
-        WorkspaceStateView(kind: .loading, title: "Preparing original…", compact: true)
-          .frame(minHeight: 44)
-      } else if activeRequest == requestKey, let error {
-        WorkspaceStateView(kind: .error, title: "Couldn’t open this attachment", message: error,
-          compact: true, actionTitle: "Try again", action: startLoad)
+        ProgressView().frame(minHeight: 44).accessibilityLabel("Preparing original")
+      } else if activeRequest == requestKey, error != nil {
+        WorkspaceRetryControl(title: "Reload attachment", action: startLoad)
       } else {
         Button(action: startLoad) {
           Label("Load original", systemImage: "arrow.down.circle").frame(minHeight: 44)

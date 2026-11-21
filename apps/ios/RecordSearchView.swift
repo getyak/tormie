@@ -1,0 +1,559 @@
+import SwiftUI
+
+private struct NoteSearchRequest: Hashable, Sendable {
+  let query: String
+  let filter: RecordSearchFilter
+  var isIdle: Bool { query.isEmpty && !filter.isActive }
+
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.filter.kind == rhs.filter.kind && lhs.filter.age == rhs.filter.age
+      && RecordTags.same(lhs.filter.tag ?? "", rhs.filter.tag ?? "")
+      && RecordTags.same(lhs.query, rhs.query)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine(filter.kind)
+    hasher.combine(filter.age)
+    hasher.combine(Data((filter.tag ?? "").utf8))
+    hasher.combine(Data(query.utf8))
+  }
+}
+
+private struct NoteSearchSelection: Hashable {
+  let record: ServiceRecord
+  static func == (lhs: Self, rhs: Self) -> Bool { lhs.record.id == rhs.record.id }
+  func hash(into hasher: inout Hasher) { hasher.combine(record.id) }
+}
+
+@MainActor private func searchSystemNotes(in store: WorkspaceStore) -> [ServiceRecord] {
+  let bridge = SystemCaptureBridge.shared
+  guard let owner = store.identity, bridge.context?.account.key == owner.storageKey else { return [] }
+  return bridge.pending.compactMap(\.localRecord)
+}
+
+struct LiveSearch: View {
+  let store: WorkspaceStore
+  let epoch: UUID?
+  let onReference: (ServiceRecord) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.calendar) private var calendar
+  @Environment(\.timeZone) private var timeZone
+  @FocusState private var searchFocused: Bool
+  @State private var query = ""
+  @State private var filter = RecordSearchFilter()
+  @State private var showingFilters = false
+  @State private var selected: NoteSearchSelection?
+  @State private var recentRemote: [String: ServiceRecord] = [:]
+  @State private var queuedDuringSearch: Set<String> = []
+  @State private var local: [ServiceRecord] = []
+  @State private var pages = RecordSearchPages()
+  @State private var activeRequest: NoteSearchRequest?
+  @State private var requestID = UUID()
+  @State private var waitingForRemote = false
+  @State private var remoteIssue = false
+  @State private var reloadRevision = 0
+  @State private var moreRequest: PageRequest?
+
+  private var ownsSearch: Bool { epoch != nil && store.connectionOwnerEpoch == epoch }
+  private var request: NoteSearchRequest { NoteSearchRequest(query: RecordSearchHit.query(query), filter: filter) }
+  private var visibleTag: String? { store.recordTagScope.selectedTag }
+  private var queuedRecords: [ServiceRecord] {
+    RecordMerge.apply(existing: searchSystemNotes(in: store), incoming: store.searchPendingCaptures.map(\.localRecord))
+  }
+  private var searchCalendar: Calendar {
+    var copy = calendar
+    copy.timeZone = timeZone
+    return copy
+  }
+  private var optionsCount: Int {
+    (filter.age == .all ? 0 : 1) + (filter.kind == .all ? 0 : 1) + (filter.tag == nil ? 0 : 1)
+  }
+
+  var body: some View {
+    NavigationStack {
+      if ownsSearch {
+        VStack(spacing: 0) {
+          searchBar
+          Divider().padding(.horizontal, 20)
+          content
+        }
+        .background(Color(.systemBackground))
+        .toolbar(.hidden, for: .navigationBar)
+        .sheet(isPresented: $showingFilters) {
+          RecordSearchFilters(filter: $filter, currentTag: visibleTag)
+        }
+        .navigationDestination(item: $selected) { selection in
+          RecordSearchReader(store: store, epoch: epoch, snapshot: selection.record, onReference: onReference)
+        }
+      }
+    }
+    .onAppear {
+      filter.tag = visibleTag
+      queuedDuringSearch = Set(queuedRecords.map(\.id))
+      searchFocused = true
+    }
+    .onChange(of: queuedRecords.map(\.id)) { previous, next in
+      queuedDuringSearch.formUnion(previous)
+      queuedDuringSearch.formUnion(next)
+    }
+    .onChange(of: store.connectionOwnerEpoch) { _, _ in if !ownsSearch { dismiss() } }
+    .task { await loadRecentlyOpened() }
+    .task(id: SearchTaskKey(request: request, reload: reloadRevision)) {
+      await run(request)
+    }
+    .task(id: PageTaskKey(search: request, page: moreRequest)) {
+      guard let moreRequest, let cursor = pages.cursor, current(moreRequest.search, id: moreRequest.searchID),
+        !waitingForRemote else { return }
+      await load(moreRequest.search, id: moreRequest.searchID, cursor: cursor)
+    }
+  }
+
+  private struct PageRequest: Hashable {
+    let search: NoteSearchRequest
+    let searchID: UUID
+    let id = UUID()
+  }
+
+  private struct PageTaskKey: Hashable {
+    let search: NoteSearchRequest
+    let page: PageRequest?
+  }
+
+  private struct SearchTaskKey: Hashable {
+    let request: NoteSearchRequest
+    let reload: Int
+  }
+
+  private var searchBar: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 10) {
+        Image(systemName: "magnifyingglass").font(.body.weight(.medium))
+          .foregroundStyle(.secondary).accessibilityHidden(true)
+        TextField("Search notes", text: $query)
+          .focused($searchFocused).submitLabel(.search)
+          .textInputAutocapitalization(.never).autocorrectionDisabled()
+          .accessibilityIdentifier("record-search-query")
+          .onSubmit {
+            let term = request.query
+            searchFocused = false
+            Task { await store.rememberSearch(query: term, epoch: epoch) }
+          }
+        if !query.isEmpty {
+          Button {
+            query = ""
+            searchFocused = true
+          } label: {
+            Image(systemName: "xmark.circle.fill").font(.body)
+              .frame(width: 44, height: 44).contentShape(Rectangle())
+          }.buttonStyle(.plain).foregroundStyle(.secondary)
+            .accessibilityLabel("Clear search").accessibilityIdentifier("record-search-clear")
+        }
+      }.padding(.leading, 13).padding(.trailing, query.isEmpty ? 12 : 0)
+        .frame(minHeight: 48)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 15))
+        .frame(maxWidth: .infinity)
+      HStack(spacing: 6) {
+        Button {
+          searchFocused = false
+          showingFilters = true
+        } label: {
+          Label(optionsCount == 0 ? "Filters" : "Filters (\(optionsCount))", systemImage: "line.3.horizontal.decrease")
+            .font(.subheadline.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).foregroundStyle(filter.isActive ? liveGreen : .secondary)
+          .accessibilityIdentifier("record-search-filters")
+        if let tag = filter.tag {
+          Button {
+            filter.tag = nil
+          } label: {
+            HStack(spacing: 4) {
+              Text(tag).lineLimit(1)
+              Image(systemName: "xmark").font(.caption2.weight(.semibold))
+            }.frame(minHeight: 44).padding(.horizontal, 8).contentShape(Rectangle())
+          }.font(.caption).buttonStyle(.plain).foregroundStyle(liveGreen)
+            .accessibilityLabel("Remove tag filter \(tag)")
+        }
+        Spacer(minLength: 8)
+        Button("Done") { dismiss() }.font(.subheadline.weight(.semibold))
+          .frame(minHeight: 44).foregroundStyle(liveGreen)
+          .accessibilityIdentifier("record-search-done")
+      }
+    }.padding(.horizontal, 20).padding(.top, 14)
+  }
+
+  private var content: some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 0) {
+        if request.isIdle {
+          recents
+        } else if activeRequest == request {
+          searchResults
+        } else {
+          progress
+        }
+      }.padding(.horizontal, 20).padding(.vertical, 12)
+    }
+    .scrollDismissesKeyboard(.interactively)
+    .defaultScrollAnchor(.top)
+    .id(request)
+    .accessibilityIdentifier("record-search-results")
+  }
+
+  @ViewBuilder private var recents: some View {
+    let records = recentlyOpened
+    let queries = store.searchHistory.queries
+    if !records.isEmpty || !queries.isEmpty {
+      HStack {
+        Text(records.isEmpty ? "Recent searches" : "Recently opened").font(.subheadline.weight(.semibold))
+          .accessibilityAddTraits(.isHeader)
+        Spacer()
+        Button {
+          recentRemote = [:]
+          Task { await store.clearSearchHistory(epoch: epoch) }
+        } label: {
+          Image(systemName: "trash").frame(width: 44, height: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).foregroundStyle(.secondary)
+          .accessibilityLabel("Clear search history").accessibilityIdentifier("record-search-clear-history")
+      }
+      ForEach(records) { record in hitRow(record, query: "") }
+      if !records.isEmpty && !queries.isEmpty { sectionTitle("Recent searches") }
+      ForEach(queries, id: \.self) { term in
+        Button {
+          query = term
+          searchFocused = true
+        } label: {
+          HStack(spacing: 12) {
+            Image(systemName: "clock").foregroundStyle(.secondary).accessibilityHidden(true)
+            Text(term).lineLimit(2).foregroundStyle(.primary)
+            Spacer()
+            Image(systemName: "arrow.up.left").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+          }.frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+        Divider().padding(.leading, 26).accessibilityHidden(true)
+      }
+    } else {
+      searchState("Search words, tags, or transcripts", symbol: "text.magnifyingglass")
+    }
+  }
+
+  private var recentlyOpened: [ServiceRecord] {
+    let ids = store.searchHistory.openedIDs
+    guard !ids.isEmpty else { return [] }
+    let owned = (store.records + queuedRecords)
+      .filter { ids.contains($0.id) }
+    return ids.compactMap { id in
+      guard !store.searchDeletedRecordIDs.contains(id) else { return nil }
+      return owned.first { $0.id == id } ?? recentRemote[id]
+    }
+  }
+
+  @ViewBuilder private var searchResults: some View {
+    let matches = currentMatches
+    if !matches.isEmpty {
+      HStack {
+        sectionTitle((remoteIssue || waitingForRemote) && pages.records.isEmpty ? "On this iPhone" : "Matches")
+        Spacer()
+        if waitingForRemote { ProgressView().controlSize(.small).accessibilityLabel("Searching more notes") }
+      }
+      ForEach(matches) { record in hitRow(record, query: request.query) }
+    }
+    if remoteIssue {
+      WorkspaceRetryControl(title: matches.isEmpty || !pages.records.isEmpty ? "Retry search" : "Search all notes", symbol: "icloud.slash") {
+        if pages.cursor != nil { requestMore() } else { reloadRevision += 1 }
+      }.accessibilityIdentifier("record-search-retry").padding(.vertical, 5)
+    } else if waitingForRemote && matches.isEmpty {
+      progress
+    } else if !waitingForRemote, pages.cursor != nil {
+      WorkspaceRetryControl(title: matches.isEmpty ? "Search earlier notes" : "More matches", symbol: "arrow.down") {
+        requestMore()
+      }.accessibilityIdentifier("record-search-more").padding(.vertical, 5)
+    } else if matches.isEmpty {
+      searchState("No matching notes", symbol: "magnifyingglass")
+      if filter.isActive {
+        WorkspaceRetryControl(title: "Clear filters", symbol: "line.3.horizontal.decrease") { filter = .init() }
+          .frame(maxWidth: .infinity)
+      }
+    }
+  }
+
+  private func requestMore() {
+    moreRequest = PageRequest(search: request, searchID: requestID)
+  }
+
+  private var currentMatches: [ServiceRecord] {
+    let deleted = store.searchDeletedRecordIDs
+    // Cached results are provisional until the first complete remote pass.
+    let remote = pages.records
+    let fallback = remote.isEmpty && (waitingForRemote || remoteIssue)
+    let synced = fallback ? local : remote
+    let syncedIDs = Set(synced.map(\.id))
+    // A page fetched before an outbox acknowledgement may not contain that
+    // newly synced note. Resolve IDs seen in the outbox against their latest versions.
+    let acknowledged = queuedDuringSearch.isEmpty ? [] : store.records.filter { queuedDuringSearch.contains($0.id) }
+    let queued = RecordSearchHit.local(RecordMerge.apply(existing: queuedRecords, incoming: acknowledged),
+      query: request.query, filter: filter, cutoff: filter.cutoff(in: searchCalendar), excluding: deleted)
+    return (queued.filter { !syncedIDs.contains($0.id) } + synced)
+      .filter { !deleted.contains($0.id) }
+  }
+
+  private func hitRow(_ record: ServiceRecord, query: String) -> some View {
+    let hit = RecordSearchHit(record, query: query)
+    return VStack(spacing: 0) {
+      Button {
+        searchFocused = false
+        if record.version > 0 { recentRemote[record.id] = record }
+        selected = NoteSearchSelection(record: record)
+        Task { await store.rememberSearch(query: query, openedID: record.id, epoch: epoch) }
+      } label: {
+        RecordSearchRow(hit: hit, query: query)
+      }.buttonStyle(.plain)
+        .accessibilityHint("Opens this note")
+        .accessibilityIdentifier("record-search-hit-" + record.id)
+      Divider().padding(.leading, 44).accessibilityHidden(true)
+    }
+  }
+
+  private func sectionTitle(_ title: String) -> some View {
+    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+      .padding(.vertical, 12).accessibilityAddTraits(.isHeader)
+  }
+
+  private func searchState(_ title: String, symbol: String) -> some View {
+    VStack(spacing: 10) {
+      Image(systemName: symbol).font(.title2).foregroundStyle(.tertiary).accessibilityHidden(true)
+      Text(title).font(.subheadline).multilineTextAlignment(.center).foregroundStyle(.secondary)
+    }.frame(maxWidth: .infinity).padding(.vertical, 40)
+  }
+
+  private var progress: some View {
+    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 32).accessibilityLabel("Searching notes")
+  }
+
+  private func loadRecentlyOpened() async {
+    guard ownsSearch, let client = store.client else { return }
+    let alreadyCached = Set(store.records.map(\.id) + queuedRecords.map(\.id))
+    for id in store.searchHistory.openedIDs where !alreadyCached.contains(id) && !store.searchDeletedRecordIDs.contains(id) {
+      guard !Task.isCancelled, ownsSearch, store.searchHistory.openedIDs.contains(id) else { return }
+      guard let detail = try? await client.record(id), detail.record.id == id else { continue }
+      guard !Task.isCancelled, ownsSearch, store.searchHistory.openedIDs.contains(id) else { return }
+      recentRemote[id] = detail.record
+    }
+  }
+
+  private func run(_ next: NoteSearchRequest) async {
+    guard ownsSearch, !Task.isCancelled else { return }
+    let id = UUID()
+    requestID = id
+    activeRequest = next
+    local = []
+    pages = RecordSearchPages()
+    waitingForRemote = !next.isIdle
+    remoteIssue = false
+    guard !next.isIdle else { return }
+    let cached = store.records
+    let deleted = store.searchDeletedRecordIDs
+    let cutoff = next.filter.cutoff(in: searchCalendar)
+    let matches = await Self.matchCache(cached, next, cutoff, deleted)
+    guard current(next, id: id) else { return }
+    local = matches
+    do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+    await load(next, id: id, cursor: nil)
+  }
+
+  private nonisolated static func matchCache(_ records: [ServiceRecord], _ key: NoteSearchRequest,
+    _ cutoff: Date?, _ deleted: Set<String>) async -> [ServiceRecord] {
+    RecordSearchHit.local(records, query: key.query, filter: key.filter, cutoff: cutoff, excluding: deleted)
+  }
+
+  private func current(_ next: NoteSearchRequest, id: UUID) -> Bool {
+    !Task.isCancelled && ownsSearch && request == next && requestID == id
+  }
+
+  private func load(_ next: NoteSearchRequest, id: UUID, cursor: String?) async {
+    guard current(next, id: id) else { return }
+    waitingForRemote = true
+    remoteIssue = false
+    defer {
+      if requestID == id, ownsSearch { waitingForRemote = false }
+    }
+    guard let client = store.client else { remoteIssue = true; return }
+    let cutoff = next.filter.cutoff(in: searchCalendar)
+    var position = cursor
+    // Look through a few pages when an attachment filter is sparse. Leave the
+    // remaining cursor available for the person to continue the search.
+    for _ in 0..<3 {
+      do {
+        let previousCount = pages.records.count
+        let page = try await client.records(cursor: position, query: next.query, tag: next.filter.tag, includeReplies: false, timeout: 8)
+        guard current(next, id: id) else { return }
+        try pages.append(page, filter: next.filter, cutoff: cutoff)
+        guard pages.records.count == previousCount, let more = pages.cursor else { return }
+        position = more
+      } catch {
+        if current(next, id: id) { remoteIssue = true }
+        return
+      }
+    }
+  }
+}
+
+private struct RecordSearchRow: View {
+  let hit: RecordSearchHit
+  let query: String
+
+  var body: some View {
+    HStack(alignment: .top, spacing: 12) {
+      Image(systemName: RecordSearchFilter.kind(of: hit.record).symbol)
+        .font(.body.weight(.medium)).foregroundStyle(liveGreen)
+        .frame(width: 32, height: 34)
+        .background(liveGreen.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(highlight(hit.title)).font(.body.weight(.medium)).foregroundStyle(.primary)
+          .lineLimit(2)
+        if let excerpt = hit.excerpt {
+          Text(highlight(excerpt)).font(.subheadline).foregroundStyle(.secondary)
+            .lineLimit(2)
+        }
+        Text(metadata).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+      }.frame(maxWidth: .infinity, alignment: .leading)
+      Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
+        .foregroundStyle(.tertiary).padding(.top, 7).accessibilityHidden(true)
+    }.padding(.vertical, 11).frame(minHeight: 54)
+      .contentShape(Rectangle()).accessibilityElement(children: .combine)
+      .accessibilityValue(RecordSearchFilter.kind(of: hit.record) == .all
+        ? "Attachment" : RecordSearchFilter.kind(of: hit.record).rawValue)
+  }
+
+  private var metadata: String {
+    let date = RecordTimestamp.date(hit.record.capturedAt)?.formatted(date: .abbreviated, time: .omitted)
+    let status = hit.record.version == 0 ? "On this iPhone" : hit.context ?? hit.record.tags?.first
+    return [status, date].compactMap { $0 }.joined(separator: " · ")
+  }
+
+  private func highlight(_ text: String) -> AttributedString {
+    var attributed = AttributedString(text)
+    var start = text.startIndex
+    while !query.isEmpty, start < text.endIndex,
+      let match = text.range(of: query, options: .caseInsensitive, range: start..<text.endIndex) {
+      guard let range = Range(match, in: attributed) else { break }
+      attributed[range].backgroundColor = liveGreen.opacity(0.16)
+      attributed[range].font = .body.weight(.semibold)
+      start = match.upperBound
+    }
+    return attributed
+  }
+}
+
+private struct RecordSearchFilters: View {
+  @Binding var filter: RecordSearchFilter
+  let currentTag: String?
+  @Environment(\.dismiss) private var dismiss
+  @State private var draft = RecordSearchFilter()
+  @State private var tagInput = ""
+
+  private var cleanedTag: String { tagInput.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var tag: String? { RecordTags.normalize(cleanedTag) }
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section {
+          Picker("Type", selection: $draft.kind) {
+            ForEach(RecordSearchFilter.Kind.allCases) { kind in
+              Label(kind.rawValue, systemImage: kind.symbol).tag(kind)
+            }
+          }
+          Picker("Captured", selection: $draft.age) {
+            ForEach(RecordSearchFilter.Age.allCases) { age in Text(age.rawValue).tag(age) }
+          }
+        }
+        Section {
+          TextField("Any tag", text: $tagInput, prompt: Text("Any tag"))
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .accessibilityIdentifier("record-search-filter-tag")
+          if let currentTag, !RecordTags.same(currentTag, cleanedTag) {
+            Button(currentTag, systemImage: "number") { tagInput = currentTag }
+          }
+        } header: { Text("Tag") }
+        if draft.kind != .all || draft.age != .all || !cleanedTag.isEmpty {
+          Button("Reset filters") { draft = .init(); tagInput = "" }
+        }
+      }.navigationTitle("Filter notes").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+          ToolbarItem(placement: .confirmationAction) {
+            Button("Apply") {
+              draft.tag = tag
+              filter = draft
+              dismiss()
+            }.disabled(!cleanedTag.isEmpty && tag == nil)
+              .accessibilityIdentifier("record-search-apply-filters")
+          }
+        }
+    }.onAppear { draft = filter; tagInput = filter.tag ?? "" }
+  }
+}
+
+private struct RecordSearchReader: View {
+  let store: WorkspaceStore
+  let epoch: UUID?
+  let snapshot: ServiceRecord
+  let onReference: (ServiceRecord) -> Void
+
+  private var pending: QueuedCapture? {
+    store.searchPendingCaptures.first { $0.id.uuidString.lowercased() == snapshot.id }
+  }
+  private var current: ServiceRecord? {
+    guard let epoch, epoch == store.connectionOwnerEpoch, !store.searchDeletedRecordIDs.contains(snapshot.id) else { return nil }
+    return store.records.first { $0.id == snapshot.id && $0.version >= snapshot.version }
+      ?? pending?.localRecord ?? searchSystemNotes(in: store).first { $0.id == snapshot.id }
+      ?? (snapshot.version > 0 ? snapshot : nil)
+  }
+
+  var body: some View {
+    ScrollView {
+      if let record = current {
+        VStack(alignment: .leading, spacing: 17) {
+          if let date = RecordTimestamp.date(record.capturedAt) {
+            Text(date.formatted(date: .long, time: .shortened)).font(.subheadline).foregroundStyle(.secondary)
+          }
+          if record.bodyIsDerivedTranscript {
+            Label("Transcript", systemImage: "waveform").font(.caption).foregroundStyle(.secondary)
+          }
+          if !record.text.isEmpty {
+            RecordTaggedText(text: record.text, catalog: record.tags ?? [])
+              .font(.body).lineSpacing(5).textSelection(.enabled)
+          }
+          if let words = record.attachedTranscriptText {
+            VStack(alignment: .leading, spacing: 6) {
+              Label("Transcript", systemImage: "waveform").font(.caption).foregroundStyle(.secondary)
+              Text(words).textSelection(.enabled)
+            }
+          }
+          if record.version == 0, let media = pending?.localMedia, media.kind == "audio" {
+            LocalVoicePlayer(store: store, media: media)
+          } else if record.version == 0, let media = pending?.localMedia, media.kind == "video" {
+            PendingVideoPlayer(store: store, media: media)
+          } else {
+            ForEach(record.assets ?? []) { asset in
+              LiveAssetView(client: store.client, asset: asset, identity: store.identity)
+            }
+          }
+        }.padding(22).frame(maxWidth: 680, alignment: .leading)
+          .frame(maxWidth: .infinity, alignment: .center)
+      } else {
+        Label("Note unavailable", systemImage: "doc")
+          .font(.subheadline).foregroundStyle(.secondary).padding(32)
+      }
+    }.navigationTitle("Note").navigationBarTitleDisplayMode(.inline)
+      .toolbar(.visible, for: .navigationBar)
+      .toolbar {
+        if let record = current, record.version > 0 {
+          ToolbarItem(placement: .topBarTrailing) {
+            Button { onReference(record) } label: { Label("Reference in conversation", systemImage: "quote.bubble") }
+              .accessibilityIdentifier("record-search-reference")
+          }
+        }
+      }.accessibilityIdentifier("record-search-reader")
+  }
+}

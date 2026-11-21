@@ -606,6 +606,9 @@ struct AccountWorkspace: View {
     case .video: VideoDiarySheet(store: store)
     case .voice: LiveVoiceSheet(store: store)
     case .settings: LiveSettings(store: store).environment(\.dynamicTypeSize, typeSize)
+    case .syncSettings:
+      NavigationStack { DevicesSyncSettings(store: store) }
+        .environment(\.closeSettings, { sheet = nil })
     case .privacy: NavigationStack { PrivacyAccountSettings(store: store, processingOnly: true) }
     case .trash: RecordTrashSheet(store: store)
     case .library(let epoch):
@@ -617,7 +620,7 @@ struct AccountWorkspace: View {
     case .connections: AgentConnectionsSheet(store: store)
     case .captureDrafts: CaptureDraftLibrary(store: store)
     case .search:
-      LiveSearch(store: store, onSelect: { record in
+      LiveSearch(store: store, epoch: store.connectionOwnerEpoch, onReference: { record in
         sheet = nil
         reference(record)
       })
@@ -689,10 +692,22 @@ struct AccountWorkspace: View {
             sheet = .identityButton(onChat: tab == 1, agentID: store.selectedConversationAgentID)
           }
           Button("App settings", systemImage: "gearshape") { sheet = .settings }
+          Button("Sync status", systemImage: "arrow.triangle.2.circlepath") { sheet = .syncSettings }
           Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
-        } label: { headerSymbol("line.3.horizontal") }
+        } label: {
+          headerSymbol("line.3.horizontal").overlay(alignment: .topTrailing) {
+            if store.syncIssue != nil || store.savedPendingCount > 0 {
+              Image(systemName: store.syncIssue == nil ? "clock.fill" : "arrow.triangle.2.circlepath")
+                .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+                .padding(3).background(.regularMaterial, in: .circle)
+                .accessibilityHidden(true).allowsHitTesting(false)
+            }
+          }
+        }
           .buttonStyle(.plain).frame(width: 44, height: 44)
-          .accessibilityLabel("Open menu").accessibilityIdentifier("workspace-menu")
+          .accessibilityLabel("Open menu")
+          .accessibilityValue(store.syncIssue != nil ? "Sync will retry" : store.savedPendingCount > 0 ? "Saved items waiting to sync" : "")
+          .accessibilityIdentifier("workspace-menu")
         Spacer(minLength: 0)
         Button { sheet = .identityButton(onChat: tab == 1, agentID: store.selectedConversationAgentID) } label: {
           HStack(spacing: 6) {
@@ -713,6 +728,7 @@ struct AccountWorkspace: View {
         Spacer(minLength: 0)
         Button { sheet = .search } label: { headerSymbol("magnifyingglass") }
           .buttonStyle(.plain).frame(width: 44, height: 44)
+          .keyboardShortcut("f", modifiers: .command)
           .accessibilityLabel("Search records").accessibilityIdentifier("workspace-search")
       }.padding(.horizontal, 16).frame(height: 56)
     }
@@ -899,26 +915,40 @@ struct AccountWorkspace: View {
     }
   }
 }
+struct WorkspaceRetryControl: View {
+  let title: String
+  var symbol = "arrow.clockwise"
+  var action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      Label(title, systemImage: symbol).font(.footnote.weight(.medium))
+        .frame(minHeight: 44).contentShape(Rectangle())
+    }.buttonStyle(.plain).foregroundStyle(.secondary)
+  }
+}
+
 struct WorkspaceStatus: View {
   @Bindable var store: WorkspaceStore
-  var showError = true
-  var showsSaveNotice = true
-  var showsQueueSummary = true
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      if showError, let error = store.error {
-        WorkspaceStateView(kind: .error, title: "Couldn’t update right now", message: error,
-          compact: true, actionTitle: "Try again", action: { Task { await store.refresh() } })
+    VStack(alignment: .leading, spacing: 8) {
+      // Only a deliberate action can put a message in the reading surface.
+      if let error = store.workspaceActionError, !store.replyErrors.values.contains(error) {
+        HStack(spacing: 8) {
+          Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
+          Text(error).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+          Button { store.error = nil } label: {
+            Image(systemName: "xmark").font(.caption.weight(.semibold)).frame(width: 44, height: 44)
+          }.buttonStyle(.plain).accessibilityLabel("Dismiss message")
+        }.foregroundStyle(.secondary).padding(.leading, 12)
       } else if let notice = store.notice,
-        showsSaveNotice || !["Saved and synced.", "Saved on this device. Waiting to sync."].contains(notice),
-        !["Up to date", "Checking for changes…", "Syncing earlier changes…"].contains(notice) {
-        WorkspaceStateView(kind: .notice, title: notice, compact: true)
+        !["Saved and synced.", "Saved on this device. Waiting to sync."].contains(notice),
+        store.workspaceActionError == nil,
+        !notice.hasPrefix("Pending items remain on this device.") {
+        Label(notice, systemImage: "checkmark.circle").font(.footnote)
+          .foregroundStyle(.secondary).padding(.horizontal, 12)
       }
-      if showsQueueSummary, store.savedPendingCount > 0 {
-        Label("Saved here · waiting to sync", systemImage: "arrow.triangle.2.circlepath")
-          .font(.footnote).foregroundStyle(.secondary)
-      }
-    }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .contain)
+    }.frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 @MainActor private final class RecordPagingTracker { var policy = RecordPagingPolicy() }
@@ -963,7 +993,7 @@ struct LiveRecords: View {
     List {
         Color.clear.frame(height: 64).id("records-start").accessibilityHidden(true)
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
-        RecordListStatus(store: store, hasLocalNotes: !localIDs.isEmpty)
+        WorkspaceStatus(store: store)
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
         if scope.selectedTag != nil {
           RecordTagScopeHeader(scope: scope)
@@ -1017,14 +1047,12 @@ struct LiveRecords: View {
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
         } else if scope.selectedTag == nil, store.hasEarlierRecords {
           VStack(spacing: 8) {
-            if let message = store.recordPageError {
-              Text(message).font(.footnote).foregroundStyle(.secondary)
-            }
             Button { Task { await store.loadMoreRecords() } } label: {
               HStack {
                 Spacer()
                 if store.loadingRecords { ProgressView() }
-                else { Text(store.recordPageError == nil ? "Load earlier records" : "Try again") }
+                else { Label(store.recordPageError == nil ? "Load earlier records" : "Retry earlier records",
+                  systemImage: store.recordPageError == nil ? "arrow.down" : "arrow.clockwise") }
                 Spacer()
               }.frame(minHeight: 48)
             }.disabled(store.loadingRecords)
@@ -1085,17 +1113,6 @@ struct LiveRecords: View {
       retry: systemCapture.failedID == id ? { systemCapture.retryPending(immediately: true) } : nil)
   }
 }
-// Queue and status reads remain in small child views. An outbox/cursor change
-// must not invalidate the entire record list through CachedWorkspace.
-private struct RecordListStatus: View {
-  @Bindable var store: WorkspaceStore
-  let hasLocalNotes: Bool
-  var body: some View {
-    WorkspaceStatus(store: store,
-      showError: !store.recordFeed.isEmpty || !store.pending.isEmpty || hasLocalNotes,
-      showsSaveNotice: !hasLocalNotes, showsQueueSummary: !hasLocalNotes)
-  }
-}
 private struct PendingRecordSection: View {
   @Bindable var store: WorkspaceStore
   var body: some View {
@@ -1136,7 +1153,7 @@ private struct PendingRecordSection: View {
     }
   }
 }
-private struct PendingVideoPlayer: View {
+struct PendingVideoPlayer: View {
   let store: WorkspaceStore
   let media: ChatMediaDraft
   @Environment(\.scenePhase) private var phase
@@ -1180,11 +1197,10 @@ private struct RecordListPlaceholder: View {
   @Bindable var store: WorkspaceStore
   var body: some View {
       if store.recordFeed.isEmpty && store.pending.isEmpty {
-        if store.refreshing || (!store.hasLoadedWorkspace && store.error == nil) {
-          WorkspaceStateView(kind: .loading, title: "Opening your records…")
-        } else if let error = store.error {
-          WorkspaceStateView(kind: .error, title: "Couldn’t open your records", message: error,
-            actionTitle: "Try again", action: { Task { await store.refresh() } })
+        if !store.hasLoadedRecordPage, store.workspaceRefreshIssue != nil {
+          WorkspaceRetryControl(title: "Reload notes", symbol: "icloud.slash") { Task { await store.refresh() } }
+        } else if !store.hasLoadedRecordPage {
+          ProgressView().accessibilityLabel("Opening your notes")
         } else {
           WorkspaceStateView(kind: .empty, title: "Your originals belong here",
             message: "Write a thought or keep a voice recording.")
@@ -1353,9 +1369,10 @@ struct LiveConversation: View {
   private func conversationList(_ proxy: ScrollViewProxy, displayRows: [ChatTimelineRow], replyOwner: WorkspaceIdentity?, timeGroups: [String: Date]) -> some View {
     List {
       Group {
-        WorkspaceStatus(store: store, showError: !store.messages.isEmpty || !store.conversationPendingMessages.isEmpty)
+        WorkspaceStatus(store: store)
         if store.nextMessageCursor != nil {
-          Button("Load older messages") {
+          Button(store.conversationHistoryIssue == nil ? "Load older messages" : "Retry older messages",
+            systemImage: store.conversationHistoryIssue == nil ? "arrow.up" : "arrow.clockwise") {
             let anchor = store.messages.first?.id
             let owner = store.identity
             let interaction = tracker.interactionRevision
@@ -1425,11 +1442,10 @@ struct LiveConversation: View {
     .background(Color(white: 0.975))
     .overlay {
       if !setupAssistant.active && (!store.onboarding.isActive || store.selectedConversationAgentID != "tormie") && store.messages.isEmpty && store.conversationPendingMessages.isEmpty && store.conversationActiveRuns.isEmpty && store.conversationToolRuns.isEmpty {
-        if store.refreshing || (!store.hasLoadedWorkspace && store.error == nil) {
-          WorkspaceStateView(kind: .loading, title: "Opening your conversation…")
-        } else if let error = store.error {
-          WorkspaceStateView(kind: .error, title: "Couldn’t open your conversation", message: error,
-            actionTitle: "Try again", action: { Task { await store.refresh() } })
+        if (!store.hasLoadedConversationPage && store.workspaceRefreshIssue != nil) || store.conversationHistoryIssue != nil {
+          WorkspaceRetryControl(title: "Reload conversation", symbol: "icloud.slash") { Task { await store.refresh() } }
+        } else if !store.hasLoadedConversationPage {
+          ProgressView().accessibilityLabel("Opening your conversation")
         } else if store.messageDraft.isEmpty {
           VStack(spacing: 12) {
             ConversationAgentMark(agentID: store.selectedConversationAgentID, name: store.selectedConversationAgentName, size: 48)
