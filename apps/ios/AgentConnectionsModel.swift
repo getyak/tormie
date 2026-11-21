@@ -36,7 +36,7 @@ import Observation
   // Cancellation retires presentation work too; it must not leave a spinner.
   defer{if generation==stamp && refreshID==requestID{loading=false}}
   async let next=try? (accountLibrary ? client.libraryConnections():client.connections(agentID:id))
-  async let choices=try? client.connectionPresets(agentID:id)
+  async let choices=try? (accountLibrary ? client.accountConnectionPresets():client.connectionPresets(agentID:id))
   let (items,available)=await (next,choices)
   guard current(stamp),refreshID==requestID else{return}
   if let items{connections=items;hasConnectionSnapshot=true;error=nil}

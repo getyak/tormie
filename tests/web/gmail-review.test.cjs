@@ -71,12 +71,57 @@ test('shared connection settings bind exact tools independently to Tormie and Pi
  assert.ok(writes.every(x=>x.body.expected_generation===1));
 });
 
-async function openConnections(page,shared=true){
- await page.route('**/api/v1/config',r=>r.fulfill({json:{auth:{mode:'server',providers:{email:true}},capabilities:{ai:true,sync:true,mcp_connections:true,shared_connections:shared}}}));
+async function openConnections(page,shared=true,unified=false){
+ await page.route('**/api/v1/config',r=>r.fulfill({json:{auth:{mode:'server',providers:{email:true}},capabilities:{ai:true,sync:true,mcp_connections:true,shared_connections:shared,unified_capabilities:unified}}}));
  await page.reload();await page.locator('#recordList').waitFor();
  await page.getByRole('button',{name:'Open account',exact:true}).click();
  await page.getByRole('button',{name:'Tormie’s connections',exact:true}).click();
 }
+test('Connect Apps shows the actual provider flow and reuses connected accounts',async t=>{
+ const {page}=await workspace(t);const writes=[];let connections=[];
+ const presets=[
+  {id:'context7-public',name:'Context7 Docs',auth_type:'none',flow:'public',description:'Read public library documentation.',category:'development',mark:'C7',available:true},
+  {id:'context7',name:'Context7',auth_type:'oauth',flow:'browser',description:'Read library documentation.',access_summary:'Sign in to Context7.',mark:'C7',available:true},
+  {id:'deepwiki',name:'DeepWiki',auth_type:'none',flow:'public',description:'Read public repositories.',access_summary:'No account required.',mark:'DW',available:true},
+  {id:'github',name:'GitHub',auth_type:'bearer',flow:'credential',description:'Work with repositories.',available:true}
+ ];
+ await page.route('**/api/v1/connection-catalog',r=>r.fulfill({json:{presets}}));
+ await page.context().route('**/api/v1/connections/oauth/start?state=synthetic',r=>r.fulfill({body:'Synthetic provider consent'}));
+ await page.route('**/api/v1/connections',r=>{
+  if(r.request().method()!=='POST')return r.fulfill({json:{gmail:{available:false},connections}});
+  const body=r.request().postDataJSON();writes.push(body);
+  const p=presets.find(p=>p.id===body.preset_id);
+  const connection={id:randomUUID(),name:p.name,preset_id:p.id,status:p.flow==='browser'?'authorization_required':'connected',tools:[],grants:[]};
+  connections.push(connection);
+  return r.fulfill({json:{connection,...(p.flow==='browser'?{authorization_url:'/api/v1/connections/oauth/start?state=synthetic'}:{})}});
+ });
+ await page.route('**/api/v1/capability-library',r=>r.fulfill({json:{library:{connections,agents:[{id:'tormie',name:'Tormie'}],skills:[],links:[]}}}));
+ await page.route('**/api/v1/workspace-setup',r=>r.fulfill({json:{setup:{connections:[],skills:[],links:[]},revision:0}}));
+ await openConnections(page,true,true);
+ await page.setViewportSize({width:390,height:800});
+ const directory=page.getByRole('dialog',{name:'Connections & Skills'});
+ await directory.getByRole('button',{name:'Connect Apps',exact:true}).click();
+ await directory.getByRole('heading',{name:'Public sources'}).waitFor();
+ assert.equal(await directory.getByLabel('GitHub access token').isVisible(),false);
+ const search=directory.getByRole('searchbox',{name:'Search apps'});
+ await search.fill('developer tools');
+ await directory.getByRole('button',{name:'Add Context7 Docs'}).waitFor();
+ assert.equal(await directory.getByRole('button',{name:'Add DeepWiki'}).count(),0);
+ await search.clear();
+ await directory.getByText('Advanced setup',{exact:true}).click();
+ assert.equal(await directory.getByLabel('GitHub access token').isVisible(),true);
+ await directory.getByRole('button',{name:'Add DeepWiki'}).click();
+ await directory.getByRole('button',{name:'Manage DeepWiki'}).click();
+ await directory.locator('summary').filter({hasText:'DeepWiki'}).waitFor();
+ await directory.getByRole('button',{name:'Connect Apps',exact:true}).click();
+ assert.deepEqual(writes,[{preset_id:'deepwiki'}]);
+ const [popup]=await Promise.all([page.waitForEvent('popup'),directory.getByRole('button',{name:'Connect Context7'}).click()]);
+ await popup.getByText('Synthetic provider consent').waitFor();
+ await popup.close();
+ await directory.getByRole('button',{name:'Manage Context7'}).waitFor();
+ assert.deepEqual(writes,[{preset_id:'deepwiki'},{preset_id:'context7'}]);
+});
+
 for(const outcome of ['transient failure','unsupported despite advertised capability','network failure'])test('connection writes stay disabled during detection and '+outcome,async t=>{
  const {page}=await workspace(t);const writes=[];let release;const gate=new Promise(r=>release=r);
  await page.route('**/api/v1/agents/tormie/connections',r=>{if(r.request().method()==='POST')writes.push('legacy');return r.fulfill({json:{connections:[]}});});

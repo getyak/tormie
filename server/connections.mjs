@@ -7,7 +7,7 @@ import { createNangoConnections } from './connection-nango.mjs';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Fault, fail, sha, validateID } from './store.mjs';
-import { canonicalJSON, connectionPresets, selectTools, toolIdentity, usableTool } from './connection-catalog.mjs';
+import { canonicalJSON, connectionPresets, context7KeyEndpoint, selectTools, toolIdentity, usableTool } from './connection-catalog.mjs';
 import { connectionNetwork } from './connections-network.mjs';
 import { hasEncryptedConnectionData } from './connection-key-state.mjs';
 import { GMAIL_TOOLS, gmailConfigured, gmailAuthorization, gmailExchange, gmailCall, gmailReview, emailReviewDigest, confirmEmailReview } from './gmail.mjs';
@@ -152,17 +152,20 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
   signal?.throwIfAborted();remember({...row,agent_id:agent},'call:'+row.id,idempotency,input);
   const confirmedResult=await withClient(row,session,origin,async(client,credentials,signal,secretHistory)=>{checkGrant();return scrub(await client.callTool({name,arguments:args},undefined,{timeout:network.timeout,signal}),[...secretHistory,...credentialsSecrets(credentials)]);},{allowAuthorization:false,invocation:true,signal,onConfirmed:on_confirmed,checkContext:checkGrant});checkGrant();return confirmedResult;
  }
+ const presetCatalog=(accountLibrary=false)=>connectionPresets({managedAvailable,gmailAvailable:!!gmailConfigured(config),accountLibrary});
  function resolvePreset(input){
   if(input?.preset_id===undefined)return {effective:input};
-  const preset=connectionPresets(managedAvailable).find(item=>item.id===input.preset_id);
+  const preset=presetCatalog().find(item=>item.id===input.preset_id);
   if(!preset)fail(400,'invalid_connection_preset','Choose a supported service preset.');
   if(!preset.available)fail(409,'connection_preset_unavailable',preset.reason);
   if(Object.keys(input).some(key=>!['preset_id','name','auth'].includes(key))||(preset.id==='managed'&&input.auth!==undefined))fail(400,'invalid_connection_preset','Preset endpoints and managed credentials are configured by Tormie.');
   const managedPreset=preset.id==='managed';
+  // Legacy Context7 clients may still explicitly request the key-based endpoint.
+  const legacyContext7=preset.id==='context7'&&input.auth?.type==='bearer';
   const auth=managedPreset?{type:'bearer',token:managed.token}:input.auth===undefined?{type:preset.auth_type}:input.auth;
   // Common OAuth presets use discovery and dynamic client registration.
-  if(auth?.type!==(managedPreset?'bearer':preset.auth_type)||Object.keys(auth).some(key=>key!=='type'&&!(key==='token'&&auth.type==='bearer')))fail(400,'invalid_connection_preset','Use the authentication method required by this preset.');
-  return {preset,effective:{name:input.name??preset.name,url:managedPreset?managed.url:preset.url,auth}};
+  if(auth?.type!==(managedPreset||legacyContext7?'bearer':preset.auth_type)||Object.keys(auth).some(key=>key!=='type'&&!(key==='token'&&auth.type==='bearer')))fail(400,'invalid_connection_preset','Use the authentication method required by this preset.');
+  return {preset,effective:{name:input.name??preset.name,url:managedPreset?managed.url:legacyContext7?context7KeyEndpoint:preset.url,auth}};
  }
  function pendingAuthorization(row,session,origin){if(unseal(row).nango)return nango.authorization(row,session,origin);const target=unseal(row).authorization_url;if(!target)return {};let state;try{state=new URL(target).searchParams.get('state');}catch{return {};}const flow=state&&store.db.prepare('SELECT 1 FROM agent_connection_flows WHERE hash=? AND session_hash=? AND origin=? AND generation=? AND expires_at>?').get(sha(state),session.hash,serviceOrigin(origin),row.generation,stamp());return flow?{authorization_url:serviceOrigin(origin)+'/api/v1/connections/oauth/start?state='+encodeURIComponent(state)}:{};}
  function gmailStart(row,session,origin){if(!gmailConfigured(config))fail(409,'connection_preset_unavailable','The operator has not configured Gmail.');store.db.prepare("UPDATE agent_connections SET generation=generation+1,status='authorization_required',updated_at=? WHERE id=? AND user_id=? AND generation=? AND status!='disconnected'").run(stamp(),row.id,row.user_id,row.generation);operations.get(row.id)?.abort();row=accountOwned(row.user_id,row.id);const state=randomBytes(32).toString('base64url'),verifier=randomBytes(32).toString('base64url'),credentials=unseal(row);credentials.verifier=verifier;credentials.authorization_url=gmailAuthorization({config,origin:serviceOrigin(origin),state,verifier});persist(row,credentials,session);store.db.prepare('DELETE FROM agent_connection_flows WHERE connection_id=? OR expires_at<=?').run(row.id,stamp());store.db.prepare('INSERT INTO agent_connection_flows VALUES(?,?,?,?,?,?,?,?,?,?)').run(sha(state),row.id,row.user_id,row.agent_id,session.hash,serviceOrigin(origin),row.generation,new Date(Date.now()+600000).toISOString(),'https://accounts.google.com',0);update(row,{status:'authorization_required',error:null});return {connection:accountView(accountOwned(row.user_id,row.id)),authorization_url:serviceOrigin(origin)+'/api/v1/connections/oauth/start?state='+encodeURIComponent(state)};}
@@ -198,6 +201,7 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
   return {cancelled:result.changes};
  }
  const api = {
+  accountPresets:()=>presetCatalog(true),
   setCapabilityLibrary(value){capabilities=value;},
   reconcileBrokerCleanup:()=>nango.reconcile(),
   prepareRemoteToolCall,decideRemoteToolCall,cancelRemoteToolCall,closeRemoteCalls,
@@ -205,6 +209,7 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
   async handle(request,response,{path,method,session,origin,url,json,data,key,check_context,on_confirmed,remote_binding}) {
    check_context?.();
    const contextInvoke=args=>invokeTool({...args,on_confirmed:value=>{args.on_confirmed?.(value);on_confirmed?.(value);},check_context:()=>{check_context?.();args.check_context?.();}});
+   if(path==='/connection-catalog'&&method==='GET'){requireSession(session);json(response,200,{presets:presetCatalog(true)});return true;}
    if(path==='/connections/oauth/start'&&method==='GET'){
     const state=url.searchParams.get('state'),{row}=flowFor(state,origin);const credentials=unseal(row);if(!credentials.authorization_url)fail(400,'oauth_invalid_flow','Start this connection again.');if(row.preset_id==='gmail'){if(new URL(credentials.authorization_url).origin!=='https://accounts.google.com')fail(400,'oauth_invalid_flow','Start this connection again.');}else if(credentials.nango){if(new URL(credentials.authorization_url).origin!==config.nango?.connect_origin)fail(400,'oauth_invalid_flow','Start this connection again.');}else await network.validate(credentials.authorization_url);response.setHeader('Set-Cookie',cookie(state,origin));response.writeHead(302,{'Location':credentials.authorization_url,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}).end();return true;
    }
@@ -233,6 +238,10 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
      if(effective.auth.type==='bearer'&&(!tokenValue(effective.auth.token)||effective.auth.token.length<16))fail(400,'invalid_connection_token','Enter a bearer token of at least 16 characters.');
      if(effective.auth.type!=='bearer'&&effective.auth.token!==undefined)fail(400,'invalid_connection_token','Only bearer authentication accepts a token.');
      await addNetwork.validate(effective.url,{endpoint:true});requireSession(session);const prior=priorRequest(user,agent,'library-add',idempotency,input);if(prior){const existing=accountOwned(user,prior.connection_id);return respond(201,{connection:accountView(existing),...pendingAuthorization(existing,session,origin)});}
+     if(preset?.flow==='public'&&effective.name.trim()===preset.name){
+      const existing=store.db.prepare("SELECT * FROM agent_connections WHERE user_id=? AND account_library=1 AND preset_id=? AND name=? AND status!='disconnected' ORDER BY status='connected' DESC, updated_at DESC, id LIMIT 1").get(user,preset.id,preset.name);
+      if(existing){remember(existing,'library-add',idempotency,input);return respond(201,{connection:accountView(existing)});}
+     }
      const row={id:randomUUID(),user_id:user,agent_id:agent,name:scrub(effective.name.trim(),[effective.auth.token,effective.auth.client_secret]),url:addNetwork.parse(effective.url,{endpoint:true}).href,auth_type:effective.auth.type,generation:0};
      const credentials=effective.auth.type==='bearer'?{bearer:effective.auth.token}:effective.auth.type==='oauth'&&effective.auth.client_id?{client:{client_id:effective.auth.client_id,...(effective.auth.client_secret?{client_secret:effective.auth.client_secret}:{})}}:effective.auth.type==='oauth'&&broker?{nango:{}}:{};
      store.transaction(()=>{store.db.prepare("INSERT INTO agent_connections(id,user_id,agent_id,name,url,auth_type,status,credentials,updated_at,account_library,preset_id) VALUES(?,?,?,?,?,?,'connecting',?,?,1,?)").run(row.id,user,agent,row.name,row.url,row.auth_type,seal(row,credentials),stamp(),preset?.id||null);remember(row,'library-add',idempotency,input);});
@@ -276,7 +285,7 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
     }
     return false;
    }
-   const presetsMatch=path.match(/^\/agents\/([^/]+)\/connection-presets$/);if(presetsMatch&&method==='GET'){requireSession(session);agents.resolve(session.user_id,presetsMatch[1]);json(response,200,{presets:connectionPresets(managedAvailable)});return true;}
+   const presetsMatch=path.match(/^\/agents\/([^/]+)\/connection-presets$/);if(presetsMatch&&method==='GET'){requireSession(session);agents.resolve(session.user_id,presetsMatch[1]);json(response,200,{presets:presetCatalog()});return true;}
    const match=path.match(/^\/agents\/([^/]+)\/connections(?:\/([^/]+)(?:\/(connect|call|policy))?)?$/);if(!match)return false;
    requireSession(session);if(!['GET','HEAD'].includes(method)&&request.headers.origin&&request.headers.origin!==origin)fail(403,'origin_denied','This request came from another origin.');const user=session.user_id,agent=match[1];agents.resolve(user,agent);
    const respond=(status,body)=>{json(response,status,body);return true;};

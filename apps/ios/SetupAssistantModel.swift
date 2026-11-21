@@ -28,12 +28,12 @@ import Observation
   submittedGoal=text;busy=true;let stamp=generation
   requestTask=Task{[weak self] in
    do {
-    async let available=client.capabilityLibrary(),availablePresets=client.connectionPresets(agentID:context.agentID)
+    async let available=client.capabilityLibrary(),availablePresets=client.accountConnectionPresets()
     let (catalog,presets)=try await(available,availablePresets)
     guard let self,self.generation==stamp,self.isCurrent(context),isCurrent(),!Task.isCancelled else{return}
     let suggestion=try await client.setupSuggestion(goal:text,agentID:context.agentID)
     let latest=try await client.capabilityLibrary()
-    let latestPresets=try await client.connectionPresets(agentID:context.agentID)
+    let latestPresets=try await client.accountConnectionPresets()
     guard self.generation==stamp,self.isCurrent(context),isCurrent(),!Task.isCancelled else{return}
     guard catalog==latest,presets==latestPresets else{throw SetupSuggestionMerge.invalid()}
     try SetupSuggestionMerge.validate(suggestion,catalog:catalog,presets:presets)
