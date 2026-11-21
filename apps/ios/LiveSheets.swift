@@ -760,7 +760,7 @@ struct LiveSourceSheet: View {
             LiveAssetView(client: store.client, asset: asset, identity: store.identity)
           }
           if let original = currentOriginal, original.version != source.version {
-            DisclosureGroup("Current original · version \(original.version)", isExpanded: $showCurrent) {
+            DisclosureGroup(isExpanded: $showCurrent) {
               if showCurrent {
                 VStack(alignment: .leading, spacing: 16) {
                   Text(original.text).font(.body).textSelection(.enabled)
@@ -769,6 +769,8 @@ struct LiveSourceSheet: View {
                   }
                 }.padding(.top, 12)
               }
+            } label: {
+              Text("Current original · version \(original.version)").foregroundStyle(.secondary)
             }
           }
           if loading {
@@ -779,9 +781,12 @@ struct LiveSourceSheet: View {
           }
         }.padding(24)
       }.navigationTitle("Source").navigationBarTitleDisplayMode(.inline).toolbar {
-        ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("Done", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
+        }
       }
-    }.task(id: source.citationKey + "|" + (store.identity?.storageKey ?? "")) { await loadOriginal() }
+    }.tint(.primary)
+      .task(id: source.citationKey + "|" + (store.identity?.storageKey ?? "")) { await loadOriginal() }
   }
   private func loadOriginal() async {
     let owner = store.identity

@@ -122,7 +122,8 @@ struct RecordRepliesSheet: View {
                 }.onScrollVisibilityChange(threshold: 0.75) { visible in
                   if visible { Task { await store.markRecordReplyRead(messageID: message.id, context: context) } }
                 }
-                AssistantMarkdown(text: message.text, sources: message.inlineCitationSources, onSource: { source = $0 })
+                AssistantMarkdown(text: message.text, sources: message.inlineCitationSources,
+                  usesSystemAppearance: true, onSource: { source = $0 })
                 HStack {
                   if let reference = message.sources?.first(where: { $0.recordID == context.record.id }) {
                     Button("Source", systemImage: "doc.text") { source = reference }.labelStyle(.iconOnly)
@@ -134,7 +135,7 @@ struct RecordRepliesSheet: View {
                       Task { if await store.continueRecordReply(message, context: context) { dismiss() } }
                     }.labelStyle(.iconOnly).accessibilityIdentifier("record-reply-continue-" + message.id)
                   }
-                }.font(.subheadline).foregroundStyle(liveGreen).frame(minHeight: 44)
+                }.font(.subheadline).foregroundStyle(.primary).frame(minHeight: 44)
               }.accessibilityElement(children: .contain)
                 .accessibilityIdentifier("record-reply-" + message.id)
               if message.id != replies.last?.id { Divider() }
@@ -167,7 +168,8 @@ struct RecordRepliesSheet: View {
         .sheet(item: $correction) { message in
           RecordReplyCorrection(store: store, context: context, message: message)
         }
-    }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+    }.tint(.primary)
+      .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
       .task { replies = store.cachedRecordReplies(context); await load() }
       .onChange(of: activity) { _, next in
         if next == .ready {

@@ -29,14 +29,44 @@ struct AssistantMarkdown: View {
   let text: String
   let sources: [SourceReference]
   let onSource: ((SourceReference) -> Void)?
+  var allowsTextSelection: Bool
+  var usesSystemAppearance: Bool
+  @Environment(\.colorScheme) private var colorScheme
   @StateObject private var presentation: MarkdownPresentation
-  init(text: String, sources: [SourceReference] = [], onSource: ((SourceReference) -> Void)? = nil) {
+  init(text: String, sources: [SourceReference] = [], allowsTextSelection: Bool = true,
+    usesSystemAppearance: Bool = false, onSource: ((SourceReference) -> Void)? = nil) {
     self.text = text
     self.sources = sources
+    self.allowsTextSelection = allowsTextSelection
+    self.usesSystemAppearance = usesSystemAppearance
     self.onSource = onSource
     _presentation = StateObject(wrappedValue: MarkdownPresentation(text: text))
   }
   var body: some View {
+    Group {
+      if allowsTextSelection { blocks.textSelection(.enabled) }
+      else { blocks }
+    }
+      .foregroundStyle(usesSystemAppearance ? Color.primary : liveInk)
+      .tint(usesSystemAppearance && colorScheme == .dark ? Color(red: 0.68, green: 0.83, blue: 0.74) : liveGreen)
+      .environment(\.openURL, OpenURLAction { url in
+        if url.scheme == nil {
+          guard let onSource, let reference = SourceReference.resolveCitation(url, in: sources) else { return .discarded }
+          onSource(reference)
+          return .handled
+        }
+        return .systemAction
+      })
+      .task(id: text) {
+        guard presentation.renderedText != text else { return }
+        let input = text
+        let parsed = await Task.detached(priority: .userInitiated) { ChatMarkdown.document(input) }.value
+        guard !Task.isCancelled else { return }
+        presentation.renderedText = input
+        presentation.blocks = MarkdownPresentation.decorate(parsed)
+      }
+  }
+  private var blocks: some View {
     VStack(alignment: .leading, spacing: 12) {
         ForEach(presentation.blocks) { block in
           if block.isRule {
@@ -98,23 +128,7 @@ struct AssistantMarkdown: View {
               .fixedSize(horizontal: false, vertical: true)
           }
         }
-    }.foregroundStyle(liveInk).tint(liveGreen).textSelection(.enabled)
-      .environment(\.openURL, OpenURLAction { url in
-        if url.scheme == nil {
-          guard let onSource, let reference = SourceReference.resolveCitation(url, in: sources) else { return .discarded }
-          onSource(reference)
-          return .handled
-        }
-        return .systemAction
-      })
-      .task(id: text) {
-        guard presentation.renderedText != text else { return }
-        let input = text
-        let parsed = await Task.detached(priority: .userInitiated) { ChatMarkdown.document(input) }.value
-        guard !Task.isCancelled else { return }
-        presentation.renderedText = input
-        presentation.blocks = MarkdownPresentation.decorate(parsed)
-      }
+    }
   }
   private func font(_ heading: Int?) -> Font {
     switch heading {

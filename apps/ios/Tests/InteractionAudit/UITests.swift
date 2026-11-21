@@ -1328,6 +1328,7 @@ import XCTest
     XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "reply-actions-")).firstMatch.exists)
     target.press(forDuration: 0.65)
     XCTAssertTrue(app.buttons["Reply"].waitForExistence(timeout: 4))
+    XCTAssertFalse(app.menuItems["Copy"].exists, "The text-selection menu must not duplicate the reply actions")
     let replyButton = app.buttons["Reply"]
     var previousEdge = replyButton.frame.minX
     for name in ["Reply", "Copy", "Share card", "Sources", "More actions"] {
@@ -1377,7 +1378,10 @@ import XCTest
     target.press(forDuration: 0.65)
     app.buttons["More actions"].tap()
     app.buttons["React"].tap()
-    app.buttons["Remove my reaction"].tap()
+    let remove = app.buttons["Remove my reaction"]
+    XCTAssertTrue(remove.waitForExistence(timeout: 6))
+    XCTAssertTrue(remove.isHittable)
+    remove.tap()
     let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["Your reaction, ❤️"])
     XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 8), .completed)
     try await assertSavedUserReaction(targetID, nil)
@@ -1580,11 +1584,12 @@ import XCTest
         try revealExactReferenceCard("full-reference-return")
       }
     }
-    input.tap(); input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count))
+    replaceChatDraft(input, with: "")
     XCTAssertTrue(app.buttons["Remove unsent reference"].exists)
     app.buttons["message-send"].tap()
     let working = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Tormie is replying")).firstMatch
     XCTAssertTrue(working.waitForExistence(timeout: 8), "The accepted source-only message must show a working symbol")
+    XCTAssertFalse(app.staticTexts["Wait for the current reply before sending another message."].exists)
     snapshot("card-only-reply-working")
     let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "SYNTHETIC reply to your card.")).firstMatch
     XCTAssertTrue(reply.waitForExistence(timeout: 12), "The selected card alone must trigger a visible reply")

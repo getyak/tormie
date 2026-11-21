@@ -194,6 +194,9 @@ struct ChatReactionSheet: View {
       $0.properties.isEmojiPresentation || ($0.properties.isEmoji && $0.value > 0x7F) || $0.value == 0x20E3
     }
   }
+  private var hasUserReaction: Bool {
+    (store.messages.first { $0.id == message.id } ?? message).reactions?.contains { $0.actor == "user" } == true
+  }
   var body: some View {
     NavigationStack {
       ScrollView {
@@ -212,16 +215,22 @@ struct ChatReactionSheet: View {
               .accessibilityLabel("Custom reaction, one emoji").textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Use") { save(custom) }.disabled(!validCustom).frame(minWidth: 44, minHeight: 44)
           }
-          if (store.messages.first { $0.id == message.id } ?? message).reactions?.contains(where: { $0.actor == "user" }) == true {
-            Button("Remove my reaction", role: .destructive) { save(nil) }.frame(minHeight: 44)
-          }
           Text("Your reaction is saved with this message. \(store.selectedConversationAgentName) can see it the next time you send a message.")
             .font(.footnote).foregroundStyle(.secondary)
           if saving { ProgressView("Saving reaction…") }
           if let error { Text(error).font(.footnote).foregroundStyle(.red) }
         }.padding(20).disabled(saving)
       }.navigationTitle("Reaction").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.disabled(saving) } }
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.disabled(saving) }
+          ToolbarItem(placement: .topBarTrailing) {
+            if hasUserReaction {
+              Button("Remove my reaction", systemImage: "minus.circle") { save(nil) }
+                .labelStyle(.iconOnly).disabled(saving)
+            }
+          }
+        }
+        .tint(.primary)
     }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
       .interactiveDismissDisabled(saving)
   }

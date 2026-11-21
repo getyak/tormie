@@ -1746,7 +1746,8 @@ struct LiveMessageBubble: View {
           ChatSentText(text: message.text, onOpenQuote: onOpenQuote)
         } else {
           Text(store.messageAuthor(message)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-          AssistantMarkdown(text: message.text, sources: message.inlineCitationSources, onSource: onSource)
+          AssistantMarkdown(text: message.text, sources: message.inlineCitationSources,
+            allowsTextSelection: false, onSource: onSource)
         }
         if fromUser, let state = store.sentReplyState(message) {
           HStack {
@@ -1804,7 +1805,8 @@ private struct LiveAssistantBubble: View {
     ChatMessageSurface(fromUser: false) {
       Text(message.map(store.messageAuthor) ?? store.runAuthor(runID)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
       // Keep this exact renderer path from the empty run through completion.
-      AssistantMarkdown(text: message?.text ?? partialText ?? "", sources: message?.inlineCitationSources ?? [], onSource: onSource)
+      AssistantMarkdown(text: message?.text ?? partialText ?? "", sources: message?.inlineCitationSources ?? [],
+        allowsTextSelection: false, onSource: onSource)
       if let message {
         ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
       } else {

@@ -152,10 +152,13 @@ private struct SavedVoiceTextKey: Hashable {
   var selectedConversationAvailability: ConversationAgentAvailability {
     selectedConversationAgent.map(conversationAvailability) ?? (selectedConversationAgentID == "tormie" ? .online : .unavailable)
   }
+  var conversationWaitingForReply: Bool {
+    usesSharedConversation && (!conversationActiveRuns.isEmpty || !conversationPendingMessages.isEmpty)
+  }
   var conversationSendDisabledReason: String? {
     if usesSharedConversation && config?.capabilities.sharedAgentConversation != true { return "Connect to a service that supports this shared conversation. Your draft stays here." }
     if config?.capabilities.sharedAgentConversation == true && !usesSharedConversation { return "Connect to open this conversation before sending." }
-    if usesSharedConversation && (!conversationActiveRuns.isEmpty || !conversationPendingMessages.isEmpty) { return "Wait for the current reply before sending another message." }
+    if conversationWaitingForReply { return "Wait for the current reply before sending another message." }
     return conversationMessageDisabledReason(text: messageDraft, sources: reference.map { [$0] } ?? [],
       hasAttachments: !chatMedia.isEmpty, analyzeImages: analyzeChatImages)
   }
