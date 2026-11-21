@@ -32,9 +32,14 @@ private struct NoteSearchSelection: Hashable {
 }
 
 struct LiveSearch: View {
+  enum Destination {
+    case browse(onReference: (ServiceRecord) -> Void)
+    case pickOriginal(onSelect: (ServiceRecord) -> Void)
+  }
+
   let store: WorkspaceStore
   let epoch: UUID?
-  let onReference: (ServiceRecord) -> Void
+  let destination: Destination
   @Environment(\.dismiss) private var dismiss
   @Environment(\.calendar) private var calendar
   @Environment(\.timeZone) private var timeZone
@@ -56,9 +61,14 @@ struct LiveSearch: View {
 
   private var ownsSearch: Bool { epoch != nil && store.connectionOwnerEpoch == epoch }
   private var request: NoteSearchRequest { NoteSearchRequest(query: RecordSearchHit.query(query), filter: filter) }
-  private var visibleTag: String? { store.recordTagScope.selectedTag }
+  private var visibleTag: String? { picksOriginal ? nil : store.recordTagScope.selectedTag }
+  private var picksOriginal: Bool {
+    if case .pickOriginal = destination { return true }
+    return false
+  }
   private var queuedRecords: [ServiceRecord] {
-    RecordMerge.apply(existing: searchSystemNotes(in: store), incoming: store.searchPendingCaptures.map(\.localRecord))
+    guard !picksOriginal else { return [] }
+    return RecordMerge.apply(existing: searchSystemNotes(in: store), incoming: store.searchPendingCaptures.map(\.localRecord))
   }
   private var searchCalendar: Calendar {
     var copy = calendar
@@ -83,7 +93,9 @@ struct LiveSearch: View {
           RecordSearchFilters(filter: $filter, currentTag: visibleTag)
         }
         .navigationDestination(item: $selected) { selection in
-          RecordSearchReader(store: store, epoch: epoch, snapshot: selection.record, onReference: onReference)
+          if case .browse(let onReference) = destination {
+            RecordSearchReader(store: store, epoch: epoch, snapshot: selection.record, onReference: onReference)
+          }
         }
       }
     }
@@ -300,13 +312,19 @@ struct LiveSearch: View {
     return VStack(spacing: 0) {
       Button {
         searchFocused = false
+        if case .pickOriginal(let onSelect) = destination {
+          guard ownsSearch, record.version > 0 else { return }
+          onSelect(record)
+          return
+        }
         if record.version > 0 { recentRemote[record.id] = record }
         selected = NoteSearchSelection(record: record)
         Task { await store.rememberSearch(query: query, openedID: record.id, epoch: epoch) }
       } label: {
         RecordSearchRow(hit: hit, query: query)
       }.buttonStyle(.plain)
-        .accessibilityHint("Opens this note")
+        .disabled(picksOriginal && record.version < 1)
+        .accessibilityHint(picksOriginal ? "Links this original version" : "Opens this note")
         .accessibilityIdentifier("record-search-hit-" + record.id)
       Divider().padding(.leading, 44).accessibilityHidden(true)
     }

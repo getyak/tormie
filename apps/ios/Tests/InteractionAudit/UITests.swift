@@ -76,7 +76,14 @@ import XCTest
     app.buttons["settings-done"].tap()
 
     openSettingsHome(); settingsControl("settings-connect-apps").tap()
-    settingsControl("mcp-add").tap()
+    XCTAssertTrue(app.navigationBars["Connect Apps"].waitForExistence(timeout: 8))
+    let addConnector = app.buttons["mcp-add"]
+    for _ in 0..<8 {
+      if addConnector.isHittable { break }
+      app.collectionViews.firstMatch.swipeUp(velocity: .slow)
+    }
+    XCTAssertTrue(addConnector.isHittable)
+    addConnector.tap()
     XCTAssertTrue(app.textFields["mcp-url"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["mcp-connect"].isEnabled)
     snapshot("settings-mcp")
@@ -426,7 +433,7 @@ import XCTest
       dx: card.minX + card.width * x - window.minX,
       dy: card.minY + card.height * y - window.minY))
     _ = point.screenPoint
-    point.press(forDuration: 0.65)
+    point.press(forDuration: 0.9)
   }
   func test01TapAndDoubleTap() {
     launch(); snapshot("baseline-records")

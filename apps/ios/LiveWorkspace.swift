@@ -620,10 +620,10 @@ struct AccountWorkspace: View {
     case .connections: AgentConnectionsSheet(store: store)
     case .captureDrafts: CaptureDraftLibrary(store: store)
     case .search:
-      LiveSearch(store: store, epoch: store.connectionOwnerEpoch, onReference: { record in
+      LiveSearch(store: store, epoch: store.connectionOwnerEpoch, destination: .browse(onReference: { record in
         sheet = nil
         reference(record)
-      })
+      }))
     }
   }
   @ViewBuilder private var recordFocusOverlay: some View {
