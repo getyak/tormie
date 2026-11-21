@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {connectionReviewPage} from './connection-management-page.mjs';
 import {fail,sha,validateID} from './store.mjs';
-import {canonicalJSON,connectionPresets} from './connection-catalog.mjs';
+import {canonicalJSON} from './connection-catalog.mjs';
 import {emailReviewDigest} from './gmail.mjs';
 
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
@@ -60,7 +60,7 @@ export class ConnectionManagement{
  }
  owned(user,id){const row=this.store.db.prepare('SELECT * FROM connection_setup_requests WHERE user_id=? AND id=?').get(user,validateID(id));if(!row)fail(404,'not_found','Connection request not found.');return row;}
  requester(row){if(!this.store.db.prepare('SELECT 1 FROM sessions WHERE user_id=? AND hash=? AND expires_at>?').get(row.user_id,row.requester_hash,stamp()))fail(409,'connection_request_revoked','The requesting session or API token ended. Submit a new request.');}
- catalog(){return {presets:connectionPresets(!!this.config.managed_mcp?.url),custom:{supported:true,auth_types:['none','bearer','oauth'],requires_human_review:true}};}
+ catalog(){return {presets:this.connections.accountPresets(),custom:{supported:true,auth_types:['none','bearer','oauth'],requires_human_review:true}};}
  list(user,agent,input={}){
   fields(input,['query','connection_id','offset','limit']);const {query='',offset=0,limit=10}=input;
   if(typeof query!=='string'||query.length>200||!Number.isSafeInteger(offset)||offset<0||offset>10000||!Number.isSafeInteger(limit)||limit<1||limit>20)fail(400,'invalid_connection_query','Use a bounded tool query and page.');
@@ -78,15 +78,16 @@ export class ConnectionManagement{
   return {agent_id:agent,connections,total_connections:catalog.length,total_tools:matches.length,next_offset:offset+consumed<matches.length?offset+consumed:null,discovery_only:true};
  }
  connection(row){return row.connection_id?this.capabilities.catalog(row.user_id).find(c=>c.id===row.connection_id):null;}
+ setupPreset(payload){return payload.preset_id&&this.connections.accountPresets().find(preset=>preset.id===payload.preset_id);}
  view(row,{human=false}={}){
-  const payload=JSON.parse(row.payload),connection=this.connection(row);
+  const payload=JSON.parse(row.payload),connection=this.connection(row),preset=row.kind==='setup'?this.setupPreset(payload):null;
   let status=row.status;
   const active=!!this.store.db.prepare('SELECT 1 FROM sessions WHERE user_id=? AND hash=? AND expires_at>?').get(row.user_id,row.requester_hash,stamp());
   if(!active&&!['complete','declined'].includes(status))status='revoked';
   if(row.expires_at<=stamp()&&!['complete','declined','uncertain'].includes(status))status='expired';
   const call=row.prepared_call_id&&this.store.db.prepare('SELECT status,result FROM connection_calls WHERE id=? AND user_id=?').get(row.prepared_call_id,row.user_id);
   if(call)status=call.status==='prepared'?(!active?'revoked':row.expires_at<=stamp()?'expired':'awaiting_review'):call.status;
-  const view={id:row.id,kind:row.kind,agent_id:row.agent_id,agent_name:this.agents.resolve(row.user_id,row.agent_id).name,service_name:connection?.name||(row.kind==='setup'?(payload.name||connectionPresets(true).find(p=>p.id===payload.preset_id)?.name||payload.preset_id):this.capabilities.catalog(row.user_id).find(c=>c.id===payload.connection_id)?.name),requested_by:row.requester_name,status,revision:row.revision,created_at:row.created_at,expires_at:row.expires_at,review_url:row.origin+'/api/v1/connection-requests/'+row.id+'/review',proposal:row.kind==='setup'?payload:{connection_id:payload.connection_id,name:payload.name,arguments:payload.arguments},...(connection?{connection:{id:connection.id,name:connection.name,status:connection.status,generation:connection.generation,tools:human?connection.tools:connection.tools.map(t=>({name:t.name,schema_hash:t.schemaHash}))}}:{})};
+  const view={id:row.id,kind:row.kind,agent_id:row.agent_id,agent_name:this.agents.resolve(row.user_id,row.agent_id).name,service_name:connection?.name||(row.kind==='setup'?(payload.name||preset?.name||payload.preset_id):this.capabilities.catalog(row.user_id).find(c=>c.id===payload.connection_id)?.name),requested_by:row.requester_name,status,revision:row.revision,created_at:row.created_at,expires_at:row.expires_at,review_url:row.origin+'/api/v1/connection-requests/'+row.id+'/review',proposal:row.kind==='setup'?payload:{connection_id:payload.connection_id,name:payload.name,arguments:payload.arguments},...(human&&row.kind==='setup'?{requires_credential:(payload.auth_type||preset?.auth_type)==='bearer'}:{}),...(connection?{connection:{id:connection.id,name:connection.name,status:connection.status,generation:connection.generation,tools:human?connection.tools:connection.tools.map(t=>({name:t.name,schema_hash:t.schemaHash}))}}:{})};
   if(human)view.agent_revision=this.capabilities.rawAgent(row.user_id,row.agent_id).revision;
   if(row.kind==='tool'&&human&&['awaiting_review','creating'].includes(status)){try{view.review=this.connections.reviewTool(row.user_id,row.agent_id,payload.connection_id,payload.name,payload.arguments);if(view.review)view.review_digest=emailReviewDigest(view.review);}catch{view.review_unavailable=true;}}
   // Confirmed results require an active requester and a still-current exact grant.
@@ -95,7 +96,7 @@ export class ConnectionManagement{
  }
  setupInput(input){
   fields(input,['agent_id','preset_id','name','url','auth_type']);
-  if(input.preset_id!==undefined){if(typeof input.preset_id!=='string'||!connectionPresets(true).some(p=>p.id===input.preset_id)&&input.preset_id!=='gmail'||input.url!==undefined||input.auth_type!==undefined)fail(400,'invalid_connection_request','Choose one supported preset.');return {preset_id:input.preset_id,...(input.name?{name:this.name(input.name)}:{})};}
+  if(input.preset_id!==undefined){if(typeof input.preset_id!=='string'||!this.connections.accountPresets().some(p=>p.id===input.preset_id)||input.url!==undefined||input.auth_type!==undefined)fail(400,'invalid_connection_request','Choose one supported preset.');return {preset_id:input.preset_id,...(input.name?{name:this.name(input.name)}:{})};}
   let url;try{url=new URL(input.url);}catch{fail(400,'invalid_connection_request','Provide a public HTTPS MCP endpoint.');}
   const test=this.config.connections?.test_network?.allow_loopback&&['127.0.0.1','localhost','[::1]'].includes(url.hostname);
   if(url.username||url.password||url.search||url.hash||url.protocol!=='https:'&&!(test&&url.protocol==='http:'))fail(400,'invalid_connection_request','Provide a public HTTPS endpoint without credentials or query parameters.');
@@ -169,7 +170,7 @@ export class ConnectionManagement{
     return {request:this.view(this.owned(row.user_id,row.id),{human:true})};
    }
    this.store.db.prepare("UPDATE connection_setup_requests SET status='creating' WHERE id=?").run(row.id);
-   const preset=payload.preset_id&&connectionPresets(true).find(p=>p.id===payload.preset_id);
+   const preset=this.setupPreset(payload);
    const auth=payload.auth_type||preset?.auth_type;
    let connectionInput;
    if(payload.preset_id)connectionInput={preset_id:payload.preset_id,...(payload.name?{name:payload.name}:{})};

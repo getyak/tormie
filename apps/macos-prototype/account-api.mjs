@@ -16,6 +16,7 @@ const routes = [
   ['POST', /^capability-migrations\/(?:skills|links)$/],
   ['GET|PATCH', new RegExp(`^agents/${id}/capabilities$`, 'i')],
   ['POST', new RegExp(`^agents/${id}/(?:capabilities/validate|skills/read)$`, 'i')],
+  ['GET', /^connection-catalog$/],
   ['GET|POST', /^connections$/],
   ['PATCH|DELETE', new RegExp(`^connections/${uuid}$`, 'i')],
   ['POST', new RegExp(`^connections/${uuid}/connect$`, 'i')],

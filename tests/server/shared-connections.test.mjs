@@ -200,6 +200,47 @@ test('direct Gmail draft retries never duplicate provider writes',async t=>{
  f.mail.lose=true;const lost={'idempotency-key':'draft-lost'};assert.equal((await f.request('POST',path,body,f.token,lost)).status,502);await f.request('POST',path,body,f.token,lost);assert.equal(f.mail.drafts,2);
 });
 
+test('account catalog exposes provider workflows and Gmail readiness without creating grants',async t=>{
+ const local=await fixture(t);
+ const catalog=await local.request('GET','/connection-catalog');
+ assert.equal(catalog.status,200);
+ const byID=Object.fromEntries(catalog.body.presets.map(preset=>[preset.id,preset]));
+ assert.equal(byID.deepwiki.flow,'public');
+ assert.equal(byID['context7-public'].flow,'public');
+ assert.equal(byID['context7-public'].auth_type,'none');
+ assert.equal(byID.context7.flow,'browser');
+ assert.equal(byID.context7.url,'https://mcp.context7.com/mcp/oauth');
+ assert.equal(byID.github.flow,'credential');
+ assert.equal(byID.github.recommended,false);
+ assert.equal(byID.gmail.available,false);
+ assert.equal(byID.gmail.flow,'browser');
+ assert.ok(catalog.body.presets.every(preset=>preset.category && preset.icon && preset.access_summary));
+ assert.equal((await local.request('GET','/connection-catalog',undefined,local.apiToken)).status,403);
+ const configured=await fixture(t,{gmail:{client_id:'synthetic-catalog-client',client_secret:secret}});
+ const ready=(await configured.request('GET','/connection-catalog')).body.presets.find(preset=>preset.id==='gmail');
+ assert.equal(ready.available,true);
+ assert.ok(!JSON.stringify(ready).includes(secret));
+ assert.ok(!(await configured.request('GET','/agents/tormie/connection-presets')).body.presets.some(preset=>preset.id==='gmail'));
+ assert.equal(configured.state.requests,0);
+});
+
+test('concurrent public adds reuse the same account connection without granting tool access',async t=>{
+ let f;
+ f=await fixture(t,{lookup:async()=>[{address:'93.184.216.34',family:4}],fetchImpl:(_url,init)=>fetch(f.remoteOrigin+'/mcp',init)});
+ const add=()=>f.request('POST','/connections',{preset_id:'deepwiki'});
+ const [first,second]=await Promise.all([add(),add()]);
+ assert.equal(first.status,201);
+ assert.equal(second.status,201);
+ assert.equal(first.body.connection.id,second.body.connection.id);
+ const rows=(await f.request('GET','/connections')).body.connections;
+ assert.equal(rows.length,1);
+ assert.equal(rows[0].status,'connected');
+ assert.deepEqual(rows[0].grants,[]);
+ assert.equal(f.state.calls,0);
+ const other=await f.request('POST','/connections',{preset_id:'deepwiki'},f.peerToken);
+ assert.notEqual(other.body.connection.id,rows[0].id);
+});
+
 test('account library expands trusted public and managed presets without granting an Agent',async t=>{
  const requests=[];
  const f=await fixture(t,{lookup:async()=>[{address:'93.184.216.34',family:4}],fetchImpl:async(url,init)=>{
@@ -207,7 +248,7 @@ test('account library expands trusted public and managed presets without grantin
   return fetch(f.remoteOrigin+'/mcp',init);
  }});
  const {presets}=(await f.request('GET','/agents/tormie/connection-presets')).body;
- for(const id of ['deepwiki','notion','context7','linear','github']){
+ for(const id of ['deepwiki','notion','context7-public','context7','linear','github']){
   const preset=presets.find(item=>item.id===id),bearer=preset.auth_type==='bearer';
   requests.length=0;
   const added=await f.request('POST','/connections',{preset_id:id,...(bearer?{auth:{type:'bearer',token:secret}}:{})});
@@ -215,6 +256,12 @@ test('account library expands trusted public and managed presets without grantin
   assert.equal(added.body.connection.url,preset.url);assert.equal(added.body.connection.preset_id,id);assert.deepEqual(added.body.connection.grants,[]);
   assert.ok(requests.length>0);assert.ok(requests.every(r=>r.url===preset.url&&r.bearer===(bearer?'Bearer '+secret:null)));
  }
+ requests.length=0;
+ const legacyKey=await f.request('POST','/connections',{preset_id:'context7',auth:{type:'bearer',token:secret}});
+ assert.equal(legacyKey.status,201);
+ assert.equal(legacyKey.body.connection.url,'https://mcp.context7.com/mcp');
+ assert.equal(legacyKey.body.connection.auth_type,'bearer');
+ assert.ok(requests.every(r=>r.url==='https://mcp.context7.com/mcp'&&r.bearer==='Bearer '+secret));
  const g=await fixture(t,{managed:true,auth:'bearer',testNetwork:false});
  for(const input of [{preset_id:'deepwiki',url:'https://synthetic.example/mcp'},{preset_id:'deepwiki',auth:{type:'bearer',token:secret}},{preset_id:'managed',auth:{type:'bearer',token:secret}},{preset_id:'managed',url:g.remoteOrigin+'/mcp'},{preset_id:'github',auth:{type:'none'}}]){
   assert.equal((await g.request('POST','/connections',input)).status,400);

@@ -35,6 +35,14 @@ test('binary originals keep bytes and safe headers and enforce explicit size bou
  await handleAccountAPI({...f,path:'/assets/'+id,method:'GET'});assert.equal(f.calls[1].options.binary,true);
  await assert.rejects(handleAccountAPI({...f,path:'/assets',method:'POST',body:Buffer.alloc(32*1024*1024+1)}));
 });
+test('shared connection catalogue crosses the pinned account bridge only for reads',async()=>{
+ const f=fixture();
+ await handleAccountAPI({...f,path:'/connection-catalog',method:'GET'});
+ await assert.rejects(handleAccountAPI({...f,path:'/connection-catalog',method:'POST',body:{}}));
+ assert.equal(f.calls.length,1);
+ assert.equal(f.calls[0].path,'connection-catalog');
+ assert.equal(f.calls[0].epoch,7);
+});
 test('explicit Agent connection routes allow only scoped operations and owned-service authorization handoffs',async()=>{
  const f=fixture();f.account.origin='https://synthetic.tormie.test';
  for(const [path,method] of [['/agents/tormie/connection-presets','GET'],['/agents/'+id+'/connections','GET'],['/agents/tormie/connections','POST'],['/agents/tormie/connections/'+id,'DELETE'],['/agents/tormie/connections/'+id+'/policy','PUT'],['/agents/tormie/connections/'+id+'/connect','POST'],['/agents/tormie/connections/'+id+'/call','POST']])await handleAccountAPI({...f,path,method,body:method==='GET'?undefined:{}});

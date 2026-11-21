@@ -309,6 +309,10 @@ Interactive `GET /conversation-agents` combines editable account Agents with sam
 
 Host registration accepts a durable `installation_id` distinct from its session-bound `host_id`. `POST /agent-hosts/:id/chats/claim` leases one admitted remote turn; `POST /agent-hosts/:id/chats/:task/result` confirms its bounded outcome. Heartbeats include stop requests from either task ledger. Rebinding the same installation preserves contact identity and retains unresolved execution slots until their old leases are drained. A late or invalidated outcome can acknowledge stopping without inserting a reply. See [implementation and delivery](mobile-local-agents-2026-11-12.md).
 
+### Account connection catalogue
+
+`GET /api/v1/connection-catalog` returns `{ "presets": [...] }` to an interactive workspace session. The order is curated on the service. Each entry includes a category, icon, short mark, description, access summary, recommendation flag, and a flow (`browser`, `public`, `credential`, or `managed`). Availability reflects configuration; the response contains setup metadata only. Post the preset ID to `/api/v1/connections` to use its configured endpoint. Browser flows return a same-service authorization link. Existing Context7 connections and explicit Bearer requests keep the key-based endpoint. The Agent-scoped preset route continues to list services supported by the legacy Agent creation route.
+
 ## Unified Connections and Skills
 
 The `unified_capabilities` configuration flag gates the account setup editor. These administration routes require an interactive owner session; API tokens cannot manage setup or read portable Skill packages.

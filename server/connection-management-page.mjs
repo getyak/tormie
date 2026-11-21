@@ -45,8 +45,12 @@ async function load(){
  }
  if(['awaiting_review','creating'].includes(receipt.status)){
   let credential;
-  if(receipt.kind==='setup'&&(receipt.proposal.auth_type==='bearer'||['github','context7'].includes(receipt.proposal.preset_id))){const label=node('label','Service token');credential=node('input','',label);credential.type='password';credential.autocomplete='off';}
-  button(receipt.kind==='setup'?'Create connection':'Approve exact call',()=>action('decision',{approved:true,expected_revision:receipt.revision,...(credential?{credential:credential.value}:{}),...(receipt.review_digest?{confirmation:{type:'email_send',review_digest:receipt.review_digest}}:{})}),{primary:true});
+  if(receipt.requires_credential){const label=node('label','Service token');credential=node('input','',label);credential.type='password';credential.autocomplete='off';}
+  button(receipt.kind==='setup'?'Create connection':'Approve exact call',()=>{
+   const value=credential?.value;
+   if(credential)credential.value='';
+   return action('decision',{approved:true,expected_revision:receipt.revision,...(value!==undefined?{credential:value}:{}),...(receipt.review_digest?{confirmation:{type:'email_send',review_digest:receipt.review_digest}}:{})});
+  },{primary:true});
   button('Decline',()=>action('decision',{approved:false,expected_revision:receipt.revision}));
  }
  if(receipt.connection&&receipt.kind==='setup'){

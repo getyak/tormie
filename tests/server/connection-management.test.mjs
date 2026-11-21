@@ -61,6 +61,17 @@ test('connection discovery and setup requests preserve tenant, scope and human a
  const page=await fetch(receipt.review_url);assert.equal(page.status,200);assert.match(await page.text(),/Review connection request/);
 });
 
+test('setup review uses the catalogue credential requirement for public, OAuth, and token presets',async t=>{
+ const f=await fixture(t);
+ for(const [preset_id,requiresCredential] of [['github',true],['context7',false],['context7-public',false]]){
+  const proposed=await f.request('POST','/connection-requests',{preset_id},f.api);
+  assert.equal(proposed.status,201);
+  assert.equal(proposed.body.request.requires_credential,undefined);
+  const review=await f.request('GET','/connection-requests/'+proposed.body.request.id);
+  assert.equal(review.body.request.requires_credential,requiresCredential);
+ }
+});
+
 test('human tool selection and external exact-call approval reuse the connection executor once',async t=>{
  const f=await fixture(t);
  const proposed=await f.request('POST','/connection-requests',{name:'Synthetic',url:f.remoteURL,auth_type:'none'},f.api);

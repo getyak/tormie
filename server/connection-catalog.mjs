@@ -1,16 +1,48 @@
 import { sha } from './store.mjs';
 
-// Presets describe a supported configuration entrance, never a connected account.
-// Official endpoint/auth references verified 2026-10-31; availability is not uptime.
-export function connectionPresets(managedAvailable=false) {
- return [
-  {id:'managed',name:'Tormie tools',description:'Tools configured by Tormie’s operator. No connected personal accounts.',auth_type:'managed',available:managedAvailable,...(!managedAvailable?{reason:'The operator has not configured the managed tool service.'}:{})},
-  {id:'deepwiki',name:'DeepWiki',description:'Read and ask questions about public repository documentation.',url:'https://mcp.deepwiki.com/mcp',auth_type:'none',available:true,source:'https://docs.devin.ai/work-with-devin/deepwiki-mcp'},
-  {id:'context7',name:'Context7',description:'Library documentation with your Context7 API key.',url:'https://mcp.context7.com/mcp',auth_type:'bearer',available:true,source:'https://context7.com/docs/resources/all-clients'},
-  {id:'notion',name:'Notion',description:'Authorize your Notion workspace through OAuth with dynamic registration.',url:'https://mcp.notion.com/mcp',auth_type:'oauth',available:true,source:'https://developers.notion.com/guides/mcp/build-mcp-client'},
-  {id:'linear',name:'Linear',description:'Authorize your Linear workspace through OAuth with dynamic registration.',url:'https://mcp.linear.app/mcp',auth_type:'oauth',available:true,source:'https://linear.app/docs/mcp'},
-  {id:'github',name:'GitHub',description:'Connect with your GitHub personal access token. Browser OAuth needs a separately registered app and is not supported here.',url:'https://api.githubcopilot.com/mcp/',auth_type:'bearer',available:true,source:'https://github.com/github/github-mcp-server/blob/main/docs/host-integration.md'}
- ];
+// Presets describe setup entry points. Tool discovery and Agent grants own execution.
+export const context7KeyEndpoint = 'https://mcp.context7.com/mcp';
+
+const presets = [
+ {id:'notion',name:'Notion',icon:'notion',mark:'N',category:'productivity',flow:'browser',recommended:true,
+  description:'Find project notes and decisions in your Notion workspace.',
+  access_summary:'Find and read selected pages. Approved tools may update pages.',
+  url:'https://mcp.notion.com/mcp',auth_type:'oauth',source:'https://developers.notion.com/guides/mcp/build-mcp-client'},
+ {id:'linear',name:'Linear',icon:'linear',mark:'L',category:'productivity',flow:'browser',recommended:true,
+  description:'Look up issues, projects, and what your team is working on.',
+  access_summary:'Search issues and projects. Approved tools may change issues.',
+  url:'https://mcp.linear.app/mcp',auth_type:'oauth',source:'https://linear.app/docs/mcp'},
+ {id:'gmail',name:'Gmail',icon:'gmail',mark:'M',category:'productivity',flow:'browser',recommended:true,
+  description:'Find an email thread or prepare a reply.',
+  access_summary:'Read mail and create drafts. Every send requires confirmation.',
+  auth_type:'oauth'},
+ {id:'context7-public',name:'Context7 Docs',icon:'context7',mark:'C7',category:'development',flow:'public',recommended:true,
+  description:'Look up public library documentation and code examples.',
+  access_summary:'Reads public documentation. No account required.',
+  url:context7KeyEndpoint,auth_type:'none',source:'https://github.com/upstash/context7-vscode-extension'},
+ {id:'context7',name:'Context7 account',icon:'context7',mark:'C7',category:'development',flow:'browser',recommended:false,
+  description:'Use your Context7 account for private libraries and account limits.',
+  access_summary:'Search documentation your Context7 account can access.',
+  url:context7KeyEndpoint+'/oauth',auth_type:'oauth',source:'https://context7.com/docs/howto/oauth'},
+ {id:'deepwiki',name:'DeepWiki',icon:'deepwiki',mark:'DW',category:'development',flow:'public',recommended:true,
+  description:'Ask how a public repository is organized or how its code works.',
+  access_summary:'Reads public repository documentation. No account required.',
+  url:'https://mcp.deepwiki.com/mcp',auth_type:'none',source:'https://docs.devin.ai/work-with-devin/deepwiki-mcp'},
+ {id:'github',name:'GitHub',icon:'github',mark:'GH',category:'development',flow:'credential',recommended:false,
+  description:'Work with GitHub repositories, issues, and pull requests.',
+  access_summary:'Uses a personal access token with the repository permissions you choose.',
+  url:'https://api.githubcopilot.com/mcp/',auth_type:'bearer',source:'https://github.com/github/github-mcp-server/blob/main/docs/host-integration.md'},
+ {id:'managed',name:'Tormie tools',icon:'managed',mark:'T',category:'other',flow:'managed',recommended:false,
+  description:'Use tools configured by your Tormie operator.',
+  access_summary:'Uses credentials managed by the operator.'}
+];
+
+export function connectionPresets({managedAvailable=false,gmailAvailable=false,accountLibrary=false}={}) {
+ return presets.filter(preset=>accountLibrary || preset.id!=='gmail').map(preset=>{
+  if(preset.flow==='managed')return {...preset,auth_type:'managed',available:managedAvailable,...(!managedAvailable?{reason:'Your Tormie operator needs to set up these tools.'}:{})};
+  if(preset.id==='gmail')return {...preset,available:gmailAvailable,...(!gmailAvailable?{reason:'Your Tormie operator needs to set up Google authorization.'}:{})};
+  return {...preset,available:true};
+ });
 }
 
 // Sorting object keys makes invocation identities independent of JSON key order.
