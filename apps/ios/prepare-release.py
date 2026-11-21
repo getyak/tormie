@@ -23,6 +23,11 @@ def main():
         if not source.is_file():
             raise SystemExit(f"Missing brand asset: {name}")
         shutil.copy2(source, destination / source.name)
+    portraits = destination / "Agents"
+    portraits.mkdir()
+    for name in ("pi", "codex", "claude"):
+        source = IOS.parent / "website" / "public" / "assets" / "agents" / f"{name}.png"
+        shutil.copy2(source, portraits / source.name)
     connectors = OUTPUT / "ConnectApps"
     connectors.mkdir()
     for name in ("github", "linear", "notion"):

@@ -18,35 +18,32 @@ for(const engine of [chromium,webkit]) {
     await page.reload();await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();
     await page.setViewportSize({width:640,height:600});
     await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
-    await page.locator('.sidebar [data-action="agent-chat"][data-id="one"]').focus();
+    await page.locator('.sidebar [data-action="profile"][data-id="one"]').focus();
     state.account.generation++;
     await page.evaluate(next=>window.emitSyntheticBoundary(next),state);
     assert.equal(await page.locator('.shell').count(),0);
     await page.getByRole('button',{name:'Continue',exact:true}).click();
     await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();
     assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'closed');
-    assert.equal(await page.locator('.sidebar [data-action="agent-chat"][data-id="one"]').evaluate(node=>node===document.activeElement),false);
+    assert.equal(await page.locator('.sidebar [data-action="profile"][data-id="one"]').evaluate(node=>node===document.activeElement),false);
     await page.keyboard.press('Escape');
     assert.equal(await page.getByRole('button',{name:'Toggle sidebar',exact:true}).evaluate(node=>node===document.activeElement),false);
     assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
   });
 
-  test(`${engine.name()}: resting rail distinguishes formerly colliding Agent drawings and retains them after rename and reorder`,async t=>{
+  test(`${engine.name()}: resting rail uses stable runtime portraits after rename and reorder`,async t=>{
     const {page,state,errors,mutations}=await fixture(t,engine);
-    const people=[1,5,2,3].map(index=>({id:`synthetic-agent-${index}`,name:`Synthetic ${index}`,kind:'pi',enabled:true,tags:[]}));
+    const people=[1,5,2,3].map(index=>({id:`synthetic-agent-${index}`,name:`Synthetic ${index}`,kind:({1:'pi',5:'codex',2:'claude',3:'pi'})[index],enabled:true,tags:[]}));
     state.agents=people;state.runs=[];state.threads=[];
     await page.evaluate(next=>window.emitSyntheticState(next),state);
     await page.getByRole('separator',{name:'Resize sidebar',exact:true}).focus();await page.keyboard.press('Home');
     await page.mouse.move(700,300);await page.emulateMedia({reducedMotion:'reduce'});
     const avatars=people.slice(0,3).map(person=>page.locator(`.sidebar [data-id="${person.id}"] .agent-nav-avatar`));
     const signatures=await Promise.all(avatars.map(avatar=>avatar.evaluate(n=>[n.innerHTML,getComputedStyle(n).backgroundColor,getComputedStyle(n).color])));
-    const pictures=await Promise.all(avatars.map(avatar=>avatar.screenshot()));
-    assert.notDeepEqual(pictures[0],pictures[1],'the known colliding pair must differ in visible rail pixels');
+    assert.deepEqual(await Promise.all(avatars.map(avatar=>avatar.locator('img').getAttribute('src'))),['/assets/agents/pi.png','/assets/agents/codex.png','/assets/agents/claude.png']);
     assert.equal(await page.locator(`.sidebar [data-id="${people[3].id}"]`).isVisible(),false);
-    for(let index=0;index<3;index++)for(let other=index+1;other<3;other++)assert.notDeepEqual(pictures[index],pictures[other]);
     state.agents=[...people].reverse().map(person=>({...person,name:'Renamed '+person.name}));
     await page.evaluate(next=>window.emitSyntheticState(next),state);
-    // SVG rasterization may differ by one RGB unit at one antialiased pixel after a vertical move. Verify the visible drawings differ above, and their complete paint sources stay stable here.
     for(const [index,avatar] of avatars.entries())assert.deepEqual(await avatar.evaluate(n=>[n.innerHTML,getComputedStyle(n).backgroundColor,getComputedStyle(n).color]),signatures[index]);
     assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
   });
@@ -87,7 +84,7 @@ for(const engine of [chromium,webkit]) {
     const navigation=page.locator('.nav [data-page="records"]');await navigation.focus();
     await sync('Synthetic navigation refresh.');
     assert.equal(await navigation.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),true);
-    const contact=page.locator('.sidebar [data-action="agent-chat"][data-id="one"]');await contact.focus();
+    const contact=page.locator('.sidebar [data-action="profile"][data-id="one"]');await contact.focus();
     state.agents[0].name='Renamed synthetic Pi';state.agents.reverse();await sync('Synthetic renamed and reordered Agent refresh.');
     assert.equal(await contact.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),true);
     await page.waitForTimeout(300);assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'peek');

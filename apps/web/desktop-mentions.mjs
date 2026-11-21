@@ -1,3 +1,4 @@
+import {agentPortrait} from './agent-identity.mjs';
 // Authored routing metadata is authority. Looking for @ in existing text never
 // creates a recipient. This pure module is shared by editor and admission code.
 const fail = message => { throw Object.assign(new Error(message), {status:400}); };
@@ -107,7 +108,7 @@ export function agentIdentityMarkup(agent = {}) {
   const key=String(agent.id||agent.kind||'agent');let value=2166136261;
   for(const point of key){value^=point.codePointAt(0);value=Math.imul(value,16777619);}
   const seed=value>>>0,tone=agent.kind==='tormie'?'sage':['sage','clay','ink','plum','sand'][seed%5];
-  if(agent.kind==='tormie')return '<span class="agent-identity" data-tone="sage" data-kind="tormie" aria-hidden="true"><img src="/wave.png" alt=""></span>';
+  if(['tormie','pi','codex','claude'].includes(agent.kind))return '<span class="agent-identity" data-tone="sage" data-kind="'+agent.kind+'" aria-hidden="true">'+agentPortrait(agent)+'</span>';
   const shapes=[
     'M12 4 28 3q9 0 9 10l-1 15q-1 9-10 9l-15-2q-8-1-8-10l1-12q0-7 8-9Z',
     'M10 6q9-7 19 0l6 7q7 11-3 20-10 8-22 1l-6-8q-5-10 6-20Z',

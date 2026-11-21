@@ -40,6 +40,15 @@ test('same-account stable contact, conversation and confirmed reply are shared o
  f.register(2);assert.equal(f.chat.list(f.user)[0].id,f.agent);
  assert.equal(f.agents.conversation(f.user,f.agent).id,sent.message.conversation_id);
 });
+test('a renamed, revoked or reconnected Mac contact keeps its runtime portrait kind',t=>{
+ const f=fixture(t);
+ assert.equal(f.chat.list(f.user)[0].kind,'codex');
+ f.hosts.heartbeatHost(f.user,f.session,f.host,{agents:[{id:f.local,name:'Reading companion',kind:'codex',revision:2,enabled:true,busy:false}]});
+ assert.equal(f.chat.list(f.user)[0].name,'Reading companion');
+ f.hosts.revokeHost(f.user,f.session,f.host);
+ assert.deepEqual(f.chat.list(f.user).map(({id,kind,status})=>({id,kind,status})),[{id:f.agent,kind:'codex',status:'offline'}]);
+ assert.equal(f.agents.resolve(f.user,f.agent).kind,'codex');
+});
 test('offline admission saves no message and stale queued revision does not execute',t=>{
  const f=fixture(t);f.advance(45001);assert.equal(f.chat.list(f.user)[0].status,'offline');
  assert.throws(()=>f.send(),e=>e.code==='host_offline');assert.equal(f.store.db.prepare('SELECT count(*) AS n FROM messages').get().n,0);

@@ -712,7 +712,8 @@ struct AccountWorkspace: View {
         Button { sheet = .identityButton(onChat: tab == 1, agentID: store.selectedConversationAgentID) } label: {
           HStack(spacing: 6) {
             ConversationAgentMark(agentID: tab == 1 ? store.selectedConversationAgentID : "tormie",
-              name: tab == 1 ? store.selectedConversationAgentName : "Tormie", size: 22,
+              name: tab == 1 ? store.selectedConversationAgentName : "Tormie",
+              kind: tab == 1 ? store.selectedConversationAgent?.kind : nil, size: 22,
               muted: tab == 1 && store.selectedConversationAgentIsMac && !store.selectedConversationAvailability.canSend)
             Text(tab == 1 ? store.selectedConversationAgentName : "Tormie")
               .font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -1442,7 +1443,7 @@ struct LiveConversation: View {
           ProgressView().accessibilityLabel("Opening your conversation")
         } else if store.messageDraft.isEmpty {
           VStack(spacing: 12) {
-            ConversationAgentMark(agentID: store.selectedConversationAgentID, name: store.selectedConversationAgentName, size: 48)
+            ConversationAgentMark(agentID: store.selectedConversationAgentID, name: store.selectedConversationAgentName, kind: store.selectedConversationAgent?.kind, size: 48)
             Text("Message \(store.selectedConversationAgentName)").font(.title3.weight(.semibold)).foregroundStyle(liveInk)
             Text(store.conversationSendDisabledReason ?? (store.selectedConversationCanReply ? "Write a thought or ask a question."
               : "Your messages are saved here. \(store.selectedConversationAgentName) can’t reply right now."))

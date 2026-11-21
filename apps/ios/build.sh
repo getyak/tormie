@@ -44,6 +44,10 @@ mkdir -p build/Tormie.app/TormieAssets
 for TORMIE_ASSET in app-icon idle wave listening thinking saved rest photo scan-seal; do
   cp "$TORMIE_ASSET_SOURCE/$TORMIE_ASSET.png" "build/Tormie.app/TormieAssets/$TORMIE_ASSET.png"
 done
+mkdir -p build/Tormie.app/TormieAssets/Agents
+for TORMIE_AGENT_MARK in pi codex claude; do
+  cp "../website/public/assets/agents/$TORMIE_AGENT_MARK.png" build/Tormie.app/TormieAssets/Agents/
+done
 mkdir -p build/Tormie.app/TormieAssets/Fonts
 cp ../../design/fonts/*.ttf ../../design/fonts/*-OFL.txt build/Tormie.app/TormieAssets/Fonts/
 # Derive simulator icon sizes from the approved master, without changing source artwork.

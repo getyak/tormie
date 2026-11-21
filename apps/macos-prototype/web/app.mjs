@@ -456,7 +456,7 @@ function sidebar() {
   const contacts=app.state.agents.map(item=>{
     const work=app.state.runs.findLast(run=>run.agentId===item.id&&active(run));
     const subtitle=!item.enabled?'Paused':work?agentReadiness(item,localConnection(item,app.state),app.state.runs).text:item.kind==='tormie'?'Your account':'On this Mac';
-    return `<button id="sidebar-agent-${esc(item.id)}" class="agent-nav ${['profile','chat'].includes(app.page)&&item.id===app.selectedAgent?'selected':''} ${app.page==='records'&&activeRecipientIds().includes(item.id)?'recipient-current':''}" data-action="agent-chat" data-id="${esc(item.id)}" aria-label="${esc(item.name)}" title="${esc(item.name)} · ${esc(subtitle)}"><span class="agent-nav-avatar">${agentIdentityMarkup(item)}</span><span class="agent-nav-copy"><span class="name">${esc(item.name)}</span><span class="agent-nav-caption agent-nav-state">${esc(subtitle)}</span></span><span class="local-glyph">${icon(item.kind==='tormie'?'agents':'laptop',13)}</span></button>`;
+    return `<button id="sidebar-agent-${esc(item.id)}" class="agent-nav ${['profile','chat'].includes(app.page)&&item.id===app.selectedAgent?'selected':''} ${app.page==='records'&&activeRecipientIds().includes(item.id)?'recipient-current':''}" data-action="profile" data-id="${esc(item.id)}" aria-label="${esc(item.name)}" title="${esc(item.name)} · ${esc(subtitle)}"><span class="agent-nav-avatar">${agentIdentityMarkup(item)}</span><span class="agent-nav-copy"><span class="name">${esc(item.name)}</span><span class="agent-nav-caption agent-nav-state">${esc(subtitle)}</span></span><span class="local-glyph">${icon(item.kind==='tormie'?'agents':'laptop',13)}</span></button>`;
   }).join('');
   return desktopSidebar({navigation,contacts,addition:`<button id="sidebar-add-agent" class="agent-nav add-agent" data-action="add-agent" aria-label="Add an Agent" title="Add an Agent">${icon('plus',16)}<span>Add an Agent</span></button>`,footer:accountRow(app.state.account)});
 }
@@ -776,7 +776,7 @@ function agentsPage() {
   const contacts = app.state.agents.map(item => {
     const state = agentReadiness(item, localConnection(item,app.state), app.state.runs);
     const routing = !item.routing || item.routing === 'manual' ? 'When invited' : item.routing === 'all' ? 'New records automatically' : item.tags.map(tag => '#' + tag).join(' ');
-    return '<button class="agent-contact" data-action="agent-chat" data-id="' + item.id + '"><div class="contact-heading"><span class="agent-avatar">' + agentIdentityMarkup(item) + '</span><div><h3>' + esc(item.name) + '</h3><p class="small muted">' + esc(agentIdentity(item)) + '</p></div>' + icon('right', 16) + '</div><p class="contact-purpose">' + esc(item.instructions || 'A little help with the records you choose.') + '</p><div class="contact-context">' + icon('folder', 14) + '<span>' + esc(item.workspaceLabel) + '</span><span>·</span><span>' + esc(routing) + '</span></div><div class="contact-status"><span class="dot ' + state.tone + '"></span>' + esc(state.text) + '<span class="contact-evidence">' + (state.lastSuccess ? esc(date(state.lastSuccess)) : 'No reply verified for this setup') + '</span></div></button>';
+    return '<button class="agent-contact" data-action="profile" data-id="' + item.id + '"><div class="contact-heading"><span class="agent-avatar">' + agentIdentityMarkup(item) + '</span><div><h3>' + esc(item.name) + '</h3><p class="small muted">' + esc(agentIdentity(item)) + '</p></div>' + icon('right', 16) + '</div><p class="contact-purpose">' + esc(item.instructions || 'A little help with the records you choose.') + '</p><div class="contact-context">' + icon('folder', 14) + '<span>' + esc(item.workspaceLabel) + '</span><span>·</span><span>' + esc(routing) + '</span></div><div class="contact-status"><span class="dot ' + state.tone + '"></span>' + esc(state.text) + '<span class="contact-evidence">' + (state.lastSuccess ? esc(date(state.lastSuccess)) : 'No reply verified for this setup') + '</span></div></button>';
   }).join('');
   return '<section class="full-pane agents-pane"><div class="pane-header"><div><h1>Agents</h1><p class="agents-intro">A familiar name. A place to work. Help when you need it.</p></div>' + button('add-agent', icon('plus', 16) + ' Add an Agent', 'primary') + '</div>' + (contacts ? '<div class="agent-contacts">' + contacts + '</div>' : '<div class="empty-agents"><h2>Give your local Agent a name</h2><p>Choose a workspace and try one record. You can decide later which new records it receives.</p>' + button('add-agent', 'Add an Agent', 'primary') + '</div>') + '<div class="local-section"><div class="pane-header"><div><h2>On this Mac</h2><p class="helper">Found locally. Nothing is invited until you choose.</p></div>' + button('discover-again', icon('refresh', 14) + ' Check again', 'subtle', app.state.host.checking ? 'disabled' : '') + '</div>' + harnessCards() + '</div></section>';
 }
@@ -784,6 +784,13 @@ function agentsPage() {
 const canChatAgent=item=>!!item?.enabled&&(item.kind==='tormie'?item.accountSetup?.status==='ready':!!localConnection(item,app.state).connected);
 const harnessTitle=kind=>({pi:'Pi',codex:'Codex',claude:'Claude Code'})[kind]||'Agent';
 let chatNavigation=0;
+function inspectLocalAgent(id){
+  if(!agent(id))return;
+  chatNavigation++;
+  app.selectedAgent=id;app.page='profile';app.profileTab='overview';app.modal=null;app.newlyCreated=false;
+  render();
+  const heading=$('.profile-header h1');heading?.setAttribute('tabindex','-1');heading?.focus({preventScroll:true});
+}
 async function openAgentChat(id,threadId=null){
   const request=++chatNavigation,owner=cardOwner();
   const saved=threadId&&app.state.threads.find(item=>item.id===threadId&&item.direct&&item.agentId===id);
@@ -817,10 +824,14 @@ function profilePage() {
   const readiness = agentReadiness(item, localConnection(item,app.state), app.state.runs);
   let body;
   if (app.profileTab === 'abilities') body = abilitiesPage(capabilityViewState(item.id), item.id);
+  else if(app.profileTab==='environment'&&item.kind!=='pi'){
+    const connection=localConnection(item,app.state);
+    body='<div class="profile-grid"><div><div class="detail-row"><label>Execution</label><p>'+esc(harnessTitle(item.kind)+(connection.version?' '+connection.version:'')+' · On this Mac')+'</p><p class="small muted">Uses the sign-in and configuration for '+esc(harnessTitle(item.kind))+' on this Mac.</p></div></div></div>';
+  }
   else if (app.profileTab === 'environment') body = '<div class="profile-grid"><div><div class="detail-row"><label>Execution</label><p>Pi ' + esc(app.state.host.version) + ' · My Mac</p><p class="small muted">Model and sign-in from your existing Pi configuration.</p></div><div class="detail-row"><label>Model</label><p>' + esc(item.model) + '</p></div><div class="detail-row"><label>Workspace</label><p>' + esc(item.workspaceLabel) + '</p><p class="small muted">' + esc(item.workspace) + '</p></div><div class="detail-row"><label>Enabled tools</label><p>' + item.tools.map(esc).join(' · ') + '</p></div><div class="detail-row"><label>Selected Skills</label><p>' + (item.skills.map(esc).join(' · ') || 'No Skills selected') + '</p></div><div class="detail-row"><label>Other services</label><p class="small muted">Global Pi extensions are not loaded in this prototype. Create another contact to try a different workspace or Skill.</p></div></div></div>';
   else if (app.profileTab === 'activity') body = runsTable(runs);
   else body = '<div class="profile-grid"><div>' + (app.newlyCreated ? '<div class="test-banner"><h3>' + esc(item.name) + ' is connected</h3><p>Try the example reading record. Pi will use its real model and tools; the result stays on this Mac.</p>' + button('try-record', 'Try a record', 'primary') + '</div>' : '') + '<div class="detail-row"><label>Instructions</label><p>' + esc(item.instructions || 'Use your environment to help with each invited record.') + '</p></div><div class="detail-row"><label>Receives</label><p>' + (item.routing === 'manual' ? 'Only when invited' : item.routing === 'all' ? 'All new records' : item.tags.map(tag => '#' + esc(tag)).join(' ')) + '</p><p class="small muted">Existing records are only processed when you invite this Agent.</p></div><div class="detail-row"><label>Workspace</label><p>' + esc(item.workspaceLabel) + '</p></div><div class="detail-row"><label>Conversation environment</label><p class="small muted">Each record keeps the setup it started with. Updates apply to new conversations.</p></div></div><aside class="profile-side"><p class="eyebrow">ON THIS MAC</p><div class="run-status"><span class="dot ' + readiness.tone + '"></span>' + esc(readiness.text) + '</div><p class="small muted">' + esc(item.model) + '</p><p class="small muted" style="margin-top:14px">' + runs.filter(run => run.status === 'completed').length + ' confirmed replies</p></aside></div>';
-  return '<section class="full-pane"><button class="back" data-action="nav" data-page="agents">' + icon('left', 15) + 'Agents</button><div class="profile-header"><span class="agent-avatar">' + agentIdentityMarkup(item) + '</span><div><h1>' + esc(item.name) + '</h1><p class="small muted" style="margin-top:6px">'+esc(agentIdentity(item))+(capabilityReadiness(item)?' · '+esc(capabilityReadiness(item)):'')+'</p></div><div class="actions">' + button('agent-chat','Chat','primary')+button('pause-agent', item.enabled ? 'Pause Agent' : 'Resume Agent', 'subtle') + button('edit-agent', icon('edit', 14) + ' Edit setup') + '</div></div><nav class="tabs" aria-label="Agent details">' + ['overview', 'abilities', 'environment', 'activity'].map(tab => '<button data-action="profile-tab" data-tab="' + tab + '" class="' + (app.profileTab === tab ? 'active' : '') + '">' + tab[0].toUpperCase() + tab.slice(1) + '</button>').join('') + '</nav>' + body + '</section>';
+  return '<section class="full-pane"><button class="back" data-action="nav" data-page="agents">' + icon('left', 15) + 'Agents</button><div class="profile-header"><span class="agent-avatar">' + agentIdentityMarkup(item) + '</span><div><h1>' + esc(item.name) + '</h1><p class="small muted" style="margin-top:6px">'+esc(agentIdentity(item))+(capabilityReadiness(item)?' · '+esc(capabilityReadiness(item)):'')+'</p></div><div class="actions">' + button('agent-chat','Open local conversation','primary')+button('pause-agent', item.enabled ? 'Pause Agent' : 'Resume Agent', 'subtle') + button('edit-agent', icon('edit', 14) + ' Edit setup') + '</div></div><nav class="tabs" aria-label="Agent details">' + ['overview', 'abilities', 'environment', 'activity'].map(tab => '<button data-action="profile-tab" data-tab="' + tab + '" class="' + (app.profileTab === tab ? 'active' : '') + '">' + tab[0].toUpperCase() + tab.slice(1) + '</button>').join('') + '</nav>' + body + '</section>';
 }
 
 function runsTable(runs) {
@@ -832,7 +843,11 @@ function render() {
     const owner=cardOwner();
     if(commonDesktopOwner!==owner){commonDesktop?.dispose();commonDesktop=null;commonDesktopOwner=owner;}
     if(!commonDesktop)commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),onError:error=>toast(error.message),
-      onLocalWorkspace:async()=>{localDesktop=true;commonDesktop?.dispose();commonDesktop=null;app.page='agents';render();},
+      onLocalWorkspace:({agentID}={})=>{
+        if(agentID&&!agent(agentID))throw new Error('This Agent is unavailable on this Mac.');
+        localDesktop=true;commonDesktop?.dispose();commonDesktop=null;
+        if(agentID)inspectLocalAgent(agentID);else{app.page='agents';render();}
+      },
       onSignOut:async()=>{await commonDesktop?.prepareClose();const result=await api('account/logout',{});await adoptWorkspace(result.account);}});
     commonDesktop.hostChanged();return;
   }
@@ -1286,7 +1301,7 @@ document.addEventListener('submit', async event => {
     const draft = app.setup;
     if (draft.agentId) { app.state = await api('agents/' + draft.agentId, { name: draft.name, instructions: draft.instructions, routing: draft.routing, tags: draft.tags, modelKey: draft.modelKey }, 'PATCH'); app.selectedAgent = draft.agentId; app.newlyCreated = false; }
     else { const result = await api('agents', draft); app.state = result.state; app.selectedAgent = result.agentId; app.newlyCreated = true; }
-    app.page = 'profile'; app.profileTab = 'overview'; if(!draft.agentId)await openAgentChat(app.selectedAgent);toast(draft.agentId ? 'Setup saved for new conversations.' : draft.name+' is ready. Send a message to begin.');
+    app.page = 'profile'; app.profileTab = 'overview'; toast(draft.agentId ? 'Setup saved for new conversations.' : draft.name+' is ready. Open a conversation when you want to chat.');
   } catch (failure) { toast(failure.message); }
   finally { app.busy = false; render(); }
 });
@@ -1397,7 +1412,7 @@ document.addEventListener('click', async event => {
     if (action === 'nav') { await sharedWorkspaceHost?.close(); if (control.dataset.page === 'records') { tagNavigation.state.open=false; clearRecordFilter(); app.hideInspector = true; } app.page = control.dataset.page; app.modal = null; app.newlyCreated = false; render(); }
     if(action==='agent-chat')await openAgentChat(control.dataset.id||app.selectedAgent);
     if(action==='connect-harness')startSetup(null,control.dataset.kind);
-    if (action === 'profile') { app.selectedAgent = control.dataset.id||app.selectedAgent; app.page = 'profile'; app.profileTab = 'overview'; app.newlyCreated = false; render(); }
+    if(action==='profile')inspectLocalAgent(control.dataset.id||app.selectedAgent);
     if (action === 'profile-tab') {if(control.dataset.tab==='abilities'&&app.state.account?.capabilities?.unified_capabilities){await openUnifiedSettings(app.selectedAgent);return;}app.profileTab = control.dataset.tab; render(); }
     if (action === 'add-agent') { app.modal = { type: 'discover' }; renderModal(); }
     if (action === 'close-modal') closeModal();

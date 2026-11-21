@@ -305,6 +305,10 @@ def prepare(root, revision, phase):
     assets.mkdir(exist_ok=True)
     for name in ['app-icon', 'idle', 'wave', 'listening', 'thinking', 'saved', 'rest', 'photo']:
         shutil.copy2(REPO / 'design/assets/tormie' / f'{name}.png', assets / f'{name}.png')
+    portraits = assets / 'Agents'
+    portraits.mkdir(exist_ok=True)
+    for name in ('pi', 'codex', 'claude'):
+        shutil.copy2(REPO / 'apps/website/public/assets/agents' / f'{name}.png', portraits / f'{name}.png')
     fonts = assets / 'Fonts'
     fonts.mkdir(exist_ok=True)
     for font in (REPO / 'design/fonts').glob('*.ttf'):

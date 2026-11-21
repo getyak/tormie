@@ -1,3 +1,4 @@
+import {agentPortrait} from './agent-identity.mjs';
 import {supportsImagePreview} from './api.mjs';
 import {replyExcerpt} from './reply-excerpt.mjs';
 import { WorkspaceDrafts, workspaceIdentity, identityKey } from './workspace-drafts.mjs';
@@ -514,7 +515,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     }finally{if(current(owner,token)){sending=false;ui.fields.disabled=false;ui.input.disabled=false;updateSendAvailability();ui.input.focus();}}
   }
   function updateAgentIdentity(){
-    ui.title.textContent=target?.title||'With '+agentName;ui.avatar.textContent=agentName.slice(0,1);ui.avatar.setAttribute('aria-label','Open '+agentName+' Agent space');ui.input.placeholder='Write to '+agentName+'…';ui.askText.textContent='Ask '+agentName+' to reply';updateReplyAvailability();
+    ui.title.textContent=target?.title||'With '+agentName;ui.avatar.innerHTML=agentPortrait(selectedContact()||{id:agentID,name:agentName});ui.avatar.setAttribute('aria-label','Open '+agentName+' Agent space');ui.input.placeholder='Write to '+agentName+'…';ui.askText.textContent='Ask '+agentName+' to reply';updateReplyAvailability();
   }
   async function selectAgent(agent){
     if(!current())return;

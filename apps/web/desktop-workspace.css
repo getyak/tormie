@@ -36,3 +36,5 @@
 .desktop-workspace-content:has(>[data-workspace-error])>.workspace-conversation-panel{grid-column:1;grid-row:1;min-height:0}
 .desktop-workspace-content:has(>[data-workspace-error])>[data-agent-inspector]{grid-column:2;grid-row:1;max-width:none}
 @media(max-width:760px){.desktop-workspace-content[data-agent-inspector-open]:has(>[data-workspace-error]){grid-template-columns:minmax(0,1fr)}.desktop-workspace-content:has(>[data-workspace-error])>[data-agent-inspector]{grid-column:1;grid-row:1}}
+
+.agent-portrait{max-width:100%;max-height:100%;object-fit:contain}

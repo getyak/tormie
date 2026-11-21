@@ -443,6 +443,7 @@ struct AgentIdentity: Codable, Equatable, Identifiable, Sendable {
   var hostName: String? = nil
   var status: String? = nil
   var lastSeenAt: String? = nil
+  var kind: String? = nil
   var isMac: Bool { location == "mac" }
   func availability(at now: Date, directoryRefreshedAt: Date?, directoryFailed: Bool) -> ConversationAgentAvailability {
     guard isMac else { return .online }

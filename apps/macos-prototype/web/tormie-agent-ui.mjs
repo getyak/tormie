@@ -1,7 +1,7 @@
 import { abilitiesPage } from './capabilities-ui.mjs';
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 export const agentIdentity=agent=>agent?.kind==='tormie'?'Tormie · Your account':({codex:'Codex',claude:'Claude Code',pi:'Pi'}[agent?.kind]||'Agent')+' · On My Mac';
-export const agentAvatar=agent=>agent?.kind==='tormie'?'<img class="tormie-contact-avatar" src="/wave.png" alt="">':'<span class="dot sage"></span>';
+export const agentAvatar=agent=>agent?.kind==='tormie'?'<img class="tormie-contact-avatar" src="/design/assets/tormie/idle.png" alt="">':'<span class="dot sage"></span>';
 const button=(action,text,kind='subtle')=>`<button class="button ${kind}" data-action="${action}">${text}</button>`;
 export function tormieProfile(agent,runs=[],tab='overview',state=null) {
  const setup=agent.accountSetup||{};const selected=(setup.skills||[]).filter(x=>x.enabled);
