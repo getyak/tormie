@@ -1084,6 +1084,10 @@ const server = http.createServer(async (req, res) => {
         const packaged = join(here, 'web', path.slice(1)), source = existsSync(packaged) ? packaged : join(here, '../..', path.slice(1));
         res.writeHead(200, {'Content-Type':'image/png'});res.end(readFileSync(source));return;
       }
+      if (['/assets/agents/pi.png','/assets/agents/codex.png','/assets/agents/claude.png'].includes(path)) {
+        const packaged=join(here,'web',path.slice(1)),source=existsSync(packaged)?packaged:join(here,'../website/public',path.slice(1));
+        res.writeHead(200,{'Content-Type':'image/png'});res.end(readFileSync(source));return;
+      }
       if(path==='/design/workspace-sharing.css'){
         const packaged=join(here,'web/design/workspace-sharing.css'),source=existsSync(packaged)?packaged:join(here,'../../design/workspace-sharing.css');
         res.writeHead(200,{'Content-Type':'text/css'});res.end(readFileSync(source));return;

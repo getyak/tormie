@@ -27,13 +27,13 @@ export class RemoteAgentChat {
  list(user){
   const contacts=this.hosts.list(user).filter(item=>item.location==='mac');
   for(const item of contacts){
-   this.store.db.prepare(`INSERT INTO remote_agent_contacts(id,user_id,installation_id,host_id,local_agent_id,name) VALUES(?,?,?,?,?,?)
-    ON CONFLICT(user_id,installation_id,local_agent_id) DO UPDATE SET name=excluded.name,host_id=excluded.host_id`).run(randomUUID(),user,item.installation_id||item.host_id,item.host_id,item.agent_id,item.name);
+   this.store.db.prepare(`INSERT INTO remote_agent_contacts(id,user_id,installation_id,host_id,local_agent_id,name,kind) VALUES(?,?,?,?,?,?,?)
+    ON CONFLICT(user_id,installation_id,local_agent_id) DO UPDATE SET name=excluded.name,host_id=excluded.host_id,kind=excluded.kind`).run(randomUUID(),user,item.installation_id||item.host_id,item.host_id,item.agent_id,item.name,item.kind);
   }
   return this.store.db.prepare('SELECT * FROM remote_agent_contacts WHERE user_id=? ORDER BY rowid').all(user).map(binding=>{
    const contact=contacts.find(item=>item.host_id===binding.host_id&&item.agent_id===binding.local_agent_id);
    const busy=this.hasHostWork(user,binding.host_id),status=contact?.chat_status||contact?.status||'offline';
-   return {id:binding.id,name:contact?.name||binding.name,location:'mac',host_name:contact?.host_name||'Mac',status:status==='online'&&busy?'busy':status,last_seen_at:contact?.last_seen_at||null,...(contact?{chat_ready:contact.chat_ready,capabilities:contact.capabilities}:{})};
+   return {id:binding.id,name:contact?.name||binding.name,location:'mac',...(binding.kind?{kind:binding.kind}:{}),host_name:contact?.host_name||'Mac',status:status==='online'&&busy?'busy':status,last_seen_at:contact?.last_seen_at||null,...(contact?{chat_ready:contact.chat_ready,capabilities:contact.capabilities}:{})};
   });
  }
  hasHostWork(user,host){return !!this.store.db.prepare("SELECT 1 FROM remote_chat_tasks t JOIN collaboration_hosts h ON h.id=t.host_id WHERE t.user_id=? AND COALESCE(h.installation_id,h.id)=? AND (t.status IN ('queued','running') OR t.stop_requested=1)").get(user,this.hosts.installation(user,host));}

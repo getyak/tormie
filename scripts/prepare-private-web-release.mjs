@@ -3,7 +3,8 @@ import {resolve,join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
-const publicPath=path=>path==='apps/web/desktop-assets.json'||/^apps\/web\/[a-z\d-]+\.(mjs|js|css|html)$/.test(path)||/^design\/workspace(?:-[a-z-]+)?\.css$/.test(path)||/^design\/tokens\.css$/.test(path)||/^design\/assets\/tormie\/(app-icon|idle|wave|listening|thinking|saved|rest|photo|scan-seal)\.png$/.test(path)||/^design\/fonts\/(TormieBook-Regular\.woff2|TormieLetter-Regular\.woff2|TormieCursive-Regular\.woff2|Noto-OFL\.txt|WenKai-OFL\.txt|Caveat-OFL\.txt)$/.test(path)||/^\.web-vendor\/(markdown-it|vditor)\/(?:[a-zA-Z_\d.-]+\/)*[a-zA-Z_\d.-]+$/.test(path);
+const agentPortraitPath=/^apps\/website\/public\/assets\/agents\/(pi|codex|claude)\.png$/;
+const publicPath=path=>agentPortraitPath.test(path)||path==='apps/web/desktop-assets.json'||/^apps\/web\/[a-z\d-]+\.(mjs|js|css|html)$/.test(path)||/^design\/workspace(?:-[a-z-]+)?\.css$/.test(path)||/^design\/tokens\.css$/.test(path)||/^design\/assets\/tormie\/(app-icon|idle|wave|listening|thinking|saved|rest|photo|scan-seal)\.png$/.test(path)||/^design\/fonts\/(TormieBook-Regular\.woff2|TormieLetter-Regular\.woff2|TormieCursive-Regular\.woff2|Noto-OFL\.txt|WenKai-OFL\.txt|Caveat-OFL\.txt)$/.test(path)||/^\.web-vendor\/(markdown-it|vditor)\/(?:[a-zA-Z_\d.-]+\/)*[a-zA-Z_\d.-]+$/.test(path);
 async function files(root,prefix=''){const found=[];for(const item of await readdir(join(root,prefix),{withFileTypes:true})){const path=prefix?prefix+'/'+item.name:item.name;if(item.isDirectory())found.push(...await files(root,path));else if(item.isFile())found.push(path);else throw new Error('Payloads must contain regular public files.');}return found.sort();}
 async function backend(root){let list=[];try{list=await files(join(root,'server'));}catch(error){if(error.code!=='ENOENT')throw error;}return Object.fromEntries(await Promise.all(list.map(async path=>[path,hash(await readFile(join(root,'server',path)))])));}
 async function regularWritePath(root,path){
@@ -21,7 +22,7 @@ export async function preparePrivateWebRelease({resident,payload,destination,exp
  try{await lstat(destination);throw new Error('The candidate already exists.');}catch(error){if(error.code!=='ENOENT')throw error;}
  const names=await files(payload);if(!names.length||names.some(path=>!publicPath(path)))throw new Error('The payload contains a non-public path.');
  const before=await backend(resident),anchor="routes.set('/', routes.get('/index.html'));";if(source.split(anchor).length!==2)throw new Error('The resident static route anchor changed.');
- const routes=names.map(path=>[path.startsWith('apps/web/')?'/'+path.slice(9):path.startsWith('.web-vendor/')?'/vendor/'+path.slice(12):'/'+path,path]);
+ const routes=names.map(path=>[agentPortraitPath.test(path)?'/'+path.slice('apps/website/public/'.length):path.startsWith('apps/web/')?'/'+path.slice(9):path.startsWith('.web-vendor/')?'/vendor/'+path.slice(12):'/'+path,path]);
  const addition='// Reviewed public Web overlay; resident API/bootstrap below remains unchanged.\nfor (const [url,path] of '+JSON.stringify(routes)+') routes.set(url,resolve(root,path));\n';
  const writes=[...names,'scripts/serve.mjs','web-overlay-receipt.json'];
  for(const path of writes)await regularWritePath(resident,path);

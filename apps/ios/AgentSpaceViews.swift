@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 
 private enum AgentSpaceSection:String,CaseIterable {case overview="Overview",connections="Tools",activity="Activity"}
@@ -102,7 +103,7 @@ private struct AgentSpaceWorkspace:View {
  }
  private var hero:some View {
   HStack(alignment:.top,spacing:16) {
-   ConversationAgentMark(agentID:agentID,name:inspectedName,size:64,muted:inspectedAgent?.isMac == true && !inspectedAvailability.canSend)
+   ConversationAgentMark(agentID:agentID,name:inspectedName,kind:inspectedAgent?.kind,size:64,muted:inspectedAgent?.isMac == true && !inspectedAvailability.canSend)
    VStack(alignment:.leading,spacing:6) {
     Text(inspectedName).font(.title2.weight(.semibold)).textSelection(.enabled)
     Text([inspectedAvailability.label,inspectedAgent?.hostName].compactMap{$0}.joined(separator:" · ")).font(.subheadline).foregroundStyle(.secondary)
@@ -218,7 +219,7 @@ struct ConversationAgentPicker:View {
         }
        }label:{
         HStack(spacing:14){
-         ConversationAgentMark(agentID:agent.id,name:agent.name,size:42,
+         ConversationAgentMark(agentID:agent.id,name:agent.name,kind:agent.kind,size:42,
            muted:agent.isMac && !store.conversationAvailability(agent).canSend)
          VStack(alignment:.leading,spacing:3) {
           Text(agent.name).font(.body.weight(.medium)).foregroundStyle(liveInk)
@@ -280,12 +281,22 @@ struct ConversationAgentPicker:View {
 struct ConversationAgentMark:View {
  let agentID:String
  let name:String
+ var kind:String? = nil
  var size:CGFloat=42
  var muted=false
+ private static let portraits = Dictionary(uniqueKeysWithValues: ["pi","codex","claude"].compactMap { kind -> (String,UIImage)? in
+  guard let url=Bundle.main.url(forResource:kind,withExtension:"png",subdirectory:"TormieAssets/Agents"),
+        let image=UIImage(contentsOfFile:url.path) else { return nil }
+  return (kind,image)
+ })
  var body:some View {
   Group {
    if agentID=="tormie" {TormieMark(size:size)}
-   else {
+   else if let kind, let image=Self.portraits[kind] {
+    Image(uiImage:image).resizable().scaledToFit()
+     .frame(width:size*0.76,height:size*0.76).frame(width:size,height:size)
+     .background(liveSurface,in:RoundedRectangle(cornerRadius:size*0.32))
+   } else {
     Text(String(name.trimmingCharacters(in:.whitespacesAndNewlines).prefix(1)).uppercased())
      .font(size>50 ? .largeTitle.weight(.medium):.headline.weight(.medium))
      .foregroundStyle(liveGreen).frame(width:size,height:size)
@@ -303,7 +314,7 @@ private struct AgentSpaceRosterItem:View {
  var body:some View {
   Button(action:inspect) {
    HStack(spacing:10) {
-    ConversationAgentMark(agentID:agent.id,name:agent.name,size:36,muted:agent.isMac && !availability.canSend)
+    ConversationAgentMark(agentID:agent.id,name:agent.name,kind:agent.kind,size:36,muted:agent.isMac && !availability.canSend)
     VStack(alignment:.leading,spacing:3) {
     Text(agent.name).font(.subheadline.weight(selected ? .semibold:.medium)).foregroundStyle(liveInk).lineLimit(2).fixedSize(horizontal:false,vertical:true)
     Text(availability.label).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)

@@ -237,6 +237,32 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     await close(mac);const reject=route=>route.fulfill({status:503,json:{error:{message:'Synthetic service interruption'}}});await mac.route('**/api/shared/records?*',reject);await mac.reload();await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await mac.locator('[data-record="'+note.id+'"] .record-body').waitFor();assert.match(await mac.locator('[data-record="'+note.id+'"] .record-body').innerText(),/Mac v2/);await mac.unroute('**/api/shared/records?*',reject);await mac.evaluate(()=>window.dispatchEvent(new Event('online')));await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor({state:'hidden'});
     const menu=mac.locator('.desktop-more');if(await menu.getAttribute('open')===null)await menu.locator('summary').click();await menu.locator('[data-desktop-route="local"]').click();await mac.getByRole('button',{name:'Account workspace',exact:true}).waitFor();assert.equal(await mac.locator('[data-desktop-application]').count(),0);assert.equal(await mac.locator('#app.common-desktop-root').count(),0);await mac.getByRole('button',{name:'Account workspace',exact:true}).click();await mac.locator('[data-desktop-application]').waitFor();
   });
+  await step('the signed-in Mac opens an owned local Agent profile before starting its local conversation',async()=>{
+    const {account}=await mac.request.get(helperURL+'/api/account/status').then(response=>response.json());
+    const headers={Origin:helperURL,'X-Tormie-Prototype':'1','X-Tormie-Workspace':account.workspaceKey,'X-Tormie-Epoch':String(account.generation)};
+    await waitUntil(async()=>mac.request.get(helperURL+'/api/state',{headers}).then(response=>response.json()),state=>state.host?.connected===true,'Synthetic Pi connection');
+    const create=await mac.request.post(helperURL+'/api/agents',{headers,data:{name:'Synthetic local Pi',kind:'pi',quietPlanning:false}});
+    assert.equal(create.status(),200);
+    const {agentId}=await create.json();
+    const shortcut=mac.locator('[data-desktop-agent="'+agentId+'"]');
+    await shortcut.waitFor();
+    assert.equal(await shortcut.locator('img').getAttribute('src'),'/assets/agents/pi.png');
+    const requests=[],observe=request=>requests.push(new URL(request.url()).pathname);
+    mac.on('request',observe);
+    try {
+      await shortcut.click();
+      const profile=mac.locator('.profile-header');
+      await profile.getByRole('heading',{name:'Synthetic local Pi',exact:true}).waitFor();
+      assert.equal(await mac.locator('[data-workspace-kind=conversation],.agent-chat').count(),0);
+      assert.equal(requests.some(path=>path===`/api/agents/${agentId}/chat`||path.startsWith('/api/shared/conversation')),false);
+      await profile.getByRole('button',{name:'Open local conversation',exact:true}).click();
+      await mac.getByRole('textbox',{name:'Reply to Synthetic local Pi',exact:true}).waitFor();
+      assert.equal(requests.filter(path=>path===`/api/agents/${agentId}/chat`).length,1);
+      assert.equal(requests.some(path=>path.startsWith('/api/shared/conversation')),false);
+    } finally {mac.off('request',observe);}
+    await mac.getByRole('button',{name:'Account workspace',exact:true}).click();
+    await mac.locator('[data-desktop-application]').waitFor();
+  });
   await step('switch to distinct synthetic UUID redacts previous common UI, sources and original records',async()=>{
     for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByRole('button',{name:'Sign out',exact:true}).click();if(page===web){await page.locator('#authEmail').fill(accounts[1].user.email);await page.locator('#authPassword').fill('synthetic-password');await page.locator('#authSubmit').click();await page.locator('#captureForm').waitFor({state:'attached'});await close(page);}else{await page.locator('#auth-email').fill(accounts[1].user.email);await page.locator('#auth-password').fill('synthetic-password');await page.locator('#sign-in-form button[type="submit"]').click();await page.locator('#sidebar-more-toggle').waitFor();}await commonPage(page,'conversation');await common(page).getByText('Leave a message when you want to talk.',{exact:true}).waitFor();assert.doesNotMatch(await common(page).innerText(),/Synthetic shared chat|Mac v2|Original · version 1/);await commonPage(page,'settings');await common(page).getByText(accounts[1].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await common(page).innerText()).includes(accounts[1].user.id));assert.ok(!(await common(page).innerText()).includes(accounts[0].user.id));await close(page);assert.equal(await page.locator('[data-record="'+note.id+'"]').count(),0);assert.doesNotMatch(await visible(page),/Synthetic shared chat|Mac v2|Synthetic pending Mac note/);}
     assert.deepEqual((await api('/records',{account:accounts[1]})).records,[]);assert.deepEqual((await api('/messages',{account:accounts[1]})).messages,[]);

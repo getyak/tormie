@@ -9,6 +9,7 @@
   "browser-desktop-entry.mjs",
   "record-text-layer.mjs",
   "desktop-mentions.mjs",
+  "agent-identity.mjs",
   "desktop-mentions.css",
   "desktop-library.mjs",
   "desktop-library.css",
