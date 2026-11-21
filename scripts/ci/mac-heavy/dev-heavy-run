@@ -253,7 +253,10 @@ def run(root, project, kind, task, command, wait):
     job = {"id": uuid.uuid4().hex, "project": project, "kind": kind, "task": task,
            "pid": os.getpid(), "identity": identity(os.getpid())}
     if in_legacy_job(root):
-        receipt(root, "grandfathered", job, reason="preexisting_native_or_ci")
+        try:
+            receipt(root, "grandfathered", job, reason="preexisting_native_or_ci")
+        except OSError:
+            communicate("could not record the already-admitted legacy step; letting it finish.")
         os.execvp(command[0], command)
     job["revision"] = source_revision(project)
     queued = time.monotonic()

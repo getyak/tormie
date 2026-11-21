@@ -197,3 +197,11 @@ raise SystemExit(queue["run"](pathlib.Path({str(self.root)!r}), "tormie", "simul
                 self.assertFalse(queue.in_legacy_job(self.root))
             legacy.write_text("[]")
             self.assertFalse(queue.in_legacy_job(self.root))
+
+    def test_legacy_step_continues_when_the_ledger_cannot_be_written(self):
+        with patch.object(queue, "in_legacy_job", return_value=True), patch.object(
+            queue, "receipt", side_effect=OSError("ledger write failed")
+        ), patch.object(queue.os, "execvp", side_effect=SystemExit(0)) as execute:
+            with self.assertRaises(SystemExit):
+                queue.run(self.root, "tormie", "simulator", "probe", ["/usr/bin/true"], 0)
+        execute.assert_called_once_with("/usr/bin/true", ["/usr/bin/true"])
