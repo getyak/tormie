@@ -96,10 +96,11 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   const replyAvailable = () => remoteSelected() ? selectedContact()?.status === 'online' : capability('ai') !== false;
   const activeReply = () => shared() && [...runs.values()].some(run => (!run.conversation_id || run.conversation_id === conversationID) && !['complete','failed','cancelled','not_requested'].includes(run.status));
   function updateSendAvailability() { if (ui.send) ui.send.disabled = sending || chatKeyboard.composing || ui.input.disabled || ui.fields?.disabled || !canSend() || !hasContent() || captureBusy || activeReply() || (remoteSelected() && !replyAvailable()); }
-  function updateReplyAvailability() {
+  function updateReplyAvailability({restorePreference=true}={}) {
     if (!ui.ask) return;
-    const available = replyAvailable();ui.ask.disabled = !available;
-    ui.ask.checked = available && composer.replyPreferences?.[agentID] !== false;
+    const available=replyAvailable(),changed=ui.ask.disabled===available;
+    ui.ask.disabled=!available;
+    if(restorePreference||changed)ui.ask.checked=available && composer.replyPreferences?.[agentID]!==false;
     ui.replyAvailability.textContent = activeReply() ? 'Waiting for the current reply · your next draft stays here.' : available ? '' : remoteSelected() ? 'This Mac Agent is not available to reply.' : 'AI replies unavailable · messages still save';
     ui.replyAvailability.hidden = !ui.replyAvailability.textContent;updateSendAvailability();
   }
@@ -495,7 +496,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const focusedRun=focusedControl?.closest('[data-run-id]')?.dataset.runId;
     const focusedAction=focusedControl?.dataset.runAction;
     let nextFocus;
-    updateReplyAvailability();ui.partials.replaceChildren();
+    updateReplyAvailability({restorePreference:false});ui.partials.replaceChildren();
     for(const run of runs.values()){
       if(run.conversation_id&&run.conversation_id!==conversationID)continue;
       const row=node('article',undefined,'message assistant partial-reply');row.dataset.runId=run.id;

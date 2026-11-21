@@ -730,7 +730,7 @@ function enhanceWorkspace() {
     onReference: (id,snapshot) => {
       const record=snapshot||state.records.find(item=>recordID(item)===id);
       if(!record)return;
-      if(state.config.capabilities?.focused_card_discussions===true)
+      if(state.config.capabilities?.focused_card_discussions===true && state.config.capabilities?.conversation_context_management===true && sharedWorkspaceAvailable(state.config))
         return commonWorkspace().reference({record_id:id,version:version(record),coordinate:bodyIsDerivedTranscript(record)?'derived_transcript':'original_text',quote:text(record)});
       referenceRecord(record);
     },
