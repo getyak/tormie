@@ -61,10 +61,26 @@ struct SourceReference: Codable, Equatable, Sendable {
   var assets: [ServiceAsset]? = nil
   var coordinate: String? = nil
   var viewingAsset: ServiceAsset? = nil
+  var sourceHash: String? = nil
   var contextKey: String { recordID + ":" + String(version) }
+  var citationKey: String { contextKey.lowercased() + ":" + (coordinate ?? "original_text") }
   enum CodingKeys: String, CodingKey {
     case recordID = "recordId"
-    case version, quote, purpose, kind, assets, coordinate, viewingAsset
+    case version, quote, purpose, kind, assets, coordinate, viewingAsset, sourceHash
+  }
+  static func citationKey(_ url: URL) -> String? {
+    guard url.scheme == nil, url.path.isEmpty, let fragment = url.fragment else { return nil }
+    let parts = fragment.split(separator: "/", omittingEmptySubsequences: false)
+    guard parts.count == 4, parts[0] == "tormie-source", UUID(uuidString: String(parts[1])) != nil,
+      let version = Int(parts[2]), version > 0, String(version) == parts[2],
+      ["original_text", "derived_transcript"].contains(String(parts[3])) else { return nil }
+    return parts[1].lowercased() + ":" + String(version) + ":" + String(parts[3])
+  }
+  static func resolveCitation(_ url: URL, in sources: [SourceReference]) -> SourceReference? {
+    guard let key = citationKey(url) else { return nil }
+    let matches = sources.filter { $0.citationKey == key }
+    guard Set(matches.compactMap(\.sourceHash)).count <= 1 else { return nil }
+    return matches.first
   }
 }
 struct CaptureLocationSnapshot: Codable, Equatable, Sendable {
@@ -195,7 +211,7 @@ struct QueuedVoiceTranscription: Codable, Equatable, Identifiable, Sendable {
   // Nil belongs only to an older admitted/retry body which omitted selection.
   var assetID: String? = nil
 }
-struct QueuedVoiceFeedback: Codable, Identifiable, Sendable {
+struct QueuedVoiceFeedback: Codable, Equatable, Identifiable, Sendable {
   var id: UUID
   var recordID: String
   var expectedVersion: Int
@@ -256,6 +272,60 @@ struct RecordReplyContext: Identifiable, Sendable {
   var id: String { record.id + "|" + sessionID.uuidString }
 }
 
+enum ReplyIndicatorState: Equatable, Sendable {
+  case queued, working, ready, attention
+}
+
+struct QueuedRecordFeedback: Codable, Equatable, Sendable {
+  var id: UUID
+  var recordID: String
+  var version: Int
+  var includeTranscript = false
+  var retryRunID: String? = nil
+  var runID: String? = nil
+  var issue: String? = nil
+}
+
+struct RecordFeedbackWork: Codable, Equatable, Sendable {
+  var recordID: String
+  var version: Int
+  var agentID: String
+  var kind: String
+  var status: String
+  var runID: String
+  var conversationID: String?
+  var messageID: String?
+  var updatedAt: String
+  var text: String
+  enum CodingKeys: String, CodingKey {
+    case recordID = "recordId", agentID = "agentId", runID = "runId"
+    case conversationID = "conversationId", messageID = "messageId"
+    case version, kind, status, updatedAt, text
+  }
+  var indicator: ReplyIndicatorState? {
+    switch status {
+    case "pending", "running", "waiting_for_agent": .working
+    case "complete": messageID == nil ? nil : .ready
+    case "failed", "cancelled", "awaiting_approval": .attention
+    default: nil
+    }
+  }
+}
+
+struct SentReplyStatus: Codable, Equatable, Sendable {
+  var runID: String
+  var status: String
+  var resultID: String?
+  var issue: String? = nil
+  var indicator: ReplyIndicatorState {
+    switch status {
+    case "complete": resultID == nil ? .working : .ready
+    case "failed", "cancelled", "awaiting_approval": .attention
+    default: .working
+    }
+  }
+}
+
 enum RecordReplyTimeline {
   static func merging(_ cached: [ServiceMessage], with incoming: [ServiceMessage]) -> [ServiceMessage] {
     var unique = Dictionary(cached.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
@@ -274,6 +344,9 @@ struct CachedWorkspace: Codable, Sendable {
   var recordReplySummaries: [String: RecordReplySummary]? = nil
   var recordReplyReadIDs: [String: String]? = nil
   var recordReplyMessages: [String: [ServiceMessage]]? = nil
+  var recordFeedbackQueue: [String: QueuedRecordFeedback]? = nil
+  var recordFeedbackWork: [String: RecordFeedbackWork]? = nil
+  var sentReplyStatuses: [String: SentReplyStatus]? = nil
   var pending = CaptureOutbox()
   var pendingTranscriptions: [QueuedVoiceTranscription]? = nil
   var pendingVoiceFeedback: [QueuedVoiceFeedback]? = nil
@@ -340,6 +413,13 @@ enum ChatMessageShare {
 }
 
 extension ServiceMessage {
+  var inlineCitationSources: [SourceReference] { citationSources ?? sources ?? [] }
+  var replySourceList: [SourceReference] {
+    var seen = Set<String>()
+    return ((sources ?? []) + (memorySources ?? []) + (citationSources ?? [])).filter {
+      seen.insert($0.citationKey).inserted
+    }
+  }
   var canPrepareReply: Bool {
     UUID(uuidString: id) != nil && (role == "user" || role == "assistant") && (status == nil || status == "complete")
   }

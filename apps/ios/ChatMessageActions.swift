@@ -11,6 +11,8 @@ struct ChatMessageActions: ViewModifier {
   var assistantName = "Tormie"
   @State private var sharing: ShareCardDocument?
   @State private var showTime = false
+  @State private var showingSources = false
+  @State private var pendingSource: SourceReference?
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
   func body(content: Content) -> some View {
     content.accessibilityElement(children: .contain)
@@ -19,13 +21,15 @@ struct ChatMessageActions: ViewModifier {
     .contextMenu {
       Group {
       if let message {
-        if let onQuote { Button("Reply", systemImage: "arrowshape.turn.up.left", action: onQuote) }
-        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = ChatMessageShare.text(message) }
-        Button("Share card", systemImage: "square.and.arrow.up") { beforeOriginalPresentation(); sharing = .messages([message], selected: [message.id]) }
-        if let onSelect { Button("Select messages", systemImage: "checkmark.circle", action: onSelect) }
-        if reactionsAvailable, let onReact { Button("React", systemImage: "face.smiling", action: onReact) }
-        Button("Show time", systemImage: "clock") { beforeOriginalPresentation(); showTime = true }
-        sourceActions(message)
+        if message.role == "assistant" {
+          ControlGroup {
+            quickActions(message)
+            Menu("More actions", systemImage: "ellipsis") { secondaryActions }
+          }.controlGroupStyle(.compactMenu)
+        } else {
+          quickActions(message)
+          secondaryActions
+        }
       }
       }.onAppear { beforeOriginalPresentation() }
     }
@@ -37,36 +41,59 @@ struct ChatMessageActions: ViewModifier {
         if let onSelect { Button("Select messages", action: onSelect) }
         if reactionsAvailable, let onReact { Button("React", action: onReact) }
         Button("Show time") { beforeOriginalPresentation(); showTime = true }
-        ForEach(Array((message.sources ?? []).enumerated()), id: \.offset) { entry in
-          Button("Open original \(entry.offset + 1), version \(entry.element.version)") { onSource(entry.element) }
-        }
-        ForEach(Array((message.memorySources ?? []).enumerated()), id: \.offset) { entry in
-          Button("Open Memory source \(entry.offset + 1), version \(entry.element.version)") { onSource(entry.element) }
+        if !message.replySourceList.isEmpty {
+          Button("Sources") { openSources(message) }
         }
       }
     }
     .sheet(item: $sharing) { ShareCardStudio(document: $0) }
+    .sheet(isPresented: $showingSources, onDismiss: {
+      if let pendingSource { self.pendingSource = nil; onSource(pendingSource) }
+    }) {
+      if let message {
+        NavigationStack {
+          List(message.replySourceList, id: \.citationKey) { source in
+            Button {
+              pendingSource = source
+              showingSources = false
+            } label: {
+              VStack(alignment: .leading, spacing: 5) {
+                if !source.quote.isEmpty { Text(source.quote).lineLimit(3) }
+                Label("Version \(source.version)", systemImage: "doc.text").font(.caption).foregroundStyle(.secondary)
+              }.frame(minHeight: 44, alignment: .leading)
+            }.buttonStyle(.plain)
+          }.navigationTitle("Sources").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+              ToolbarItem(placement: .topBarTrailing) {
+                Button("Close sources", systemImage: "xmark") { showingSources = false }.labelStyle(.iconOnly)
+              }
+            }
+        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+      }
+    }
     .alert("Message time", isPresented: $showTime) { Button("Done", role: .cancel) {} } message: {
       Text(message.flatMap { RecordTimestamp.date($0.createdAt) }.map {
         $0.formatted(date: .complete, time: .shortened)
       } ?? "Time unavailable")
     }
   }
-  @ViewBuilder private func sourceActions(_ message: ServiceMessage) -> some View {
-    if let sources = message.sources, !sources.isEmpty {
-      Section("Referenced originals") {
-        ForEach(Array(sources.enumerated()), id: \.offset) { entry in
-          Button("Original \(entry.offset + 1) · version \(entry.element.version)") { onSource(entry.element) }
-        }
-      }
+  @ViewBuilder private func quickActions(_ message: ServiceMessage) -> some View {
+    if let onQuote { Button("Reply", systemImage: "arrowshape.turn.up.left", action: onQuote) }
+    Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = ChatMessageShare.text(message) }
+    Button("Share card", systemImage: "square.and.arrow.up") { beforeOriginalPresentation(); sharing = .messages([message], selected: [message.id]) }
+    if !message.replySourceList.isEmpty {
+      Button("Sources", systemImage: "square.stack") { openSources(message) }
     }
-    if let sources = message.memorySources, !sources.isEmpty {
-      Section("Curated Memory sources") {
-        ForEach(Array(sources.enumerated()), id: \.offset) { entry in
-          Button("Memory source \(entry.offset + 1) · version \(entry.element.version)") { onSource(entry.element) }
-        }
-      }
-    }
+  }
+  @ViewBuilder private var secondaryActions: some View {
+    if reactionsAvailable, let onReact { Button("React", systemImage: "face.smiling", action: onReact) }
+    if let onSelect { Button("Select messages", systemImage: "checkmark.circle", action: onSelect) }
+    Button("Show time", systemImage: "clock") { beforeOriginalPresentation(); showTime = true }
+  }
+  private func openSources(_ message: ServiceMessage) {
+    let sources = message.replySourceList
+    if sources.count == 1, let source = sources.first { onSource(source) }
+    else if !sources.isEmpty { beforeOriginalPresentation(); showingSources = true }
   }
 }
 

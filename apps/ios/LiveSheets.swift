@@ -731,6 +731,7 @@ struct LiveSourceSheet: View {
   var referencedAssets: [ServiceAsset] = []
   @Environment(\.dismiss) private var dismiss
   @State private var original: ServiceRecord?
+  @State private var citedVersion: RecordVersion?
   @State private var originalOwner: WorkspaceIdentity?
   @State private var error: String?
   @State private var loading = true
@@ -739,21 +740,25 @@ struct LiveSourceSheet: View {
     originalOwner == store.identity ? original : nil
   }
   private var exactAssets: [ServiceAsset] {
+    if originalOwner == store.identity, let citedVersion, let assets = citedVersion.assets { return assets }
     if !referencedAssets.isEmpty { return referencedAssets }
     return currentOriginal?.version == source.version ? (currentOriginal?.assets ?? []) : []
+  }
+  private var exactText: String {
+    guard originalOwner == store.identity, let citedVersion else { return source.quote }
+    return citedVersion.text(for: source)
   }
   var body: some View {
     NavigationStack {
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 20) {
           Text("Referenced record · version \(source.version)").font(.headline)
-          if !source.quote.isEmpty {
-            Text(source.quote).font(.body).lineSpacing(5).textSelection(.enabled)
+          if !exactText.isEmpty {
+            Text(exactText).font(.body).lineSpacing(5).textSelection(.enabled)
           }
           ForEach(exactAssets) { asset in
             LiveAssetView(client: store.client, asset: asset, identity: store.identity)
           }
-          Text("Later edits do not replace this reference.").font(.footnote).foregroundStyle(.secondary)
           if let original = currentOriginal, original.version != source.version {
             DisclosureGroup("Current original · version \(original.version)", isExpanded: $showCurrent) {
               if showCurrent {
@@ -767,31 +772,39 @@ struct LiveSourceSheet: View {
             }
           }
           if loading {
-            WorkspaceStateView(kind: .loading, title: "Loading original…", compact: true)
+            ProgressView().accessibilityLabel("Loading cited version")
           } else if let error {
-            WorkspaceStateView(kind: .error, title: "Couldn’t load the current original", message: error,
+            WorkspaceStateView(kind: .error, title: "Couldn’t load the cited version", message: error,
               compact: true, actionTitle: "Try again", action: { Task { await loadOriginal() } })
           }
         }.padding(24)
       }.navigationTitle("Source").navigationBarTitleDisplayMode(.inline).toolbar {
         ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
       }
-    }.task(id: source.contextKey + "|" + (store.identity?.storageKey ?? "")) { await loadOriginal() }
+    }.task(id: source.citationKey + "|" + (store.identity?.storageKey ?? "")) { await loadOriginal() }
   }
   private func loadOriginal() async {
     let owner = store.identity
-    if originalOwner != owner { original = nil; showCurrent = false }
+    if originalOwner != owner { original = nil; citedVersion = nil; showCurrent = false }
     originalOwner = owner
     loading = true
     error = nil
     defer { if store.identity == owner { loading = false } }
     do {
       guard let client = store.client else { throw WorkspaceError.notAuthenticated }
-      let result = try await client.record(source.recordID).record
+      let result = try await client.record(source.recordID)
       try Task.checkCancellation()
       guard store.identity == owner else { return }
-      guard result.id == source.recordID else { throw WorkspaceError.invalidResponse }
-      original = result
+      guard result.record.id.caseInsensitiveCompare(source.recordID) == .orderedSame else { throw WorkspaceError.invalidResponse }
+      original = result.record
+      if result.record.version == source.version {
+        let record = result.record
+        citedVersion = RecordVersion(version: record.version, text: record.text, createdAt: record.createdAt,
+          assets: record.assets, meta: record.meta)
+      } else {
+        citedVersion = result.versions?.first { $0.version == source.version }
+        if citedVersion == nil { error = "The saved quote is still available." }
+      }
     } catch {
       if !Task.isCancelled, store.identity == owner {
         self.error = "The quoted version remains here. Check your connection and try again."

@@ -27,9 +27,13 @@ import UIKit
 
 struct AssistantMarkdown: View {
   let text: String
+  let sources: [SourceReference]
+  let onSource: ((SourceReference) -> Void)?
   @StateObject private var presentation: MarkdownPresentation
-  init(text: String) {
+  init(text: String, sources: [SourceReference] = [], onSource: ((SourceReference) -> Void)? = nil) {
     self.text = text
+    self.sources = sources
+    self.onSource = onSource
     _presentation = StateObject(wrappedValue: MarkdownPresentation(text: text))
   }
   var body: some View {
@@ -95,6 +99,14 @@ struct AssistantMarkdown: View {
           }
         }
     }.foregroundStyle(liveInk).tint(liveGreen).textSelection(.enabled)
+      .environment(\.openURL, OpenURLAction { url in
+        if url.scheme == nil {
+          guard let onSource, let reference = SourceReference.resolveCitation(url, in: sources) else { return .discarded }
+          onSource(reference)
+          return .handled
+        }
+        return .systemAction
+      })
       .task(id: text) {
         guard presentation.renderedText != text else { return }
         let input = text

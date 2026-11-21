@@ -76,8 +76,9 @@ enum ChatMarkdown {
         !intent.intersection([.softBreak, .lineBreak]).isEmpty {
         part = AttributedString("\n")
       }
-      if let url = run.link, !["https", "http", "mailto"].contains(url.scheme?.lowercased() ?? "") {
-        part.link = nil
+      if let url = run.link {
+        let citation = url.scheme == nil && url.path.isEmpty && url.fragment?.hasPrefix("tormie-source/") == true
+        if !citation, !["https", "http", "mailto"].contains(url.scheme?.lowercased() ?? "") { part.link = nil }
       }
       if blocks.last?.id != block.id { blocks.append(block) }
       let last = blocks.count - 1

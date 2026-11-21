@@ -1329,6 +1329,12 @@ import XCTest
     target.press(forDuration: 0.65)
     XCTAssertTrue(app.buttons["Reply"].waitForExistence(timeout: 4))
     XCTAssertTrue(app.buttons["Share card"].exists)
+    let replyButton = app.buttons["Reply"]
+    let copyButton = app.buttons["Copy"]
+    XCTAssertTrue(copyButton.isHittable)
+    XCTAssertEqual(replyButton.frame.midY, copyButton.frame.midY, accuracy: 3, "Quick actions share a horizontal row")
+    snapshot("compact-reply-actions")
+    app.buttons["More actions"].tap()
     XCTAssertTrue(app.buttons["Select messages"].exists)
     app.buttons["React"].tap()
     XCTAssertTrue(app.navigationBars["Reaction"].waitForExistence(timeout: 4))
@@ -1336,7 +1342,7 @@ import XCTest
     XCTAssertTrue(app.buttons["Your reaction, 👍"].waitForExistence(timeout: 8))
     try await assertSavedUserReaction(targetID, "👍")
     try await assertNoReferenceDispatch(since: before)
-    target.press(forDuration: 0.65); app.buttons["React"].tap()
+    target.press(forDuration: 0.65); app.buttons["More actions"].tap(); app.buttons["React"].tap()
     XCTAssertTrue(app.navigationBars["Reaction"].waitForExistence(timeout: 4))
     app.buttons["React with ❤️"].tap()
     XCTAssertTrue(app.buttons["Your reaction, ❤️"].waitForExistence(timeout: 8))
@@ -1345,6 +1351,7 @@ import XCTest
     try await assertNoReferenceDispatch(since: before)
     snapshot("quiet-reaction")
     target.press(forDuration: 0.65)
+    app.buttons["More actions"].tap()
     app.buttons["Select messages"].tap()
     XCTAssertTrue(app.staticTexts["1 selected"].waitForExistence(timeout: 4))
     XCTAssertFalse(app.textFields["Message Tormie"].exists)
@@ -1352,6 +1359,7 @@ import XCTest
     app.buttons["Done"].tap()
     XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 4))
     target.press(forDuration: 0.65)
+    app.buttons["More actions"].tap()
     app.buttons["React"].tap()
     app.buttons["Remove my reaction"].tap()
     let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["Your reaction, ❤️"])
@@ -2320,6 +2328,7 @@ import XCTest
     }, "A message above the recording module must remain inspectable")
     let y = (max(110, target.frame.minY) + min(module.frame.minY - 8, target.frame.maxY)) / 2
     app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: target.frame.midX, dy: y)).press(forDuration: 0.65)
+    if app.buttons["More actions"].exists { app.buttons["More actions"].tap() }
     XCTAssertTrue(app.buttons["Show time"].waitForExistence(timeout: 4))
     try assertSyntheticVoicePreserved(actionVoiceID)
     app.buttons["Show time"].tap()

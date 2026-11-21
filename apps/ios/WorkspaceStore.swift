@@ -63,6 +63,10 @@ private struct SavedVoiceTextKey: Hashable {
   }
   private(set) var records: [ServiceRecord] = []
   private var pendingVoiceTranscriptions: [QueuedVoiceTranscription] = []
+  private var pendingVoiceFeedback: [QueuedVoiceFeedback] = []
+  private var recordFeedbackQueue: [String: QueuedRecordFeedback] = [:]
+  private var recordFeedbackWork: [String: RecordFeedbackWork] = [:]
+  private var sentReplyStatuses: [String: SentReplyStatus] = [:]
   private var primaryMessages: [ServiceMessage] = []
   private(set) var recordReplySummaries: [String: RecordReplySummary] = [:]
   private(set) var recordReplyReadIDs: [String: String] = [:]
@@ -247,6 +251,30 @@ private struct SavedVoiceTextKey: Hashable {
     return deliveryFailures[id] == nil && pending.first(where: { $0.id == id })?.syncBlocked != true
       ? "Saved here · waiting to send" : "Saved here · needs attention"
   }
+  func queuedMessageReplyState(_ message: QueuedMessage) -> ReplyIndicatorState? {
+    guard message.requestAI else { return nil }
+    return deliveryFailures[message.id] == nil ? .queued : .attention
+  }
+  func sentReplyState(_ message: ServiceMessage) -> ReplyIndicatorState? {
+    sentReplyStatuses[message.id.lowercased()]?.indicator
+  }
+  func sentReplyRun(_ message: ServiceMessage) -> String? { sentReplyStatuses[message.id.lowercased()]?.runID }
+  func sentReplyResult(_ message: ServiceMessage) -> String? { sentReplyStatuses[message.id.lowercased()]?.resultID }
+  func sentReplyIssue(_ message: ServiceMessage) -> String? { sentReplyStatuses[message.id.lowercased()]?.issue }
+  func showsSentReplyStatus(for runID: String) -> Bool { sentReplyStatuses.values.contains { $0.runID == runID } }
+  private func updateSentReplyStatus(_ run: ServiceRun, after messageID: String? = nil) {
+    guard let runID = run.id, run.status != "not_requested",
+      let id = messageID?.lowercased() ?? sentReplyStatuses.first(where: { $0.value.runID == runID })?.key
+    else { return }
+    let next = SentReplyStatus(runID: runID, status: run.status, resultID: run.messageID, issue: run.error?.message)
+    if let previous = sentReplyStatuses[id] {
+      if previous == next { return }
+      if ["complete", "failed", "cancelled"].contains(previous.status),
+        !["complete", "failed", "cancelled"].contains(next.status) { return }
+    }
+    if state?.sentReplyStatuses == nil { state?.sentReplyStatuses = [:] }
+    state?.sentReplyStatuses?[id] = next
+  }
   var nextRecordCursor: String?
   var nextMessageCursor: String?
   var totalRecords = 0
@@ -333,13 +361,26 @@ private struct SavedVoiceTextKey: Hashable {
     } catch { return generation == stamp ? friendly(error) : "The account changed. Reopen this conversation." }
   }
   func failedReplyMessage(_ runID: String) -> ServiceMessage? {
-    guard let id = replyAnchors[runID] else { return nil }
-    return messages.first { $0.id.lowercased() == id.lowercased() && $0.role == "user" && !$0.text.isEmpty }
+    guard let id = replyAnchors[runID] ?? sentReplyStatuses.first(where: { $0.value.runID == runID })?.key else { return nil }
+    return messages.first { message in
+      message.id.lowercased() == id.lowercased() && message.role == "user"
+        && (!message.text.isEmpty || (message.sources ?? []).contains { $0.purpose != "attachment" })
+    }
   }
   func editFailedReply(_ runID: String) {
     guard let message = failedReplyMessage(runID) else { return }
-    messageDraft = messageDraft.isEmpty ? message.text : messageDraft + "\n\n" + message.text
+    if let source = message.sources?.first(where: { $0.purpose != "attachment" }) {
+      guard reference == nil || reference == source else {
+        composerError = "Remove the current quote before reopening this message."
+        return
+      }
+      reference = source
+      referenceRecordSnapshot = nil
+      referenceSelectionRevision &+= 1
+    }
+    if !message.text.isEmpty { messageDraft = messageDraft.isEmpty ? message.text : messageDraft + "\n\n" + message.text }
     replySelectionRevision &+= 1
+    scheduleChatDraftSave(immediate: true)
   }
   func chatRowID(_ messageID: String) -> String {
     replyMessageIDs[messageID.lowercased()].map { "run:" + $0 } ?? messageID.lowercased()
@@ -393,7 +434,11 @@ private struct SavedVoiceTextKey: Hashable {
     self.productionWorkspaceNoticePending = endpoint.showWorkspaceNotice
     self.sessionVault = sessionVault
     self.cache = cache; self.chatFiles = chatFiles ?? ChatMediaStore(root: cache.chatDraftRoot)
-    recordTagScope.onReplyPage = { [weak self] page in self?.receiveRecordReplySummaries(page.replySummaries, recordIDs: page.records.map(\.id)) }
+    recordTagScope.onReplyPage = { [weak self] page in
+      let ids = page.records.map(\.id)
+      self?.receiveRecordReplySummaries(page.replySummaries, recordIDs: ids)
+      self?.scheduleRecordFeedbackRead(ids)
+    }
   }
   func dismissProductionWorkspaceNotice() {
     productionWorkspaceNoticePending = false
@@ -423,6 +468,10 @@ private struct SavedVoiceTextKey: Hashable {
     if identity != next?.identity { identity = next?.identity }
     if previous?.records != next?.records { records = next?.records ?? [] }
     if pendingVoiceTranscriptions != (next?.pendingTranscriptions ?? []) { pendingVoiceTranscriptions = next?.pendingTranscriptions ?? [] }
+    if pendingVoiceFeedback != next?.pendingVoiceFeedback ?? [] { pendingVoiceFeedback = next?.pendingVoiceFeedback ?? [] }
+    if recordFeedbackQueue != next?.recordFeedbackQueue ?? [:] { recordFeedbackQueue = next?.recordFeedbackQueue ?? [:] }
+    if recordFeedbackWork != next?.recordFeedbackWork ?? [:] { recordFeedbackWork = next?.recordFeedbackWork ?? [:] }
+    if sentReplyStatuses != next?.sentReplyStatuses ?? [:] { sentReplyStatuses = next?.sentReplyStatuses ?? [:] }
     if previous?.messages != next?.messages || previous?.primaryConversationID != next?.primaryConversationID || previous?.sharedConversationID != next?.sharedConversationID {
       let primary = next?.primaryConversationID
       let visible = (next?.messages ?? []).filter {
@@ -442,7 +491,131 @@ private struct SavedVoiceTextKey: Hashable {
   }
   var recordReplyIndex: [String: RecordReplySummary] {
     let cached = recordReplyMessageSnapshots.values.flatMap { $0 }
-    return RecordReplySummary.index(messages: primaryMessages + cached, conversationID: state?.primaryConversationID, summaries: recordReplySummaries)
+    let primary = state?.primaryConversationID
+    var index = RecordReplySummary.index(messages: primaryMessages + cached, conversationID: primary, summaries: recordReplySummaries)
+    for work in recordFeedbackWork.values
+    where work.indicator == .ready && work.conversationID != primary {
+      guard let messageID = work.messageID else { continue }
+      let previous = index[work.recordID]
+      guard previous?.latestMessageID != messageID else { continue }
+      let isLatest = work.updatedAt >= (previous?.latestCreatedAt ?? "")
+      index[work.recordID] = RecordReplySummary(recordID: work.recordID, count: (previous?.count ?? 0) + 1,
+        latestMessageID: isLatest ? messageID : (previous?.latestMessageID ?? messageID),
+        latestCreatedAt: isLatest ? work.updatedAt : previous?.latestCreatedAt)
+    }
+    return index
+  }
+  func recordFeedbackIndicator(_ recordID: String, local: QueuedCapture? = nil) -> ReplyIndicatorState? {
+    if let local, local.askFeedback == true { return local.syncBlocked == true ? .attention : .queued }
+    if let request = recordFeedbackQueue[recordID] {
+      if request.issue != nil || processingPrivacy != nil && !aiProcessingAllowed { return .attention }
+      return request.runID == nil ? .queued : .working
+    }
+    if let voice = pendingVoiceFeedback.first(where: { $0.recordID == recordID }) {
+      return voice.needsReview == true ? .attention : (voice.jobID == nil ? .queued : .working)
+    }
+    return recordFeedbackWork[recordID]?.indicator
+  }
+  func recordFeedbackIssue(_ recordID: String) -> String? {
+    if let request = recordFeedbackQueue[recordID] {
+      if let issue = request.issue { return issue }
+      if processingPrivacy != nil, !aiProcessingAllowed { return "Allow AI processing to resume this reply." }
+    }
+    if pendingVoiceFeedback.contains(where: { $0.recordID == recordID && $0.needsReview == true }) {
+      return "The record changed before Tormie could reply."
+    }
+    if let work = recordFeedbackWork[recordID], work.indicator == .attention {
+      return work.text.isEmpty ? "Tormie couldn’t finish this reply." : work.text
+    }
+    return nil
+  }
+  func feedbackCanRetry(_ record: ServiceRecord) -> Bool {
+    let id = record.id
+    guard aiProcessingAllowed else { return false }
+    if let pending = recordFeedbackQueue[id] {
+      return pending.issue != nil && pending.version == record.version
+    }
+    guard config?.capabilities.feedbackRunRetry == true, let work = recordFeedbackWork[id] else { return false }
+    return work.status == "failed" && work.version == record.version
+  }
+  func retryRecordFeedback(_ context: RecordReplyContext) async -> String? {
+    let record = context.record
+    guard isCurrentRecordReplyContext(context), feedbackCanRetry(record), let client else { return nil }
+    if var request = state?.recordFeedbackQueue?[record.id] {
+      request.issue = nil
+      state?.recordFeedbackQueue?[record.id] = request
+      do { try await persist() } catch { return friendly(error) }
+      guard isCurrentRecordReplyContext(context) else { return nil }
+      await flush()
+      return nil
+    }
+    guard let work = state?.recordFeedbackWork?[record.id] else { return nil }
+    do {
+      let previous = try await client.run(work.runID)
+      guard isCurrentRecordReplyContext(context), previous.status == "failed",
+        state?.recordFeedbackWork?[record.id]?.runID == work.runID, aiProcessingAllowed else { return nil }
+      let predecessor = previous.error?.retryable == true ? work.runID : nil
+      let includeTranscript = predecessor == nil
+        ? try await client.feedbackIncludesAttachedTranscript(recordID: record.id, version: record.version, runID: work.runID)
+        : false
+      guard isCurrentRecordReplyContext(context), recordFeedbackQueue[record.id] == nil,
+        recordFeedbackWork[record.id]?.runID == work.runID else { return nil }
+      enqueueRecordFeedback(record, id: UUID(), includeTranscript: includeTranscript, retryRunID: predecessor)
+      try await persist()
+      guard isCurrentRecordReplyContext(context) else { return nil }
+      await flush()
+    } catch {
+      return isCurrentRecordReplyContext(context) ? friendly(error) : nil
+    }
+    return nil
+  }
+  private func scheduleRecordFeedbackRead(_ ids: [String]) {
+    guard config?.capabilities.recordActivity == true, !ids.isEmpty else { return }
+    let stamp = generation
+    Task { [weak self] in
+      guard let self, generation == stamp else { return }
+      await refreshRecordFeedbackWork(ids)
+    }
+  }
+  private func refreshRecordFeedbackWork(_ ids: [String]) async {
+    guard config?.capabilities.recordActivity == true, let client, let owner = state?.identity else { return }
+    let stamp = generation
+    let ids = Array(Set(ids).filter { UUID(uuidString: $0) != nil }.sorted())
+    guard !ids.isEmpty else { return }
+    var changed = false
+    for start in stride(from: 0, to: ids.count, by: 50) {
+      let batch = Array(ids[start..<min(start + 50, ids.count)])
+      guard let work = try? await client.recordFeedbackWork(batch),
+        generation == stamp, state?.identity == owner, !Task.isCancelled else { return }
+      let replies = work.filter { $0.kind == "feedback" && $0.agentID == "tormie" && batch.contains($0.recordID) && $0.indicator != nil }
+      for id in batch {
+        let previous = state?.recordFeedbackWork?[id]
+        let pending = state?.recordFeedbackQueue?[id]
+        let candidates = replies.filter { $0.recordID == id }
+        let latest = candidates.max { ($0.version, $0.updatedAt) < ($1.version, $1.updatedAt) }
+        if let latest, latest != previous, latest.updatedAt >= (previous?.updatedAt ?? "") {
+          if state?.recordFeedbackWork == nil { state?.recordFeedbackWork = [:] }
+          state?.recordFeedbackWork?[id] = latest
+          changed = true
+        }
+        guard let pending, let runID = pending.runID else { continue }
+        let status: String?
+        if let entry = candidates.first(where: { $0.runID == runID }) {
+          status = entry.status
+        } else {
+          // Another device can finish a newer attempt before this device
+          // reconnects. The projection keeps only the latest terminal attempt.
+          status = try? await client.run(runID).status
+        }
+        guard generation == stamp, state?.identity == owner, !Task.isCancelled else { return }
+        if let status, ["complete", "failed", "cancelled"].contains(status),
+          state?.recordFeedbackQueue?[id] == pending, !candidates.isEmpty {
+          state?.recordFeedbackQueue?[id] = nil
+          changed = true
+        }
+      }
+    }
+    if changed { try? await persist() }
   }
   func isCurrentRecordReplyContext(_ context: RecordReplyContext) -> Bool {
     guard activation == nil, generation == context.sessionID, state?.identity == context.owner,
@@ -471,15 +644,38 @@ private struct SavedVoiceTextKey: Hashable {
     var unique: [String: ServiceMessage] = [:]
     for message in (recordReplyMessageSnapshots[context.record.id] ?? []) + primaryMessages
     where message.role == "assistant" && (message.status == nil || message.status == "complete")
-      && message.conversationID == conversation && (message.sources ?? []).contains(where: { $0.recordID == context.record.id }) {
+      && (message.conversationID == conversation || message.id == state?.recordFeedbackWork?[context.record.id]?.messageID)
+      && (message.sources ?? []).contains(where: { $0.recordID == context.record.id }) {
       unique[message.id] = message
     }
     return unique.values.sorted { $0.createdAt > $1.createdAt || ($0.createdAt == $1.createdAt && $0.id > $1.id) }
   }
   func loadRecordReplies(_ context: RecordReplyContext, cursor: String? = nil) async throws -> MessagePage {
     guard isCurrentRecordReplyContext(context), let client, let conversation = state?.primaryConversationID else { throw CancellationError() }
+    var feedback: [ServiceMessage] = []
+    if cursor == nil, config?.capabilities.recordActivity == true {
+      let id = context.record.id
+      await refreshRecordFeedbackWork([id])
+      guard isCurrentRecordReplyContext(context), !Task.isCancelled else { throw CancellationError() }
+      if let work = state?.recordFeedbackWork?[id], work.indicator == .ready, work.conversationID != conversation,
+        let messageID = work.messageID, !cachedRecordReplies(context).contains(where: { $0.id == messageID }) {
+        let message = try await client.inspectedMessage(messageID)
+        guard isCurrentRecordReplyContext(context), !Task.isCancelled else { throw CancellationError() }
+        guard message.id == messageID, message.role == "assistant", message.status == "complete",
+          message.conversationID == work.conversationID,
+          (message.sources ?? []).contains(where: { $0.recordID == id && $0.version == work.version }) else { throw WorkspaceError.invalidResponse }
+        feedback = [message]
+      }
+    }
     if state?.recordReplySummaries == nil {
-      return MessagePage(messages: cachedRecordReplies(context), nextCursor: nil, conversationID: conversation)
+      let messages = RecordReplyTimeline.merging(cachedRecordReplies(context), with: feedback)
+      if !feedback.isEmpty {
+        if state?.recordReplyMessages == nil { state?.recordReplyMessages = [:] }
+        state?.recordReplyMessages?[context.record.id] = messages
+        try? await persist()
+        guard isCurrentRecordReplyContext(context), !Task.isCancelled else { throw CancellationError() }
+      }
+      return MessagePage(messages: messages, nextCursor: nil, conversationID: conversation)
     }
     let page = try await client.recordReplies(context.record.id, cursor: cursor)
     guard isCurrentRecordReplyContext(context), !Task.isCancelled else { throw CancellationError() }
@@ -488,10 +684,11 @@ private struct SavedVoiceTextKey: Hashable {
         && (message.sources ?? []).contains { $0.recordID == context.record.id }
     }) else { throw WorkspaceError.invalidResponse }
     if state?.recordReplyMessages == nil { state?.recordReplyMessages = [:] }
-    state?.recordReplyMessages?[context.record.id] = Array(RecordReplyTimeline.merging(cachedRecordReplies(context), with: page.messages).prefix(200))
+    let messages = RecordReplyTimeline.merging(page.messages, with: feedback)
+    state?.recordReplyMessages?[context.record.id] = Array(RecordReplyTimeline.merging(cachedRecordReplies(context), with: messages).prefix(200))
     try? await persist()
     guard isCurrentRecordReplyContext(context), !Task.isCancelled else { throw CancellationError() }
-    return page
+    return MessagePage(messages: messages, nextCursor: page.nextCursor, conversationID: conversation)
   }
   func markRecordReplyRead(messageID: String, context: RecordReplyContext) async {
     guard isCurrentRecordReplyContext(context), recordReplyIndex[context.record.id]?.latestMessageID == messageID,
@@ -1071,6 +1268,7 @@ private struct SavedVoiceTextKey: Hashable {
       try await applyRecords(page.records, accepting: { self.recordTrashMutation == trashMutation })
       guard stamp == generation, recordTrashMutation == trashMutation else { return }
       receiveRecordReplySummaries(page.replySummaries, recordIDs: page.records.map(\.id))
+      scheduleRecordFeedbackRead(page.records.map(\.id))
       nextRecordCursor = page.nextCursor
       totalRecords = page.total
       try await prepareMessagePresentation(conversation.messages, client: client, generation: stamp)
@@ -1182,6 +1380,7 @@ private struct SavedVoiceTextKey: Hashable {
       guard stamp == generation, state?.identity == identity, recordLoadID == requestID,
         query == attempt.query, nextRecordCursor == cursor, !Task.isCancelled else { return }
       receiveRecordReplySummaries(page.replySummaries, recordIDs: page.records.map(\.id))
+      scheduleRecordFeedbackRead(page.records.map(\.id))
       let previousTotal = totalRecords
       nextRecordCursor = page.nextCursor
       totalRecords = page.total
@@ -1470,6 +1669,8 @@ private struct SavedVoiceTextKey: Hashable {
     }
     try await applyRecords([response.record])
     guard stamp == generation, state?.identity == identity else { throw AudioDraftError.wrongOwner }
+    let tracksReply = capture.askFeedback == true && config?.capabilities.recordActivity == true
+    if tracksReply { enqueueRecordFeedback(response.record, id: capture.id) }
     try await persist()
     guard stamp == generation, state?.identity == identity, !Task.isCancelled else {
       throw CancellationError()
@@ -1477,7 +1678,9 @@ private struct SavedVoiceTextKey: Hashable {
     notice = "Saved and synced."
     await onboarding.recordSaved(response.record.id)
     guard stamp == generation, state?.identity == identity else { throw CancellationError() }
-    if capture.askFeedback == true, config?.capabilities.ai == true {
+    if tracksReply {
+      await flush()
+    } else if capture.askFeedback == true, config?.capabilities.ai == true {
       do {
         let run = try await client.feedback(response.record, idempotency: capture.id)
         guard stamp == generation, state?.identity == identity, !Task.isCancelled else {
@@ -1535,7 +1738,8 @@ private struct SavedVoiceTextKey: Hashable {
     let selectedRevision = referenceSelectionRevision
     let selectedAssets = selectedReference.map { referenceAssets(for: $0) } ?? []
     let shareImages = analyzeChatImages && config?.capabilities.vision == true && selectedMedia.contains( where: { $0.supportsPhotoUnderstanding })
-    let wantsReply = shareImages || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (selectedConversationAgentIsMac && selectedReference != nil) || selectedMedia.contains { !($0.transcript?.text ?? "").isEmpty || $0.transcribeOnSend == true }
+    let wantsReply = shareImages || selectedReference != nil || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || selectedMedia.contains { !($0.transcript?.text ?? "").isEmpty || $0.transcribeOnSend == true }
     if wantsReply && selectedConversationCanReply && !aiProcessingAllowed { savingMessage=false;requestedProcessingPrivacy=true;return }
     let item = QueuedMessage(
       text: text, sources: selectedReference.map { [$0] } ?? [], requestAI: wantsReply && selectedConversationCanReply,
@@ -1601,6 +1805,11 @@ private struct SavedVoiceTextKey: Hashable {
       !committingMessages.contains(draft.id), !pendingMessages.contains(where: { $0.id == draft.id }), !messages.contains(where: { $0.id == draft.id.uuidString.lowercased() }) else { return false }
     let stamp = generation
     var message = saved
+    let wantsReply = message.analyzeImages == true || !message.sources.isEmpty
+      || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || (message.attachments ?? []).contains { !($0.transcript?.text ?? "").isEmpty }
+    let requestAI = wantsReply && selectedConversationCanReply
+    if requestAI && !aiProcessingAllowed { requestedProcessingPrivacy = true; return false }
     if selectedConversationAgentIsMac {
       guard (message.attachments ?? []).isEmpty, message.analyzeImages != true else { return false }
       message.sources = message.sources.map { SourceReference(recordID: $0.recordID, version: $0.version, quote: $0.quote) }
@@ -1627,8 +1836,7 @@ private struct SavedVoiceTextKey: Hashable {
       return false
     }
     message.text = text; message.wireBody = nil; message.notBefore = nil
-    let wantsReply = message.analyzeImages == true || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (message.attachments ?? []).contains { !($0.transcript?.text ?? "").isEmpty }
-    message.requestAI = (wantsReply || (selectedConversationAgentIsMac && !message.sources.isEmpty)) && selectedConversationCanReply
+    message.requestAI = requestAI
     committingMessages.insert(draft.id)
     state?.pendingMessages.append(message)
     state?.messageDrafts?.removeAll { $0.id == draft.id }
@@ -1752,6 +1960,10 @@ private struct SavedVoiceTextKey: Hashable {
               }
             }
           }
+          let feedbackRequested = capture.askFeedback == true &&
+            (capture.kind != "audio" || !response.record.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          let tracksReply = feedbackRequested && config?.capabilities.recordActivity == true
+          if tracksReply { enqueueRecordFeedback(response.record, id: capture.id) }
           state?.pending.items.remove(at: acknowledgedIndex)
           do { try await persist() } catch {
             if generation == stamp, !pending.contains(where: { $0.id == capture.id }) {
@@ -1772,10 +1984,9 @@ private struct SavedVoiceTextKey: Hashable {
           notice = "Saved and synced."
           await onboarding.recordSaved(response.record.id)
           guard stamp == generation else { return }
-          if capture.askFeedback == true, config?.capabilities.ai == true,
-            capture.kind != "audio" || !response.record.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          if feedbackRequested, !tracksReply, config?.capabilities.ai == true {
             do {
-              let run = try await client.feedback(response.record)
+              let run = try await client.feedback(response.record, idempotency: capture.id)
               guard stamp == generation else { return }
               watch(run)
             } catch {
@@ -1800,6 +2011,7 @@ private struct SavedVoiceTextKey: Hashable {
       // Preserve durable shared voice work before independently routing queued chats.
       try await flushVoiceAdmissions(client: client, generation: stamp)
       await flushVoiceFeedback(client: client, generation: stamp)
+      await flushRecordFeedback(client: client, generation: stamp)
       guard stamp == generation else { return }
       struct Route: Hashable { let agent: String; let conversation: String? }
       func route(_ item: QueuedMessage) -> Route {
@@ -2159,8 +2371,12 @@ private struct SavedVoiceTextKey: Hashable {
         // before save acknowledgement. Ordinary reads never manufacture it.
         if job.id == jobID, job.status == "complete", result.record.version == request.expectedVersion + 1,
           !result.record.text.isEmpty, config?.capabilities.ai == true {
-          run = try await client.feedback(result.record, idempotency: request.id, includeTranscript: request.includeTranscript == true)
-          guard generation == stamp, state?.identity == owner else { return }
+          if config?.capabilities.recordActivity == true {
+            enqueueRecordFeedback(result.record, id: request.id, includeTranscript: request.includeTranscript == true)
+          } else {
+            run = try await client.feedback(result.record, idempotency: request.id, includeTranscript: request.includeTranscript == true)
+            guard generation == stamp, state?.identity == owner else { return }
+          }
         }
         state?.pendingVoiceFeedback?.removeAll { $0.id == request.id }
         do { try await persist() } catch {
@@ -2574,9 +2790,55 @@ private struct SavedVoiceTextKey: Hashable {
       return false
     }
   }
+  private func enqueueRecordFeedback(_ record: ServiceRecord, id: UUID, includeTranscript: Bool = false, retryRunID: String? = nil) {
+    if let existing = state?.recordFeedbackQueue?[record.id], existing.version == record.version { return }
+    if state?.recordFeedbackQueue == nil { state?.recordFeedbackQueue = [:] }
+    state?.recordFeedbackQueue?[record.id] = QueuedRecordFeedback(id: id, recordID: record.id,
+      version: record.version, includeTranscript: includeTranscript, retryRunID: retryRunID)
+  }
+  private func flushRecordFeedback(client: ServiceClient, generation stamp: UUID) async {
+    guard generation == stamp, let owner = state?.identity, config?.capabilities.recordActivity == true else { return }
+    let queued = Array(state?.recordFeedbackQueue?.values ?? [:].values)
+    if aiProcessingAllowed, config?.capabilities.ai == true {
+      for var request in queued where request.runID == nil && request.issue == nil {
+        guard generation == stamp, state?.identity == owner, !Task.isCancelled else { return }
+        guard state?.recordFeedbackQueue?[request.recordID] == request, aiProcessingAllowed else { continue }
+        do {
+          // The intent and idempotency key must survive a lost admission response.
+          try await persist()
+          guard generation == stamp, state?.identity == owner, aiProcessingAllowed, !Task.isCancelled else { return }
+          let result = try await client.feedback(recordID: request.recordID, version: request.version,
+            idempotency: request.id, includeTranscript: request.includeTranscript, retryRunID: request.retryRunID)
+          guard generation == stamp, state?.identity == owner, state?.recordFeedbackQueue?[request.recordID]?.id == request.id else { return }
+          guard let runID = result.id else { throw WorkspaceError.invalidResponse }
+          request.runID = runID
+          state?.recordFeedbackQueue?[request.recordID] = request
+          try await persist()
+        } catch let error as ServiceRequestError where (400..<500).contains(error.status) && error.status != 401 && error.status != 429 {
+          guard generation == stamp, state?.identity == owner, state?.recordFeedbackQueue?[request.recordID]?.id == request.id else { return }
+          request.issue = friendly(error)
+          state?.recordFeedbackQueue?[request.recordID] = request
+          try? await persist()
+        } catch { /* Keep the same durable request for the next connection. */ }
+      }
+    }
+    guard generation == stamp, state?.identity == owner else { return }
+    let active = recordFeedbackQueue.values.filter { $0.runID != nil }.map(\.recordID)
+      + recordFeedbackWork.values.filter { $0.indicator == .working }.map(\.recordID)
+    await refreshRecordFeedbackWork(active)
+  }
   func requestFeedback(_ record: ServiceRecord) async {
     guard let client, let owner = state?.identity else { return }
     let stamp = generation
+    guard aiProcessingAllowed else { requestedProcessingPrivacy = true; return }
+    if config?.capabilities.recordActivity == true {
+      enqueueRecordFeedback(record, id: UUID())
+      state?.pendingVoiceFeedback?.removeAll { $0.recordID == record.id && $0.needsReview == true }
+      do { try await persist() } catch { detailError = friendly(error); return }
+      guard generation == stamp, state?.identity == owner else { return }
+      await flush()
+      return
+    }
     do {
       let run = try await client.feedback(record)
       guard generation == stamp, state?.identity == owner else { return }
@@ -2631,6 +2893,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
   private func watch(_ run: ServiceRun, after messageID: String? = nil, agentID: String? = nil, conversationID: String? = nil) {
     guard let runID = run.id else { return }
+    updateSentReplyStatus(run, after: messageID)
     if runAgentNames[runID] == nil, let name = run.agentName, !name.isEmpty { runAgentNames[runID] = name }
     let agentID = runAgentIDs[runID] ?? agentID ?? run.agentID ?? "tormie"
     let conversationID = runConversationIDs[runID] ?? conversationID ?? (usesSharedConversation ? state?.sharedConversationID : (agentID == "tormie" ? state?.primaryConversationID : state?.agentChats?[agentID]?.conversationID))
@@ -2682,6 +2945,7 @@ private struct SavedVoiceTextKey: Hashable {
           guard let self, self.generation == stamp, !Task.isCancelled else { return }
           let result = try await client.run(runID)
           guard self.generation == stamp, !Task.isCancelled else { return }
+          self.updateSentReplyStatus(result)
           if self.runAgentNames[runID] == nil, let name = result.agentName, !name.isEmpty { self.runAgentNames[runID] = name }
           if self.config?.capabilities.chatTools == true, !(result.toolRequests ?? []).isEmpty { self.toolRuns[runID] = result }
           if self.activeRuns.contains(runID), let partial = result.partialText,
@@ -2696,6 +2960,7 @@ private struct SavedVoiceTextKey: Hashable {
             if self.runBelongsToSelection(runID) { self.error = failure }
             self.replyErrors[runID] = failure
             self.runDrafts[runID] = self.runDrafts[runID] ?? ""
+            try? await self.persist()
             return
           }
           if ["complete", "cancelled"].contains(result.status) {
@@ -2879,6 +3144,7 @@ private struct SavedVoiceTextKey: Hashable {
       else { applyMessages(incomingMessages.filter { $0.agentID != nil && $0.agentID != "tormie" }) }
       // Account-wide changes update their own Agent caches while retaining one cursor.
       let changedRuns = page.changes.compactMap(\.run)
+      for run in changedRuns { updateSentReplyStatus(run) }
       let agentIDs = Set(changedRuns.compactMap { run -> String? in
         let agent = run.id.flatMap { runAgentIDs[$0] } ?? run.agentID ?? "tormie"
         return agent == "tormie" ? nil : agent
@@ -2986,6 +3252,7 @@ private struct SavedVoiceTextKey: Hashable {
         recordReplyRefreshIDs.subtract(deleting)
         for id in deleting {
           state?.recordReplySummaries?[id] = nil; state?.recordReplyReadIDs?[id] = nil; state?.recordReplyMessages?[id] = nil
+          state?.recordFeedbackQueue?[id] = nil; state?.recordFeedbackWork?[id] = nil
         }
         onRecordDeletion?(deleting)
       }

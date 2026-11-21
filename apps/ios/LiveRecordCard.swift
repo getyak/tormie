@@ -28,6 +28,7 @@ struct LiveRecordRow: View {
   var onOpen: () -> Void
   var onEdit: () -> Void = {}
   var onFocus: () -> Void = {}
+  var replyState: ReplyIndicatorState? = nil
   var replySummary: RecordReplySummary? = nil
   var replyUnread = false
   var onReplies: (() -> Void)? = nil
@@ -82,8 +83,8 @@ struct LiveRecordRow: View {
           } else { Text("Time unavailable") }
         }.accessibilityIdentifier("record-timestamp-" + record.id)
         Spacer(minLength: 0)
-        if !showsFullText, let replySummary, replySummary.count > 0, let onReplies {
-          RecordReplyIndicator(summary: replySummary, unread: replyUnread, action: onReplies)
+        if !showsFullText, let state = replyState ?? (replySummary.map { $0.count > 0 } == true ? .ready : nil) {
+          RecordReplyIndicator(recordID: record.id, state: state, summary: replySummary, unread: replyUnread, action: onReplies)
         }
         if !showsFullText {
           if let localActions {
@@ -106,7 +107,7 @@ struct LiveRecordRow: View {
       if let place = record.meta?.captureContext?.place {
         RecordPlaceLabel(place: place).padding(.top, 2)
       }
-      if let localActions {
+      if let localActions, replyState == nil {
         Text(localActions.status).font(.caption).foregroundStyle(.secondary)
           .accessibilityIdentifier("capture-delivery-status")
       }
