@@ -8,6 +8,13 @@ Service/Web jobs also support concurrent task-owned entries in the optional `TOR
 
 Before registration, independently review the exact source and resolve the two workflow run IDs/attempts from GitHub. Copy `scripts/ci/runner_guard.py` outside the checkout with an owner-private JSON policy containing repository, the exact positive PR number, exact head/base, allowed workflow SHAs and a `runs` map from actual run ID to its attempt and workflow path. A private pre-job hook invokes that fixed copy/policy. The guard rejects other event payloads, PRs, workflows, refs, commits, runs or attempts before checkout/user steps. The runner downloads action packages before this hook; it is **not a machine sandbox**. Use only reviewed trusted source in this private repository.
 
+On the shared Mac pilot, submit the reviewed runner operator to [the heavy-job queue](../scripts/ci/mac-heavy/README.md) **before registration**. Acquire the slot for the full operator lifecycle, including the wait for the Actions job and exact-runner teardown. The example below wraps the operator and keeps its normal external artifact registration. Keep route preparation and trusted source review ahead of this command. Schedule separate one-job operators separately.
+
+```sh
+dev-heavy-run run --project tormie --kind ci --task GET-NNN-ci -- \
+  dev-external-run GET-NNN-ci -- python3 /path/to/reviewed/runner_operator.py <arguments>
+```
+
 Register the current official, checksum-verified runner with `--ephemeral`, `--no-default-labels`, `--disableupdate` and one job-specific random label. Start one runner at a time with a minimal environment, the fixed `ACTIONS_RUNNER_HOOK_JOB_STARTED` hook and no signing/provider/administration credentials. Do not install a service. Each registration processes one job and is automatically removed. Preserve diagnostics outside Git, verify server removal and discard its local registration credentials before another registration.
 
 Self-hosted native checks go through `scripts/ci/shared_native.py`: it verifies the exact checkout/base, allocates a registered artifact, runs complete phone checks within one `dev-ios-session` and then runs Watch UI in a separate serial Watch session. It uses the existing device pool, a unique synthetic phone QA bundle and one compiler job, and preserves the borrowed Primary iPhone. The existing owner-authorized acceptance reason is recorded without deleting the host marker. No real account, ASR input, signing key or release upload is used.

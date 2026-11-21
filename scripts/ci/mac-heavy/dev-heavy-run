@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+"""One local heavy-job slot for the shared Mac pilot."""
+
+import argparse
+from collections import Counter
+from datetime import datetime, timezone
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import signal
+import subprocess
+import sys
+import time
+import uuid
+
+PROJECTS = ("tormie", "leafhour", "roamorrow")
+KINDS = ("xcode", "simulator", "ci", "external")
+SHIMS = ("dev-ios-session", "dev-external-run")
+POLL_SECONDS = 0.4
+DEFAULT_WAIT = 6 * 3600
+STATE = Path.home() / ".local/state/dev-heavy-run"
+UPSTREAM = Path.home() / ".local/lib/dev-heavy-run/upstream"
+IOS_LOCK = Path("/tmp/ios-automation.xcodebuild.lock")
+
+
+class GateRefused(Exception):
+    def __init__(self, reason, sample):
+        super().__init__(reason)
+        self.sample = sample
+
+
+class Cancelled(Exception):
+    def __init__(self, signum):
+        self.signum = signum
+
+
+def project_from_origin(origin):
+    match = re.fullmatch(
+        "(?:https://github[.]com/|ssh://git@github[.]com/|git@github[.]com:)getyak/"
+        "(tormie|leafhour|roamorrow)(?:[.]git)?/?", origin.strip(), re.IGNORECASE
+    )
+    return match[1].lower() if match else None
+
+
+def git_value(*args):
+    result = subprocess.run(
+        ["/usr/bin/git", *args], text=True, capture_output=True, timeout=4, check=False,
+    )
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def current_project():
+    return project_from_origin(git_value("config", "--get", "remote.origin.url"))
+
+
+def source_revision(project):
+    if current_project() != project:
+        return None
+    value = git_value("rev-parse", "HEAD")
+    return value if re.fullmatch("[0-9a-f]{40}", value) else None
+
+
+def ensure_state(root):
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    info = root.lstat()
+    if root.is_symlink() or not root.is_dir() or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise OSError("Use an owner-private queue state directory.")
+
+
+def open_lock(root):
+    return os.open(root / "slot.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+
+
+def read_owner(root):
+    try:
+        return json.loads((root / "owner.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def write_owner(root, owner):
+    temp = root / (owner["id"] + ".tmp")
+    with temp.open("x") as stream:
+        json.dump(owner, stream, separators=(",", ":"))
+    os.replace(temp, root / "owner.json")
+
+
+def receipt(root, phase, job, **details):
+    event = {"at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+             "phase": phase, **job, **details}
+    fd = os.open(root / "events.jsonl", os.O_APPEND | os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    try:
+        payload = (json.dumps(event, separators=(",", ":")) + "\n").encode()
+        if os.write(fd, payload) != len(payload):
+            raise OSError("Incomplete job receipt.")
+    finally:
+        os.close(fd)
+
+
+def events(root):
+    try:
+        with (root / "events.jsonl").open() as stream:
+            for line in stream:
+                try:
+                    yield json.loads(line)
+                except ValueError:
+                    # A partial final record after an abrupt shutdown is omitted.
+                    continue
+    except FileNotFoundError:
+        return
+
+
+def process_rows():
+    result = subprocess.check_output(
+        ["/bin/ps", "-axo", "pid=,ppid=,pgid=,stat=,comm="], text=True, timeout=4
+    )
+    return {int(pid): (int(parent), int(group), state, command)
+            for pid, parent, group, state, command in (line.split(None, 4) for line in result.splitlines())}
+
+
+def ancestors(pid, rows):
+    chain = set()
+    while pid > 1 and pid in rows and pid not in chain:
+        chain.add(pid)
+        pid = rows[pid][0]
+    return chain
+
+
+def identity(pid):
+    result = subprocess.run(
+        ["/bin/ps", "-p", str(pid), "-o", "lstart="],
+        capture_output=True, text=True, check=False, timeout=4,
+    )
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def nested_owner(root):
+    owner = read_owner(root)
+    if not owner:
+        return None
+    pid = owner["pid"]
+    if pid in ancestors(os.getppid(), process_rows()) and identity(pid) == owner["identity"]:
+        return owner
+    return None
+
+
+def ios_owner():
+    try:
+        return int(IOS_LOCK.read_text())
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def in_legacy_job():
+    rows = process_rows()
+    related = ancestors(os.getppid(), rows)
+    return ios_owner() in related or any(Path(rows[pid][3]).name == "Runner.Worker" for pid in related)
+
+
+def legacy_busy():
+    rows = process_rows()
+    related = ancestors(os.getpid(), rows)
+    blockers = set()
+    owner_pid = ios_owner()
+    if owner_pid in rows and owner_pid not in related and not rows[owner_pid][2].startswith("Z"):
+        blockers.add("ios_session")
+    for pid, (_, _, state, command) in rows.items():
+        if pid in related or state.startswith("Z"):
+            continue
+        name = Path(command).name
+        if name in ("xcodebuild", "Runner.Worker"):
+            blockers.add(name)
+        if name == "Runner.Listener" and command.startswith("/Volumes/DataSSD/BuildArtifacts/managed/"):
+            blockers.add("temporary_ci_runner")
+    return sorted(blockers)
+
+
+def resource_gate():
+    upstream = runpy.run_path(str(UPSTREAM / "dev-external-run"))
+    stats = os.statvfs("/System/Volumes/Data")
+    free = stats.f_bavail * stats.f_frsize
+    pressure = int(subprocess.check_output(
+        ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"], text=True, timeout=4
+    ))
+    swap = subprocess.check_output(["/usr/sbin/sysctl", "-n", "vm.swapusage"], text=True, timeout=4)
+    used = re.search("used = ([0-9.]+)M", swap)
+    sample = {"free_gib": round(free / 2**30, 2), "pressure": pressure,
+              "swap_gib": round(float(used[1]) / 1024, 2) if used else None}
+    pause = upstream["read_pause"]()
+    try:
+        upstream["check_gates"](pause, free, pressure)
+    except RuntimeError as error:
+        if pause is not None and not upstream["recovered_disk_only_pause"](pause, free):
+            reason = "paused"
+        elif free < 10 * 2**30:
+            reason = "disk_low"
+        else:
+            reason = "memory_critical"
+        raise GateRefused(reason, sample) from error
+    return sample
+
+
+def communicate(message):
+    print("heavy queue: " + message, file=sys.stderr, flush=True)
+
+
+def wait_for_group(pgid):
+    reported = False
+    while True:
+        try:
+            members = process_rows().values()
+            if not any(group == pgid and not state.startswith("Z") for _, group, state, _ in members):
+                return
+        except (OSError, ValueError, subprocess.SubprocessError):
+            if not reported:
+                communicate("holding the slot until process exit can be verified.")
+                reported = True
+        time.sleep(POLL_SECONDS)
+
+
+def run(root, project, kind, task, command, wait):
+    ensure_state(root)
+    if nested_owner(root):
+        os.execvp(command[0], command)
+    job = {"id": uuid.uuid4().hex, "project": project, "kind": kind, "task": task,
+           "pid": os.getpid(), "identity": identity(os.getpid())}
+    if in_legacy_job():
+        receipt(root, "grandfathered", job, reason="preexisting_native_or_ci")
+        os.execvp(command[0], command)
+    job["revision"] = source_revision(project)
+    queued = time.monotonic()
+    receipt(root, "queued", job)
+    fd = open_lock(root)
+    claimed = False
+    owner_written = False
+    child = None
+    interrupted = None
+
+    def cancel(signum, _frame):
+        nonlocal interrupted
+        if interrupted is None:
+            interrupted = signum
+        if child is not None:
+            try:
+                # The upstream iOS/CI supervisor owns its descendants.
+                child.send_signal(signal.SIGTERM if signum == signal.SIGHUP else signum)
+            except ProcessLookupError:
+                pass
+
+    previous = {sig: signal.signal(sig, cancel) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        notice = None
+        while True:
+            if interrupted:
+                raise Cancelled(interrupted)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                claimed = True
+            except BlockingIOError:
+                claimed = False
+            busy = legacy_busy() if claimed else ["queue_slot"]
+            if not busy:
+                sample = resource_gate()
+                busy = legacy_busy()
+            if not busy:
+                break
+            # Leave the slot available while an old native or CI job drains.
+            if claimed:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            if busy != notice:
+                communicate(f"{project}/{kind} waiting ({', '.join(busy)}).")
+                receipt(root, "waiting", job, blockers=busy)
+                notice = busy
+            if time.monotonic() - queued >= wait:
+                reason = "legacy_busy" if claimed else "queue_timeout"
+                receipt(root, "blocked", job, reason=reason, wait_seconds=round(time.monotonic() - queued, 3))
+                return 75
+            interval = 1.0 if claimed else POLL_SECONDS
+            time.sleep(min(interval, max(0, wait - (time.monotonic() - queued))))
+
+        if interrupted:
+            raise Cancelled(interrupted)
+        write_owner(root, job)
+        owner_written = True
+        started = time.monotonic()
+        waited = round(started - queued, 3)
+        receipt(root, "started", job, wait_seconds=waited, resources=sample)
+        communicate(f"{project}/{kind} starting after {waited:.1f}s.")
+        try:
+            # The immediate child also holds the kernel lease if the supervisor
+            # dies abruptly. Its descendants still have the native/runner guards.
+            child = subprocess.Popen(command, start_new_session=True, pass_fds=(fd,))
+        except OSError:
+            receipt(root, "finished", job, exit_code=127, duration_seconds=0, reason="spawn_failed")
+            communicate("could not start the requested executable.")
+            return 127
+        if interrupted:
+            cancel(interrupted, None)
+        result = child.wait()
+        # Hold the slot for the foreground command's remaining process group.
+        # Detached Xcode and Runner.Worker are checked at the next admission.
+        wait_for_group(child.pid)
+        exit_code = 128 + interrupted if interrupted else (128 - result if result < 0 else result)
+        receipt(root, "finished", job, exit_code=exit_code, interrupted=bool(interrupted or result < 0),
+                duration_seconds=round(time.monotonic() - started, 3))
+        return exit_code
+    except GateRefused as error:
+        receipt(root, "blocked", job, reason=str(error), resources=error.sample,
+                wait_seconds=round(time.monotonic() - queued, 3))
+        communicate(f"{project}/{kind} blocked ({error}).")
+        return 75
+    except Cancelled as error:
+        receipt(root, "cancelled", job, reason="signal", wait_seconds=round(time.monotonic() - queued, 3))
+        return 128 + error.signum
+    except (OSError, ValueError, subprocess.SubprocessError):
+        receipt(root, "blocked", job, reason="admission_unavailable",
+                wait_seconds=round(time.monotonic() - queued, 3))
+        communicate("could not verify admission or process exit; inspect status.")
+        return 75
+    finally:
+        # Do not explicitly unlock an inherited open file description.
+        if owner_written:
+            (root / "owner.json").unlink(missing_ok=True)
+        os.close(fd)
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+def status(root):
+    if not root.exists():
+        return {"active": False, "owner": None, "waiting": []}
+    ensure_state(root)
+    with os.fdopen(open_lock(root), "rb") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            active = False
+        except BlockingIOError:
+            active = True
+        owner = read_owner(root) if active else None
+    latest = {event["id"]: event for event in events(root)}
+    waiting = [event for event in latest.values() if event["phase"] in ("queued", "waiting")
+               and identity(event["pid"]) == event["identity"] and event["identity"]]
+    return {"active": active, "owner": owner, "waiting": waiting}
+
+
+def report(receipts, since, until):
+    rows = [event for event in receipts
+            if (since is None or datetime.fromisoformat(event["at"]) >= since)
+            and (until is None or datetime.fromisoformat(event["at"]) < until)]
+    starts = [event for event in rows if event["phase"] == "started"]
+    finishes = [event for event in rows if event["phase"] == "finished"]
+    blocked = [event for event in rows if event["phase"] == "blocked"]
+    waits = [event["wait_seconds"] for event in starts]
+    by_project = {project: dict(Counter(event["phase"] for event in rows
+                                       if event["project"] == project)) for project in PROJECTS}
+    build_keys = Counter((e["project"], e["task"], e["revision"]) for e in starts
+                         if e["kind"] == "xcode" and e.get("revision") and e["task"] != "native-session")
+    return {
+        "period_start": since.isoformat() if since else None,
+        "period_end_exclusive": until.isoformat() if until else None,
+        "totals": {
+            "queued": sum(event["phase"] == "queued" for event in rows),
+            "started": len(starts),
+            "passed": sum(event["exit_code"] == 0 for event in finishes),
+            "failed": sum(event["exit_code"] != 0 and not event.get("interrupted") for event in finishes),
+            "interrupted": sum(bool(event.get("interrupted")) for event in finishes),
+            "cancelled_while_waiting": sum(event["phase"] == "cancelled" for event in rows),
+            "blocked": len(blocked),
+        },
+        "by_project": by_project,
+        "block_reasons": dict(Counter(event["reason"] for event in blocked)),
+        "legacy_inner_calls": sum(event["phase"] == "grandfathered" for event in rows),
+        "repeated_named_xcode_starts_on_same_revision": sum(count - 1 for count in build_keys.values()),
+        "wait_seconds": {"max": max(waits) if waits else None,
+                         "mean": round(sum(waits) / len(waits), 3) if waits else None},
+        "starts_without_finish_in_period": sorted({e["id"] for e in starts} - {e["id"] for e in finishes}),
+    }
+
+
+def timestamp(value):
+    try:
+        result = datetime.fromisoformat(value)
+        if result.tzinfo is not None:
+            return result
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("Use an ISO timestamp with a UTC offset.")
+
+
+def qa_build_project(args):
+    # agent-qa can start from any directory. Its iOS helper invocation includes
+    # the registered child program, native-build verb, and pilot project.
+    if "--" not in args:
+        return None
+    child = args[args.index("--") + 1:]
+    if len(child) < 4 or Path(child[1]).name not in ("agent-qa", "agent_qa.py"):
+        return None
+    if "native-build" in child[2:-1]:
+        name = child[child.index("native-build", 2) + 1]
+        if name in PROJECTS:
+            return name
+    return None
+
+
+def shim(entry, args):
+    command = [str(UPSTREAM / entry), *args]
+    if ((entry == "dev-ios-session" and (not args or args[0] != "run"))
+            or (entry == "dev-external-run" and (len(args) < 3 or args[1] != "--"))):
+        os.execvp(command[0], command)
+    qa = qa_build_project(args) if entry == "dev-ios-session" else None
+    project = qa or current_project()
+    if project is None:
+        os.execvp(command[0], command)
+    task = safe_task(args[0]) if entry == "dev-external-run" else "native-session"
+    kind = "external" if entry == "dev-external-run" else "simulator"
+    if qa:
+        task, kind = "agent-qa-build", "xcode"
+    elif any(Path(part).name == "runner_operator.py" for part in args):
+        kind = "ci"
+    elif any(Path(part).name == "xcodebuild" for part in args):
+        kind = "simulator" if {"test", "test-without-building"}.intersection(args) else "xcode"
+    return run(STATE, project, kind, task, command, DEFAULT_WAIT)
+
+
+def safe_task(value):
+    return value if re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]{0,79}", value) else "local-job"
+
+
+def main(args):
+    entry = Path(sys.argv[0]).name
+    if entry in SHIMS:
+        return shim(entry, args)
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    request = commands.add_parser("run")
+    request.add_argument("--project", choices=PROJECTS, required=True)
+    request.add_argument("--kind", choices=KINDS, required=True)
+    request.add_argument("--task", required=True, help="Shareable issue or short job label")
+    request.add_argument("--wait", type=int, default=DEFAULT_WAIT, metavar="SECONDS")
+    request.add_argument("command", nargs=argparse.REMAINDER)
+    commands.add_parser("status")
+    summary = commands.add_parser("report")
+    summary.add_argument("--since", type=timestamp)
+    summary.add_argument("--until", type=timestamp)
+    options = parser.parse_args(args)
+    if options.action == "status":
+        print(json.dumps(status(STATE), indent=2))
+    elif options.action == "report":
+        print(json.dumps(report(events(STATE), options.since, options.until), indent=2))
+    else:
+        if options.wait < 0 or len(options.command) < 2 or options.command[0] != "--":
+            parser.error("Provide a nonnegative wait and -- followed by the command.")
+        return run(STATE, options.project, options.kind, safe_task(options.task),
+                   options.command[1:], options.wait)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError):
+        communicate("could not read the queue or start the upstream tool.")
+        sys.exit(75)
