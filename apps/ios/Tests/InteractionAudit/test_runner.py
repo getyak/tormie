@@ -21,7 +21,7 @@ class StopAtPreparation(Exception):
 
 class RunnerBoundaryTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('swiftc'), 'Swift compiler is unavailable on this host')
-    def test_reference_instrumentation_keeps_conversation_resets_valid(self):
+    def test_reference_instrumentation_only_targets_record_selection(self):
         source = '''struct ServiceRecord { let id: String; let version: Int }
 enum QAMetrics { static func mark(_ event: String, _ fields: [String: Any]) {} }
 struct WorkspaceStore {
@@ -32,6 +32,9 @@ struct WorkspaceStore {
   }
   mutating func referenceRecord(_ record: ServiceRecord) {
     guard record.version > 0 else { return }
+    referenceSelectionRevision &+= 1
+  }
+  mutating func removeReference() {
     referenceSelectionRevision &+= 1
   }
 }
