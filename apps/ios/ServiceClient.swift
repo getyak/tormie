@@ -444,6 +444,7 @@ struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
   struct Reply: Codable, Equatable, Sendable {
     var messageId: String
     var role: String
+    var author: String?
     var quote: String
   }
   var replyTo: Reply? = nil

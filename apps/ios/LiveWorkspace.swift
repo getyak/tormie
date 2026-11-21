@@ -1761,7 +1761,7 @@ struct LiveMessageBubble: View {
     ChatMessageSurface(fromUser: fromUser) {
         if fromUser {
           ChatSentText(text: message.replyTo.map {
-            ChatReplyText.quoting(id: $0.messageId, text: $0.quote, draft: message.text)
+            ChatReplyText.quoting(id: $0.messageId, text: $0.quote, draft: message.text, author: $0.author ?? ($0.role == "user" ? "You" : "Agent"))
           } ?? message.text, onOpenQuote: onOpenQuote)
         } else {
           Text(store.messageAuthor(message)).font(.caption.weight(.medium)).foregroundStyle(.secondary)

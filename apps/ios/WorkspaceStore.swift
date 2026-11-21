@@ -288,7 +288,7 @@ private struct SavedVoiceTextKey: Hashable {
   private(set) var replyRunActions: Set<String> = []
   func changeSentReply(_ message: ServiceMessage, retry: Bool) async {
     guard message.role == "user", message.conversationID == selectedConversationID,
-      let client, let owner = state?.identity, let id = sentReplyRun(message),
+      let client, let owner = state?.identity, hasCurrentConversationOwner(owner), let id = sentReplyRun(message),
       !replyRunActions.contains(id), retry ? canRetrySentReply(message) : canStopSentReply(message) else { return }
     let stamp = generation
     replyRunActions.insert(id)
@@ -853,7 +853,7 @@ private struct SavedVoiceTextKey: Hashable {
     loadingConversationAgents = false; changingConversationAgent = false; conversationAgentError = nil
     conversationDirectoryRefreshedAt = nil; conversationDirectoryFailed = false; conversationPresenceNow = Date()
     conversationComposerBusy = false
-    runAgentNames = [:]; runAgentIDs = [:]; runConversationIDs = [:]; agentDraftMedia = [:]; conversationHistoryErrors = [:]
+    runAgentNames = [:]; runAgentIDs = [:]; runConversationIDs = [:]; replyRunActions = []; agentDraftMedia = [:]; conversationHistoryErrors = [:]
     invalidateChatVoice()
   }
   private func hasCurrentConversationOwner(_ owner: WorkspaceIdentity) -> Bool {
@@ -1850,6 +1850,12 @@ private struct SavedVoiceTextKey: Hashable {
     notice = "Saved on this device. Waiting to sync."
     await flush()
   }
+  private func macTextReferences(_ sources: [SourceReference]) -> [SourceReference] {
+    sources.map {
+      SourceReference(recordID: $0.recordID, version: $0.version, quote: $0.quote,
+        coordinate: $0.coordinate, sourceHash: $0.sourceHash)
+    }
+  }
   func sendMessage(undoWindow: TimeInterval? = nil, deliveryInBackground: Bool = false) async {
     updateConversationPresence()
     guard !savingMessage, !preparingChatMedia, canSendChat else { return }
@@ -1858,9 +1864,7 @@ private struct SavedVoiceTextKey: Hashable {
     savingMessage = true
     let stamp = generation
     let originalReferences = references
-    let selectedReferences = selectedConversationAgentIsMac ? originalReferences.map {
-      SourceReference(recordID: $0.recordID, version: $0.version, quote: $0.quote, coordinate: $0.coordinate)
-    } : originalReferences
+    let selectedReferences = selectedConversationAgentIsMac ? macTextReferences(originalReferences) : originalReferences
     let selectedRevision = referenceSelectionRevision
     let selectedAssets = selectedReferences.map { ($0, referenceAssets(for: $0)) }
     let shareImages = analyzeChatImages && config?.capabilities.vision == true && selectedMedia.contains( where: { $0.supportsPhotoUnderstanding })
@@ -1938,7 +1942,7 @@ private struct SavedVoiceTextKey: Hashable {
     if requestAI && !aiProcessingAllowed { requestedProcessingPrivacy = true; return false }
     if selectedConversationAgentIsMac {
       guard (message.attachments ?? []).isEmpty, message.analyzeImages != true else { return false }
-      message.sources = message.sources.map { SourceReference(recordID: $0.recordID, version: $0.version, quote: $0.quote) }
+      message.sources = macTextReferences(message.sources)
     }
     committingMessages.insert(draft.id)
     var stagedCopies: [ChatMediaDraft] = []

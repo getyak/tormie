@@ -466,8 +466,9 @@ export class RunService {
         if((feedback && !verified.length) || verified.some((ref,i)=>ref.source_hash!==evidence.run_sources[i].source_hash))
           throw failure('source_unavailable','The selected feedback source is unavailable.');
 
-        referencedFeedback={kind:feedback?'feedback':'message',message_id:quoted.id,text:replyExcerpt(quoted.text),sources:verified.map(({record_id,version,source_hash,coordinate,quote})=>
-          ({record_id,version,source_hash,coordinate,quote:replyExcerpt(quote)}))};
+        const legacy=feedback&&quoted.conversation_id===row.conversation_id;
+        referencedFeedback={kind:feedback?'feedback':'message',message_id:quoted.id,text:legacy?quoted.text:replyExcerpt(quoted.text),sources:verified.map(({record_id,version,source_hash,coordinate,quote})=>
+          ({record_id,version,source_hash,coordinate,quote:legacy?quote:replyExcerpt(quote)}))};
       }
     }
     if(row.kind==='conversation' && sources.some(source=>source.purpose!=='attachment')){

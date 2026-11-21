@@ -195,9 +195,15 @@ export function createConversationWorkspace(options) {
     }
     if(feedback && options.capabilities?.feedback_quotation===true){
       const quote=async daily=>{
-        if(daily || !target?.conversationID)await open({daily:true});
-        await chat.quote(message);
-        panel.replaceChildren();
+        let token=serial;
+        if(daily || !target?.conversationID){
+          token++;
+          await open({daily:true});assertLive(token);
+          if(target?.kind!=='daily')throw new Error('Reopen the main conversation to attach this result.');
+        }
+        const controller=chat;
+        await controller.quote(message);
+        if(live(token))panel.replaceChildren();
       };
       nodes.push(button('Quote in main conversation',()=>quote(true)));
       if(target?.conversationID && target.kind!=='daily')nodes.push(button('Quote in this discussion',()=>quote(false)));
@@ -409,5 +415,5 @@ export function createConversationWorkspace(options) {
     if(value.recoveryItem)showPanel(element('h3','Retained message'),
       button('Restore words and attachments',async()=>{await chat.recover(value.recoveryItem);panel.replaceChildren();}));
   }
-  return {open,selectedAgent:()=>chat?.selectedAgent?.()||{id:selection.agentID||'tormie',name:'Tormie'},focusAgent:()=>chat?.focusAgent?.(),selectAgent:agent=>focused && target?.conversationID?chat?.selectAgent?.(agent):context?.anchor?open({card:context.anchor,agentID:agent.id}):target?.kind==='topic'?open({agentID:agent.id,topic:{id:crypto.randomUUID(),title:target.title,sources:context?.sources||[]}}):chat?.selectAgent?.(agent),newTopic:()=>managed&&pickSources(true),prepareClose:()=>chat?.prepareClose?.(),async reference(...args){if(!chat)await open({daily:true});return chat?.reference(...args);},refresh:()=>chat?.refresh(),dispose(){disposed=true;serial++;directoryWidth.removeEventListener('change',resizeDirectory);chat?.dispose();root.replaceChildren();}};
+  return {open,selectedAgent:()=>chat?.selectedAgent?.()||{id:selection.agentID||'tormie',name:'Tormie'},focusAgent:()=>chat?.focusAgent?.(),selectAgent:agent=>focused && (target?.conversationID || target?.cardContext) ?chat?.selectAgent?.(agent):context?.anchor?open({card:context.anchor,agentID:agent.id}):target?.kind==='topic'?open({agentID:agent.id,topic:{id:crypto.randomUUID(),title:target.title,sources:context?.sources||[]}}):chat?.selectAgent?.(agent),newTopic:()=>managed&&pickSources(true),prepareClose:()=>chat?.prepareClose?.(),async reference(...args){if(!chat)await open({daily:true});return chat?.reference(...args);},refresh:()=>chat?.refresh(),dispose(){disposed=true;serial++;directoryWidth.removeEventListener('change',resizeDirectory);chat?.dispose();root.replaceChildren();}};
 }

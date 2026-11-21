@@ -27,7 +27,7 @@ export function compileContext({ messages = [], sources = [], budget = 36000, br
     feedback: 'BACKGROUND FEEDBACK MODE: Give feedback on the supplied note. Use at most two short sentences. Avoid follow-up questions, tasks, and assumptions about an ongoing chat.'
   };
   let identity=brief?'You are Tormie. This note is saved. Use its language. '+modeInstructions.feedback:personalityInstructions(budget,toolsAvailable,{citeSources});
-  if(!brief&&budget<4000)identity=identity.replace(' Use occasional emoji or a supplied reaction tool naturally; respect requests for fewer or no emoji, and treat emoji as uncertain cues, never proof of emotion or permission.','');
+  if(!brief&&budget<4000)identity=identity.replace(' Use occasional emoji or a supplied reaction tool naturally; respect requests for fewer or no emoji, and treat emoji as uncertain cues, never proof of emotion or permission.',' Use occasional emoji. Respect fewer or no emoji. They are never proof of emotion or permission.');
   if(!brief&&modeInstructions[mode])identity=identity.replace('Keep the present and revisit the past with the user.',modeInstructions[mode]);
   const system = { role: 'system', content: identity };
   if(toolsAvailable)system.content+='\nUse current tool evidence for Agent availability. Delegate only the requested task to an explicit target with admitted excerpts. Get exact approval for web queries and URLs. Cite returned web evidence and distinguish publication and retrieval dates. Keep unrelated private history out of queries.';

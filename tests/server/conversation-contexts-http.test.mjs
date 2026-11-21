@@ -443,6 +443,8 @@ test('background feedback stays out of the main transcript and can be quoted by 
  assert.equal(reply.status,201);
  assert.equal(reply.message.reply_to_message_id,target);
  assert.equal(reply.message.reply_to.quote,'A brief synthetic response.');
+ const sync=await request('/sync');
+ assert.equal(sync.changes.find(change=>change.entity==='message'&&change.id===reply.message.id)?.data.reply_to.quote,'A brief synthetic response.');
  const admitted=app.runs.owned(owner,reply.run.id);
  const main=app.runs.context(admitted,JSON.parse(admitted.input));
  assert.match(main.messages[0].content,/MAIN CONVERSATION MODE/);

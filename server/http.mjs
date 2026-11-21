@@ -185,7 +185,11 @@ export function createApplication({ config = configuration(), store = null, fetc
     if(value?.reply_to_message_id && session.kind==='session'){
       const quoted=store.db.prepare('SELECT role,text FROM messages WHERE user_id=? AND conversation_id=? AND id=?')
         .get(session.user_id,value.conversation_id,value.reply_to_message_id) || agents.contexts.hiddenFeedback(session.user_id,value.reply_to_message_id);
-      if(quoted)return {...value,reply_to:{message_id:value.reply_to_message_id,role:quoted.role,quote:replyExcerpt(quoted.text)}};
+      if(quoted){
+        const author=quoted.role==='user'?'You':store.db.prepare('SELECT name FROM message_agent_authors WHERE user_id=? AND message_id=?')
+          .get(session.user_id,value.reply_to_message_id)?.name||'Tormie';
+        return {...value,reply_to:{message_id:value.reply_to_message_id,role:quoted.role,author,quote:replyExcerpt(quoted.text)}};
+      }
     }
     if(session.kind!=='api'||!value)return value;
     const user=session.user_id;
@@ -752,7 +756,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       if(remoteChat.binding(user,input.agent_id)){
         sessionOnly(session);if(!useAI)fail(400,'remote_reply_required','Send this message when the Mac Agent is online.');
         remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>remoteChat.send(user,session.hash,input,origin,{defaultToPrimary:true}));
-        return json(response,201,result);
+        return json(response,201,{...result,message:provenanceView(session,result.message)});
       }
       const result = store.receipt(user, 'messages:withrun', key(request), input, () => {
         if(!(typeof input.text==='string' && input.text.trim()) && !input.sources?.length) fail(400,'invalid_message','Add a message or choose a source to send.');
@@ -856,6 +860,8 @@ export function createApplication({ config = configuration(), store = null, fetc
         const projected=input?.context_requires_space?{...data,context_requires_space:true}:data;
         return {...change,data:provenanceView(session,projected)};
       });
+      else result.changes=result.changes.map(change=>change.entity==='message'&&change.data?.reply_to_message_id
+        ?{...change,data:provenanceView(session,change.data)}:change);
       // Redaction never changes the page cursor or hides sequence advancement.
       return json(response,200,result);
     }

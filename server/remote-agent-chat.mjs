@@ -12,7 +12,7 @@ const excerpt=({record_id,version,quote,source_hash,coordinate})=>({record_id,ve
 export class RemoteAgentChat {
  constructor({store,agents,hosts,runs,capabilities,now=()=>Date.now()}) {
   Object.assign(this,{store,agents,hosts,runs,capabilities,now});
-  runs.remoteChat=this;
+  if(runs)runs.remoteChat=this;
   store.db.exec(`CREATE TABLE IF NOT EXISTS remote_chat_tasks (
    id TEXT PRIMARY KEY,user_id TEXT NOT NULL,session_hash TEXT NOT NULL,
    host_id TEXT NOT NULL,local_agent_id TEXT NOT NULL,revision INTEGER NOT NULL,

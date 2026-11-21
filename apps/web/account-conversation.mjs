@@ -52,7 +52,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   let unbindCaptureInput;
   let agentName = 'Tormie';
   const shared = () => capability('shared_agent_conversation') === true && !target?.draftScope && !target?.cardContext && !target?.prepareTopic;
-  const focused = () => capability('focused_card_discussions')===true && !!target?.conversationID &&
+  const focused = () => capability('focused_card_discussions')===true && !!(target?.conversationID || target?.cardContext) &&
     !target.activateSettings && ['card','topic'].includes(target.kind);
   const draftSuffix = () => (target?.draftAgentID||agentID) + (target?.draftScope ? ':' + target.draftScope : '');
   const draftKey = () => 'account-conversation:' + (shared()?conversationID||'primary':draftSuffix());
@@ -153,7 +153,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     citations.reset();citationRuns.clear();
     tools?.dispose();tools=null;ui.tools?.replaceChildren();
     for (const controller of requests) controller.abort(); requests.clear();
-    for (const timer of runTimers.values()) clearTimeout(timer); runTimers.clear(); runs.clear();ui.partials?.replaceChildren();
+    for (const timer of runTimers.values()) clearTimeout(timer); runTimers.clear(); runs.clear();supersededRuns.clear();ui.partials?.replaceChildren();
     for (const url of urls) URL.revokeObjectURL(url); urls.clear();for(const url of deliveryURLs)URL.revokeObjectURL(url);deliveryURLs.clear();
   }
   function resetForIdentity() {
@@ -414,11 +414,12 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const owner=bound,token=epoch,serial=++requestSerial;loading++;if(!quiet)announce('Loading conversation…');
     try{const params=new URLSearchParams({conversation_id:conversationID,limit:'50'});if(pageCursor)params.set('cursor',pageCursor);const result=await call('/messages?'+params,{},owner,token);if(!current(owner,token)||serial!==requestSerial)return;
       if(result.conversation_id&&result.conversation_id!==conversationID)throw problem('conversation_scope','The service returned a different conversation. Try again.');
+      if(quiet&&ui.list.querySelector('.conversation-message-menu[open]'))return;
       tools?.replace(result.runs||[]);citationRuns.clear();for(const run of result.runs||[])citationRuns.set(run.id,run);messages=(result.messages||[]).slice(-50);cursor=pageCursor;nextCursor=result.next_cursor||null;renderMessages();if(!quiet)announce('');
       const pageRuns=result.runs||[];
-      const superseded=new Set(pageRuns.map(run=>run.retry_of).filter(Boolean));
+      for(const run of pageRuns)retireRun(run.retry_of);
       for(const run of pageRuns){
-        if(!run.id || superseded.has(run.id)){runs.delete(run.id);continue;}
+        if(!run.id || supersededRuns.has(run.id))continue;
         if(!['complete','failed','cancelled'].includes(run.status))watchRun(run);
         else if(run.kind==='conversation'&&['failed','cancelled'].includes(run.status))runs.set(run.id,run);
       }
@@ -463,7 +464,11 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     });
   }
   const terminalReply=run=>['complete','failed','cancelled'].includes(run.status);
-  const activeRunActions=new Set();
+  const activeRunActions=new Set(),supersededRuns=new Set();
+  function retireRun(id){
+    if(!id)return;
+    supersededRuns.add(id);clearTimeout(runTimers.get(id));runTimers.delete(id);runs.delete(id);
+  }
   async function changeRun(run,action){
     if(!current()||run.conversation_id!==conversationID||activeRunActions.has(run.id))return;
     const owner=bound,token=epoch;
@@ -473,8 +478,9 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       if(!current(owner,token))return;
       if(next?.conversation_id!==conversationID || (action==='retry'?next.retry_of!==run.id:next.id!==run.id))
         throw problem('conversation_scope','The service did not confirm this reply action.');
-      clearTimeout(runTimers.get(run.id));runTimers.delete(run.id);
-      runs.delete(run.id);
+      requestSerial++;
+      if(action==='retry')retireRun(run.id);
+      else {clearTimeout(runTimers.get(run.id));runTimers.delete(run.id);runs.delete(run.id);}
       composer.pendingRuns=composer.pendingRuns.filter(item=>item.id!==run.id);
       if(next.status==='complete')await loadMessages(cursor);
       else if(terminalReply(next))runs.set(next.id,next);
@@ -486,7 +492,11 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     }finally{activeRunActions.delete(run.id);if(current(owner,token))renderPartials();}
   }
   function renderPartials(){
-    ui.partials.replaceChildren();
+    const focusedControl=ui.partials.contains(document.activeElement)?document.activeElement:null;
+    const focusedRun=focusedControl?.closest('[data-run-id]')?.dataset.runId;
+    const focusedAction=focusedControl?.dataset.runAction;
+    let nextFocus;
+    updateReplyAvailability();ui.partials.replaceChildren();
     for(const run of runs.values()){
       if(run.conversation_id&&run.conversation_id!==conversationID)continue;
       const row=node('article',undefined,'message assistant partial-reply');row.dataset.runId=run.id;
@@ -497,14 +507,15 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       if(capability('conversation_run_retry')===true && (!terminalReply(run)||run.can_retry)){
         const action=terminalReply(run)?'retry':'cancel';
         const control=button(action==='retry'?'Retry reply':'Stop reply',runAction(()=>changeRun(run,action)));
-        control.disabled=activeRunActions.has(run.id);row.append(control);
+        control.dataset.runAction=action;control.disabled=activeRunActions.has(run.id);row.append(control);
+        if(focusedRun===run.id && focusedAction===action)nextFocus=control;
       }
       ui.partials.append(row);
     }
-    updateSendAvailability();
+    nextFocus?.focus({preventScroll:true});citations.reconcile();
   }
   function watchRun(initial){
-    if(!initial.id||!current())return;tools?.update(initial);citationRuns.set(initial.id,initial);
+    if(!initial.id||!current()||supersededRuns.has(initial.id))return;retireRun(initial.retry_of);tools?.update(initial);citationRuns.set(initial.id,initial);
     if(terminalReply(initial)){
       if(initial.status!=='complete')runs.set(initial.id,initial);
       renderPartials();return;
@@ -540,6 +551,12 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       // responder may change live form controls while this draft is committing.
       const hasText=!!retainedComposer.text.trim(),key=retainedComposer.prepared.key;
       const frozen={conversationID,revision:target?.revision,cardContext:copy(target?.cardContext),activateSettings:target?.activateSettings,ask:!!ui.ask.checked,vision:!!ui.vision?.checked};
+      if(!frozen.conversationID && focused() && frozen.cardContext && target?.draftAgentID!==recipient){
+        const {record_id,version,coordinate}=frozen.cardContext;
+        const lookup=await call('/conversations/card-context?'+new URLSearchParams({record_id,version,coordinate,agent_id:recipient}),{},owner,token);
+        if(!current(owner,token))return;
+        frozen.cardContext.space_version=lookup.latest_space_version;
+      }
       if(!frozen.conversationID && target?.prepareTopic){frozen.conversationID=await target.prepareTopic();if(!current(owner,token))return;conversationID=frozen.conversationID;frozen.revision=target.revision;bindTools();}
       const body={id:retainedComposer.prepared.id,text:retainedComposer.text,...(retainedComposer.reply?{reply_to_message_id:retainedComposer.reply.messageID}:{}),sources:copy(retainedComposer.references),...(frozen.conversationID&&!frozen.activateSettings?{conversation_id:frozen.conversationID,...(frozen.revision?{context_revision:frozen.revision}:{})}:{card_context:frozen.cardContext,...(frozen.revision?{context_revision:frozen.revision}:{})}),agent_id:recipient,request_ai:frozen.ask&&(hasText||retainedComposer.references.some(source=>source.purpose!=='attachment')),allow_reaction:frozen.ask&&hasText,analyze_images:frozen.vision&&hasText};
       await saveDraft();if(!current(owner,token))return;
