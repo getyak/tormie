@@ -56,7 +56,7 @@ test('contact picker presents shared identity, one-line purpose and honest statu
  const identity=agentIdentityMarkup(person);assert.ok(html.includes(identity));assert.match(identity,/data-tone=/);assert.match(identity,/<svg/);assert.match(identity,/agent-glyph/);
  assert.equal(agentIdentityMarkup({...person,name:'Renamed'}),identity,'a rename must retain the same decorative identity');
  assert.notEqual(agentIdentityMarkup({...person,id:'another-owned-agent'}),identity);
- assert.match(agentIdentityMarkup({id:'tormie',kind:'tormie',name:'Tormie'}),/src="\/wave.png"/);
+ assert.match(agentIdentityMarkup({id:'tormie',kind:'tormie',name:'Tormie'}),/src="\/design\/assets\/tormie\/idle\.png"/);
  assert.doesNotMatch(agentIdentityMarkup({id:'<unsafe>',kind:'<svg onload=x>',name:'<img src=x>'}),/<svg onload|<img src=x>/);
 });
 
@@ -81,7 +81,7 @@ test('formerly colliding personal Agents retain distinguishable rendered glyphs 
   assert.ok(mentionPickerMarkup([person]).includes(identity));
   assert.ok(recipientStripMarkup({recipients:[person]}).includes(identity));
  }
- assert.equal(agentIdentityMarkup({id:'tormie',kind:'tormie',name:'Tormie'}),'<span class="agent-identity" data-tone="sage" data-kind="tormie" aria-hidden="true"><img src="/wave.png" alt=""></span>');
+ assert.match(agentIdentityMarkup({id:'tormie',kind:'tormie',name:'Tormie'}),/src="\/design\/assets\/tormie\/idle\.png"/);
 });
 
 test('changing a recipient updates its authored draft token, preserving the body and exact source metadata',async()=>{

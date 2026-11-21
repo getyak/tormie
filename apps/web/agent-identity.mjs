@@ -7,7 +7,10 @@ const portraits = new Map([
 
 export function agentPortrait(agent, size = 28) {
   const source = portraits.get(agent.id === 'tormie' ? 'tormie' : agent.kind);
-  if (source) return `<img class="agent-portrait" src="${source}" width="${size}" height="${size}" alt="">`;
+  if (source) {
+    const pixels = source === portraits.get('tormie') ? size : Math.round(size * 0.76);
+    return `<img class="agent-portrait" src="${source}" width="${pixels}" height="${pixels}" alt="">`;
+  }
   const initial = [...(agent.name || '').trim()][0]?.toUpperCase() || 'A';
   return initial.replace(/[&<>"']/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
 }
@@ -18,7 +21,7 @@ export function agentShortcuts(contacts, localContacts) {
   const available = localContacts || contacts.filter(agent => agent.location === 'mac' && ['online', 'busy'].includes(agent.status));
   const candidates = available.filter(agent => agent.kind !== 'tormie' && agent.id !== 'tormie');
   const label = agent => agent.name.normalize('NFKC').trim().toLowerCase();
-  const counts = new Map();
+  const counts = new Map(main ? [[label(main), 1]] : []);
   for (const agent of candidates) {
     const name = label(agent);
     counts.set(name, (counts.get(name) || 0) + 1);
