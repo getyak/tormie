@@ -35,7 +35,7 @@ struct AgentSpaceEditorSheet:View {
       ToolbarItem(placement:.confirmationAction){Button(model.busy ? "Saving…":"Save"){Task{await save()}}.disabled(model.busy || !valid).accessibilityIdentifier("agent-editor-save")}
      }
    }.tint(liveInk).interactiveDismissDisabled(model.busy)
-    .sheet(isPresented:$chooseSource){if let store{LiveSearch(store:store,onSelect:{record in
+    .sheet(isPresented:$chooseSource){if let store{LiveSearch(store:store,epoch:store.connectionOwnerEpoch,destination:.choose{record in
      var reference=record.reference;reference.quote=String(record.text.prefix(400))
      if !memory.sources.contains(where:{$0.contextKey==reference.contextKey})&&memory.sources.count<4{memory.sources.append(reference)}
      chooseSource=false
