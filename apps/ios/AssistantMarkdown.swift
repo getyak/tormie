@@ -26,23 +26,78 @@ import UIKit
 }
 
 struct AssistantMarkdown: View {
+  private static let citationScheme = "tormie-citation"
   let text: String
+  let sources: [SourceReference]
+  let onSource: ((SourceReference) -> Void)?
+  private let allowsTextSelection: Bool
+  private let usesSystemAppearance: Bool
+  @Environment(\.colorScheme) private var colorScheme
   @StateObject private var presentation: MarkdownPresentation
-  init(text: String) {
+  private var darkAppearance: Bool { usesSystemAppearance && colorScheme == .dark }
+  private var blockSurface: Color { darkAppearance ? Color(uiColor: .secondarySystemBackground) : liveSurface }
+  private var accent: Color { darkAppearance ? Color(red: 0.68, green: 0.83, blue: 0.74) : liveGreen }
+  private var annotation: Color { darkAppearance ? .secondary : Color(red: 0.40, green: 0.45, blue: 0.42) }
+  init(text: String, sources: [SourceReference] = [], allowsTextSelection: Bool = true,
+    usesSystemAppearance: Bool = false, onSource: ((SourceReference) -> Void)? = nil) {
     self.text = text
+    self.sources = sources
+    self.allowsTextSelection = allowsTextSelection
+    self.usesSystemAppearance = usesSystemAppearance
+    self.onSource = onSource
     _presentation = StateObject(wrappedValue: MarkdownPresentation(text: text))
   }
   var body: some View {
+    Group {
+      if allowsTextSelection { blocks.textSelection(.enabled) }
+      else { blocks }
+    }
+      .foregroundStyle(usesSystemAppearance ? Color.primary : liveInk)
+      .tint(accent)
+      .environment(\.openURL, OpenURLAction { url in
+        if url.scheme == Self.citationScheme {
+          guard let onSource, let fragment = url.fragment, let target = URL(string: "#" + fragment),
+            let reference = SourceReference.resolveCitation(target, in: sources) else { return .discarded }
+          onSource(reference)
+          return .handled
+        }
+        return .systemAction
+      })
+      .task(id: text) {
+        guard presentation.renderedText != text else { return }
+        let input = text
+        let parsed = await Task.detached(priority: .userInitiated) { ChatMarkdown.document(input) }.value
+        guard !Task.isCancelled else { return }
+        presentation.renderedText = input
+        presentation.blocks = MarkdownPresentation.decorate(parsed)
+      }
+  }
+  private func renderedInline(_ content: AttributedString) -> AttributedString {
+    var result = content
+    for run in content.runs {
+      guard let link = run.link, link.scheme == nil else { continue }
+      // A source becomes interactive once the completed reply carries its
+      // verified version and layer. A streaming mention is just text.
+      if onSource != nil, let fragment = link.fragment,
+        SourceReference.resolveCitation(link, in: sources) != nil {
+        result[run.range].link = URL(string: Self.citationScheme + ":#" + fragment)
+      } else {
+        result[run.range].link = nil
+      }
+    }
+    return result
+  }
+  private var blocks: some View {
     VStack(alignment: .leading, spacing: 12) {
         ForEach(presentation.blocks) { block in
           if block.isRule {
-            Rectangle().fill(liveGreen.opacity(0.16)).frame(height: 1).padding(.vertical, 4)
+            Rectangle().fill(accent.opacity(0.16)).frame(height: 1).padding(.vertical, 4)
               .accessibilityLabel("Section break")
           } else if block.isCode {
             VStack(alignment: .leading, spacing: 8) {
               HStack {
                 Text(block.codeLanguage?.isEmpty == false ? block.codeLanguage! : "Code")
-                  .font(.caption.weight(.medium)).foregroundStyle(Color(red: 0.40, green: 0.45, blue: 0.42))
+                  .font(.caption.weight(.medium)).foregroundStyle(annotation)
                 Spacer(minLength: 8)
                 Button { UIPasteboard.general.string = String(block.text.characters) } label: {
                   Image(systemName: "doc.on.doc").frame(minWidth: 44, minHeight: 44)
@@ -51,9 +106,9 @@ struct AssistantMarkdown: View {
               ScrollView(.horizontal) {
                 Text(block.text).font(.system(.callout, design: .monospaced))
                   .fixedSize(horizontal: true, vertical: false).padding(12)
-              }.background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
+              }.background(blockSurface, in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityIdentifier("markdown-code-" + String(block.id))
-            }.background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
+            }.background(blockSurface, in: RoundedRectangle(cornerRadius: 12))
           } else if !block.cells.isEmpty {
             // One horizontal viewport keeps wide table columns aligned across rows.
             if block.tableHeader {
@@ -62,11 +117,11 @@ struct AssistantMarkdown: View {
                   ForEach(presentation.blocks.filter { $0.tableID == block.tableID }) { row in
                     HStack(alignment: .top, spacing: 12) {
                       ForEach(row.cells.indices, id: \.self) { index in
-                        Text(row.cells[index]).font(.subheadline.weight(row.tableHeader ? .semibold : .regular))
+                        Text(renderedInline(row.cells[index])).font(.subheadline.weight(row.tableHeader ? .semibold : .regular))
                           .accessibilityAddTraits(row.tableHeader ? .isHeader : [])
                           .frame(width: 150, alignment: .leading)
                       }
-                    }.padding(10).background(row.tableHeader ? liveSurface : Color.clear)
+                    }.padding(10).background(row.tableHeader ? blockSurface : Color.clear)
                       .overlay(alignment: .bottom) { Color.primary.opacity(0.08).frame(height: 0.5) }
                   }
                 }
@@ -77,32 +132,24 @@ struct AssistantMarkdown: View {
             HStack(alignment: .top, spacing: 10) {
               if let checked = block.taskChecked {
                 Image(systemName: checked ? "checkmark.square.fill" : "square")
-                  .foregroundStyle(liveGreen).accessibilityLabel(checked ? "Checked" : "Unchecked")
+                  .foregroundStyle(accent).accessibilityLabel(checked ? "Checked" : "Unchecked")
               } else if let marker = block.marker {
-                Text(marker).foregroundStyle(Color(red: 0.40, green: 0.45, blue: 0.42)).frame(minWidth: 16, alignment: .trailing)
+                Text(marker).foregroundStyle(annotation).frame(minWidth: 16, alignment: .trailing)
               }
-              Text(block.text).font(font(block.heading)).lineSpacing(4)
+              Text(renderedInline(block.text)).font(font(block.heading)).lineSpacing(4)
                 .accessibilityAddTraits(block.heading == nil ? [] : .isHeader)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }.padding(.leading, CGFloat(max(0, block.indentation - 1)) * 14)
               .padding(.leading, block.quoteDepth > 0 ? 12 : 0)
               .overlay(alignment: .leading) {
                 if block.quoteDepth > 0 {
-                  RoundedRectangle(cornerRadius: 2).fill(liveGreen.opacity(0.45)).frame(width: 3)
+                  RoundedRectangle(cornerRadius: 2).fill(accent.opacity(0.45)).frame(width: 3)
                 }
               }
               .fixedSize(horizontal: false, vertical: true)
           }
         }
-    }.foregroundStyle(liveInk).tint(liveGreen).textSelection(.enabled)
-      .task(id: text) {
-        guard presentation.renderedText != text else { return }
-        let input = text
-        let parsed = await Task.detached(priority: .userInitiated) { ChatMarkdown.document(input) }.value
-        guard !Task.isCancelled else { return }
-        presentation.renderedText = input
-        presentation.blocks = MarkdownPresentation.decorate(parsed)
-      }
+    }
   }
   private func font(_ heading: Int?) -> Font {
     switch heading {

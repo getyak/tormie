@@ -436,7 +436,6 @@ export class RunService {
     const agentSpace = this.agents.context(row.user_id,input);
     if(agentSpace)agentSpace.memory=agentSpace.memory.filter(item=>contextAllows(input,item.sources));
     const compiled = compileContext({ messages: history, sources, referencedFeedback, budget: (this.config.ai.input_budget || 36000)-reservedInput, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', noteGrounded:input.note_grounding === true, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections });
-    if(input.note_grounding)compiled.messages[0].content+='\nThis conversation requires note-grounded answers. Read relevant permitted notes with the supplied tools, or use the exact selected and historical source versions already admitted here, before making personal-history claims. Cite the inspected sources. A brief greeting needs no note lookup or citation: answer a simple greeting with "Hi! I’m here." in English or "你好，我在。" in Chinese, without adding claims about the user. If searches return no support or note access is absent, say that plainly. Do not claim a page or selected batch covers the whole library. You may explain a connected tool result confirmed in this run, or the owner\'s recorded refusal, without inventing note citations. Identify it as a tool outcome; it supplies no evidence about personal history. Never describe pending, failed or uncertain work as successful.';
     const admittedReactions = new Set(compiled.reaction_message_ids);
     const reactionDependencies=reactionTargets.filter(m=>admittedReactions.has(m.id)).map(m=>this.eligibleHistory(row,input,m));
     for(const entry of summary.dependencies||[])candidates.set(entry.id,entry);
@@ -524,13 +523,19 @@ export class RunService {
       if (controller.signal.aborted || !this.current(row)) return;
       if(input.tool_state||input.memory_manifest?.length||input.conversation_sources?.length) this.sources(row,input);
       const budget = this.config.ai.input_budget || 36000;
-      let toolTurn = row.kind === 'conversation' && input.allow_reaction === true && budget-reactionToolReserve>=2000 ? new ReactionToolTurn() : null;
+      const toolRuntime = input.tools_authorized === true && row.kind === 'conversation' && this.connections
+        ? new RunTools(this, row, input) : null;
+      // Keep the current message and exact selected versions while fitting older
+      // history around the request's tool schemas and saved interaction turns.
+      const reservedInput = toolRuntime?.contextReserve() ?? 0;
+      let toolTurn = row.kind === 'conversation' && input.allow_reaction === true
+        && budget - reservedInput - reactionToolReserve >= 2000 ? new ReactionToolTurn() : null;
       let context;
-      try { context=this.context(row,input,images.recordIDs,toolTurn ? reactionToolReserve:0); }
+      try { context=this.context(row,input,images.recordIDs,reservedInput + (toolTurn ? reactionToolReserve : 0)); }
       catch(error) {
         // Optional expression cannot prevent an otherwise valid user message.
         if (!toolTurn || !(error instanceof Fault) || error.code!=='context_too_large') throw error;
-        toolTurn=null; context=this.context(row,input,images.recordIDs);
+        toolTurn=null; context=this.context(row,input,images.recordIDs,reservedInput);
       }
       if(images.parts.length) {
         const userTurn=context.messages.findLast(message=>message.role==='user');
@@ -545,8 +550,7 @@ export class RunService {
       if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw failure('provider_configuration', 'The model endpoint configuration is invalid.');
       timer = setTimeout(() => controller.abort('timeout'), this.config.ai.timeout_ms || 45000);
       let text;
-      if (input.tools_authorized === true && row.kind === 'conversation' && this.connections) {
-        const toolRuntime = new RunTools(this,row,input);
+      if (toolRuntime) {
         if (toolTurn) context.messages[0].content += reactionToolInstruction;
         toolRuntime.checkBudget(context,metrics,toolTurn ? [reactionTool] : []);
         await toolRuntime.resume(controller.signal);

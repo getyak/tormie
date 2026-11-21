@@ -11,24 +11,16 @@ struct ChatMessageActions: ViewModifier {
   var assistantName = "Tormie"
   @State private var sharing: ShareCardDocument?
   @State private var showTime = false
+  @State private var showingQuickActions = false
+  @State private var showingMoreActions = false
+  @State private var pendingAction: (() -> Void)?
+  @State private var showingSources = false
+  @State private var pendingSource: SourceReference?
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
   func body(content: Content) -> some View {
-    content.accessibilityElement(children: .contain)
+    actionSurface(content).accessibilityElement(children: .contain)
     .accessibilityLabel(message?.role == "user" ? "Your message" : assistantName + " message")
     .accessibilityIdentifier(message.map { "chat-message-" + $0.id } ?? "chat-streaming-reply")
-    .contextMenu {
-      Group {
-      if let message {
-        if let onQuote { Button("Reply", systemImage: "arrowshape.turn.up.left", action: onQuote) }
-        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = ChatMessageShare.text(message) }
-        Button("Share card", systemImage: "square.and.arrow.up") { beforeOriginalPresentation(); sharing = .messages([message], selected: [message.id]) }
-        if let onSelect { Button("Select messages", systemImage: "checkmark.circle", action: onSelect) }
-        if reactionsAvailable, let onReact { Button("React", systemImage: "face.smiling", action: onReact) }
-        Button("Show time", systemImage: "clock") { beforeOriginalPresentation(); showTime = true }
-        sourceActions(message)
-      }
-      }.onAppear { beforeOriginalPresentation() }
-    }
     .accessibilityActions {
       if let message {
         if let onQuote { Button("Reply", action: onQuote) }
@@ -37,36 +29,131 @@ struct ChatMessageActions: ViewModifier {
         if let onSelect { Button("Select messages", action: onSelect) }
         if reactionsAvailable, let onReact { Button("React", action: onReact) }
         Button("Show time") { beforeOriginalPresentation(); showTime = true }
-        ForEach(Array((message.sources ?? []).enumerated()), id: \.offset) { entry in
-          Button("Open original \(entry.offset + 1), version \(entry.element.version)") { onSource(entry.element) }
-        }
-        ForEach(Array((message.memorySources ?? []).enumerated()), id: \.offset) { entry in
-          Button("Open Memory source \(entry.offset + 1), version \(entry.element.version)") { onSource(entry.element) }
+        if !message.replySourceList.isEmpty {
+          Button("Sources") { openSources(message) }
         }
       }
     }
     .sheet(item: $sharing) { ShareCardStudio(document: $0) }
+    .sheet(isPresented: $showingSources, onDismiss: {
+      if let pendingSource { self.pendingSource = nil; onSource(pendingSource) }
+    }) {
+      if let message {
+        NavigationStack {
+          List(message.replySourceList, id: \.citationKey) { source in
+            Button {
+              pendingSource = source
+              showingSources = false
+            } label: {
+              VStack(alignment: .leading, spacing: 5) {
+                if !source.quote.isEmpty { Text(source.quote).lineLimit(3) }
+                Label("Version \(source.version)", systemImage: "doc.text").font(.caption).foregroundStyle(.secondary)
+              }.frame(minHeight: 44, alignment: .leading)
+            }.buttonStyle(.plain)
+          }.navigationTitle("Sources").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+              ToolbarItem(placement: .topBarTrailing) {
+                Button("Close sources", systemImage: "xmark") { showingSources = false }.labelStyle(.iconOnly)
+              }
+            }
+        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+      }
+    }
     .alert("Message time", isPresented: $showTime) { Button("Done", role: .cancel) {} } message: {
       Text(message.flatMap { RecordTimestamp.date($0.createdAt) }.map {
         $0.formatted(date: .complete, time: .shortened)
       } ?? "Time unavailable")
     }
   }
-  @ViewBuilder private func sourceActions(_ message: ServiceMessage) -> some View {
-    if let sources = message.sources, !sources.isEmpty {
-      Section("Referenced originals") {
-        ForEach(Array(sources.enumerated()), id: \.offset) { entry in
-          Button("Original \(entry.offset + 1) · version \(entry.element.version)") { onSource(entry.element) }
+  @ViewBuilder private func actionSurface(_ content: Content) -> some View {
+    if let message, message.role == "assistant" {
+      content
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
+          guard !showingQuickActions else { return }
+          beforeOriginalPresentation()
+          showingMoreActions = false
+          showingQuickActions = true
+        })
+        .popover(isPresented: $showingQuickActions) {
+          VStack(spacing: 4) {
+            HStack(spacing: 0) {
+              if let onQuote { actionIcon("Reply", "arrowshape.turn.up.left", action: onQuote) }
+              actionIcon("Copy", "doc.on.doc") { UIPasteboard.general.string = ChatMessageShare.text(message) }
+              actionIcon("Share card", "square.and.arrow.up") { sharing = .messages([message], selected: [message.id]) }
+              if !message.replySourceList.isEmpty { actionIcon("Sources", "square.stack") { openSources(message) } }
+              Button { showingMoreActions.toggle() } label: {
+                Label("More actions", systemImage: "ellipsis").labelStyle(.iconOnly)
+                  .frame(width: 44, height: 44).contentShape(Rectangle())
+              }.accessibilityAddTraits(showingMoreActions ? .isSelected : [])
+            }
+            if showingMoreActions {
+              Divider()
+              VStack(alignment: .leading, spacing: 0) {
+                if reactionsAvailable, let onReact { actionRow("React", "face.smiling", action: onReact) }
+                if let onSelect { actionRow("Select messages", "checkmark.circle", action: onSelect) }
+                actionRow("Show time", "clock") { showTime = true }
+              }.frame(maxWidth: 220)
+            }
+          }.padding(6)
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: true, vertical: true)
+            .presentationCompactAdaptation(.popover)
+            .onDisappear {
+              let action = pendingAction
+              pendingAction = nil
+              action?()
+            }
         }
+    } else if let message {
+      content.contextMenu {
+        Group {
+          messageActions(message)
+          secondaryActions
+        }.onAppear { beforeOriginalPresentation() }
       }
+    } else {
+      content
     }
-    if let sources = message.memorySources, !sources.isEmpty {
-      Section("Curated Memory sources") {
-        ForEach(Array(sources.enumerated()), id: \.offset) { entry in
-          Button("Memory source \(entry.offset + 1) · version \(entry.element.version)") { onSource(entry.element) }
-        }
-      }
+  }
+  private func actionIcon(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+    Button {
+      chooseAction(action)
+    } label: {
+      Label(title, systemImage: symbol).labelStyle(.iconOnly)
+        .frame(width: 44, height: 44).contentShape(Rectangle())
     }
+  }
+  private func actionRow(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+    Button {
+      chooseAction(action)
+    } label: {
+      Label(title, systemImage: symbol)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 10)
+        .contentShape(Rectangle())
+    }
+  }
+  private func chooseAction(_ action: @escaping () -> Void) {
+    pendingAction = action
+    showingQuickActions = false
+  }
+  @ViewBuilder private func messageActions(_ message: ServiceMessage) -> some View {
+    if let onQuote { Button("Reply", systemImage: "arrowshape.turn.up.left", action: onQuote) }
+    Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = ChatMessageShare.text(message) }
+    Button("Share card", systemImage: "square.and.arrow.up") { beforeOriginalPresentation(); sharing = .messages([message], selected: [message.id]) }
+    if !message.replySourceList.isEmpty {
+      Button("Sources", systemImage: "square.stack") { openSources(message) }
+    }
+  }
+  @ViewBuilder private var secondaryActions: some View {
+    if reactionsAvailable, let onReact { Button("React", systemImage: "face.smiling", action: onReact) }
+    if let onSelect { Button("Select messages", systemImage: "checkmark.circle", action: onSelect) }
+    Button("Show time", systemImage: "clock") { beforeOriginalPresentation(); showTime = true }
+  }
+  private func openSources(_ message: ServiceMessage) {
+    let sources = message.replySourceList
+    if sources.count == 1, let source = sources.first { onSource(source) }
+    else if !sources.isEmpty { beforeOriginalPresentation(); showingSources = true }
   }
 }
 
@@ -107,6 +194,9 @@ struct ChatReactionSheet: View {
       $0.properties.isEmojiPresentation || ($0.properties.isEmoji && $0.value > 0x7F) || $0.value == 0x20E3
     }
   }
+  private var hasUserReaction: Bool {
+    (store.messages.first { $0.id == message.id } ?? message).reactions?.contains { $0.actor == "user" } == true
+  }
   var body: some View {
     NavigationStack {
       ScrollView {
@@ -125,16 +215,22 @@ struct ChatReactionSheet: View {
               .accessibilityLabel("Custom reaction, one emoji").textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Use") { save(custom) }.disabled(!validCustom).frame(minWidth: 44, minHeight: 44)
           }
-          if (store.messages.first { $0.id == message.id } ?? message).reactions?.contains(where: { $0.actor == "user" }) == true {
-            Button("Remove my reaction", role: .destructive) { save(nil) }.frame(minHeight: 44)
-          }
           Text("Your reaction is saved with this message. \(store.selectedConversationAgentName) can see it the next time you send a message.")
             .font(.footnote).foregroundStyle(.secondary)
           if saving { ProgressView("Saving reaction…") }
           if let error { Text(error).font(.footnote).foregroundStyle(.red) }
         }.padding(20).disabled(saving)
       }.navigationTitle("Reaction").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.disabled(saving) } }
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.disabled(saving) }
+          ToolbarItem(placement: .topBarTrailing) {
+            if hasUserReaction {
+              Button("Remove my reaction", systemImage: "minus.circle") { save(nil) }
+                .labelStyle(.iconOnly).disabled(saving)
+            }
+          }
+        }
+        .tint(.primary)
     }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
       .interactiveDismissDisabled(saving)
   }
