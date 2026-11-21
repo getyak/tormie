@@ -12,6 +12,7 @@ import { compileContext } from './context.mjs';
 import { RunTools, publicToolRequests, decideRunTool, reconcileToolDispatch, reconcileOrphanToolRuns } from './run-tools.mjs';
 import { Fault, fail, validateID } from './store.mjs';
 import { recordTextLayer } from './record-text.mjs';
+import { connectionManagementNames } from '../packages/capabilities/connection-management.mjs';
 import { LIBRARY_CONNECTION_ID } from '../packages/knowledge/library-tools.mjs';
 
 const now = () => new Date().toISOString();
@@ -28,9 +29,15 @@ class RunFailure extends Error {
   constructor(code, message, retryable = false) { super(message); Object.assign(this, { code, retryable }); }
 }
 const failure = (code, message, retryable = false) => new RunFailure(code, message, retryable);
+const canRetryConversation = (row,input) => row.kind==='conversation' && (input.remote_chat!==true||input.remote_retry_safe===true) &&
+  (row.status==='cancelled' || (row.status==='failed' && /^(ai_queue_full|provider_(timeout|unavailable|http|network|rate_limit)|attempts_exhausted|remote_agent_unavailable)$/.test(JSON.parse(row.error||'null')?.code||''))) &&
+  !input.reaction_action && !input.tool_state?.setup_receipts?.length &&
+  !(input.tool_state?.turns||[]).some(turn=>(turn.tool_calls||[]).some(call=>connectionManagementNames.has(call.function?.name))) &&
+  !(input.tool_state?.requests||[]).some(request=>request.delegation_id || request.confirmed_result || request.evidence_withheld ||
+    ['complete','dispatching','uncertain','failed','waiting_for_agent'].includes(request.status));
 function publicRun(row) {
   const input=JSON.parse(row.input);
-  return { grounding:input.note_grounding_receipt || null,agent_name:input.agent_name||null,...(input.context_requires_space?{context_requires_space:true}:{}),context_revision:input.context_revision??null,memory_space_version:input.memory_space_version??null,history_sources:row.status==='complete'?(input.history_sources||[]):[],conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
+  return { trigger_message_id:input.message_id??null,retry_of:input.retry_of??null,can_retry:canRetryConversation(row,input), grounding:input.note_grounding_receipt || null,agent_name:input.agent_name||null,...(input.context_requires_space?{context_requires_space:true}:{}),context_revision:input.context_revision??null,memory_space_version:input.memory_space_version??null,history_sources:row.status==='complete'?(input.history_sources||[]):[],conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
 }
 function abortable(promise, signal) {
   if (signal.aborted) return Promise.reject(failure('aborted', 'The run was interrupted.'));
@@ -112,7 +119,7 @@ export class RunService {
       validateID(message_id);
       const message = this.store.db.prepare("SELECT rowid AS sequence,* FROM messages WHERE id=? AND user_id=? AND role='user'").get(message_id, user);
       if (!message) fail(404, 'not_found', 'The original user message is unavailable.');
-      conversation = this.agents.conversation(user, agent_id, conversation_id || message.conversation_id);
+      conversation = this.agents.messageConversation(user, agent_id, conversation_id || message.conversation_id);
       if (conversation.id !== message.conversation_id) fail(400, 'conversation_mismatch', 'The message belongs to another conversation.');
       input = { allow_reaction: allow_reaction === true, analyze_images: analyze_images === true, message_id, message_sequence: Number(message.sequence), sources: this.store.validateSources(user, sources.length ? sources : JSON.parse(message.sources)) };
     }
@@ -122,10 +129,11 @@ export class RunService {
     if(kind==='conversation' && conversation.is_primary)input.daily_feedback_filter=true;
     if(reply_to_message_id){
       const quoted=this.conversationTools.evidence.message(user,validateID(reply_to_message_id));
-      if(quoted?.conversation_id!==conversation.id)fail(409,'reply_unavailable','Select an existing message in this conversation.');
+      if(quoted?.conversation_id!==conversation.id && !this.agents.contexts.hiddenFeedback(user,reply_to_message_id))
+        fail(409,'reply_unavailable','Select a message in this conversation or a saved note feedback result.');
       input.reply_to_message_id=reply_to_message_id;
       input.reply_kind=this.store.db.prepare('SELECT 1 FROM attributed_feedback WHERE user_id=? AND conversation_id=? AND message_id=?')
-        .get(user,conversation.id,reply_to_message_id)?'feedback':'message';
+        .get(user,quoted.conversation_id,reply_to_message_id)?'feedback':'message';
     }
     input.agent_id = agent_id;
     input.agent_name = responder.name;
@@ -138,20 +146,18 @@ export class RunService {
       if(progress)input.onboarding_context=progress;
     }
     const state=this.agents.contexts.state(user,conversation.id);
-    Object.assign(input,{context_revision:state.revision,context_anchor:state.anchor,selected_sources:state.sources,
+    Object.assign(input,{conversation_mode:kind==='feedback'?'feedback':kind==='conversation'&&state.anchor?'card':kind==='conversation'&&conversation.is_primary?'main':kind,
+      context_revision:state.revision,context_anchor:state.anchor,selected_sources:state.sources,
       excluded_sources:state.excluded_sources,excluded_conversations:state.excluded_conversations});
     this.requireAllowed(input,input.sources);
-    if (include_space) {
+    if (include_space && kind!=='feedback') {
       const snapshot=this.agents.snapshot(user,agent_id);
-      input.space_version=state.space_version??snapshot.space_version;
+      const binding=this.agents.contexts.get(user,conversation.id);
+      input.space_version=(binding.agent_id===agent_id?state.space_version:null)??snapshot.space_version;
       input.memory_space_version=snapshot.space_version;
     }
     const id = randomUUID(); const date = now();
-    const configured = Boolean(this.config.ai?.enabled && this.config.ai?.key && this.config.ai?.base_url && this.config.ai?.model);
-    const pending = this.store.db.prepare("SELECT count(*) AS n FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval','waiting_for_agent')").get(user).n;
-    const globalPending = this.store.db.prepare("SELECT count(*) AS n FROM runs WHERE status IN ('pending','running','awaiting_approval','waiting_for_agent')").get().n;
-    const full = pending >= (this.config.ai?.max_pending_per_user || 16) || globalPending >= 100;
-    const error = !configured ? json({ code: 'ai_unavailable', message: 'AI is not configured. Your original has been saved.', retryable: false }) : full ? json({ code: 'ai_queue_full', message: 'AI is busy. Your original has been saved; request a reply later.', retryable: true }) : null;
+    const error=this.admissionError(user);
     this.store.privacy?.require(user,'ai_processing');
     if(this.store.privacy)input.privacy_disclosure_version=this.store.privacy.disclosure().version;
     this.store.db.prepare('INSERT INTO runs(id,user_id,conversation_id,kind,input,status,error,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)').run(id, user, conversation.id, kind, json(input), error ? 'failed' : 'pending', error, date, date);
@@ -160,6 +166,44 @@ export class RunService {
     return result;
   }
 
+  admissionError(user) {
+    const configured = Boolean(this.config.ai?.enabled && this.config.ai?.key && this.config.ai?.base_url && this.config.ai?.model);
+    const pending = this.store.db.prepare("SELECT count(*) AS n FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval','waiting_for_agent')").get(user).n;
+    const globalPending = this.store.db.prepare("SELECT count(*) AS n FROM runs WHERE status IN ('pending','running','awaiting_approval','waiting_for_agent')").get().n;
+    const full = pending >= (this.config.ai?.max_pending_per_user || 16) || globalPending >= 100;
+    return !configured ? json({ code: 'ai_unavailable', message: 'AI is not configured. Your original has been saved.', retryable: false }) : full ? json({ code: 'ai_queue_full', message: 'AI is busy. Your original has been saved; request a reply later.', retryable: true }) : null;
+  }
+  retry(user,id) {
+    return this.store.transaction(()=>{
+      const previous=this.owned(user,id),input=JSON.parse(previous.input);
+      const successor=this.store.db.prepare("SELECT * FROM runs WHERE user_id=? AND conversation_id=? AND json_extract(input,'$.retry_of')=? LIMIT 1")
+        .get(user,previous.conversation_id,id);
+      if(successor)return publicRun(successor);
+      if(!canRetryConversation(previous,input))fail(409,'run_retry_unavailable','This reply cannot be retried safely.');
+      this.store.privacy?.requireRun(user,input);
+      if(!this.store.db.prepare("SELECT 1 FROM messages WHERE user_id=? AND conversation_id=? AND id=? AND role='user'")
+        .get(user,previous.conversation_id,input.message_id))fail(409,'run_retry_unavailable','The original message is unavailable.');
+      if(input.tools_authorized&&!this.store.db.prepare("SELECT 1 FROM sessions WHERE hash=? AND user_id=? AND kind='session' AND expires_at>?")
+        .get(input.tool_session_hash,user,now()))
+        fail(409,'run_retry_unavailable','Sign-in changed since the original reply.');
+      try{this.sources(previous,input);}
+      catch(error){if(error instanceof RunFailure)fail(error.status||409,error.code,error.message);throw error;}
+      this.agents.assertConversationIdle(user,previous.conversation_id);
+      if(input.remote_chat){
+        if(!this.remoteChat)fail(409,'run_retry_unavailable','The Mac connection is unavailable.');
+        return this.remoteChat.retry(user,previous,input);
+      }
+      const error=this.admissionError(user);
+      if(error){const problem=JSON.parse(error);fail(409,problem.code,problem.message);}
+      // Tool grants stay frozen. A fresh attempt needs fresh decisions.
+      delete input.tool_state;
+      input.retry_of=id;
+      const next=randomUUID(),date=now();
+      this.store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,created_at,updated_at) VALUES(?,?,?,?,?,'pending',?,?)")
+        .run(next,user,previous.conversation_id,previous.kind,json(input),date,date);
+      const run=this.get(user,next);this.store.event(user,'run',next,run);return run;
+    });
+  }
   decideTool(user, runID, requestID, approved, key, sessionHash, confirmation) { if(JSON.parse(this.owned(user,runID).input).remote_chat===true&&this.remoteTools)return this.remoteTools.decide(user,runID,requestID,approved,key,sessionHash,confirmation);
     return decideRunTool(this, user, runID, requestID, approved, key, sessionHash, confirmation); }
 
@@ -409,7 +453,8 @@ export class RunService {
       }).map(value => this.store.message(value));
       if(input.reply_to_message_id){
         // Pin an explicitly referenced reply even when it fell outside the recent page.
-        const quoted=this.store.db.prepare(scope.sql+'SELECT * FROM eligible WHERE id=?').get(...scope.args,input.reply_to_message_id);
+        const quoted=this.store.db.prepare(scope.sql+'SELECT * FROM eligible WHERE id=?').get(...scope.args,input.reply_to_message_id) ||
+          (input.reply_kind==='feedback'?this.agents.contexts.hiddenFeedback(row.user_id,input.reply_to_message_id):null);
         const evidenceState=quoted&&this.eligibleHistory(row,input,quoted);
         if(!evidenceState)
           throw failure('source_unavailable','The selected feedback source is unavailable.');
@@ -421,9 +466,13 @@ export class RunService {
         if((feedback && !verified.length) || verified.some((ref,i)=>ref.source_hash!==evidence.run_sources[i].source_hash))
           throw failure('source_unavailable','The selected feedback source is unavailable.');
 
-        referencedFeedback={kind:feedback?'feedback':'message',message_id:quoted.id,text:feedback?quoted.text:replyExcerpt(quoted.text),sources:verified.map(({record_id,version,source_hash,coordinate,quote})=>
-          ({record_id,version,source_hash,coordinate,quote}))};
+        referencedFeedback={kind:feedback?'feedback':'message',message_id:quoted.id,text:replyExcerpt(quoted.text),sources:verified.map(({record_id,version,source_hash,coordinate,quote})=>
+          ({record_id,version,source_hash,coordinate,quote:replyExcerpt(quote)}))};
       }
+    }
+    if(row.kind==='conversation' && sources.some(source=>source.purpose!=='attachment')){
+      const trigger=history.find(message=>message.id===input.message_id);
+      if(trigger && !trigger.text.trim())trigger.text='The user explicitly sent these exact note references. Respond to the selected versions.';
     }
     // Use the same causal eligibility as text history: queued A may not see B.
     const reactionScope = row.kind === 'conversation' ? this.historyScope(row,input) : null;
@@ -433,9 +482,12 @@ export class RunService {
       .filter(message => this.eligibleHistory(row,input,message)).reverse();
     const reactionActions = reactionTargets.flatMap(message => this.store.message(message).reaction_actions.filter(action=>action.updated_at<=row.created_at).map(action => ({...action,
       target_role:message.role,target_excerpt:excerpt(message.text)})));
-    const agentSpace = this.agents.context(row.user_id,input);
+    const agentSpace = row.kind==='feedback'?null:this.agents.context(row.user_id,input);
     if(agentSpace)agentSpace.memory=agentSpace.memory.filter(item=>contextAllows(input,item.sources));
-    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget: (this.config.ai.input_budget || 36000)-reservedInput, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', noteGrounded:input.note_grounding === true, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections });
+    const budget=Math.min(this.config.ai.input_budget||36000,row.kind==='feedback'?8000:Infinity)-reservedInput;
+    const mode=row.kind==='feedback'?'feedback':input.conversation_mode??
+      (row.kind==='conversation'?(input.context_anchor?'card':this.store.conversation(row.user_id,row.conversation_id).is_primary?'main':'conversation'):row.kind);
+    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', noteGrounded:input.note_grounding === true, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections });
     const admittedReactions = new Set(compiled.reaction_message_ids);
     const reactionDependencies=reactionTargets.filter(m=>admittedReactions.has(m.id)).map(m=>this.eligibleHistory(row,input,m));
     for(const entry of summary.dependencies||[])candidates.set(entry.id,entry);
@@ -543,7 +595,7 @@ export class RunService {
         context.token_upper_bound += images.parts.length*1024;
         metrics.vision_images=images.parts.length;
       }
-      Object.assign(metrics, { context_input_bytes: context.input_bytes, context_token_upper_bound: context.token_upper_bound, history_messages: context.history_messages, retained_turns: context.retained_turns, summarized_messages: context.summarized_message_ids.length, summary_reused: context.summary_reused, historical_coverage: context.historical_coverage, output_token_limit: Math.min(this.config.ai.output_tokens || 768, row.kind === 'feedback' ? 256 : 4096) });
+      Object.assign(metrics, { context_input_bytes: context.input_bytes, context_token_upper_bound: context.token_upper_bound, history_messages: context.history_messages, retained_turns: context.retained_turns, summarized_messages: context.summarized_message_ids.length, summary_reused: context.summary_reused, historical_coverage: context.historical_coverage, output_token_limit: Math.min(this.config.ai.output_tokens || 768, row.kind === 'feedback' ? 192 : 4096) });
       if (!this.current(row)) return;
       const endpoint = new URL(this.config.ai.base_url.replace(/\/$/, '') + '/chat/completions');
       if (endpoint.protocol !== 'https:' && !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)) throw failure('provider_configuration', 'A remote model provider requires HTTPS.');
@@ -573,7 +625,7 @@ export class RunService {
             if (!value) return;
             if (controller.signal.aborted || !this.current(row)) throw failure('aborted', 'The run was interrupted.');
             text += value;
-            if (Buffer.byteLength(text) > MAX_OUTPUT_BYTES) throw failure('provider_output_limit', 'The reply exceeded the supported output size.');
+            if (Buffer.byteLength(text) > (row.kind==='feedback'?1200:MAX_OUTPUT_BYTES)) throw failure('provider_output_limit', 'The reply exceeded the supported output size.');
             if (metrics.first_token_ms === null) metrics.first_token_ms = Date.now() - began;
             if (Date.now() - lastFlush >= 250) { this.progress(row, input, text, metrics); lastFlush = Date.now(); }
           };
@@ -633,7 +685,7 @@ export class RunService {
           if (!value) return;
           if (controller.signal.aborted || !this.current(row)) throw failure('aborted', 'The run was interrupted.');
           text += value;
-          if (Buffer.byteLength(text) > MAX_OUTPUT_BYTES) throw failure('provider_output_limit', 'The reply exceeded the supported output size.');
+          if (Buffer.byteLength(text) > (row.kind==='feedback'?1200:MAX_OUTPUT_BYTES)) throw failure('provider_output_limit', 'The reply exceeded the supported output size.');
           if (metrics.first_token_ms === null) metrics.first_token_ms = Date.now() - began;
           if (Date.now() - lastFlush >= 250) { this.progress(row, input, text, metrics); lastFlush = Date.now(); }
         };
@@ -870,7 +922,7 @@ export class RunService {
         if(request.status === 'dispatching') { request.status='uncertain';request.error='This run was cancelled after dispatch. Inspect the service to confirm its external outcome.'; }
         else if(['awaiting_approval','approved','waiting_for_agent'].includes(request.status)) { request.status='cancelled';request.error='This run was cancelled before the tool was dispatched.'; }
       }
-      this.store.db.prepare("UPDATE runs SET input=?,status='cancelled',lease=NULL,error=NULL,updated_at=? WHERE id=? AND user_id=? AND status IN ('pending','running','awaiting_approval','waiting_for_agent')").run(json(input), now(), id, user);
+      this.store.db.prepare("UPDATE runs SET input=?,status='cancelled',lease=NULL,error=NULL,partial_text='',updated_at=? WHERE id=? AND user_id=? AND status IN ('pending','running','awaiting_approval','waiting_for_agent')").run(json(input), now(), id, user);
       const run = this.get(user, id);
       this.store.event(user, 'run', id, run);
       return run;

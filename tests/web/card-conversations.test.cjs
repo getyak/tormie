@@ -112,7 +112,7 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   await page.getByText('Based on an earlier version',{exact:true}).waitFor();await page.getByRole('button',{name:'View source',exact:true}).click();
   await page.locator('.discussion-inspection').getByText('Synthetic field observation',{exact:true}).waitFor();assert.equal(providerCalls,1);
   if(process.env.TORMIE_CARD_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_CARD_SCREENSHOTS,'discussion-'+name+'.png')});
-  await page.getByRole('button',{name:'Discuss latest'}).click();await page.getByRole('heading',{name:'Discuss note'}).waitFor();await composerReady();assert.equal(await message.inputValue(),'');
+  await page.getByRole('button',{name:'Discuss latest'}).click();await page.getByRole('button',{name:'Start new discussion'}).click();await page.getByRole('heading',{name:'Discuss note'}).waitFor();await composerReady();assert.equal(await message.inputValue(),'');
   await notes();
   const requested=new Promise(resolve=>started=resolve);holdResponse=new Promise(resolve=>releaseHeld=resolve);failNext=true;await capture.fill('Recover failed feedback');await page.locator('#askAfterSave').check();await page.locator('#saveCapture').click();
   await requested;

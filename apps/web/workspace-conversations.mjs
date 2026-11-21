@@ -36,6 +36,7 @@ export function createConversationWorkspace(options) {
   const {root,drafts,request,getIdentity,onNavigate}=options;
   const owner=workspaceIdentity(getIdentity()), ownerKey=identityKey(owner);
   const managed=options.capabilities?.conversation_context_management===true;
+  const focused=options.capabilities?.focused_card_discussions===true;
   let serial=0,listSerial=0,chat=null,disposed=false,target=null,context=null,selection={},search='',filter='All',cursor=null,directoryTouched=false;
   const live=token=>!disposed && token===serial && identityKey(workspaceIdentity(getIdentity()))===ownerKey;
   const assertLive=token=>{if(!live(token))throw new Error('This conversation changed. Open it again.');};
@@ -180,10 +181,10 @@ export function createConversationWorkspace(options) {
     form.addEventListener('keydown',event=>{if(event.key!=='Enter'||event.isComposing||event.keyCode===229||![name,query].includes(event.target))return;event.preventDefault();if(event.target===name)start.click();else void searchNotes().catch(error=>{if(live(token))status.textContent=error.message;});});
     shelf.open=false;showPanel(element('h3',topic?'New topic':'Select notes'),form);(topic?name:query).focus();if(!topic)await load();
   }
-  async function inspectResult(message) {
+  async function inspectResult(message,{feedback=false}={}) {
     const cid=message.conversation_id || target?.conversationID;
     const nodes=[element('h3','Reply'),element('p',message.text)];
-    const back=()=>inspectResult(message);
+    const back=()=>inspectResult(message,{feedback});
     for(const [label,refs] of [['Selected notes',message.sources],['Retrieved notes',message.history_sources]])if(refs?.length)nodes.push(element('h4',label),...refs.map(ref=>sourceButton(ref,back)));
     for(const ref of message.conversation_sources||[])nodes.push(button('Inspect conversation evidence',()=>onEvidence(ref)));
     if(message.memory_manifest?.length){
@@ -191,6 +192,15 @@ export function createConversationWorkspace(options) {
       nodes.push(element('h4','Memory used for this reply'));
       for(const item of items)nodes.push(element('p',item.text||'Historical wording unavailable.'));
       nodes.push(button('Review current Memory',()=>onNavigate('agent',{agentID:message.agent_id})));
+    }
+    if(feedback && options.capabilities?.feedback_quotation===true){
+      const quote=async daily=>{
+        if(daily || !target?.conversationID)await open({daily:true});
+        await chat.quote(message);
+        panel.replaceChildren();
+      };
+      nodes.push(button('Quote in main conversation',()=>quote(true)));
+      if(target?.conversationID && target.kind!=='daily')nodes.push(button('Quote in this discussion',()=>quote(false)));
     }
     const key='derived:'+message.id;
     nodes.push(button('Save as note',async()=>{
@@ -211,7 +221,7 @@ export function createConversationWorkspace(options) {
   async function workView(row){
     const {run}=await call('/runs/'+row.run_id);
     const nodes=[element('h3','Note feedback'),element('small','Version '+row.version+' · '+run.status)];
-    if(run.message_id){const {message}=await call('/messages/'+run.message_id+'/inspection');if(message.conversation_id===row.conversation_id)return inspectResult(message);}
+    if(run.message_id){const {message}=await call('/messages/'+run.message_id+'/inspection');if(message.conversation_id===row.conversation_id)return inspectResult(message,{feedback:row.kind==='feedback'});}
     nodes.push(element('p',run.error?.message||run.partial_text||row.text||''));
     if(['pending','running','awaiting_approval','waiting_for_agent'].includes(run.status))nodes.push(button('Stop',async()=>{await write('/runs/'+run.id+'/cancel','POST',{});await open(selection);}));
     if(row.kind==='feedback' && run.status==='failed' && run.error?.retryable){
@@ -232,8 +242,9 @@ export function createConversationWorkspace(options) {
   async function reviewChanged(item){
     const card=item.body.card_context;
     const settings=item.error?.code==='space_version_conflict';
-    const next=card?{card:exact(card),agentID:item.body.agent_id,...(settings?{updated:true}:{})}:{conversationID:item.body.conversation_id};
+    const next=card?{card:exact(card),agentID:item.body.agent_id,...(settings?{updated:true}:{}),...(item.error?.code==='card_version_choice_required'?{recoveryItem:item}:{})}:{conversationID:item.body.conversation_id};
     await open(next);
+    if(item.error?.code==='card_version_choice_required')return;
     if(!target?.conversationID && !(settings && target?.cardContext))throw new Error('The selected discussion is unavailable.');
     inspectContext();
     panel.append(element('p',settings?'This draft uses the current assistant settings. Review its sources before restoring your message.':'Review these selected notes before restoring your message.'),button('Restore words and attachments',async()=>{await chat.recover(item);panel.replaceChildren();}));
@@ -248,6 +259,8 @@ export function createConversationWorkspace(options) {
     if(context?.configuration_changed && (context.anchor || target.kind==='topic')){
       const warning=element('div');warning.dataset.configurationWarning='';warning.append(element('span','Assistant settings changed'),button('Use updated settings',()=>context.anchor?open({card:context.anchor,agentID:selection.agentID,updated:true}):startUpdatedTopic()));tools.append(warning);
     }
+    if(focused && target?.conversationID && context?.anchor)
+      group.append(button('New discussion',()=>open({card:context.anchor,agentID:chat?.selectedAgent()?.id||selection.agentID,newDiscussion:true})));
     if(target?.conversationID && target.kind && !['daily','primary'].includes(target.kind)){
       const more=element('details');more.append(element('summary','More'),button(target.archived?'Restore':'Archive',async()=>{await write('/conversations/'+target.conversationID,'PATCH',{archived:!target.archived});target.archived=!target.archived;toolbar();if(shelf.open)await list();}));group.append(more);
     }
@@ -287,11 +300,38 @@ export function createConversationWorkspace(options) {
       const ref=exact(card),params=new URLSearchParams({...ref,agent_id:agentID});
       result=await call('/conversations/card-context?'+params,{},token);
       if(value.updated){params.set('space_version',result.latest_space_version);ref.space_version=result.latest_space_version;result=await call('/conversations/card-context?'+params,{},token);}
-      conversation=result.conversation;context=result.context;
+      conversation=focused&&result.conversation?.archived_at?null:result.conversation;context=conversation?result.context:null;
       ref.coordinate=result.anchor?.coordinate||ref.coordinate;
+      if(focused && !value.newDiscussion && result.discussion_status==='version_choice_required'){
+        if(value.work?.kind==='feedback'){await workView(value.work);return;}
+        const previous=result.alternate;
+        showPanel(element('h3','Discuss note'),element('p','The existing discussion is anchored to version '+previous.anchor.version+'. You opened version '+ref.version+'.'),
+          button('View original anchor',()=>sourceView(previous.anchor,()=>open(value))),
+          button('Pin version '+ref.version+' in existing discussion',async()=>{
+            const available=(await call('/conversations/'+previous.conversation.id+'/context',{},token)).context;
+            if(!available.sources.some(item=>item.record_id===ref.record_id&&item.version===ref.version&&item.coordinate===ref.coordinate))
+              await write('/conversations/'+previous.conversation.id+'/context','PATCH',{expected_revision:available.revision,sources:[...available.sources,exact(ref)],excluded_conversations:available.excluded_conversations});
+            assertLive(token);await open({conversationID:previous.conversation.id,recoveryItem:value.recoveryItem});
+          }),
+          button('Start new discussion',()=>open({...value,newDiscussion:true})));
+        return;
+      }
+      let branchKey;
+      if(focused && value.newDiscussion){
+        conversation=null;context=null;
+        ref.force_new_conversation=true;
+        branchKey='unsent-discussion:'+agentID+':'+await provisionalScope(ref,value.updated,result.latest_configuration_key);
+      }
       if(!conversation){ref.space_version=result.latest_space_version;ref.match_initial_sources=true;}
-      const scope=conversation?'id:'+conversation.id:await provisionalScope(ref,value.updated,result.latest_configuration_key);assertLive(token);
-      target={cardContext:ref,activateSettings:!!value.updated && !!conversation,draftScope:scope,title:conversation?.title||'Discuss note',kind:'card'};
+      if(focused)ref.require_version_choice=true;
+      let scope=conversation?'id:'+conversation.id:await provisionalScope(ref,value.updated,result.latest_configuration_key);
+      if(branchKey){
+        const retained=await drafts.read(branchKey);
+        scope=retained?.scope||scope+':branch:'+crypto.randomUUID();
+        if(!retained)await drafts.save(branchKey,{scope});
+      }
+      assertLive(token);
+      target={cardContext:ref,branchKey,draftAgentID:agentID,activateSettings:!!value.updated && !!conversation,draftScope:scope,title:conversation?.title||'Discuss note',kind:'card'};
     }else if(value.conversationID){
       if(!managed){status.textContent='This discussion requires an updated service.';return;}
       const params=new URLSearchParams({conversation_id:value.conversationID,limit:'1'});
@@ -299,11 +339,11 @@ export function createConversationWorkspace(options) {
       if(conversation?.id!==value.conversationID)throw new Error('Unable to confirm this discussion.');
       agentID=conversation.agent_id;selection={...value,agentID};
       context=(await call('/conversations/'+conversation.id+'/context',{},token)).context;
-      target={draftScope:conversation.is_primary?'':'id:'+conversation.id,title:conversation.title,kind:conversation.kind};
+      target={draftScope:conversation.is_primary?'':'id:'+conversation.id,draftAgentID:conversation.is_primary?undefined:agentID,title:conversation.title,kind:conversation.kind};
     }else target={title:agentID==='tormie'?'With Tormie':'Agent conversation'};
     if(['card','topic'].includes(conversation?.kind)){
       const alias=await drafts.read('conversation-draft-scope:'+conversation.id);assertLive(token);
-      if(alias?.scope)target.draftScope=alias.scope;
+      if(alias?.scope){target.draftScope=alias.scope;if(alias.agentID)target.draftAgentID=alias.agentID;}
       else if(conversation.kind==='card' && context.saved_configuration_key){
         const ref=exact(context.anchor),scope=await provisionalScope(ref,value.updated,context.saved_configuration_key);assertLive(token);
         if(await hasLocalDraft(agentID,scope,token)){
@@ -317,7 +357,7 @@ export function createConversationWorkspace(options) {
       if(conversation.anchor)target.anchor=exact(conversation.anchor);
     }
     if(conversation){target.conversationID=conversation.id;target.revision=context?.revision;target.archived=!!conversation.archived_at;}
-    if(managed && !card && !conversation && !value.topic){conversation=(await call('/agents/'+encodeURIComponent(agentID)+'/conversation',{},token)).conversation;target.conversationID=conversation.id;context=(await call('/conversations/'+conversation.id+'/context',{},token)).context;target.revision=context.revision;target.kind=conversation.is_primary?'daily':conversation.kind;}
+    if(managed && !card && !conversation && !value.topic){conversation=(await call(focused?'/conversation':'/agents/'+encodeURIComponent(agentID)+'/conversation',{},token)).conversation;target.conversationID=conversation.id;context=(await call('/conversations/'+conversation.id+'/context',{},token)).context;target.revision=context.revision;target.kind=conversation.is_primary?'daily':conversation.kind;}
     toolbar();
     if(!card && !shelf.hidden && matchMedia('(min-width:1120px)').matches)shelf.open=true;
     const ref=context?.anchor||card;
@@ -347,6 +387,9 @@ export function createConversationWorkspace(options) {
     function resolved(row){
       if(!live(token))return;
       target.kind='card';target.archived=!!row.archived_at;
+      if(focused)drafts.save('conversation-draft-scope:'+row.id,{scope:target.draftScope,agentID:target.draftAgentID})
+        .then(()=>target?.branchKey&&live(token)?drafts.remove(target.branchKey):null)
+        .catch(error=>{if(live(token))status.textContent=error.message;});
       context={...context,anchor:target.cardContext,revision:target.revision,sources:context?.sources||[],excluded_conversations:context?.excluded_conversations||[]};
       toolbar();
       call('/conversations/'+row.id+'/context',{},token).then(result=>{
@@ -363,6 +406,8 @@ export function createConversationWorkspace(options) {
     const sharedDaily=options.capabilities?.shared_agent_conversation===true && !target.draftScope && !target.cardContext && !target.prepareTopic;
     await chat.open(sharedDaily?(value.agentID?{agentID:value.agentID}:{}):{agentID:conversation?.agent_id||agentID});
     assertLive(token);if(value.work)await workView(value.work);
+    if(value.recoveryItem)showPanel(element('h3','Retained message'),
+      button('Restore words and attachments',async()=>{await chat.recover(value.recoveryItem);panel.replaceChildren();}));
   }
-  return {open,selectedAgent:()=>chat?.selectedAgent?.()||{id:selection.agentID||'tormie',name:'Tormie'},focusAgent:()=>chat?.focusAgent?.(),selectAgent:agent=>context?.anchor?open({card:context.anchor,agentID:agent.id}):target?.kind==='topic'?open({agentID:agent.id,topic:{id:crypto.randomUUID(),title:target.title,sources:context?.sources||[]}}):chat?.selectAgent?.(agent),newTopic:()=>managed&&pickSources(true),prepareClose:()=>chat?.prepareClose?.(),reference:(...args)=>chat?.reference(...args),refresh:()=>chat?.refresh(),dispose(){disposed=true;serial++;directoryWidth.removeEventListener('change',resizeDirectory);chat?.dispose();root.replaceChildren();}};
+  return {open,selectedAgent:()=>chat?.selectedAgent?.()||{id:selection.agentID||'tormie',name:'Tormie'},focusAgent:()=>chat?.focusAgent?.(),selectAgent:agent=>focused && target?.conversationID?chat?.selectAgent?.(agent):context?.anchor?open({card:context.anchor,agentID:agent.id}):target?.kind==='topic'?open({agentID:agent.id,topic:{id:crypto.randomUUID(),title:target.title,sources:context?.sources||[]}}):chat?.selectAgent?.(agent),newTopic:()=>managed&&pickSources(true),prepareClose:()=>chat?.prepareClose?.(),reference:(...args)=>chat?.reference(...args),refresh:()=>chat?.refresh(),dispose(){disposed=true;serial++;directoryWidth.removeEventListener('change',resizeDirectory);chat?.dispose();root.replaceChildren();}};
 }

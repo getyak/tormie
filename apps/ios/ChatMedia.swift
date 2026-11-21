@@ -48,6 +48,8 @@ struct ChatDraftSnapshot: Codable, Sendable {
   var media: [ChatMediaDraft] = []
   var analyzeImages: Bool? = nil
   var agentID: String? = nil
+  var additionalReferences: [SourceReference]? = nil
+  var feedbackReplyID: String? = nil
   var isEmpty: Bool { text.isEmpty && reference == nil && media.isEmpty }
 }
 

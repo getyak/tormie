@@ -1760,7 +1760,9 @@ struct LiveMessageBubble: View {
   var body: some View {
     ChatMessageSurface(fromUser: fromUser) {
         if fromUser {
-          ChatSentText(text: message.text, onOpenQuote: onOpenQuote)
+          ChatSentText(text: message.replyTo.map {
+            ChatReplyText.quoting(id: $0.messageId, text: $0.quote, draft: message.text)
+          } ?? message.text, onOpenQuote: onOpenQuote)
         } else {
           Text(store.messageAuthor(message)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
           AssistantMarkdown(text: message.text, sources: message.inlineCitationSources,
@@ -1777,6 +1779,9 @@ struct LiveMessageBubble: View {
               }.buttonStyle(.plain)
             } else if state == .ready, let id = store.sentReplyResult(message), let onShowReply {
               Button { onShowReply(id) } label: { ReplyStateGlyph(state: state).frame(width: 44, height: 44) }.buttonStyle(.plain)
+            } else if store.canStopSentReply(message) {
+              Button { showReplyIssue = true } label: { ReplyStateGlyph(state: state).frame(width: 44, height: 44) }
+                .buttonStyle(.plain).accessibilityLabel("Reply in progress")
             } else {
               ReplyStateGlyph(state: state).frame(minHeight: 19)
             }
@@ -1800,6 +1805,12 @@ struct LiveMessageBubble: View {
     }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
       onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: store.messageAuthor(message)))
       .alert("Reply", isPresented: $showReplyIssue) {
+        if store.canStopSentReply(message) {
+          Button("Stop reply", role: .destructive) { Task { await store.changeSentReply(message, retry: false) } }
+        }
+        if store.canRetrySentReply(message) {
+          Button("Retry reply") { Task { await store.changeSentReply(message, retry: true) } }
+        }
         if let id = store.sentReplyRun(message), store.failedReplyMessage(id) != nil, store.sentReplyIssue(message) != nil {
           Button("Open in composer") { store.editFailedReply(id) }
         }

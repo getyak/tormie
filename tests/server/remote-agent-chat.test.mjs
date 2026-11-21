@@ -133,3 +133,20 @@ test('a later fresh Mac turn retains only previously shared exact source excerpt
  assert.equal(JSON.stringify(second).includes('UNSHARED'),false);
  assert.ok(second.history.flatMap(message=>message.sources||[]).every(ref=>!('assets' in ref)&&!('viewing_asset' in ref)));
 });
+
+test('a stopped Mac request can be retried exactly once before claim and cannot restart after claim',t=>{
+ const f=fixture(t),sent=f.send();
+ assert.equal(f.runs.cancel(f.user,sent.run.id).can_retry,true);
+ f.chat.reconcile();
+ const successor=f.runs.retry(f.user,sent.run.id);
+ assert.equal(successor.retry_of,sent.run.id);
+ assert.equal(successor.trigger_message_id,sent.message.id);
+ assert.equal(successor.conversation_id,sent.message.conversation_id);
+ assert.equal(f.runs.retry(f.user,sent.run.id).id,successor.id);
+ const task=f.chat.claim(f.user,f.session,f.host).task;
+ assert.equal(task.prompt,'Synthetic question');
+ assert.equal(f.runs.cancel(f.user,successor.id).can_retry,false);
+ assert.throws(()=>f.runs.retry(f.user,successor.id),error=>error.code==='run_retry_unavailable');
+ f.chat.complete(f.user,f.session,f.host,task.id,{lease_id:task.lease_id,status:'complete',text:'Late synthetic answer'});
+ assert.equal(f.store.listMessages(f.user,{conversation_id:sent.message.conversation_id}).messages.length,1);
+});

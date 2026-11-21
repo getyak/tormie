@@ -49,6 +49,13 @@ export class ConversationContexts {
   if(!row) fail(404,'not_found','Conversation not found.');
   return metadata(row);
  }
+ hiddenFeedback(user,id) {
+  return this.db.prepare(`SELECT m.* FROM attributed_feedback f
+   JOIN conversation_contexts x ON x.user_id=f.user_id AND x.conversation_id=f.conversation_id AND x.kind='feedback'
+   JOIN runs r ON r.id=f.id AND r.status='complete'
+   JOIN messages m ON m.user_id=f.user_id AND m.conversation_id=f.conversation_id AND m.id=f.message_id
+   WHERE f.user_id=? AND f.message_id=? AND m.role='assistant' AND m.status='complete'`).get(user,id);
+ }
  // Keep the assistant's inherited evidence with its own message, including
  // when the triggering turns are on an earlier page.
  messageEvidence(user,messageID) {
@@ -74,16 +81,16 @@ export class ConversationContexts {
   if(ref.source_hash!=null&&ref.source_hash!==source.source_hash)fail(409,'source_version_conflict','The saved source hash differs. Review its exact version.');
   return source;
  }
- create(user,agent,kind,title,anchor=null,sources=null,space=null) {
+ create(user,agent,kind,title,anchor=null,sources=null,space=null,branch=false) {
   const id=randomUUID();
   this.db.prepare('INSERT INTO conversations VALUES(?,?,?,?,0)').run(id,user,title,now());
   this.db.prepare('INSERT INTO agent_conversations VALUES(?,?,?)').run(user,agent,id);
-  this.db.prepare('INSERT INTO conversation_contexts(conversation_id,user_id,agent_id,kind,record_id,version,coordinate,sources,space_version,configuration_hash) VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,user,agent,kind,anchor?.record_id??null,anchor?.version??null,anchor?.coordinate??null,sources?JSON.stringify(sources):null,space?.version??null,space?configurationHash(space):null);
+  this.db.prepare('INSERT INTO conversation_contexts(conversation_id,user_id,agent_id,kind,record_id,version,coordinate,sources,space_version,configuration_hash,is_default) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(id,user,agent,kind,anchor?.record_id??null,anchor?.version??null,anchor?.coordinate??null,sources?JSON.stringify(sources):null,space?.version??null,space&&!branch?configurationHash(space):null,branch?0:1);
   const result=this.get(user,id);this.store.event(user,'conversation',id,result);return result;
  }
  // Callers that create or change a binding run inside the human Send receipt.
  lookupCard(user,agent,ref,kind='card') {
-  const anchor=anchorOf(this.source(user,anchorOf(ref||{})));
+  const anchor=anchorOf(this.source(user,{...anchorOf(ref||{}),source_hash:ref?.source_hash}));
   const space=this.spaces.get(user,agent);
   const explicit=this.checkSpaceChoice(user,agent,ref,space);
   const key=[user,agent,kind,anchor.record_id,anchor.version,anchor.coordinate];
@@ -92,8 +99,40 @@ export class ConversationContexts {
    (explicit?' AND configuration_hash=?':' AND is_default=1')).get(...key,...(explicit?[configurationHash(space)]:[]))?.conversation_id;
   return {anchor,space,conversation:id?this.get(user,id):null};
  }
+ discussion(user,conversation) {
+  if(!conversation || conversation.archived_at)return null;
+  const {count}=this.db.prepare('SELECT count(*) AS count FROM messages WHERE user_id=? AND conversation_id=?')
+   .get(user,conversation.id);
+  return count ? {conversation,anchor:conversation.anchor,message_count:count} : null;
+ }
+ alternateCard(user,agent,anchor) {
+  const row=this.db.prepare(`SELECT x.conversation_id FROM conversation_contexts x
+    WHERE x.user_id=? AND x.agent_id=? AND x.kind='card' AND x.record_id=? AND x.version<>?
+    AND x.archived_at IS NULL
+    AND EXISTS(SELECT 1 FROM messages m WHERE m.user_id=x.user_id AND m.conversation_id=x.conversation_id)
+    ORDER BY x.is_default DESC,x.version DESC,x.rowid ASC LIMIT 1`).get(user,agent,anchor.record_id,anchor.version);
+  return row?this.discussion(user,this.get(user,row.conversation_id)):null;
+ }
  card(user,agent,ref,kind='card',title='Card discussion',sources=[]) {
-  const {anchor,space,conversation}=this.lookupCard(user,agent,ref,kind);
+  return this.resolveCard(user,agent,ref,kind,title,sources).conversation;
+ }
+ resolveCard(user,agent,ref,kind='card',title='Card discussion',sources=[]) {
+  const {anchor,space,conversation:matched}=this.lookupCard(user,agent,ref,kind);
+  const conversation=matched?.archived_at && (ref.require_version_choice || ref.force_new_conversation) ? null : matched;
+  if(kind==='card'){
+   for(const flag of ['force_new_conversation','require_version_choice']){
+    if(Object.hasOwn(ref,flag)&&typeof ref[flag]!=='boolean')
+     fail(400,'invalid_card_context','Choose whether to start a separate discussion.');
+   }
+   const canonical=ref.force_new_conversation && this.lookupCard(user,agent,anchor,kind).conversation;
+   if(ref.force_new_conversation && (conversation || (canonical && !canonical.archived_at)))
+    return {conversation:this.create(user,agent,kind,title,anchor,this.selected(user,sources,anchor,true),space,true),discussion_resolution:'created'};
+   if(ref.require_version_choice && !ref.force_new_conversation && !conversation && this.alternateCard(user,agent,anchor))
+    fail(409,'card_version_choice_required','Choose whether to pin this note version in the existing discussion or start a separate discussion.');
+  }
+  // Keep archived transcripts addressable by ID while freeing their reuse slot.
+  if(matched?.archived_at && !conversation)this.db.prepare('UPDATE conversation_contexts SET configuration_hash=NULL,is_default=0 WHERE user_id=? AND conversation_id=?')
+   .run(user,matched.id);
   if(Object.hasOwn(ref,'space_version')){
    this.db.prepare("UPDATE conversation_contexts SET is_default=0 WHERE user_id=? AND agent_id=? AND kind=? AND record_id=? AND version=? AND coordinate=? AND is_default=1")
     .run(user,agent,kind,anchor.record_id,anchor.version,anchor.coordinate);
@@ -108,10 +147,10 @@ export class ConversationContexts {
     if(state.revision!==1 || JSON.stringify(ordered(state.sources))!==JSON.stringify(ordered(expected)))
      fail(409,'card_context_changed','Another device started this discussion with a different context. Review its selected notes before sending.');
    }
-   return conversation;
+   return {conversation,discussion_resolution:'reused'};
   }
   const selected=kind==='card'?this.selected(user,sources,anchor,true):null;
-  return this.create(user,agent,kind,kind==='feedback'?'Note feedback':title,anchor,selected,kind==='card'?space:null);
+  return {conversation:this.create(user,agent,kind,kind==='feedback'?'Note feedback':title,anchor,selected,kind==='card'?space:null),discussion_resolution:'created'};
  }
  selected(user,refs,anchor,firstSend=false) {
   if(!Array.isArray(refs)||refs.length>20)fail(400,'invalid_sources','Choose at most twenty source versions.');
@@ -196,7 +235,11 @@ export class ConversationContexts {
  }
  sendSources(user,conversation,sources=[]) {
   if(conversation.kind==='feedback') fail(400,'feedback_context','Open a card discussion to send a message.');
-  const explicit=this.store.validateSources(user,sources);
+  if(!Array.isArray(sources)||sources.length>20)fail(400,'invalid_sources','Use at most 20 source references.');
+  const explicit=sources.map(ref=>{
+   if(!ref||typeof ref!=='object')fail(400,'invalid_sources','Choose an original note.');
+   return Object.hasOwn(ref,'version')?this.source(user,ref):this.store.validateSources(user,[ref])[0];
+  });
   const state=this.state(user,conversation.id);
   if(explicit.some(source=>state.excluded_sources.some(ref=>sameSource(source,ref))))
    fail(409,'source_excluded','Add the removed source back to the context before sending.');
