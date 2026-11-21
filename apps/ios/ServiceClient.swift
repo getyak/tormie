@@ -751,12 +751,14 @@ struct ServiceClient: Sendable {
   func logout() async throws {
     let _: EmptyResponse = try await request("auth/logout", method: "POST", body: json([:]))
   }
-  func records(cursor: String? = nil, query: String = "", tag: String? = nil) async throws -> RecordPage {
-    var items = [URLQueryItem(name: "limit", value: String(Self.recordPageSize)), URLQueryItem(name: "include_replies", value: "true")]
+  func records(cursor: String? = nil, query: String = "", tag: String? = nil, includeReplies: Bool = true,
+    timeout: TimeInterval = 60) async throws -> RecordPage {
+    var items = [URLQueryItem(name: "limit", value: String(Self.recordPageSize))]
+    if includeReplies { items.append(URLQueryItem(name: "include_replies", value: "true")) }
     if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
     if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
     if let tag, !tag.isEmpty { items.append(URLQueryItem(name: "tag", value: tag)) }
-    return try await request("records", query: items)
+    return try await request("records", query: items, timeout: timeout)
   }
   func recordTrash(cursor: String? = nil) async throws -> RecordTrashPage {
     var query = [URLQueryItem(name: "limit", value: "60")]

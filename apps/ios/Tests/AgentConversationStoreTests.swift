@@ -359,10 +359,10 @@ print(server.server_port,flush=True);server.serve_forever()
     let outageAttempts = try await probe().sent
     check(!outageAttempts.contains { $0["id"]?.text == waitingAlpha.uuidString.lowercased() } && delivery.pendingMessages.count == 2,
       "An account-wide 503 stops the pass before the other Agent's head")
-    check(delivery.error == "Synthetic queued delivery rejected" && delivery.notice?.contains("Sync retries") == true && delivery.deliveryFailures.isEmpty,
+    check(delivery.syncDeliveryIssue == "Synthetic queued delivery rejected" && delivery.error == nil && delivery.deliveryFailures.isEmpty,
       "Actual service unavailability stays account-wide rather than becoming an Agent rejection")
     try await control("/qa/message-status?value=200"); await delivery.flush()
-    check(delivery.pendingMessages.isEmpty && delivery.error == nil && delivery.notice == nil,
+    check(delivery.pendingMessages.isEmpty && delivery.syncDeliveryIssue == nil && delivery.error == nil && delivery.notice == nil,
       "A recovered account-wide delivery clears its own error and retry notice")
     // Beta stays rejected on every retry. A later Beta must stay behind its head while Alpha progresses.
     delivery.syncing = true

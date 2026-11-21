@@ -107,6 +107,8 @@ targets:
       - path: AppSettings.swift
       - path: AccountSettings.swift
       - path: LiveSheets.swift
+      - path: RecordSearch.swift
+      - path: RecordSearchView.swift
       - path: build/release-resources/Assets.xcassets
         buildPhase: resources
       - path: build/release-resources/TormieAssets

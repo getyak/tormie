@@ -1,0 +1,63 @@
+import Foundation
+
+@main struct RecordSearchTests {
+  static func main() throws {
+    let words = String(repeating: "Opening words. ", count: 40) + "\n设计检查 before release"
+    let date = "2026-11-21T01:00:00Z"
+    let early = "2026-10-12T01:00:00Z"
+    let note = ServiceRecord(id: "note", text: words, kind: "text", capturedAt: date, version: 1, tags: ["#work/design"])
+    let old = ServiceRecord(id: "old", text: "设计检查", kind: "text", capturedAt: early, version: 1)
+    let pending = QueuedCapture(text: "设计检查 #work/design", createdAt: date).localRecord
+    let voice = ServiceRecord(id: "voice", text: "Voice note", kind: "audio", capturedAt: date, version: 1,
+      meta: try JSONDecoder().decode(RecordMetadata.self,
+        from: Data(#"{"transcript":{"provider":"synthetic","text":"Synthetic meeting transcript","derived":true}}"#.utf8)))
+
+    let hit = RecordSearchHit(note, query: "设计检查")
+    precondition(hit.excerpt?.contains("设计检查 before release") == true && hit.excerpt?.hasPrefix("…") == true)
+    let transcript = RecordSearchHit(voice, query: "MEETING")
+    precondition(transcript.context == "Transcript" && transcript.excerpt?.contains("meeting") == true)
+    precondition(RecordSearchHit(note, query: "design").excerpt == "#work/design")
+    precondition(RecordSearchHit.query("  two words  \n") == "two words")
+    precondition(RecordSearchHit.query(String(repeating: "💬", count: 400)).utf16.count == 500)
+
+    var filter = RecordSearchFilter(kind: .text, age: .week, tag: "#work")
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+    let cutoff = filter.cutoff(in: calendar, now: RecordTimestamp.date(date)!)!
+    precondition(cutoff == RecordTimestamp.date("2026-11-14T16:00:00Z")!)
+    let local = RecordSearchHit.local([note, voice, old, pending], query: "设计检查", filter: filter,
+      cutoff: cutoff, excluding: [note.id])
+    precondition(local.map(\.id) == [pending.id], "Keep pending originals searchable and respect tombstones")
+    filter.kind = .audio
+    precondition(RecordSearchHit.local([note, voice], query: "meeting", filter: filter,
+      cutoff: nil, excluding: []).isEmpty, "A transcript hit must still respect the selected tag")
+    filter.tag = nil
+    precondition(RecordSearchHit.local([note, voice], query: "meeting", filter: filter,
+      cutoff: nil, excluding: []).map(\.id) == [voice.id])
+
+    var pages = RecordSearchPages()
+    filter = RecordSearchFilter()
+    try pages.append(.init(records: [note], nextCursor: "next", total: 2), filter: filter, cutoff: nil)
+    try pages.append(.init(records: [note, old], nextCursor: "later", total: 2), filter: filter, cutoff: nil)
+    precondition(pages.records.map(\.id) == ["note", "old"] && pages.cursor == "later")
+    do {
+      try pages.append(.init(records: [], nextCursor: "next", total: 2), filter: filter, cutoff: nil)
+      preconditionFailure("Repeating a cursor must fail")
+    } catch WorkspaceError.invalidSyncCursor {}
+    var dated = RecordSearchPages()
+    try dated.append(.init(records: [note, old], nextCursor: "next", total: 2), filter: filter, cutoff: cutoff)
+    precondition(dated.records.map(\.id) == ["note"] && dated.cursor == nil)
+    filter.tag = "#work"
+    do {
+      try dated.append(.init(records: [note], nextCursor: nil, total: 1), filter: filter, cutoff: nil)
+      preconditionFailure("A service that ignores tag scope must not be treated as complete")
+    } catch WorkspaceError.invalidResponse {}
+
+    var history = RecordSearchHistory()
+    for number in 0..<8 { history.remember(query: "Search \(number)", openedID: String(number)) }
+    history.remember(query: "search 7", openedID: "4")
+    precondition(history.queries.count == 6 && history.queries.first == "search 7")
+    precondition(history.openedIDs.count == 6 && history.openedIDs.first == "4")
+    print("PASS note search excerpts, CJK and transcripts, filter scope, cursor safety and bounded history")
+  }
+}

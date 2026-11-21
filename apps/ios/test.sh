@@ -88,6 +88,9 @@ xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift MediaPreviewCore
 build/media-preview-tests
 
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift Tests/RecordFeedTests.swift -o build/record-feed-tests
+
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift RecordTags.swift RecordSearch.swift Tests/RecordSearchTests.swift -o build/record-search-tests
+build/record-search-tests
 build/record-feed-tests
 
 xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/RecordReplyTests.swift -o build/record-reply-tests

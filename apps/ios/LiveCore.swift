@@ -263,6 +263,23 @@ enum RecordReplyTimeline {
     return unique.values.sorted { $0.createdAt > $1.createdAt || ($0.createdAt == $1.createdAt && $0.id > $1.id) }
   }
 }
+struct RecordSearchHistory: Codable, Equatable, Sendable {
+  var queries: [String] = []
+  var openedIDs: [String] = []
+
+  mutating func remember(query: String?, openedID: String?) {
+    if let query, !query.isEmpty {
+      queries.removeAll { $0.caseInsensitiveCompare(query) == .orderedSame }
+      queries.insert(query, at: 0)
+      queries = Array(queries.prefix(6))
+    }
+    if let openedID {
+      openedIDs.removeAll { $0 == openedID }
+      openedIDs.insert(openedID, at: 0)
+      openedIDs = Array(openedIDs.prefix(6))
+    }
+  }
+}
 struct CachedWorkspace: Codable, Sendable {
   var identity: WorkspaceIdentity
   var records: [ServiceRecord] = []
@@ -281,6 +298,7 @@ struct CachedWorkspace: Codable, Sendable {
   var mediaDrafts: [QueuedCapture]? = nil
   var messageDrafts: [QueuedMessage]? = nil
   var writingDraft: RecordWritingDraft? = nil
+  var recordSearchHistory: RecordSearchHistory? = nil
   var recordTrashSyncBarriers: [String: Int]? = nil
   var syncCursor = "0"
 }
