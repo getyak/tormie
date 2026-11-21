@@ -289,7 +289,14 @@ def run(root, project, kind, task, command, wait):
                 claimed = True
             except BlockingIOError:
                 claimed = False
-            busy = legacy_busy() if claimed else ["queue_slot"]
+            if claimed:
+                busy = legacy_busy()
+            elif notice and notice != ["queue_slot"] and read_owner(root) is None:
+                # Another waiter may be briefly probing the same legacy work.
+                # Keep the substantive reason visible until there is an owner.
+                busy = notice
+            else:
+                busy = ["queue_slot"]
             if not busy:
                 sample = resource_gate()
                 busy = legacy_busy()
@@ -304,9 +311,11 @@ def run(root, project, kind, task, command, wait):
                 notice = busy
             if time.monotonic() - queued >= wait:
                 reason = "legacy_busy" if claimed else "queue_timeout"
-                receipt(root, "blocked", job, reason=reason, wait_seconds=round(time.monotonic() - queued, 3))
+                elapsed = round(time.monotonic() - queued, 3)
+                receipt(root, "blocked", job, reason=reason, wait_seconds=elapsed)
+                communicate(f"{project}/{kind} could not enter within {elapsed:.1f}s ({reason}).")
                 return 75
-            interval = 1.0 if claimed else POLL_SECONDS
+            interval = 1.0 if busy != ["queue_slot"] else POLL_SECONDS
             time.sleep(min(interval, max(0, wait - (time.monotonic() - queued))))
 
         if interrupted:
