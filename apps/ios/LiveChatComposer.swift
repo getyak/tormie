@@ -172,7 +172,7 @@ struct LiveMessageComposer: View {
     if await store.stageChatMedia(url, mime: mime), owner == store.identity, context == store.conversationPresentationKey { attachments = false }
   }
   @ViewBuilder private var referenceTray: some View {
-if let reference = store.reference {
+      ForEach(store.references, id: \.citationKey) { reference in
         HStack(alignment: .center, spacing: 4) {
           Button {
             stopForPresentation()
@@ -181,7 +181,7 @@ if let reference = store.reference {
             .buttonStyle(.plain)
             .matchedTransitionSource(id: "draft:" + reference.contextKey, in: sourceZoom)
             .accessibilityLabel("Open unsent reference, version \(reference.version)")
-          Button { store.clearReference() } label: { icon("xmark", size: 44) }
+          Button { store.removeReference(reference) } label: { icon("xmark", size: 44) }
             .buttonStyle(.plain).accessibilityLabel("Remove unsent reference")
         }.padding(12).background(liveSurface, in: RoundedRectangle(cornerRadius: 14))
       }

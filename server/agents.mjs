@@ -57,11 +57,20 @@ export class AgentModule {
  assertConversationIdle(user,id) {
   if(this.isSharedConversation(user,id)&&this.store.db.prepare("SELECT 1 FROM runs WHERE user_id=? AND conversation_id=? AND status IN ('pending','running','awaiting_approval','waiting_for_agent') LIMIT 1").get(user,id))fail(409,'conversation_busy','Another Agent is replying in this conversation. Keep this draft until it finishes.');
  }
+ messageConversation(user,agent,requested) {
+  const id=requested||this.store.primaryConversation(user).id;
+  const context=this.contexts.get(user,id);
+  if(['card','topic'].includes(context.kind)){
+   this.resolve(user,agent);
+   return context;
+  }
+  return this.conversation(user,agent,id);
+ }
  conversation(user,id='tormie',requested=null) {
   const agent=this.resolve(user,id);
   if(requested) {
    const conversation=this.store.conversation(user,requested);
-   if(this.isSharedConversation(user,conversation.id)) {
+   if(conversation.is_primary || this.isSharedConversation(user,conversation.id)) {
     this.store.db.prepare('INSERT OR IGNORE INTO shared_conversation_agents(user_id,conversation_id,agent_id) VALUES(?,?,?)').run(user,conversation.id,id);
     return conversation;
    }

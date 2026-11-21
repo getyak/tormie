@@ -38,15 +38,20 @@ test('native interaction fixture is ready for an explicitly authorized synthetic
  assert.equal(privacy.voice_transcription,true);
  const shared=(await request('/conversation')).conversation;
  assert.equal(shared.id,config.conversation_id);
+ const waitForReply=async sent=>{
+  const runID=sent.run?.id||sent.runs?.[0]?.id;
+  assert.ok(runID);
+  let run;
+  for(let n=0;n<600;n++){
+   run=(await request('/runs/'+runID)).run;
+   if(['complete','failed'].includes(run.status))break;
+   await delay(20);
+  }
+  assert.equal(run.status,'complete');
+  return run;
+ };
  const sent=await request('/messages',{conversation_id:shared.id,text:'SYNTHETIC fixture readiness reply.',request_ai:true});
- const runID=sent.run?.id||sent.runs?.[0]?.id;assert.ok(runID);
- let run;
- for(let n=0;n<600;n++){
-  run=(await request('/runs/'+runID)).run;
-  if(['complete','failed'].includes(run.status))break;
-  await delay(20);
- }
- assert.equal(run.status,'complete');
+ const run=await waitForReply(sent);
  assert.match(run.partial_text,/^# Synthetic reply/);
  assert.equal(run.grounding.state,'verified_sources');
  assert.equal(sent.message.sources.length,1);
@@ -56,4 +61,15 @@ test('native interaction fixture is ready for an explicitly authorized synthetic
  assert.ok(saved);
  assert.equal(saved.sources.length,1);
  for(const key of ['record_id','version','source_hash'])assert.equal(saved.sources[0][key],config.grounding_source[key]);
+
+ const card=config.fixtures.find(fixture=>fixture.index===0);
+ assert.ok(card);
+ const source={record_id:card.id,version:1,coordinate:'original_text'};
+ const cardOnly=await request('/messages',{conversation_id:shared.id,text:'',sources:[source],request_ai:true});
+ assert.equal(cardOnly.message.text,'');
+ assert.ok(cardOnly.message.sources.some(candidate=>candidate.record_id===source.record_id &&
+  candidate.version===source.version && candidate.coordinate===source.coordinate));
+ const cardReply=await waitForReply(cardOnly);
+ assert.match(cardReply.partial_text,/^SYNTHETIC reply to your card\./);
+ assert.ok(cardReply.partial_text.includes(`#tormie-source/${source.record_id}/${source.version}/${source.coordinate}`));
 });

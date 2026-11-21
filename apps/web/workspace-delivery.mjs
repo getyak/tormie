@@ -26,7 +26,7 @@ function checkConversationReceipt(item, result, owner) {
       (run?.conversation_id && run.conversation_id !== cid) ||
       (body.agent_id && [message?.agent_id,run?.agent_id].some(agent=>agent && agent!==body.agent_id)) ||
       (conversation && (conversation.id !== cid || conversation.user_id && conversation.user_id !== owner.userId ||
-        conversation.agent_id && body.agent_id && conversation.agent_id !== body.agent_id)))
+        body.card_context && conversation.agent_id && body.agent_id && conversation.agent_id !== body.agent_id)))
     throw fail('delivery_ack','The service did not confirm the selected conversation.');
   if(body.reply_to_message_id && message.reply_to_message_id!==body.reply_to_message_id)
     throw fail('delivery_ack','The service did not confirm the selected reply. Your original delivery is kept.');
@@ -134,7 +134,10 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       body.sources ||= [];
       // Attachment-only sending preserves the original without manufacturing a
       // user sentence, model request or image understanding permission.
-      if (!body.text.trim()) { body.request_ai = false; body.analyze_images = false; body.allow_reaction = false; }
+      if (!body.text.trim()) {
+        if(!body.sources.some(source=>source.purpose!=='attachment'))body.request_ai=false;
+        body.analyze_images=false;body.allow_reaction=false;
+      }
       body.request_ai ??= false;
     }
     const feedbackAgents=kind==='record'&&Array.isArray(input.feedbackAgents)?[...new Set(input.feedbackAgents)]:[];
@@ -272,7 +275,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     await update(bound, item.id, () => null);
   }
   const confirmedBusy = error => Number(error?.status)===409 && error?.code==='conversation_busy';
-  const permanent = error => confirmedBusy(error) || [400,404,413,422].includes(Number(error?.status)) || ['card_context_changed','context_revision_conflict','space_version_conflict','reply_unavailable','typed_reply_unsupported','invalid_sources','invalid_source_quote','source_version_missing','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
+  const permanent = error => confirmedBusy(error) || [400,404,413,422].includes(Number(error?.status)) || ['card_context_changed','card_version_choice_required','context_revision_conflict','space_version_conflict','reply_unavailable','typed_reply_unsupported','invalid_sources','invalid_source_quote','source_version_missing','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
   async function withdraw(id) {
     const bound=identity();ensure(bound);
     const item=await update(bound,id,value=>{
@@ -315,7 +318,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
           } catch(error) {
             if (!current(bound) || controller.signal.aborted) break;
             if (item.kind === 'message') blocked.add(conversation);
-            const failed = await update(bound, item.id, value => value.followupIntent && Number(error.status)===409 ? {...value,stage:'transcription_review',status:'failed',error:reviewError} : ({ ...value, status: 'failed', error: { code: String(error.code || 'delivery_unconfirmed').slice(0,100), permanent:permanent(error), ...(confirmedBusy(error)?{confirmed_non_admission:true}:{}), message: confirmedBusy(error) ? 'Another reply prevented this message from being admitted. Review the retained draft before sending again.' : error.code==='space_version_conflict'?'The assistant settings changed. Your original message is kept here for review.':['card_context_changed','context_revision_conflict'].includes(error.code)?'Discussion context changed. Your words and originals are kept here. Reopen the discussion to review its selected notes before sending again.':value.stage === 'transcription' ? 'Original saved to your account. Transcription was not confirmed. Retry uses the same request.' : ['feedback','transcription_wait'].includes(value.stage) ? 'Original saved to your account. The brief response did not finish.' : permanent(error) ? 'The service rejected this unchanged item. Its words and originals remain on this device. Stop retrying to retain a local copy and continue with later messages.' : 'Saved on this device. Account delivery did not finish. Retry uses the same original.' } }));
+            const failed = await update(bound, item.id, value => value.followupIntent && Number(error.status)===409 ? {...value,stage:'transcription_review',status:'failed',error:reviewError} : ({ ...value, status: 'failed', error: { code: String(error.code || 'delivery_unconfirmed').slice(0,100), permanent:permanent(error), ...(confirmedBusy(error)?{confirmed_non_admission:true}:{}), message: confirmedBusy(error) ? 'Another reply prevented this message from being admitted. Review the retained draft before sending again.' : error.code==='space_version_conflict'?'The assistant settings changed. Your original message is kept here for review.':['card_context_changed','card_version_choice_required','context_revision_conflict'].includes(error.code)?'Discussion context changed. Your words and originals are kept here. Reopen the discussion to review its selected notes before sending again.':value.stage === 'transcription' ? 'Original saved to your account. Transcription was not confirmed. Retry uses the same request.' : ['feedback','transcription_wait'].includes(value.stage) ? 'Original saved to your account. The brief response did not finish.' : permanent(error) ? 'The service rejected this unchanged item. Its words and originals remain on this device. Stop retrying to retain a local copy and continue with later messages.' : 'Saved on this device. Account delivery did not finish. Retry uses the same original.' } }));
             notify(bound, { type: 'failed', item: failed });
           }
         }

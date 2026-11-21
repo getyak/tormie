@@ -74,6 +74,9 @@ struct ServiceConfig: Decodable, Sendable {
     var sharedLibrary: Bool? = nil
     var recordActivity: Bool? = nil
     var feedbackRunRetry: Bool? = nil
+    var focusedCardDiscussions: Bool? = nil
+    var conversationRunRetry: Bool? = nil
+    var feedbackQuotation: Bool? = nil
   }
   var auth: Auth
   var capabilities: Capabilities
@@ -438,13 +441,20 @@ struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
   var spaceVersion: Int? = nil
   var reactions: [MessageReaction]? = nil
   var reactionVersion: Int? = nil
+  struct Reply: Codable, Equatable, Sendable {
+    var messageId: String
+    var role: String
+    var author: String?
+    var quote: String
+  }
+  var replyTo: Reply? = nil
   var createdAt: String
   var status: String?
   enum CodingKeys: String, CodingKey {
     case id
     case conversationID = "conversationId"
     case agentID = "agentId"
-    case role, text, sources, memorySources, citationSources, agentName, spaceVersion, reactions, reactionVersion, createdAt, status
+    case role, text, sources, memorySources, citationSources, agentName, spaceVersion, reactions, reactionVersion, replyTo, createdAt, status
   }
 }
 // Shared conversation identities must remain available to lightweight client
@@ -565,8 +575,14 @@ struct ServiceRun: Decodable, Sendable {
   var spaceVersion: Int? = nil
   var error: RunError?
   var toolRequests: [ChatToolRequest]? = nil
+  var conversationID: String? = nil
+  var triggerMessageID: String? = nil
+  var retryOf: String? = nil
+  var canRetry: Bool? = nil
   enum CodingKeys: String, CodingKey {
-    case id, status, partialText, memorySources, agentName, spaceVersion, toolRequests
+    case id, status, partialText, memorySources, agentName, spaceVersion, toolRequests, retryOf, canRetry
+    case conversationID = "conversationId"
+    case triggerMessageID = "triggerMessageId"
     case messageID = "messageId"
     case agentID = "agentId"
     case error
@@ -984,15 +1000,18 @@ struct ServiceClient: Sendable {
       method: "PUT", body: json(payload), idempotency: id.uuidString)
     return result.message
   }
-  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil) throws -> Data {
+  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil) throws -> Data {
     let refs = sources.map {
       var value: [String: Any] = ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote]
       if let purpose = $0.purpose { value["purpose"] = purpose }
+      if let coordinate = $0.coordinate { value["coordinate"] = coordinate }
+      if let hash = $0.sourceHash { value["source_hash"] = hash }
       return value
     }
     var value: [String: Any] = ["id": id.uuidString.lowercased(), "text": text, "sources": refs, "request_ai": requestAI]
     if let agentID { value["agent_id"] = agentID }
     if let conversationID { value["conversation_id"] = conversationID }
+    if let replyTo { value["reply_to_message_id"] = replyTo }
     if analyzeImages { value["analyze_images"] = true }
     if allowReaction { value["allow_reaction"] = true }
     return try json(value)
@@ -1005,6 +1024,12 @@ struct ServiceClient: Sendable {
   func run(_ id: String) async throws -> ServiceRun {
     let result: RunResponse = try await request("runs/" + id)
     return result.run
+  }
+  func changeReplyRun(_ id: String, retry: Bool) async throws -> ServiceRun {
+    guard UUID(uuidString: id) != nil else { throw WorkspaceError.invalidResponse }
+    let response: RunResponse = try await request("runs/" + id + (retry ? "/retry" : "/cancel"),
+      method: "POST", body: json([String: String]()))
+    return response.run
   }
   func feedback(_ record: ServiceRecord, idempotency: UUID? = nil, includeTranscript: Bool = false) async throws -> ServiceRun {
     try await feedback(recordID: record.id, version: record.version, idempotency: idempotency ?? UUID(), includeTranscript: includeTranscript)

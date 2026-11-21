@@ -317,6 +317,7 @@ struct SentReplyStatus: Codable, Equatable, Sendable {
   var status: String
   var resultID: String?
   var issue: String? = nil
+  var canRetry: Bool? = nil
   var indicator: ReplyIndicatorState {
     switch status {
     case "complete": resultID == nil ? .working : .ready
@@ -419,6 +420,7 @@ struct QueuedMessage: Codable, Equatable, Identifiable, Sendable {
   // the pre-Agent primary conversation contract for existing queued messages.
   var agentID: String? = nil
   var conversationID: String? = nil
+  var feedbackReplyID: String? = nil
   func canUndo(at now: Date) -> Bool { notBefore.map { $0 != .distantFuture && now < $0 } == true && wireBody == nil }
 }
 
