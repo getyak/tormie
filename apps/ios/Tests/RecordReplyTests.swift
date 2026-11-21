@@ -19,6 +19,18 @@ import Foundation
     let message = ServiceMessage(id: UUID().uuidString.lowercased(), conversationID: "primary", role: "assistant", text: "Saved synthetic reply",
       sources: [SourceReference(recordID: record.id, version: 1, quote: "Synthetic earlier original")], createdAt: "2026-11-11T00:01:00Z", status: "complete")
     let context = RecordReplyContext(record: record, owner: owner, sessionID: store.writingSessionID)
+    let historical = URL(string: "#tormie-source/" + record.id + "/1/original_text")!
+    let resolved = SourceReference.resolveCitation(historical, in: message.inlineCitationSources)
+    check(resolved != nil, "An admitted source becomes a working inline citation")
+    let positive = resolved!
+    check(positive.version == 1 && positive.quote == "Synthetic earlier original", "Inline citations resolve only to the admitted version and layer")
+    var scoped = message
+    scoped.citationSources = []
+    check(SourceReference.resolveCitation(historical, in: scoped.inlineCitationSources) == nil,
+      "A positive empty citation allowlist does not fall back to other message sources")
+    let old = RecordVersion(version: 1, text: "Synthetic complete original, longer than the quote", createdAt: nil)
+    check(old.text(for: positive) == old.text && RecordVersion(version: 2, text: record.text, createdAt: nil).text(for: positive) == positive.quote,
+      "Exact reader uses the full cited version and never substitutes the latest body")
     store.messageDraft = "A newer unsent draft"
     store.reference = SourceReference(recordID: "another-record", version: 3, quote: "Existing draft reference")
     check(await store.continueRecordReply(message, context: context), "An owned saved reply can reopen its existing conversation")

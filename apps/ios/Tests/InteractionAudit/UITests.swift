@@ -76,7 +76,14 @@ import XCTest
     app.buttons["settings-done"].tap()
 
     openSettingsHome(); settingsControl("settings-connect-apps").tap()
-    settingsControl("mcp-add").tap()
+    XCTAssertTrue(app.navigationBars["Connect Apps"].waitForExistence(timeout: 8))
+    let addConnector = app.buttons["mcp-add"]
+    for _ in 0..<8 {
+      if addConnector.isHittable { break }
+      app.collectionViews.firstMatch.swipeUp(velocity: .slow)
+    }
+    XCTAssertTrue(addConnector.isHittable)
+    addConnector.tap()
     XCTAssertTrue(app.textFields["mcp-url"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["mcp-connect"].isEnabled)
     snapshot("settings-mcp")
@@ -426,7 +433,7 @@ import XCTest
       dx: card.minX + card.width * x - window.minX,
       dy: card.minY + card.height * y - window.minY))
     _ = point.screenPoint
-    point.press(forDuration: 0.65)
+    point.press(forDuration: 0.9)
   }
   func test01TapAndDoubleTap() {
     launch(); snapshot("baseline-records")
@@ -531,12 +538,12 @@ import XCTest
     XCTAssertGreaterThanOrEqual(search.frame.width, 44)
     XCTAssertGreaterThanOrEqual(search.frame.height, 44)
     search.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
-    let field = app.searchFields.firstMatch
+    let field = app.textFields["record-search-query"]
     XCTAssertTrue(field.waitForExistence(timeout: 5), "Outer button area opens a visible search field")
     XCTAssertTrue(field.isHittable)
     field.tap(); field.typeText("SYNTHETIC")
     snapshot("search-reachable")
-    app.buttons["Done"].tap()
+    app.buttons["record-search-done"].tap()
 
     let button = app.buttons["record-expand-" + firstID]
     button.tap(); waitLabel(button, "Collapse")
@@ -1318,17 +1325,40 @@ import XCTest
 
   func test22QuietMessageActionsAndReaction() async throws {
     let sentinel = "SYNTHETIC GET-389 quiet action " + UUID().uuidString
-    control("message", ["text": sentinel])
+    control("message", ["text": sentinel, "withHistoricalSource": true])
     let initial = try await syntheticSavedMessages()
     let targetID = try XCTUnwrap(initial.first { ($0["text"] as? String)?.contains(sentinel) == true }?["id"] as? String)
-    launch(); conversation()
+    launch(reduced: true, dark: true); conversation()
     let before = try await referenceStatus()
     let target = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", sentinel)).firstMatch
     XCTAssertTrue(target.waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "reply-actions-")).firstMatch.exists)
     target.press(forDuration: 0.65)
     XCTAssertTrue(app.buttons["Reply"].waitForExistence(timeout: 4))
-    XCTAssertTrue(app.buttons["Share card"].exists)
+    XCTAssertFalse(app.menuItems["Copy"].exists, "The text-selection menu must not duplicate the reply actions")
+    let replyButton = app.buttons["Reply"]
+    var previousEdge = replyButton.frame.minX
+    for name in ["Reply", "Copy", "Share card", "Sources", "More actions"] {
+      let button = app.buttons[name]
+      XCTAssertTrue(button.isHittable)
+      XCTAssertEqual(button.frame.midY, replyButton.frame.midY, accuracy: 3, "Quick actions share one horizontal row")
+      XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+      XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+      XCTAssertGreaterThanOrEqual(button.frame.minX, previousEdge - 1)
+      previousEdge = button.frame.maxX
+    }
+    snapshot("compact-reply-actions")
+    app.buttons["Sources"].tap()
+    let source = app.navigationBars["Source"]
+    XCTAssertTrue(source.waitForExistence(timeout: 6))
+    XCTAssertTrue(app.staticTexts["Referenced record · version 1"].exists)
+    XCTAssertTrue(app.staticTexts["SYNTHETIC quoted version one."].exists)
+    XCTAssertFalse(app.staticTexts["SYNTHETIC later version two."].exists)
+    snapshot("reply-exact-historical-source")
+    source.buttons["Done"].tap()
+    XCTAssertTrue(target.isHittable)
+    target.press(forDuration: 0.65)
+    app.buttons["More actions"].tap()
     XCTAssertTrue(app.buttons["Select messages"].exists)
     app.buttons["React"].tap()
     XCTAssertTrue(app.navigationBars["Reaction"].waitForExistence(timeout: 4))
@@ -1336,7 +1366,7 @@ import XCTest
     XCTAssertTrue(app.buttons["Your reaction, 👍"].waitForExistence(timeout: 8))
     try await assertSavedUserReaction(targetID, "👍")
     try await assertNoReferenceDispatch(since: before)
-    target.press(forDuration: 0.65); app.buttons["React"].tap()
+    target.press(forDuration: 0.65); app.buttons["More actions"].tap(); app.buttons["React"].tap()
     XCTAssertTrue(app.navigationBars["Reaction"].waitForExistence(timeout: 4))
     app.buttons["React with ❤️"].tap()
     XCTAssertTrue(app.buttons["Your reaction, ❤️"].waitForExistence(timeout: 8))
@@ -1345,6 +1375,7 @@ import XCTest
     try await assertNoReferenceDispatch(since: before)
     snapshot("quiet-reaction")
     target.press(forDuration: 0.65)
+    app.buttons["More actions"].tap()
     app.buttons["Select messages"].tap()
     XCTAssertTrue(app.staticTexts["1 selected"].waitForExistence(timeout: 4))
     XCTAssertFalse(app.textFields["Message Tormie"].exists)
@@ -1352,8 +1383,12 @@ import XCTest
     app.buttons["Done"].tap()
     XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 4))
     target.press(forDuration: 0.65)
+    app.buttons["More actions"].tap()
     app.buttons["React"].tap()
-    app.buttons["Remove my reaction"].tap()
+    let remove = app.buttons["Remove my reaction"]
+    XCTAssertTrue(remove.waitForExistence(timeout: 6))
+    XCTAssertTrue(remove.isHittable)
+    remove.tap()
     let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["Your reaction, ❤️"])
     XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 8), .completed)
     try await assertSavedUserReaction(targetID, nil)
@@ -1556,8 +1591,40 @@ import XCTest
         try revealExactReferenceCard("full-reference-return")
       }
     }
-    app.buttons["Remove unsent reference"].tap()
-    input.tap(); input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count))
+    replaceChatDraft(input, with: "")
+    XCTAssertTrue(app.buttons["Remove unsent reference"].exists)
+    app.buttons["message-send"].tap()
+    let working = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Tormie is replying")).firstMatch
+    XCTAssertTrue(working.waitForExistence(timeout: 8), "The accepted source-only message must show a working symbol")
+    XCTAssertFalse(app.staticTexts["Wait for the current reply before sending another message."].exists)
+    snapshot("card-only-reply-working")
+    let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "SYNTHETIC reply to your card.")).firstMatch
+    XCTAssertTrue(reply.waitForExistence(timeout: 12), "The selected card alone must trigger a visible reply")
+    let expected = try XCTUnwrap(before["source"] as? [String: Any])
+    let sent = try await syntheticSavedMessages()
+    let userMessage = try XCTUnwrap(sent.last(where: { $0["role"] as? String == "user" }))
+    let sources = try XCTUnwrap(userMessage["sources"] as? [[String: Any]])
+    XCTAssertEqual(userMessage["text"] as? String, "")
+    XCTAssertTrue(sources.contains { $0["record_id"] as? String == firstID && $0["version"] as? Int == expected["version"] as? Int })
+    snapshot("card-only-reply-received")
+    let link = app.links["Cited card"]
+    let citationVisible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: link)
+    await fulfillment(of: [citationVisible], timeout: 10)
+    link.tap()
+    let sourceSheet = app.navigationBars["Source"]
+    XCTAssertTrue(sourceSheet.waitForExistence(timeout: 6))
+    let version = try XCTUnwrap(expected["version"] as? Int)
+    XCTAssertTrue(app.staticTexts["Referenced record · version \(version)"].exists)
+    snapshot("card-only-exact-source")
+    sourceSheet.buttons["Done"].tap()
+    records(requireFirstFixture: false)
+    try revealExactReferenceCard("reading-reply")
+    let replyBadge = app.buttons["record-replies-" + firstID]
+    XCTAssertTrue(replyBadge.waitForExistence(timeout: 10))
+    replyBadge.tap()
+    XCTAssertTrue(app.navigationBars["Replies"].waitForExistence(timeout: 6))
+    XCTAssertTrue(reply.waitForExistence(timeout: 8))
+    snapshot("read-reply-from-original-card")
   }
 
   func syntheticSavedMessages() async throws -> [[String: Any]] {
@@ -2320,6 +2387,7 @@ import XCTest
     }, "A message above the recording module must remain inspectable")
     let y = (max(110, target.frame.minY) + min(module.frame.minY - 8, target.frame.maxY)) / 2
     app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: target.frame.midX, dy: y)).press(forDuration: 0.65)
+    if app.buttons["More actions"].exists { app.buttons["More actions"].tap() }
     XCTAssertTrue(app.buttons["Show time"].waitForExistence(timeout: 4))
     try assertSyntheticVoicePreserved(actionVoiceID)
     app.buttons["Show time"].tap()

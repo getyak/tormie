@@ -1006,9 +1006,10 @@ struct LiveRecords: View {
               item: item, client: isLocal ? nil : store.client, identity: owner, isActive: isActive,
               onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
               onEdit: { onEdit(item.record) }, onFocus: { onFocus(item) },
+              replyState: store.recordFeedbackIndicator(item.id, local: isLocal ? localNotes.first { $0.localRecord.id == item.id } : nil),
               replySummary: replyIndex[item.id],
               replyUnread: replyIndex[item.id]?.hasUnread(lastReadMessageID: store.recordReplyReadIDs[item.id]) == true,
-              onReplies: {
+              onReplies: isLocal ? nil : {
                 guard let owner = feed.identity, owner == store.state?.identity else { return }
                 replyContext = RecordReplyContext(record: item.record, owner: owner, sessionID: store.writingSessionID)
               },
@@ -1244,7 +1245,12 @@ struct LiveConversation: View {
   @Namespace private var sourceZoom
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
-  private var rows: [ChatTimelineRow] { store.conversationTimelineRows }
+  private var rows: [ChatTimelineRow] {
+    store.conversationTimelineRows.filter { row in
+      guard case .replying(let runID) = row.content, row.partialText?.isEmpty ?? true else { return true }
+      return !store.showsSentReplyStatus(for: runID)
+    }
+  }
   var body: some View {
     // Read presentation state in this view's body, before the deferred reader
     // and inset builders, so native scroll callbacks invalidate its shelf.
@@ -1319,6 +1325,12 @@ struct LiveConversation: View {
         source = SourcePresentation(reference: reference,
           originID: "message:" + message.id + ":" + reference.contextKey)
       }, onQuote: onQuote, onOpenQuote: { openQuote($0, proxy: proxy) },
+      onShowReply: { id in
+        guard store.messages.contains(where: { $0.id == id }) else { return }
+        tracker.policy.pause()
+        following = false
+        proxy.scrollTo(store.chatRowID(id), anchor: .center)
+      },
       onSelect: { beginSelection(message) }, onReact: { beforeOriginalPresentation(); reacting = message })
     case .pending(let message):
     ChatMessageSurface(fromUser: true) {
@@ -1344,13 +1356,7 @@ struct LiveConversation: View {
             id: "pending:" + message.id.uuidString + ":" + ref.contextKey, in: sourceZoom)
           .accessibilityLabel("Open pending message source, version \(ref.version). " + ref.quote)
       }
-      Text(store.savingMessage && store.conversationPendingMessages.last?.id == message.id
-        ? "Saving on this device…" : store.deliveryStatus(message.id))
-        .font(.caption).foregroundStyle(.secondary)
-      if let failure = store.deliveryFailures[message.id] {
-        Text(failure).font(.caption).foregroundStyle(Color(red: 0.55, green: 0.25, blue: 0.23))
-        Button("Retry sending") { Task { await store.flush() } }.font(.footnote).frame(minHeight: 44).disabled(store.syncing)
-      }
+      PendingChatStatus(store: store, message: message)
     }
     case .replying: EmptyView()
     }
@@ -1715,6 +1721,29 @@ private struct ChatSentText: View {
     }
   }
 }
+private struct PendingChatStatus: View {
+  @Bindable var store: WorkspaceStore
+  let message: QueuedMessage
+  @State private var showingIssue = false
+  var body: some View {
+    HStack {
+      Spacer(minLength: 0)
+      if store.deliveryFailures[message.id] != nil {
+        Button { showingIssue = true } label: {
+          ReplyStateGlyph(state: .attention).frame(width: 44, height: 44)
+        }.buttonStyle(.plain).accessibilityLabel("Message needs attention")
+      } else {
+        ReplyStateGlyph(state: store.queuedMessageReplyState(message) ?? .queued)
+          .accessibilityLabel(store.deliveryStatus(message.id))
+      }
+    }.accessibilityIdentifier("pending-chat-status-" + message.id.uuidString.lowercased())
+      .alert("Send message", isPresented: $showingIssue) {
+        Button("Retry sending") { Task { await store.flush() } }.disabled(store.syncing)
+        Button("Done", role: .cancel) {}
+      } message: { Text(store.deliveryFailures[message.id] ?? "The message is still saved here.") }
+  }
+}
+
 struct LiveMessageBubble: View {
   @Bindable var store: WorkspaceStore
   let message: ServiceMessage
@@ -1722,8 +1751,10 @@ struct LiveMessageBubble: View {
   var onSource: (SourceReference) -> Void
   var onQuote: (() -> Void)? = nil
   var onOpenQuote: ((ChatReplyText) -> Void)? = nil
+  var onShowReply: ((String) -> Void)? = nil
   var onSelect: (() -> Void)? = nil
   var onReact: (() -> Void)? = nil
+  @State private var showReplyIssue = false
   private var fromUser: Bool { message.role == "user" }
   var body: some View {
     ChatMessageSurface(fromUser: fromUser) {
@@ -1731,7 +1762,24 @@ struct LiveMessageBubble: View {
           ChatSentText(text: message.text, onOpenQuote: onOpenQuote)
         } else {
           Text(store.messageAuthor(message)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-          AssistantMarkdown(text: message.text)
+          AssistantMarkdown(text: message.text, sources: message.inlineCitationSources,
+            allowsTextSelection: false, onSource: onSource)
+        }
+        if fromUser, let state = store.sentReplyState(message) {
+          HStack {
+            Spacer(minLength: 0)
+            if state == .attention {
+              Button {
+                showReplyIssue = true
+              } label: {
+                ReplyStateGlyph(state: state).frame(width: 44, height: 44)
+              }.buttonStyle(.plain)
+            } else if state == .ready, let id = store.sentReplyResult(message), let onShowReply {
+              Button { onShowReply(id) } label: { ReplyStateGlyph(state: state).frame(width: 44, height: 44) }.buttonStyle(.plain)
+            } else {
+              ReplyStateGlyph(state: state).frame(minHeight: 19)
+            }
+          }.accessibilityIdentifier("sent-reply-status-" + message.id)
         }
         if fromUser, let sources = message.sources {
           ForEach(sources) { ref in
@@ -1750,6 +1798,12 @@ struct LiveMessageBubble: View {
         ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
     }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
       onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: store.messageAuthor(message)))
+      .alert("Reply", isPresented: $showReplyIssue) {
+        if let id = store.sentReplyRun(message), store.failedReplyMessage(id) != nil, store.sentReplyIssue(message) != nil {
+          Button("Open in composer") { store.editFailedReply(id) }
+        }
+        Button("Done", role: .cancel) {}
+      } message: { Text(store.sentReplyIssue(message) ?? "Check this reply in the conversation.") }
   }
 }
 
@@ -1767,7 +1821,8 @@ private struct LiveAssistantBubble: View {
     ChatMessageSurface(fromUser: false) {
       Text(message.map(store.messageAuthor) ?? store.runAuthor(runID)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
       // Keep this exact renderer path from the empty run through completion.
-      AssistantMarkdown(text: message?.text ?? partialText ?? "")
+      AssistantMarkdown(text: message?.text ?? partialText ?? "", sources: message?.inlineCitationSources ?? [],
+        allowsTextSelection: false, onSource: onSource)
       if let message {
         ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
       } else {
@@ -1780,13 +1835,15 @@ private struct LiveAssistantBubble: View {
         } else {
         HStack(spacing: 8) {
           if store.conversationToolRuns[runID]?.status == "awaiting_approval" {
-            Text("Waiting for permission").font(.caption).foregroundStyle(.secondary)
+            ReplyStateGlyph(state: .attention).accessibilityLabel("Waiting for permission")
           } else if store.conversationActiveRuns.contains(runID) {
-            ProgressView().controlSize(.mini).tint(liveGreen)
-            Text("Replying…").font(.caption).foregroundStyle(.secondary)
+            ReplyStateGlyph(state: .working)
           } else {
-            Text("Reply interrupted").font(.caption).foregroundStyle(.secondary)
-            Button("Check reply") { Task { await store.refresh() } }.font(.caption).frame(minHeight: 44)
+            Button {
+              Task { await store.refresh() }
+            } label: {
+              ReplyStateGlyph(state: .attention).frame(width: 44, height: 44)
+            }.accessibilityLabel("Check reply")
           }
         }.frame(minHeight: 44)
         }

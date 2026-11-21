@@ -27,8 +27,8 @@ extension WorkspaceDisk {
     let identity = try WorkspaceIdentity(baseURL: origin, userID: user.id)
     let run = "11111111-1111-4111-8111-111111111111"
     let answer = "22222222-2222-4222-8222-222222222222"
-    func store(_ token: String) -> WorkspaceStore {
-      let value = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent(token))))
+    func store(_ token: String, disk: WorkspaceDisk? = nil) -> WorkspaceStore {
+      let value = WorkspaceStore(cache: disk ?? WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent(token))))
       value.serverAddress = origin.absoluteString
       value.session = ServiceSession(user: user, accessToken: token)
       grantSyntheticProcessing(value)
@@ -41,6 +41,40 @@ extension WorkspaceDisk {
       ChatTimeline.rows(messages: value.messages, pending: value.pendingMessages, active: value.activeRuns,
         drafts: value.runDrafts, replyIDs: value.replyMessageIDs, order: value.replyOrder, anchors: value.replyAnchors)
     }
+    let referenceOnly = store("synthetic-reference-only-reply")
+    let cited = ServiceRecord(id: "55555555-5555-4555-8555-555555555555", text: "Synthetic quoted version 2.",
+      kind: "text", capturedAt: "2026-11-04T00:59:00Z", version: 2)
+    referenceOnly.referenceRecord(cited)
+    referenceOnly.syncing = true
+    await referenceOnly.sendMessage()
+    check(referenceOnly.pendingMessages.first?.requestAI == true
+      && referenceOnly.pendingMessages.first?.text == "" && referenceOnly.pendingMessages.first?.sources == [cited.reference],
+      "Cloud reference-only sends request AI with exact source and no invented author text")
+    referenceOnly.syncing = false
+    await referenceOnly.flush()
+    check(referenceOnly.pendingMessages.isEmpty && referenceOnly.activeRuns.contains(run),
+      "The exact reference-only payload is accepted and immediately starts the reply watcher")
+    for _ in 0..<160 {
+      if referenceOnly.messages.contains(where: { $0.id == answer }) { break }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    check(referenceOnly.messages.first(where: { $0.id == answer })?.sources == [cited.reference],
+      "The completed answer remains attached to the cited version")
+    let feedbackDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("record-feedback")))
+    let feedback = store("synthetic-record-feedback", disk: feedbackDisk)
+    feedback.config?.capabilities.recordActivity = true
+    await feedback.requestFeedback(cited)
+    check(feedback.recordFeedbackIndicator(cited.id) == .working, "A note switches to working only after feedback admission")
+    let queuedFeedback = try await feedbackDisk.load(identity: identity)?.recordFeedbackQueue?[cited.id]
+    check(queuedFeedback?.runID == run && queuedFeedback?.version == cited.version,
+      "The exact feedback attempt survives the original save and can reconcile after relaunch")
+    await feedback.flush()
+    check(feedback.recordFeedbackIndicator(cited.id) == .ready && feedback.recordReplyIndex[cited.id]?.latestMessageID == answer,
+      "Committed feedback turns into the note's own unread reply")
+    let context = RecordReplyContext(record: cited, owner: identity, sessionID: feedback.writingSessionID)
+    let recordReplies = try await feedback.loadRecordReplies(context)
+    check(recordReplies.messages.first?.id == answer && feedback.messages.isEmpty,
+      "The note reader opens the hidden feedback reply without inserting it into daily chat")
     let split = store("synthetic-split-reply")
     split.activeRuns = [run]; split.replyOrder = [run]; split.runDrafts[run] = "A synthetic partial"
     var finished = false, duplicate = false
