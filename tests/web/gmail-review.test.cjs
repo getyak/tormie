@@ -96,10 +96,13 @@ test('Connect Apps shows the actual provider flow and reuses connected accounts'
   return r.fulfill({json:{connection,...(p.flow==='browser'?{authorization_url:'/api/v1/connections/oauth/start?state=synthetic'}:{})}});
  });
  await page.route('**/api/v1/capability-library',r=>r.fulfill({json:{library:{connections,agents:[{id:'tormie',name:'Tormie'}],skills:[],links:[]}}}));
- await page.route('**/api/v1/workspace-setup',r=>r.fulfill({json:{setup:{connections:[],skills:[],links:[]},revision:0}}));
+ const setup={connections:[],skills:[],links:[]};
+ await page.route('**/api/v1/workspace-setup',r=>r.fulfill({json:{setup,revision:0}}));
+ await page.route('**/api/v1/agents/tormie/capabilities',r=>r.fulfill({json:{setup,revision:0,mode:'custom'}}));
  await openConnections(page,true,true);
  await page.setViewportSize({width:390,height:800});
  const directory=page.getByRole('dialog',{name:'Connections & Skills'});
+ await directory.getByRole('combobox',{name:'Configure'}).selectOption('tormie');
  await directory.getByRole('button',{name:'Connect Apps',exact:true}).click();
  await directory.getByRole('heading',{name:'Public sources'}).waitFor();
  assert.equal(await directory.getByLabel('GitHub access token').isVisible(),false);
@@ -113,6 +116,7 @@ test('Connect Apps shows the actual provider flow and reuses connected accounts'
  await directory.getByRole('button',{name:'Add DeepWiki'}).click();
  await directory.getByRole('button',{name:'Manage DeepWiki'}).click();
  await directory.locator('summary').filter({hasText:'DeepWiki'}).waitFor();
+ assert.equal(await directory.getByRole('combobox',{name:'Configure'}).inputValue(),'tormie');
  await directory.getByRole('button',{name:'Connect Apps',exact:true}).click();
  assert.deepEqual(writes,[{preset_id:'deepwiki'}]);
  const [popup]=await Promise.all([page.waitForEvent('popup'),directory.getByRole('button',{name:'Connect Context7'}).click()]);
