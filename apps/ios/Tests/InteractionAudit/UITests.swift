@@ -1318,22 +1318,38 @@ import XCTest
 
   func test22QuietMessageActionsAndReaction() async throws {
     let sentinel = "SYNTHETIC GET-389 quiet action " + UUID().uuidString
-    control("message", ["text": sentinel])
+    control("message", ["text": sentinel, "withHistoricalSource": true])
     let initial = try await syntheticSavedMessages()
     let targetID = try XCTUnwrap(initial.first { ($0["text"] as? String)?.contains(sentinel) == true }?["id"] as? String)
-    launch(); conversation()
+    launch(reduced: true, dark: true); conversation()
     let before = try await referenceStatus()
     let target = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", sentinel)).firstMatch
     XCTAssertTrue(target.waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "reply-actions-")).firstMatch.exists)
     target.press(forDuration: 0.65)
     XCTAssertTrue(app.buttons["Reply"].waitForExistence(timeout: 4))
-    XCTAssertTrue(app.buttons["Share card"].exists)
     let replyButton = app.buttons["Reply"]
-    let copyButton = app.buttons["Copy"]
-    XCTAssertTrue(copyButton.isHittable)
-    XCTAssertEqual(replyButton.frame.midY, copyButton.frame.midY, accuracy: 3, "Quick actions share a horizontal row")
+    var previousEdge = replyButton.frame.minX
+    for name in ["Reply", "Copy", "Share card", "Sources", "More actions"] {
+      let button = app.buttons[name]
+      XCTAssertTrue(button.isHittable)
+      XCTAssertEqual(button.frame.midY, replyButton.frame.midY, accuracy: 3, "Quick actions share one horizontal row")
+      XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+      XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+      XCTAssertGreaterThanOrEqual(button.frame.minX, previousEdge - 1)
+      previousEdge = button.frame.maxX
+    }
     snapshot("compact-reply-actions")
+    app.buttons["Sources"].tap()
+    let source = app.navigationBars["Source"]
+    XCTAssertTrue(source.waitForExistence(timeout: 6))
+    XCTAssertTrue(app.staticTexts["Referenced record · version 1"].exists)
+    XCTAssertTrue(app.staticTexts["SYNTHETIC quoted version one."].exists)
+    XCTAssertFalse(app.staticTexts["SYNTHETIC later version two."].exists)
+    snapshot("reply-exact-historical-source")
+    source.buttons["Done"].tap()
+    XCTAssertTrue(target.isHittable)
+    target.press(forDuration: 0.65)
     app.buttons["More actions"].tap()
     XCTAssertTrue(app.buttons["Select messages"].exists)
     app.buttons["React"].tap()
@@ -1564,8 +1580,39 @@ import XCTest
         try revealExactReferenceCard("full-reference-return")
       }
     }
-    app.buttons["Remove unsent reference"].tap()
     input.tap(); input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count))
+    XCTAssertTrue(app.buttons["Remove unsent reference"].exists)
+    app.buttons["message-send"].tap()
+    let working = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Tormie is replying")).firstMatch
+    XCTAssertTrue(working.waitForExistence(timeout: 8), "The accepted source-only message must show a working symbol")
+    snapshot("card-only-reply-working")
+    let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "SYNTHETIC reply to your card.")).firstMatch
+    XCTAssertTrue(reply.waitForExistence(timeout: 12), "The selected card alone must trigger a visible reply")
+    let expected = try XCTUnwrap(before["source"] as? [String: Any])
+    let sent = try await syntheticSavedMessages()
+    let userMessage = try XCTUnwrap(sent.last(where: { $0["role"] as? String == "user" }))
+    let sources = try XCTUnwrap(userMessage["sources"] as? [[String: Any]])
+    XCTAssertEqual(userMessage["text"] as? String, "")
+    XCTAssertTrue(sources.contains { $0["record_id"] as? String == firstID && $0["version"] as? Int == expected["version"] as? Int })
+    snapshot("card-only-reply-received")
+    let citation = app.staticTexts["Cited card"]
+    XCTAssertTrue(citation.waitForExistence(timeout: 10))
+    if app.links["Cited card"].isHittable { app.links["Cited card"].tap() }
+    else { citation.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.5)).tap() }
+    let sourceSheet = app.navigationBars["Source"]
+    XCTAssertTrue(sourceSheet.waitForExistence(timeout: 6))
+    let version = try XCTUnwrap(expected["version"] as? Int)
+    XCTAssertTrue(app.staticTexts["Referenced record · version \(version)"].exists)
+    snapshot("card-only-exact-source")
+    sourceSheet.buttons["Done"].tap()
+    records(requireFirstFixture: false)
+    try revealExactReferenceCard("reading-reply")
+    let replyBadge = app.buttons["record-replies-" + firstID]
+    XCTAssertTrue(replyBadge.waitForExistence(timeout: 10))
+    replyBadge.tap()
+    XCTAssertTrue(app.navigationBars["Replies"].waitForExistence(timeout: 6))
+    XCTAssertTrue(reply.waitForExistence(timeout: 8))
+    snapshot("read-reply-from-original-card")
   }
 
   func syntheticSavedMessages() async throws -> [[String: Any]] {

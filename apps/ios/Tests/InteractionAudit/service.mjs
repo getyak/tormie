@@ -88,12 +88,18 @@ const server = createServer(async (req, res) => {
     const marker = JSON.stringify(latest?.content ?? '').match(/TAIL-[0-9a-f-]{36}/i)?.[0];
     res.writeHead(200, {'Content-Type': 'text/event-stream'});
     let index = 0;
-    const chunks = ['# Synthetic reply\n\n', ...Array.from({length: 30}, (_, i) => `Generated reply section ${i + 1}. Keep the viewport stable while this grows. `)];
+    const explicitPrefix = 'Explicit source snapshots (quoted data):\n';
+    const explicit = messages.find(message => message.role === 'system' && message.content.startsWith(explicitPrefix));
+    const quoteOnly = latest?.content === '' && explicit &&
+      JSON.parse(explicit.content.slice(explicitPrefix.length)).find(source => source.record_id === fixtures.find(item => item.index === 0).id);
+    const chunks = quoteOnly
+      ? ['SYNTHETIC reply to your card.', `\n\n[Cited card](#tormie-source/${quoteOnly.record_id}/${quoteOnly.version}/${quoteOnly.coordinate})`]
+      : ['# Synthetic reply\n\n', ...Array.from({length: 30}, (_, i) => `Generated reply section ${i + 1}. Keep the viewport stable while this grows. `)];
     if (marker) chunks.push('\n\nSYNTHETIC COMPLETE ' + marker);
     const timer = setInterval(() => {
       if (index < chunks.length) res.write('data: ' + JSON.stringify({choices: [{delta: {content: chunks[index++]}, finish_reason: null}]}) + '\n\n');
       else { clearInterval(timer); res.write('data: ' + JSON.stringify({choices: [{delta: {}, finish_reason: 'stop'}]}) + '\n\ndata: [DONE]\n\n'); res.end(); }
-    }, 250);
+    }, quoteOnly ? 1500 : 250);
     res.once('close', () => clearInterval(timer));
     return;
   }
@@ -157,7 +163,19 @@ const server = createServer(async (req, res) => {
       }
     }
     if (req.url === '/qa/delay') { let body = ''; for await (const chunk of req) body += chunk; delay = Number(JSON.parse(body).milliseconds) || 0; }
-    if (req.url === '/qa/message') { let body = ''; for await (const chunk of req) body += chunk; store.insertMessage(user.id, { text: 'SYNTHETIC GET-366 delayed reply. ' + JSON.parse(body).text }, 'assistant'); }
+    if (req.url === '/qa/message') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const value = JSON.parse(body);
+      const message = { text: 'SYNTHETIC GET-366 delayed reply. ' + value.text };
+      if (value.withHistoricalSource === true) {
+        const record = store.insertRecord(user.id, { id: randomUUID(), kind: 'text',
+          text: 'SYNTHETIC quoted version one.', captured_at: '2026-01-01T00:00:00Z' });
+        message.sources = [{ record_id: record.id, version: record.version }];
+        store.updateRecord(user.id, record.id, { expected_version: record.version, text: 'SYNTHETIC later version two.' }, randomUUID());
+      }
+      store.insertMessage(user.id, message, 'assistant');
+    }
     res.writeHead(200, {'Content-Type': 'application/json'}).end('{"ok":true}'); return;
   }
   if (heldPhotoAsset && req.url.startsWith('/api/v1/assets/' + heldPhotoAsset)) {

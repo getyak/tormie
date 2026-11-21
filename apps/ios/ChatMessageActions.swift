@@ -11,28 +11,16 @@ struct ChatMessageActions: ViewModifier {
   var assistantName = "Tormie"
   @State private var sharing: ShareCardDocument?
   @State private var showTime = false
+  @State private var showingQuickActions = false
+  @State private var showingMoreActions = false
+  @State private var pendingAction: (() -> Void)?
   @State private var showingSources = false
   @State private var pendingSource: SourceReference?
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
   func body(content: Content) -> some View {
-    content.accessibilityElement(children: .contain)
+    actionSurface(content).accessibilityElement(children: .contain)
     .accessibilityLabel(message?.role == "user" ? "Your message" : assistantName + " message")
     .accessibilityIdentifier(message.map { "chat-message-" + $0.id } ?? "chat-streaming-reply")
-    .contextMenu {
-      Group {
-      if let message {
-        if message.role == "assistant" {
-          ControlGroup {
-            quickActions(message)
-            Menu("More actions", systemImage: "ellipsis") { secondaryActions }
-          }.controlGroupStyle(.compactMenu)
-        } else {
-          quickActions(message)
-          secondaryActions
-        }
-      }
-      }.onAppear { beforeOriginalPresentation() }
-    }
     .accessibilityActions {
       if let message {
         if let onQuote { Button("Reply", action: onQuote) }
@@ -77,7 +65,79 @@ struct ChatMessageActions: ViewModifier {
       } ?? "Time unavailable")
     }
   }
-  @ViewBuilder private func quickActions(_ message: ServiceMessage) -> some View {
+  @ViewBuilder private func actionSurface(_ content: Content) -> some View {
+    if let message, message.role == "assistant" {
+      content
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
+          guard !showingQuickActions else { return }
+          beforeOriginalPresentation()
+          showingMoreActions = false
+          showingQuickActions = true
+        })
+        .popover(isPresented: $showingQuickActions) {
+          VStack(spacing: 4) {
+            HStack(spacing: 0) {
+              if let onQuote { actionIcon("Reply", "arrowshape.turn.up.left", action: onQuote) }
+              actionIcon("Copy", "doc.on.doc") { UIPasteboard.general.string = ChatMessageShare.text(message) }
+              actionIcon("Share card", "square.and.arrow.up") { sharing = .messages([message], selected: [message.id]) }
+              if !message.replySourceList.isEmpty { actionIcon("Sources", "square.stack") { openSources(message) } }
+              Button { showingMoreActions.toggle() } label: {
+                Label("More actions", systemImage: "ellipsis").labelStyle(.iconOnly)
+                  .frame(width: 44, height: 44).contentShape(Rectangle())
+              }.accessibilityAddTraits(showingMoreActions ? .isSelected : [])
+            }
+            if showingMoreActions {
+              Divider()
+              VStack(alignment: .leading, spacing: 0) {
+                if reactionsAvailable, let onReact { actionRow("React", "face.smiling", action: onReact) }
+                if let onSelect { actionRow("Select messages", "checkmark.circle", action: onSelect) }
+                actionRow("Show time", "clock") { showTime = true }
+              }.frame(maxWidth: 220)
+            }
+          }.padding(6)
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: true, vertical: true)
+            .presentationCompactAdaptation(.popover)
+            .onDisappear {
+              let action = pendingAction
+              pendingAction = nil
+              action?()
+            }
+        }
+    } else if let message {
+      content.contextMenu {
+        Group {
+          messageActions(message)
+          secondaryActions
+        }.onAppear { beforeOriginalPresentation() }
+      }
+    } else {
+      content
+    }
+  }
+  private func actionIcon(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+    Button {
+      chooseAction(action)
+    } label: {
+      Label(title, systemImage: symbol).labelStyle(.iconOnly)
+        .frame(width: 44, height: 44).contentShape(Rectangle())
+    }
+  }
+  private func actionRow(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+    Button {
+      chooseAction(action)
+    } label: {
+      Label(title, systemImage: symbol)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 10)
+        .contentShape(Rectangle())
+    }
+  }
+  private func chooseAction(_ action: @escaping () -> Void) {
+    pendingAction = action
+    showingQuickActions = false
+  }
+  @ViewBuilder private func messageActions(_ message: ServiceMessage) -> some View {
     if let onQuote { Button("Reply", systemImage: "arrowshape.turn.up.left", action: onQuote) }
     Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = ChatMessageShare.text(message) }
     Button("Share card", systemImage: "square.and.arrow.up") { beforeOriginalPresentation(); sharing = .messages([message], selected: [message.id]) }
