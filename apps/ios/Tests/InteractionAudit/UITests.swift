@@ -1600,10 +1600,10 @@ import XCTest
     XCTAssertEqual(userMessage["text"] as? String, "")
     XCTAssertTrue(sources.contains { $0["record_id"] as? String == firstID && $0["version"] as? Int == expected["version"] as? Int })
     snapshot("card-only-reply-received")
-    let citation = app.staticTexts["Cited card"]
-    XCTAssertTrue(citation.waitForExistence(timeout: 10))
-    if app.links["Cited card"].isHittable { app.links["Cited card"].tap() }
-    else { citation.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.5)).tap() }
+    let link = app.links["Cited card"]
+    let citationVisible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: link)
+    await fulfillment(of: [citationVisible], timeout: 10)
+    link.tap()
     let sourceSheet = app.navigationBars["Source"]
     XCTAssertTrue(sourceSheet.waitForExistence(timeout: 6))
     let version = try XCTUnwrap(expected["version"] as? Int)

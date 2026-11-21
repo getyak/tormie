@@ -126,14 +126,19 @@ struct RecordRepliesSheet: View {
                   usesSystemAppearance: true, onSource: { source = $0 })
                 HStack {
                   if let reference = message.sources?.first(where: { $0.recordID == context.record.id }) {
-                    Button("Source", systemImage: "doc.text") { source = reference }.labelStyle(.iconOnly)
-                      .accessibilityIdentifier("record-reply-source-" + message.id)
+                    Button { source = reference } label: {
+                      Label("Source", systemImage: "doc.text").labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("record-reply-source-" + message.id)
                   }
                   Spacer()
                   if message.conversationID == store.state?.primaryConversationID {
-                    Button("Continue", systemImage: "arrow.up.right") {
+                    Button {
                       Task { if await store.continueRecordReply(message, context: context) { dismiss() } }
-                    }.labelStyle(.iconOnly).accessibilityIdentifier("record-reply-continue-" + message.id)
+                    } label: {
+                      Label("Continue", systemImage: "arrow.up.right").labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("record-reply-continue-" + message.id)
                   }
                 }.font(.subheadline).foregroundStyle(.primary).frame(minHeight: 44)
               }.accessibilityElement(children: .contain)
