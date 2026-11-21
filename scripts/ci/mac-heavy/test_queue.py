@@ -180,3 +180,20 @@ raise SystemExit(queue["run"](pathlib.Path({str(self.root)!r}), "tormie", "simul
                 else:
                     with self.assertRaisesRegex(queue.GateRefused, expected):
                         queue.resource_gate()
+
+    def test_only_the_snapshotted_legacy_identity_can_continue_unqueued(self):
+        self.root.mkdir()
+        legacy = self.root / "legacy.json"
+        legacy.write_text(json.dumps([{"pid": 55, "identity": "original start", "kind": "Runner.Worker"}]))
+        with patch.object(queue.os, "getppid", return_value=57), patch.object(
+            queue, "process_rows", return_value={
+                57: (55, 57, "S", "child"),
+                55: (1, 55, "S", "Runner.Worker"),
+            }
+        ):
+            with patch.object(queue, "identity", return_value="original start"):
+                self.assertTrue(queue.in_legacy_job(self.root))
+            with patch.object(queue, "identity", return_value="new start after PID reuse"):
+                self.assertFalse(queue.in_legacy_job(self.root))
+            legacy.write_text("[]")
+            self.assertFalse(queue.in_legacy_job(self.root))

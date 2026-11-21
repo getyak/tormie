@@ -101,7 +101,11 @@ def rollback():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["install", "rollback"])
+    parser.add_argument("--drain-existing", action="store_true",
+                        help="Enroll new jobs while allowing captured legacy jobs to finish")
     args = parser.parse_args()
+    if args.drain_existing and args.action != "install":
+        parser.error("--drain-existing applies only to installation")
     queue["ensure_state"](STATE)
     with os.fdopen(queue["open_lock"](STATE), "rb") as lock:
         try:
@@ -109,9 +113,16 @@ def main():
         except BlockingIOError:
             parser.exit(75, "The slot is occupied. Wait for it to drain.\n")
         busy = queue["legacy_busy"]()
-        if busy:
+        if busy and not args.drain_existing:
             parser.exit(75, "Existing jobs are draining: " + ", ".join(busy) + "\n")
-        print(json.dumps((activate if args.action == "install" else rollback)(), indent=2))
+        if args.action == "install":
+            already_installed = all(is_link(BIN / name) for name in SHIMS)
+            captured = (queue["capture_legacy"](STATE) if not already_installed
+                        or not (STATE / "legacy.json").exists() else [])
+            result = {**activate(), "captured_legacy_kinds": captured}
+        else:
+            result = rollback()
+        print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":

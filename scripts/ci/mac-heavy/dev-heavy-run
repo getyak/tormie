@@ -154,28 +154,53 @@ def ios_owner():
         return None
 
 
-def in_legacy_job():
-    rows = process_rows()
-    related = ancestors(os.getppid(), rows)
-    return ios_owner() in related or any(Path(rows[pid][3]).name == "Runner.Worker" for pid in related)
+def legacy_processes(rows):
+    blockers = {}
+    owner_pid = ios_owner()
+    if owner_pid in rows and not rows[owner_pid][2].startswith("Z"):
+        blockers[owner_pid] = "ios_session"
+    for pid, (_, _, state, command) in rows.items():
+        if state.startswith("Z"):
+            continue
+        name = Path(command).name
+        if name in ("xcodebuild", "Runner.Worker"):
+            blockers[pid] = name
+        if name == "Runner.Listener" and command.startswith("/Volumes/DataSSD/BuildArtifacts/managed/"):
+            blockers[pid] = "temporary_ci_runner"
+    return blockers
+
+
+def capture_legacy(root):
+    # Only these already admitted processes and their actual descendants may
+    # finish through the old entry points while new workload waits.
+    snapshot = []
+    for pid, name in legacy_processes(process_rows()).items():
+        started = identity(pid)
+        if started:
+            snapshot.append({"pid": pid, "identity": started, "kind": name})
+    temp = root / (uuid.uuid4().hex + ".tmp")
+    with temp.open("x") as stream:
+        json.dump(snapshot, stream)
+    os.replace(temp, root / "legacy.json")
+    return sorted({row["kind"] for row in snapshot})
+
+
+def in_legacy_job(root):
+    path = root / "legacy.json"
+    if not path.exists():
+        return False
+    snapshot = json.loads(path.read_text())
+    if not snapshot:
+        return False
+    related = ancestors(os.getppid(), process_rows())
+    return any(row["pid"] in related and identity(row["pid"]) == row["identity"]
+               for row in snapshot)
 
 
 def legacy_busy():
     rows = process_rows()
     related = ancestors(os.getpid(), rows)
-    blockers = set()
-    owner_pid = ios_owner()
-    if owner_pid in rows and owner_pid not in related and not rows[owner_pid][2].startswith("Z"):
-        blockers.add("ios_session")
-    for pid, (_, _, state, command) in rows.items():
-        if pid in related or state.startswith("Z"):
-            continue
-        name = Path(command).name
-        if name in ("xcodebuild", "Runner.Worker"):
-            blockers.add(name)
-        if name == "Runner.Listener" and command.startswith("/Volumes/DataSSD/BuildArtifacts/managed/"):
-            blockers.add("temporary_ci_runner")
-    return sorted(blockers)
+    return sorted({name for pid, name in legacy_processes(rows).items() if pid not in related})
 
 
 def resource_gate():
@@ -227,7 +252,7 @@ def run(root, project, kind, task, command, wait):
         os.execvp(command[0], command)
     job = {"id": uuid.uuid4().hex, "project": project, "kind": kind, "task": task,
            "pid": os.getpid(), "identity": identity(os.getpid())}
-    if in_legacy_job():
+    if in_legacy_job(root):
         receipt(root, "grandfathered", job, reason="preexisting_native_or_ci")
         os.execvp(command[0], command)
     job["revision"] = source_revision(project)
