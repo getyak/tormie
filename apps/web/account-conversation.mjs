@@ -414,7 +414,6 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const owner=bound,token=epoch,serial=++requestSerial;loading++;if(!quiet)announce('Loading conversation…');
     try{const params=new URLSearchParams({conversation_id:conversationID,limit:'50'});if(pageCursor)params.set('cursor',pageCursor);const result=await call('/messages?'+params,{},owner,token);if(!current(owner,token)||serial!==requestSerial)return;
       if(result.conversation_id&&result.conversation_id!==conversationID)throw problem('conversation_scope','The service returned a different conversation. Try again.');
-      if(quiet&&ui.list.querySelector('.conversation-message-menu[open]'))return;
       tools?.replace(result.runs||[]);citationRuns.clear();for(const run of result.runs||[])citationRuns.set(run.id,run);messages=(result.messages||[]).slice(-50);cursor=pageCursor;nextCursor=result.next_cursor||null;renderMessages();if(!quiet)announce('');
       const pageRuns=result.runs||[];
       for(const run of pageRuns)retireRun(run.retry_of);
