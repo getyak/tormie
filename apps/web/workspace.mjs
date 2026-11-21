@@ -726,7 +726,14 @@ function enhanceWorkspace() {
     request, onSelectTag:selectTagPath,onAgent:()=>openCommonWorkspace('agent'),onError:error=>notice(error.message),
     onAccount: account,
     onOriginal: (id,snapshot) => openOriginal(id,snapshot?version(snapshot):undefined),
-    onReference: (id,snapshot) => { const record = snapshot||state.records.find(item => recordID(item) === id); if(record && state.config.capabilities?.conversation_context_management)return openCommonWorkspace('conversation',{card:{record_id:recordID(record),version:version(record),coordinate:bodyIsDerivedTranscript(record)?'derived_transcript':'original_text',quote:text(record)}});if(record)referenceRecord(record); },
+    onDiscuss: (id,snapshot) => {const record=snapshot||state.records.find(item=>recordID(item)===id);if(record)return openCommonWorkspace('conversation',{card:{record_id:id,version:version(record),coordinate:bodyIsDerivedTranscript(record)?'derived_transcript':'original_text',quote:text(record)}});},
+    onReference: (id,snapshot) => {
+      const record=snapshot||state.records.find(item=>recordID(item)===id);
+      if(!record)return;
+      if(state.config.capabilities?.focused_card_discussions===true && state.config.capabilities?.conversation_context_management===true && sharedWorkspaceAvailable(state.config))
+        return commonWorkspace().reference({record_id:id,version:version(record),coordinate:bodyIsDerivedTranscript(record)?'derived_transcript':'original_text',quote:text(record)});
+      referenceRecord(record);
+    },
     onEdit:editCard,onTrash:()=>recordTrash.open(),
     onCardAction:async(action,record,context)=>{if(!context.isCurrent())return;const source={record_id:recordID(record),version:version(record),quote:text(record)};if(action==='delete'){if(inlineEditor().isEditing(recordID(record)))throw new Error('Save or discard this note’s edit before deleting it.');return recordTrash.remove(record);}if(action==='annotate')return openCommonWorkspace('annotation',{source});if(action==='reminder')return openCommonWorkspace('records',{source,reminder:true});throw new Error('This action is unavailable in this workspace.');},
     onShare: (id,snapshot) => { const record = snapshot||state.records.find(item => recordID(item) === id); if (record) shareDocument(noteDocument(text(record), { assets: record.assets, derived: bodyIsDerivedTranscript(record), date: record.captured_at || record.capturedAt || record.created_at || record.createdAt })); },

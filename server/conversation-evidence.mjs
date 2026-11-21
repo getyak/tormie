@@ -92,7 +92,8 @@ export class ConversationEvidence {
  }
  reply(user,conversation,id,scopes,context){
   const message=this.message(user,id);
-  if(message?.conversation_id!==conversation)fail(409,'reply_unavailable','Select an available message in this discussion.');
+  if(message?.conversation_id!==conversation && !this.agents.contexts.hiddenFeedback(user,id))
+   fail(409,'reply_unavailable','Select a message in this discussion or a saved note feedback result.');
   const evidence=this.inspect(user,message,scopes,context);
   if(evidence.state==='scope_required')fail(403,'scope_denied','This reply requires access to its evidence.');
   if(evidence.state!=='eligible')fail(409,'reply_unavailable','The selected reply or its evidence is unavailable. Review the original message.');

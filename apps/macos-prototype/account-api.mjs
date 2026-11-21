@@ -52,7 +52,7 @@ const routes = [
   ['GET', new RegExp(`^(?:agent-space|agents/${id})/tasks/${uuid}/runs$`, 'i')],
   ['POST', new RegExp(`^(?:agent-space|agents/${id})/tasks/${uuid}/run$`, 'i')],
   ['GET|DELETE', new RegExp(`^runs/${uuid}$`, 'i')],
-  ['POST', new RegExp(`^runs/${uuid}/(?:cancel|tools/${uuid}/decision)$`, 'i')],
+  ['POST', new RegExp(`^runs/${uuid}/(?:cancel|retry|tools/${uuid}/decision)$`, 'i')],
 ];
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 export const MAX_ACCOUNT_ASSET_BYTES = 32 * 1024 * 1024;

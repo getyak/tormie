@@ -43,7 +43,8 @@ test('a card-only turn with long history leaves room for the actual tool request
   return ['complete', 'failed'].includes(result.status) ? result : null;
  });
  assert.equal(terminal.status, 'complete', JSON.stringify(terminal.error));
- assert.equal(request.messages.findLast(turn => turn.role === 'user').content, '');
+ assert.match(request.messages.findLast(turn => turn.role === 'user').content, /explicitly sent these exact note references/);
+ assert.equal(f.store.db.prepare('SELECT text FROM messages WHERE id=?').get(message.id).text,'');
  assert.ok(request.messages.some(turn => turn.content.includes('SYNTHETIC_SELECTED_CARD')));
  assert.ok(request.tools.some(tool => tool.function.name === 'search_tools'));
  assert.ok(terminal.metrics.context_input_bytes <= f.config.ai.input_budget);

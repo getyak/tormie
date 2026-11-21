@@ -132,6 +132,14 @@ struct RecordRepliesSheet: View {
                     }.buttonStyle(.plain).accessibilityIdentifier("record-reply-source-" + message.id)
                   }
                   Spacer()
+                  if store.canQuoteRecordFeedback(message, context: context) {
+                    Button("Quote in main conversation", systemImage: "quote.bubble") {
+                      Task {
+                        if await store.quoteRecordFeedback(message, context: context) { dismiss() }
+                        else { retryError = "Keep or remove the current quote before adding this feedback." }
+                      }
+                    }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                  }
                   if message.conversationID == store.state?.primaryConversationID {
                     Button {
                       Task { if await store.continueRecordReply(message, context: context) { dismiss() } }

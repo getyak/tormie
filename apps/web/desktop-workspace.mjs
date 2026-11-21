@@ -177,10 +177,11 @@ export function createDesktopWorkspace(options) {
   async function reference(source,identity=getIdentity()){
     const selected=fingerprint(identity);if(!selected || selected!==fingerprint(getIdentity()))return;
     const available=typeof options.capabilities==='function'?options.capabilities():options.capabilities;
-    if(available?.conversation_context_management)return open('conversation',{card:source});
-    const daily=await open('conversation',{daily:true});
-    if(selected===fingerprint(getIdentity()))await daily?.reference(source,{identity});
-    return daily;
+    if(available?.conversation_context_management&&!available.focused_card_discussions)return open('conversation',{card:source});
+    const destination=available?.focused_card_discussions && controllerKey?.startsWith('conversation:') && controller
+      ?controller:await open('conversation',{daily:true});
+    if(selected===fingerprint(getIdentity()))await destination?.reference(source,{identity});
+    return destination;
   }
   function showError(error){if(content){let p=content.querySelector(':scope > [data-workspace-error]');if(!p){p=document.createElement('p');p.role='alert';p.dataset.workspaceError='';content.append(p);}p.textContent=error.message;}}
   return {open,close,reference,retire(){closed=true;generation++;clearInterval(monitor);monitor=null;frameObserver?.disconnect();frameObserver=null;dialog?.close();dialog?.remove();disposeController();dialog=null;content=null;controllerKey=null;owner='';reminders.dispose();narrow.removeEventListener('change',inspectorLayout);},dispose(){closed=true;narrow.removeEventListener('change',inspectorLayout);reminders.dispose();return close();},async refresh(){await reminders.refresh();return controller?.refresh();}};

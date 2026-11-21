@@ -79,10 +79,10 @@ for(const engine of [chromium,webkit]){
  });
  test(`${engine.name()}: a departed conversation cannot report its late failure on Settings`,async t=>{
   const held=gate(),release=gate();t.after(()=>release.release());const f=await fixture(t,engine);await f.ready();
-  await f.page.route('**/api/v1/agents/tormie/conversation',async route=>{held.release();await release.promise;await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:{code:'synthetic_stale',message:'Synthetic departed conversation failed'}})});});
+  await f.page.route('**/api/v1/conversation',async route=>{held.release();await release.promise;await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:{code:'synthetic_stale',message:'Synthetic departed conversation failed'}})});});
   await f.page.locator('#sidebar-nav-conversation').click();await held.promise;
   await f.page.locator('#accountButton').click();await f.page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
-  const response=f.page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/agents/tormie/conversation');release.release();await (await response).finished();await paint(f.page);
+  const response=f.page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/conversation');release.release();await (await response).finished();await paint(f.page);
   assert.equal(await f.page.locator('[data-workspace-kind=settings]').count(),1);
   assert.equal(await f.page.locator('[data-desktop-status]').textContent(),'');assert.equal(await f.page.locator('[data-workspace-error]').count(),0);
  });
