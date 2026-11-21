@@ -229,14 +229,16 @@ struct DevicesSyncSettings: View {
             Text(store.refreshing ? "Syncing…" : "Sync now")
           }
         }.disabled(store.refreshing || store.session == nil).accessibilityIdentifier("settings-sync")
-        if let error = store.error {
-          Text(error).font(.footnote).foregroundStyle(.secondary)
-          Text("Your workspace needs attention. The message above may concern a pending item or conversation. Saved outgoing items stay on this device.")
-            .font(.footnote).foregroundStyle(.secondary)
+        if let issue = store.syncIssue {
+          Label("Sync will retry", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.secondary)
+          DisclosureGroup("Sync details") {
+            Text(issue).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+          }
+        } else if let date = store.lastSuccessfulSync {
+          LabeledContent("Last checked") { Text(date, style: .relative) }
         }
-      } header: { Text("Sync · This iPhone") } footer: {
-        Text("These are this device’s saved outgoing notes and messages, including items that need attention. They are not account totals. Sync retries pending work using its saved choices.")
-      }
+      } header: { Text("Sync · This iPhone") }
+
       WatchSettings(store: store)
     }.navigationTitle("Devices & sync").navigationBarTitleDisplayMode(.inline).settingsDone()
       .accessibilityIdentifier("devices-sync-settings")

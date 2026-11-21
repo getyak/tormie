@@ -28,6 +28,24 @@ private final class FeedInvalidation: @unchecked Sendable {
     let origin = URL(string: CommandLine.arguments[1])!
     let user = ServiceUser(id: UUID(), email: "synthetic-sync@example.test", providers: ["email"])
     let identity = try WorkspaceIdentity(baseURL: origin, userID: user.id)
+    let wobble = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("read-wobble"))))
+    let wobbleUser = ServiceUser(id: UUID(uuidString: "12345678-1234-4234-8234-123456789012")!,
+      email: "synthetic@example.test", providers: ["email"])
+    let wobbleIdentity = try WorkspaceIdentity(baseURL: origin, userID: wobbleUser.id)
+    wobble.serverAddress = origin.absoluteString
+    wobble.session = ServiceSession(user: wobbleUser, accessToken: "synthetic-read-wobble", expiresAt: nil)
+    wobble.state = CachedWorkspace(identity: wobbleIdentity)
+    wobble.error = "Synthetic action feedback."
+    await wobble.refresh()
+    check(wobble.records.count == 2 && wobble.state?.syncCursor == "1" && wobble.workspaceRefreshIssue != nil
+      && wobble.hasLoadedRecordPage && !wobble.hasLoadedConversationPage,
+      "A 503 for conversation history leaves the note page usable and the change feed running")
+    check(wobble.error == "Synthetic action feedback.", "Background read failure leaves explicit action feedback alone")
+    await wobble.refresh()
+    check(wobble.messages.count == 1 && wobble.syncIssue == nil && wobble.records.count == 2
+      && wobble.hasLoadedRecordPage && wobble.hasLoadedConversationPage,
+      "A successful retry clears its own status and keeps both original notes")
+    wobble.pause()
     let isolatedDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("agent-chat")))
     let isolatedChat = WorkspaceStore(cache: isolatedDisk)
     isolatedChat.serverAddress = origin.absoluteString
@@ -75,7 +93,7 @@ private final class FeedInvalidation: @unchecked Sendable {
       saved?.syncCursor == "4516" && saved?.records.count == 4516,
       "Caught-up cursor is durable with every applied original")
     check(
-      store.notice == "Up to date", "Caught-up status is reported only after the final page commits"
+      store.lastSuccessfulSync != nil, "Caught-up status is reported only after the final page commits"
     )
     let invalidation = FeedInvalidation()
     withObservationTracking { _ = store.records.count } onChange: { invalidation.mark() }
@@ -202,7 +220,7 @@ private final class FeedInvalidation: @unchecked Sendable {
     await failed.synchronize()
     check(
       failed.state?.syncCursor == "0" && !failed.records.isEmpty
-        && failed.error != nil && failed.notice != "Up to date",
+        && failed.syncFeedIssue != nil && failed.error == nil && failed.lastSuccessfulSync == nil,
       "A failed disk commit cannot advance the retry cursor or claim caught-up status")
     let ordering = WorkspaceStore(
       cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("ordering"))))

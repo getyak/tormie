@@ -5,7 +5,7 @@ import Observation
 private struct RecordTrashSyncRestart: Error {}
 
 enum WorkspaceSheet: Hashable, Identifiable {
-  case capture, attachment, photos, voice, video, settings, privacy, search, conversationAgents, captureDrafts, connections, trash
+  case capture, attachment, photos, voice, video, settings, syncSettings, privacy, search, conversationAgents, captureDrafts, connections, trash
   case library(UUID)
   case agentSpace(String)
   var id: Self { self }
@@ -86,25 +86,36 @@ private struct SavedVoiceTextKey: Hashable {
   private(set) var recordTrashBusy: Set<String> = []
   @ObservationIgnored private var trashLoadID: UUID?
   @ObservationIgnored private var recordTrashMutation = UUID()
-  @ObservationIgnored private var recordTrashTombstones: Set<String> = []
+  private var recordTrashTombstones: Set<String> = []
   @ObservationIgnored private var recordDeleteKeys: [String: UUID] = [:]
   @ObservationIgnored private var recordRestoreKeys: [String: UUID] = [:]
   var supportsRecordTrash: Bool { config?.capabilities.recordTrash == true }
   private var conversationHistoryErrors: [String: String] = [:]
   private var workspaceError: String?
   private var workspaceNotice: String?
-  @ObservationIgnored private var accountDeliveryError: String?
-  @ObservationIgnored private var accountDeliveryNotice: String?
+  private(set) var workspaceRefreshIssue: String?
+  private(set) var syncFeedIssue: String?
+  private(set) var syncDeliveryIssue: String?
+  private(set) var lastSuccessfulSync: Date?
+  var syncIssue: String? { workspaceRefreshIssue ?? syncFeedIssue ?? syncDeliveryIssue }
+  var workspaceActionError: String? { workspaceError }
+  var conversationHistoryIssue: String? { conversationHistoryErrors[selectedConversationAgentID] }
+  private func resetSyncIssues() {
+    workspaceRefreshIssue = nil
+    syncFeedIssue = nil
+    syncDeliveryIssue = nil
+    lastSuccessfulSync = nil
+  }
   var error: String? {
     get { workspaceError ?? conversationHistoryErrors[selectedConversationAgentID] ?? selectedMessageDeliveryFailure }
-    set { workspaceError = newValue; accountDeliveryError = nil }
+    set { workspaceError = newValue }
   }
   var notice: String? {
     get {
       if workspaceError != nil { return workspaceNotice }
       return selectedMessageDeliveryFailure == nil ? workspaceNotice : "Pending items remain on this device. Sync retries while Tormie is open."
     }
-    set { workspaceNotice = newValue; accountDeliveryNotice = nil }
+    set { workspaceNotice = newValue }
   }
   private var selectedMessageDeliveryFailure: String? {
     conversationPendingMessages.lazy.compactMap { self.deliveryFailures[$0.id] }.first
@@ -235,6 +246,8 @@ private struct SavedVoiceTextKey: Hashable {
   var savingMessage = false
   var refreshing = false
   var hasLoadedWorkspace = false
+  private(set) var hasLoadedRecordPage = false
+  private(set) var hasLoadedConversationPage = false
   var syncing = false
   private(set) var deliveryActivity: VoiceDeliveryActivity?
   private(set) var deliveryFailures: [UUID: String] = [:]
@@ -345,7 +358,6 @@ private struct SavedVoiceTextKey: Hashable {
     replyMessageIDs[messageID.lowercased()].map { "run:" + $0 } ?? messageID.lowercased()
   }
   var query = ""
-  var searching = false
   var selectedRecord: ServiceRecord?
   var inspectedRecord: RecordResponse?
   var detailLoading = false
@@ -416,11 +428,32 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var captureDeliveryTask: Task<Void, Never>?
   @ObservationIgnored private var syncPaused = false
   @ObservationIgnored private var pollTasks: [String: Task<Void, Never>] = [:]
+  private(set) var searchHistory = RecordSearchHistory()
+  var searchDeletedRecordIDs: Set<String> { recordTrashTombstones }
+  func rememberSearch(query: String? = nil, openedID: String? = nil, epoch: UUID?) async {
+    guard let epoch, connectionOwnerEpoch == epoch else { return }
+    var next = searchHistory
+    next.remember(query: query, openedID: openedID)
+    guard next != searchHistory else { return }
+    state?.recordSearchHistory = next
+    try? await persist()
+  }
+  func clearSearchHistory(epoch: UUID?) async {
+    guard let epoch, connectionOwnerEpoch == epoch else { return }
+    state?.recordSearchHistory = nil
+    try? await persist()
+  }
+  var searchPendingCaptures: [QueuedCapture] {
+    pending.filter { !committingCaptures.contains($0.id) }
+  }
   var hasEarlierRecords: Bool {
     nextRecordCursor != nil && (loadingRecords || recordPageError != nil || totalRecords == 0 || recordFeed.count < totalRecords)
   }
   private func publishWorkspace(_ next: CachedWorkspace?, replacing previous: CachedWorkspace?) {
     if identity != next?.identity { identity = next?.identity }
+    if searchHistory != (next?.recordSearchHistory ?? RecordSearchHistory()) {
+      searchHistory = next?.recordSearchHistory ?? RecordSearchHistory()
+    }
     if previous?.records != next?.records { records = next?.records ?? [] }
     if pendingVoiceTranscriptions != (next?.pendingTranscriptions ?? []) { pendingVoiceTranscriptions = next?.pendingTranscriptions ?? [] }
     if previous?.messages != next?.messages || previous?.primaryConversationID != next?.primaryConversationID || previous?.sharedConversationID != next?.sharedConversationID {
@@ -867,7 +900,10 @@ private struct SavedVoiceTextKey: Hashable {
     nextMessageCursor = nil
     query = ""
     hasLoadedWorkspace = false
+    hasLoadedRecordPage = false
+    hasLoadedConversationPage = false
     refreshing = false
+    resetSyncIssues()
     error = nil; notice = nil
     onIdentityChange?(identity)
     await writingCheckpoint?.value
@@ -1005,6 +1041,9 @@ private struct SavedVoiceTextKey: Hashable {
       chatMedia = []; analyzeChatImages = false; restoredChatDraftOwner = nil; restoredChatDraftAgentID = nil; composerError = nil; preparingChatMedia = false
       error = nil
       notice = nil
+      resetSyncIssues()
+      hasLoadedRecordPage = false
+      hasLoadedConversationPage = false
       refreshing = false
       if revoke { try await service?.logout() }
     } catch {
@@ -1016,7 +1055,6 @@ private struct SavedVoiceTextKey: Hashable {
     let stamp = generation, trashMutation = recordTrashMutation
     resetRecordPaging()
     refreshing = true
-    error = nil
     defer {
       if stamp == generation {
         refreshing = false
@@ -1059,20 +1097,31 @@ private struct SavedVoiceTextKey: Hashable {
       }
       await onboarding.load(available: config?.capabilities.onboarding == true, resolveEntry: pendingConversationEntry == nil)
       guard stamp == generation else { return }
-      if config?.capabilities.sharedAgentConversation == true {
-        let conversation = try await client.sharedConversation()
-        guard stamp == generation else { return }
-        guard let owner = state?.identity, try await admitSharedConversation(conversation, owner: owner, stamp: stamp) else { return }
+      var noteReadError: Error?
+      do {
+        let page = try await client.records(query: query)
+        try Task.checkCancellation()
+        guard stamp == generation, recordTrashMutation == trashMutation else { return }
+        try await applyRecords(page.records, accepting: { self.recordTrashMutation == trashMutation })
+        guard stamp == generation, recordTrashMutation == trashMutation else { return }
+        receiveRecordReplySummaries(page.replySummaries, recordIDs: page.records.map(\.id))
+        nextRecordCursor = page.nextCursor
+        totalRecords = page.total
+        try await persist()
+        guard stamp == generation, !Task.isCancelled else { return }
+        hasLoadedRecordPage = true
+      } catch {
+        guard stamp == generation, !Task.isCancelled, !(error is CancellationError) else { return }
+        noteReadError = error
       }
-      async let notes = client.records(query: query)
-      async let chat = client.messages()
-      let (page, conversation) = try await (notes, chat)
-      guard stamp == generation, recordTrashMutation == trashMutation else { return }
-      try await applyRecords(page.records, accepting: { self.recordTrashMutation == trashMutation })
-      guard stamp == generation, recordTrashMutation == trashMutation else { return }
-      receiveRecordReplySummaries(page.replySummaries, recordIDs: page.records.map(\.id))
-      nextRecordCursor = page.nextCursor
-      totalRecords = page.total
+      if config?.capabilities.sharedAgentConversation == true {
+        let binding = try await client.sharedConversation()
+        guard stamp == generation, let owner = state?.identity,
+          try await admitSharedConversation(binding, owner: owner, stamp: stamp) else { return }
+      }
+      let conversation = try await client.messages()
+      try Task.checkCancellation()
+      guard stamp == generation else { return }
       try await prepareMessagePresentation(conversation.messages, client: client, generation: stamp)
       guard stamp == generation else { return }
       applyPrimaryMessages(conversation)
@@ -1094,8 +1143,12 @@ private struct SavedVoiceTextKey: Hashable {
           if conversationPresentationKey == presentation { conversationHistoryErrors[agentID] = friendly(error) }
         }
       }
-      hasLoadedWorkspace = true
       try await persist()
+      guard stamp == generation, !Task.isCancelled else { return }
+      hasLoadedConversationPage = true
+      if let noteReadError { throw noteReadError }
+      hasLoadedWorkspace = true
+      workspaceRefreshIssue = nil
       if let entry = pendingConversationEntry {
         pendingConversationEntry = nil
         await openConversationEntry(entry)
@@ -1103,13 +1156,15 @@ private struct SavedVoiceTextKey: Hashable {
         if config?.capabilities.onboarding == true { onboarding.resolveDefaultEntry() }
         else if onboarding.page == nil { onboarding.allowOfflineEntry() }
       }
-      error = nil
-      notice = "Checking for changes…"
-      await flush()
       guard stamp == generation, !Task.isCancelled else { return }
       await synchronize()
-      startSync()
-    } catch { if stamp == generation { self.error = friendly(error); onboarding.allowOfflineEntry() } }
+    } catch {
+      guard stamp == generation, !Task.isCancelled, !(error is CancellationError) else { return }
+      workspaceRefreshIssue = friendly(error)
+      onboarding.allowOfflineEntry()
+      // Read-side failures must never block the durable outbox or change feed.
+      await synchronize()
+    }
   }
   func receiveConversationEntry(_ url: URL) async {
     guard let entry = ConversationEntryIntent(url: url) else { return }
@@ -1215,22 +1270,15 @@ private struct SavedVoiceTextKey: Hashable {
       guard stamp == generation else { return }
       applyConversationPage(page, agentID: agentID, conversationID: conversationID)
       receiveToolRuns(page.runs, latestPage: false, agentID: agentID, conversationID: conversationID)
-      if conversationPresentationKey == presentation { nextMessageCursor = page.nextCursor }
+      if conversationPresentationKey == presentation {
+        nextMessageCursor = page.nextCursor
+        conversationHistoryErrors[agentID] = nil
+      }
       try await persist()
-    } catch { if stamp == generation, conversationPresentationKey == presentation { self.error = friendly(error) } }
-  }
-  func search() async -> [ServiceRecord] {
-    guard let client else { return [] }
-    searching = true
-    defer { searching = false }
-    let stamp = generation
-    do {
-      let page = try await client.records(query: query)
-      guard stamp == generation else { return [] }
-      return page.records
     } catch {
-      self.error = friendly(error)
-      return []
+      if stamp == generation, conversationPresentationKey == presentation, !Task.isCancelled {
+        conversationHistoryErrors[agentID] = friendly(error)
+      }
     }
   }
   func beginWriting() {
@@ -1677,7 +1725,6 @@ private struct SavedVoiceTextKey: Hashable {
     defer { if generation == stamp { syncing = false; deliveryActivity = nil; scheduleCaptureDelivery() } }
     do {
       var failedCaptures: Set<UUID> = []
-      var independentFailure: Error?
       while var capture = state?.pending.items.first(where: { $0.syncBlocked != true && !failedCaptures.contains($0.id) }) {
         guard stamp == generation else { return }
         if committingCaptures.contains(capture.id) { break }
@@ -1789,7 +1836,6 @@ private struct SavedVoiceTextKey: Hashable {
           guard Self.isIndependentCaptureFailure(error) else { throw error }
           failedCaptures.insert(capture.id)
           deliveryFailures[capture.id] = friendly(error)
-          independentFailure = independentFailure ?? error
           if let index = state?.pending.items.firstIndex(where: { $0.id == capture.id }) {
             state?.pending.items[index].syncBlocked = true
             try await persist()
@@ -1826,29 +1872,10 @@ private struct SavedVoiceTextKey: Hashable {
         }
       }
       guard stamp == generation else { return }
-      if let independentFailure {
-        error = friendly(independentFailure)
-        notice = "Some originals need attention. Your other saves can still sync."
-        accountDeliveryError = workspaceError
-        accountDeliveryNotice = workspaceNotice
-      } else {
-        // A background delivery can finish while another conversation publishes
-        // an unrelated error. Retire only this delivery pass's account failure.
-        if let previous = accountDeliveryError, workspaceError == previous {
-          let clearNotice = accountDeliveryNotice != nil && workspaceNotice == accountDeliveryNotice
-          error = nil
-          if clearNotice { notice = nil }
-        }
-        if pending.contains(where: { $0.syncBlocked == true }) {
-          notice = "Some originals need attention. Your other saves can still sync."
-        }
-      }
+      syncDeliveryIssue = nil
     } catch {
-      if stamp == generation {
-        self.error = friendly(error)
-        notice = "Pending items remain on this device. Sync retries while Tormie is open."
-        accountDeliveryError = workspaceError
-        accountDeliveryNotice = workspaceNotice
+      if stamp == generation, !Task.isCancelled, !(error is CancellationError) {
+        syncDeliveryIssue = friendly(error)
       }
     }
   }
@@ -2512,6 +2539,9 @@ private struct SavedVoiceTextKey: Hashable {
     inspectedRecord = nil
     detailError = nil
     detailLoading = true
+    if record.version > 0, let epoch = connectionOwnerEpoch {
+      Task { await rememberSearch(openedID: record.id, epoch: epoch) }
+    }
     defer {
       if generation == stamp, detailRequestID == requestID { detailLoading = false }
     }
@@ -2738,9 +2768,14 @@ private struct SavedVoiceTextKey: Hashable {
     syncTask = Task { @MainActor [weak self] in
       while !Task.isCancelled {
         do {
-          try await Task.sleep(for: .seconds(2))
+          let delay = self?.syncIssue == nil ? 2 : 8
+          try await Task.sleep(for: .seconds(delay))
           guard let self, self.session != nil, !Task.isCancelled else { return }
-          await self.synchronize()
+          if self.workspaceRefreshIssue != nil {
+            await self.refresh()
+          } else {
+            await self.synchronize()
+          }
         } catch { return }
       }
     }
@@ -2802,22 +2837,23 @@ private struct SavedVoiceTextKey: Hashable {
         if progress.caughtUp {
           await refreshRecordReplySummaries()
           guard generation == stamp, !syncPaused, !Task.isCancelled else { return }
-          if error == nil && pending.isEmpty && pendingMessages.isEmpty { notice = "Up to date" }
+          syncFeedIssue = nil
+          lastSuccessfulSync = Date()
           await flush()
           if config?.capabilities.chatTools == true {
-            let messages = try await client.messages()
-            guard generation == stamp, !syncPaused else { return }
-            receiveToolRuns(messages.runs)
+            // Tool receipts are supplementary to the already applied change feed.
+            if let messages = try? await client.messages(), generation == stamp, !syncPaused, !Task.isCancelled {
+              receiveToolRuns(messages.runs)
+            }
           }
           return
         }
-        notice = "Syncing earlier changes…"
         // Yield after the bounded unit, then continue immediately. No two-second
         // poll delay is inserted while the server still advertises another page.
         await Task.yield()
       }
     } catch is CancellationError {} catch {
-      if !Task.isCancelled, generation == stamp { self.error = friendly(error) }
+      if !Task.isCancelled, generation == stamp { syncFeedIssue = friendly(error) }
     }
   }
   private func applySyncPage(_ page: SyncPage, client: ServiceClient, generation stamp: UUID,
@@ -2826,7 +2862,6 @@ private struct SavedVoiceTextKey: Hashable {
     try checkRecordTrashSync(stamp, mutation: mutation)
     try Task.checkCancellation()
     if page.changes.isEmpty && page.cursor == state?.syncCursor { return }
-    if page.hasMore { notice = "Syncing earlier changes…" }
     if !page.changes.isEmpty {
       // A page may contain several events for the same entity. Its final event
       // wins; grouping every delete before every upsert would resurrect a record

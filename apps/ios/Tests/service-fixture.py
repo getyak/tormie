@@ -81,6 +81,23 @@ class Handler(BaseHTTPRequestHandler):
                     text="Synthetic fresh note after the historical backlog." if seq == 4516 else f"Synthetic historical event {seq}.")
                 changes.append({"seq": seq, "entity": "record", "id": record["id"], "operation": "upsert", "data": record})
             return self.reply(200, {"changes": changes, "cursor": str(end), "has_more": end < 4516})
+        if self.headers.get("Authorization") == "Bearer synthetic-read-wobble":
+            if path == "/api/v1/auth/session":
+                return self.reply(200, {"user": {"id": USER, "email": "synthetic@example.test", "providers": ["email"]}})
+            if path == "/api/v1/records":
+                return self.reply(200, {"records": [RECORD], "total": 1, "next_cursor": None})
+            if path == "/api/v1/messages":
+                if not getattr(self.server, "read_wobble_started", False):
+                    self.server.read_wobble_started = True
+                    return self.reply(503, {"error": {"code": "unavailable", "message": "Synthetic chat outage."}})
+                return self.reply(200, {"messages": [MESSAGE], "next_cursor": None})
+            if path == "/api/v1/sync":
+                newer = dict(RECORD, id="cccccccc-aaaa-4aaa-8aaa-aaaaaaaaaaaa", text="Synthetic note received during chat outage.")
+                initial = parse_qs(parsed.query).get("cursor", ["0"])[0] == "0"
+                return self.reply(200, {"changes": [
+                    {"seq": 1, "entity": "record", "id": newer["id"], "operation": "upsert", "data": newer}
+                ] if initial else [], "cursor": "1", "has_more": False})
+            return self.reply(404, {"error": {"code": "not_found", "message": "Fixture route unavailable."}})
         if self.headers.get("Authorization") != "Bearer synthetic-session":
             return self.reply(401, {"error": {"code": "unauthorized", "message": "Sign in."}})
         if path == "/api/v1/preview-guard-status":

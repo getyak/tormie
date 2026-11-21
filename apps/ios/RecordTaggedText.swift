@@ -77,15 +77,14 @@ struct RecordTagScopeHeader: View {
         }.padding(.horizontal, 12).frame(minHeight: 44)
           .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
         if scope.loading {
-          HStack(spacing: 8) { ProgressView(); Text("Loading this tag…").font(.caption).foregroundStyle(.secondary) }
+          ProgressView().accessibilityLabel("Loading this tag")
         } else if scope.cachedOnly {
-          Text(scope.error ?? "Cached records only. Connect to load the full tag.")
-            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          WorkspaceRetryControl(title: "On this iPhone", symbol: "icloud.slash") {
+            Task { await scope.reload() }
+          }.accessibilityHint("Retry loading all notes in this tag")
             .accessibilityIdentifier("record-tag-cached")
-          Button("Try again") { Task { await scope.reload() } }.font(.caption).frame(minHeight: 44)
-        } else if let error = scope.error {
-          Text(error).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-          Button("Try again") { Task { await scope.loadMore() } }.font(.caption).frame(minHeight: 44)
+        } else if scope.error != nil {
+          WorkspaceRetryControl(title: "Retry earlier notes") { Task { await scope.loadMore() } }
         }
       }.padding(.bottom, 12)
         .task(id: Data(scope.query.utf8)) {
