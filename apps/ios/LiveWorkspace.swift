@@ -1196,9 +1196,9 @@ private struct RecordListPlaceholder: View {
   @Bindable var store: WorkspaceStore
   var body: some View {
       if store.recordFeed.isEmpty && store.pending.isEmpty {
-        if store.workspaceRefreshIssue != nil {
+        if !store.hasLoadedRecordPage, store.workspaceRefreshIssue != nil {
           WorkspaceRetryControl(title: "Reload notes", symbol: "icloud.slash") { Task { await store.refresh() } }
-        } else if store.refreshing || !store.hasLoadedWorkspace {
+        } else if !store.hasLoadedRecordPage {
           ProgressView().accessibilityLabel("Opening your notes")
         } else {
           WorkspaceStateView(kind: .empty, title: "Your originals belong here",
@@ -1436,9 +1436,9 @@ struct LiveConversation: View {
     .background(Color(white: 0.975))
     .overlay {
       if !setupAssistant.active && (!store.onboarding.isActive || store.selectedConversationAgentID != "tormie") && store.messages.isEmpty && store.conversationPendingMessages.isEmpty && store.conversationActiveRuns.isEmpty && store.conversationToolRuns.isEmpty {
-        if store.workspaceRefreshIssue != nil || store.conversationHistoryIssue != nil {
+        if (!store.hasLoadedConversationPage && store.workspaceRefreshIssue != nil) || store.conversationHistoryIssue != nil {
           WorkspaceRetryControl(title: "Reload conversation", symbol: "icloud.slash") { Task { await store.refresh() } }
-        } else if store.refreshing || !store.hasLoadedWorkspace {
+        } else if !store.hasLoadedConversationPage {
           ProgressView().accessibilityLabel("Opening your conversation")
         } else if store.messageDraft.isEmpty {
           VStack(spacing: 12) {

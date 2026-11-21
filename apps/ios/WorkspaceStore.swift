@@ -246,6 +246,8 @@ private struct SavedVoiceTextKey: Hashable {
   var savingMessage = false
   var refreshing = false
   var hasLoadedWorkspace = false
+  private(set) var hasLoadedRecordPage = false
+  private(set) var hasLoadedConversationPage = false
   var syncing = false
   private(set) var deliveryActivity: VoiceDeliveryActivity?
   private(set) var deliveryFailures: [UUID: String] = [:]
@@ -898,6 +900,8 @@ private struct SavedVoiceTextKey: Hashable {
     nextMessageCursor = nil
     query = ""
     hasLoadedWorkspace = false
+    hasLoadedRecordPage = false
+    hasLoadedConversationPage = false
     refreshing = false
     resetSyncIssues()
     error = nil; notice = nil
@@ -1038,6 +1042,8 @@ private struct SavedVoiceTextKey: Hashable {
       error = nil
       notice = nil
       resetSyncIssues()
+      hasLoadedRecordPage = false
+      hasLoadedConversationPage = false
       refreshing = false
       if revoke { try await service?.logout() }
     } catch {
@@ -1091,18 +1097,23 @@ private struct SavedVoiceTextKey: Hashable {
       }
       await onboarding.load(available: config?.capabilities.onboarding == true, resolveEntry: pendingConversationEntry == nil)
       guard stamp == generation else { return }
-      async let notes = client.records(query: query)
-      // A slow or failed conversation read should not discard a usable note page.
-      let page = try await notes
-      try Task.checkCancellation()
-      guard stamp == generation, recordTrashMutation == trashMutation else { return }
-      try await applyRecords(page.records, accepting: { self.recordTrashMutation == trashMutation })
-      guard stamp == generation, recordTrashMutation == trashMutation else { return }
-      receiveRecordReplySummaries(page.replySummaries, recordIDs: page.records.map(\.id))
-      nextRecordCursor = page.nextCursor
-      totalRecords = page.total
-      try await persist()
-      guard stamp == generation else { return }
+      var noteReadError: Error?
+      do {
+        let page = try await client.records(query: query)
+        try Task.checkCancellation()
+        guard stamp == generation, recordTrashMutation == trashMutation else { return }
+        try await applyRecords(page.records, accepting: { self.recordTrashMutation == trashMutation })
+        guard stamp == generation, recordTrashMutation == trashMutation else { return }
+        receiveRecordReplySummaries(page.replySummaries, recordIDs: page.records.map(\.id))
+        nextRecordCursor = page.nextCursor
+        totalRecords = page.total
+        try await persist()
+        guard stamp == generation, !Task.isCancelled else { return }
+        hasLoadedRecordPage = true
+      } catch {
+        guard stamp == generation, !Task.isCancelled, !(error is CancellationError) else { return }
+        noteReadError = error
+      }
       if config?.capabilities.sharedAgentConversation == true {
         let binding = try await client.sharedConversation()
         guard stamp == generation, let owner = state?.identity,
@@ -1134,6 +1145,8 @@ private struct SavedVoiceTextKey: Hashable {
       }
       try await persist()
       guard stamp == generation, !Task.isCancelled else { return }
+      hasLoadedConversationPage = true
+      if let noteReadError { throw noteReadError }
       hasLoadedWorkspace = true
       workspaceRefreshIssue = nil
       if let entry = pendingConversationEntry {

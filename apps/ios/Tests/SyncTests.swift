@@ -37,11 +37,13 @@ private final class FeedInvalidation: @unchecked Sendable {
     wobble.state = CachedWorkspace(identity: wobbleIdentity)
     wobble.error = "Synthetic action feedback."
     await wobble.refresh()
-    check(wobble.records.count == 2 && wobble.state?.syncCursor == "1" && wobble.workspaceRefreshIssue != nil,
+    check(wobble.records.count == 2 && wobble.state?.syncCursor == "1" && wobble.workspaceRefreshIssue != nil
+      && wobble.hasLoadedRecordPage && !wobble.hasLoadedConversationPage,
       "A 503 for conversation history leaves the note page usable and the change feed running")
     check(wobble.error == "Synthetic action feedback.", "Background read failure leaves explicit action feedback alone")
     await wobble.refresh()
-    check(wobble.messages.count == 1 && wobble.syncIssue == nil && wobble.records.count == 2,
+    check(wobble.messages.count == 1 && wobble.syncIssue == nil && wobble.records.count == 2
+      && wobble.hasLoadedRecordPage && wobble.hasLoadedConversationPage,
       "A successful retry clears its own status and keeps both original notes")
     wobble.pause()
     let isolatedDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("agent-chat")))
