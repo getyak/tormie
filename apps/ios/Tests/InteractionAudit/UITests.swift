@@ -531,12 +531,12 @@ import XCTest
     XCTAssertGreaterThanOrEqual(search.frame.width, 44)
     XCTAssertGreaterThanOrEqual(search.frame.height, 44)
     search.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
-    let field = app.searchFields.firstMatch
+    let field = app.textFields["record-search-query"]
     XCTAssertTrue(field.waitForExistence(timeout: 5), "Outer button area opens a visible search field")
     XCTAssertTrue(field.isHittable)
     field.tap(); field.typeText("SYNTHETIC")
     snapshot("search-reachable")
-    app.buttons["Done"].tap()
+    app.buttons["record-search-done"].tap()
 
     let button = app.buttons["record-expand-" + firstID]
     button.tap(); waitLabel(button, "Collapse")
