@@ -434,4 +434,8 @@ test('share statistics contain only owned active metadata and require an interac
   app.store.deleteRecord(user.id,a.id,{},'share-delete');
   assert.equal((await request('/records/share-stats',null,token)).data.total,1);
   assert.equal((await request('/records/share-stats')).response.status,401);
+  const api=app.store.issueSession(user.id,{kind:'api',scopes:['records:read']});
+  assert.equal((await request('/records/share-stats',null,api.token)).response.status,403);
+  const mismatch=await fetch(result.response.url,{headers:{Authorization:'Bearer '+token,'X-Tormie-User-ID':other.id}});
+  assert.equal(mismatch.status,409);
 });

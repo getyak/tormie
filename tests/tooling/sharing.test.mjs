@@ -132,3 +132,17 @@ test('journey is authoritative, independently configurable and calendar-based', 
   for(const first_captured_at of [null,'invalid','2030-01-01T00:00:00Z'])assert.equal(module.shareJourney({...stats,first_captured_at},{showsNotes:true,showsDays:true}),'5,019 NOTES');
   assert.equal(module.shareJourney(null,{showsNotes:true,showsDays:true}),'');
 });
+
+test('every theme reserves all enabled colophon rows without losing original pagination',()=>{
+  const body='Synthetic original words. '.repeat(80),doc=module.noteDocument(body);
+  for(const style of module.SHARE_STYLES) for(let mask=0;mask<16;mask++) {
+    const options={style:style.id,format:'square',showsName:!!(mask&1),showsNotes:!!(mask&2),showsDays:!!(mask&4),showsSignature:!!(mask&8),showsDate:true,showsTime:true,showsCount:true};
+    const pages=module.layoutCards(doc,options,text=>text.length*24);
+    assert.equal(pages.flatMap(page=>page.lines).map(line=>line.raw).join(''),body);
+    assert.ok(pages.every(page=>page.lines.every(line=>line.y+line.height<=page.geometry.bottom)));
+    assert.ok(['center','left','split'].includes(module.shareFooterLayout(style.id)));
+  }
+  assert.equal(module.shareDisplayName('  Synthetic\nwriter  '),'Synthetic writer');
+  assert.equal(module.shareDisplayName('👩🏽‍🚀'.repeat(50)),'👩🏽‍🚀'.repeat(40));
+  assert.equal(module.shareJourney({total:0,first_captured_at:null,as_of:'invalid'},{showsNotes:true,showsDays:true}),'0 NOTES');
+});
