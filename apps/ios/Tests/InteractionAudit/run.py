@@ -180,6 +180,7 @@ def prepare(root, revision, phase):
             text = text.replace('if startWithPhotos {\n', """if ProcessInfo.processInfo.environment["TORMIE_QA_IMPORT_PHOTO"] == "1",
           stagedAttachment == nil {
           await attach(URL(fileURLWithPath: QAMetrics.root + "/synthetic-image.png"))
+          await attach(URL(fileURLWithPath: QAMetrics.root + "/synthetic-portrait.png"))
         } else if startWithPhotos {
 """, 1)
         if name == 'LiveRecordCard.swift':
@@ -189,6 +190,20 @@ def prepare(root, revision, phase):
             text = text.replace('TapGesture(count: 2).onEnded { onEdit() }', 'TapGesture(count: 2).onEnded { QAMetrics.mark("double-tap"); onEdit() }')
             text = text.replace('exclusively(before: TapGesture(count: 1).onEnded {', 'exclusively(before: TapGesture(count: 1).onEnded {\n          QAMetrics.mark("single-tap");')
         if name == 'LiveWorkspace.swift':
+            # Drive the UIKit notification in the generated QA app. The
+            # simulator's framebuffer screenshot does not deliver that event.
+            text = text.replace('content.overlay(alignment: .bottomTrailing) {\n      if let suggestion',
+                '''content.overlay(alignment: .bottomLeading) {
+      if enabled, ProcessInfo.processInfo.environment["TORMIE_QA_SCREENSHOT_EVENT"] == "1" {
+        Button("Simulate screenshot event") {
+          NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
+        }.padding(.leading, 16).padding(.bottom, bottomInset + 4)
+          .accessibilityIdentifier("qa-screenshot-event")
+      }
+    }.overlay(alignment: .bottomTrailing) {
+      if let suggestion''', 1)
+            text = text.replace('let candidates = records().filter { ShareCardDocument.record($0).hasContent }',
+                'let candidates = records().filter { ShareCardDocument.record($0).hasContent }\n      QAMetrics.mark("screenshot-share-candidates", ["count": candidates.count])', 1)
             text = text.replace('.onChange(of: store.messages.last?.id) { _, _ in followTail(proxy) }', '.onChange(of: store.messages.last?.id) { _, _ in QAMetrics.completedReply(store.messages.last); followTail(proxy) }')
             text = text.replace('.onChange(of: store.messages.last?.id) { _, _ in settleViewport(proxy) }', '.onChange(of: store.messages.last?.id) { _, _ in QAMetrics.completedReply(store.messages.last); settleViewport(proxy) }')
             text = text.replace('latest.update(distance: metrics.distance, viewport: metrics.height)', 'QAMetrics.chatGeometry(distance: metrics.distance, height: metrics.height)\n            latest.update(distance: metrics.distance, viewport: metrics.height)')
@@ -341,6 +356,8 @@ def seed_image(root, config):
     # remote-only share fixture must still need a download after this capture.
     capture = png[:-12] + chunk(b'tEXt', b'Synthetic source\0device capture') + png[-12:]
     (root / 'synthetic-image.png').write_bytes(capture)
+    command(['sips', '-Z', '960', '-r', '90', root / 'synthetic-image.png',
+             '--out', root / 'synthetic-portrait.png'], stdout=subprocess.DEVNULL)
     command(['sips', '-Z', '960', '-s', 'format', 'heic', root / 'synthetic-image.png',
              '--out', root / 'synthetic-system.HEIC'], stdout=subprocess.DEVNULL)
     auth = json.loads((root / 'synthetic-auth.json').read_text())

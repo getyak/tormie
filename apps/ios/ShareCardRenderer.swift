@@ -74,6 +74,10 @@ private func shareDisplayText(_ source: String, font: UIFont, width: Double) -> 
 /// A page owns geometry and a text range; only the requested bitmap is rendered.
 final class ShareCardLayout: @unchecked Sendable {
   struct Photo { let image: UIImage; let rect: CGRect }
+  private struct PhotoRow {
+    let photos: [UIImage]
+    let height: CGFloat
+  }
   struct Page {
     let range: NSRange
     let content: CGRect
@@ -88,7 +92,6 @@ final class ShareCardLayout: @unchecked Sendable {
   private let framesetter: CTFramesetter
   private let authorRanges: [(NSRange, String)]
   private let textSize: CGFloat
-  private let footerHeight: CGFloat
   private let displayBreaks: [Int]
   var reconstructedText: String {
     let value = NSMutableString(string: attributed.string)
@@ -99,7 +102,7 @@ final class ShareCardLayout: @unchecked Sendable {
     self.document = document; self.options = options
     _ = ShareCardFonts.registration
     let metrics = options.typography
-    let pointSize = options.resolvedTextSize(for: document)
+    let pointSize: CGFloat = options.resolvedTextSize(for: document)
     textSize = pointSize
     let palette = ShareCardPalette(options.style)
     let regular = UIFont.systemFont(ofSize: pointSize)
@@ -137,58 +140,95 @@ final class ShareCardLayout: @unchecked Sendable {
     self.framesetter = framesetter
     let maxHeight = CGFloat(options.format.height)
     let selectedPhotos = options.includesImages ? document.images.compactMap { photos[$0.id] } : []
-    let footerHeight = options.footerHeight
-    self.footerHeight = footerHeight
+    let footerHeight: CGFloat = options.footerHeight
     let bottom = maxHeight - footerHeight
-    var output: [Page] = [], offset = 0
-    func photoSize(_ photo: UIImage) -> CGSize {
-      let scale = min(metrics.width / photo.size.width, min(metrics.photoHeight, bottom - metrics.top) / photo.size.height)
-      return CGSize(width: floor(photo.size.width * scale), height: floor(photo.size.height * scale))
+    let photoGap: CGFloat = 24
+    let rows = Self.photoRows(selectedPhotos, width: metrics.width,
+      maximumHeight: min(metrics.photoHeight, bottom - metrics.top), gap: photoGap)
+    var measure: CGFloat = metrics.width
+    if options.format == .auto, text.length == 0, document.images.count == 1,
+      let row = rows.first, let photo = row.photos.first {
+      // Fit a standalone portrait to its paper, with room for the footer.
+      measure = min(measure, max(440, ceil(row.height * photo.size.width / photo.size.height)))
     }
-    func makePage(photos: [UIImage], includeText: Bool) throws {
-      var placedPhotos: [Photo] = []
-      var top: CGFloat = metrics.top
-      for photo in photos {
-        let size = photoSize(photo)
-        let rect = CGRect(x: metrics.left + (metrics.width - size.width) / 2, y: top, width: size.width, height: size.height)
-        placedPhotos.append(Photo(image: photo, rect: rect)); top += size.height + metrics.photoGap
-      }
+    let pageWidth = metrics.left + measure + metrics.right
+    var output: [Page] = [], offset = 0, rowIndex = 0
+    while offset < text.length || rowIndex < rows.count {
+      try Task.checkCancellation()
       let continued = offset > 0 ? authors.first(where: { NSLocationInRange(offset, $0.0) })?.1 : nil
-      if continued != nil { top += 52 }
-      var content = CGRect(x: metrics.left, y: top, width: metrics.width, height: max(0, bottom - top))
+      let top: CGFloat = metrics.top + (continued == nil ? 0 : 52)
+      var content = CGRect(x: metrics.left, y: top, width: measure, height: max(0, bottom - top))
       var range = NSRange(location: offset, length: 0)
-      if includeText && offset < text.length {
+      var usedBottom = top
+      if offset < text.length {
         let path = CGPath(rect: CGRect(origin: .zero, size: content.size), transform: nil)
         let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: offset, length: 0), path, nil)
-        let visible = CTFrameGetVisibleStringRange(frame)
-        if visible.length > 0 { range.length = visible.length; offset += visible.length }
-        else if photos.isEmpty { throw ShareCardError.layout }
-      }
-      var usedBottom: CGFloat = placedPhotos.last?.rect.maxY ?? CGFloat(metrics.top)
-      if range.length > 0 {
+        range.length = CTFrameGetVisibleStringRange(frame).length
+        guard range.length > 0 else { throw ShareCardError.layout }
+        offset += range.length
         let fit = CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRange(location: range.location, length: range.length), nil,
-          CGSize(width: metrics.width, height: CGFloat.greatestFiniteMagnitude), nil)
-        usedBottom = max(usedBottom, top + ceil(fit.height))
+          CGSize(width: measure, height: CGFloat.greatestFiniteMagnitude), nil)
+        usedBottom = top + ceil(fit.height)
       }
-      let height = options.format == .auto ? min(maxHeight, max(1080, ceil((usedBottom + footerHeight) / 2) * 2)) : maxHeight
-      if selectedPhotos.isEmpty && document.blocks.count == 1 && document.blocks.first?.author == nil && range.location == 0 && offset == text.length {
+      var placedPhotos: [Photo] = []
+      if offset == text.length {
+        var rowTop = range.length > 0 ? usedBottom + max(40, pointSize * 0.72) : usedBottom
+        while rowIndex < rows.count, rowTop < bottom {
+          let row = rows[rowIndex]
+          let availableHeight = bottom - rowTop
+          let height = min(row.height, availableHeight)
+          // A short caption can share a fixed-format page with a photo.
+          // Move other overflowing rows intact to the next one.
+          let afterCaption = range.length > 0 && placedPhotos.isEmpty && options.format != .auto
+          guard height >= row.height || (afterCaption && height >= row.height * 0.67) else { break }
+          let widths = row.photos.map { height * ($0.size.width / $0.size.height) }
+          let rowWidth = widths.reduce(0, +) + photoGap * CGFloat(widths.count - 1)
+          let spareWidth = max(0, measure - rowWidth)
+          var x: CGFloat = metrics.left
+          switch options.alignment {
+          case .left: break
+          case .center: x += spareWidth / 2
+          case .right: x += spareWidth
+          }
+          for (photo, width) in zip(row.photos, widths) {
+            placedPhotos.append(Photo(image: photo, rect: CGRect(x: x, y: rowTop, width: width, height: height)))
+            x += width + photoGap
+          }
+          usedBottom = rowTop + height
+          rowTop = usedBottom + photoGap
+          rowIndex += 1
+        }
+      }
+      guard range.length > 0 || !placedPhotos.isEmpty else { throw ShareCardError.layout }
+      let intrinsicHeight = ceil((usedBottom + footerHeight) / 2) * 2
+      let height = options.format == .auto ? min(maxHeight, max(rows.isEmpty ? 1080 : 0, intrinsicHeight)) : maxHeight
+      if rows.isEmpty && document.blocks.count == 1 && document.blocks.first?.author == nil && range.location == 0 && offset == text.length {
         content.origin.y += max(0, (height - footerHeight - usedBottom) / 2)
       }
-      output.append(Page(range: range, content: content, size: CGSize(width: 1080, height: height), photos: placedPhotos))
+      output.append(Page(range: range, content: content, size: CGSize(width: pageWidth, height: height), photos: placedPhotos))
     }
-    var photoGroup: [UIImage] = [], photoBottom: CGFloat = metrics.top
-    for photo in selectedPhotos {
-      let height = photoSize(photo).height
-      if photoBottom + height > bottom && !photoGroup.isEmpty {
-        try makePage(photos: photoGroup, includeText: false); photoGroup = []; photoBottom = metrics.top
-      }
-      photoGroup.append(photo); photoBottom += height + metrics.photoGap
-    }
-    if !photoGroup.isEmpty { try makePage(photos: photoGroup, includeText: true) }
-    while offset < text.length { try makePage(photos: [], includeText: true) }
     guard !output.isEmpty else { throw ShareCardError.layout }
     pages = output
-
+  }
+  private static func photoRows(_ photos: [UIImage], width: CGFloat, maximumHeight: CGFloat, gap: CGFloat) -> [PhotoRow] {
+    var rows: [PhotoRow] = []
+    var pending = photos[...]
+    while let first = pending.popFirst() {
+      let ratio = first.size.width / first.size.height
+      if let next = pending.first {
+        let nextRatio = next.size.width / next.size.height
+        let pairHeight = (width - gap) / (ratio + nextRatio)
+        // Keep similarly shaped neighbors together. An unusually tall or
+        // wide photo gets a row where its details can stay legible.
+        if max(ratio, nextRatio) <= 2 * min(ratio, nextRatio), pairHeight >= 148 {
+          pending = pending.dropFirst()
+          rows.append(PhotoRow(photos: [first, next], height: min(maximumHeight, pairHeight)))
+          continue
+        }
+      }
+      rows.append(PhotoRow(photos: [first], height: min(maximumHeight, width / ratio)))
+    }
+    return rows
   }
   func image(page: Int) throws -> UIImage {
     guard pages.indices.contains(page) else { throw ShareCardError.layout }
@@ -197,10 +237,11 @@ final class ShareCardLayout: @unchecked Sendable {
     return UIGraphicsImageRenderer(size: size, format: format).image { renderer in
       let cg = renderer.cgContext
       palette.paper.setFill(); cg.fill(CGRect(origin: .zero, size: size))
+      cg.interpolationQuality = .high
       for photo in item.photos { photo.image.draw(in: photo.rect) }
-      if options.style == .journal { palette.accent.withAlphaComponent(0.35).setFill();cg.fill(CGRect(x:104,y:item.content.minY,width:3,height:72)) }
       let range = item.range
       if range.length > 0 {
+        if options.style == .journal { palette.accent.withAlphaComponent(0.35).setFill();cg.fill(CGRect(x:104,y:item.content.minY,width:3,height:72)) }
         if range.location > 0, let author = authorRanges.first(where: { NSLocationInRange(range.location, $0.0) })?.1 {
           draw(author + ", continued", x: item.content.minX, y: item.content.minY - 52, font: .systemFont(ofSize: 28, weight: .medium), color: palette.accent)
         }
@@ -223,24 +264,25 @@ final class ShareCardLayout: @unchecked Sendable {
       }
       let metadata = document.metadata(options), centered = options.style == .terracotta
       let metrics = options.typography, footerY = size.height - 104
+      let measure = item.content.width
       if (!metadata.isEmpty || options.showsSignature) && [.editorial, .journal, .typewriter].contains(options.style) {
-        palette.accent.withAlphaComponent(0.3).setFill(); cg.fill(CGRect(x: metrics.left, y: footerY - 30, width: metrics.width, height: 1))
+        palette.accent.withAlphaComponent(0.3).setFill(); cg.fill(CGRect(x: metrics.left, y: footerY - 30, width: measure, height: 1))
       }
       let smallFont = UIFont.systemFont(ofSize: 24)
       let metadataWidth = (metadata as NSString).size(withAttributes: [.font: smallFont]).width
       if !metadata.isEmpty {
-        draw(metadata, x: centered ? (1080 - metadataWidth) / 2 : metrics.left, y: footerY, font: smallFont, color: palette.accent)
+        draw(metadata, x: centered ? (size.width - metadataWidth) / 2 : metrics.left, y: footerY, font: smallFont, color: palette.accent)
       }
       if options.showsSignature {
         let font = options.typography.fonts.compactMap { UIFont(name: $0, size: 26) }.first ?? UIFont.systemFont(ofSize: 24)
         let width = ("Tormie" as NSString).size(withAttributes: [.font: font]).width
-        draw("Tormie", x: centered ? (1080 - width) / 2 : metrics.left + metrics.width - width,
+        draw("Tormie", x: centered ? (size.width - width) / 2 : metrics.left + measure - width,
           y: centered && !metadata.isEmpty ? footerY + 42 : footerY, font: font, color: palette.accent)
       }
       if pages.count > 1 {
         let label = "\(page + 1) / \(pages.count)", font = UIFont.monospacedDigitSystemFont(ofSize: 23, weight: .regular)
         let width = (label as NSString).size(withAttributes: [.font: font]).width
-        draw(label, x: metrics.left + metrics.width - width, y: footerY + 42, font: font, color: palette.accent)
+        draw(label, x: metrics.left + measure - width, y: footerY + 42, font: font, color: palette.accent)
       }
     }
   }

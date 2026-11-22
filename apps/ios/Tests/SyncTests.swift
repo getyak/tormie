@@ -652,6 +652,75 @@ private final class FeedInvalidation: @unchecked Sendable {
     }
     let rejectedStage = await stagedStore.stageRecordAttachment(stagedFile, mime: "text/plain", owner: differentOwner)
     check(rejectedStage == nil && stagedStore.captureDrafts.count == 1, "Another account cannot stage an original through the current workspace")
+
+    let photoCache = WorkspaceCache(root: root.appendingPathComponent("photo-note"))
+    let photoDisk = WorkspaceDisk(cache: photoCache)
+    let writing = WorkspaceStore(cache: photoDisk)
+    writing.state = CachedWorkspace(identity: identity)
+    let writingSession = writing.writingSessionID
+    let filenames = ["synthetic-first.png", "synthetic-remove.png", "synthetic-middle.png", "synthetic-last.png"]
+    let originals = try filenames.map { filename in
+      let url = root.appendingPathComponent(filename)
+      try Data(("Synthetic original bytes for " + filename).utf8).write(to: url)
+      return url
+    }
+    let caption = "  Synthetic photo note\n"
+    writing.recordDraft = caption
+    let firstPhoto = await writing.stageRecordAttachment(originals[0], mime: "image/png", owner: identity, writingSession: writingSession)
+    let stalePhoto = await writing.stageRecordAttachment(originals[1], mime: "image/png", owner: identity, writingSession: UUID())
+    let unavailablePhoto = await writing.stageRecordAttachment(root.appendingPathComponent("missing.png"), mime: "image/png", owner: identity, writingSession: writingSession)
+    let secondPhoto = await writing.stageRecordAttachment(originals[1], mime: "image/png", owner: identity, writingSession: writingSession)
+    let duplicatePhoto = await writing.stageRecordAttachment(originals[1], mime: "image/png", owner: identity, writingSession: writingSession)
+    check(firstPhoto?.id == secondPhoto?.id && stalePhoto == nil && unavailablePhoto == nil && duplicatePhoto == nil
+      && writing.captureDrafts.count == 1 && writing.recordAttachment?.recordOriginals.map(\.filename) == Array(filenames.prefix(2)),
+      "Late, missing and duplicate selections leave the successfully staged photo group intact")
+    guard let chosen = secondPhoto?.recordOriginals.last else { throw WorkspaceError.storage }
+    let removed = await writing.removeWritingAttachment(chosen.id, owner: identity, session: writingSession)
+    check(removed && writing.recordDraft == caption && writing.recordAttachment?.recordOriginals.count == 1,
+      "Removing one photo retains the other original and the exact writing draft")
+    for original in originals.dropFirst(2) {
+      _ = await writing.stageRecordAttachment(original, mime: "image/png", owner: identity, writingSession: writingSession)
+    }
+    let expectedPhotos = [filenames[0], filenames[2], filenames[3]]
+    guard let photoDraft = writing.recordAttachment, let draftCache = try await photoDisk.load(identity: identity) else { throw WorkspaceError.storage }
+    check(draftCache.writingDraft?.attachmentID == photoDraft.id && draftCache.mediaDrafts?.first?.recordOriginals.map(\.filename) == expectedPhotos,
+      "Reopening the same owner restores one writing draft and all selected photos in order")
+    check(await writing.resendCapture(photoDraft, text: caption) && writing.recordAttachment == nil && writing.recordDraft.isEmpty,
+      "Saving a photo group admits one local-first record and clears its writing draft")
+    _ = await writing.saveWritingDraft()
+    guard let queuedPhotos = try await photoDisk.load(identity: identity) else { throw WorkspaceError.storage }
+    let deliveryDisk = WorkspaceDisk(cache: photoCache)
+    let delivery = WorkspaceStore(cache: deliveryDisk)
+    delivery.serverAddress = origin.absoluteString
+    delivery.session = ServiceSession(user: user, accessToken: "synthetic-photo-staging", expiresAt: nil)
+    delivery.state = queuedPhotos
+    let localNote = delivery.localNoteCaptures.first?.localRecord
+    check(localNote?.id == photoDraft.id.uuidString.lowercased() && localNote?.assets?.compactMap(\.filename) == expectedPhotos,
+      "The offline feed and sharing see every selected original in one card")
+    if let localLast = localNote?.assets?.last {
+      check(try await delivery.recordPhotoBytes(localLast, owner: identity) == Data(contentsOf: originals[3]),
+        "An additional photo is readable from the local pending record before sync")
+    }
+    await delivery.flush()
+    guard let interrupted = try await deliveryDisk.load(identity: identity), let retry = interrupted.pending.items.first else { throw WorkspaceError.storage }
+    check(delivery.records.isEmpty && retry.frozenBody == nil && retry.recordOriginals.map { $0.asset != nil } == [true, true, false],
+      "A failed third upload preserves the first two durable receipts without publishing a partial note")
+    let restartDisk = WorkspaceDisk(cache: photoCache)
+    let restartedDelivery = WorkspaceStore(cache: restartDisk)
+    restartedDelivery.serverAddress = origin.absoluteString
+    restartedDelivery.session = delivery.session
+    restartedDelivery.state = interrupted
+    await restartedDelivery.flush()
+    let syncedPhotos = restartedDelivery.records.first(where: { $0.id == localNote?.id })?.assets
+    let acknowledged = try await restartDisk.load(identity: identity)
+    check(restartedDelivery.pending.isEmpty && syncedPhotos?.compactMap(\.filename) == expectedPhotos
+      && acknowledged?.pending.items.isEmpty == true && acknowledged?.records.first(where: { $0.id == localNote?.id })?.assets == syncedPhotos,
+      "Retry resumes the missing upload and syncs the same record with all originals in order")
+    if let syncedLast = syncedPhotos?.last {
+      check(try await restartedDelivery.recordPhotoBytes(syncedLast, owner: identity) == Data(contentsOf: originals[3]),
+        "The final original remains available on-device after its server asset replaces the pending ID")
+    }
+    restartedDelivery.pause()
     stagedStore.pause()
     audioWorkspace.pause()
     ordering.pause()

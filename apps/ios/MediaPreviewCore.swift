@@ -374,8 +374,15 @@ extension MediaPreviewCache {
       catch { if client == nil { throw error } }
     }
     let key = MediaPreviewKey(identity: owner, asset: asset)
+    guard let client else {
+      // A local miss can return immediately while the ordinary preview
+      // request for the same key is still waiting on the server.
+      guard let thumbnail = try await shared.localThumbnail(for: key, read: { nil }) else {
+        throw MediaPreviewError.unavailable
+      }
+      return try await displayImage(thumbnail)
+    }
     let thumbnail = try await shared.thumbnail(for: key) {
-      guard let client else { throw MediaPreviewError.unavailable }
       return try await client.ownedPreviewBytes(asset: asset, owner: owner)
     }
     return try await displayImage(thumbnail)
