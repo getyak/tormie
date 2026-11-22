@@ -47,7 +47,12 @@ struct LiveCaptureSheet: View {
           Button("Close", systemImage: "xmark") {
             cancelImport(); location.cancel()
             guard writingIsCurrent else { dismiss(); return }
-            Task { if await store.saveWritingDraft() { dismiss() } else { localError = store.error } }
+            Task {
+              guard writingIsCurrent else { return }
+              let saved = await store.saveWritingDraft()
+              guard writingIsCurrent else { return }
+              if saved { dismiss() } else { localError = store.error }
+            }
           }.labelStyle(.iconOnly).disabled(saving || removingAttachment)
         }
         ToolbarItem(placement: .topBarTrailing) {
@@ -56,14 +61,16 @@ struct LiveCaptureSheet: View {
             localError = nil
             saving = true
             Task {
+              defer { saving = false }
+              guard writingIsCurrent else { return }
               let saved: Bool
               if let capture = stagedAttachment {
                 saved = await store.resendCapture(capture, text: store.recordDraft, context: store.recordContext, clearsWritingDraft: true)
               } else { saved = await store.saveRecord() }
+              guard writingIsCurrent else { return }
               if saved { dismiss() } else {
                 localError = store.error
               }
-              saving = false
             }
           } label: {
             if saving { ProgressView() } else { Text("Save") }
@@ -100,15 +107,15 @@ struct LiveCaptureSheet: View {
         .onChange(of: scenePhase) { _, next in if next == .background { location.cancel() } }
         .interactiveDismissDisabled(saving || removingAttachment)
         .onChange(of: store.recordDraft) { _, value in
-          if let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: value, context: store.recordContext) }
+          if writingIsCurrent, let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: value, context: store.recordContext) }
         }
         .onChange(of: store.recordContext.place) { _, _ in
-          if let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: store.recordDraft, context: store.recordContext) }
+          if writingIsCurrent, let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: store.recordDraft, context: store.recordContext) }
         }
         .onDisappear {
           cancelImport(); location.cancel()
           guard writingIsCurrent else { return }
-          Task { await store.saveWritingDraft() }
+          Task { if writingIsCurrent { await store.saveWritingDraft() } }
           if let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: store.recordDraft, immediate: true, context: store.recordContext) }
         }
     }
@@ -174,7 +181,7 @@ struct LiveCaptureSheet: View {
   }
   @ViewBuilder private func attachmentPreview(_ media: ChatMediaDraft, index: Int, height: CGFloat) -> some View {
     if media.kind == "image" {
-      ChatLocalImage(store: store, media: media, height: height, opensViewer: true)
+      ChatLocalImage(store: store, media: media, height: height, opensViewer: !importing && !saving && !removingAttachment)
         .accessibilityIdentifier(index == 0 ? "record-attached-photo" : "record-attached-photo-\(index + 1)")
         .overlay(alignment: .topTrailing) { removeAttachmentButton(media, index: index) }
     } else {

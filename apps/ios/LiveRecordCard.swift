@@ -153,7 +153,7 @@ struct LiveRecordRow: View {
   // Content leads; original audio and recovery remain directly reachable.
   private var recordContent: some View {
     VStack(alignment: .leading, spacing: 6) {
-      if !record.text.isEmpty { originalText }
+      if !record.text.isEmpty { originalText.padding(.bottom, audioAsset == nil ? 0 : 4) }
       attachedWords
       if let audioAsset {
         ChatAudioPlayer(client: client, asset: audioAsset, owner: identity, durationHint: record.meta?.audioDurationSeconds, compact: true)

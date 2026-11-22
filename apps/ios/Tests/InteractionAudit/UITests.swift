@@ -2670,32 +2670,44 @@ import XCTest
     let offer = app.buttons["screenshot-share-suggestion"]
     let shareBar = app.navigationBars["Share"]
     let export = app.buttons["share-card-export"]
+    let caption = "SYNTHETIC share while the photo loads."
+    let sharedNote = app.images.matching(NSPredicate(format: "label == %@", caption)).firstMatch
     let menu = app.buttons["record-more-" + id]
     XCTAssertTrue(menu.waitForExistence(timeout: 10))
     XCTAssertTrue(event.waitForExistence(timeout: 5))
     event.tap()
     XCTAssertTrue(offer.waitForExistence(timeout: 4))
     XCTAssertFalse(shareBar.exists, "A screenshot must wait for an explicit share action")
+    let choosesRecord = offer.label == "Share a note"
+    if !choosesRecord { XCTAssertEqual(offer.label, "Share card") }
     offer.tap()
-    let visibleNote = app.buttons["SYNTHETIC share while the photo loads."]
-    if visibleNote.waitForExistence(timeout: 2) { visibleNote.tap() }
+    if choosesRecord {
+      let visibleNote = app.buttons[caption]
+      XCTAssertTrue(visibleNote.waitForExistence(timeout: 3))
+      visibleNote.tap()
+    }
     XCTAssertTrue(export.waitForExistence(timeout: 5))
+    XCTAssertTrue(sharedNote.waitForExistence(timeout: 5))
     shareBar.buttons["Done"].tap()
     menu.tap()
     let original = app.buttons["record-focus-original"]
     XCTAssertTrue(original.waitForExistence(timeout: 5))
     event.tap()
     XCTAssertTrue(offer.waitForExistence(timeout: 4))
+    waitLabel(offer, "Share card")
     offer.tap()
     XCTAssertTrue(export.waitForExistence(timeout: 5))
+    XCTAssertTrue(sharedNote.waitForExistence(timeout: 5))
     shareBar.buttons["Done"].tap()
     original.tap()
     XCTAssertTrue(app.navigationBars["Original record"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["record-detail-share"].isEnabled)
     event.tap()
     XCTAssertTrue(offer.waitForExistence(timeout: 4))
+    waitLabel(offer, "Share card")
     offer.tap()
     XCTAssertTrue(export.waitForExistence(timeout: 5))
+    XCTAssertTrue(sharedNote.waitForExistence(timeout: 5))
   }
 
   func test51ShareBeforePhotoLoadsAndReuseItAfterRelaunch() {

@@ -610,7 +610,9 @@ struct AccountWorkspace: View {
       captureAttachmentDestination = nil; recentCaptureDraft = nil; capturePickerOwner = nil; preparingCapturePhoto = false
     }
     .onChange(of: tab) { old, new in if old != new { focusedRecord = nil } }
-    .onChange(of: store.writingSessionID) { _, _ in recordShare = nil }
+    .onChange(of: store.writingSessionID) { _, _ in
+      recordShare = nil; focusedRecord = nil; focusedIdentity = nil
+    }
     .onDisappear { controls.restoreDock?.cancel(); voiceStartTask?.cancel(); voiceCapture.stop(); chatVoice.interrupt(); store.setChatVoiceActive(false) }
   }
   @ViewBuilder private func workspaceSheet(_ item: WorkspaceSheet) -> some View {
