@@ -513,19 +513,12 @@ struct AccountWorkspace: View {
     return try await store.recordPhotoBytes(asset, owner: owner)
   }
   private var workspacePresentation: some View {
-    let owner = focusedIdentity, session = store.writingSessionID
-    return workspaceNavigation.tint(liveInk)
+    workspaceNavigation.tint(liveInk)
     .overlay(alignment: .bottom) {
       RecordTrashFeedback(store: store, onOpenTrash: { sheet = .trash }).padding(.horizontal, 16).padding(.bottom, 82)
     }
     .allowsHitTesting(focusedRecord == nil).accessibilityHidden(focusedRecord != nil)
     .overlay { recordFocusOverlay.allowsHitTesting(focusedRecord != nil).accessibilityHidden(focusedRecord == nil) }
-    .modifier(ScreenshotShareSuggestion(enabled: canSuggestScreenshotShare && focusedRecord != nil,
-      session: store.writingSessionID, surface: focusedRecord?.id ?? "", bottomInset: 20,
-      records: {
-        guard focusedIdentity == store.identity, let focusedRecord else { return [] }
-        return [focusedRecord.record]
-      }, share: { presentShare($0, owner: owner, session: session) }))
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
     .environment(\.selectRecordTag, { tag in
       stopVoiceForNavigation()
@@ -662,7 +655,8 @@ struct AccountWorkspace: View {
           onDelete: store.supportsRecordTrash ? {
             closeFocusedRecord()
             Task { await store.deleteRecord(item.record, owner: owner) }
-          } : nil, deletionBusy: store.recordTrashBusy.contains(item.id))
+          } : nil, deletionBusy: store.recordTrashBusy.contains(item.id),
+          screenshotSession: canSuggestScreenshotShare ? session : nil)
           .onChange(of: store.voiceTextState(for: item.record)) { old, next in
             if old == .inProgress, next == .idle, focusedRecord?.id == item.id,
               let updated = store.records.first(where: { $0.id == item.id }), updated.version > item.record.version {
@@ -1169,7 +1163,7 @@ struct RecordShareRequest: Identifiable {
 /// to offer a fresh share card for the notes visible when it was taken.
 struct ScreenshotShareSuggestion: ViewModifier {
   let enabled: Bool
-  let session: UUID
+  let session: UUID?
   let surface: String
   let bottomInset: CGFloat
   let records: () -> [ServiceRecord]
@@ -1182,7 +1176,7 @@ struct ScreenshotShareSuggestion: ViewModifier {
 
   private struct Suggestion: Identifiable {
     let id = UUID()
-    let session: UUID
+    let session: UUID?
     let surface: String
     let records: [ServiceRecord]
   }

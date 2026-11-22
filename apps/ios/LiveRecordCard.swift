@@ -276,6 +276,7 @@ struct FocusedRecordView: View {
   var onShare: (ShareCardDocument) -> Void
   var onDelete: (() -> Void)? = nil
   var deletionBusy = false
+  var screenshotSession: UUID? = nil
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.sharedVoiceJobsEnabled) private var sharedJobs
@@ -317,7 +318,10 @@ struct FocusedRecordView: View {
           .frame(maxWidth: 540).frame(maxWidth: .infinity, maxHeight: .infinity)
           .shadow(color: .black.opacity(0.08), radius: 24, y: 8)
       }.foregroundStyle(.primary)
-    }.accessibilityElement(children: .contain)
+    }.modifier(ScreenshotShareSuggestion(enabled: screenshotSession != nil,
+      session: screenshotSession, surface: item.id, bottomInset: 20,
+      records: { [item.record] }, share: onShare))
+      .accessibilityElement(children: .contain)
       .accessibilityAddTraits(.isModal)
       .accessibilityIdentifier("record-focus")
       .accessibilityAction(.escape, onClose)
