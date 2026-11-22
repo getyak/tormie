@@ -2602,7 +2602,9 @@ import XCTest
     snapshot("saved-local-photo")
     let menu = app.buttons["record-more-" + id]
     menu.tap()
-    app.buttons["Share"].tap()
+    let share = app.buttons["Share"]
+    XCTAssertTrue(share.waitForExistence(timeout: 5), "A thumbnail must not steal the record menu's tap")
+    share.tap()
     let export = app.buttons["share-card-export"]
     let photoReady = NSPredicate(format: "enabled == true AND label == %@", "Share image")
     XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: photoReady, object: export)], timeout: 8), .completed,

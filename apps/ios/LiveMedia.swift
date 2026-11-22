@@ -85,6 +85,7 @@ struct LiveImagePreview: View {
       }
     }.frame(maxWidth: .infinity).frame(height: fittedHeight)
       .clipShape(RoundedRectangle(cornerRadius: 12))
+      .contentShape(Rectangle())
       .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { availableWidth = max(1, $0) }
       .gesture(TapGesture().onEnded { activatePreview() }, including: opensViewer || canRetry ? .all : .none)
       .fullScreenCover(item: $photoPresentation) { PhotoViewer(image: $0.image) }
