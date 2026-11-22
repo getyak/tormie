@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Synthetic-only HTTP boundary fixture for the native REST client."""
+import hashlib
 import json
 import sys
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler
 from fixture_server import LoopbackHTTPServer
 from urllib.parse import urlsplit, parse_qs
@@ -237,8 +239,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(409, {"error": {"code": "version_conflict", "message": "This record changed. Your draft is unchanged."}})
         return self.reply(200, {"record": dict(RECORD, text=value["text"], version=RECORD["version"]+1)})
     def do_POST(self):
-        value = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         path = urlsplit(self.path).path
+        if self.headers.get("Authorization") == "Bearer synthetic-photo-staging":
+            return self.photo_note(path, body)
+        value = json.loads(body or b"{}")
         if path == "/api/v1/auth/email/login":
             if value.get("password") != " pass " or value.get("client") != "native":
                 return self.reply(422, {"error": {"code": "invalid", "message": "Password or native client was changed."}})
@@ -260,6 +265,37 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(422, {"error": {"code": "invalid", "message": "Exact source snapshot or AI choice changed."}})
             return self.reply(200, {"message": dict(MESSAGE, id=value["id"], role="user", text=value.get("text", "")), "run": {"id": "run-1", "status": "not_requested"}})
         return self.reply(404, {"error": {"code": "not_found", "message": "Not found."}})
+
+    def photo_note(self, path, body):
+        if not hasattr(self.server, "photo_uploads"):
+            self.server.photo_uploads = {}
+            self.server.photo_assets = {}
+        if path == "/api/v1/assets":
+            filename = self.headers.get("X-Filename")
+            checksum = hashlib.sha256(body).hexdigest()
+            key = self.headers.get("Idempotency-Key")
+            if not key or checksum != self.headers.get("X-Content-SHA256"):
+                return self.reply(422, {"error": {"message": "Synthetic photo lost its checksum or stable identity."}})
+            attempts = self.server.photo_uploads
+            attempts[filename] = attempts.get(filename, 0) + 1
+            if filename == "synthetic-last.png" and attempts[filename] == 1:
+                return self.reply(503, {"error": {"message": "Synthetic outage during third photo upload."}})
+            asset = self.server.photo_assets.setdefault(key, {"id": str(uuid.uuid4()), "filename": filename,
+                "sha256": checksum, "mime_type": self.headers.get("Content-Type"), "size_bytes": len(body)})
+            return self.reply(201, {"asset": asset})
+        if path == "/api/v1/records":
+            value = json.loads(body)
+            assets = value.get("assets", [])
+            filenames = [asset.get("filename") for asset in assets]
+            expected = ["synthetic-first.png", "synthetic-middle.png", "synthetic-last.png"]
+            if (filenames != expected or self.server.photo_uploads != dict(zip(expected, [1, 1, 2]))
+                    or value.get("text") != "  Synthetic photo note\n"
+                    or self.headers.get("Idempotency-Key", "").lower() != value.get("id", "missing")):
+                return self.reply(422, {"error": {"message": "Synthetic photo note order, uploads or identity changed."}})
+            record = dict(RECORD, id=value["id"], text=value["text"], kind="image", version=1,
+                          assets=assets, meta=value["meta"])
+            return self.reply(201, {"record": record})
+        return self.reply(404, {"error": {"message": "Synthetic photo route unavailable."}})
 print("Native HTTP fixture: imports ready; binding loopback.", file=sys.stderr, flush=True)
 server = LoopbackHTTPServer(("127.0.0.1", 0), Handler)
 with open(sys.argv[1], "w") as handle:

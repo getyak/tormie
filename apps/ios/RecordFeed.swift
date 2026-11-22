@@ -13,8 +13,9 @@ extension ServiceRecord {
 extension QueuedCapture {
   var presentsInRecordFeed: Bool { kind != "audio" && kind != "video" }
   var localRecord: ServiceRecord {
-    ServiceRecord(id: id.uuidString.lowercased(), text: text, kind: kind ?? "text",
-      capturedAt: createdAt, version: 0, assets: (localMedia?.previewAsset ?? asset).map { [$0] },
+    let originals = recordOriginals.map(\.previewAsset)
+    return ServiceRecord(id: id.uuidString.lowercased(), text: text, kind: kind ?? "text",
+      capturedAt: createdAt, version: 0, assets: originals.isEmpty ? asset.map { [$0] } : originals,
       meta: RecordMetadata(captureContext: captureContext, timezone: timezone))
   }
 }

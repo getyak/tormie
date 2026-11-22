@@ -390,7 +390,7 @@ struct AccountWorkspace: View {
   @State private var editingRecord: ServiceRecord?
   @State private var focusedRecord: RecordCardItem?
   @State private var focusedIdentity: WorkspaceIdentity?
-  @State private var recordShare: ShareCardDocument?
+  @State private var recordShare: RecordShareRequest?
   @State private var editingCapture: CaptureEditSelection?
   @State private var voiceCapture = VoiceCapture()
   @State private var chatVoice = ChatVoiceController()
@@ -418,10 +418,18 @@ struct AccountWorkspace: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
+  private var canSuggestScreenshotShare: Bool {
+    tab == 0 && store.identity != nil && !voiceActive && sheet == nil && editingRecord == nil
+      && editingCapture == nil && systemCaptureSheet == nil && remindedRecord == nil
+      && !showSystemRecording && !showCaptureAttachments && !reviewVoice
+      && store.selectedRecord == nil && recordShare == nil
+  }
   private var workspaceNavigation: some View {
-    NavigationStack {
+    let owner = store.identity, session = store.writingSessionID
+    return NavigationStack {
       WorkspacePager(selection: Binding(get: { tab }, set: { changePage($0) }), reduceMotion: reduceMotion) {
         LiveRecords(store: store, isActive: tab == 0,
+          screenshotSharingEnabled: canSuggestScreenshotShare && focusedRecord == nil,
           onReference: reference,
           onOpen: { record in Task { await store.open(record) } },
           onEdit: { record in
@@ -434,7 +442,7 @@ struct AccountWorkspace: View {
           },
           onShareLocal: { document in
             stopVoiceForNavigation()
-            recordShare = document
+            presentShare(document, owner: owner, session: session)
           },
           onScrollGeometry: scrollGeometry,
           onScrollActivity: scrollActivity, onReturnLatest: restoreControls)
@@ -505,12 +513,19 @@ struct AccountWorkspace: View {
     return try await store.recordPhotoBytes(asset, owner: owner)
   }
   private var workspacePresentation: some View {
-    workspaceNavigation.tint(liveInk)
+    let owner = focusedIdentity, session = store.writingSessionID
+    return workspaceNavigation.tint(liveInk)
     .overlay(alignment: .bottom) {
       RecordTrashFeedback(store: store, onOpenTrash: { sheet = .trash }).padding(.horizontal, 16).padding(.bottom, 82)
     }
     .allowsHitTesting(focusedRecord == nil).accessibilityHidden(focusedRecord != nil)
     .overlay { recordFocusOverlay.allowsHitTesting(focusedRecord != nil).accessibilityHidden(focusedRecord == nil) }
+    .modifier(ScreenshotShareSuggestion(enabled: canSuggestScreenshotShare && focusedRecord != nil,
+      session: store.writingSessionID, surface: focusedRecord?.id ?? "", bottomInset: 20,
+      records: {
+        guard focusedIdentity == store.identity, let focusedRecord else { return [] }
+        return [focusedRecord.record]
+      }, share: { presentShare($0, owner: owner, session: session) }))
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
     .environment(\.selectRecordTag, { tag in
       stopVoiceForNavigation()
@@ -539,10 +554,11 @@ struct AccountWorkspace: View {
     }) { SystemRecordingView(requestedID: systemRecordingID, startImmediately: startSystemRecording,
       foreground: { systemVoiceFallback = true; showSystemRecording = false }) }
     .sheet(item: $store.selectedRecord, onDismiss: { consumePendingEntry() }) { record in LiveRecordDetail(store: store, record: record) }
-    .sheet(item: $recordShare) { document in
-      let owner = store.identity, session = store.writingSessionID
-      ShareCardStudio(document: document, client: store.client, owner: owner,
-        isCurrent: { store.identity == owner && store.writingSessionID == session })
+    .sheet(item: $recordShare) { request in
+      if request.isCurrent(in: store) {
+        ShareCardStudio(document: request.document, client: store.client, owner: request.owner,
+          isCurrent: { request.isCurrent(in: store) })
+      }
     }
     .sheet(isPresented: $showCaptureAttachments, onDismiss: {
       guard capturePickerOwner == store.identity else {
@@ -583,7 +599,8 @@ struct AccountWorkspace: View {
   var body: some View {
     workspaceCaptureLifecycle.onChange(of: scenePhase) { _, next in
       store.setChatVoiceActive(next == .active && tab == 1)
-      if next != .active { stopVoiceForNavigation(); focusedRecord = nil; Task { await store.saveWritingDraft() } }
+      if next != .active { stopVoiceForNavigation(); Task { await store.saveWritingDraft() } }
+      if next == .background { focusedRecord = nil }
     }
     .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
     .onChange(of: voiceOver) { _, _ in restoreControls() }
@@ -593,6 +610,7 @@ struct AccountWorkspace: View {
       captureAttachmentDestination = nil; recentCaptureDraft = nil; capturePickerOwner = nil; preparingCapturePhoto = false
     }
     .onChange(of: tab) { old, new in if old != new { focusedRecord = nil } }
+    .onChange(of: store.writingSessionID) { _, _ in recordShare = nil }
     .onDisappear { controls.restoreDock?.cancel(); voiceStartTask?.cancel(); voiceCapture.stop(); chatVoice.interrupt(); store.setChatVoiceActive(false) }
   }
   @ViewBuilder private func workspaceSheet(_ item: WorkspaceSheet) -> some View {
@@ -628,6 +646,7 @@ struct AccountWorkspace: View {
   }
   @ViewBuilder private var recordFocusOverlay: some View {
       if let item = focusedRecord, let owner = focusedIdentity, owner == store.identity {
+        let session = store.writingSessionID
         FocusedRecordView(item: item, client: store.client, identity: owner,
           onClose: closeFocusedRecord,
           onReference: { closeFocusedRecord(); reference(item.record) },
@@ -637,7 +656,7 @@ struct AccountWorkspace: View {
             guard store.identity == owner else { return false }
             return await store.transcribeSavedVoice(item.record, requestID: request)
           }, transcriptionState: store.voiceTextState(for: item.record),
-          onShare: { payload in if store.identity == owner { recordShare = payload } },
+          onShare: { presentShare($0, owner: owner, session: session) },
           onDelete: store.supportsRecordTrash ? {
             closeFocusedRecord()
             Task { await store.deleteRecord(item.record, owner: owner) }
@@ -653,6 +672,11 @@ struct AccountWorkspace: View {
   }
   private func closeFocusedRecord() {
     withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .smooth(duration: 0.22)) { focusedRecord = nil }
+  }
+  private func presentShare(_ document: ShareCardDocument, owner: WorkspaceIdentity?, session: UUID) {
+    guard let owner else { return }
+    let request = RecordShareRequest(document: document, owner: owner, session: session)
+    if request.isCurrent(in: store) { recordShare = request }
   }
   private var workspaceHeader: some View {
     GlassEffectContainer(spacing: 12) {
@@ -956,6 +980,7 @@ struct WorkspaceStatus: View {
 struct LiveRecords: View {
   @Bindable var store: WorkspaceStore
   var isActive = true
+  var screenshotSharingEnabled = false
   var onReference: (ServiceRecord) -> Void
   var onOpen: (ServiceRecord) -> Void
   var onEdit: (ServiceRecord) -> Void = { _ in }
@@ -972,6 +997,7 @@ struct LiveRecords: View {
   @State private var paging = RecordPagingTracker()
   @State private var returnRecordID: String?
   @State private var replyContext: RecordReplyContext?
+  @State private var visibleIDs: Set<String> = []
   @Environment(\.selectRecordTag) private var selectTag
   private var scope: RecordTagScope { store.recordTagScope }
   private var feed: RecordFeedSnapshot { scope.selectedTag == nil ? store.recordFeed : scope.snapshot }
@@ -1017,6 +1043,15 @@ struct LiveRecords: View {
               onRetryTranscription: { request in await store.transcribeSavedVoice(item.record, requestID: request) },
               transcriptionState: store.voiceTextState(for: item.record),
               localActions: isLocal ? localActions(for: item, native: localNotes) : nil)
+              .onGeometryChange(for: Bool.self, of: { geometry in
+                guard let bounds = geometry.bounds(of: .scrollView(axis: .vertical)) else { return false }
+                let frame = geometry.frame(in: .scrollView(axis: .vertical))
+                let viewport = CGRect(origin: .zero, size: bounds.size).inset(by: UIEdgeInsets(top: 48, left: 0, bottom: 64, right: 0))
+                return frame.intersection(viewport).height >= min(44, frame.height) && frame.height > 0
+              }) { visible in
+                if visible { visibleIDs.insert(item.id) } else { visibleIDs.remove(item.id) }
+              }
+              .onDisappear { visibleIDs.remove(item.id) }
               // ForEach already supplies the stable record ID. An additional
               // row ID forces List to discover IDs through the row content.
               .task(id: !isLocal && isActive && scope.selectedTag == nil) {
@@ -1098,6 +1133,10 @@ struct LiveRecords: View {
         }.padding(.trailing, 20).padding(.bottom, 88)
       }
     }
+    .modifier(ScreenshotShareSuggestion(enabled: screenshotSharingEnabled && replyContext == nil,
+      session: store.writingSessionID, surface: scope.selectedTag ?? "", bottomInset: 92,
+      records: { rows.filter { visibleIDs.contains($0.id) }.map(\.record) },
+      share: onShareLocal))
   }
   private func localActions(for item: RecordCardItem, native: [QueuedCapture]) -> LocalRecordActions? {
     guard let id = UUID(uuidString: item.id) else { return nil }
@@ -1114,6 +1153,107 @@ struct LiveRecords: View {
       retry: systemCapture.failedID == id ? { systemCapture.retryPending(immediately: true) } : nil)
   }
 }
+struct RecordShareRequest: Identifiable {
+  let document: ShareCardDocument
+  let owner: WorkspaceIdentity
+  let session: UUID
+  var id: UUID { document.id }
+
+  @MainActor func isCurrent(in store: WorkspaceStore) -> Bool {
+    store.identity == owner && store.writingSessionID == session
+  }
+}
+
+/// The system owns the screenshot and its editor. Use the notification only
+/// to offer a fresh share card for the notes visible when it was taken.
+struct ScreenshotShareSuggestion: ViewModifier {
+  let enabled: Bool
+  let session: UUID
+  let surface: String
+  let bottomInset: CGFloat
+  let records: () -> [ServiceRecord]
+  let share: (ShareCardDocument) -> Void
+  @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.timeZone) private var timeZone
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+  @State private var suggestion: Suggestion?
+  @State private var choosing = false
+
+  private struct Suggestion: Identifiable {
+    let id = UUID()
+    let session: UUID
+    let surface: String
+    let records: [ServiceRecord]
+  }
+
+  func body(content: Content) -> some View {
+    content.overlay(alignment: .bottomTrailing) {
+      if let suggestion, isCurrent(suggestion) {
+        HStack(spacing: 0) {
+          Button {
+            if suggestion.records.count == 1, let record = suggestion.records.first {
+              open(record, from: suggestion)
+            } else { choosing = true }
+          } label: {
+            Label(suggestion.records.count == 1 ? "Share card" : "Share a note",
+              systemImage: "square.and.arrow.up")
+              .font(.subheadline.weight(.semibold))
+              .padding(.horizontal, 12).frame(minHeight: 44)
+          }.accessibilityIdentifier("screenshot-share-suggestion")
+            .confirmationDialog("Choose a note", isPresented: $choosing, titleVisibility: .visible) {
+              ForEach(suggestion.records) { record in
+                Button(choiceLabel(record)) { open(record, from: suggestion) }
+              }
+              Button("Cancel", role: .cancel) {}
+            }
+          Button("Dismiss sharing suggestion", systemImage: "xmark") { clear() }
+            .labelStyle(.iconOnly).frame(width: 44, height: 44)
+        }.buttonStyle(.plain).foregroundStyle(.primary)
+          .background(.regularMaterial, in: Capsule())
+          .overlay { Capsule().strokeBorder(.primary.opacity(0.12)) }
+          .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+          .padding(.horizontal, 16).padding(.bottom, bottomInset)
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in
+      guard enabled, !choosing, scenePhase != .background else { return }
+      let candidates = records().filter { ShareCardDocument.record($0).hasContent }
+      if !candidates.isEmpty {
+        suggestion = Suggestion(session: session, surface: surface, records: candidates)
+      }
+    }
+    .task(id: scenePhase == .active && !voiceOver && !choosing ? suggestion?.id : nil) {
+      guard scenePhase == .active, !voiceOver, !choosing, let id = suggestion?.id else { return }
+      do { try await Task.sleep(for: .seconds(10)) } catch { return }
+      if suggestion?.id == id { clear() }
+    }
+    .onChange(of: scenePhase) { _, next in if next == .background { clear() } }
+    .onChange(of: enabled) { _, next in if !next { clear() } }
+    .onChange(of: session) { _, _ in clear() }
+    .onChange(of: surface) { _, _ in clear() }
+  }
+
+  private func isCurrent(_ offer: Suggestion) -> Bool {
+    enabled && offer.session == session && offer.surface == surface
+  }
+
+  private func open(_ record: ServiceRecord, from offer: Suggestion) {
+    guard isCurrent(offer), suggestion?.id == offer.id else { return }
+    clear()
+    share(.record(record))
+  }
+
+  private func clear() { suggestion = nil; choosing = false }
+
+  private func choiceLabel(_ record: ServiceRecord) -> String {
+    let line = record.text.split(whereSeparator: \.isNewline)
+      .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+    if let line { return String(line.prefix(54)) + (line.count > 54 ? "…" : "") }
+    return RecordTimestamp.date(record.capturedAt).map { "Photo note · " + RecordTimestamp.cardLabel($0, timeZone: timeZone) }
+      ?? "Photo note"
+  }
+}
+
 private struct PendingRecordSection: View {
   @Bindable var store: WorkspaceStore
   var body: some View {

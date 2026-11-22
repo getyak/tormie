@@ -174,6 +174,7 @@ enum CaptureRoute: String, Codable, Sendable {
   case resolve, records, library
 }
 struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
+  static let maximumRecordPhotos = 9
   var id = UUID()
   var text: String
   var createdAt: String
@@ -194,6 +195,15 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   var captureContext: RecordCaptureContext? = nil
   // Old queue entries have no route and keep using the original Records API.
   var route: CaptureRoute? = nil
+  // The first original retains the legacy field used by voice and video drafts.
+  var additionalMedia: [ChatMediaDraft]? = nil
+  var recordOriginals: [ChatMediaDraft] {
+    get { (localMedia.map { [$0] } ?? []) + (additionalMedia ?? []) }
+    set {
+      localMedia = newValue.first
+      additionalMedia = newValue.count > 1 ? Array(newValue.dropFirst()) : nil
+    }
+  }
   func canUndo(at now: Date) -> Bool { localMedia != nil && notBefore.map { $0 != .distantFuture && now < $0 } == true }
 }
 struct CaptureOutbox: Codable, Sendable {

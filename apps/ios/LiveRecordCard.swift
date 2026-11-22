@@ -48,8 +48,8 @@ struct LiveRecordRow: View {
   @Environment(\.sharedVoiceJobsEnabled) private var sharedJobs
   private var record: ServiceRecord { item.record }
   private var canExpand: Bool { overflows || item.preview.hasOmittedText || item.attachedTranscriptPreview?.hasOmittedText == true }
-  private var imageAsset: ServiceAsset? {
-    record.assets?.first { $0.mimeType?.lowercased().hasPrefix("image/") == true }
+  private var imageAssets: [ServiceAsset] {
+    (record.assets ?? []).filter { $0.mimeType?.lowercased().hasPrefix("image/") == true }
   }
   private var audioAsset: ServiceAsset? { record.assets?.first { $0.mimeType?.lowercased().hasPrefix("audio/") == true } }
   private var attachmentName: String {
@@ -153,29 +153,17 @@ struct LiveRecordRow: View {
   // Content leads; original audio and recovery remain directly reachable.
   private var recordContent: some View {
     VStack(alignment: .leading, spacing: 6) {
+      if !record.text.isEmpty { originalText }
+      attachedWords
       if let audioAsset {
-        if !record.text.isEmpty { originalText.padding(.bottom, 4) }
-        attachedWords
         ChatAudioPlayer(client: client, asset: audioAsset, owner: identity, durationHint: record.meta?.audioDurationSeconds, compact: true)
         if record.meta?.transcriptionFailed == true || transcriptionState != .idle {
           transcriptionRecovery
         }
-      } else if !record.text.isEmpty {
-        if let imageAsset {
-          HStack(alignment: .top, spacing: 12) {
-            originalText
-            LiveImagePreview(client: client, identity: identity, asset: imageAsset,
-              height: 76, compact: true, opensViewer: true).frame(width: 96)
-              .accessibilityIdentifier("record-image-" + record.id)
-          }
-        } else { originalText }
       }
-      if audioAsset == nil { attachedWords }
-      if let imageAsset, record.text.isEmpty {
-        LiveImagePreview(client: client, identity: identity, asset: imageAsset, height: 340, adaptive: true, opensViewer: true)
-          .accessibilityIdentifier("record-image-" + record.id)
-      }
-      if audioAsset == nil && imageAsset == nil && (record.kind != "text" || !(record.assets ?? []).isEmpty) {
+      RecordPhotoGroup(client: client, identity: identity, assets: imageAssets, recordID: record.id,
+        maximumHeight: showsFullText ? 360 : 260)
+      if audioAsset == nil && imageAssets.isEmpty && (record.kind != "text" || !(record.assets ?? []).isEmpty) {
         Label(attachmentName, systemImage: attachmentSymbol)
           .font(record.text.isEmpty ? .body : .caption).foregroundStyle(.secondary)
           .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)

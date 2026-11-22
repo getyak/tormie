@@ -868,10 +868,15 @@ struct ServiceClient: Sendable {
       "kind": capture.kind ?? "text", "captured_at": capture.createdAt,
       "meta": metadata,
     ]
+    let extraOriginals = capture.additionalMedia ?? []
+    let extraAssets = extraOriginals.compactMap(\.asset)
+    guard extraAssets.count == extraOriginals.count, extraAssets.isEmpty || capture.asset != nil else {
+      throw WorkspaceError.invalidResponse
+    }
     if let asset = capture.asset {
       let encoder = JSONEncoder()
       encoder.keyEncodingStrategy = .convertToSnakeCase
-      value["assets"] = [try JSONSerialization.jsonObject(with: encoder.encode(asset))]
+      value["assets"] = try JSONSerialization.jsonObject(with: encoder.encode([asset] + extraAssets))
     }
     return try json(value)
   }

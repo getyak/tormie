@@ -13,6 +13,7 @@ struct LiveImagePreview: View {
   var height: CGFloat = 160
   var compact = false
   var adaptive = false
+  var cropsThumbnail = false
   var opensViewer = false
   var alignment: Alignment = .center
   var reloadToken = 0
@@ -50,8 +51,15 @@ struct LiveImagePreview: View {
     ZStack(alignment: alignment) {
       if !adaptive || currentImage == nil { Color(.tertiarySystemFill) }
       if let image = currentImage {
-        Image(uiImage: image).resizable().scaledToFit()
-          .transition(.opacity)
+        if cropsThumbnail {
+          GeometryReader { geometry in
+            Image(uiImage: image).resizable().scaledToFill()
+              .frame(width: geometry.size.width, height: geometry.size.height)
+              .clipped()
+          }.transition(.opacity)
+        } else {
+          Image(uiImage: image).resizable().scaledToFit().transition(.opacity)
+        }
       } else if currentFailure {
         VStack(spacing: 6) {
           Image(systemName: "photo.badge.exclamationmark").font(.title3)
@@ -106,5 +114,58 @@ struct LiveImagePreview: View {
         onFailure?()
       }
     }
+  }
+}
+
+/// The feed shows a contact sheet. Opening the group replaces thumbnails
+/// with uncropped images, each with its own zoomable viewer.
+struct RecordPhotoGroup: View {
+  let client: ServiceClient?
+  let identity: WorkspaceIdentity?
+  let assets: [ServiceAsset]
+  let recordID: String
+  var maximumHeight: CGFloat = 260
+  @State private var expanded = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @ScaledMetric(relativeTo: .body) private var thumbnailHeight: CGFloat = 78
+
+  var body: some View {
+    if !assets.isEmpty {
+      VStack(alignment: .leading, spacing: 6) {
+        if assets.count == 1 || expanded {
+          LazyVStack(alignment: .leading, spacing: 10) {
+            ForEach(assets) { asset in
+              LiveImagePreview(client: client, identity: identity, asset: asset, height: maximumHeight,
+                adaptive: true, opensViewer: true, alignment: .leading)
+                .accessibilityIdentifier(imageIdentifier(asset))
+            }
+          }
+        } else {
+          HStack(spacing: 6) {
+            ForEach(assets.prefix(3)) { asset in
+              LiveImagePreview(client: client, identity: identity, asset: asset,
+                height: min(thumbnailHeight, 110), compact: true, cropsThumbnail: true, opensViewer: true)
+                .accessibilityIdentifier(imageIdentifier(asset))
+            }
+          }
+        }
+        if assets.count > 1 {
+          Button {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded.toggle() }
+          } label: {
+            Label(expanded ? "Collapse photos" : "\(assets.count) photos",
+              systemImage: expanded ? "chevron.up" : "chevron.down")
+              .font(.footnote.weight(.medium))
+              .frame(minHeight: 44, alignment: .leading)
+          }.buttonStyle(.plain).foregroundStyle(.secondary)
+            .accessibilityHint(expanded ? "Show compact thumbnails" : "Show all photos at their original proportions")
+            .accessibilityIdentifier("record-photo-group-" + recordID)
+        }
+      }.onChange(of: recordID) { _, _ in expanded = false }
+    }
+  }
+
+  private func imageIdentifier(_ asset: ServiceAsset) -> String {
+    "record-image-" + recordID + (asset.id == assets.first?.id ? "" : "-" + asset.id)
   }
 }

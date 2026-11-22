@@ -236,13 +236,14 @@ import XCTest
     control("space-agent", ["enabled": false])
     app.terminate()
   }
-  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: Bool = false, systemJournal: Bool = false, systemShareID: String? = nil) {
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: Bool = false, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false) {
     print("Audit harness phase: \(phase)")
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
     app.launchEnvironment["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] = resetCaptureShortcuts ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_IMPORT_PHOTO"] = importPhoto ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_SYSTEM_JOURNAL"] = systemJournal ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_SYSTEM_SHARE_ID"] = systemShareID
+    app.launchEnvironment["TORMIE_QA_SCREENSHOT_EVENT"] = screenshotEvent ? "1" : "0"
     app.launch()
     if voice { XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 20)) }
     else {
@@ -2571,9 +2572,11 @@ import XCTest
     app.buttons["capture-shortcut-write"].tap()
     let editor = app.textViews["record-draft"]
     let photo = app.descendants(matching: .any)["record-attached-photo"].firstMatch
+    let portrait = app.descendants(matching: .any)["record-attached-photo-2"].firstMatch
     let tools = app.buttons["record-insert-image"]
     XCTAssertTrue(editor.waitForExistence(timeout: 5))
     XCTAssertTrue(photo.waitForExistence(timeout: 8))
+    XCTAssertTrue(portrait.waitForExistence(timeout: 8))
     editor.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
     editor.typeText(caption)
@@ -2592,6 +2595,9 @@ import XCTest
     let id = String(pending.identifier.dropFirst("pending-record-".count))
     let preview = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label == %@",
       "record-image-" + id, "Image preview")).firstMatch
+    let group = app.buttons["record-photo-group-" + id]
+    XCTAssertTrue(group.waitForExistence(timeout: 5))
+    waitLabel(group, "2 photos")
     XCTAssertTrue(preview.waitForExistence(timeout: 5), "The record shows its photo while its write is held")
     snapshot("saved-local-photo")
     let menu = app.buttons["record-more-" + id]
@@ -2606,6 +2612,7 @@ import XCTest
     launch(requireFirstFixture: false)
     XCTAssertTrue(app.descendants(matching: .any)["pending-record-" + id].firstMatch.waitForExistence(timeout: 8))
     XCTAssertTrue(preview.waitForExistence(timeout: 5), "Relaunch restores the local original")
+    XCTAssertTrue(group.waitForExistence(timeout: 5))
     let statusURL = URL(string: (config["origin"] as! String) + "/qa/capture-status")!
     let (beforeBytes, _) = try await URLSession.shared.data(from: statusURL)
     let before = try XCTUnwrap(JSONSerialization.jsonObject(with: beforeBytes) as? [String: Any])
@@ -2617,6 +2624,9 @@ import XCTest
     XCTAssertTrue(confirmed.waitForExistence(timeout: 15), "The same card ID appears after acknowledgement")
     XCTAssertFalse(pending.exists)
     XCTAssertTrue(preview.waitForExistence(timeout: 5), "The image stays available with the remote asset endpoint blocked")
+    XCTAssertTrue(group.waitForExistence(timeout: 5))
+    group.tap()
+    waitLabel(group, "Collapse photos")
     let (afterBytes, _) = try await URLSession.shared.data(from: statusURL)
     let after = try XCTUnwrap(JSONSerialization.jsonObject(with: afterBytes) as? [String: Any])
     XCTAssertEqual((after["records"] as? [[String: String]])?.compactMap { $0["id"] }, [id])
@@ -2649,6 +2659,43 @@ import XCTest
     XCTAssertTrue(app.descendants(matching: .any)["record-card-" + id].firstMatch.waitForExistence(timeout: 15))
     XCTAssertFalse(pending.exists)
     XCTAssertTrue(preview.waitForExistence(timeout: 5))
+  }
+
+  func test52ScreenshotOffersShareFromFeedFocusAndOriginal() {
+    let id = UUID().uuidString.lowercased()
+    control("share-photo", ["id": id])
+    defer { control("share-photo", [:]) }
+    launch(requireFirstFixture: false, screenshotEvent: true)
+    let event = app.buttons["qa-screenshot-event"]
+    let offer = app.buttons["screenshot-share-suggestion"]
+    let shareBar = app.navigationBars["Share"]
+    let export = app.buttons["share-card-export"]
+    let menu = app.buttons["record-more-" + id]
+    XCTAssertTrue(menu.waitForExistence(timeout: 10))
+    XCTAssertTrue(event.waitForExistence(timeout: 5))
+    event.tap()
+    XCTAssertTrue(offer.waitForExistence(timeout: 4))
+    XCTAssertFalse(shareBar.exists, "A screenshot must wait for an explicit share action")
+    offer.tap()
+    let visibleNote = app.buttons["SYNTHETIC share while the photo loads."]
+    if visibleNote.waitForExistence(timeout: 2) { visibleNote.tap() }
+    XCTAssertTrue(export.waitForExistence(timeout: 5))
+    shareBar.buttons["Done"].tap()
+    menu.tap()
+    let original = app.buttons["record-focus-original"]
+    XCTAssertTrue(original.waitForExistence(timeout: 5))
+    event.tap()
+    XCTAssertTrue(offer.waitForExistence(timeout: 4))
+    offer.tap()
+    XCTAssertTrue(export.waitForExistence(timeout: 5))
+    shareBar.buttons["Done"].tap()
+    original.tap()
+    XCTAssertTrue(app.navigationBars["Original record"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["record-detail-share"].isEnabled)
+    event.tap()
+    XCTAssertTrue(offer.waitForExistence(timeout: 4))
+    offer.tap()
+    XCTAssertTrue(export.waitForExistence(timeout: 5))
   }
 
   func test51ShareBeforePhotoLoadsAndReuseItAfterRelaunch() {

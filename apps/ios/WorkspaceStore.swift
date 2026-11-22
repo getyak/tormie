@@ -345,7 +345,9 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   var recordContext = RecordCaptureContext() { didSet { if recordContext != oldValue { scheduleWritingDraftSave() } } }
-  var recordAttachmentID: UUID? { didSet { if recordAttachmentID != oldValue { scheduleWritingDraftSave() } } }
+  private(set) var recordAttachmentID: UUID? { didSet { if recordAttachmentID != oldValue { scheduleWritingDraftSave() } } }
+  var recordAttachment: QueuedCapture? { captureDrafts.first { $0.id == recordAttachmentID } }
+  @ObservationIgnored private var recordAttachmentMutation: UUID?
   @ObservationIgnored private var writingDraftTask: Task<Void, Never>?
   var messageDraft = "" {
     didSet {
@@ -1589,26 +1591,98 @@ private struct SavedVoiceTextKey: Hashable {
     return true
   }
   /// Choosing a photo keeps an unsent, owner-bound original on disk first.
-  func stageRecordAttachment(_ url: URL, mime: String, owner: WorkspaceIdentity) async -> QueuedCapture? {
-    guard state?.identity == owner else { return nil }
+  func stageRecordAttachment(_ url: URL, mime: String, owner: WorkspaceIdentity, writingSession: UUID? = nil) async -> QueuedCapture? {
     let stamp = generation
+    guard activation == nil, state?.identity == owner, !Task.isCancelled,
+      writingSession == nil || writingSession == stamp, recordAttachmentMutation != stamp else { return nil }
+    recordAttachmentMutation = stamp
+    defer { if recordAttachmentMutation == stamp { recordAttachmentMutation = nil } }
+    let previousID = recordAttachmentID
+    let existing = writingSession == nil ? nil : recordAttachment
+    if let existing {
+      guard mime.hasPrefix("image/"), existing.kind == "image" else {
+        error = "Remove the current attachment before adding a different kind of original."
+        return nil
+      }
+      guard existing.recordOriginals.count < QueuedCapture.maximumRecordPhotos else {
+        error = "You can attach up to \(QueuedCapture.maximumRecordPhotos) photos to one record."
+        return nil
+      }
+    }
     let feedbackChoice = aiAfterCapture && aiProcessingAllowed
     do {
       let media = try await chatFiles.stage(url, owner: owner, mime: mime, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier)
-      guard generation == stamp, state?.identity == owner, !Task.isCancelled else {
+      guard generation == stamp, state?.identity == owner, !Task.isCancelled,
+        writingSession == nil || previousID == recordAttachmentID else {
         try? await chatFiles.remove(media, owner: owner); return nil
       }
-      let draft = QueuedCapture(text: recordDraft, createdAt: media.createdAt, kind: media.kind,
+      let previous = writingSession == nil ? nil : recordAttachment
+      if let previous, previous.recordOriginals.contains(where: { $0.sha256 == media.sha256 }) {
+        try? await chatFiles.remove(media, owner: owner)
+        if generation == stamp { error = "That photo is already attached." }
+        return nil
+      }
+      var draft = previous ?? QueuedCapture(text: recordDraft, createdAt: media.createdAt, kind: media.kind,
         timezone: media.timezone, localMedia: media, askFeedback: feedbackChoice, captureContext: recordContext)
-      let drafts = captureDrafts + [draft]
-      state?.mediaDrafts = drafts
+      if let previous {
+        draft.recordOriginals = previous.recordOriginals + [media]
+        draft.text = recordDraft
+        draft.captureContext = recordContext
+        state?.mediaDrafts = captureDrafts.map { $0.id == draft.id ? draft : $0 }
+      } else {
+        state?.mediaDrafts = captureDrafts + [draft]
+      }
+      if writingSession != nil { recordAttachmentID = draft.id }
       do { try await persist() } catch {
-        if generation == stamp { state?.mediaDrafts?.removeAll { $0.id == draft.id } }
-        try? await chatFiles.remove(media, owner: owner); throw error
+        if generation == stamp {
+          if var previous {
+            previous.text = recordDraft
+            previous.captureContext = recordContext
+            state?.mediaDrafts = captureDrafts.map { $0.id == draft.id ? previous : $0 }
+          } else { state?.mediaDrafts?.removeAll { $0.id == draft.id } }
+          if writingSession != nil { recordAttachmentID = previousID }
+        }
+        await releaseUnreferencedCopies([media], owner: owner)
+        throw error
       }
       guard generation == stamp, state?.identity == owner else { return nil }
       return draft
     } catch { if generation == stamp { self.error = "This original couldn’t be saved on this device. Try again." }; return nil }
+  }
+  func removeWritingAttachment(_ id: UUID, owner: WorkspaceIdentity, session: UUID) async -> Bool {
+    guard activation == nil, state?.identity == owner, generation == session,
+      recordAttachmentMutation != session, let draft = recordAttachment,
+      let removed = draft.recordOriginals.first(where: { $0.id == id && $0.owner == owner }),
+      let index = captureDrafts.firstIndex(where: { $0.id == draft.id }) else { return false }
+    recordAttachmentMutation = session
+    defer { if recordAttachmentMutation == session { recordAttachmentMutation = nil } }
+    var revised = draft
+    revised.recordOriginals.removeAll { $0.id == id }
+    revised.asset = revised.localMedia?.asset
+    revised.frozenBody = nil
+    if revised.recordOriginals.isEmpty {
+      state?.mediaDrafts?.remove(at: index)
+      recordAttachmentID = nil
+    } else {
+      state?.mediaDrafts?[index] = revised
+    }
+    do { try await persist() } catch {
+      if generation == session {
+        var restored = draft
+        restored.text = recordDraft
+        restored.captureContext = recordContext
+        if revised.recordOriginals.isEmpty {
+          state?.mediaDrafts?.insert(restored, at: min(index, captureDrafts.count))
+          recordAttachmentID = draft.id
+        } else {
+          state?.mediaDrafts = captureDrafts.map { $0.id == draft.id ? restored : $0 }
+        }
+        self.error = "The attachment couldn’t be removed. Try again."
+      }
+      return false
+    }
+    await releaseUnreferencedCopies([removed], owner: owner)
+    return generation == session && state?.identity == owner
   }
   /// Copy and journal before returning. Network work belongs to the serial
   /// outbox drain, independent of the recording control and next capture.
@@ -1697,9 +1771,13 @@ private struct SavedVoiceTextKey: Hashable {
     return capture
   }
   func resendCapture(_ draft: QueuedCapture, text: String, context: RecordCaptureContext? = nil, clearsWritingDraft: Bool = false) async -> Bool {
-    guard let saved = captureDrafts.first(where: { $0.id == draft.id }), let media = saved.localMedia, media.owner == state?.identity, text.utf8.count <= 256_000,
+    guard let saved = captureDrafts.first(where: { $0.id == draft.id }), !saved.recordOriginals.isEmpty,
+      saved.recordOriginals.allSatisfy({ $0.owner == state?.identity }), text.utf8.count <= 256_000,
+      recordAttachmentID != saved.id || recordAttachmentMutation != generation,
       !pending.contains(where: { $0.id == draft.id }), !records.contains(where: { $0.id == draft.id.uuidString.lowercased() }) else { return false }
     let stamp = generation
+    let closesWritingDraft = clearsWritingDraft || recordAttachmentID == saved.id
+    let writingText = recordDraft, writingContext = recordContext
     var capture = saved
     if let context { capture.captureContext = context }
     capture.text = text
@@ -1709,7 +1787,7 @@ private struct SavedVoiceTextKey: Hashable {
     capture.frozenBody = nil
     state?.pending.enqueue(capture)
     let previousDraft = state?.writingDraft
-    if clearsWritingDraft { state?.writingDraft = nil }
+    if closesWritingDraft { state?.writingDraft = nil }
     state?.mediaDrafts?.removeAll { $0.id == draft.id }
     do { try await persist() } catch {
       if stamp == generation {
@@ -1723,6 +1801,12 @@ private struct SavedVoiceTextKey: Hashable {
       return false
     }
     guard stamp == generation else { return false }
+    if closesWritingDraft, recordAttachmentID == saved.id {
+      if recordDraft == writingText, recordContext == writingContext {
+        recordDraft = ""; recordContext = RecordCaptureContext()
+      }
+      recordAttachmentID = nil
+    }
     committingCaptures.remove(draft.id)
     if capture.presentsInRecordFeed { notice = "Saved on this device. Waiting to sync." }
     Task { await flush() }
@@ -1994,7 +2078,7 @@ private struct SavedVoiceTextKey: Hashable {
     do { saved = try await cache.load(identity: owner) } catch { return }
     let messages = (saved?.pendingMessages ?? []) + (saved?.messageDrafts ?? [])
     let captures = (saved?.pending.items ?? []) + (saved?.mediaDrafts ?? [])
-    let retained = Set(messages.flatMap { $0.attachments ?? [] }.map(\.id) + captures.compactMap { $0.localMedia?.id })
+    let retained = Set(messages.flatMap { $0.attachments ?? [] }.map(\.id) + captures.flatMap(\.recordOriginals).map(\.id))
     for copy in copies where !retained.contains(copy.id) {
       if state?.identity == owner, retainsLocalMedia(copy.id) { continue }
       try? await chatFiles.remove(copy, owner: owner)
@@ -2031,6 +2115,10 @@ private struct SavedVoiceTextKey: Hashable {
               let asset = try await client.upload(data: bytes, filename: media.filename, contentType: media.mime, sha256: media.sha256, id: media.id)
               guard stamp == generation else { return }
               media.asset = asset; capture.asset = asset; capture.localMedia = media
+              if capture.additionalMedia?.isEmpty == false {
+                try await checkpointUploadedCapture(capture)
+                guard stamp == generation else { return }
+              }
             } else if media.kind == "image" {
               // An older checkpoint may have uploaded before local retention
               // was introduced. Its acknowledged original can still deliver.
@@ -2044,9 +2132,7 @@ private struct SavedVoiceTextKey: Hashable {
             }
             if media.transcribeOnSend == true, capture.frozenBody == nil, config?.capabilities.voiceJobs != true {
               // Checkpoint the uploaded original before any provider request.
-              guard let index = state?.pending.items.firstIndex(where: { $0.id == capture.id }) else { throw CancellationError() }
-              state?.pending.items[index] = capture
-              try await persist()
+              try await checkpointUploadedCapture(capture)
               guard stamp == generation else { return }
               deliveryActivity = VoiceDeliveryActivity(id: capture.id, stage: .transcribing)
               media = try await prepareVoiceTranscript(media, client: client)
@@ -2055,6 +2141,21 @@ private struct SavedVoiceTextKey: Hashable {
               capture.text = media.transcript?.text ?? ""
               capture.transcriptProvider = media.transcript?.provider
             }
+          }
+          for (index, var original) in (capture.additionalMedia ?? []).enumerated() {
+            guard let owner = state?.identity, original.owner == owner, original.kind == "image" else { throw ChatMediaError.wrongOwner }
+            guard original.asset == nil else { continue }
+            deliveryActivity = VoiceDeliveryActivity(id: capture.id, stage: .uploading)
+            let bytes = try await chatFiles.bytes(original, owner: owner)
+            try await chatFiles.retainRecordPhoto(original, owner: owner)
+            guard stamp == generation else { return }
+            original.asset = try await client.upload(data: bytes, filename: original.filename,
+              contentType: original.mime, sha256: original.sha256, id: original.id)
+            guard stamp == generation else { return }
+            capture.additionalMedia?[index] = original
+            // Reuse committed receipts if another original fails or the app restarts.
+            try await checkpointUploadedCapture(capture)
+            guard stamp == generation else { return }
           }
           if capture.route == .resolve {
             if config == nil { await discoverConfiguration() }
@@ -2172,6 +2273,11 @@ private struct SavedVoiceTextKey: Hashable {
         syncDeliveryIssue = friendly(error)
       }
     }
+  }
+  private func checkpointUploadedCapture(_ capture: QueuedCapture) async throws {
+    guard let index = state?.pending.items.firstIndex(where: { $0.id == capture.id }) else { throw CancellationError() }
+    state?.pending.items[index] = capture
+    try await persist()
   }
   private func deliverMessage(_ queued: QueuedMessage, client: ServiceClient, generation stamp: UUID) async throws {
     var item = queued
@@ -3703,8 +3809,8 @@ private struct SavedVoiceTextKey: Hashable {
       || agentDraftMedia.values.contains { $0.contains { $0.id == id } }
       || pendingMessages.contains { ($0.attachments ?? []).contains { $0.id == id } }
       || unsentMessageDrafts.contains { ($0.attachments ?? []).contains { $0.id == id } }
-      || pending.contains { $0.localMedia?.id == id }
-      || captureDrafts.contains { $0.localMedia?.id == id }
+      || pending.contains { $0.recordOriginals.contains { $0.id == id } }
+      || captureDrafts.contains { $0.recordOriginals.contains { $0.id == id } }
   }
   func removeChatMedia(_ id: UUID) {
     guard let owner = state?.identity, let media = chatMedia.first(where: { $0.id == id }) else { return }
@@ -3718,7 +3824,7 @@ private struct SavedVoiceTextKey: Hashable {
   func recordPhotoBytes(_ asset: ServiceAsset, owner: WorkspaceIdentity) async throws -> Data? {
     guard state?.identity == owner, activation == nil else { throw CancellationError() }
     let stamp = generation
-    let localDraft = pending.lazy.compactMap(\.localMedia).first {
+    let localDraft = pending.lazy.flatMap(\.recordOriginals).first {
       $0.id.uuidString.lowercased() == asset.id && $0.sha256 == asset.sha256 && $0.size == asset.sizeBytes
     }
     let data: Data?
