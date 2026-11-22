@@ -146,7 +146,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.url === '/qa/share-photo') {
       let body = ''; for await (const chunk of req) body += chunk;
-      const { id, reopen, deviceCapture } = JSON.parse(body);
+      const { id, reopen, deviceCapture, caption } = JSON.parse(body);
       if (deviceCapture) {
         const image = store.db.prepare("SELECT id FROM assets WHERE user_id=? AND filename='synthetic-image.png'").get(user.id);
         if (!image) { res.writeHead(404).end('Synthetic capture has not uploaded yet'); return; }
@@ -160,7 +160,9 @@ const server = createServer(async (req, res) => {
         heldPhotoAsset = randomUUID();
         store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(heldPhotoAsset, user.id, image.sha256,
           heldPhotoAsset + '.png', image.mime_type, image.size_bytes, image.path, new Date().toISOString());
-        store.insertRecord(user.id, { id, kind: 'image', text: 'SYNTHETIC share while the photo loads.', assets: [heldPhotoAsset] });
+        store.insertRecord(user.id, { id, kind: 'image',
+          text: typeof caption === 'string' && caption.startsWith('SYNTHETIC ') ? caption : 'SYNTHETIC share while the photo loads.',
+          assets: [heldPhotoAsset] });
       }
     }
     if (req.url === '/qa/delay') { let body = ''; for await (const chunk of req) body += chunk; delay = Number(JSON.parse(body).milliseconds) || 0; }

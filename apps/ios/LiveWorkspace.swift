@@ -1203,7 +1203,7 @@ struct ScreenshotShareSuggestion: ViewModifier {
           }.accessibilityIdentifier("screenshot-share-suggestion")
             .confirmationDialog("Choose a note", isPresented: $choosing, titleVisibility: .visible) {
               ForEach(suggestion.records) { record in
-                Button(choiceLabel(record)) { open(record, from: suggestion) }
+                Button(choiceLabel(record, among: suggestion.records)) { open(record, from: suggestion) }
               }
               Button("Cancel", role: .cancel) {}
             }
@@ -1246,7 +1246,18 @@ struct ScreenshotShareSuggestion: ViewModifier {
 
   private func clear() { suggestion = nil; choosing = false }
 
-  private func choiceLabel(_ record: ServiceRecord) -> String {
+  private func choiceLabel(_ record: ServiceRecord, among records: [ServiceRecord]) -> String {
+    let caption = choiceExcerpt(record)
+    guard records.contains(where: { $0.id != record.id && choiceExcerpt($0) == caption }),
+      let date = RecordTimestamp.date(record.capturedAt) else { return caption }
+    let clock = DateFormatter()
+    clock.timeZone = timeZone
+    clock.dateStyle = .short
+    clock.timeStyle = .medium
+    return caption + " · " + clock.string(from: date)
+  }
+
+  private func choiceExcerpt(_ record: ServiceRecord) -> String {
     let line = record.text.split(whereSeparator: \.isNewline)
       .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
     if let line { return String(line.prefix(54)) + (line.count > 54 ? "…" : "") }

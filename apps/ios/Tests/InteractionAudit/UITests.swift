@@ -2665,14 +2665,14 @@ import XCTest
 
   func test52ScreenshotOffersShareFromFeedFocusAndOriginal() {
     let id = UUID().uuidString.lowercased()
-    control("share-photo", ["id": id])
+    let caption = "SYNTHETIC screenshot share card."
+    control("share-photo", ["id": id, "caption": caption])
     defer { control("share-photo", [:]) }
     launch(requireFirstFixture: false, screenshotEvent: true)
     let event = app.buttons["qa-screenshot-event"]
     let offer = app.buttons["screenshot-share-suggestion"]
     let shareBar = app.navigationBars["Share"]
     let export = app.buttons["share-card-export"]
-    let caption = "SYNTHETIC share while the photo loads."
     let sharedNote = app.images.matching(NSPredicate(format: "label == %@", caption)).firstMatch
     let menu = app.buttons["record-more-" + id]
     XCTAssertTrue(menu.waitForExistence(timeout: 10))
