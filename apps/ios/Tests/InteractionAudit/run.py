@@ -202,6 +202,8 @@ def prepare(root, revision, phase):
       }
     }.overlay(alignment: .bottomTrailing) {
       if let suggestion''', 1)
+            text = text.replace('let candidates = records().filter { ShareCardDocument.record($0).hasContent }',
+                'let candidates = records().filter { ShareCardDocument.record($0).hasContent }\n      QAMetrics.mark("screenshot-share-candidates", ["count": candidates.count])', 1)
             text = text.replace('.onChange(of: store.messages.last?.id) { _, _ in followTail(proxy) }', '.onChange(of: store.messages.last?.id) { _, _ in QAMetrics.completedReply(store.messages.last); followTail(proxy) }')
             text = text.replace('.onChange(of: store.messages.last?.id) { _, _ in settleViewport(proxy) }', '.onChange(of: store.messages.last?.id) { _, _ in QAMetrics.completedReply(store.messages.last); settleViewport(proxy) }')
             text = text.replace('latest.update(distance: metrics.distance, viewport: metrics.height)', 'QAMetrics.chatGeometry(distance: metrics.distance, height: metrics.height)\n            latest.update(distance: metrics.distance, viewport: metrics.height)')

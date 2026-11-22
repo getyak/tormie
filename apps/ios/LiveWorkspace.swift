@@ -999,7 +999,7 @@ struct LiveRecords: View {
   @State private var paging = RecordPagingTracker()
   @State private var returnRecordID: String?
   @State private var replyContext: RecordReplyContext?
-  @State private var visibleIDs: Set<String> = []
+  @State private var screenshotRows = NSMapTable<NSString, SwipePriorityView>.strongToWeakObjects()
   @Environment(\.selectRecordTag) private var selectTag
   private var scope: RecordTagScope { store.recordTagScope }
   private var feed: RecordFeedSnapshot { scope.selectedTag == nil ? store.recordFeed : scope.snapshot }
@@ -1044,16 +1044,9 @@ struct LiveRecords: View {
               },
               onRetryTranscription: { request in await store.transcribeSavedVoice(item.record, requestID: request) },
               transcriptionState: store.voiceTextState(for: item.record),
-              localActions: isLocal ? localActions(for: item, native: localNotes) : nil)
-              .onGeometryChange(for: Bool.self, of: { geometry in
-                guard let bounds = geometry.bounds(of: .scrollView(axis: .vertical)) else { return false }
-                let frame = geometry.frame(in: .scrollView(axis: .vertical))
-                let viewport = CGRect(origin: .zero, size: bounds.size).inset(by: UIEdgeInsets(top: 48, left: 0, bottom: 64, right: 0))
-                return frame.intersection(viewport).height >= min(44, frame.height) && frame.height > 0
-              }) { visible in
-                if visible { visibleIDs.insert(item.id) } else { visibleIDs.remove(item.id) }
-              }
-              .onDisappear { visibleIDs.remove(item.id) }
+              localActions: isLocal ? localActions(for: item, native: localNotes) : nil,
+              onRecordAnchor: { screenshotRows.setObject($0, forKey: item.id as NSString) })
+              .onDisappear { screenshotRows.removeObject(forKey: item.id as NSString) }
               // ForEach already supplies the stable record ID. An additional
               // row ID forces List to discover IDs through the row content.
               .task(id: !isLocal && isActive && scope.selectedTag == nil) {
@@ -1137,7 +1130,12 @@ struct LiveRecords: View {
     }
     .modifier(ScreenshotShareSuggestion(enabled: screenshotSharingEnabled && replyContext == nil,
       session: store.writingSessionID, surface: scope.selectedTag ?? "", bottomInset: 92,
-      records: { rows.filter { visibleIDs.contains($0.id) }.map(\.record) },
+      records: {
+        rows.compactMap { item in
+          screenshotRows.object(forKey: item.id as NSString)?.isVisibleForScreenshot(recordID: item.id) == true
+            ? item.record : nil
+        }
+      },
       share: onShareLocal))
   }
   private func localActions(for item: RecordCardItem, native: [QueuedCapture]) -> LocalRecordActions? {
@@ -1155,6 +1153,7 @@ struct LiveRecords: View {
       retry: systemCapture.failedID == id ? { systemCapture.retryPending(immediately: true) } : nil)
   }
 }
+
 struct RecordShareRequest: Identifiable {
   let document: ShareCardDocument
   let owner: WorkspaceIdentity

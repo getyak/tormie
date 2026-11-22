@@ -36,6 +36,7 @@ struct LiveRecordRow: View {
   var transcriptionState: SavedVoiceTextState = .idle
   var showsFullText = false
   var localActions: LocalRecordActions? = nil
+  var onRecordAnchor: ((SwipePriorityView) -> Void)? = nil
   @ScaledMetric(relativeTo: .body) private var readingSize: CGFloat = 16
   @State private var expanded = false
   @State private var overflows = false
@@ -125,7 +126,8 @@ struct LiveRecordRow: View {
         RoundedRectangle(cornerRadius: 16)
           .stroke(Color(red: 0.90, green: 0.90, blue: 0.89), lineWidth: 0.5)
       }.contentShape(RoundedRectangle(cornerRadius: 16))
-      .background(RecordSwipePriority(recordID: record.id, isActive: isActive, onHold: showsFullText || localActions != nil ? nil : focus))
+      .background(RecordSwipePriority(recordID: record.id, isActive: isActive,
+        onHold: showsFullText || localActions != nil ? nil : focus, onAnchor: onRecordAnchor))
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier((showsFullText ? "focused-record-card-" : localActions == nil ? "record-card-" : "pending-record-") + record.id)
       .accessibilityAction(named: Text("Expand record")) { setExpansion(true) }

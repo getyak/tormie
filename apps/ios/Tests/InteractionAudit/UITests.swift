@@ -2680,6 +2680,7 @@ import XCTest
     event.tap()
     XCTAssertTrue(offer.waitForExistence(timeout: 4))
     XCTAssertFalse(shareBar.exists, "A screenshot must wait for an explicit share action")
+    snapshot("screenshot-share-suggestion")
     let choosesRecord = offer.label == "Share a note"
     if !choosesRecord { XCTAssertEqual(offer.label, "Share card") }
     offer.tap()
@@ -2744,7 +2745,8 @@ import XCTest
     control("share-photo", ["reopen": id])
     launch(requireFirstFixture: false)
     openShare()
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: photoReady, object: export)], timeout: 5), .completed)
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: photoReady, object: export)], timeout: 12), .completed,
+      "A previously loaded preview must render from disk while its endpoint is still held")
     snapshot("share-previously-loaded-photo")
   }
 

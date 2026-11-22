@@ -231,14 +231,30 @@ struct ShareCardStudio: View {
     guard isCurrent(), !document.images.isEmpty else { return }
     photoLoadFinished = false
     guard let owner else { photoLoadFinished = true; return }
-    let existing = photos
-    let remaining = document.images.filter { existing[$0.id] == nil }
-    let client = document.isLocalRecord ? nil : client
-    guard !remaining.isEmpty else { photoLoadFinished = true; return }
+    let available = Set(photos.keys)
+    let remaining = document.images.filter { !available.contains($0.id) }
     let localPhoto = recordPhotoLoader
-    var loaded = existing
-    await withTaskGroup(of: SharePhotoResult.self) { group in
-      for asset in remaining {
+    // Locally kept originals and persisted previews should be available even
+    // if disk or decoding takes longer than our remote request window.
+    let local = await loadPhotoBatch(remaining, owner: owner, client: nil, localPhoto: localPhoto)
+    guard !Task.isCancelled, isCurrent() else { return }
+    photos.merge(local) { _, new in new }
+    if !document.isLocalRecord, let client {
+      let missing = remaining.filter { photos[$0.id] == nil }
+      let remote = await loadPhotoBatch(missing, owner: owner, client: client, localPhoto: nil)
+      guard !Task.isCancelled, isCurrent() else { return }
+      photos.merge(remote) { _, new in new }
+    }
+    photoLoadFinished = true
+  }
+
+  private func loadPhotoBatch(_ assets: [ServiceAsset], owner: WorkspaceIdentity, client: ServiceClient?,
+    localPhoto: RecordPhotoLoader?) async -> [String: UIImage] {
+    guard !assets.isEmpty else { return [:] }
+    return await withTaskGroup(of: SharePhotoResult.self) { group in
+      let parallelReads = 3
+      var waiting = assets.dropFirst(parallelReads).makeIterator()
+      func start(_ asset: ServiceAsset) {
         group.addTask {
           do {
             return .loaded(asset.id, try await MediaPreviewCache.displayImage(asset: asset, owner: owner,
@@ -246,27 +262,29 @@ struct ShareCardStudio: View {
           } catch { return .unavailable }
         }
       }
-      group.addTask {
-        try? await Task.sleep(for: .seconds(4))
-        return .deadline
+      for asset in assets.prefix(parallelReads) { start(asset) }
+      if client != nil {
+        group.addTask {
+          try? await Task.sleep(for: .seconds(4))
+          return .deadline
+        }
       }
       defer { group.cancelAll() }
+      var loaded: [String: UIImage] = [:]
       var settled = 0
       for await result in group {
-        guard !Task.isCancelled, isCurrent() else { return }
+        guard !Task.isCancelled, isCurrent() else { return [:] }
         switch result {
         case .loaded(let id, let image): loaded[id] = image
         case .unavailable: break
-        case .deadline: return
+        case .deadline: return loaded
         }
         settled += 1
-        if settled == remaining.count { return }
+        if settled == assets.count { return loaded }
+        if let next = waiting.next() { start(next) }
       }
+      return loaded
     }
-    guard !Task.isCancelled, isCurrent() else { return }
-    // Settle the batch together so the preview does not shift as photos arrive.
-    photos = loaded
-    photoLoadFinished = true
   }
 
   private func updatePreview() async {
