@@ -342,3 +342,7 @@ The result is `{ "suggestion": { "summary": "...", "setup": { "connections": [],
 Only the goal and bounded app/tool/Skill names with opaque keys reach the configured provider. Note contents, conversation history, credentials, connection addresses, local paths and Skill bodies are excluded. Provider output is untrusted: unknown keys, extra fields, unavailable Skill dependencies, stale catalogs and incomplete output fail closed. The response never saves permissions, messages, runs or tool calls. The client separately merges the draft additively and uses the existing immutable review/apply endpoints.
 
 One request per account, a 30-second provider deadline, a 32 KiB response cap, authenticated ownership readback and consent/catalog fences bound the request. Cancellation, consent revocation or a service shutdown retires the request. Failures offer retry or manual setup, without simulated success.
+
+## Share card statistics
+
+`GET /records/share-stats` requires an interactive account session and expected-account context. It returns only `{total, first_captured_at, as_of}` for all owned non-trashed records, independent of search, tags and pagination. `first_captured_at` is null for an empty library and preserves imported capture chronology. No original bodies, IDs, email or attachment metadata are returned. API tokens cannot use this presentation endpoint. Responses are private/no-store. Clients compute inclusive calendar days in their current timezone using the frozen `as_of`; unavailable statistics never fall back to loaded-page counts.

@@ -5,6 +5,7 @@ private struct ShareCardPreviewKey: Equatable {
   let options: ShareCardOptions
   let page: Int
   let photoIDs: [String]
+  let stats: ServiceShareStats?
 }
 
 private enum SharePhotoResult: Sendable {
@@ -16,6 +17,9 @@ struct ShareCardStudio: View {
   var client: ServiceClient? = nil
   var owner: WorkspaceIdentity? = nil
   var isCurrent: @MainActor () -> Bool = { true }
+  @State private var journeyStats: ServiceShareStats?
+  @State private var statsStatus = "Loading statistics…"
+  @State private var statsRetry = 0
   @State private var photos: [String: UIImage] = [:]
   @State private var photoLoadFinished = false
   @State private var photoRetry = 0
@@ -37,7 +41,20 @@ struct ShareCardStudio: View {
   init(document: ShareCardDocument, client: ServiceClient? = nil, owner: WorkspaceIdentity? = nil,
     isCurrent: @escaping @MainActor () -> Bool = { true }) {
     self.document = document; self.client = client; self.owner = owner; self.isCurrent = isCurrent
-    _options = State(initialValue: ShareCardOptions.recommended(for: document))
+    var initial = ShareCardOptions.recommended(for: document)
+    if let owner, let saved = UserDefaults.standard.dictionary(forKey: "tormie.share-information.v1:" + owner.storageKey) {
+      if let value = saved["showsDate"] as? Bool { initial.showsDate = value }
+      if let value = saved["showsTime"] as? Bool { initial.showsTime = value }
+      if let value = saved["showsCount"] as? Bool { initial.showsCount = value }
+      if let value = saved["showsSignature"] as? Bool { initial.showsSignature = value }
+      if let value = saved["showsName"] as? Bool { initial.showsName = value }
+      initial.displayName = String((saved["displayName"] as? String ?? "").prefix(40))
+      if document.isNote {
+        if let value = saved["showsNotes"] as? Bool { initial.showsNotes = value }
+        if let value = saved["showsDays"] as? Bool { initial.showsDays = value }
+      }
+    }
+    _options = State(initialValue: initial)
   }
   private var missingPhotos: Bool {
     options.includesImages && document.images.contains { photos[$0.id] == nil }
@@ -47,7 +64,7 @@ struct ShareCardStudio: View {
     let ids = options.includesImages ? document.images.compactMap { photos[$0.id] == nil ? nil : $0.id } : []
     var effectiveOptions = options
     if ids.isEmpty { effectiveOptions.includesImages = false }
-    return ShareCardPreviewKey(options: effectiveOptions, page: page, photoIDs: ids)
+    return ShareCardPreviewKey(options: effectiveOptions, page: page, photoIDs: ids, stats: journeyStats)
   }
   private var canExport: Bool { preview != nil && preparedKey == renderKey && !rendering && !exporting }
   private var pageCount: Int { layout?.pages.count ?? 0 }
@@ -120,8 +137,17 @@ struct ShareCardStudio: View {
                   Toggle("Tormie signature", isOn: $options.showsSignature).frame(minHeight: 44)
                   if document.title != "Library entry" { Toggle("Record time", isOn: $options.showsTime).frame(minHeight: 44) }
                   Toggle("Selection count", isOn: $options.showsCount).frame(minHeight: 44)
+                  if document.isNote {
+                    Toggle("Total notes", isOn: $options.showsNotes).frame(minHeight: 44)
+                    Toggle("Days of notes", isOn: $options.showsDays).frame(minHeight: 44)
+                    Text("Calendar days since your earliest note, including the first day.").font(.footnote).foregroundStyle(.secondary)
+                    Text(statsStatus).font(.footnote).foregroundStyle(.secondary)
+                    if journeyStats == nil { Button("Retry statistics") { statsRetry += 1 }.frame(minHeight: 44) }
+                  }
+                  Toggle("Show name", isOn: $options.showsName).frame(minHeight: 44)
+                  TextField("Display name", text: $options.displayName).textFieldStyle(.roundedBorder).accessibilityLabel("Display name")
                   if document.title != "Library entry" {
-                    Text("Only the selected original’s date, time and count.")
+                    Text("Only the information enabled above is included.")
                       .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                   }
                 }
@@ -172,6 +198,16 @@ struct ShareCardStudio: View {
         }
     }
     .tint(liveGreen)
+    .onChange(of: options) { _, next in
+      guard isCurrent(), let owner else { return }
+      let key = "tormie.share-information.v1:" + owner.storageKey
+      var saved = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+      saved.merge(["showsDate": next.showsDate, "showsTime": next.showsTime, "showsCount": next.showsCount,
+        "showsSignature": next.showsSignature, "showsName": next.showsName, "displayName": String(next.displayName.prefix(40))]) { _, new in new }
+      if document.isNote { saved["showsNotes"] = next.showsNotes; saved["showsDays"] = next.showsDays }
+      UserDefaults.standard.set(saved, forKey: key)
+    }
+    .task(id: statsRetry) { await loadStatistics() }
     .task(id: photoRetry) { await loadPhotos() }
     .task(id: renderKey) { await updatePreview() }
     .sheet(item: $export) { payload in ShareCardActivity(payload: payload) { error = $0 } }
@@ -226,6 +262,21 @@ struct ShareCardStudio: View {
         }
       }
     }.scrollIndicators(.hidden)
+  }
+  private func loadStatistics() async {
+    guard document.isNote, isCurrent() else { return }
+    guard let client, let owner else { statsStatus = "Statistics unavailable. You can still share this card."; return }
+    statsStatus = "Loading statistics…"
+    do {
+      let stats = try await client.shareStats(owner: owner)
+      guard !Task.isCancelled, isCurrent() else { return }
+      var visible = ShareCardOptions(); visible.showsNotes = true; visible.showsDays = true
+      guard !stats.journey(visible).isEmpty else { throw WorkspaceError.invalidResponse }
+      journeyStats = stats; statsStatus = stats.journey(visible)
+    } catch {
+      guard !Task.isCancelled, isCurrent() else { return }
+      statsStatus = "Statistics unavailable. You can still share this card."
+    }
   }
   private func loadPhotos() async {
     guard isCurrent(), !document.images.isEmpty else { return }
@@ -302,8 +353,10 @@ struct ShareCardStudio: View {
       return
     }
     rendering = true
-    let document = document, loadedPhotos = photos
-    let old = preparedKey?.options == key.options && preparedKey?.photoIDs == key.photoIDs ? layout : nil
+    var snapshot = document
+    snapshot.journeyStats = journeyStats
+    let document = snapshot, loadedPhotos = photos
+    let old = preparedKey?.options == key.options && preparedKey?.photoIDs == key.photoIDs && preparedKey?.stats == key.stats ? layout : nil
     do {
       // Let a slider settle before composing another bitmap.
       if let preparedKey, preparedKey.options != key.options, preparedKey.photoIDs == key.photoIDs {

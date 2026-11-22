@@ -431,3 +431,47 @@ test('turning off automatic size retains the current template typography', async
   assert.equal(await studio.locator('[data-size]').inputValue(),size);
   assert.equal(await studio.locator('canvas').evaluate(c=>c.toDataURL()),before);
 });
+
+test('note journey uses library statistics, theme compositions and account-scoped information preferences', async t => {
+  const {page}=await workspace(t,{count:1});
+  await page.route('**/api/v1/records/share-stats',route=>route.fulfill({json:{total:5019,first_captured_at:'2025-01-01T00:00:00Z',as_of:'2026-11-22T12:00:00Z'}}));
+  await page.evaluate(()=>{window.footerText=[];const original=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,x,y,...rest){window.footerText.push({text,x,y,align:this.textAlign});return original.call(this,text,x,y,...rest);};});
+  const open=async()=>{await page.locator('[data-card-menu]').click();await page.getByRole('menuitem',{name:'Share',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-share]').disabled);};
+  await open();
+  await page.waitForFunction(()=>window.footerText.some(row=>row.text==='5,019 NOTES · 691 DAYS'));
+  const studio=await customizeSharing(page);await studio.locator('.share-details summary').click();
+  await studio.getByLabel('Display name',{exact:true}).fill('Synthetic writer');
+  await studio.getByLabel('Show name',{exact:true}).check();
+  for(const style of ['paper','editorial','botanical','midnight','terracotta','postcard','journal','typewriter']) {
+    await studio.locator(`[data-style="${style}"]`).click();await page.waitForFunction(()=>!document.querySelector('[data-share]').disabled);
+    if(process.env.TORMIE_SHARE_EVIDENCE) {
+      await mkdir(process.env.TORMIE_SHARE_EVIDENCE,{recursive:true});
+      const png=await studio.locator('canvas').evaluate(c=>c.toDataURL().split(',')[1]);
+      await writeFile(join(process.env.TORMIE_SHARE_EVIDENCE,`journey-${style}.png`),Buffer.from(png,'base64'));
+    }
+  }
+  if(process.env.TORMIE_SHARE_EVIDENCE) {
+    await page.setViewportSize({width:390,height:844});
+    await page.screenshot({path:join(process.env.TORMIE_SHARE_EVIDENCE,'journey-mobile.png')});
+    await page.setViewportSize({width:1440,height:960});
+  }
+  await studio.getByLabel('Days of notes',{exact:true}).uncheck();
+  await page.waitForFunction(()=>window.footerText.some(row=>row.text==='5,019 NOTES'));
+  await studio.locator('[data-close]').click();await open();
+  await customizeSharing(page);await studio.locator('.share-details summary').click();
+  assert.equal(await studio.getByLabel('Days of notes',{exact:true}).isChecked(),false);
+  assert.equal(await studio.getByLabel('Display name',{exact:true}).inputValue(),'Synthetic writer');
+  assert.equal(await studio.getByLabel('Show name',{exact:true}).isChecked(),true);
+});
+
+test('statistics failure keeps sharing available and retries without inventing totals',async t=>{
+  const {page}=await workspace(t,{count:1});let attempts=0;
+  await page.route('**/api/v1/records/share-stats',route=>++attempts===1?route.fulfill({status:503,json:{error:{message:'Unavailable'}}}):route.fulfill({json:{total:1,first_captured_at:'2026-11-22T00:00:00Z',as_of:'2026-11-22T12:00:00Z'}}));
+  await page.locator('[data-card-menu]').click();await page.getByRole('menuitem',{name:'Share',exact:true}).click();
+  const studio=await customizeSharing(page);await studio.locator('.share-details summary').click();
+  await studio.getByText('Statistics unavailable. You can still share this card.',{exact:true}).waitFor();
+  await page.waitForFunction(()=>!document.querySelector('[data-share]').disabled);
+  assert.equal(await studio.locator('[data-share]').isEnabled(),true);
+  await studio.getByRole('button',{name:'Retry statistics',exact:true}).click();
+  await studio.getByText('1 NOTE · 1 DAY',{exact:true}).waitFor();
+});

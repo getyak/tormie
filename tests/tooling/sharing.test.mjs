@@ -120,3 +120,15 @@ test('automatic cards grow with long content and only continue at the bitmap bud
   assert.ok(continued.every(page => page.geometry.height <= 12000));
   assert.equal(continued.flatMap(page => page.lines).map(line => line.raw).join(''), huge);
 });
+
+test('journey is authoritative, independently configurable and calendar-based', () => {
+  const stats={total:5019,first_captured_at:'2026-03-07T23:00:00-05:00',as_of:'2026-03-09T01:00:00-04:00'};
+  assert.equal(module.shareJourney(stats,{showsNotes:true,showsDays:true},'America/New_York'),'5,019 NOTES · 3 DAYS');
+  assert.equal(module.shareJourney(stats,{showsNotes:true}),'5,019 NOTES');
+  assert.equal(module.shareJourney({...stats,total:1},{showsNotes:true}),'1 NOTE');
+  assert.equal(module.shareJourney({...stats,first_captured_at:stats.as_of},{showsDays:true}),'1 DAY');
+  assert.equal(module.shareJourney(stats,{}),'');
+  for(const total of [-1,1.5,'5019',null,Number.MAX_SAFE_INTEGER+1])assert.equal(module.shareJourney({...stats,total},{showsNotes:true,showsDays:true}),'');
+  for(const first_captured_at of [null,'invalid','2030-01-01T00:00:00Z'])assert.equal(module.shareJourney({...stats,first_captured_at},{showsNotes:true,showsDays:true}),'5,019 NOTES');
+  assert.equal(module.shareJourney(null,{showsNotes:true,showsDays:true}),'');
+});

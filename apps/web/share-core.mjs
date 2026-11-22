@@ -63,7 +63,7 @@ export function shareTemplate(styleID, font = 'theme') {
   return { ...style, ...fonts[font] };
 }
 export function shareFooterHeight(options = {}) {
-  return options.showsSignature !== false || options.showsDate || options.showsTime || options.showsCount ? 180 : 96;
+  return options.showsName || options.showsNotes || options.showsDays ? 300 : options.showsSignature !== false || options.showsDate || options.showsTime || options.showsCount ? 180 : 96;
 }
 export function cardSettings(options = {}, document) {
   const style = shareTemplate(options.style, options.font);
@@ -160,4 +160,27 @@ export function layoutCards(document, options = {}, measure) {
     }
   }
   return pages;
+}
+
+// Calendar dates, not elapsed 24-hour periods: DST must not change the count.
+export function shareJourney(stats, options = {}, timeZone) {
+  if (!stats || !Number.isSafeInteger(stats.total) || stats.total < 0) return '';
+  const parts = [], number = value => value.toLocaleString('en-US');
+  if (options.showsNotes) parts.push(`${number(stats.total)} ${stats.total === 1 ? 'NOTE' : 'NOTES'}`);
+  const first = stats.first_captured_at ? new Date(stats.first_captured_at) : null;
+  const end = stats.as_of ? new Date(stats.as_of) : null;
+  if (options.showsDays && stats.total > 0 && first && end && Number.isFinite(first.valueOf()) && Number.isFinite(end.valueOf()) && first <= end) {
+    const formatter = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric' });
+    const day = date => { const values = Object.fromEntries(formatter.formatToParts(date).map(p => [p.type, p.value])); return Date.UTC(+values.year, +values.month - 1, +values.day); };
+    const days = Math.round((day(end) - day(first)) / 86400000) + 1;
+    parts.push(`${number(days)} ${days === 1 ? 'DAY' : 'DAYS'}`);
+  }
+  return parts.join(' · ');
+}
+export function shareFooterLayout(styleID) {
+  return ['editorial', 'midnight', 'terracotta'].includes(styleID) ? 'center'
+    : ['botanical', 'journal', 'typewriter'].includes(styleID) ? 'left' : 'split';
+}
+export function shareDisplayName(value) {
+  return Array.from(graphemes.segment(String(value || '').replace(/[\r\n\t]+/g, ' ').trim()), item => item.segment).slice(0, 40).join('');
 }

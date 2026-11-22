@@ -2,6 +2,15 @@ import Foundation
 
 @main struct ShareCardTests {
   static func main() {
+    var journeyOptions = ShareCardOptions(); journeyOptions.showsNotes = true; journeyOptions.showsDays = true
+    let stats = ServiceShareStats(total: 5019, firstCapturedAt: "2026-03-07T23:00:00-05:00", asOf: "2026-03-09T01:00:00-04:00")
+    precondition(stats.journey(journeyOptions, timeZone: TimeZone(identifier: "America/New_York")!) == "5,019 NOTES · 3 DAYS")
+    journeyOptions.showsDays = false
+    precondition(stats.journey(journeyOptions) == "5,019 NOTES")
+    precondition(ServiceShareStats(total: -1, firstCapturedAt: nil, asOf: "invalid").journey(journeyOptions).isEmpty)
+    precondition(journeyOptions.footerHeight == 300)
+    precondition(ShareCardStyle.terracotta.footerComposition == "center")
+    precondition(ShareCardStyle.postcard.footerComposition == "split")
     let hidden = "PRIVATE SOURCE NEVER SELECTED"
     let source = SourceReference(recordID: UUID().uuidString, version: 1, quote: hidden)
     let first = ServiceMessage(id: "one", role: "user", text: "  Synthetic words\n👩🏽‍🚀 中文  ", createdAt: "2026-11-05T00:00:00Z")
