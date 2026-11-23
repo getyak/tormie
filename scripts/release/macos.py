@@ -4,6 +4,8 @@ from pathlib import Path
 import argparse, base64, binascii, datetime, hashlib, json, os, plistlib, re, subprocess, tempfile, time
 from urllib.parse import urlsplit
 ROOT=Path(__file__).resolve().parents[2]
+TEAM_ID='6RG2F8YY59'
+BUNDLE_ID='com.cubxxw.tormie.pi-prototype'
 MACHO={b'\xcf\xfa\xed\xfe',b'\xfe\xed\xfa\xcf',b'\xca\xfe\xba\xbe',b'\xbe\xba\xfe\xca'}
 def run(args,**kwargs):
     attempts=3 if args and str(args[0])=='codesign' and '--timestamp' in args else 1
@@ -69,8 +71,7 @@ def validate_bundle(app):
     return info
 def signing_identity():
     text=output(['security','find-identity','-v','-p','codesigning'])
-    team='6RG2F8YY59'
-    match=re.search(r'([A-F0-9]{40}) "Developer ID Application: [^"]* \(' + team + r'\)"',text)
+    match=re.search(r'([A-F0-9]{40}) "Developer ID Application: [^"]* \(' + TEAM_ID + r'\)"',text)
     if not match:raise RuntimeError('No valid Developer ID Application private identity is available.')
     return match.group(1)
 def sign_bundle(app,identity):
@@ -144,12 +145,16 @@ def verify_image_app(image):
             run(['codesign','--verify','--deep','--strict',mount/'Tormie.app'])
             run(['xcrun','stapler','validate',mount/'Tormie.app'],stdout=subprocess.DEVNULL)
         finally:run(['hdiutil','detach',mount],stdout=subprocess.DEVNULL)
+def verify_release_signature(app):
+    requirement = f'identifier "{BUNDLE_ID}" and anchor apple generic and certificate leaf[subject.OU] = "{TEAM_ID}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+    run(['codesign','--verify','--deep','--strict','-R','='+requirement,app])
+
 def verify_archive_app(archive, temporary):
     expanded=Path(temporary)/'expanded'
     expanded.mkdir()
     run(['ditto','-x','-k',archive,expanded])
     app=expanded/'Tormie.app'
-    run(['codesign','--verify','--deep','--strict',app])
+    verify_release_signature(app)
     run(['xcrun','stapler','validate',app],stdout=subprocess.DEVNULL)
 
 def main():
@@ -164,7 +169,7 @@ def main():
         if not archive.exists():
             sign_bundle(app,identity)
             run(['ditto','-c','-k','--sequesterRsrc','--keepParent',app,archive])
-        else:run(['codesign','--verify','--deep','--strict',app])
+        else:verify_release_signature(app)
         notarize(archive,receipts)
         run(['xcrun','stapler','staple',app]);run(['xcrun','stapler','validate',app])
     prefix='Tormie-'+info['CFBundleShortVersionString']+'-'+info['CFBundleVersion']

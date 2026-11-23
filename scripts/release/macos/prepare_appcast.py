@@ -44,7 +44,8 @@ def prepare(release_dir, sparkle, account, notes, output):
         raise ValueError('The archived app does not match this preview release.')
     feed = info['SUFeedURL']
     public = info['SUPublicEDKey']
-    flags = release_config().update_info(feed, public)
+    release = release_config()
+    flags = release.update_info(feed, public)
     if any(info.get(key) != value for key,value in flags.items()):
         raise ValueError('The archived app is missing the required update security settings.')
     actual = subprocess.check_output([sparkle/'bin/generate_keys','--account',account,'-p'],text=True).strip()
@@ -57,6 +58,7 @@ def prepare(release_dir, sparkle, account, notes, output):
         staged = Path(work)/'publish'
         staged.mkdir()
         shutil.copyfile(archive, staged/name)
+        release.verify_archive_app(staged/name,work)
         entries = ''.join(f'<li>{escape(line.strip())}</li>' for line in notes.splitlines() if line.strip())
         if not entries:
             raise ValueError('Enter release notes for this build.')

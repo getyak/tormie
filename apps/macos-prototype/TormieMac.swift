@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var preparingMacUpdate = false
     var macUpdateMayInstallOnQuit = false
     var macUpdateDeskPreparedAt: TimeInterval?
+    var macUpdateHeldDesk: String?
     #endif
     var window: NSWindow!
     var webView: WKWebView!

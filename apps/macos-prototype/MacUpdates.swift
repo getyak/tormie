@@ -122,6 +122,7 @@ extension AppDelegate: SPUUpdaterDelegate {
             return .terminateNow
         }
         guard !preparingMacUpdate else { return .terminateCancel }
+        if macUpdateDeskPreparedAt != nil { releaseUpdateDesk() }
         Task { @MainActor [weak self] in
             guard let self else {
                 sender.reply(toApplicationShouldTerminate: false)
@@ -153,6 +154,19 @@ extension AppDelegate: SPUUpdaterDelegate {
             releaseUpdateDesk()
             return false
         }
+        let answer = await withCheckedContinuation { continuation in
+            lifecycleRequest("update-hold", key: key, epoch: epoch) { continuation.resume(returning: $0) }
+        }
+        guard let hold = answer["hold"] as? String else {
+            releaseUpdateDesk()
+            return false
+        }
+        macUpdateHeldDesk = hold
+        guard !nativeWorkPreventsUpdate, nativeEpoch == epoch, workspaceKey == key, workspaceGeneration == generation,
+              ProcessInfo.processInfo.systemUptime - startedAt < 8 else {
+            releaseUpdateDesk()
+            return false
+        }
         macUpdateDeskPreparedAt = startedAt
         return true
     }
@@ -160,10 +174,15 @@ extension AppDelegate: SPUUpdaterDelegate {
     private func releaseUpdateDesk() {
         macUpdateDeskPreparedAt = nil
         webView?.evaluateJavaScript("window.tormieReleaseUpdateDesk?.()")
+        if let hold = macUpdateHeldDesk {
+            macUpdateHeldDesk = nil
+            lifecycleRequest("update-release", body: ["hold": hold], key: workspaceKey, epoch: nativeEpoch) { _ in }
+        }
     }
 
     private func showUpdateDeferred() {
-        if let window, window.attachedSheet != nil { return }
+        guard let window, window.attachedSheet == nil else { return }
+        if !window.isVisible { window.makeKeyAndOrderFront(nil) }
         showMacNotice("Finish your work before updating",
                       detail: "Tormie couldn’t prepare this desk for a restart. Finish recording, editing or Agent work and try again.")
     }
