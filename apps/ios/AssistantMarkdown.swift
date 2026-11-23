@@ -34,7 +34,9 @@ struct AssistantMarkdown: View {
   private let usesSystemAppearance: Bool
   @Environment(\.colorScheme) private var colorScheme
   @StateObject private var presentation: MarkdownPresentation
-  private var typography = ReadingTypography()
+  @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.bodyLineSpacing
+  @ScaledMetric(relativeTo: .body) private var paragraphSpacing: CGFloat = 12
+  @ScaledMetric(relativeTo: .body) private var listSpacing: CGFloat = 6
   private var darkAppearance: Bool { usesSystemAppearance && colorScheme == .dark }
   private var blockSurface: Color { darkAppearance ? Color(uiColor: .secondarySystemBackground) : liveSurface }
   private var accent: Color { darkAppearance ? Color(red: 0.68, green: 0.83, blue: 0.74) : liveGreen }
@@ -137,7 +139,7 @@ struct AssistantMarkdown: View {
               } else if let marker = block.marker {
                 Text(marker).foregroundStyle(annotation).frame(minWidth: 16, alignment: .trailing)
               }
-              Text(renderedInline(block.text)).font(font(block)).lineSpacing(typography.lineSpacing)
+              Text(renderedInline(block.text)).font(font(block)).lineSpacing(lineSpacing)
                 .accessibilityAddTraits(block.heading == nil ? [] : .isHeader)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }.padding(.leading, CGFloat(max(0, block.indentation - 1)) * 14)
@@ -155,12 +157,12 @@ struct AssistantMarkdown: View {
   }
   private func spacing(before block: ChatMarkdownBlock, after previous: ChatMarkdownBlock?) -> CGFloat {
     guard let previous else { return 0 }
-    if block.heading != nil { return typography.paragraphSpacing + typography.listSpacing }
+    if block.heading != nil { return paragraphSpacing + listSpacing }
     if block.marker != nil, previous.marker != nil, block.quoteDepth == previous.quoteDepth {
-      return typography.listSpacing
+      return listSpacing
     }
-    if block.quoteDepth > 0, block.quoteDepth == previous.quoteDepth { return typography.listSpacing }
-    return typography.paragraphSpacing
+    if block.quoteDepth > 0, block.quoteDepth == previous.quoteDepth { return listSpacing }
+    return paragraphSpacing
   }
   private func font(_ block: ChatMarkdownBlock) -> Font {
     guard let level = block.heading else { return .body }

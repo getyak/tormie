@@ -4,10 +4,8 @@ extension EnvironmentValues {
   @Entry var selectRecordTag: (String) -> Void = { _ in }
 }
 
-struct ReadingTypography: DynamicProperty {
-  @ScaledMetric(relativeTo: .body) var lineSpacing: CGFloat = 5
-  @ScaledMetric(relativeTo: .body) var paragraphSpacing: CGFloat = 12
-  @ScaledMetric(relativeTo: .body) var listSpacing: CGFloat = 6
+enum ReadingTypography {
+  static let bodyLineSpacing: CGFloat = 5
 
   static func heading(_ heading: ReadingHeading) -> Font {
     let design: Font.Design = heading.usesLatinSerif ? .serif : .default
@@ -29,7 +27,7 @@ struct RecordTaggedText: View {
   var onOverflow: ((Bool) -> Void)? = nil
   @ScaledMetric(relativeTo: .body) private var paragraphGap: CGFloat = 8
   @Environment(\.colorScheme) private var colorScheme
-  private var typography = ReadingTypography()
+  @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.bodyLineSpacing
   @State private var textHeight: CGFloat = 0
   @State private var probeHeight: CGFloat = 0
   @Environment(\.selectRecordTag) private var selectTag
@@ -62,7 +60,7 @@ struct RecordTaggedText: View {
     let reading = presentation
     let content = Text(reading.text)
       .font(.body)
-      .lineSpacing(typography.lineSpacing)
+      .lineSpacing(lineSpacing)
       .foregroundStyle(colorScheme == .dark ? Color.primary : liveInk)
     content.tint(liveVoiceTint)
       .multilineTextAlignment(.leading)

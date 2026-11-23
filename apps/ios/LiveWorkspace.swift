@@ -1852,7 +1852,7 @@ struct ChatReplyPreview: View {
   }
 }
 private struct ChatSentText: View {
-  private var typography = ReadingTypography()
+  @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.bodyLineSpacing
   let text: String
   var onOpenQuote: ((ChatReplyText) -> Void)?
   var body: some View {
@@ -1866,7 +1866,7 @@ private struct ChatSentText: View {
         } else { ChatReplyPreview(quote: reply.quote, caption: reply.author + " · quoted message") }
       }
       if !(reply?.body ?? text).isEmpty {
-        Text(reply?.body ?? text).font(.body).lineSpacing(typography.lineSpacing).textSelection(.enabled)
+        Text(reply?.body ?? text).font(.body).lineSpacing(lineSpacing).textSelection(.enabled)
           .accessibilityLabel("You: " + (reply?.body ?? text))
       }
     }

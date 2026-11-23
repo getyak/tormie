@@ -37,7 +37,7 @@ struct LiveRecordRow: View {
   var showsFullText = false
   var localActions: LocalRecordActions? = nil
   var onRecordAnchor: ((SwipePriorityView) -> Void)? = nil
-  private var typography = ReadingTypography()
+  @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.bodyLineSpacing
   @State private var expanded = false
   @State private var overflows = false
   @State private var tagActivatedAt = -Double.infinity
@@ -174,7 +174,7 @@ struct LiveRecordRow: View {
       VStack(alignment: .leading, spacing: 4) {
         Text(record.meta?.transcript?.edited == true ? "Corrected from audio" : "From audio").font(.caption).foregroundStyle(.secondary)
         Text(showsFullText || expanded ? recognized : item.attachedTranscriptPreview?.text ?? recognized)
-          .font(.body).lineSpacing(typography.lineSpacing).textSelection(.enabled)
+          .font(.body).lineSpacing(lineSpacing).textSelection(.enabled)
           .fixedSize(horizontal: false, vertical: true)
       }.padding(.bottom, 4)
     }
