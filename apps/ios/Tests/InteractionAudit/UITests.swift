@@ -1458,7 +1458,8 @@ import XCTest
   }
 
   func test28PartialNativeReferenceStaysUnsent() async throws {
-    launch()
+    launch(requireFirstFixture: false)
+    try revealExactReferenceCard("partial-reference")
     let before = try await referenceStatus()
     revealFirstReference()
     XCTAssertTrue(try referenceSelections().isEmpty, "Partial reveal alone cannot select or send")
