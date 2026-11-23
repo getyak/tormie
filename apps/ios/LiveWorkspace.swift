@@ -393,7 +393,7 @@ struct AccountWorkspace: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   @ScaledMetric(relativeTo: .subheadline) private var captureSymbolHeight: CGFloat = 20
-  private var headerInk: Color { colorScheme == .dark ? .primary : liveInk }
+  private var headerInk: Color { tab == 0 && colorScheme == .dark ? .primary : liveInk }
   private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
   private var canSuggestScreenshotShare: Bool {
     tab == 0 && store.identity != nil && !voiceActive && sheet == nil && editingRecord == nil
