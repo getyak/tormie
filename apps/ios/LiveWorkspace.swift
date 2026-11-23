@@ -835,11 +835,14 @@ struct AccountWorkspace: View {
       .background(voice ? liveVoiceTint.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 12))
       .accessibilityHidden(true)
       .overlay {
-        DirectVoiceControl(shortcut: action, active: voiceActive, recording: voiceCapture.recording, action: handleVoice,
-          cancelArmed: { voiceCancelArmed = $0 }, holding: { voiceHolding = $0 },
-          progress: { voiceGesture = $0 }, tap: { openShortcut(action) },
-          showsSymbol: false, highlightsOnPress: true, acceptsNewTouches: available)
-          .accessibilityHidden(!available)
+        GeometryReader { geometry in
+          DirectVoiceControl(shortcut: action, active: voiceActive, recording: voiceCapture.recording, action: handleVoice,
+            cancelArmed: { voiceCancelArmed = $0 }, holding: { voiceHolding = $0 },
+            progress: { voiceGesture = $0 }, tap: { openShortcut(action) },
+            showsSymbol: false, highlightsOnPress: true, acceptsNewTouches: available)
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .accessibilityHidden(!available)
+        }
       }
   }
   private func openShortcut(_ action: CaptureShortcut) {

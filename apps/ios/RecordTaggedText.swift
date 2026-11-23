@@ -16,7 +16,10 @@ struct RecordTaggedText: View {
   @State private var textHeight: CGFloat = 0
   @State private var probeHeight: CGFloat = 0
   @Environment(\.selectRecordTag) private var selectTag
-  private var previewOverflows: Bool { probeHeight > textHeight + 0.5 }
+  private var previewOverflows: Bool? {
+    guard collapsedPreview, onOverflow != nil else { return nil }
+    return probeHeight > textHeight + 0.5
+  }
   private var presentation: (text: AttributedString, tags: [RecordTagSpan]) {
     var value = RecordMarkdown.cardText(text)
     let displayed = String(value.characters)
@@ -55,8 +58,8 @@ struct RecordTaggedText: View {
           }.hidden().accessibilityHidden(true).allowsHitTesting(false)
         }
       }
-      .onChange(of: previewOverflows) { _, next in
-        if collapsedPreview { onOverflow?(next) }
+      .onChange(of: previewOverflows, initial: true) { _, next in
+        if let next { onOverflow?(next) }
       }
       .environment(\.openURL, OpenURLAction { url in
         guard let tag = RecordTags.tag(from: url) else {
