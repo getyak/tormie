@@ -128,7 +128,9 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   function resizeInput() {
     if(!ui.input)return;
     ui.input.style.height='auto';
-    ui.input.style.height=Math.min(ui.input.scrollHeight,Math.max(44,Math.min(180,innerHeight*.24)))+'px';
+    // A container can be widthless during mounting; wrapped placeholder text
+    // must not turn an empty composer into a permanently tall input.
+    ui.input.style.height=(ui.input.value?Math.min(ui.input.scrollHeight,Math.max(44,Math.min(180,innerHeight*.24))):44)+'px';
   }
   function edited() { updateSend();resizeInput();composer.prepared = null; saveDraft().then(()=>{ if(current()) announce('Draft kept on this device · not sent.'); }).catch(error=>{if(current())announce(error.message,true);}); }
   async function call(path, options = {}, owner = bound, token = epoch) {
