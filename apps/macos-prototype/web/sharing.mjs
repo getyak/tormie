@@ -8,7 +8,7 @@ const identityKey = identity => identity == null ? null : typeof identity === 's
   identity.generation ?? identity.epoch ?? 0,
 ]);
 
-export function createMacSharing({ getIdentity, nativeRequest }) {
+export function createMacSharing({ getIdentity, nativeRequest, loadStats }) {
   let studio = null, monitor = null, generation = 0;
   function dispose() {
     generation++;
@@ -21,7 +21,7 @@ export function createMacSharing({ getIdentity, nativeRequest }) {
     const isCurrent = () => generation === expected && owner !== null && identityKey(getIdentity()) === owner;
     const retire = () => { if (generation === expected) dispose(); };
     if (!isCurrent()) return;
-    studio = openShareStudio({ document, isCurrent, loadImage: (asset, { signal }) => { const identity = getIdentity(); const url = '/api/account/assets/' + encodeURIComponent(asset.id) + '?workspace=' + encodeURIComponent(identity.workspaceKey || identity.accountId || '') + '&epoch=' + encodeURIComponent(identity.generation || 0); return readShareImage(asset, { signal, url }); }, onClose: () => {
+    studio = openShareStudio({ document, isCurrent, ownerID: getIdentity()?.userId, preferenceScope: getIdentity()?.origin, loadStats: loadStats || (async () => { throw new Error("Statistics unavailable"); }), loadImage: (asset, { signal }) => { const identity = getIdentity(); const url = '/api/account/assets/' + encodeURIComponent(asset.id) + '?workspace=' + encodeURIComponent(identity.workspaceKey || identity.accountId || '') + '&epoch=' + encodeURIComponent(identity.generation || 0); return readShareImage(asset, { signal, url }); }, onClose: () => {
       if (generation !== expected) return;
       clearInterval(monitor); monitor = null; studio = null;
     }, ...(nativeRequest ? { exportFile: async ({ blob, filename, share, isCurrent: currentExport }) => {

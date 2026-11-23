@@ -418,3 +418,24 @@ test('connection management renews interactive sessions only after identity cont
   assert.ok(Date.parse(app.store.authenticate(token).expires_at)>Date.now()+399*86400000);
  }
 });
+
+test('share statistics contain only owned active metadata and require an interactive session', async t => {
+  const {request,app,user,token}=await fixture(t);
+  const empty=await request('/records/share-stats',null,token);
+  assert.equal(empty.response.status,200);
+  assert.equal(empty.data.total,0);assert.equal(empty.data.first_captured_at,null);
+  const a=app.store.createRecord(user.id,{text:'Synthetic secret',captured_at:'2025-01-02T03:00:00Z'},'share-a');
+  app.store.createRecord(user.id,{text:'Synthetic newer',captured_at:'2026-01-02T03:00:00Z'},'share-b');
+  const other=app.store.createUser('other-share@example.invalid','synthetic-pass');
+  app.store.createRecord(other.id,{text:'Other private',captured_at:'2020-01-01T00:00:00Z'},'other');
+  const result=await request('/records/share-stats',null,token);
+  assert.equal(result.data.total,2);assert.equal(result.data.first_captured_at,'2025-01-02T03:00:00.000Z');
+  assert.deepEqual(Object.keys(result.data).sort(),['as_of','first_captured_at','total']);
+  app.store.deleteRecord(user.id,a.id,{},'share-delete');
+  assert.equal((await request('/records/share-stats',null,token)).data.total,1);
+  assert.equal((await request('/records/share-stats')).response.status,401);
+  const api=app.store.issueSession(user.id,{kind:'api',scopes:['records:read']});
+  assert.equal((await request('/records/share-stats',null,api.token)).response.status,403);
+  const mismatch=await fetch(result.response.url,{headers:{Authorization:'Bearer '+token,'X-Tormie-User-ID':other.id}});
+  assert.equal(mismatch.status,409);
+});

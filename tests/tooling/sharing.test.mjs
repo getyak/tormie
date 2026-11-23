@@ -120,3 +120,29 @@ test('automatic cards grow with long content and only continue at the bitmap bud
   assert.ok(continued.every(page => page.geometry.height <= 12000));
   assert.equal(continued.flatMap(page => page.lines).map(line => line.raw).join(''), huge);
 });
+
+test('journey is authoritative, independently configurable and calendar-based', () => {
+  const stats={total:5019,first_captured_at:'2026-03-07T23:00:00-05:00',as_of:'2026-03-09T01:00:00-04:00'};
+  assert.equal(module.shareJourney(stats,{showsNotes:true,showsDays:true},'America/New_York'),'5,019 NOTES · 3 DAYS');
+  assert.equal(module.shareJourney(stats,{showsNotes:true}),'5,019 NOTES');
+  assert.equal(module.shareJourney({...stats,total:1},{showsNotes:true}),'1 NOTE');
+  assert.equal(module.shareJourney({...stats,first_captured_at:stats.as_of},{showsDays:true}),'1 DAY');
+  assert.equal(module.shareJourney(stats,{}),'');
+  for(const total of [-1,1.5,'5019',null,Number.MAX_SAFE_INTEGER+1])assert.equal(module.shareJourney({...stats,total},{showsNotes:true,showsDays:true}),'');
+  for(const first_captured_at of [null,'invalid','2030-01-01T00:00:00Z'])assert.equal(module.shareJourney({...stats,first_captured_at},{showsNotes:true,showsDays:true}),'5,019 NOTES');
+  assert.equal(module.shareJourney(null,{showsNotes:true,showsDays:true}),'');
+});
+
+test('every theme reserves all enabled colophon rows without losing original pagination',()=>{
+  const body='Synthetic original words. '.repeat(80),doc=module.noteDocument(body);
+  for(const style of module.SHARE_STYLES) for(let mask=0;mask<16;mask++) {
+    const options={style:style.id,format:'square',showsName:!!(mask&1),showsNotes:!!(mask&2),showsDays:!!(mask&4),showsSignature:!!(mask&8),showsDate:true,showsTime:true,showsCount:true};
+    const pages=module.layoutCards(doc,options,text=>text.length*24);
+    assert.equal(pages.flatMap(page=>page.lines).map(line=>line.raw).join(''),body);
+    assert.ok(pages.every(page=>page.lines.every(line=>line.y+line.height<=page.geometry.bottom)));
+    assert.ok(['center','left','split'].includes(module.shareFooterLayout(style.id)));
+  }
+  assert.equal(module.shareDisplayName('  Synthetic\nwriter  '),'Synthetic writer');
+  assert.equal(module.shareDisplayName('👩🏽‍🚀'.repeat(50)),'👩🏽‍🚀'.repeat(40));
+  assert.equal(module.shareJourney({total:0,first_captured_at:null,as_of:'invalid'},{showsNotes:true,showsDays:true}),'0 NOTES');
+});

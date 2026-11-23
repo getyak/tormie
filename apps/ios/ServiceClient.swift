@@ -250,6 +250,11 @@ struct VoiceWaveform: Codable, Equatable, Sendable {
       && (endSeconds == nil || (endSeconds!.isFinite && endSeconds! >= startSeconds))
   }
 }
+struct ServiceShareStats: Decodable, Equatable, Sendable {
+  let total: Int
+  let firstCapturedAt: String?
+  let asOf: String
+}
 struct RecordPage: Decodable, Sendable {
   var records: [ServiceRecord]
   var nextCursor: String?
@@ -790,6 +795,11 @@ struct ServiceClient: Sendable {
     if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
     if let tag, !tag.isEmpty { items.append(URLQueryItem(name: "tag", value: tag)) }
     return try await request("records", query: items, timeout: timeout)
+  }
+  func shareStats(owner: WorkspaceIdentity) async throws -> ServiceShareStats {
+    guard expectedUserID == owner.userID,
+      try WorkspaceIdentity(baseURL: baseURL, userID: owner.userID) == owner else { throw WorkspaceError.notAuthenticated }
+    return try await request("records/share-stats", timeout: 10)
   }
   func recordTrash(cursor: String? = nil) async throws -> RecordTrashPage {
     var query = [URLQueryItem(name: "limit", value: "60")]

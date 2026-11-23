@@ -214,3 +214,26 @@ test('an excluded photo finishing during a Mac share cannot retire the preview o
   assert.equal(await studio.count(), 1, 'excluded background photos cannot invalidate the active native share');
   assert.equal(await studio.locator('canvas').evaluate(c => c.toDataURL()), before);
 });
+
+test('late statistics cannot retire a native export or truncate an all-pages save',async t=>{
+  const {page}=await macSharing(t);
+  await page.evaluate(async()=>{
+    const {createMacSharing}=await import('/sharing.mjs');
+    window.exportedPages=0;
+    window.macSharing=createMacSharing({getIdentity:()=>({origin:'https://synthetic.test',userId:'synthetic-owner',generation:1}),
+      loadStats:()=>new Promise(resolve=>window.finishStats=()=>resolve({total:5019,first_captured_at:'2025-01-01T00:00:00Z',as_of:'2026-11-22T12:00:00Z'})),
+      nativeRequest:async()=>{window.exportedPages++;if(window.exportedPages===1)await new Promise(resolve=>window.finishExport=resolve);return {ok:true};}});
+    window.macSharing.shareNote({text:'Synthetic original words. '.repeat(300)});
+  });
+  const studio=await customizeSharing(page);await studio.getByLabel('Format',{exact:true}).selectOption('square');
+  await page.waitForFunction(()=>!document.querySelector('[data-all]').disabled);
+  const count=Number((await studio.locator('.share-pages output').innerText()).split('/')[1].trim());assert.ok(count>1);
+  await studio.locator('[data-all]').click();await page.waitForFunction(()=>window.exportedPages===1);
+  await page.evaluate(()=>window.finishStats());
+  // Let the statistics continuation run before completing native export.
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  await page.evaluate(()=>window.finishExport());
+  await page.waitForFunction(count=>window.exportedPages===count,count);
+  await page.waitForFunction(()=>!document.querySelector('[data-share]').disabled);
+  assert.equal(await page.locator('.share-studio').count(),1);
+});
