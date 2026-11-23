@@ -184,11 +184,13 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       const studio=page.locator('.share-studio');
       const editor=studio.getByRole('textbox',{name:'Card text',exact:true});
       await studio.waitFor();
+      await studio.getByRole('button',{name:'Edit text',exact:true}).click();
       assert.equal(await editor.inputValue(),before.text);
       await page.waitForFunction(()=>getComputedStyle(document.querySelector('.share-workspace')).display==='grid');
       assert.equal(await studio.locator('.share-style').count(),8);
       await editor.fill('Synthetic export only 中文 🪷');
       await studio.getByRole('button',{name:'Book style',exact:true}).click();
+      await studio.getByRole('button',{name:'Done editing',exact:true}).click();
       await page.waitForFunction(()=>!document.querySelector('.share-studio [data-share]').disabled);
       assert.ok(await page.evaluate(()=>Array.from(document.fonts).some(face=>face.family.includes('Tormie Book')&&face.status==='loaded')));
       await page.screenshot({path:join(artifactRoot,'note-share-'+engineName+'-'+client+'.png')});
@@ -197,6 +199,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       await studio.locator('.share-refinements > summary').click();
       await page.setViewportSize({width:390,height:844});
       assert.equal(await studio.evaluate(node=>node.scrollWidth<=node.clientWidth),true);
+      await studio.getByRole('button',{name:'Edit text',exact:true}).click();
       assert.equal(await editor.inputValue(),'Synthetic export only 中文 🪷');
       await studio.getByRole('button',{name:'Close sharing',exact:true}).click();
       await studio.waitFor({state:'detached'});

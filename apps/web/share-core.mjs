@@ -1,3 +1,5 @@
+import { normalizeTag } from './record-tags.mjs';
+
 const cursiveFonts = [
   { name: 'Tormie Cursive', asset: '/design/fonts/TormieCursive-Regular.woff2' },
   { name: 'Tormie Letter', asset: '/design/fonts/TormieLetter-Regular.woff2' },
@@ -29,8 +31,9 @@ export function conversationDocument(messages, selected) {
   return { kind: 'conversation', title: 'Conversation', date: chosen[0]?.created_at || chosen[0]?.createdAt,
     blocks: chosen.map(message => ({ author: message.role === 'assistant' ? message.agent_name || (message.agent_id && message.agent_id !== 'tormie' ? 'Agent' : 'Tormie') : 'You', text: String(message.text ?? message.content ?? '') })) };
 }
-export function noteDocument(body, { derived = false, date, assets = [] } = {}) {
-  return { kind: 'note', title: derived ? 'Derived transcript' : 'Note', derived, date, blocks: [{ text: body, images: shareImages(assets) }] };
+export function noteDocument(body, { derived = false, date, assets = [], tags = [] } = {}) {
+  const noteTags = Array.isArray(tags) ? [...new Set(tags.map(normalizeTag).filter(Boolean))] : [];
+  return { kind: 'note', title: derived ? 'Derived transcript' : 'Note', derived, date, tags: noteTags, blocks: [{ text: body, images: shareImages(assets) }] };
 }
 export function defaultShareStyle(document) {
   if (document.blocks.some(block => block.images?.length)) return 'postcard';
@@ -116,13 +119,15 @@ export function wrapText(text, width, measure) {
   }
   return lines;
 }
-export function layoutCards(document, options = {}, measure) {
+export const shareTagFont = geometry => geometry.font.replace(/^\d+px/, '26px');
+
+export function layoutCards(document, options = {}, measure, measureTag) {
   let geometry = cardSettings(options, document);
   const measuredBlocks = document.blocks.map(block => wrapText(block.text, geometry.contentWidth, measure));
   const pages = [];
   let current, y;
-  const fresh = () => { current = { lines: [], labels: [], images: [], geometry }; y = geometry.top; };
-  const occupied = () => current.lines.length || current.images.length;
+  const fresh = () => { current = { lines: [], labels: [], images: [], tags: [], geometry }; y = geometry.top; };
+  const occupied = () => current.lines.length || current.images.length || current.tags.length;
   const nextPage = () => { if (occupied()) pages.push(current); fresh(); };
   fresh();
   document.blocks.forEach((block, blockIndex) => {
@@ -149,14 +154,44 @@ export function layoutCards(document, options = {}, measure) {
     }
     y += geometry.lineHeight * 0.55;
   });
+  if (document.kind === 'note' && options.tags?.length) {
+    const accepted = new Set(document.tags);
+    const tagMeasure = measureTag || (text => measure(text) * 26 / geometry.fontSize);
+    const gap = 12, pad = 17, leading = 33;
+    let row = [], width = 0, height = 0;
+    function placeRow() {
+      if (!row.length) return;
+      if (y + height > geometry.bottom) nextPage();
+      const spare = geometry.contentWidth - width;
+      let x = geometry.left + (geometry.alignment === 'center' ? spare / 2 : geometry.alignment === 'right' ? spare : 0);
+      for (const tag of row) {
+        current.tags.push({ ...tag, x, y });
+        x += tag.width + gap;
+      }
+      y += height + gap;
+      row = []; width = 0; height = 0;
+    }
+    for (const title of new Set(options.tags)) {
+      if (!accepted.has(title)) continue;
+      const lines = wrapText(title, geometry.contentWidth - pad * 2, tagMeasure).map(line => line.text);
+      const tagWidth = Math.min(geometry.contentWidth, Math.ceil(Math.max(...lines.map(tagMeasure))) + pad * 2);
+      if (width + gap + tagWidth > geometry.contentWidth) placeRow();
+      const tagHeight = lines.length * leading + 14;
+      width += (row.length ? gap : 0) + tagWidth;
+      height = Math.max(height, tagHeight);
+      row.push({ lines, width: tagWidth, height: tagHeight, pad, leading });
+    }
+    placeRow();
+  }
   if (occupied()) pages.push(current);
   for (const page of pages) {
-    const bottom = Math.max(geometry.top, ...page.lines.map(l => l.y + l.height), ...page.images.map(i => i.y + i.height));
+    const bottom = Math.max(geometry.top, ...page.lines.map(l => l.y + l.height), ...page.images.map(i => i.y + i.height), ...page.tags.map(tag => tag.y + tag.height));
     const height = geometry.format.id === 'auto' ? Math.min(geometry.height, Math.max(1080, Math.ceil((bottom + geometry.footerHeight) / 2) * 2)) : geometry.height;
     page.geometry = { ...geometry, height, bottom: height - geometry.footerHeight };
     if (pages.length === 1 && !page.images.length && document.blocks.length === 1 && !page.labels.length) {
       const offset = Math.max(0, (page.geometry.bottom - bottom) / 2);
       for (const line of page.lines) line.y += offset;
+      for (const tag of page.tags) tag.y += offset;
     }
   }
   return pages;

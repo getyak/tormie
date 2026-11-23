@@ -283,11 +283,15 @@ test('record photos are visible in the real studio, optional, and loaded for the
   await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
   assert.equal(await studio.locator('canvas').evaluate(c=>c.height >= 720),true);
   const photoOnly = await studio.locator('canvas').evaluate(c => c.toDataURL());
+  await studio.getByRole('button', { name: 'Edit text', exact: true }).click();
   const caption = studio.getByRole('textbox', { name: 'Card text' });
   await caption.fill('Synthetic caption');
+  await studio.getByRole('button', { name: 'Done editing' }).click();
   await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
   assert.notEqual(await studio.locator('canvas').evaluate(c => c.toDataURL()), photoOnly);
+  await studio.getByRole('button', { name: 'Edit text', exact: true }).click();
   await studio.getByRole('button', { name: 'Reset text' }).click();
+  await studio.getByRole('button', { name: 'Done editing' }).click();
   await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
   assert.equal(await studio.locator('canvas').evaluate(c => c.toDataURL()), photoOnly);
 });
@@ -490,6 +494,8 @@ test('editing the share copy updates the exported image without creating a note 
   await page.waitForFunction(() => !document.querySelector('.share-studio [data-share]').disabled);
   const preview = studio.locator('canvas');
   const original = await preview.evaluate(canvas => canvas.toDataURL());
+  assert.equal(await editor.isVisible(), false);
+  await studio.getByRole('button', { name: 'Edit text', exact: true }).click();
   assert.equal(await editor.inputValue(), source);
   assert.equal(await studio.locator('img, [data-qr]').count(), 0);
   const edit = '  Synthetic card draft. 中文 👩🏽‍🚀\n\nSecond paragraph.  ';
@@ -497,6 +503,7 @@ test('editing the share copy updates the exported image without creating a note 
   await editor.fill(edit);
   assert.equal(await share.isDisabled(), true);
   await editor.evaluate(node => node.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })));
+  await studio.getByRole('button', { name: 'Done editing' }).click();
   await page.waitForFunction(() => !document.querySelector('.share-studio [data-share]').disabled);
   const edited = await preview.evaluate(canvas => canvas.toDataURL());
   assert.notEqual(edited, original);
@@ -515,18 +522,73 @@ test('editing the share copy updates the exported image without creating a note 
     await mkdir(process.env.TORMIE_SHARE_EVIDENCE, { recursive: true });
     await page.screenshot({ path: join(process.env.TORMIE_SHARE_EVIDENCE, 'note-share-editor.png') });
   }
+  await studio.getByRole('button', { name: 'Edit text', exact: true }).click();
   await editor.fill('  ');
   await studio.getByText('Add text or include photos to make a share card.').waitFor();
   assert.equal(await share.isDisabled(), true);
   await studio.getByRole('button', { name: 'Reset text' }).click();
+  await studio.getByRole('button', { name: 'Done editing' }).click();
   await page.waitForFunction(() => !document.querySelector('.share-studio [data-share]').disabled);
-  assert.equal(await editor.inputValue(), source);
   assert.equal(await preview.evaluate(canvas => canvas.toDataURL()), original);
+  await studio.getByRole('button', { name: 'Edit text', exact: true }).click();
+  assert.equal(await editor.inputValue(), source);
   await editor.fill(edit);
   await page.keyboard.press('Escape');
   assert.equal(await studio.count(), 0);
   assert.equal(await page.locator('.record-body').first().innerText(), source);
   assert.equal(calls.some(call => call.method === 'PATCH' && call.endpoint.startsWith('/records/')), false);
   await trigger.click();
+  await studio.getByRole('button', { name: 'Edit text', exact: true }).click();
   assert.equal(await studio.getByRole('textbox', { name: 'Card text' }).inputValue(), source);
+});
+
+test('a thousand-character note fits one share sheet with optional theme tags and in-paper editing', async t => {
+  const { page, records } = await commonNotes(t, 1);
+  records[0].text = Array.from({ length: 10 }, () => '这是一段用于排版验证的合成中文。'.repeat(7)).join('\n\n');
+  records[0].tags = ['#Reading/Essays', '#Private', '#中文主题'];
+  await page.reload();
+  await page.evaluate(() => {
+    window.shareTagDraws = [];
+    const fillText = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+      if (text.startsWith('#')) window.shareTagDraws.push(text);
+      return fillText.call(this, text, ...args);
+    };
+  });
+  await page.locator('[data-desktop-share]').click();
+  const studio = page.locator('.share-studio'), canvas = studio.locator('canvas');
+  const ready = () => page.waitForFunction(() => !document.querySelector('.share-studio [data-share]').disabled);
+  await ready();
+  assert.ok(await canvas.evaluate(node => node.height > 2000 && node.height < 12000));
+  assert.equal(await studio.locator('.share-pages').isVisible(), false);
+  assert.equal(await page.evaluate(() => window.shareTagDraws.length), 0);
+  const image = await canvas.evaluate(node => node.toDataURL());
+  const readable = await canvas.boundingBox();
+  await studio.getByRole('button', { name: 'Fit page' }).click();
+  const fitted = await canvas.boundingBox();
+  assert.ok(readable.width > fitted.width * 2);
+  assert.equal(await canvas.evaluate(node => node.toDataURL()), image);
+  await studio.getByRole('button', { name: 'Read at width' }).click();
+  await studio.getByRole('checkbox', { name: '#Reading/Essays', exact: true }).check();
+  await studio.getByRole('checkbox', { name: '#中文主题', exact: true }).check();
+  await studio.getByRole('button', { name: 'Night style', exact: true }).click();
+  await ready();
+  assert.deepEqual(await page.evaluate(() => [...new Set(window.shareTagDraws)]), ['#Reading/Essays', '#中文主题']);
+  if (process.env.TORMIE_SHARE_EVIDENCE) {
+    await mkdir(process.env.TORMIE_SHARE_EVIDENCE, { recursive: true });
+    await page.screenshot({ path: join(process.env.TORMIE_SHARE_EVIDENCE, 'long-sheet-with-tags.png') });
+  }
+  await canvas.click();
+  const editor = studio.locator('.share-proof').getByRole('textbox', { name: 'Card text' });
+  assert.equal(await editor.inputValue(), records[0].text);
+  assert.equal(await studio.locator('.share-settings textarea').count(), 0);
+  if (process.env.TORMIE_SHARE_EVIDENCE) {
+    await page.screenshot({ path: join(process.env.TORMIE_SHARE_EVIDENCE, 'long-sheet-editing.png') });
+  }
+  await editor.fill(records[0].text + '\n\nSynthetic closing paragraph.');
+  assert.equal(await studio.getByRole('button', { name: 'Share image' }).isDisabled(), true);
+  await studio.getByRole('button', { name: 'Done editing' }).click();
+  await ready();
+  assert.equal(await canvas.isVisible(), true);
+  assert.equal(await editor.isVisible(), false);
 });
