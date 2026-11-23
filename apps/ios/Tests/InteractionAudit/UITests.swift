@@ -494,6 +494,7 @@ import XCTest
   func test03KeyboardComposerAndHistory() {
     launch(); conversation()
     let input = app.textFields["Message Tormie"]
+    snapshot("chat-composer-idle")
     input.tap(); input.typeText("SYNTHETIC GET-366 draft\nSecond line\nThird line")
     XCTAssertTrue(app.keyboards.firstMatch.exists)
     XCTAssertTrue(app.buttons["Send message"].isHittable)
@@ -2508,36 +2509,38 @@ import XCTest
     let expand = app.buttons["record-expand-" + id]
     let list = app.collectionViews.firstMatch
     let actions = ["capture-shortcut-write", "capture-direct-voice", "capture-shortcut-add"].map { app.buttons[$0] }
-    func assertSeparatedViewport() {
+    func assertFloatingDock() {
       XCTAssertTrue(list.exists)
       for action in actions {
         XCTAssertTrue(action.isHittable)
         XCTAssertGreaterThanOrEqual(action.frame.width, 44)
         XCTAssertGreaterThanOrEqual(action.frame.height, 44)
-        XCTAssertLessThanOrEqual(list.frame.maxY, action.frame.minY + 1)
+        XCTAssertGreaterThan(list.frame.maxY, action.frame.minY)
       }
+      XCTAssertEqual(actions[1].frame.midX, list.frame.midX, accuracy: 2)
+      XCTAssertLessThan(actions[2].frame.maxX - actions[0].frame.minX, 180)
     }
     launch(requireFirstFixture: false, resetCaptureShortcuts: true)
     XCTAssertTrue(expand.waitForExistence(timeout: 10))
     snapshot("memo-collapsed")
     expand.tap(); waitLabel(expand, "Collapse")
     snapshot("memo-expanded")
-    assertSeparatedViewport()
+    assertFloatingDock()
     list.swipeUp(velocity: .slow)
     XCTAssertTrue(expand.isHittable)
     XCTAssertLessThanOrEqual(expand.frame.maxY, actions[0].frame.minY + 1)
-    assertSeparatedViewport()
+    assertFloatingDock()
     snapshot("memo-end")
     expand.tap(); waitLabel(expand, "Show More")
     app.terminate()
 
     launch(dark: true, accessibility: true, requireFirstFixture: false, resetCaptureShortcuts: true)
-    assertSeparatedViewport()
+    assertFloatingDock()
     snapshot("memo-dark-large-text")
     app.terminate()
 
     launch(dark: true, accessibility: true, composerVoice: true, requireFirstFixture: false, resetCaptureShortcuts: true)
-    assertSeparatedViewport()
+    assertFloatingDock()
     let voice = actions[1]
     let idleFrame = voice.frame
     let writeFrame = actions[0].frame
@@ -2553,7 +2556,7 @@ import XCTest
     XCTAssertTrue(cancel.isHittable, "The Write slot cannot accidentally send an active recording")
     cancel.tap()
     XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
-    assertSeparatedViewport()
+    assertFloatingDock()
 
     let hold = actions[0].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     hold.press(forDuration: 0.5, thenDragTo: hold.withOffset(CGVector(dx: 0, dy: -116)),
