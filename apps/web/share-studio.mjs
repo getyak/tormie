@@ -112,8 +112,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   dialog.innerHTML = `<header class="share-heading"><h2 id="shareStudioTitle">Share</h2><button type="button" class="quiet-button" data-close aria-label="Close sharing">Done</button></header>
     <div class="share-workspace"><section class="share-proof" aria-label="Card preview"><div class="share-canvas-scroll"><canvas role="img" aria-label="Selected words as a share card"></canvas></div>
     ${note ? `<div class="share-paper-editor" hidden><textarea id="shareCardText" aria-label="Card text" placeholder="Write something for this card…" spellcheck="false"></textarea></div>
-    <div class="share-preview-tools"><button type="button" class="quiet-button" data-fit-preview hidden>Fit page</button>
-    <button type="button" class="quiet-button" data-reset-text hidden>Reset text</button>
+    <div class="share-preview-tools"><button type="button" class="quiet-button" data-reset-text hidden>Reset text</button>
     <button type="button" class="quiet-button" data-edit-text aria-controls="shareCardText">Edit text</button></div>` : ''}
     <div class="share-pages"><button class="quiet-button" data-previous aria-label="Previous card page">Previous</button><output aria-live="polite"></output><button class="quiet-button" data-next aria-label="Next card page">Next</button></div></section>
     <section class="share-settings" aria-label="Share design">
@@ -129,8 +128,8 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   doc.body.append(dialog);
   const $ = selector => dialog.querySelector(selector), canvas = $('canvas');
   const editor = $('#shareCardText'), reset = $('[data-reset-text]'), preview = $('.share-canvas-scroll');
-  const proof = $('.share-proof'), paperEditor = $('.share-paper-editor'), editText = $('[data-edit-text]'), fit = $('[data-fit-preview]');
-  let composing = false, editing = false, fitPreview = false;
+  const proof = $('.share-proof'), paperEditor = $('.share-paper-editor'), editText = $('[data-edit-text]');
+  let composing = false, editing = false;
   let disposed = false, revision = 0, timer, busy = false, pages = [], index = 0, currentBlob = null, layoutDirty = false;
   let options = { style: defaultShareStyle(document), font: 'theme', alignment: 'left', format: 'auto', textSize: 0, showsDate: true, showsTime: false, showsCount: false, showsSignature: true, includesImages: true };
   let loadingImages = false, imageError = false, loadingFont = false;
@@ -141,14 +140,17 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   function previewMode() {
     const isLong = Boolean(pages.length && canvas.height > 2000);
     proof.classList.toggle('is-long', isLong);
-    proof.classList.toggle('is-fitted', Boolean(note && fitPreview));
     preview.hidden = editing || !pages.length;
     $('.share-pages').hidden = editing || pages.length < 2;
     if (!editor) return;
     paperEditor.hidden = !editing;
-    fit.hidden = editing || !isLong;
-    fit.textContent = fitPreview ? 'Read at width' : 'Fit page';
-    preview.tabIndex = isLong && !fitPreview ? 0 : -1;
+    if (isLong) {
+      preview.tabIndex = 0;
+      preview.setAttribute('role', 'region');
+      preview.setAttribute('aria-label', 'Scrollable share card');
+    } else {
+      for (const attribute of ['tabindex', 'role', 'aria-label']) preview.removeAttribute(attribute);
+    }
     reset.hidden = !editing;
     editText.textContent = editing ? 'Done editing' : 'Edit text';
   }
@@ -193,7 +195,6 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     }
     editText.onclick = toggleEditor;
     canvas.onclick = toggleEditor;
-    fit.onclick = () => { fitPreview = !fitPreview; preview.scrollTop = 0; previewMode(); };
     editor.value = note.text;
     editor.setSelectionRange(0, 0);
     const initialEditorValue = editor.value;
@@ -259,8 +260,8 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   $('[data-size]').oninput = event => { options.textSize = Number(event.target.value); $('[data-auto-size]').checked = false; queueReflow(); };
   for (const [key, option] of [['date','showsDate'], ['time','showsTime'], ['count','showsCount']]) $('[data-' + key + ']').onchange = event => { options[option] = event.target.checked; update(true); };
   $('[data-signature]').onchange = event => { options.showsSignature = event.target.checked; update(true); };
-  $('[data-previous]').onclick = () => { index--; update(); };
-  $('[data-next]').onclick = () => { index++; update(); };
+  $('[data-previous]').onclick = () => { index--; preview.scrollTop = 0; update(); };
+  $('[data-next]').onclick = () => { index++; preview.scrollTop = 0; update(); };
   function controls() {
     for (const action of dialog.querySelectorAll('.share-actions button:not([data-copy])')) action.disabled = editing || busy || loadingFont || (loadingImages && options.includesImages) || (imageError && options.includesImages) || !pages.length || !currentBlob;
     $('[data-copy]').disabled = composing || !documentText(document).trim();
@@ -321,7 +322,6 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
         controls();
         return;
       }
-      if (reflow) preview.scrollTop = 0;
       if (options.textSize === 0) $('[data-size]').value = pages[index].geometry.fontSize;
       renderCard(canvas, document, options, pages, index);
       currentBlob = null;

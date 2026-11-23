@@ -542,7 +542,7 @@ test('editing the share copy updates the exported image without creating a note 
   assert.equal(await studio.getByRole('textbox', { name: 'Card text' }).inputValue(), source);
 });
 
-test('a thousand-character note fits one share sheet with optional theme tags and in-paper editing', async t => {
+test('a thousand-character share card fills the preview width and scrolls on one sheet', async t => {
   const { page, records } = await commonNotes(t, 1);
   records[0].text = Array.from({ length: 10 }, () => '这是一段用于排版验证的合成中文。'.repeat(7)).join('\n\n');
   records[0].tags = ['#Reading/Essays', '#Private', '#中文主题'];
@@ -563,12 +563,24 @@ test('a thousand-character note fits one share sheet with optional theme tags an
   assert.equal(await studio.locator('.share-pages').isVisible(), false);
   assert.equal(await page.evaluate(() => window.shareTagDraws.length), 0);
   const image = await canvas.evaluate(node => node.toDataURL());
-  const readable = await canvas.boundingBox();
-  await studio.getByRole('button', { name: 'Fit page' }).click();
-  const fitted = await canvas.boundingBox();
-  assert.ok(readable.width > fitted.width * 2);
+  const scroller = studio.getByRole('region', { name: 'Scrollable share card' });
+  const measure = () => scroller.evaluate(node => ({
+    clientWidth: node.clientWidth, canvasWidth: node.firstElementChild.getBoundingClientRect().width,
+    overflow: node.scrollHeight - node.clientHeight,
+  }));
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    const size = await measure();
+    assert.ok(size.canvasWidth > 280 && Math.abs(size.canvasWidth - size.clientWidth) < 2);
+    assert.ok(size.overflow > 1000);
+    await scroller.evaluate(node => { node.scrollTop = 0; });
+    await scroller.focus();
+    await page.keyboard.press('PageDown');
+    await page.waitForFunction(() => document.querySelector('.share-canvas-scroll').scrollTop > 0);
+  }
   assert.equal(await canvas.evaluate(node => node.toDataURL()), image);
-  await studio.getByRole('button', { name: 'Read at width' }).click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await scroller.evaluate(node => { node.scrollTop = 0; });
   await studio.getByRole('checkbox', { name: '#Reading/Essays', exact: true }).check();
   await studio.getByRole('checkbox', { name: '#中文主题', exact: true }).check();
   await studio.getByRole('button', { name: 'Night style', exact: true }).click();
@@ -577,6 +589,9 @@ test('a thousand-character note fits one share sheet with optional theme tags an
   if (process.env.TORMIE_SHARE_EVIDENCE) {
     await mkdir(process.env.TORMIE_SHARE_EVIDENCE, { recursive: true });
     await page.screenshot({ path: join(process.env.TORMIE_SHARE_EVIDENCE, 'long-sheet-with-tags.png') });
+    await scroller.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await page.screenshot({ path: join(process.env.TORMIE_SHARE_EVIDENCE, 'long-sheet-tags-footer.png') });
+    await scroller.evaluate(node => { node.scrollTop = 0; });
   }
   await canvas.click();
   const editor = studio.locator('.share-proof').getByRole('textbox', { name: 'Card text' });
