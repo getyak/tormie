@@ -13,6 +13,11 @@ let liveVoiceTint = Color(uiColor: UIColor { traits in
     : UIColor(red: 0.216, green: 0.353, blue: 0.294, alpha: 1)
 })
 let liveSurface = Color(red: 0.961, green: 0.969, blue: 0.961)
+private let conversationCanvas = Color(white: 0.975)
+
+private func notesCanvas(_ colorScheme: ColorScheme) -> Color {
+  colorScheme == .dark ? Color(.systemBackground) : Color(red: 0.961, green: 0.957, blue: 0.941)
+}
 
 // Authentication and reading chrome use finite motion; paging and scrolling stay native.
 private struct AuthenticationHandoff: ViewModifier {
@@ -339,9 +344,9 @@ private struct WorkspaceHeaderChrome<Content: View>: View {
   var body: some View {
     content().background {
       if !isRecords {
-        Color(white: 0.975).ignoresSafeArea(edges: .top)
+        conversationCanvas.ignoresSafeArea(edges: .top)
           .overlay(alignment: .bottom) {
-            LinearGradient(colors: [Color(white: 0.975), Color(white: 0.975).opacity(0)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [conversationCanvas, conversationCanvas.opacity(0)], startPoint: .top, endPoint: .bottom)
               .frame(height: 20).offset(y: 20)
           }.allowsHitTesting(false)
       }
@@ -457,7 +462,7 @@ struct AccountWorkspace: View {
                 maximumVoiceHeight: chatVoiceHeight).padding(.vertical, 8)
             }
           }
-          .background { Color(white: 0.975).ignoresSafeArea(.container, edges: .bottom) }
+          .background(conversationCanvas)
           .id(store.conversationPresentationKey)
           .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-conversation").environment(\.dynamicTypeSize, typeSize)
           .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
@@ -465,6 +470,12 @@ struct AccountWorkspace: View {
         // A sheet's keyboard must not resize the background List and pager.
         // Chat still avoids the keyboard when it is the active workspace page.
         .ignoresSafeArea(tab == 0 ? .keyboard : [], edges: .bottom)
+        // The hosting controllers end above the home indicator. Paint the
+        // safe area from the workspace, where the full window is available.
+        .background {
+          (tab == 0 ? notesCanvas(colorScheme) : conversationCanvas)
+            .ignoresSafeArea(.container, edges: .bottom)
+        }
         // The header floats above content. Hiding it never resizes the List.
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .top) {
@@ -1096,10 +1107,7 @@ struct LiveRecords: View {
       onScrollActivity(phase == .interacting || phase == .decelerating)
     }.overlay { if scope.selectedTag == nil && rows.isEmpty { RecordListPlaceholder(store: store) } }
       .refreshable { if scope.selectedTag != nil { await scope.reload() } else { await store.refresh() } }.scrollDismissesKeyboard(.interactively)
-      .background {
-        (colorScheme == .dark ? Color(.systemBackground) : Color(red: 0.961, green: 0.957, blue: 0.941))
-          .ignoresSafeArea(.container, edges: .bottom)
-      }
+      .background(notesCanvas(colorScheme))
       .onChange(of: scope.selectedTag) { _, next in
         paging.policy = RecordPagingPolicy()
         if next == nil, let id = returnRecordID { proxy.scrollTo(id, anchor: .top) }
