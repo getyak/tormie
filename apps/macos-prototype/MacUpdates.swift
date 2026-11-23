@@ -29,23 +29,27 @@ extension AppDelegate {
             switch service.status {
             case .enabled:
                 try service.unregister()
-            case .notRegistered:
+            case .notRegistered, .notFound:
                 try service.register()
-                if service.status == .requiresApproval { showLoginItemApproval() }
+                if service.status != .enabled { showLoginItemApproval() }
             case .requiresApproval:
                 showLoginItemApproval()
             default:
                 showMacNotice("Open at Login is unavailable", detail: "Open Tormie from Applications and try again.")
             }
         } catch {
-            showMacNotice("Couldn’t change Open at Login", detail: error.localizedDescription)
+            if service.status == .notFound || service.status == .requiresApproval {
+                showLoginItemApproval()
+            } else {
+                showMacNotice("Couldn’t change Open at Login", detail: error.localizedDescription)
+            }
         }
     }
 
     private func showLoginItemApproval() {
         let alert = NSAlert()
         alert.messageText = "Allow Tormie to open at login"
-        alert.informativeText = "Review Tormie in System Settings → Login Items & Extensions."
+        alert.informativeText = "Review Tormie in System Settings → Login Items & Extensions. If it isn’t listed, add it under Open at Login."
         alert.addButton(withTitle: "Open System Settings")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { reply in
@@ -68,7 +72,7 @@ extension AppDelegate: NSMenuItemValidation {
             let status = SMAppService.mainApp.status
             item.state = status == .enabled ? .on : .off
             item.title = status == .requiresApproval ? "Allow Open at Login…" : "Open at Login"
-            return status != .notFound
+            return true
         }
         #if canImport(Sparkle)
         if item.action == #selector(checkForMacUpdates(_:)) {
