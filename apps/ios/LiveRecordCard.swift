@@ -37,7 +37,7 @@ struct LiveRecordRow: View {
   var showsFullText = false
   var localActions: LocalRecordActions? = nil
   var onRecordAnchor: ((SwipePriorityView) -> Void)? = nil
-  @ScaledMetric(relativeTo: .body) private var readingSize: CGFloat = 16
+  @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.bodyLineSpacing
   @State private var expanded = false
   @State private var overflows = false
   @State private var tagActivatedAt = -Double.infinity
@@ -103,7 +103,7 @@ struct LiveRecordRow: View {
               .accessibilityLabel("More record actions").accessibilityIdentifier("record-more-" + record.id)
           }
         }
-      }.font(.caption2).foregroundStyle(recordMetadataInk)
+      }.font(.caption).foregroundStyle(recordMetadataInk)
       recordContent
       if let place = record.meta?.captureContext?.place {
         RecordPlaceLabel(place: place).padding(.top, 2)
@@ -174,14 +174,14 @@ struct LiveRecordRow: View {
       VStack(alignment: .leading, spacing: 4) {
         Text(record.meta?.transcript?.edited == true ? "Corrected from audio" : "From audio").font(.caption).foregroundStyle(.secondary)
         Text(showsFullText || expanded ? recognized : item.attachedTranscriptPreview?.text ?? recognized)
-          .font(.body).lineSpacing(4).textSelection(.enabled)
+          .font(.body).lineSpacing(lineSpacing).textSelection(.enabled)
           .fixedSize(horizontal: false, vertical: true)
       }.padding(.bottom, 4)
     }
   }
   @ViewBuilder private var originalText: some View {
     if showsFullText {
-      RecordTaggedText(text: item.displayText, sourceText: record.text, catalog: record.tags ?? []).font(.system(size: readingSize)).lineSpacing(4)
+      RecordTaggedText(text: item.displayText, sourceText: record.text, catalog: record.tags ?? [])
         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("record-full-text")
@@ -191,7 +191,6 @@ struct LiveRecordRow: View {
         tagActivatedAt = ProcessInfo.processInfo.systemUptime
         selectTag(tag)
       }, collapsedPreview: !expanded, onOverflow: item.preview.hasOmittedText ? nil : { overflows = $0 })
-      .font(.system(size: readingSize)).lineSpacing(4)
       .frame(maxWidth: .infinity, alignment: .leading)
       // Only reading text waits for double-tap recognition. Sibling buttons,
       // menus and image previews retain their own native press/tap handling.

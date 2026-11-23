@@ -533,7 +533,7 @@ struct LiveRecordDetail: View {
             TextEditor(text: $draft).font(.body).frame(minHeight: 230)
           } else {
             RecordTaggedText(text: current.text, catalog: current.tags ?? [])
-              .font(.body).lineSpacing(5).textSelection(.enabled)
+              .textSelection(.enabled)
           }
           if let words = current.attachedTranscriptText {
             VStack(alignment: .leading, spacing: 8) {

@@ -13,6 +13,7 @@ let liveVoiceTint = Color(uiColor: UIColor { traits in
     : UIColor(red: 0.216, green: 0.353, blue: 0.294, alpha: 1)
 })
 let liveSurface = Color(red: 0.961, green: 0.969, blue: 0.961)
+let liveReadingAnnotation = Color(red: 0.37, green: 0.42, blue: 0.39)
 private let conversationCanvas = Color(white: 0.975)
 
 private func notesCanvas(_ colorScheme: ColorScheme) -> Color {
@@ -1851,6 +1852,7 @@ struct ChatReplyPreview: View {
   }
 }
 private struct ChatSentText: View {
+  @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.bodyLineSpacing
   let text: String
   var onOpenQuote: ((ChatReplyText) -> Void)?
   var body: some View {
@@ -1864,7 +1866,7 @@ private struct ChatSentText: View {
         } else { ChatReplyPreview(quote: reply.quote, caption: reply.author + " · quoted message") }
       }
       if !(reply?.body ?? text).isEmpty {
-        Text(reply?.body ?? text).font(.callout).lineSpacing(3).textSelection(.enabled)
+        Text(reply?.body ?? text).font(.body).lineSpacing(lineSpacing).textSelection(.enabled)
           .accessibilityLabel("You: " + (reply?.body ?? text))
       }
     }
@@ -1912,7 +1914,7 @@ struct LiveMessageBubble: View {
             ChatReplyText.quoting(id: $0.messageId, text: $0.quote, draft: message.text, author: $0.author ?? ($0.role == "user" ? "You" : "Agent"))
           } ?? message.text, onOpenQuote: onOpenQuote)
         } else {
-          Text(store.messageAuthor(message)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+          Text(store.messageAuthor(message)).font(.caption.weight(.medium)).foregroundStyle(liveReadingAnnotation)
           AssistantMarkdown(text: message.text, sources: message.inlineCitationSources,
             allowsTextSelection: false, onSource: onSource)
         }
@@ -1981,7 +1983,7 @@ private struct LiveAssistantBubble: View {
   var onReact: (() -> Void)? = nil
   var body: some View {
     ChatMessageSurface(fromUser: false) {
-      Text(message.map(store.messageAuthor) ?? store.runAuthor(runID)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+      Text(message.map(store.messageAuthor) ?? store.runAuthor(runID)).font(.caption.weight(.medium)).foregroundStyle(liveReadingAnnotation)
       // Keep this exact renderer path from the empty run through completion.
       AssistantMarkdown(text: message?.text ?? partialText ?? "", sources: message?.inlineCitationSources ?? [],
         allowsTextSelection: false, onSource: onSource)

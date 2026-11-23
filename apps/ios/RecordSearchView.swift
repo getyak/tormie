@@ -538,7 +538,7 @@ private struct RecordSearchReader: View {
           }
           if !record.text.isEmpty {
             RecordTaggedText(text: record.text, catalog: record.tags ?? [])
-              .font(.body).lineSpacing(5).textSelection(.enabled)
+              .textSelection(.enabled)
           }
           if let words = record.attachedTranscriptText {
             VStack(alignment: .leading, spacing: 6) {

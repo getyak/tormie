@@ -62,6 +62,13 @@ import Foundation
     let card = RecordMarkdown.cardText("# Heading\n\n**Strong** and `code`\n\n- [x] Done\n\n| A | B |\n| --- | --- |\n| c | d |")
     let cardWords = String(card.characters)
     check(cardWords.contains("Heading") && cardWords.contains("Strong and code") && !cardWords.contains("**"), "Cards render restrained inline formatting")
+    let bilingualHeadings = RecordMarkdown.cardText("# Field Notes\n\n## 城市散步\n\n## Mixed 标题\n\n### Details\n\n**Keep bold**")
+    let styles = bilingualHeadings.runs.compactMap { $0[RecordMarkdown.Heading.self] }
+    check(styles.map(\.level) == [1, 2, 2, 3], "Record reading retains each authored heading level")
+    check(styles.map(\.usesLatinSerif) == [true, false, false, false],
+      "Only prominent Latin headings use the serif style")
+    check(bilingualHeadings.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true },
+      "Heading hierarchy leaves authored inline emphasis intact")
     check(cardWords.contains("☑ Done") && cardWords.contains("A · B"), "Card tasks and tables stay compact and readable")
     let writing = "## 中文 👨‍👩‍👧‍👦\n\n**strong** and *soft* `**literal**`\n> quote\n[site](https://example.com)"
     let bytes = Data(writing.utf8)

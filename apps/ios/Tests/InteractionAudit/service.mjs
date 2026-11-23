@@ -165,6 +165,44 @@ const server = createServer(async (req, res) => {
           assets: [heldPhotoAsset] });
       }
     }
+    if (req.url === '/qa/reading-typography') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const { language, id } = JSON.parse(body);
+      const samples = new Map([
+        ['zh', [
+          '# 雨后的街道',
+          '雨停以后，街角还飘着面包的香味。我沿着窄窄的人行道慢慢走，路边的梧桐叶落在积水里，像一枚枚没有寄出去的信封。',
+          '转过路口，旧书店刚刚开门。老板把读者留下的便签贴在窗边。有人记下了远行的日期，也有人只写了一句：今天的光真好。',
+          '## 留在本子里',
+          '- 记下还记得的声音。\n- 把街名和店名留给下次散步。',
+          '离开以前，我把这几个瞬间写了下来。',
+        ]],
+        ['en', [
+          '# A Walk After the Rain',
+          'The bakery on the corner had just opened. Warm air carried the smell of bread across the pavement, where plane leaves lay in the puddles like letters waiting to be sent.',
+          'Outside the bookshop, the owner had pinned notes from readers beside the door. Some recorded the dates of long journeys. Others left a single line about the afternoon light.',
+          '## For the Notebook',
+          '- Keep a few sounds from the walk.\n- Leave the street names for next time.',
+          'Before heading home, I wrote down what I could remember.',
+        ]],
+        ['mixed', [
+          '# 城市散步 Field Notes',
+          '早上从 River Street 出发。雨后的路面有一点光，经过书店时，我听到收银台上叮的一声，也闻到了隔壁刚出炉的 sourdough。',
+          'In the notebook, I kept a short list of details from the route. 我想保留那些容易忘记的小事，比如窗上的纸条，以及街角忽然安静下来的那一刻。',
+          '## 下一次 Next walk',
+          '- 留意门口的手写招牌。\n- Pick one place to come back to.',
+          '这是给下一次散步留的一页。',
+        ]],
+      ]);
+      const sample = samples.get(language);
+      if (!sample || typeof id !== 'string' || !/^62600000-0000-4000-8000-00000000000[1-3]$/.test(id)) {
+        res.writeHead(400).end(); return;
+      }
+      const text = sample.join('\n\n');
+      store.insertRecord(user.id, { id, kind: 'text', captured_at: new Date().toISOString(), text });
+      store.insertMessage(user.id, { text }, 'assistant');
+    }
     if (req.url === '/qa/memo-reading') {
       const id = '61700000-0000-4000-8000-000000000001';
       store.insertRecord(user.id, {

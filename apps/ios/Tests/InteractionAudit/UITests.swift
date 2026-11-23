@@ -2567,6 +2567,38 @@ import XCTest
     cancel.tap()
   }
 
+  func test61ChineseEnglishAndMixedReading() {
+    let samples = [
+      (language: "zh", title: "雨后的街道"),
+      (language: "en", title: "A Walk After the Rain"),
+      (language: "mixed", title: "城市散步 Field Notes"),
+    ]
+    for (index, sample) in samples.enumerated() {
+      let id = "62600000-0000-4000-8000-00000000000" + String(index + 1)
+      control("reading-typography", ["language": sample.language, "id": id])
+      launch(requireFirstFixture: false)
+      let expand = app.buttons["record-expand-" + id]
+      guard expand.waitForExistence(timeout: 10) else {
+        XCTFail("The \(sample.language) note should be available to expand")
+        return
+      }
+      expand.tap(); waitLabel(expand, "Collapse")
+      snapshot("reading-notes-" + sample.language)
+      conversation()
+      let heading = app.staticTexts[sample.title]
+      XCTAssertTrue(heading.waitForExistence(timeout: 10), "The reply keeps its \(sample.language) heading")
+      if !heading.isHittable {
+        let list = app.descendants(matching: .any)["workspace-conversation"].firstMatch.collectionViews.firstMatch
+        let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+      }
+      XCTAssertTrue(heading.isHittable)
+      snapshot("reading-chat-" + sample.language)
+      app.terminate()
+    }
+  }
+
   func test23CaptureButtonsAndTextDraft() {
     launch(resetCaptureShortcuts: true)
     snapshot("capture-dock-before-assertion")
