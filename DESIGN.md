@@ -2,7 +2,7 @@
 
 ## iPhone Memo reading and capture
 
-Give original text the strongest contrast. Use white note cards on a warm neutral field in Light Mode and system surfaces in Dark Mode. Keep the 16 pt Dynamic Type-scaled body, 4 pt line spacing and leading alignment for mixed-script text. Add a compact paragraph gap between prose blocks and list items. Keep authored line breaks and rows within the same table closer together. Show More and Collapse are inline actions after the text.
+Use the system body text style for notes and conversation prose so the platform matches Chinese and English glyphs and scales both with Dynamic Type. Set readable line and paragraph spacing, with tighter spacing within lists and table rows. Give authored Markdown headings a clear hierarchy. Use the system serif for top-level Latin headings and the default system design for Chinese and mixed-language headings. Keep prose in high-contrast ink and use softer tones for dates, authors and other metadata. Use white note cards on a warm neutral field in Light Mode and system surfaces in Dark Mode. Show More and Collapse stay inline after the text.
 
 The Notes capture dock is a compact floating glass capsule with three visible, configurable icons and touch targets of at least 44 pt. Use sage for Voice. Keep the initiating touch target in place as recording opens above the dock. Leave enough scrolling room for the last note to clear the dock. In Chat, the glass composer sits on the conversation surface, which continues to the bottom safe area.
 

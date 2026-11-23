@@ -4,6 +4,21 @@ extension EnvironmentValues {
   @Entry var selectRecordTag: (String) -> Void = { _ in }
 }
 
+struct ReadingTypography: DynamicProperty {
+  @ScaledMetric(relativeTo: .body) var lineSpacing: CGFloat = 5
+  @ScaledMetric(relativeTo: .body) var paragraphSpacing: CGFloat = 12
+  @ScaledMetric(relativeTo: .body) var listSpacing: CGFloat = 6
+
+  static func heading(_ heading: ReadingHeading) -> Font {
+    let design: Font.Design = heading.usesLatinSerif ? .serif : .default
+    switch heading.level {
+    case 1: return .system(.title2, design: design, weight: .semibold)
+    case 2: return .system(.title3, design: design, weight: .semibold)
+    default: return .headline
+    }
+  }
+}
+
 /// Restrained Markdown reading projection with interactive original hashtags.
 struct RecordTaggedText: View {
   let text: String
@@ -12,7 +27,9 @@ struct RecordTaggedText: View {
   var onTag: ((String) -> Void)? = nil
   var collapsedPreview: Bool = false
   var onOverflow: ((Bool) -> Void)? = nil
-  @ScaledMetric(relativeTo: .body) private var paragraphGap: CGFloat = 5
+  @ScaledMetric(relativeTo: .body) private var paragraphGap: CGFloat = 8
+  @Environment(\.colorScheme) private var colorScheme
+  private var typography = ReadingTypography()
   @State private var textHeight: CGFloat = 0
   @State private var probeHeight: CGFloat = 0
   @Environment(\.selectRecordTag) private var selectTag
@@ -22,6 +39,11 @@ struct RecordTaggedText: View {
   }
   private var presentation: (text: AttributedString, tags: [RecordTagSpan]) {
     var value = RecordMarkdown.cardText(text)
+    for run in value.runs {
+      if let heading = run[RecordMarkdown.Heading.self], run.inlinePresentationIntent?.contains(.code) != true {
+        value[run.range].font = ReadingTypography.heading(heading)
+      }
+    }
     let displayed = String(value.characters)
     let tags = RecordTags.renderedSpans(original: sourceText ?? text, preview: text, rendered: displayed, catalog: catalog)
     for span in tags {
@@ -39,6 +61,9 @@ struct RecordTaggedText: View {
   var body: some View {
     let reading = presentation
     let content = Text(reading.text)
+      .font(.body)
+      .lineSpacing(typography.lineSpacing)
+      .foregroundStyle(colorScheme == .dark ? Color.primary : liveInk)
     content.tint(liveVoiceTint)
       .multilineTextAlignment(.leading)
       .lineLimit(collapsedPreview ? 6 : nil)
