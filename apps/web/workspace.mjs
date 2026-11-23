@@ -2,7 +2,7 @@ import {createRecordTrash} from './record-trash.mjs';
 import {workTarget} from './workspace-conversations.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
 import { recordingMimeType } from './capture-media.mjs';
-import {desktopCard,desktopMarkdown,desktopTimestamp} from './desktop-view.mjs';
+import {desktopCard,desktopMarkdown,desktopShareButton,desktopTimestamp} from './desktop-view.mjs';
 import {createInlineCardEditor} from './desktop-inline-editor.mjs';
 import {icon as desktopIcon} from './desktop-icons.mjs';
 import { createBrowserWorkspaceHost, sharedWorkspaceAvailable } from './browser-workspace-host.mjs';
@@ -82,6 +82,10 @@ function inlineEditor(){
    catch(error){if(error.status===409&&epoch===state.epoch)await loadRecords(state.cursor,{silent:true,reloadLoaded:true});throw error;}
  },onDiscard:id=>retainedCardDrafts.delete(id),onSaved:(result,id)=>{retainedCardDrafts.delete(id);renderRecords();notice('Edit saved.');}});
  return webInlineEditor;
+}
+function shareSavedNote(id,snapshot){
+  const record=snapshot||state.records.find(item=>recordID(item)===id);
+  if(record)shareDocument(noteDocument(text(record),{assets:record.assets,derived:bodyIsDerivedTranscript(record),date:record.captured_at||record.capturedAt||record.created_at||record.createdAt}));
 }
 function editCard(id,snapshot){const record=snapshot||state.records.find(value=>recordID(value)===id);if(record)return inlineEditor().start({...record,id:recordID(record),text:text(record),version:version(record)},document.querySelector('[data-record="'+CSS.escape(id)+'"] .record-body')?.getBoundingClientRect().height||0);}
 async function openCommonWorkspace(kind,detail={}) {try{const host=commonWorkspace();if(kind==='capture')fullCaptureLease=host.writingDraftLease($('#captureInput')?.value||'');return await host.open(kind,detail);}catch(error){notice(error.message);}}
@@ -736,7 +740,7 @@ function enhanceWorkspace() {
     },
     onEdit:editCard,onTrash:()=>recordTrash.open(),
     onCardAction:async(action,record,context)=>{if(!context.isCurrent())return;const source={record_id:recordID(record),version:version(record),quote:text(record)};if(action==='delete'){if(inlineEditor().isEditing(recordID(record)))throw new Error('Save or discard this note’s edit before deleting it.');return recordTrash.remove(record);}if(action==='annotate')return openCommonWorkspace('annotation',{source});if(action==='reminder')return openCommonWorkspace('records',{source,reminder:true});throw new Error('This action is unavailable in this workspace.');},
-    onShare: (id,snapshot) => { const record = snapshot||state.records.find(item => recordID(item) === id); if (record) shareDocument(noteDocument(text(record), { assets: record.assets, derived: bodyIsDerivedTranscript(record), date: record.captured_at || record.capturedAt || record.created_at || record.createdAt })); },
+    onShare: shareSavedNote,
     onClearTag: clearTagFilter,
   });
   const epoch = state.epoch;
@@ -764,6 +768,10 @@ function enhanceWorkspace() {
   $('#recordList').addEventListener('compositionstart',event=>{if(event.target.closest('[data-inline-editor]'))composingRecord={input:event.target,epoch:state.epoch};});
   $('#recordList').addEventListener('compositionend',event=>{if(composingRecord?.input!==event.target)return;const epoch=composingRecord.epoch;composingRecord=null;if(pendingRecordRender){pendingRecordRender=false;queueMicrotask(()=>{if(epoch===state.epoch)renderRecords();});}});
   $('#recordList').addEventListener('click',event=>{const control=event.target.closest('[data-resume-inline]');if(!control)return;const id=control.dataset.resumeInline,record=retainedCardDrafts.get(id)||webInlineEditor?.recoveries().find(record=>record.id===id);if(webInlineEditor?.isEditing(id))return;if(record)void inlineEditor().start(record);});
+  $('#recordList').addEventListener('click',event=>{
+    const button=event.target.closest('[data-desktop-share]');
+    if(button)shareSavedNote(button.dataset.desktopShare);
+  });
   $('#recordList').addEventListener('click', selectTag);
   $('#recordList').addEventListener('dblclick',selectTag);
   $('#recordList').addEventListener('dblclick',event=>{if(event.defaultPrevented||event.target.closest('a,button,input,textarea,select,code,pre,[data-inline-editor],.voice-player'))return;const body=event.target.closest('.record-body');if(body)editCard(body.closest('[data-record]').dataset.record);});
@@ -1056,7 +1064,7 @@ function renderRecords() {
     const work=(state.recordWork||[]).filter(row=>row.record_id===recordID(record));
     const related=work.map(row=>`<section class="record-work" aria-label="Note work"><small>${row.agent_id==='tormie'?'Tormie':esc(row.agent_name||'Agent')} · ${row.kind==='feedback'?'Brief reply':'Discussion'} · ${esc(row.status)}${row.version!==version(record)?' · based on an earlier version':''}</small>${row.text?'<p>'+esc(row.text)+'</p>':''}<button type="button" data-note-work="${token(row.run_id)}">${row.status==='complete'?'Read result':'Inspect'}</button><button type="button" data-work-discuss="${token(row.run_id)}">Discuss</button></section>`).join('');
     const editing=webInlineEditor?.isEditing(recordID(record));
-    return desktopCard({id:recordID(record),label:record.inlineUnavailable?'Unsent edit':'Note from '+cardTimestamp(stamp),classes:'record-row card-record'+(editing?' is-editing':''),attributes:'id="record-'+token(recordID(record))+'"',timestamp:stamp,stampLabel:record.inlineUnavailable?'Unsent edit':cardTimestamp(stamp),stampTitle:record.inlineUnavailable?'Edit kept on this device':recordFullTimestamp(stamp),actions:`<button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(record.inlineUnavailable?'Unsent edit':recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false">${desktopIcon('more',18)}</button>`,content:editing?webInlineEditor.markup(recordID(record)):`<div class="record-body note-markdown">${record.meta?.derived_from?.message_id?'<span class="record-origin">Saved from a reply</span>':''}${derived?'<span class="record-origin">Derived transcript</span>':''}${content?desktopMarkdown(content,{id:recordID(record),tags:record.tags||[]}):''}${voiceRecordMarkup({...record,id:recordID(record)})}${attachments}${record.inlineUnavailable?`<div class="inline-recovery">Original unavailable in this view · your edit is kept <button type="button" data-resume-inline="${token(recordID(record))}" aria-label="Resume unsent edit">Resume edit</button></div>`:''}</div>${related}<div data-record-work="${token(recordID(record))}"></div>`});
+    return desktopCard({id:recordID(record),label:record.inlineUnavailable?'Unsent edit':'Note from '+cardTimestamp(stamp),classes:'record-row card-record'+(editing?' is-editing':''),attributes:'id="record-'+token(recordID(record))+'"',timestamp:stamp,stampLabel:record.inlineUnavailable?'Unsent edit':cardTimestamp(stamp),stampTitle:record.inlineUnavailable?'Edit kept on this device':recordFullTimestamp(stamp),actions:`${record.inlineUnavailable?'':desktopShareButton(recordID(record))}<button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(record.inlineUnavailable?'Unsent edit':recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false">${desktopIcon('more',18)}</button>`,content:editing?webInlineEditor.markup(recordID(record)):`<div class="record-body note-markdown">${record.meta?.derived_from?.message_id?'<span class="record-origin">Saved from a reply</span>':''}${derived?'<span class="record-origin">Derived transcript</span>':''}${content?desktopMarkdown(content,{id:recordID(record),tags:record.tags||[]}):''}${voiceRecordMarkup({...record,id:recordID(record)})}${attachments}${record.inlineUnavailable?`<div class="inline-recovery">Original unavailable in this view · your edit is kept <button type="button" data-resume-inline="${token(recordID(record))}" aria-label="Resume unsent edit">Resume edit</button></div>`:''}</div>${related}<div data-record-work="${token(recordID(record))}"></div>`});
   }).join('') : `<div class="workspace-empty"><p>${state.query || state.tag ? 'No matching records.' : 'A place for your first note.'}</p><span>${state.query || state.tag ? 'Try another phrase or clear the filter.' : 'Write above, record your voice, or add an original file.'}</span>${state.query ? '<button type="button" class="quiet-button" data-clear-search>Clear search</button>' : ''}</div>`);
   voiceRecords.sync($('#recordList'),visibleRecords);
   renderRecordContinuation();

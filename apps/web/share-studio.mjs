@@ -83,25 +83,34 @@ export async function readShareImage(asset, { signal, url, headers = {} } = {}) 
 }
 
 const png = canvas => new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('The image could not be saved. Try again.')), 'image/png'));
-export function openShareStudio({ document, isCurrent = () => true, onClose = () => {}, exportFile, ownerID, loadImage = (asset, options) => readShareImage(asset, { ...options, ...(ownerID ? { headers: { "X-Tormie-User-ID": ownerID } } : {}) }) }) {
+export function openShareStudio({ document: sourceDocument, isCurrent = () => true, onClose = () => {}, exportFile, ownerID, loadImage = (asset, options) => readShareImage(asset, { ...options, ...(ownerID ? { headers: { "X-Tormie-User-ID": ownerID } } : {}) }) }) {
+  let document = sourceDocument;
+  const hasContent = sourceDocument.blocks.some(block => block.text.trim() || block.images?.length);
+  const note = hasContent && sourceDocument.kind === 'note' ? sourceDocument.blocks[0] : null;
   const opener = window.document.activeElement;
   const doc = window.document;
   if(!doc.querySelector('link[href="/design/workspace-sharing.css"]')){
     const style=doc.createElement('link');style.rel='stylesheet';style.href='/design/workspace-sharing.css';doc.head.append(style);
   }
-  const dialog = doc.createElement('dialog'); dialog.className = 'share-studio'; dialog.setAttribute('aria-labelledby', 'shareStudioTitle');
+  const dialog = doc.createElement('dialog'); dialog.className = note ? 'share-studio share-note-studio' : 'share-studio'; dialog.setAttribute('aria-labelledby', 'shareStudioTitle');
   dialog.innerHTML = `<header class="share-heading"><h2 id="shareStudioTitle">Share</h2><button type="button" class="quiet-button" data-close aria-label="Close sharing">Done</button></header>
     <div class="share-workspace"><section class="share-proof" aria-label="Card preview"><div class="share-canvas-scroll"><canvas role="img" aria-label="Selected words as a share card"></canvas></div><div class="share-pages"><button class="quiet-button" data-previous aria-label="Previous card page">Previous</button><output aria-live="polite"></output><button class="quiet-button" data-next aria-label="Next card page">Next</button></div></section>
-    <section class="share-settings" aria-label="Share design"><fieldset class="share-theme-picker"><legend class="share-visually-hidden">Theme</legend><div class="share-styles"></div></fieldset>
+    <section class="share-settings" aria-label="Share design">
+    ${note ? `<div class="share-editor"><div class="share-editor-heading"><label for="shareCardText">Card text</label><button type="button" data-reset-text>Reset text</button></div>
+    <textarea id="shareCardText" rows="4" spellcheck="false" placeholder="Write something for this card…" aria-describedby="shareTextScope"></textarea>
+    <p id="shareTextScope" class="share-scope">Edits apply to this share card only.</p></div>` : ''}
+    <fieldset class="share-theme-picker"><legend class="${note ? 'share-theme-label' : 'share-visually-hidden'}">Theme</legend><div class="share-styles"></div></fieldset>
     <details class="share-refinements"><summary>Customize</summary><div class="share-customize-grid"><label>Font<select data-font aria-label="Font"><option value="theme">Theme default</option><option value="serif">Serif</option><option value="sans">Sans serif</option><option value="mono">Mono</option><option value="cursive">Cursive</option></select></label><label>Alignment<select data-alignment aria-label="Alignment"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
     <label>Format<select data-format aria-label="Format"></select></label><div><label class="share-toggle"><input type="checkbox" data-auto-size checked>Automatic text size</label><label class="share-size-label">Text size<input type="range" min="32" max="72" step="2" value="48" data-size aria-label="Text size"></label></div>
     <label class="share-toggle" data-images-label hidden><input type="checkbox" data-images checked>Include photos</label>
     <details class="share-details"><summary>Information</summary><label class="share-toggle"><input type="checkbox" data-date checked>Record date</label><label class="share-toggle"><input type="checkbox" data-time>Record time</label><label class="share-toggle"><input type="checkbox" data-count>Selection count</label><label class="share-toggle"><input type="checkbox" data-signature checked>Tormie signature</label><p class="share-scope">Only the selected original’s date, time and count.</p></details>
-    <details class="share-readable"><summary>Read selected text</summary><pre></pre></details></div></details>
+    <details class="share-readable"><summary>${note ? 'Read original text' : 'Read selected text'}</summary><pre></pre></details></div></details>
     <p data-status role="status" class="share-status"></p><button type="button" class="quiet-button" data-retry hidden>Retry photos</button><button type="button" class="quiet-button" data-text-only hidden>Share text only</button><button type="button" class="quiet-button" data-retry-preview hidden>Retry preview</button></section></div>
     <footer class="share-actions"><details class="share-export-options"><summary>More ways</summary><div class="share-export-menu"><button class="quiet-button" data-save>Save image</button><button class="quiet-button" data-all hidden>Save all pages</button><button class="quiet-button" data-copy>Copy text</button></div></details><button class="solid-button" data-share>Share image</button></footer>`;
   doc.body.append(dialog);
   const $ = selector => dialog.querySelector(selector), canvas = $('canvas');
+  const editor = $('#shareCardText'), reset = $('[data-reset-text]'), preview = $('.share-canvas-scroll');
+  let composing = false;
   let disposed = false, revision = 0, timer, busy = false, pages = [], index = 0, currentBlob = null, layoutDirty = false;
   let options = { style: defaultShareStyle(document), font: 'theme', alignment: 'left', format: 'auto', textSize: 0, showsDate: true, showsTime: false, showsCount: false, showsSignature: true, includesImages: true };
   let loadingImages = false, imageError = false, loadingFont = false;
@@ -120,20 +129,63 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
   $('[data-close]').onclick = dispose;
   dialog.addEventListener('cancel', event => { event.preventDefault(); dispose(); });
   dialog.addEventListener('close', dispose);
-  $('.share-readable pre').textContent = documentText(document);
+  $('.share-readable pre').textContent = documentText(sourceDocument);
+  const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  function updateSamples() {
+    const excerpt = document.blocks.find(block => block.text.trim())?.text.trim() || 'Tormie';
+    let sampleText = '';
+    let length = 0;
+    for (const { segment } of segmenter.segment(excerpt)) {
+      if (length++ >= 64) break;
+      sampleText += segment;
+    }
+    for (const sample of dialog.querySelectorAll('.share-style-sample-text')) sample.textContent = sampleText;
+  }
+  function queueReflow() {
+    layoutDirty = true;
+    currentBlob = null;
+    revision++;
+    clearTimeout(timer);
+    controls();
+    if (!composing) timer = setTimeout(() => update(true), 100);
+  }
+  if (editor) {
+    editor.value = note.text;
+    const initialEditorValue = editor.value;
+    function editCardText() {
+      if (!alive() || busy || composing) return;
+      const text = editor.value === initialEditorValue ? note.text : editor.value;
+      document = text === note.text ? sourceDocument : {
+        ...sourceDocument,
+        title: sourceDocument.derived ? 'Edited transcript' : sourceDocument.title,
+        blocks: [{ ...note, text }],
+      };
+      updateSamples();
+      queueReflow();
+    }
+    editor.oninput = editCardText;
+    editor.oncompositionstart = () => { composing = true; queueReflow(); };
+    editor.oncompositionend = () => { composing = false; editCardText(); };
+    reset.onclick = () => {
+      editor.value = note.text;
+      editCardText();
+      editor.focus({ preventScroll: true });
+    };
+  }
   for (const style of SHARE_STYLES) {
     const button = doc.createElement('button'); button.type = 'button'; button.dataset.style = style.id;
     button.className = 'share-style'; button.setAttribute('aria-label', style.title + ' style');
     button.style.setProperty('--share-font', cardSettings({ style: style.id }).font.split("px ").slice(1).join("px "));
-    button.style.setProperty('--share-sample-size', String(cardSettings({ style: style.id }, document).fontSize * 64 / 1080) + 'px');
     button.style.setProperty('--share-paper', style.paper); button.style.setProperty('--share-ink', style.ink);
+    button.style.setProperty('--share-accent', style.accent);
+    if (style.marker) button.style.setProperty('--share-marker', style.marker);
     const sample = doc.createElement('span'); sample.className = 'share-style-sample'; sample.setAttribute('aria-hidden', 'true');
-    const excerpt = document.blocks.find(block => block.text.trim())?.text || 'Tormie';
-    sample.textContent = Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(excerpt), item => item.segment).slice(0, 48).join('');
+    const words = doc.createElement('span'); words.className = 'share-style-sample-text'; sample.append(words);
     const title = doc.createElement('span'); title.textContent = style.title;
     button.append(sample, title);
     button.onclick = () => { options.style = style.id; update(true); }; $('.share-styles').append(button);
   }
+  updateSamples();
   for (const format of SHARE_FORMATS) { const option = doc.createElement('option'); option.value = format.id; option.textContent = format.title; $('[data-format]').append(option); }
   $('[data-format]').value = 'auto';
   $('[data-auto-size]').onchange = event => { options.textSize = event.target.checked ? 0 : Number($('[data-size]').value); update(true); };
@@ -143,20 +195,25 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
   $('[data-text-only]').onclick = () => { options.includesImages = false; $('[data-images]').checked = false; update(true); };
   $('[data-retry-preview]').onclick = () => update(true);
   $('[data-format]').onchange = event => { options.format = event.target.value; update(true); };
-  $('[data-size]').oninput = event => { options.textSize = Number(event.target.value); $('[data-auto-size]').checked = false; layoutDirty = true; currentBlob = null; revision++; clearTimeout(timer); controls(true); timer = setTimeout(() => update(true), 100); };
+  $('[data-size]').oninput = event => { options.textSize = Number(event.target.value); $('[data-auto-size]').checked = false; queueReflow(); };
   for (const [key, option] of [['date','showsDate'], ['time','showsTime'], ['count','showsCount']]) $('[data-' + key + ']').onchange = event => { options[option] = event.target.checked; update(true); };
   $('[data-signature]').onchange = event => { options.showsSignature = event.target.checked; update(true); };
   $('[data-previous]').onclick = () => { index--; update(); };
   $('[data-next]').onclick = () => { index++; update(); };
-  function controls(disabled = busy) {
-    for (const action of dialog.querySelectorAll('.share-actions button:not([data-copy])')) action.disabled = disabled || loadingFont || (loadingImages && options.includesImages) || (imageError && options.includesImages) || !pages.length || !currentBlob;
-    $('[data-copy]').disabled = !documentText(document).trim();
-    $('[data-previous]').disabled = disabled || index === 0;
-    $('[data-next]').disabled = disabled || index + 1 >= pages.length;
+  function controls() {
+    for (const action of dialog.querySelectorAll('.share-actions button:not([data-copy])')) action.disabled = busy || loadingFont || (loadingImages && options.includesImages) || (imageError && options.includesImages) || !pages.length || !currentBlob;
+    $('[data-copy]').disabled = composing || !documentText(document).trim();
+    if (editor) {
+      editor.readOnly = busy;
+      reset.disabled = busy || composing || document === sourceDocument;
+    }
+    $('[data-previous]').disabled = busy || composing || layoutDirty || loadingFont || index === 0;
+    $('[data-next]').disabled = busy || composing || layoutDirty || loadingFont || index + 1 >= pages.length;
     for (const input of dialog.querySelectorAll('.share-settings input, .share-settings select, .share-style, [data-retry], [data-retry-preview], [data-text-only]')) input.disabled = busy;
   }
   function update(reflow = false) {
     if (!alive()) { dispose(); return; }
+    if (composing) return;
     try {
       revision++; clearTimeout(timer);
       currentBlob = null; controls();
@@ -176,9 +233,21 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
       if (reflow || layoutDirty || !pages.length) {
         const ctx = canvas.getContext('2d'); if (!ctx) throw new Error('Image rendering is unavailable.');
         ctx.font = cardSettings(options, document).font;
-        pages = layoutCards(document, options, value => ctx.measureText(value).width); index = 0; layoutDirty = false;
+        const hasText = documentText(document).trim();
+        const hasPhotos = options.includesImages && attachments.some(asset => asset.bitmap);
+        pages = hasText || hasPhotos ? layoutCards(document, options, value => ctx.measureText(value).width) : [];
+        index = 0; layoutDirty = false;
       }
-      if (!pages.length) { currentBlob = null; controls(); status(imageError ? 'Photos didn’t load. Retry or turn off Include photos to share text only.' : 'No content selected. Include photos to share this record.'); return; }
+      preview.hidden = !pages.length;
+      $('.share-pages').hidden = pages.length < 2;
+      $('[data-all]').hidden = pages.length < 2;
+      if (!pages.length) {
+        canvas.width = canvas.height = 1;
+        status(loadingImages ? 'Preparing photos…' : imageError && options.includesImages ? 'Photos didn’t load. Retry photos or add card text.' : 'Add text or include photos to make a share card.');
+        controls();
+        return;
+      }
+      if (reflow) preview.scrollTop = 0;
       if (options.textSize === 0) $('[data-size]').value = pages[index].geometry.fontSize;
       renderCard(canvas, document, options, pages, index);
       currentBlob = null;
@@ -188,9 +257,8 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
         currentBlob = blob; controls();
       }).catch(error => { if (alive() && revision === encodingRevision) { $('[data-retry-preview]').hidden = false; status(error.message); controls(); } });
       $('.share-proof').classList.toggle('is-long', canvas.height > 2000);
-      $('.share-pages').hidden = pages.length < 2;
       $('.share-pages output').textContent = `${index + 1} / ${pages.length}`;
-      $('[data-all]').hidden = pages.length < 2; $('[data-all]').textContent = `Save all ${pages.length} pages`;
+      $('[data-all]').textContent = `Save all ${pages.length} pages`;
       status(loadingImages && options.includesImages ? 'Preparing photos…' : imageError && options.includesImages ? 'Photos didn’t load. Retry or turn off Include photos to share text only.' : ''); controls();
     } catch (error) { pages = []; currentBlob = null; $('[data-retry-preview]').hidden = false; controls(); status(error.message + ' Change a style or format to try again.'); }
   }
@@ -239,7 +307,7 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
   $('[data-copy]').onclick = async () => {
     if (!alive()) { dispose(); return; }
     try { await navigator.clipboard.writeText(documentText(document)); status('Copied selected text.'); }
-    catch { status('Copy didn’t finish. Open Read selected text to copy your words.'); }
+    catch { status(note ? 'Copy didn’t finish. Select and copy the card text directly.' : 'Copy didn’t finish. Open Read selected text to copy your words.'); }
   };
   async function prepareImages() {
     if (!alive() || loadingImages) return;
@@ -254,7 +322,7 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
     } catch { if (alive()) imageError = true; }
     finally { if (alive()) { loadingImages = false; $('[data-retry]').hidden = !imageError; if (options.includesImages) update(true); else controls(); } }
   }
-  if (!document.blocks.some(block => block.text.trim()) && !attachments.length) {
+  if (!hasContent) {
     $('.share-proof').textContent = 'This selection has no text to turn into a card. Add text or create a transcript first. Original media can be exported from its original and versions view.';
     $('.share-settings').hidden = true;
     $('.share-actions').hidden = true;

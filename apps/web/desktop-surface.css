@@ -28,12 +28,21 @@
 :is(.desktop-surface,#application.desktop-surface) .account-status-dot { width:4px; height:4px; border-radius:50%; background:#91a684; }
 :is(.desktop-surface,#application.desktop-surface) .account-caret { font-size:12px; color:#96a08c; }
 :is(.desktop-surface,#application.desktop-surface) .records-pane { background:var(--desktop-canvas); min-width:0; }
-:is(.desktop-surface,#application.desktop-surface) .record { background:var(--desktop-paper); border:0; border-radius:17px; padding:24px; color:var(--desktop-ink); box-shadow:none; }
-:is(.desktop-surface,#application.desktop-surface) .record-top { display:flex; align-items:center; gap:10px; min-height:22px; margin-bottom:20px; }
+:is(.desktop-surface,#application.desktop-surface) .record { background:var(--desktop-paper); border:0; border-radius:17px; padding:14px 20px 16px; color:var(--desktop-ink); box-shadow:none; }
+:is(.desktop-surface,#application.desktop-surface) .record-top { display:flex; align-items:center; gap:10px; min-height:27px; margin-bottom:7px; }
 :is(.desktop-surface,#application.desktop-surface) .record-top time { color:#8a9580; font-size:12px; font-weight:400; line-height:1.5; font-variant-numeric:tabular-nums; }
 :is(.desktop-surface,#application.desktop-surface) .record-actions { display:flex; align-items:center; gap:5px; margin-left:auto; }
 :is(.desktop-surface,#application.desktop-surface) .record-actions button { display:grid; place-items:center; width:27px; height:27px; padding:0; border:0; background:transparent; border-radius:7px; color:#7d8d70; }
 :is(.desktop-surface,#application.desktop-surface) .record-actions button:hover { color:#455c34; background:#edf2e8; }
+:is(.desktop-surface,#application.desktop-surface) .record-actions > .record-share {
+  display:inline-flex; align-items:center; justify-content:center; gap:5px;
+  width:auto; padding-inline:8px; font-size:12px; font-weight:550;
+}
+/* Keep the focus indicator inside the clipped Notes viewport. */
+:is(.desktop-surface,#application.desktop-surface) :is(.record[data-record],.record-scroll,#recordScroller):focus:not(:focus-visible) { outline:none; }
+:is(.desktop-surface,#application.desktop-surface) :is(.record[data-record],.record-scroll,#recordScroller):focus-visible {
+  outline:2px solid #426e55; outline-offset:-2px;
+}
 :is(.desktop-surface,#application.desktop-surface) .record-body { font-size:var(--writing-size,15px); line-height:var(--writing-leading,1.65); overflow-wrap:anywhere; white-space:normal; }
 :is(.desktop-surface,#application.desktop-surface) .record-body>:first-child { margin-top:0; }
 :is(.desktop-surface,#application.desktop-surface) .record-body>:last-child { margin-bottom:0; }
@@ -166,7 +175,7 @@
   :is(.desktop-surface,#application.desktop-surface).shell[data-capture-position="pinned"] .capture-footer .search { grid-column:1 / -1; grid-row:auto; width:100%; max-width:none; min-width:0; height:30px; margin:0; padding:7px 0 0; border-top:1px solid #edf0e9; border-radius:0; }
   :is(.desktop-surface,#application.desktop-surface).shell[data-capture-position="pinned"] .capture-footer .search input { font-size:12px; }
   :is(.desktop-surface,#application.desktop-surface).shell[data-capture-layout="fluid"] .record { padding:16px; border-radius:12px; }
-  :is(.desktop-surface,#application.desktop-surface).shell[data-capture-layout="fluid"] .record-top { margin-bottom:12px; }
+  :is(.desktop-surface,#application.desktop-surface).shell[data-capture-layout="fluid"] .record-top { margin-bottom:7px; }
   :is(.desktop-surface,#application.desktop-surface).shell[data-capture-layout="fluid"] .record-scroll { margin-inline:0; padding-inline:0; }
   :is(.desktop-surface,#application.desktop-surface).shell.quick-note .capture-footer .search { display:none; }
 }

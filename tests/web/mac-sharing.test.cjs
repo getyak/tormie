@@ -113,6 +113,17 @@ test('Mac uses the common studio, exact text, PNG host sharing and explicit save
     assert.equal(row.filename, 'Tormie-001.png');
     assert.ok(!JSON.stringify(row).includes('PRIVATE'));
   }
+  await studio.locator('canvas').evaluate(canvas => {
+    const context = canvas.getContext('2d'), draw = context.fillText.bind(context);
+    window.transcriptLabels = [];
+    context.fillText = (text, ...args) => { window.transcriptLabels.push(text); draw(text, ...args); };
+  });
+  await studio.getByRole('textbox', { name: 'Card text' }).fill('Synthetic edited transcript excerpt.');
+  await page.waitForFunction(() => !document.querySelector('[data-share]').disabled);
+  assert.ok(await page.evaluate(() => window.transcriptLabels.includes('Edited transcript') && !window.transcriptLabels.includes('Derived transcript')));
+  await studio.getByRole('button', { name: 'Reset text' }).click();
+  await page.waitForFunction(() => !document.querySelector('[data-share]').disabled);
+  assert.ok(await page.evaluate(() => window.transcriptLabels.includes('Derived transcript')));
   await page.evaluate(() => window.macSharing.dispose());
   assert.equal(await studio.count(), 0);
 });
