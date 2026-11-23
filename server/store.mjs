@@ -298,6 +298,10 @@ export class Store {
     ) SELECT id FROM hidden WHERE id IS NOT NULL EXCEPT SELECT id FROM visible`).all(user,user,user,user);
     return new Set(rows.map(row=>row.id));
   }
+  shareStats(user) {
+    const row = this.db.prepare('SELECT count(*) AS total, min(captured_at) AS first_captured_at FROM records WHERE user_id=? AND deleted_at IS NULL').get(user);
+    return { ...row, as_of: now() };
+  }
   listRecords(user, { limit = 60, cursor = null, q = '', tag = '' } = {}, { agent = false } = {}) {
     limit = Math.min(100, Math.max(1, Number(limit) || 60)); q = String(q).slice(0, 500);
     const where = ['user_id=?', 'deleted_at IS NULL']; const args = [user];

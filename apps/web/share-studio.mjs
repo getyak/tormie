@@ -1,4 +1,4 @@
-import { SHARE_STYLES, SHARE_FORMATS, cardSettings, layoutCards, documentText, shareMetadata, shareTemplate, defaultShareStyle } from './share-core.mjs';
+import { SHARE_STYLES, SHARE_FORMATS, cardSettings, layoutCards, documentText, shareMetadata, shareTemplate, defaultShareStyle, shareJourney, shareFooterLayout, shareDisplayName } from './share-core.mjs';
 
 const fontLoads = new Map(), readyFonts = new Set();
 const templateReady = style => (style.fonts || []).every(font => readyFonts.has(font.name));
@@ -41,22 +41,34 @@ export function renderCard(canvas, document, options, pages, index) {
     }
     ctx.fillText(line.text, textX, line.y + Math.ceil(g.fontSize * .12));
   }
-  const metadata = shareMetadata(document, options), centered = style.id === 'terracotta';
-  const footerY = g.height - 104;
-  ctx.fillStyle = style.accent; ctx.font = '24px -apple-system, BlinkMacSystemFont, sans-serif';
-  if ((metadata || options.showsSignature !== false) && ['editorial', 'journal', 'typewriter'].includes(style.id)) {
-    ctx.globalAlpha = .3; ctx.fillRect(g.left, footerY - 30, g.contentWidth, 1); ctx.globalAlpha = 1;
+  const metadata = shareMetadata(document, options), composition = shareFooterLayout(style.id);
+  const journey = document.kind === 'note' ? shareJourney(options.journeyStats, options) : '';
+  const name = options.showsName ? shareDisplayName(options.displayName) : '';
+  const rows = [metadata, name, journey].filter(Boolean);
+  const footerY = g.height - g.footerHeight + 48;
+  const centered = composition === 'center', x = centered ? 540 : g.left;
+  ctx.fillStyle = style.accent;
+  if ((rows.length || options.showsSignature !== false) && ['editorial', 'journal', 'typewriter'].includes(style.id)) {
+    ctx.globalAlpha = .3; ctx.fillRect(centered ? 510 : g.left, footerY - 22, centered ? 60 : g.contentWidth, 1); ctx.globalAlpha = 1;
   }
   ctx.textAlign = centered ? 'center' : 'left';
-  if (metadata) ctx.fillText(metadata, centered ? 540 : g.left, footerY);
+  rows.forEach((row, i) => {
+    ctx.font = row === name ? g.font.replace(/^\d+px/, '28px') : style.id === 'typewriter' ? '24px Menlo, monospace' : '24px -apple-system, BlinkMacSystemFont, sans-serif';
+    // User-entered names and all combinations must fit the card measure.
+    let size = row === name ? 28 : 24;
+    const maxWidth = composition === 'split' ? g.contentWidth - 150 : g.contentWidth;
+    const width = ctx.measureText(row).width;
+    if (width > maxWidth) { size *= maxWidth / width; ctx.font = ctx.font.replace(/[\d.]+px/, `${size}px`); }
+    ctx.fillText(row, x, footerY + i * 42);
+  });
   if (options.showsSignature !== false) {
     ctx.font = style.cursive || style.serif ? g.font.replace(/^\d+px/, '26px') : '400 24px -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.textAlign = centered ? 'center' : 'right';
-    ctx.fillText('Tormie', centered ? 540 : g.left + g.contentWidth, centered && metadata ? footerY + 42 : footerY);
+    ctx.textAlign = centered ? 'center' : composition === 'split' ? 'right' : 'left';
+    ctx.fillText('Tormie', composition === 'split' ? g.left + g.contentWidth : x, composition === 'split' ? footerY : footerY + rows.length * 42);
   }
   if (pages.length > 1) {
     ctx.font = '23px -apple-system, BlinkMacSystemFont, sans-serif'; ctx.textAlign = 'right';
-    ctx.fillText(`${index + 1} / ${pages.length}`, g.left + g.contentWidth, footerY + 42);
+    ctx.fillText(`${index + 1} / ${pages.length}`, g.left + g.contentWidth, g.height - 40);
   }
   ctx.textAlign = 'left';
 }
@@ -83,7 +95,7 @@ export async function readShareImage(asset, { signal, url, headers = {} } = {}) 
 }
 
 const png = canvas => new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('The image could not be saved. Try again.')), 'image/png'));
-export function openShareStudio({ document: sourceDocument, isCurrent = () => true, onClose = () => {}, exportFile, ownerID, loadImage = (asset, options) => readShareImage(asset, { ...options, ...(ownerID ? { headers: { "X-Tormie-User-ID": ownerID } } : {}) }) }) {
+export function openShareStudio({ document: sourceDocument, isCurrent = () => true, onClose = () => {}, exportFile, ownerID, preferenceScope, loadStats, loadImage = (asset, options) => readShareImage(asset, { ...options, ...(ownerID ? { headers: { "X-Tormie-User-ID": ownerID } } : {}) }) }) {
   let document = sourceDocument;
   const hasContent = sourceDocument.blocks.some(block => block.text.trim() || block.images?.length);
   const note = hasContent && sourceDocument.kind === 'note' ? sourceDocument.blocks[0] : null;
@@ -103,7 +115,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     <details class="share-refinements"><summary>Customize</summary><div class="share-customize-grid"><label>Font<select data-font aria-label="Font"><option value="theme">Theme default</option><option value="serif">Serif</option><option value="sans">Sans serif</option><option value="mono">Mono</option><option value="cursive">Cursive</option></select></label><label>Alignment<select data-alignment aria-label="Alignment"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
     <label>Format<select data-format aria-label="Format"></select></label><div><label class="share-toggle"><input type="checkbox" data-auto-size checked>Automatic text size</label><label class="share-size-label">Text size<input type="range" min="32" max="72" step="2" value="48" data-size aria-label="Text size"></label></div>
     <label class="share-toggle" data-images-label hidden><input type="checkbox" data-images checked>Include photos</label>
-    <details class="share-details"><summary>Information</summary><label class="share-toggle"><input type="checkbox" data-date checked>Record date</label><label class="share-toggle"><input type="checkbox" data-time>Record time</label><label class="share-toggle"><input type="checkbox" data-count>Selection count</label><label class="share-toggle"><input type="checkbox" data-signature checked>Tormie signature</label><p class="share-scope">Only the selected original’s date, time and count.</p></details>
+    <details class="share-details"><summary>Information</summary><label class="share-toggle"><input type="checkbox" data-date checked>Record date</label><label class="share-toggle"><input type="checkbox" data-time>Record time</label><label class="share-toggle"><input type="checkbox" data-count>Selection count</label><label class="share-toggle"><input type="checkbox" data-signature checked>Tormie signature</label><div data-journey-controls hidden><label class="share-toggle"><input type="checkbox" data-notes checked>Total notes</label><label class="share-toggle"><input type="checkbox" data-days checked>Days of notes</label><p class="share-scope">Calendar days since your earliest note, including the first day.</p><p data-stats-status role="status" class="share-scope"></p><button type="button" class="quiet-button" data-retry-stats hidden>Retry statistics</button></div><label class="share-toggle"><input type="checkbox" data-name>Show name</label><label>Display name<input type="text" data-display-name aria-label="Display name" maxlength="160" autocomplete="off"></label><p class="share-scope">Only the information enabled above is included.</p></details>
     <details class="share-readable"><summary>${note ? 'Read original text' : 'Read selected text'}</summary><pre></pre></details></div></details>
     <p data-status role="status" class="share-status"></p><button type="button" class="quiet-button" data-retry hidden>Retry photos</button><button type="button" class="quiet-button" data-text-only hidden>Share text only</button><button type="button" class="quiet-button" data-retry-preview hidden>Retry preview</button></section></div>
     <footer class="share-actions"><details class="share-export-options"><summary>More ways</summary><div class="share-export-menu"><button class="quiet-button" data-save>Save image</button><button class="quiet-button" data-all hidden>Save all pages</button><button class="quiet-button" data-copy>Copy text</button></div></details><button class="solid-button" data-share>Share image</button></footer>`;
@@ -112,9 +124,21 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   const editor = $('#shareCardText'), reset = $('[data-reset-text]'), preview = $('.share-canvas-scroll');
   let composing = false;
   let disposed = false, revision = 0, timer, busy = false, pages = [], index = 0, currentBlob = null, layoutDirty = false;
-  let options = { style: defaultShareStyle(document), font: 'theme', alignment: 'left', format: 'auto', textSize: 0, showsDate: true, showsTime: false, showsCount: false, showsSignature: true, includesImages: true };
+  let options = { style: defaultShareStyle(document), font: 'theme', alignment: 'left', format: 'auto', textSize: 0, showsDate: true, showsTime: false, showsCount: false, showsSignature: true, includesImages: true, showsNotes: document.kind === 'note', showsDays: document.kind === 'note', showsName: false, displayName: '' };
+  const preferenceKey = ownerID ? 'tormie.share-information.v1:' + JSON.stringify([preferenceScope || location.origin, ownerID]) : null;
+  const informationFlags = ['showsDate','showsTime','showsCount','showsSignature','showsNotes','showsDays','showsName'];
+  try {
+    const saved = preferenceKey && JSON.parse(localStorage.getItem(preferenceKey));
+    if (saved) { for (const key of informationFlags) if (typeof saved[key] === 'boolean') options[key] = saved[key]; options.displayName = shareDisplayName(saved.displayName); }
+  } catch { /* Storage can be unavailable; sharing still works. */ }
+  if (document.kind !== 'note') options.showsNotes = options.showsDays = false;
+  const rememberInformation = () => {
+    if (!preferenceKey || !alive()) return;
+    try { const saved = JSON.parse(localStorage.getItem(preferenceKey) || '{}'); for (const key of informationFlags) if (document.kind === 'note' || !['showsNotes', 'showsDays'].includes(key)) saved[key] = options[key]; saved.displayName = shareDisplayName(options.displayName); localStorage.setItem(preferenceKey, JSON.stringify(saved)); } catch {}
+  };
   let loadingImages = false, imageError = false, loadingFont = false;
   const abort = new AbortController(), attachments = document.blocks.flatMap(block => block.images || []);
+  $('[data-journey-controls]').hidden = document.kind !== 'note';
   $('[data-images-label]').hidden = !attachments.length;
   const urls = new Set(), revokeTimers = new Set();
   const alive = () => !disposed && isCurrent();
@@ -196,8 +220,34 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   $('[data-retry-preview]').onclick = () => update(true);
   $('[data-format]').onchange = event => { options.format = event.target.value; update(true); };
   $('[data-size]').oninput = event => { options.textSize = Number(event.target.value); $('[data-auto-size]').checked = false; queueReflow(); };
-  for (const [key, option] of [['date','showsDate'], ['time','showsTime'], ['count','showsCount']]) $('[data-' + key + ']').onchange = event => { options[option] = event.target.checked; update(true); };
-  $('[data-signature]').onchange = event => { options.showsSignature = event.target.checked; update(true); };
+  for (const [key, option] of [['date','showsDate'], ['time','showsTime'], ['count','showsCount'], ['signature','showsSignature'], ['notes','showsNotes'], ['days','showsDays'], ['name','showsName']]) {
+    $('[data-' + key + ']').checked = options[option];
+    $('[data-' + key + ']').onchange = event => { options[option] = event.target.checked; rememberInformation(); update(true); };
+  }
+  $('[data-display-name]').value = options.displayName;
+  $('[data-display-name]').oninput = event => { options.displayName = shareDisplayName(event.target.value); rememberInformation(); update(true); };
+  let statsLoading = false, pendingStats = null;
+  function applyStatistics(stats) {
+    options.journeyStats = stats;
+    $('[data-stats-status]').textContent = shareJourney(stats, { showsNotes: true, showsDays: true });
+    update(true);
+  }
+  async function prepareStatistics() {
+    if (!note || statsLoading || !alive()) return;
+    statsLoading = true; $('[data-stats-status]').textContent = 'Loading statistics…'; $('[data-retry-stats]').hidden = true;
+    try {
+      const stats = loadStats ? await loadStats({ signal: abort.signal }) : ownerID ? await fetch('/api/v1/records/share-stats', { credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: abort.signal, headers: { 'X-Tormie-User-ID': ownerID } }).then(response => { if (!response.ok) throw new Error('Statistics unavailable'); return response.json(); }) : null;
+      if (!alive()) return;
+      if (!shareJourney(stats, { showsNotes: true })) throw new Error('Statistics unavailable');
+      if (busy) pendingStats = stats;
+      else applyStatistics(stats);
+    } catch {
+      if (!alive()) return;
+      $('[data-stats-status]').textContent = 'Statistics unavailable. You can still share this card.';
+      $('[data-retry-stats]').hidden = false;
+    } finally { statsLoading = false; }
+  }
+  $('[data-retry-stats]').onclick = prepareStatistics;
   $('[data-previous]').onclick = () => { index--; update(); };
   $('[data-next]').onclick = () => { index++; update(); };
   function controls() {
@@ -209,7 +259,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     }
     $('[data-previous]').disabled = busy || composing || layoutDirty || loadingFont || index === 0;
     $('[data-next]').disabled = busy || composing || layoutDirty || loadingFont || index + 1 >= pages.length;
-    for (const input of dialog.querySelectorAll('.share-settings input, .share-settings select, .share-style, [data-retry], [data-retry-preview], [data-text-only]')) input.disabled = busy;
+    for (const input of dialog.querySelectorAll('.share-settings input, .share-settings select, .share-style, [data-retry], [data-retry-preview], [data-retry-stats], [data-text-only]')) input.disabled = busy;
   }
   function update(reflow = false) {
     if (!alive()) { dispose(); return; }
@@ -299,7 +349,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     } catch (error) {
       if (error.name === 'AbortError') status('');
       else status('Sharing didn’t finish. Try again or choose Save image.');
-    } finally { if (all) output.width = output.height = 1; if (alive()) { busy = false; controls(); } }
+    } finally { if (all) output.width = output.height = 1; if (alive()) { busy = false; if (pendingStats) { const stats = pendingStats; pendingStats = null; applyStatistics(stats); } else controls(); } }
   }
   $('[data-share]').onclick = () => exportImage({ share: true });
   $('[data-save]').onclick = () => exportImage();
@@ -327,6 +377,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     $('.share-settings').hidden = true;
     $('.share-actions').hidden = true;
   } else { if (attachments.length) void prepareImages(); else update(true); }
+  void prepareStatistics();
   dialog.showModal();
   return { dispose };
 }

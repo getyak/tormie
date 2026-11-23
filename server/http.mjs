@@ -480,6 +480,10 @@ export function createApplication({ config = configuration(), store = null, fetc
       const records=visible.length?store.db.prepare(`SELECT id FROM records WHERE user_id=? AND deleted_at IS NULL AND id IN (${visible.map(()=>'?').join(',')})`).all(user,...visible):[];
       return json(response,200,{reply_summaries:recordReplySummaries(store,user,records)});
     }
+    if (path === '/records/share-stats' && method === 'GET') {
+      sessionOnly(session);
+      return json(response, 200, store.shareStats(user));
+    }
     if (path === '/records' && method === 'GET') {
       scope(session, 'records:read');
       const includeReplies=url.searchParams.get('include_replies')==='true';

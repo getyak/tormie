@@ -333,3 +333,7 @@ The owner reported a local Web conversation with Notes incorrectly selected and 
 ## November 14, 2026 — Stable shared page transitions
 
 The owner reported unstable loading while switching pages. The shared desktop now waits for its complete appearance before mounting, exposes a recoverable opening state, retains one readiness promise across retries, and treats superseded navigation and Inspector continuations as retired work. Search controls stay mounted while directory results refresh. Original text and existing authorization remain unchanged. See the [implementation and verification record](web-transitions-2026-11-14.md).
+
+## 2026-11-22 — Theme-aware share statistics
+
+The owner requested Flomo-inspired English note/day totals, customizable by card theme, and authorized implementation, PR and merge. The share colophon uses independently visible total notes, inclusive calendar days since the earliest active note, optional user-entered name, selected date/time/count and Tormie signature. It is a neutral record of accumulation, not a streak. Metadata comes from an account-bound aggregate; original selection and public-content permissions do not change. See [the design](superpowers/specs/2026-11-22-share-note-journey-design.md). Verification and release status are reported in the PR.

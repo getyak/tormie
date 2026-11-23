@@ -16,6 +16,13 @@ enum ShareCardStyle: String, CaseIterable, Identifiable, Sendable {
     case .typewriter: ShareCardTypography(left: 104, right: 104, leading: 1.7, sizes: [62, 54, 48], fonts: ["Menlo-Regular"])
     }
   }
+  var footerComposition: String {
+    switch self {
+    case .editorial, .midnight, .terracotta: "center"
+    case .botanical, .journal, .typewriter: "left"
+    default: "split"
+    }
+  }
   var serif: Bool { self == .editorial || self == .terracotta }
 }
 struct ShareCardTypography: Sendable {
@@ -45,8 +52,14 @@ struct ShareCardOptions: Equatable, Sendable {
   var showsCount = false
   var showsSignature = true
   var includesImages = true
+  var showsNotes = false
+  var showsDays = false
+  var showsName = false
+  var displayName = ""
+  var visibleName: String { showsName ? String(displayName.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\t", with: " ").trimmingCharacters(in: .whitespacesAndNewlines).prefix(40)) : "" }
   static func recommended(for document: ShareCardDocument) -> Self {
     var options = Self()
+    options.showsNotes = document.isNote; options.showsDays = document.isNote
     if document.images.isEmpty, document.blocks.count == 1,
       document.blocks.first?.author == nil, document.copyText.count <= 180 {
       options.style = .editorial
@@ -57,7 +70,7 @@ struct ShareCardOptions: Equatable, Sendable {
     textSize > 0 ? textSize : style.typography.sizes[document.copyText.count <= 56 ? 0 : document.copyText.count <= 180 ? 1 : 2]
   }
   var footerHeight: Double {
-    showsSignature || showsDate || showsTime || showsCount ? 180 : 96
+    showsName || showsNotes || showsDays ? 300 : showsSignature || showsDate || showsTime || showsCount ? 180 : 96
   }
   var typography: ShareCardTypography {
     var metrics = style.typography
@@ -92,6 +105,8 @@ struct ShareCardDocument: Identifiable, Sendable {
   var date: String?
   var images: [ServiceAsset] = []
   var isLocalRecord = false
+  var journeyStats: ServiceShareStats? = nil
+  var isNote: Bool { title == "Note" || title == "Derived transcript" }
   var copyText: String {
     blocks.map { block in block.author.map { $0 + "\n" + block.text } ?? block.text }.joined(separator: "\n\n")
   }
@@ -136,5 +151,24 @@ struct ShareCardDocument: Identifiable, Sendable {
       // Only the selected message body: no source snapshots, filenames or Memory.
       ShareCardBlock(text: $0.text, author: $0.role == "user" ? "You" : ($0.agentName ?? ($0.agentID == nil || $0.agentID == "tormie" ? "Tormie" : "Agent")))
     }, date: chosen.first?.createdAt)
+  }
+}
+
+extension ServiceShareStats {
+  func journey(_ options: ShareCardOptions, timeZone: TimeZone = .current) -> String {
+    guard total >= 0, total <= 9_007_199_254_740_991 else { return "" }
+    let formatter = NumberFormatter(); formatter.locale = Locale(identifier: "en_US"); formatter.numberStyle = .decimal
+    func number(_ value: Int) -> String { formatter.string(from: NSNumber(value: value)) ?? "\(value)" }
+    var parts: [String] = []
+    if options.showsNotes { parts.append("\(number(total)) \(total == 1 ? "NOTE" : "NOTES")") }
+    if options.showsDays, total > 0, let first = firstCapturedAt.flatMap(RecordTimestamp.date),
+      let end = RecordTimestamp.date(asOf), first <= end {
+      var calendar = Calendar(identifier: .gregorian); calendar.timeZone = timeZone
+      if let elapsed = calendar.dateComponents([.day], from: calendar.startOfDay(for: first), to: calendar.startOfDay(for: end)).day {
+        let days = elapsed + 1
+        parts.append("\(number(days)) \(days == 1 ? "DAY" : "DAYS")")
+      }
+    }
+    return parts.joined(separator: " · ")
   }
 }
