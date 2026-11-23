@@ -21,7 +21,7 @@ class StopAtPreparation(Exception):
 
 class RunnerBoundaryTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('swiftc'), 'Swift compiler is unavailable on this host')
-    def test_reference_instrumentation_keeps_conversation_resets_valid(self):
+    def test_reference_instrumentation_only_targets_record_selection(self):
         source = '''struct ServiceRecord { let id: String; let version: Int }
 enum QAMetrics { static func mark(_ event: String, _ fields: [String: Any]) {} }
 struct WorkspaceStore {
@@ -32,6 +32,9 @@ struct WorkspaceStore {
   }
   mutating func referenceRecord(_ record: ServiceRecord) {
     guard record.version > 0 else { return }
+    referenceSelectionRevision &+= 1
+  }
+  mutating func removeReference() {
     referenceSelectionRevision &+= 1
   }
 }
@@ -194,6 +197,10 @@ struct WorkspaceStore {
             assets.mkdir(parents=True)
             for name in ['app-icon', 'idle', 'wave', 'listening', 'thinking', 'saved', 'rest', 'photo']:
                 (assets / (name + '.png')).write_bytes(b'synthetic-copy-only-asset')
+            portraits = repo / 'apps/website/public/assets/agents'
+            portraits.mkdir(parents=True)
+            for kind in ('pi', 'codex', 'claude'):
+                (portraits / f'{kind}.png').write_bytes(f'synthetic {kind} portrait'.encode())
             subprocess.run(['git', 'init', '-q', str(repo)], check=True)
             subprocess.run(['git', 'add', '.'], cwd=repo, check=True)
             subprocess.run(['git', '-c', 'user.name=Synthetic test', '-c', 'user.email=synthetic@example.invalid', 'commit', '-qm', 'Synthetic historical sources'], cwd=repo, check=True)
@@ -214,6 +221,9 @@ struct WorkspaceStore {
                 self.assertEqual({path.name for path in current_path.glob('*.swift')},
                                  {'Core.swift', 'AgentSpaceCore.swift', 'WatchPhoneBridge.swift',
                                   'WatchProtocol.swift', 'WatchCaptureJournal.swift', 'WatchMessages.swift'})
+                for kind in ('pi', 'codex', 'claude'):
+                    self.assertEqual((artifact / 'TormieAssets/Agents' / f'{kind}.png').read_bytes(),
+                                     (portraits / f'{kind}.png').read_bytes())
                 audit.prepare(artifact, revision, 'baseline')
                 historical_path = artifact / json.loads((artifact / 'project.yml').read_text())['targets']['InteractionQA']['sources'][0]
                 self.assertEqual(generate.call_count, 2)

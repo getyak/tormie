@@ -9,6 +9,7 @@ export class AgentModule {
  constructor(store,spaces=null) {
   this.store=store;this.spaces=spaces||new AgentSpaceStore(store);
   store.db.exec(`CREATE TABLE IF NOT EXISTS remote_agent_contacts(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),installation_id TEXT NOT NULL,host_id TEXT NOT NULL,local_agent_id TEXT NOT NULL,name TEXT NOT NULL,UNIQUE(user_id,installation_id,local_agent_id));`);
+  if(!store.db.prepare('PRAGMA table_info(remote_agent_contacts)').all().some(column=>column.name==='kind'))store.db.exec('ALTER TABLE remote_agent_contacts ADD COLUMN kind TEXT');
   store.db.exec(`CREATE TABLE IF NOT EXISTS agents(user_id TEXT NOT NULL REFERENCES users(id),id TEXT NOT NULL,name TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(user_id,id));
    CREATE TABLE IF NOT EXISTS agent_conversations(user_id TEXT NOT NULL,agent_id TEXT NOT NULL,conversation_id TEXT NOT NULL UNIQUE,PRIMARY KEY(user_id,agent_id,conversation_id));
    CREATE TABLE IF NOT EXISTS shared_agent_conversations(user_id TEXT NOT NULL REFERENCES users(id),conversation_id TEXT PRIMARY KEY REFERENCES conversations(id));
@@ -16,8 +17,8 @@ export class AgentModule {
   this.contexts=new ConversationContexts(store,this.spaces);
  }
  resolve(user,id='tormie') {
-  const remote=this.store.db.prepare('SELECT id,name FROM remote_agent_contacts WHERE user_id=? AND id=?').get(user,id);
-  if(remote)return {...remote,location:'mac'};
+  const remote=this.store.db.prepare('SELECT id,name,kind FROM remote_agent_contacts WHERE user_id=? AND id=?').get(user,id);
+  if(remote)return {id:remote.id,name:remote.name,location:'mac',...(remote.kind?{kind:remote.kind}:{})};
   if(id==='tormie') this.store.db.prepare('INSERT OR IGNORE INTO agents VALUES(?,?,?,?)').run(user,'tormie','Tormie',new Date().toISOString());
   else validateID(id);
   const row=this.store.db.prepare('SELECT * FROM agents WHERE user_id=? AND id=?').get(user,id);
@@ -56,11 +57,20 @@ export class AgentModule {
  assertConversationIdle(user,id) {
   if(this.isSharedConversation(user,id)&&this.store.db.prepare("SELECT 1 FROM runs WHERE user_id=? AND conversation_id=? AND status IN ('pending','running','awaiting_approval','waiting_for_agent') LIMIT 1").get(user,id))fail(409,'conversation_busy','Another Agent is replying in this conversation. Keep this draft until it finishes.');
  }
+ messageConversation(user,agent,requested) {
+  const id=requested||this.store.primaryConversation(user).id;
+  const context=this.contexts.get(user,id);
+  if(['card','topic'].includes(context.kind)){
+   this.resolve(user,agent);
+   return context;
+  }
+  return this.conversation(user,agent,id);
+ }
  conversation(user,id='tormie',requested=null) {
   const agent=this.resolve(user,id);
   if(requested) {
    const conversation=this.store.conversation(user,requested);
-   if(this.isSharedConversation(user,conversation.id)) {
+   if(conversation.is_primary || this.isSharedConversation(user,conversation.id)) {
     this.store.db.prepare('INSERT OR IGNORE INTO shared_conversation_agents(user_id,conversation_id,agent_id) VALUES(?,?,?)').run(user,conversation.id,id);
     return conversation;
    }

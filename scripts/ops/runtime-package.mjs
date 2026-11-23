@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 
 const manifestName='runtime-manifest.json';
 const sourceRoots=['server','packages','apps/web','design','scripts'];
+const publicPortraits=['pi','codex','claude'].map(kind=>'apps/website/public/assets/agents/'+kind+'.png');
 const entryPoints=['scripts/serve.mjs','scripts/ops/backup-production.mjs'];
 const extensions=new Set(['.mjs','.js','.cjs','.json','.css','.html','.png','.webp','.jpg','.jpeg','.gif','.svg','.woff2','.woff','.ttf','.txt','.md','.py','.xml']);
 const excluded=new Set(['node_modules','build','tests','Tests','__pycache__','assistant-ui']);
@@ -26,7 +27,7 @@ async function regularSource(root,path){
  return name;
 }
 async function inventory(root){
- const files=new Set(['package.json','package-lock.json']);
+ const files=new Set(['package.json','package-lock.json',...publicPortraits]);
  async function walk(directory){
   for(const entry of await readdir(join(root,directory),{withFileTypes:true})){
    if(entry.name.startsWith('.')||excluded.has(entry.name))continue;

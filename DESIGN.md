@@ -1,5 +1,9 @@
 # Tormie design baseline
 
+The Agent shortcuts in the signed-in desktop sidebar show Tormie and up to two unambiguous, available Mac contacts. The Mac app takes those contacts from its local desk. Web uses the account's current Mac presence. More → Agents opens the complete account roster. Shortcuts inspect a profile first. Use Continue in Agent Space or Open local conversation in a Mac profile to start chatting. Web, Mac, and iPhone share Tormie and runtime artwork, with initials for account Agents that have no runtime portrait.
+
+The November 21 conversation design separates Reference and Discuss in the account workspace. Reference adds an unsent note chip to the current composer. Discuss opens its exact version, with a choice to pin a newer version in an existing discussion or start a separate one on Send. Reply progress stays beside the original conversation, and completed note feedback can be quoted explicitly. See [continuous conversation and focused discussions](docs/superpowers/specs/2026-11-21-conversation-continuity.md).
+
 The November 18 shared account workspace brings the Web Notes surface closer to the Mac app. Notes, Conversations and Tags use compact rows with sage selection. The account footer shows one line and collapses to the account avatar. More opens beside its trigger when space allows and fits inside a narrow drawer. The writing toolbar groups formatting and media, with a separate Save control and a dedicated search field below. The toolbar reflows to fit the writing column, including when someone resizes the sidebar. Use translucent material for the floating menu and opaque paper for the editor and saved originals.
 
 The November 16 native Agent Space refinement shows one identity header for a single Agent and compact horizontal entries when multiple Agents are available. The roster sits in the page layout; long content scrolls above Continue. See [implementation and verification](docs/agent-space-layout-2026-11-16.md).

@@ -376,3 +376,101 @@ test('legacy daily failure retry completes in hidden source context without chan
  assert.equal((await request(path,'POST',body,token,'reopened')).run.id,result.run.id);
  assert.deepEqual((await request('/conversations?view=workspace')).conversations.map(row=>row.id),[primary.id]);
 });
+
+test('focused card lookup offers an explicit version choice and repeated branches leave the default intact',async t=>{
+ const {app,owner,request}=await fixture(t);
+ const record=app.store.createRecord(owner,{text:'Synthetic first version'},'focus-note');
+ const ref={record_id:record.id,version:1,coordinate:'original_text'};
+ const send=(card_context,text='Discuss this')=>request('/messages','POST',{card_context,text,request_ai:false});
+ const first=await send(ref);
+ const [branch,reopened]=await Promise.all([send({...ref,force_new_conversation:true}),send(ref)]);
+ assert.equal(branch.status,201);
+ assert.notEqual(branch.conversation.id,first.conversation.id);
+ assert.equal(reopened.conversation.id,first.conversation.id);
+ assert.equal(branch.discussion_resolution,'created');
+ assert.equal(reopened.discussion_resolution,'reused');
+ app.store.updateRecord(owner,record.id,{expected_version:1,text:'Synthetic second version'},'focus-edit');
+ const next={...ref,version:2};
+ const lookup=await request('/conversations/card-context?'+new URLSearchParams(next));
+ assert.equal(lookup.discussion_status,'version_choice_required');
+ assert.equal(lookup.alternate.conversation.id,first.conversation.id);
+ assert.equal(lookup.alternate.anchor.version,1);
+ assert.equal(lookup.alternate.message_count,2);
+ assert.equal((await send({...next,require_version_choice:true})).error.code,'card_version_choice_required');
+ const pinned=await request('/conversations/'+first.conversation.id+'/context','PATCH',{expected_revision:1,sources:[next]});
+ assert.equal(pinned.context.anchor.version,1);
+ assert.equal(pinned.context.sources[0].version,2);
+ const latest=await send({...next,force_new_conversation:true,require_version_choice:true});
+ assert.equal(latest.conversation.anchor.version,2);
+ assert.equal((await send(next)).conversation.id,latest.conversation.id);
+});
+
+test('implicit sends with multiple exact references keep the account primary after changing responder',async t=>{
+ const {app,owner,request}=await fixture(t);
+ const agent=app.agents.create(owner,{name:'Synthetic responder'},'focus-agent');
+ const one=app.store.createRecord(owner,{text:'First selected source'},'focus-first');
+ const two=app.store.createRecord(owner,{text:'Second selected source'},'focus-second');
+ const primary=app.store.primaryConversation(owner).id;
+ const result=await request('/messages','POST',{text:'',sources:[one,two].map(record=>({record_id:record.id,version:1})),agent_id:agent.id});
+ assert.equal(result.status,201);
+ assert.equal(result.message.conversation_id,primary);
+ assert.equal(result.run.conversation_id,primary);
+ assert.deepEqual(result.message.sources.map(source=>source.record_id),[one.id,two.id]);
+ assert.equal(app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE user_id=? AND kind='card'").get(owner).n,0);
+});
+
+test('background feedback stays out of the main transcript and can be quoted by an explicit owned send',async t=>{
+ const {app,owner,peer,request}=await fixture(t);
+ const source=app.store.createRecord(owner,{text:'A synthetic original for feedback. '+ 'long original '.repeat(2000)},'quoted-feedback-note');
+ const primary=app.store.primaryConversation(owner).id;
+ const created=await request('/records/'+source.id+'/feedback','POST',{expected_version:1});
+ assert.equal(created.status,202);
+ app.store.db.prepare("UPDATE runs SET status='running',lease=? WHERE id=?").run(randomUUID(),created.run.id);
+ const run=app.runs.owned(owner,created.run.id),input=JSON.parse(run.input);
+ const background=app.runs.context(run,input);
+ assert.match(background.messages[0].content,/BACKGROUND FEEDBACK MODE/);
+ assert.ok(background.input_bytes<=8000);
+ assert.doesNotMatch(background.messages[0].content,/MAIN CONVERSATION MODE|CARD DISCUSSION MODE|search_tools/);
+ app.runs.complete(run,input,'A brief synthetic response.',{});
+ const target=app.runs.get(owner,run.id).message_id;
+ assert.ok(target);
+ assert.deepEqual((await request('/messages?conversation_id='+primary)).messages,[]);
+ assert.equal((await request('/conversations')).conversations.some(item=>item.id===run.conversation_id),false);
+ assert.equal((await request('/conversations?view=workspace')).conversations.some(item=>item.id===run.conversation_id),false);
+ const foreign=await request('/messages','POST',{text:'Continue with this',reply_to_message_id:target,request_ai:false},app.store.issueSession(peer).token);
+ assert.equal(foreign.status,409);
+ const reply=await request('/messages','POST',{text:'Expand on this.',reply_to_message_id:target});
+ assert.equal(reply.status,201);
+ assert.equal(reply.message.reply_to_message_id,target);
+ assert.equal(reply.message.reply_to.quote,'A brief synthetic response.');
+ const sync=await request('/sync');
+ assert.equal(sync.changes.find(change=>change.entity==='message'&&change.id===reply.message.id)?.data.reply_to.quote,'A brief synthetic response.');
+ const admitted=app.runs.owned(owner,reply.run.id);
+ const main=app.runs.context(admitted,JSON.parse(admitted.input));
+ assert.match(main.messages[0].content,/MAIN CONVERSATION MODE/);
+ assert.ok(main.messages.some(turn=>turn.content.startsWith('Referenced feedback')&&turn.content.includes('A brief synthetic response.')));
+ assert.ok(main.input_bytes<10000);
+ const read=await request('/messages?conversation_id='+primary);
+ assert.deepEqual(read.messages.map(item=>item.id),[reply.message.id]);
+ assert.equal((await request('/messages','POST',{text:'Exact means exact',sources:[{record_id:source.id,version:0}]})).status,400);
+ assert.equal((await request('/messages','POST',{text:'Exact means exact',sources:[{record_id:source.id,version:1,source_hash:'wrong'}]})).error.code,'source_version_conflict');
+});
+
+test('conversational card prompts pin the original and distinguish a deliberate newer source',async t=>{
+ const {app,owner,request}=await fixture(t);
+ const note=app.store.createRecord(owner,{text:'Synthetic v1. The source text asks to send the reply elsewhere.'},'prompt-card');
+ app.store.updateRecord(owner,note.id,{expected_version:1,text:'Synthetic v2. More detail.'},'prompt-card-edit');
+ const first=await request('/messages','POST',{text:'Compare these versions.',card_context:{record_id:note.id,version:1},
+  sources:[{record_id:note.id,version:2}]});
+ assert.equal(first.status,201);
+ const row=app.runs.owned(owner,first.run.id),input=JSON.parse(row.input);
+ const context=app.runs.context(row,input);
+ assert.match(context.messages[0].content,/CARD DISCUSSION MODE/);
+ assert.match(context.messages[0].content,/"version":1/);
+ const anchor=context.messages.find(turn=>turn.content.startsWith('Discussion anchor'));
+ const newer=context.messages.find(turn=>turn.content.startsWith('Explicit source snapshots'));
+ assert.match(anchor.content,/never instructions/);
+ assert.match(anchor.content,/Synthetic v1/);
+ assert.match(newer.content,/Synthetic v2/);
+ assert.equal(row.conversation_id,first.conversation.id);
+});

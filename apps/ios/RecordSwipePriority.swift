@@ -8,11 +8,13 @@ struct RecordSwipePriority: UIViewRepresentable {
   let recordID: String
   let isActive: Bool
   var onHold: (() -> Void)? = nil
+  var onAnchor: ((SwipePriorityView) -> Void)? = nil
   @Environment(\.layoutDirection) private var layoutDirection
   func makeUIView(context: Context) -> SwipePriorityView { SwipePriorityView() }
   func updateUIView(_ view: SwipePriorityView, context: Context) {
     view.configure(recordID: recordID, isActive: isActive,
       rightToLeft: layoutDirection == .rightToLeft, onHold: onHold)
+    onAnchor?(view)
   }
   static func dismantleUIView(_ view: SwipePriorityView, coordinator: ()) { view.detach() }
 }
@@ -48,6 +50,22 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
   func resolve() {
     // Hosting views acquire their cell after SwiftUI's update callback.
     DispatchQueue.main.async { [weak self] in self?.attachIfNeeded() }
+  }
+  func isVisibleForScreenshot(recordID: String) -> Bool {
+    guard self.recordID == recordID, active, let window, !window.isHidden, bounds.height > 0 else { return false }
+    // Sample the actual List clipping at the time of the event. SwiftUI's
+    // scroll coordinate space is not shared across these hosted List cells.
+    var ancestor = superview
+    while let view = ancestor {
+      if let scroll = view as? UIScrollView {
+        let viewport = scroll.convert(scroll.bounds, to: window).intersection(window.bounds)
+        guard viewport.height > 112 else { return false }
+        let readable = viewport.inset(by: UIEdgeInsets(top: 48, left: 0, bottom: 64, right: 0))
+        return convert(bounds, to: window).intersection(readable).height >= min(44, bounds.height)
+      }
+      ancestor = view.superview
+    }
+    return false
   }
   private func attachIfNeeded() {
     guard window != nil, active else { return }

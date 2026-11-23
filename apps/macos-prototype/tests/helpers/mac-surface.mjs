@@ -33,6 +33,8 @@ export async function fixture(t, engine = chromium, options = {}) {
     if(path==='/api/records/view'){const input=req.postDataJSON(),found=input.review?state.records.filter(note=>note.syncState==='conflict'||note.pendingEdit?.status==='conflict'):state.records,limit=input.review?Math.max(60,input.searchLimit||0):found.length;return route.fulfill({json:{revision:state.recordsRevision,records:found.slice(0,limit),earlier:[],nextOffset:limit<found.length?limit:null}});}
     let file;
     if(path.startsWith('/vendor/vditor/'))file=new URL('../../../../node_modules/vditor/'+path.slice(15),import.meta.url);
+    else if(path.startsWith('/assets/agents/'))file=new URL('../../../website/public'+path,import.meta.url);
+    else if(path.startsWith('/design/assets/tormie/'))file=new URL('../../../..'+path,import.meta.url);
     else if(path.startsWith('/vendor/markdown-it/'))file=new URL('../../../../node_modules/markdown-it/'+path.slice(20),import.meta.url);
     else {
       file=new URL('../../web/'+(path==='/'?'index.html':path.slice(1)),import.meta.url);
@@ -40,7 +42,7 @@ export async function fixture(t, engine = chromium, options = {}) {
         try {await readFile(file);} catch {file=new URL('../../../web/'+path.slice(1),import.meta.url);}
       }
     }
-    try{const bytes=await readFile(file),extension=extname(file.pathname);return route.fulfill({body:bytes,contentType:['.js','.mjs'].includes(extension)?'text/javascript':extension==='.css'?'text/css':'text/html'});}catch{return route.fulfill({status:404});}
+    try{const bytes=await readFile(file),extension=extname(file.pathname);return route.fulfill({body:bytes,contentType:['.js','.mjs'].includes(extension)?'text/javascript':extension==='.css'?'text/css':extension==='.png'?'image/png':'text/html'});}catch{return route.fulfill({status:404});}
   });
   await page.goto('http://localhost:57963/');await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();await page.waitForFunction(()=>typeof window.emitSyntheticState==='function');
   return {page,errors,mutations,old,state,drafts,writes};

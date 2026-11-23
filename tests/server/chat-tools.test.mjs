@@ -23,6 +23,33 @@ function fixture(t,{sse=false,auto=false,transport}={}){
  function enqueue(extra={}){const message=store.createMessage(user.id,{text:'Add two to the connected synthetic counter.'},randomUUID());return service.insert(user.id,{kind:'conversation',message_id:message.id,tools_authorized:true,tool_session_hash:sessionHash,tool_origin:'https://tormie.example.invalid',...extra});}
  return {store,user,session,sessionHash,bodies,connections,config,enqueue,get service(){return service;},setEnabled:v=>enabled=v,setGeneration:v=>generation=v,effects:()=>effects,restart:async()=>{await service.close();service=create();service.start();},wait:async(run,status)=>until(()=>{const r=service.get(user.id,run.id);return r.status===status&&r;})};
 }
+test('a card-only turn with long history leaves room for the actual tool request', async t => {
+ const f = fixture(t);
+ const source = f.store.createRecord(f.user.id, {text: 'SYNTHETIC_SELECTED_CARD ' + 'selected context '.repeat(125)}, 'selected-card');
+ for (let index = 0; index < 28; index++) {
+  f.store.insertMessage(f.user.id, {text: `Synthetic history ${index}. ` + 'Historic context stays optional. '.repeat(13)}, index % 2 ? 'assistant' : 'user');
+ }
+ const message = f.store.createMessage(f.user.id, {text: '', sources: [{record_id: source.id, version: source.version}]}, 'card-only');
+ let request;
+ f.service.fetch = async (_, options) => {
+  request = JSON.parse(options.body);
+  return response({content: 'A grounded synthetic reply to the selected card.'});
+ };
+ const run = f.service.insert(f.user.id, {kind: 'conversation', message_id: message.id, sources: message.sources,
+  tools_authorized: true, tool_session_hash: f.sessionHash});
+ f.service.start();
+ const terminal = await until(() => {
+  const result = f.service.get(f.user.id, run.id);
+  return ['complete', 'failed'].includes(result.status) ? result : null;
+ });
+ assert.equal(terminal.status, 'complete', JSON.stringify(terminal.error));
+ assert.match(request.messages.findLast(turn => turn.role === 'user').content, /explicitly sent these exact note references/);
+ assert.equal(f.store.db.prepare('SELECT text FROM messages WHERE id=?').get(message.id).text,'');
+ assert.ok(request.messages.some(turn => turn.content.includes('SYNTHETIC_SELECTED_CARD')));
+ assert.ok(request.tools.some(tool => tool.function.name === 'search_tools'));
+ assert.ok(terminal.metrics.context_input_bytes <= f.config.ai.input_budget);
+ assert.equal(f.effects(), 0);
+});
 test('JSON discovery loads only matching tools and frozen approval resumes one external action',async t=>{
  const f=fixture(t),run=f.enqueue();f.service.start();const pending=await f.wait(run,'awaiting_approval');assert.equal(f.effects(),0);assert.deepEqual(f.bodies[0].tools.map(x=>x.function.name),['search_tools']);assert.equal(f.bodies[1].tools.length,2);assert.equal(f.bodies[0].parallel_tool_calls,false);
  const request=pending.tool_requests[0];assert.equal(request.service,'Synthetic counter');assert.deepEqual(request.arguments,{amount:2});assert.equal(f.service.active.size,0);assert.equal(f.store.listMessages(f.user.id,{}).messages.length,1);

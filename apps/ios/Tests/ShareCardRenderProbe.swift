@@ -20,7 +20,7 @@ import SwiftUI
   func save(_ image: UIImage, at url: URL) throws {
     try image.pngData()!.write(to: url)
     let format = UIGraphicsImageRendererFormat(); format.scale = 1
-    let size = CGSize(width: 360, height: (image.size.height / 3).rounded())
+    let size = CGSize(width: 360, height: (image.size.height * 360 / image.size.width).rounded())
     let reduced = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
     try reduced.pngData()!.write(to: url.deletingPathExtension().appendingPathExtension("360.png"))
   }
@@ -70,10 +70,19 @@ import SwiftUI
     precondition(hugeLayout.ranges.reduce(0) { $0 + $1.length } == hugeLayout.attributed.length)
     precondition(hugeLayout.reconstructedText == hugeDocument.copyText)
     evidence.append(["case": "very-long", "pages": hugeLayout.pages.count, "exactRangeCoverage": true])
-    let photo = UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 600)).image { c in
+    let photoFormat = UIGraphicsImageRendererFormat()
+    photoFormat.scale = 1
+    let photo = UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 600), format: photoFormat).image { c in
       UIColor(red: 0.83, green: 0.86, blue: 0.70, alpha: 1).setFill();c.fill(CGRect(x: 0, y: 0, width: 1200, height: 600))
       UIColor.red.setFill();c.fill(CGRect(x: 0, y: 0, width: 80, height: 600))
       UIColor.blue.setFill();c.fill(CGRect(x: 1120, y: 0, width: 80, height: 600))
+    }
+    let portraitSize = CGSize(width: 536, height: 1200)
+    let portrait = UIGraphicsImageRenderer(size: portraitSize, format: photoFormat).image { c in
+      UIColor.systemGreen.setFill()
+      c.fill(CGRect(origin: .zero, size: portraitSize))
+      UIColor.systemOrange.setFill()
+      c.fill(CGRect(x: 0, y: 1140, width: portraitSize.width, height: 60))
     }
     let asset = ServiceAsset(id: "synthetic-photo", mimeType: "image/png")
     for (name, text) in [("photo", "合成示例：窗外下雨了，今天就在这里慢慢写。"), ("photo-only", "")] {
@@ -81,9 +90,59 @@ import SwiftUI
       let layout = try ShareCardLayout(document: document, options: ShareCardOptions(), photos: [asset.id: photo])
       let image = try layout.image(page: 0)
       precondition(layout.pages[0].photos[0].rect.width / layout.pages[0].photos[0].rect.height == 2)
+      precondition(layout.pages[0].photos[0].rect.minX == ShareCardStyle.paper.typography.left)
+      if !text.isEmpty { precondition(layout.pages[0].photos[0].rect.minY > layout.pages[0].content.minY) }
+      if text.isEmpty { precondition(image.size.height < 1080) }
       try save(image, at: directory.appendingPathComponent("native-\(name)-0.png"))
       evidence.append(["case": name, "pages": layout.ranges.count, "aspectPreserved": true])
     }
+    let tall = ServiceAsset(id: "synthetic-screenshot", mimeType: "image/png")
+    let secondTall = ServiceAsset(id: "synthetic-second-screenshot", mimeType: "image/png")
+    let photos = [asset.id: photo, tall.id: portrait, secondTall.id: portrait]
+    let mixed = ShareCardDocument(title: "Note", blocks: [ShareCardBlock(text: short)], images: [tall, secondTall, asset])
+    let singleTall = ShareCardDocument(title: "Note", blocks: [ShareCardBlock(text: short)], images: [tall])
+    let tallLayout = try ShareCardLayout(document: singleTall, options: ShareCardOptions(), photos: photos)
+    let tallerPhoto = tallLayout.pages[0].photos[0].rect
+    precondition(tallerPhoto.height > 840 && tallerPhoto.width < ShareCardStyle.paper.typography.width)
+    precondition(abs(tallerPhoto.width / tallerPhoto.height - portraitSize.width / portraitSize.height) < 0.001)
+    try save(tallLayout.image(page: 0), at: directory.appendingPathComponent("native-photo-tall-0.png"))
+    let tallOnly = ShareCardDocument(title: "Note", blocks: [], images: [tall])
+    let tallOnlyLayout = try ShareCardLayout(document: tallOnly, options: ShareCardOptions(), photos: photos)
+    precondition(tallOnlyLayout.pages[0].size.width < 1080)
+    precondition(tallOnlyLayout.pages[0].photos[0].rect.size == tallerPhoto.size)
+    try save(tallOnlyLayout.image(page: 0), at: directory.appendingPathComponent("native-photo-tall-only-0.png"))
+    let mixedLayout = try ShareCardLayout(document: mixed, options: ShareCardOptions(), photos: photos)
+    let group = mixedLayout.pages[0].photos
+    precondition(group.count == 3 && group[0].image === portrait && group[1].image === portrait && group[2].image === photo)
+    precondition(group[0].rect.minY == group[1].rect.minY && group[0].rect.maxX < group[1].rect.minX)
+    precondition(group[2].rect.minY > group[1].rect.maxY)
+    precondition(mixedLayout.reconstructedText == mixed.copyText)
+    try save(mixedLayout.image(page: 0), at: directory.appendingPathComponent("native-photo-group-0.png"))
+
+    var fixed = ShareCardOptions()
+    fixed.format = .square
+    let compact = ShareCardDocument(title: "Note", blocks: [ShareCardBlock(text: "A sunny day.")], images: [tall])
+    let compactLayout = try ShareCardLayout(document: compact, options: fixed, photos: photos)
+    precondition(compactLayout.pages.count == 1 && compactLayout.pages[0].photos.count == 1)
+    var longPhoto = mixed
+    longPhoto.blocks = [ShareCardBlock(text: String(repeating: paragraph + "\n", count: 8))]
+    let split = try ShareCardLayout(document: longPhoto, options: fixed, photos: photos)
+    precondition(split.ranges.reduce(0) { $0 + $1.length } == split.attributed.length)
+    precondition(split.reconstructedText == longPhoto.copyText)
+    precondition(split.pages.dropLast().contains { $0.photos.isEmpty && $0.range.length > 0 })
+    precondition(split.pages.flatMap(\.photos).count == 3)
+    precondition(split.pages.allSatisfy { page in
+      page.size.height == 1080 && page.photos.allSatisfy { $0.rect.maxY <= page.size.height - fixed.footerHeight }
+    })
+    let partial = try ShareCardLayout(document: mixed, options: ShareCardOptions(), photos: [asset.id: photo])
+    precondition(partial.pages[0].photos.count == 1 && partial.reconstructedText == mixed.copyText)
+    let exported = try ShareCardExport(layout: split, pages: Array(split.pages.indices))
+    precondition(exported.files.count == split.pages.count)
+    precondition(exported.files.enumerated().allSatisfy { index, url in
+      UIImage(contentsOfFile: url.path)?.size == split.pages[index].size
+    })
+    evidence.append(["case": "mixed-proportions", "textFirst": true, "orderedPhotos": true, "aspectPreserved": true])
+    evidence.append(["case": "photo-pagination", "pages": split.pages.count, "exactRangeCoverage": true, "fullExport": true])
     try JSONSerialization.data(withJSONObject: evidence, options: .prettyPrinted).write(to: directory.appendingPathComponent("native-proof.json"))
   }
 }

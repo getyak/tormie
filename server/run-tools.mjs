@@ -13,6 +13,11 @@ import { LIBRARY_CONNECTION_ID, libraryRecallInput, libraryToolDefinitions } fro
 const stamp = () => new Date().toISOString();
 const activeToolSession = (service, user, hash) => typeof hash === 'string' && !!service.store.db.prepare("SELECT 1 FROM sessions WHERE hash=? AND user_id=? AND kind='session' AND expires_at>?").get(hash, user, stamp());
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
+function requestInputBytes(messages, tools) {
+  const counted = messages.map(message => Array.isArray(message.content) ? { ...message, content: message.content.map(part => part.type === 'image_url' ? { type: 'image_tokens', reserve: 1024 } : part) } : message);
+  const images = messages.flatMap(message => Array.isArray(message.content) ? message.content : []).filter(part => part.type === 'image_url').length;
+  return bytes({ messages: counted, tools }) + messages.length * 128 + images * 1024;
+}
 const MAX_TURNS = 12;
 const MAX_CALLS = 8;
 const MAX_TOOLS = 8;
@@ -145,15 +150,16 @@ export class RunTools {
       this.service.cardTools.validateEvidence(this.row.user_id, this.input.agent_id || 'tormie', this.input.card_tool_grant, {arguments:request.status==='complete'?request.arguments:undefined,result:request.result});
     }
   }
+  contextReserve() {
+    return requestInputBytes(this.state.turns, this.definitions());
+  }
   // Count text, tool schemas, turn envelopes and images before every provider call.
   // Inline image bytes have a separate wire ceiling; each image reserves 1024 tokens.
   checkBudget(context = this.context, metrics = {}, extraTools = this.extraTools || []) {
     this.extraTools = extraTools;
     this.context = context;
     const tools = [...this.definitions(), ...extraTools]; const messages = [...context.messages, ...this.state.turns];
-    const counted = messages.map(message => Array.isArray(message.content) ? { ...message, content: message.content.map(part => part.type === 'image_url' ? { type: 'image_tokens', reserve: 1024 } : part) } : message);
-    const images = messages.flatMap(message => Array.isArray(message.content) ? message.content : []).filter(part => part.type === 'image_url').length;
-    const inputBytes = bytes({ messages: counted, tools }) + messages.length * 128 + images * 1024;
+    const inputBytes = requestInputBytes(messages, tools);
     if (inputBytes > (this.service.config.ai.input_budget || 36000)) fail(413, 'context_too_large', 'Tool definitions and results exceed the context budget. Start a shorter request or use fewer sources.');
     Object.assign(metrics, { context_input_bytes: inputBytes, context_token_upper_bound: inputBytes, tool_turns: this.state.model_turns, tool_calls: this.state.requests.length });
     return {messages,...(tools.length?{tools,tool_choice:'auto',parallel_tool_calls:false}:{})};

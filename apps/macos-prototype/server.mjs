@@ -290,7 +290,10 @@ function admitRemoteChat(task,agent,ownerStore,epoch){
   const invalidHistory=!Array.isArray(history)||history.length>20||Buffer.byteLength(JSON.stringify(history))>32000||history.some(message=>!message||!['user','assistant'].includes(message.role)||typeof message.text!=='string');
   if(task.transport!=='chat'||typeof task.prompt!=='string'||Buffer.byteLength(task.prompt)>8000||invalidSources||invalidHistory)throw error('The shared conversation context is invalid or too large.',409);
   const profile=remoteChatProfile(agent),id=randomUUID(),thread={id:randomUUID(),direct:true,remoteChatID:task.id,recordId:null,recordVersion:null,agentId:agent.id,agentRevision:agent.revision,profile,messages:[],sessionFile:null};
-  const run={id,threadId:thread.id,direct:true,recordId:null,recordVersion:null,agentId:agent.id,agentRevision:agent.revision,profile:structuredClone(profile),status:'queued',text:'',activity:[],artifacts:[],toolRequests:[],createdAt:new Date().toISOString(),replyLanguage:readPreferences(ownerStore.data.preferences).replyLanguage,remoteChat:{id:task.id,prompt:task.prompt,sources:structuredClone(sources),history:structuredClone(history),...(task.agent_id?{agent_id:task.agent_id,lease_id:task.lease_id,host_id:ownerStore.data.agentHostID,deadline_at:task.deadline_at}:{})}};
+  const run={id,threadId:thread.id,direct:true,recordId:null,recordVersion:null,agentId:agent.id,agentRevision:agent.revision,profile:structuredClone(profile),status:'queued',text:'',activity:[],artifacts:[],toolRequests:[],createdAt:new Date().toISOString(),replyLanguage:readPreferences(ownerStore.data.preferences).replyLanguage,remoteChat:{id:task.id,prompt:task.prompt,sources:structuredClone(sources),history:structuredClone(history),
+    ...(['main','card'].includes(task.conversation_mode)?{mode:task.conversation_mode}:{}),
+    ...(task.conversation_mode==='card'&&sources.some(source=>source.record_id===task.anchor?.record_id&&source.version===task.anchor?.version&&source.coordinate===task.anchor?.coordinate)
+      ?{anchor:{record_id:task.anchor.record_id,version:task.anchor.version,coordinate:task.anchor.coordinate}}:{}),...(task.agent_id?{agent_id:task.agent_id,lease_id:task.lease_id,host_id:ownerStore.data.agentHostID,deadline_at:task.deadline_at}:{})}};
   // The authored message already exists in the shared conversation. A local
   // execution receipt does not create another human message or saved record.
   thread.messages.push({id:randomUUID(),role:'assistant',text:'',runId:id,at:run.createdAt});
@@ -1083,6 +1086,10 @@ const server = http.createServer(async (req, res) => {
       if (['/design/assets/tormie/idle.png', '/design/assets/tormie/scan-seal.png', '/design/assets/tormie/wave.png', '/design/assets/tormie/saved.png', '/design/assets/tormie/thinking.png', '/design/assets/tormie/rest.png'].includes(path)) {
         const packaged = join(here, 'web', path.slice(1)), source = existsSync(packaged) ? packaged : join(here, '../..', path.slice(1));
         res.writeHead(200, {'Content-Type':'image/png'});res.end(readFileSync(source));return;
+      }
+      if (['/assets/agents/pi.png','/assets/agents/codex.png','/assets/agents/claude.png'].includes(path)) {
+        const packaged=join(here,'web',path.slice(1)),source=existsSync(packaged)?packaged:join(here,'../website/public',path.slice(1));
+        res.writeHead(200,{'Content-Type':'image/png'});res.end(readFileSync(source));return;
       }
       if(path==='/design/workspace-sharing.css'){
         const packaged=join(here,'web/design/workspace-sharing.css'),source=existsSync(packaged)?packaged:join(here,'../../design/workspace-sharing.css');

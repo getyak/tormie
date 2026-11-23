@@ -25,8 +25,31 @@ async function fixture(t,engine,{before,entry='/'}={}){
 function harnessHTML({origin,user},{desktop=false,initial='agent'}={}){
  return `<!doctype html><meta charset="utf-8"><div id="application" class="card-main-frame app-loading"></div><script type="module">const identity={origin:${JSON.stringify(origin)},userId:${JSON.stringify(user.id)},generation:1,workspaceKey:'synthetic-transitions'};const getIdentity=()=>identity;const {TormieAPI}=await import('/api.mjs');const api=new TormieAPI();api.bindUser(identity.userId);window.harnessCalls=[];const request=(path,options={})=>{window.harnessCalls.push(path);return api.request(path,options);};const config=await request('/config');${desktop?`const {mountBrowserDesktop}=await import('/browser-desktop-entry.mjs');window.desktop=await mountBrowserDesktop({root:document.getElementById('application'),getIdentity,request,user:${JSON.stringify(user)},config,onError:()=>{}});window.readyResult='pending';window.desktop.ready.then(()=>window.readyResult='resolved',()=>window.readyResult='rejected');`:`const {createDesktopWorkspace}=await import('/desktop-workspace.mjs');const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');window.workspace=createDesktopWorkspace({request,getIdentity,drafts:new WorkspaceDrafts({getIdentity}),source:'web',presentation:'desktop',capabilities:config.capabilities});await window.workspace.open(${JSON.stringify(initial)});`}document.body.dataset.harnessReady='true';</script>`;
 }
-async function agent(page){await page.locator('[data-desktop-agent=tormie]').click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.getByRole('searchbox',{name:'Search conversations',exact:true}).waitFor();}
+async function agent(page){await page.locator('#sidebar-nav-conversation').click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.getByRole('searchbox',{name:'Search conversations',exact:true}).waitFor();}
 for(const engine of [chromium,webkit]){
+ test(`${engine.name()}: shortcuts open Agent Space and keep the full directory reachable`,async t=>{
+  const f=await fixture(t,engine);await f.ready();
+  f.app.agents.create(f.user.id,{name:'Synthetic acceptance Agent'},randomUUID());
+  const contact=(name,kind,enabled=true)=>({id:randomUUID(),name,kind,revision:1,enabled,busy:false});
+  f.app.agentTools.registerHost(f.user.id,f.app.store.authenticate(f.app.store.issueSession(f.user.id).token).hash,{
+   host_id:randomUUID(),name:'Synthetic Mac',agents:[contact('Codex','codex'),contact('Codex','codex'),contact('Pi','pi'),contact('Paused Claude','claude',false)]
+  });
+  await f.page.reload();await f.ready();
+  const sidebar=f.page.locator('[data-desktop-contacts]');
+  await sidebar.getByRole('button',{name:'Pi',exact:true}).waitFor();
+  assert.deepEqual(await sidebar.locator('[data-desktop-agent]').evaluateAll(rows=>rows.map(row=>row.getAttribute('aria-label'))),['Tormie','Pi']);
+  assert.equal(await sidebar.getByRole('button',{name:'Pi',exact:true}).locator('img').evaluate(image=>image.complete&&image.naturalWidth>0),true);
+  const routes=[];f.page.on('request',request=>routes.push(new URL(request.url()).pathname));
+  await sidebar.getByRole('button',{name:'Pi',exact:true}).click();
+  await f.page.getByRole('heading',{name:'Agent space',exact:true}).waitFor();
+  await f.page.getByRole('heading',{name:'Pi',exact:true}).waitFor();
+  assert.equal(routes.some(path=>path.endsWith('/conversation')||path==='/api/v1/conversations'),false);
+  assert.equal(await f.page.locator('[data-inspect-agent]').filter({hasText:'Synthetic acceptance Agent'}).count(),1);
+  assert.equal(await f.page.locator('[data-inspect-agent]').filter({hasText:'Codex'}).count(),2);
+  await f.page.getByRole('button',{name:'Continue with Pi',exact:true}).click();
+  await f.page.locator('[data-workspace-kind=conversation]').waitFor();
+ });
+
  test(`${engine.name()}: cold navigation keeps the opening screen until imported desktop styles load`,async t=>{
   const held=gate(),release=gate();t.after(()=>release.release());
   const f=await fixture(t,engine,{before:async page=>page.route('**/desktop-application-base.css',async route=>{held.release();await release.promise;await route.continue();})});
@@ -56,18 +79,18 @@ for(const engine of [chromium,webkit]){
  });
  test(`${engine.name()}: a departed conversation cannot report its late failure on Settings`,async t=>{
   const held=gate(),release=gate();t.after(()=>release.release());const f=await fixture(t,engine);await f.ready();
-  await f.page.route('**/api/v1/agents/tormie/conversation',async route=>{held.release();await release.promise;await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:{code:'synthetic_stale',message:'Synthetic departed conversation failed'}})});});
-  await f.page.locator('[data-desktop-agent=tormie]').click();await held.promise;
+  await f.page.route('**/api/v1/conversation',async route=>{held.release();await release.promise;await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:{code:'synthetic_stale',message:'Synthetic departed conversation failed'}})});});
+  await f.page.locator('#sidebar-nav-conversation').click();await held.promise;
   await f.page.locator('#accountButton').click();await f.page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
-  const response=f.page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/agents/tormie/conversation');release.release();await (await response).finished();await paint(f.page);
+  const response=f.page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/conversation');release.release();await (await response).finished();await paint(f.page);
   assert.equal(await f.page.locator('[data-workspace-kind=settings]').count(),1);
   assert.equal(await f.page.locator('[data-desktop-status]').textContent(),'');assert.equal(await f.page.locator('[data-workspace-error]').count(),0);
  });
  test(`${engine.name()}: reopening a conversation ignores the old directory failure`,async t=>{
   const held=gate(),release=gate();let first=true;t.after(()=>release.release());const f=await fixture(t,engine);await f.ready();
   await f.page.route('**/api/v1/conversations?**',async route=>{if(!first){await route.continue();return;}first=false;held.release();await release.promise;await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:{code:'synthetic_stale_directory',message:'Synthetic superseded directory failed'}})});});
-  await f.page.locator('[data-desktop-agent=tormie]').click();await held.promise;await f.page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await f.page.locator('.conversation-composer textarea').evaluate(node=>window.previousComposer=node);
-  await f.page.locator('[data-desktop-agent=tormie]').click();await f.page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')&&document.querySelector('.conversation-composer textarea')!==window.previousComposer);await f.page.getByRole('searchbox',{name:'Search conversations',exact:true}).waitFor();
+  await f.page.locator('#sidebar-nav-conversation').click();await held.promise;await f.page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await f.page.locator('.conversation-composer textarea').evaluate(node=>window.previousComposer=node);
+  await f.page.locator('#sidebar-nav-conversation').click();await f.page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')&&document.querySelector('.conversation-composer textarea')!==window.previousComposer);await f.page.getByRole('searchbox',{name:'Search conversations',exact:true}).waitFor();
   const response=f.page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/conversations'&&r.status()===503);release.release();await (await response).finished();await paint(f.page);
   assert.equal(await f.page.locator('.discussion-workspace>[role=status]').textContent(),'');
  });

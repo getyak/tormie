@@ -167,6 +167,27 @@ import Foundation
     check(reopened?.writingDraft?.context == context && reopened?.writingDraft?.attachmentID == capture.id, "Writing recovery keeps owner-bound location and original attachment association")
     check(try cache.load(identity: otherUser) == nil, "Another identity cannot read a writing draft")
     check(try JSONDecoder().decode(QueuedCapture.self, from: Data("{\"text\":\"legacy\",\"createdAt\":\"2026-11-01\",\"id\":\"00000000-0000-0000-0000-000000000001\"}".utf8)).captureContext == nil, "Legacy queues decode without invented context")
+    var portrait = ChatMediaDraft(owner: first, filename: "portrait.heic", fileExtension: "heic",
+      mime: "image/heic", size: 20, sha256: "synthetic-1", createdAt: capture.createdAt, timezone: "UTC")
+    var landscape = ChatMediaDraft(owner: first, filename: "landscape.png", fileExtension: "png",
+      mime: "image/png", size: 24, sha256: "synthetic-2", createdAt: capture.createdAt, timezone: "UTC")
+    portrait.asset = ServiceAsset(id: "receipt-1")
+    landscape.asset = ServiceAsset(id: "receipt-2")
+    var photoNote = QueuedCapture(text: "  Synthetic photo note\n", createdAt: capture.createdAt,
+      kind: "image", asset: portrait.asset, localMedia: portrait)
+    let legacyPhotoNote = try JSONDecoder().decode(QueuedCapture.self, from: JSONEncoder().encode(photoNote))
+    check(legacyPhotoNote.recordOriginals == [portrait], "A previously saved single-image draft still opens as one original")
+    photoNote.recordOriginals = [portrait, landscape]
+    let savedPhotoNote = try JSONDecoder().decode(QueuedCapture.self, from: JSONEncoder().encode(photoNote))
+    let photoPayload = try JSONSerialization.jsonObject(with: client.captureBody(savedPhotoNote)) as! [String: Any]
+    let photoAssets = photoPayload["assets"] as? [[String: Any]]
+    check(savedPhotoNote.recordOriginals == [portrait, landscape]
+      && photoAssets?.compactMap({ $0["id"] as? String }) == ["receipt-1", "receipt-2"]
+      && photoPayload["text"] as? String == photoNote.text,
+      "One record body carries all uploaded photo originals in their durable selection order")
+    landscape.asset = nil
+    photoNote.recordOriginals = [portrait, landscape]
+    check((try? client.captureBody(photoNote)) == nil, "An incomplete photo upload cannot freeze or send a partial note")
     print("\(checks) live core checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }

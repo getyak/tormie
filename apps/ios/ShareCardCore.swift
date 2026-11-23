@@ -11,7 +11,7 @@ enum ShareCardStyle: String, CaseIterable, Identifiable, Sendable {
     case .botanical: ShareCardTypography(leading: 1.7)
     case .midnight: ShareCardTypography(left: 140, right: 140, top: 152, leading: 1.7, fonts: ["TormieBook-Regular"])
     case .terracotta: ShareCardTypography(left: 132, right: 132, top: 140, leading: 1.7, sizes: [72, 64, 54], fonts: ["TormieCursive-Regular", "TormieLetter-Regular"])
-    case .postcard: ShareCardTypography(left: 72, right: 72, top: 72, leading: 1.72, fonts: ["TormieCursive-Regular", "TormieLetter-Regular"], photoHeight: 840, photoGap: 36)
+    case .postcard: ShareCardTypography(left: 72, right: 72, top: 72, leading: 1.72, fonts: ["TormieCursive-Regular", "TormieLetter-Regular"], photoHeight: 1160)
     case .journal: ShareCardTypography(left: 160, leading: 1.85, fonts: ["AvenirNext-Regular"])
     case .typewriter: ShareCardTypography(left: 104, right: 104, leading: 1.7, sizes: [62, 54, 48], fonts: ["Menlo-Regular"])
     }
@@ -25,8 +25,7 @@ struct ShareCardTypography: Sendable {
   var leading: Double = 1.65
   var sizes: [Double] = [64, 56, 48]
   var fonts: [String] = []
-  var photoHeight: Double = 580
-  var photoGap: Double = 48
+  var photoHeight: Double = 1040
   var width: Double { 1080 - left - right }
 }
 enum ShareCardFormat: String, CaseIterable, Identifiable, Sendable {
@@ -46,6 +45,14 @@ struct ShareCardOptions: Equatable, Sendable {
   var showsCount = false
   var showsSignature = true
   var includesImages = true
+  static func recommended(for document: ShareCardDocument) -> Self {
+    var options = Self()
+    if document.images.isEmpty, document.blocks.count == 1,
+      document.blocks.first?.author == nil, document.copyText.count <= 180 {
+      options.style = .editorial
+    }
+    return options
+  }
   func resolvedTextSize(for document: ShareCardDocument) -> Double {
     textSize > 0 ? textSize : style.typography.sizes[document.copyText.count <= 56 ? 0 : document.copyText.count <= 180 ? 1 : 2]
   }

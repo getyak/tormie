@@ -114,7 +114,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     }
     for(const page of [web,mac]){await page.setViewportSize({width:1440,height:1000});await close(page);}
   });
-  let note,discussionID;
+  let note;
   await step('common Web Notes save exact Unicode/whitespace and binary original; Mac shows the actual note',async()=>{
     await commonPage(web,'capture');await common(web).getByRole('button',{name:'Show Markdown source',exact:true}).click();await common(web).getByRole('textbox',{name:'Note Markdown source',exact:true}).fill(exact);
     await common(web).getByLabel('Choose original files',{exact:true}).setInputFiles({name:'synthetic-original.bin',mimeType:'application/octet-stream',buffer:fileBytes});
@@ -162,14 +162,12 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   });
   await step('common Chat attaches exact unsent v1, saves no-AI message, restores history and reaction on Mac',async()=>{
     assert.ok(note,'capture prerequisite');await close(web);await web.getByRole('button',{name:'Tags',exact:true}).click();await web.getByRole('button',{name:'#parity, 1 notes',exact:true}).click();await web.locator('[data-record="'+note.id+'"] [data-card-menu]').click();await web.getByRole('menuitem',{name:'More',exact:true}).click();await web.getByRole('menuitem',{name:'Original and versions',exact:true}).click();await common(web).getByRole('combobox',{name:'Saved version'}).selectOption('1');
-    const before=(await api('/messages')).messages.length;await common(web).getByRole('button',{name:'Reference in conversation',exact:true}).click();await common(web).getByRole('button',{name:'View source',exact:true}).click();await common(web).getByRole('heading',{name:'Source · version 1'}).waitFor();assert.equal(await common(web).locator('.discussion-inspection p').textContent(),exact);await common(web).getByRole('button',{name:'Close details'}).click();assert.equal((await api('/messages')).messages.length,before);
+    const before=(await api('/messages')).messages.length;await common(web).getByRole('button',{name:'Reference in conversation',exact:true}).click();await common(web).locator('.conversation-reference .sent-source').click();await common(web).getByRole('heading',{name:'Source · version 1'}).waitFor();assert.equal(await common(web).locator('.discussion-inspection p').textContent(),exact);await common(web).getByRole('button',{name:'Close details'}).click();assert.equal((await api('/messages')).messages.length,before);
     const message='  Synthetic shared chat 🪷\n\nOriginal version one.  ';await common(web).getByRole('textbox',{name:'Message',exact:true}).fill(message);await common(web).getByRole('button',{name:'Send',exact:true}).click();
-    const binding=await waitUntil(async()=>(await api('/conversations/card-context?record_id='+note.id+'&version=1')).conversation,Boolean,'card conversation');
-    discussionID=binding.id;
-    const history=async()=>(await api('/messages?conversation_id='+discussionID)).messages;
+    const history=async()=>(await api('/messages')).messages;
     const saved=await waitUntil(async()=>(await history()).find(m=>m.text===message),Boolean,'Web chat');
-    assert.equal((await api('/messages')).messages.length,before);assert.equal(saved.sources[0].version,1);assert.equal(saved.sources[0].record_id,note.id);assert.equal(saved.sources[0].quote,exact);
-    await commonPage(mac,'conversation');if(await common(mac).locator('.conversation-directory').getAttribute('open')===null)await common(mac).locator('.conversation-directory > summary').click();const directory=(await api('/conversations?view=workspace')).conversations;await common(mac).getByRole('button',{name:directory.find(row=>row.id===discussionID).title,exact:true}).click();const row=common(mac).locator('[data-message-id="'+saved.id+'"]');await row.waitFor();assert.match(await row.innerText(),/Synthetic shared chat/);await row.locator('.conversation-message-menu summary').click();await row.getByRole('button',{name:'React',exact:true}).click();await row.getByRole('button',{name:'React 👍',exact:true}).click();await row.getByText('You reacted 👍',{exact:true}).waitFor();
+    assert.equal((await history()).length,before+1);assert.equal((await api('/conversations/card-context?record_id='+note.id+'&version=1')).conversation,null);assert.equal(saved.sources[0].version,1);assert.equal(saved.sources[0].record_id,note.id);assert.equal(saved.sources[0].quote,exact);
+    await commonPage(mac,'conversation');const row=common(mac).locator('[data-message-id="'+saved.id+'"]');await row.waitFor();assert.match(await row.innerText(),/Synthetic shared chat/);await row.locator('.conversation-message-menu summary').click();await row.getByRole('button',{name:'React',exact:true}).click();await row.getByRole('button',{name:'React 👍',exact:true}).click();await row.getByText('You reacted 👍',{exact:true}).waitFor();
     await common(web).getByRole('button',{name:'Refresh',exact:true}).click();await common(web).locator('[data-message-id="'+saved.id+'"]').getByText('You reacted 👍',{exact:true}).waitFor();assert.equal((await history()).find(m=>m.id===saved.id).text,message);await Promise.all([web.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-chat-web.png')}),mac.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-chat-mac.png')})]);
   });
   await step('shared Agent space and paused task edits cross actual UI adapters with saved versions',async()=>{
@@ -236,6 +234,32 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   await step('Mac keeps cached originals readable offline and retains the explicit local workspace entrance',async()=>{
     await close(mac);const reject=route=>route.fulfill({status:503,json:{error:{message:'Synthetic service interruption'}}});await mac.route('**/api/shared/records?*',reject);await mac.reload();await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await mac.locator('[data-record="'+note.id+'"] .record-body').waitFor();assert.match(await mac.locator('[data-record="'+note.id+'"] .record-body').innerText(),/Mac v2/);await mac.unroute('**/api/shared/records?*',reject);await mac.evaluate(()=>window.dispatchEvent(new Event('online')));await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor({state:'hidden'});
     const menu=mac.locator('.desktop-more');if(await menu.getAttribute('open')===null)await menu.locator('summary').click();await menu.locator('[data-desktop-route="local"]').click();await mac.getByRole('button',{name:'Account workspace',exact:true}).waitFor();assert.equal(await mac.locator('[data-desktop-application]').count(),0);assert.equal(await mac.locator('#app.common-desktop-root').count(),0);await mac.getByRole('button',{name:'Account workspace',exact:true}).click();await mac.locator('[data-desktop-application]').waitFor();
+  });
+  await step('the signed-in Mac opens an owned local Agent profile before starting its local conversation',async()=>{
+    const {account}=await mac.request.get(helperURL+'/api/account/status').then(response=>response.json());
+    const headers={Origin:helperURL,'X-Tormie-Prototype':'1','X-Tormie-Workspace':account.workspaceKey,'X-Tormie-Epoch':String(account.generation)};
+    await waitUntil(async()=>mac.request.get(helperURL+'/api/state',{headers}).then(response=>response.json()),state=>state.host?.connected===true,'Synthetic Pi connection');
+    const create=await mac.request.post(helperURL+'/api/agents',{headers,data:{name:'Synthetic local Pi',kind:'pi',quietPlanning:false}});
+    assert.equal(create.status(),200);
+    const {agentId}=await create.json();
+    const shortcut=mac.locator('[data-desktop-agent="'+agentId+'"]');
+    await shortcut.waitFor();
+    assert.equal(await shortcut.locator('img').getAttribute('src'),'/assets/agents/pi.png');
+    const requests=[],observe=request=>requests.push(new URL(request.url()).pathname);
+    mac.on('request',observe);
+    try {
+      await shortcut.click();
+      const profile=mac.locator('.profile-header');
+      await profile.getByRole('heading',{name:'Synthetic local Pi',exact:true}).waitFor();
+      assert.equal(await mac.locator('[data-workspace-kind=conversation],.agent-chat').count(),0);
+      assert.equal(requests.some(path=>path===`/api/agents/${agentId}/chat`||path.startsWith('/api/shared/conversation')),false);
+      await profile.getByRole('button',{name:'Open local conversation',exact:true}).click();
+      await mac.getByRole('textbox',{name:'Reply to Synthetic local Pi',exact:true}).waitFor();
+      assert.equal(requests.filter(path=>path===`/api/agents/${agentId}/chat`).length,1);
+      assert.equal(requests.some(path=>path.startsWith('/api/shared/conversation')),false);
+    } finally {mac.off('request',observe);}
+    await mac.getByRole('button',{name:'Account workspace',exact:true}).click();
+    await mac.locator('[data-desktop-application]').waitFor();
   });
   await step('switch to distinct synthetic UUID redacts previous common UI, sources and original records',async()=>{
     for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByRole('button',{name:'Sign out',exact:true}).click();if(page===web){await page.locator('#authEmail').fill(accounts[1].user.email);await page.locator('#authPassword').fill('synthetic-password');await page.locator('#authSubmit').click();await page.locator('#captureForm').waitFor({state:'attached'});await close(page);}else{await page.locator('#auth-email').fill(accounts[1].user.email);await page.locator('#auth-password').fill('synthetic-password');await page.locator('#sign-in-form button[type="submit"]').click();await page.locator('#sidebar-more-toggle').waitFor();}await commonPage(page,'conversation');await common(page).getByText('Leave a message when you want to talk.',{exact:true}).waitFor();assert.doesNotMatch(await common(page).innerText(),/Synthetic shared chat|Mac v2|Original · version 1/);await commonPage(page,'settings');await common(page).getByText(accounts[1].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await common(page).innerText()).includes(accounts[1].user.id));assert.ok(!(await common(page).innerText()).includes(accounts[0].user.id));await close(page);assert.equal(await page.locator('[data-record="'+note.id+'"]').count(),0);assert.doesNotMatch(await visible(page),/Synthetic shared chat|Mac v2|Synthetic pending Mac note/);}

@@ -44,6 +44,9 @@ import Foundation
     precondition(photoDocument.hasContent && !photoDocument.hasWords)
     precondition(photoDocument.images.map(\.id) == ["photo"])
     precondition(photoDocument.copyText.isEmpty)
+    precondition(ShareCardOptions.recommended(for: photoDocument).style == .paper)
+    precondition(ShareCardOptions.recommended(for: ShareCardDocument.record(record)).style == .editorial)
+    precondition(ShareCardOptions.recommended(for: document).style == .paper)
     // Both native and browser clients consume the same synthetic contract.
     let fixtureURL = URL(fileURLWithPath: #filePath).absoluteURL.deletingLastPathComponent()
       .appendingPathComponent("../../../tests/fixtures/share-contract.json").standardized

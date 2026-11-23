@@ -9,6 +9,7 @@ import {icon} from './desktop-icons.mjs';
 import {identityKey,workspaceIdentity} from './workspace-drafts.mjs';
 import {createDesktopLibrary,libraryRoute} from './desktop-library.mjs';
 import {workTarget} from './workspace-conversations.mjs';
+import {agentPortrait,agentShortcuts} from './agent-identity.mjs';
 
 const desktopStyles=['desktop-application.css','desktop-card-menu.css','desktop-inline.css','voice-player.css','record-trash.css','desktop-library.css'];
 export function loadDesktopStyles(){return Promise.all([loadWorkspaceStyles(),loadWorkspaceStyles(desktopStyles,'desktopAsset')]);}
@@ -37,6 +38,7 @@ function mountDesktopApplication({root,host}){
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
  const report=error=>{if(!current())return;root.querySelector('[data-desktop-status]').textContent=error.message||String(error);host.onError?.(error);};
 
+ const shortcuts=()=>agentShortcuts(agents,host.localAgentShortcuts?.());
  const email=host.user?.email,name=email?.split('@')[0]||'Your account';
  const supportControl = host.source === 'web'
   ? `<button type="button" class="web-support-trigger" data-web-support aria-haspopup="dialog" aria-label="Help & support" title="Help & support">${icon('conversation',17)}<span>Help &amp; support</span></button>`
@@ -80,16 +82,19 @@ function mountDesktopApplication({root,host}){
   libraryButton.setAttribute('aria-current',librarySelected?'page':'false');
   const markup=tags.markup(),holder=nav.querySelector('[data-desktop-tag-directory]');
   if(!tagComposing&&markup!==tagMarkup){const input=holder.querySelector('#tag-query'),template=document.createElement('template');template.innerHTML=markup;const replacement=template.content.querySelector('#tag-query');const focused=input===document.activeElement,range=input?[input.selectionStart,input.selectionEnd]:null;if(input&&replacement&&input.value===replacement.value)replacement.replaceWith(input);holder.replaceChildren(template.content);if(focused&&input?.isConnected){input.focus({preventScroll:true});if(range)input.setSelectionRange(...range);}tagMarkup=markup;}
-  const next=agents.map(agent=>`<button type="button" class="agent-nav" data-desktop-agent="${esc(agent.id)}" aria-label="${esc(agent.name)}"><span class="agent-nav-avatar">${agent.id==='tormie'?'<img src="/design/assets/tormie/idle.png" alt="" width="28" height="28">':esc(agent.name.slice(0,1))}</span><span class="agent-nav-copy"><span class="name">${esc(agent.name)}</span><span class="agent-nav-caption">${esc(agent.location==='mac'?(agent.host_name||'On Mac')+' · '+(agent.status||'Status unknown'):'Your account'+(agent.status?' · '+agent.status:''))}</span></span></button>`).join('');
+  const next=shortcuts().map(agent=>{
+   const caption=agent.local?'On this Mac':agent.location==='mac'?(agent.host_name||'Mac')+' · '+agent.status:'Your account';
+   return `<button type="button" class="agent-nav" data-desktop-agent="${esc(agent.id)}" aria-label="${esc(agent.name)}"><span class="agent-nav-avatar" aria-hidden="true">${agentPortrait(agent)}</span><span class="agent-nav-copy"><span class="name">${esc(agent.name)}</span><span class="agent-nav-caption">${esc(caption)}</span></span></button>`;
+  }).join('');
   if(next!==contactMarkup){const focused=document.activeElement?.dataset.desktopAgent;contacts.innerHTML=next;contactMarkup=next;if(focused)contacts.querySelector('[data-desktop-agent="'+CSS.escape(focused)+'"]')?.focus({preventScroll:true});}
  }
- async function open(kind,detail={}){if(kind==='library')return navigate(kind,detail);closeMore();const serial=++navigationSerial;if(!current())return;try{if(kind==='conversation'&&!detail.card)await capture.prepareClose();if(!current()||serial!==navigationSerial)return;await workspace.open(kind,detail);if(current()&&serial===navigationSerial)layout.dismiss();}catch(error){if(current()&&serial===navigationSerial)report(error);}}
+ async function open(kind,detail={}){if(kind==='library')return navigate(kind,detail);closeMore();const serial=++navigationSerial;if(!current())return;try{if(kind==='agent'||kind==='conversation'&&!detail.card)await capture.prepareClose();if(!current()||serial!==navigationSerial)return;await workspace.open(kind,detail);if(current()&&serial===navigationSerial)layout.dismiss();}catch(error){if(current()&&serial===navigationSerial)report(error);}}
  async function navigate(next,detail={}){
   if(next==='library'&&!libraryAvailable())return;
   closeMore();
-  const serial=++navigationSerial;if(!current())return;try{if(next!=='notes'&&next!=='tags')await capture.prepareClose();if(!current()||serial!==navigationSerial)return;await workspace.close();if(!current()||serial!==navigationSerial)return;trash.close();if(page==='library'&&next!=='library'){library.close();page='notes';}if(['notes','trash','library'].includes(next))page=next;
+  const serial=++navigationSerial;if(!current())return;try{if(next!=='notes'&&next!=='tags')await capture.prepareClose();if(!current()||serial!==navigationSerial)return;const closed=await workspace.close();if(!closed||!current()||serial!==navigationSerial)return;trash.close();if(page==='library'&&next!=='library'){library.close();page='notes';}if(['notes','trash','library'].includes(next))page=next;
   renderPage();
-  if(next==='notes'){}else if(next==='library')library.open(detail);else if(next==='trash')await trash.open({root:pageRoot});else if(next==='local'){await capture.prepareClose();await host.onLocalWorkspace?.();return;}else if(next==='recovery')await host.onRecovery?.();else if(next==='tags'){page='notes';tags.toggle();}else {await workspace.open(next);if(!current()||serial!==navigationSerial)return;}
+  if(next==='notes'){}else if(next==='library')library.open(detail);else if(next==='trash')await trash.open({root:pageRoot});else if(next==='local'){await host.onLocalWorkspace?.(detail);return;}else if(next==='recovery')await host.onRecovery?.();else if(next==='tags'){page='notes';tags.toggle();}else {await workspace.open(next);if(!current()||serial!==navigationSerial)return;}
   if(current()&&serial===navigationSerial){renderPage();renderNavigation();layout.dismiss();}
   }catch(error){if(current()&&serial===navigationSerial)throw error;}
  }
@@ -158,7 +163,7 @@ function mountDesktopApplication({root,host}){
   }
   const route=event.target.closest('[data-desktop-route]'),agent=event.target.closest('[data-desktop-agent]'),tag=event.target.closest('[data-action]');
   if(route){event.preventDefault();event.stopPropagation();closeMore(!!route.closest('.desktop-more'));const next=route.dataset.desktopRoute;if(next==='sidebar')layout.toggle();else void navigate(next).catch(report);}
-  else if(agent){event.preventDefault();event.stopPropagation();const contact=agents.find(a=>a.id===agent.dataset.desktopAgent);if(contact)void open('conversation',{agentID:contact.id,agentName:contact.name});}
+  else if(agent){event.preventDefault();event.stopPropagation();const contact=shortcuts().find(a=>a.id===agent.dataset.desktopAgent);if(contact?.local)void navigate('local',{agentID:contact.id}).catch(report);else if(contact)void open('agent',{agentID:contact.id});}
   else if(tag&&tag.closest('.sidebar')){event.preventDefault();event.stopPropagation();if(tag.dataset.action==='select-tag')void tags.select(tag.dataset.tag);else if(tag.dataset.action==='tag-branch')tags.branch(tag.dataset.tag);else if(tag.dataset.action==='retry-tags')void tags.catalog();}
  };
  root.addEventListener('click',click,eventOptions);
@@ -166,7 +171,7 @@ function mountDesktopApplication({root,host}){
  root.addEventListener('compositionstart',event=>{if(event.target.id==='tag-query')tagComposing=true;},{signal:events.signal});
  root.addEventListener('compositionend',event=>{if(event.target.id==='tag-query'){tagComposing=false;tags.setFilter(event.target.value);renderNavigation();}},{signal:events.signal});
  root.addEventListener('keydown',event=>{if(!event.isComposing&&(event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){event.preventDefault();event.stopPropagation();void navigate('notes').then(()=>notes.focusSearch());}},{signal:events.signal});
- async function refreshAgents(){const serial=++readSerial;try{let result;try{result=await host.request('/conversation-agents');}catch(error){if(![404,405].includes(error.status))throw error;result=await host.request('/agents');}if(!current()||serial!==readSerial)return;agents=result.agents||[];capture.setAgents(host.captureAgents?.(agents)||agents.filter(agent=>agent.location!=='mac').map(agent=>({...agent,enabled:host.capabilities()?.ai!==false,kind:agent.id==='tormie'?'tormie':'account'})));renderNavigation();}catch(error){report(error);}}
+ async function refreshAgents(){const serial=++readSerial;try{let result;try{result=await host.request('/conversation-agents');}catch(error){if(![404,405].includes(error.status))throw error;result=await host.request('/agents');}if(!current()||serial!==readSerial)return;agents=result.agents||[];capture.setAgents(host.captureAgents?.(agents)||agents.filter(agent=>agent.location!=='mac').map(agent=>({...agent,enabled:host.capabilities()?.ai!==false,kind:agent.id==='tormie'?'tormie':'account'})));renderNavigation();}catch(error){if(!current()||serial!==readSerial)return;agents=agents.filter(agent=>agent.location!=='mac');renderNavigation();report(error);}}
  function dispose(){if(disposed)return;disposed=true;events.abort();clearTimeout(hostTimer);clearInterval(poll);clearInterval(agentPoll);clearInterval(monitor);window.removeEventListener('online',resume);readSerial++;tags.reset();capture.dispose();notes.dispose();library.dispose();trash.dispose?.();layout.dispose();workspace.retire();if(root.querySelector('.shell')===shell){root.replaceChildren();root.className=previousClass;root.removeAttribute('data-desktop-application');}}
  const resume=()=>{if(current()){void notes.refresh();void refreshAgents();void capture.flush();void host.onResume?.().catch(report);}};
  window.addEventListener('online',resume);

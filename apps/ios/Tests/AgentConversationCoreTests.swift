@@ -145,6 +145,17 @@ print(server.server_port,flush=True);server.serve_forever()
     let body = try client.messageBody(text: "  Synthetic original\n", sources: [], requestAI: false, id: messageID, agentID: agentID, conversationID: conversationID)
     let wire = try JSONSerialization.jsonObject(with: body) as! [String: Any]
     check(wire["agent_id"] as? String == agentID && wire["conversation_id"] as? String == conversationID, "Admission freezes both route identities")
+    let quotedID = UUID().uuidString.lowercased()
+    let transcript = SourceReference(recordID: UUID().uuidString, version: 2, quote: "Synthetic transcript",
+      coordinate: "derived_transcript", sourceHash: "synthetic-immutable-hash")
+    let typedBody = try client.messageBody(text: "", sources: [transcript], requestAI: true, id: messageID,
+      agentID: agentID, conversationID: conversationID, replyTo: quotedID)
+    let typedWire = try JSONSerialization.jsonObject(with: typedBody) as! [String: Any]
+    let typedSource = (typedWire["sources"] as? [[String: Any]])?.first
+    check(typedWire["reply_to_message_id"] as? String == quotedID && typedWire["text"] as? String == ""
+      && typedWire["request_ai"] as? Bool == true && typedSource?["version"] as? Int == 2
+      && typedSource?["coordinate"] as? String == "derived_transcript"
+      && typedSource?["source_hash"] as? String == transcript.sourceHash, "Explicit feedback and transcript reuse freezes the quote and exact layer")
     let legacyBody = try client.messageBody(text: "Synthetic primary", sources: [], requestAI: false, id: UUID())
     let legacyWire = try JSONSerialization.jsonObject(with: legacyBody) as! [String: Any]
     check(legacyWire["agent_id"] == nil && legacyWire["conversation_id"] == nil, "Legacy request omits routes")
@@ -203,6 +214,13 @@ print(server.server_port,flush=True);server.serve_forever()
     let populated = try await store.load(owner: owner, agentID: agentID)
     let isolated = try await store.load(owner: owner, agentID: secondAgentID)
     check(populated?.reference == reference && populated?.media == [media] && populated?.analyzeImages == true && isolated?.reference == nil && isolated?.media.isEmpty == true && isolated?.analyzeImages == nil, "Secondary Agent restores its own originals and consent without sharing them")
+    let additional = SourceReference(recordID: "another-synthetic-note", version: 3, quote: "Second exact quote")
+    let feedback = UUID().uuidString
+    try await store.save(ChatDraftSnapshot(owner: owner, text: "Synthetic primary with two notes", reference: reference,
+      additionalReferences: [additional], feedbackReplyID: feedback), revision: 101)
+    let focused = try await store.load(owner: owner, agentID: "tormie")
+    check(focused?.reference == reference && focused?.additionalReferences == [additional] &&
+      focused?.feedbackReplyID == feedback, "The persisted draft retains all exact references and the typed feedback target")
     // Mismatched on-disk metadata must not import another Agent's consent.
     let draftFolder = root.appendingPathComponent("drafts").appendingPathComponent(owner.storageKey)
     let files = try FileManager.default.contentsOfDirectory(at: draftFolder, includingPropertiesForKeys: nil)

@@ -63,7 +63,7 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 value = {"entered": state["entered"], "reads": state["reads"], "mutations": state["mutations"]}
             return self.respond(value)
-        if self.path == "/api/v1/agents/tormie/connection-presets":
+        if self.path in ("/api/v1/connection-catalog", "/api/v1/agents/tormie/connection-presets"):
             with lock:
                 failed = state["mode"] == "catalog_error"
             if failed:

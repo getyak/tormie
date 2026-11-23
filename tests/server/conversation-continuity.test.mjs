@@ -170,3 +170,37 @@ test('shared replies with no note evidence publish an explicit source-access out
  assert.equal(answer.text.includes('always focus at midnight'),false);
  assert.equal(f.runs.get(f.user,run.id).grounding.state,'unavailable');
 });
+
+test('a retry preserves the original turn and exact versions even when a cancelled completion arrives late',t=>{
+ const {store,user,peer,runs,agents}=fixture(t);
+ const record=store.createRecord(user,{text:'Frozen source'},'retry-source');
+ const conversation=agents.sharedConversation(user);
+ const original=store.createMessage(user,{conversation_id:conversation.id,text:'Compare this.',sources:[{record_id:record.id,version:1}]},'retry-message');
+ const first=runs.insert(user,{kind:'conversation',conversation_id:conversation.id,message_id:original.id});
+ store.db.prepare("UPDATE runs SET status='running',lease=? WHERE id=?").run(randomUUID(),first.id);
+ const old=runs.owned(user,first.id),oldInput=JSON.parse(old.input);
+ runs.cancel(user,first.id);
+ store.updateRecord(user,record.id,{expected_version:1,text:'Newer version'},'retry-edit');
+ assert.throws(()=>runs.retry(peer,first.id),error=>error.status===404);
+ const second=runs.retry(user,first.id);
+ assert.equal(second.conversation_id,conversation.id);
+ assert.equal(second.retry_of,first.id);
+ assert.equal(second.trigger_message_id,original.id);
+ assert.equal(JSON.parse(runs.owned(user,second.id).input).sources[0].version,1);
+ runs.cancel(user,second.id);
+ assert.equal(runs.retry(user,first.id).id,second.id);
+ runs.complete(old,oldInput,'Late result that must not publish.',{});
+ assert.equal(runs.get(user,second.id).status,'cancelled');
+ assert.equal(store.listMessages(user,{conversation_id:conversation.id}).messages.length,1);
+});
+
+test('cancelled runs with a previously accepted delegation cannot create another attempt',t=>{
+ const {store,user,runs}=fixture(t);
+ const original=store.createMessage(user,{text:'Synthetic delegated work.'},'run-with-delegation');
+ const run=runs.insert(user,{kind:'conversation',message_id:original.id});
+ const input=JSON.parse(runs.owned(user,run.id).input);
+ input.tool_state={requests:[{id:randomUUID(),status:'cancelled',delegation_id:randomUUID()}]};
+ store.db.prepare("UPDATE runs SET status='cancelled',input=? WHERE id=?").run(JSON.stringify(input),run.id);
+ assert.equal(runs.get(user,run.id).can_retry,false);
+ assert.throws(()=>runs.retry(user,run.id),error=>error.code==='run_retry_unavailable');
+});

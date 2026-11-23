@@ -28,6 +28,7 @@ struct LiveRecordRow: View {
   var onOpen: () -> Void
   var onEdit: () -> Void = {}
   var onFocus: () -> Void = {}
+  var replyState: ReplyIndicatorState? = nil
   var replySummary: RecordReplySummary? = nil
   var replyUnread = false
   var onReplies: (() -> Void)? = nil
@@ -35,6 +36,7 @@ struct LiveRecordRow: View {
   var transcriptionState: SavedVoiceTextState = .idle
   var showsFullText = false
   var localActions: LocalRecordActions? = nil
+  var onRecordAnchor: ((SwipePriorityView) -> Void)? = nil
   @ScaledMetric(relativeTo: .body) private var readingSize: CGFloat = 16
   @State private var expanded = false
   @State private var overflows = false
@@ -47,8 +49,8 @@ struct LiveRecordRow: View {
   @Environment(\.sharedVoiceJobsEnabled) private var sharedJobs
   private var record: ServiceRecord { item.record }
   private var canExpand: Bool { overflows || item.preview.hasOmittedText || item.attachedTranscriptPreview?.hasOmittedText == true }
-  private var imageAsset: ServiceAsset? {
-    record.assets?.first { $0.mimeType?.lowercased().hasPrefix("image/") == true }
+  private var imageAssets: [ServiceAsset] {
+    (record.assets ?? []).filter { $0.mimeType?.lowercased().hasPrefix("image/") == true }
   }
   private var audioAsset: ServiceAsset? { record.assets?.first { $0.mimeType?.lowercased().hasPrefix("audio/") == true } }
   private var attachmentName: String {
@@ -82,8 +84,8 @@ struct LiveRecordRow: View {
           } else { Text("Time unavailable") }
         }.accessibilityIdentifier("record-timestamp-" + record.id)
         Spacer(minLength: 0)
-        if !showsFullText, let replySummary, replySummary.count > 0, let onReplies {
-          RecordReplyIndicator(summary: replySummary, unread: replyUnread, action: onReplies)
+        if !showsFullText, let state = replyState ?? (replySummary.map { $0.count > 0 } == true ? .ready : nil) {
+          RecordReplyIndicator(recordID: record.id, state: state, summary: replySummary, unread: replyUnread, action: onReplies)
         }
         if !showsFullText {
           if let localActions {
@@ -106,7 +108,7 @@ struct LiveRecordRow: View {
       if let place = record.meta?.captureContext?.place {
         RecordPlaceLabel(place: place).padding(.top, 2)
       }
-      if let localActions {
+      if let localActions, replyState == nil {
         Text(localActions.status).font(.caption).foregroundStyle(.secondary)
           .accessibilityIdentifier("capture-delivery-status")
       }
@@ -124,7 +126,8 @@ struct LiveRecordRow: View {
         RoundedRectangle(cornerRadius: 16)
           .stroke(Color(red: 0.90, green: 0.90, blue: 0.89), lineWidth: 0.5)
       }.contentShape(RoundedRectangle(cornerRadius: 16))
-      .background(RecordSwipePriority(recordID: record.id, isActive: isActive, onHold: showsFullText || localActions != nil ? nil : focus))
+      .background(RecordSwipePriority(recordID: record.id, isActive: isActive,
+        onHold: showsFullText || localActions != nil ? nil : focus, onAnchor: onRecordAnchor))
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier((showsFullText ? "focused-record-card-" : localActions == nil ? "record-card-" : "pending-record-") + record.id)
       .accessibilityAction(named: Text("Expand record")) { setExpansion(true) }
@@ -152,29 +155,17 @@ struct LiveRecordRow: View {
   // Content leads; original audio and recovery remain directly reachable.
   private var recordContent: some View {
     VStack(alignment: .leading, spacing: 6) {
+      if !record.text.isEmpty { originalText.padding(.bottom, audioAsset == nil ? 0 : 4) }
+      attachedWords
       if let audioAsset {
-        if !record.text.isEmpty { originalText.padding(.bottom, 4) }
-        attachedWords
         ChatAudioPlayer(client: client, asset: audioAsset, owner: identity, durationHint: record.meta?.audioDurationSeconds, compact: true)
         if record.meta?.transcriptionFailed == true || transcriptionState != .idle {
           transcriptionRecovery
         }
-      } else if !record.text.isEmpty {
-        if let imageAsset {
-          HStack(alignment: .top, spacing: 12) {
-            originalText
-            LiveImagePreview(client: client, identity: identity, asset: imageAsset,
-              height: 76, compact: true, opensViewer: true).frame(width: 96)
-              .accessibilityIdentifier("record-image-" + record.id)
-          }
-        } else { originalText }
       }
-      if audioAsset == nil { attachedWords }
-      if let imageAsset, record.text.isEmpty {
-        LiveImagePreview(client: client, identity: identity, asset: imageAsset, height: 340, adaptive: true, opensViewer: true)
-          .accessibilityIdentifier("record-image-" + record.id)
-      }
-      if audioAsset == nil && imageAsset == nil && (record.kind != "text" || !(record.assets ?? []).isEmpty) {
+      RecordPhotoGroup(client: client, identity: identity, assets: imageAssets, recordID: record.id,
+        maximumHeight: showsFullText ? 360 : 260)
+      if audioAsset == nil && imageAssets.isEmpty && (record.kind != "text" || !(record.assets ?? []).isEmpty) {
         Label(attachmentName, systemImage: attachmentSymbol)
           .font(record.text.isEmpty ? .body : .caption).foregroundStyle(.secondary)
           .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
@@ -285,6 +276,7 @@ struct FocusedRecordView: View {
   var onShare: (ShareCardDocument) -> Void
   var onDelete: (() -> Void)? = nil
   var deletionBusy = false
+  var screenshotSession: UUID? = nil
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.sharedVoiceJobsEnabled) private var sharedJobs
@@ -326,7 +318,10 @@ struct FocusedRecordView: View {
           .frame(maxWidth: 540).frame(maxWidth: .infinity, maxHeight: .infinity)
           .shadow(color: .black.opacity(0.08), radius: 24, y: 8)
       }.foregroundStyle(.primary)
-    }.accessibilityElement(children: .contain)
+    }.modifier(ScreenshotShareSuggestion(enabled: screenshotSession != nil,
+      session: screenshotSession, surface: item.id, bottomInset: 20,
+      records: { [item.record] }, share: onShare))
+      .accessibilityElement(children: .contain)
       .accessibilityAddTraits(.isModal)
       .accessibilityIdentifier("record-focus")
       .accessibilityAction(.escape, onClose)

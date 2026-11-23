@@ -52,7 +52,7 @@ struct LiveMessageComposer: View {
 
       mediaTray
 
-      if let reason = store.conversationSendDisabledReason {
+      if !store.conversationWaitingForReply, let reason = store.conversationSendDisabledReason {
         Text(reason).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("conversation-agent-send-unavailable")
       }
@@ -172,7 +172,7 @@ struct LiveMessageComposer: View {
     if await store.stageChatMedia(url, mime: mime), owner == store.identity, context == store.conversationPresentationKey { attachments = false }
   }
   @ViewBuilder private var referenceTray: some View {
-if let reference = store.reference {
+      ForEach(store.references, id: \.citationKey) { reference in
         HStack(alignment: .center, spacing: 4) {
           Button {
             stopForPresentation()
@@ -181,7 +181,7 @@ if let reference = store.reference {
             .buttonStyle(.plain)
             .matchedTransitionSource(id: "draft:" + reference.contextKey, in: sourceZoom)
             .accessibilityLabel("Open unsent reference, version \(reference.version)")
-          Button { store.clearReference() } label: { icon("xmark", size: 44) }
+          Button { store.removeReference(reference) } label: { icon("xmark", size: 44) }
             .buttonStyle(.plain).accessibilityLabel("Remove unsent reference")
         }.padding(12).background(liveSurface, in: RoundedRectangle(cornerRadius: 14))
       }
@@ -342,7 +342,9 @@ if let reference = store.reference {
         else { Image(systemName: "arrow.up").font(.body.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
       }.frame(width: 44, height: 44).background(liveInk, in: Circle()).foregroundStyle(.white)
     }.buttonStyle(TormiePressStyle()).disabled(busy || !store.canSendChat)
-      .accessibilityLabel(store.savingMessage ? "Saving message" : "Send message").accessibilityIdentifier("message-send")
+      .accessibilityLabel(store.savingMessage ? "Saving message" : "Send message")
+      .accessibilityHint(store.conversationWaitingForReply ? "Available after the current reply." : "")
+      .accessibilityIdentifier("message-send")
   }
   private func icon(_ name: String, size: CGFloat) -> some View {
     Image(systemName: name).font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)

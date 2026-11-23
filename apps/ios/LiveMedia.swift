@@ -13,7 +13,10 @@ struct LiveImagePreview: View {
   var height: CGFloat = 160
   var compact = false
   var adaptive = false
+  var placeholderHeight: CGFloat? = nil
+  var cropsThumbnail = false
   var opensViewer = false
+  var allowsRetry = false
   var alignment: Alignment = .center
   var reloadToken = 0
   var onFailure: (() -> Void)? = nil
@@ -26,6 +29,7 @@ struct LiveImagePreview: View {
   @State private var photoPresentation: PhotoPresentation?
   @State private var image: UIImage?
   @State private var failed = false
+  @State private var retryAttempt = 0
   @State private var activeRequest: Request?
   var previewKey: MediaPreviewKey? {
     identity.map {
@@ -37,12 +41,16 @@ struct LiveImagePreview: View {
     let key: MediaPreviewKey?
     let assetID: String
     let reloadToken: Int
+    let retryAttempt: Int
   }
-  private var request: Request { Request(key: previewKey, assetID: asset.id, reloadToken: reloadToken) }
+  private var request: Request {
+    Request(key: previewKey, assetID: asset.id, reloadToken: reloadToken, retryAttempt: retryAttempt)
+  }
   private var currentImage: UIImage? { activeRequest?.key == request.key ? image : nil }
   private var currentFailure: Bool { activeRequest == request && failed }
+  private var canRetry: Bool { allowsRetry && currentFailure }
   private var fittedHeight: CGFloat {
-    guard adaptive, let image = currentImage else { return height }
+    guard adaptive, let image = currentImage else { return placeholderHeight ?? height }
     return MediaDisplaySize.fit(pixelWidth: image.size.width, pixelHeight: image.size.height,
       availableWidth: availableWidth, maximumHeight: verticalSize == .compact ? min(height, 220) : height).height
   }
@@ -50,14 +58,21 @@ struct LiveImagePreview: View {
     ZStack(alignment: alignment) {
       if !adaptive || currentImage == nil { Color(.tertiarySystemFill) }
       if let image = currentImage {
-        Image(uiImage: image).resizable().scaledToFit()
-          .transition(.opacity)
+        if cropsThumbnail {
+          GeometryReader { geometry in
+            Image(uiImage: image).resizable().scaledToFill()
+              .frame(width: geometry.size.width, height: geometry.size.height)
+              .clipped()
+          }.transition(.opacity)
+        } else {
+          Image(uiImage: image).resizable().scaledToFit().transition(.opacity)
+        }
       } else if currentFailure {
         VStack(spacing: 6) {
           Image(systemName: "photo.badge.exclamationmark").font(.title3)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
           if !compact && !typeSize.isAccessibilitySize {
-            Text("Preview unavailable").font(.caption)
+            Text(canRetry ? "Tap to reload image" : "Preview unavailable").font(.caption)
           }
         }.foregroundStyle(.secondary).multilineTextAlignment(.center).padding(12)
       } else {
@@ -70,18 +85,23 @@ struct LiveImagePreview: View {
       }
     }.frame(maxWidth: .infinity).frame(height: fittedHeight)
       .clipShape(RoundedRectangle(cornerRadius: 12))
+      .contentShape(Rectangle())
       .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { availableWidth = max(1, $0) }
-      .gesture(TapGesture().onEnded { openPhoto() }, including: opensViewer ? .all : .none)
+      .gesture(TapGesture().onEnded { activatePreview() }, including: opensViewer || canRetry ? .all : .none)
       .fullScreenCover(item: $photoPresentation) { PhotoViewer(image: $0.image) }
       .onChange(of: previewKey) { _, _ in photoPresentation = nil }
       .accessibilityElement(children: .ignore)
-      .accessibilityLabel(currentFailure ? "Image preview unavailable"
+      .accessibilityLabel(canRetry ? "Reload image preview" : currentFailure ? "Image preview unavailable"
         : (currentImage == nil ? "Loading image preview" : "Image preview"))
-      .modifier(PhotoAccessibility(enabled: opensViewer, open: openPhoto))
+      .modifier(PhotoAccessibility(enabled: opensViewer || canRetry, open: activatePreview))
       .task(id: request) { await load() }
       .onDisappear { image = nil; failed = false; activeRequest = nil }
   }
-  private func openPhoto() {
+  private func activatePreview() {
+    if canRetry {
+      retryAttempt += 1
+      return
+    }
     if opensViewer, let currentImage {
       beforeOriginalPresentation()
       photoPresentation = PhotoPresentation(image: currentImage)
@@ -106,5 +126,59 @@ struct LiveImagePreview: View {
         onFailure?()
       }
     }
+  }
+}
+
+/// The feed shows a contact sheet. Opening the group replaces thumbnails
+/// with uncropped images, each with its own zoomable viewer.
+struct RecordPhotoGroup: View {
+  let client: ServiceClient?
+  let identity: WorkspaceIdentity?
+  let assets: [ServiceAsset]
+  let recordID: String
+  var maximumHeight: CGFloat = 260
+  @State private var expanded = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @ScaledMetric(relativeTo: .body) private var thumbnailHeight: CGFloat = 78
+
+  var body: some View {
+    if !assets.isEmpty {
+      VStack(alignment: .leading, spacing: 6) {
+        if assets.count > 1 { disclosure }
+        if assets.count == 1 || expanded {
+          LazyVStack(alignment: .leading, spacing: 10) {
+            ForEach(assets) { asset in
+              LiveImagePreview(client: client, identity: identity, asset: asset, height: maximumHeight,
+                adaptive: true, placeholderHeight: 96, opensViewer: true, allowsRetry: true, alignment: .leading)
+                .accessibilityIdentifier(imageIdentifier(asset))
+            }
+          }
+        } else {
+          HStack(spacing: 6) {
+            ForEach(assets.prefix(3)) { asset in
+              LiveImagePreview(client: client, identity: identity, asset: asset,
+                height: min(thumbnailHeight, 110), compact: true, cropsThumbnail: true, opensViewer: true, allowsRetry: true)
+                .accessibilityIdentifier(imageIdentifier(asset))
+            }
+          }
+        }
+      }.onChange(of: recordID) { _, _ in expanded = false }
+    }
+  }
+  private var disclosure: some View {
+    Button {
+      withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded.toggle() }
+    } label: {
+      Label(expanded ? "Collapse photos" : "\(assets.count) photos",
+        systemImage: expanded ? "chevron.up" : "chevron.down")
+        .font(.footnote.weight(.medium))
+        .frame(minHeight: 44, alignment: .leading)
+    }.buttonStyle(.plain).foregroundStyle(.secondary)
+      .accessibilityHint(expanded ? "Show compact thumbnails" : "Show all photos at their original proportions")
+      .accessibilityIdentifier("record-photo-group-" + recordID)
+  }
+
+  private func imageIdentifier(_ asset: ServiceAsset) -> String {
+    "record-image-" + recordID + (asset.id == assets.first?.id ? "" : "-" + asset.id)
   }
 }

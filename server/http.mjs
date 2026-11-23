@@ -184,8 +184,12 @@ export function createApplication({ config = configuration(), store = null, fetc
   const provenanceView=(session,value)=>{
     if(value?.reply_to_message_id && session.kind==='session'){
       const quoted=store.db.prepare('SELECT role,text FROM messages WHERE user_id=? AND conversation_id=? AND id=?')
-        .get(session.user_id,value.conversation_id,value.reply_to_message_id);
-      if(quoted)return {...value,reply_to:{message_id:value.reply_to_message_id,role:quoted.role,quote:replyExcerpt(quoted.text)}};
+        .get(session.user_id,value.conversation_id,value.reply_to_message_id) || agents.contexts.hiddenFeedback(session.user_id,value.reply_to_message_id);
+      if(quoted){
+        const author=quoted.role==='user'?'You':store.db.prepare('SELECT name FROM message_agent_authors WHERE user_id=? AND message_id=?')
+          .get(session.user_id,value.reply_to_message_id)?.name||'Tormie';
+        return {...value,reply_to:{message_id:value.reply_to_message_id,role:quoted.role,author,quote:replyExcerpt(quoted.text)}};
+      }
     }
     if(session.kind!=='api'||!value)return value;
     const user=session.user_id;
@@ -266,7 +270,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     response.once('finish', () => { metrics.push({ route: path.replace(/[0-9a-f-]{36}/g, ':id'), status: response.statusCode, duration_ms: performance.now() - start }); if (metrics.length > 2000) metrics.splice(0, 1000); });
     if(method==='GET'&&/^\/connection-requests\/[0-9a-f-]{36}\/review$/.test(path))return connectionManagement.reviewPage(response);
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, image_previews: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, image_previews: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, focused_card_discussions: true, conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -620,7 +624,12 @@ export function createApplication({ config = configuration(), store = null, fetc
       const ref={record_id:query.record_id,version:integer(query.version),coordinate:query.coordinate,
         ...(Object.hasOwn(query,'space_version')?{space_version:integer(query.space_version)}:{})};
       const {conversation,space,anchor}=contexts.lookupCard(user,agent,ref);
+      const exact=contexts.discussion(user,conversation);
+      const alternate=exact?null:contexts.alternateCard(user,agent,anchor);
       return json(response,200,{anchor,conversation:contextView(session,conversation),
+        discussion_status:exact?'same_version':alternate?'version_choice_required':'new',
+        message_count:exact?.message_count??0,
+        alternate:alternate?{...alternate,conversation:contextView(session,alternate.conversation)}:null,
         context:conversation?contextView(session,contexts.settings(user,conversation)):null,
         latest_space_version:space.version,latest_configuration_key:configurationHash(space)});
     }
@@ -648,7 +657,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       store.transaction(() => store.primaryConversation(user));
       const narrow=session.kind==='api'&&!session.scopes.includes('records:read');
       const conversations=store.db.prepare(`SELECT c.*,x.kind AS context_kind FROM conversations c LEFT JOIN conversation_contexts x
-        ON x.user_id=c.user_id AND x.conversation_id=c.id WHERE c.user_id=? ORDER BY c.updated_at DESC,c.id DESC`).all(user);
+        ON x.user_id=c.user_id AND x.conversation_id=c.id WHERE c.user_id=? AND COALESCE(x.kind,'legacy')!='feedback' ORDER BY c.updated_at DESC,c.id DESC`).all(user);
       return json(response,200,{conversations:conversations.map(({context_kind,...row})=>
         narrow && context_kind==='card'?{...row,title:'Card discussion'}:row)});
     }
@@ -746,18 +755,18 @@ export function createApplication({ config = configuration(), store = null, fetc
       if (useAI) { scope(session, 'agent:run'); scope(session, 'messages:read'); }
       if(remoteChat.binding(user,input.agent_id)){
         sessionOnly(session);if(!useAI)fail(400,'remote_reply_required','Send this message when the Mac Agent is online.');
-        remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>remoteChat.send(user,session.hash,input,origin));
-        return json(response,201,result);
+        remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>remoteChat.send(user,session.hash,input,origin,{defaultToPrimary:true}));
+        return json(response,201,{...result,message:provenanceView(session,result.message)});
       }
       const result = store.receipt(user, 'messages:withrun', key(request), input, () => {
         if(!(typeof input.text==='string' && input.text.trim()) && !input.sources?.length) fail(400,'invalid_message','Add a message or choose a source to send.');
         const agent=agents.resolve(user,input.agent_id||requested?.agent_id||'tormie');
-        let conversation;
+        let conversation,discussion_resolution;
         if(Object.hasOwn(input,'card_context')){
           const title=String(input.text||'').trim().split(/\n/)[0].slice(0,80)||'Card discussion';
-          conversation=contexts.card(user,agent.id,input.card_context,'card',title,input.sources);
+          ({conversation,discussion_resolution}=contexts.resolveCard(user,agent.id,input.card_context,'card',title,input.sources));
         } else {
-          conversation=contexts.get(user,agents.conversation(user,agent.id,input.conversation_id).id);
+          conversation=contexts.get(user,agents.messageConversation(user,agent.id,input.conversation_id).id);
         }
         if(Object.hasOwn(input,'context_revision'))contexts.checkRevision(input.context_revision,contexts.state(user,conversation.id).revision);
         if(conversation.anchor||conversation.sources?.length)scope(session,'records:read');
@@ -775,7 +784,7 @@ export function createApplication({ config = configuration(), store = null, fetc
           include_space:signedIn||session.scopes.includes('space:read'),
           history_space_authorized:signedIn||session.scopes.includes('space:read'),history_sources_authorized:canReadSources,space_sources_authorized:canReadSources
         }):{id:null,status:'not_requested'};
-        return {conversation:contexts.get(user,conversation.id),message,run};
+        return {conversation:contexts.get(user,conversation.id),message,run,...(discussion_resolution?{discussion_resolution}:{})};
       });
       if(result.message?.sources?.length||result.conversation?.anchor||result.conversation?.sources?.length)scope(session,'records:read');
       if(result.run?.space_version!=null)scope(session,'space:read');
@@ -799,8 +808,17 @@ export function createApplication({ config = configuration(), store = null, fetc
       scope(session, 'messages:read');
       if (Number.isInteger(runInput.space_version)||runInput.context_requires_space||runInput.memory_manifest?.length) scope(session, 'space:read');
       if (row.kind === 'scheduled' || runInput.sources?.length || runInput.context_sources?.length || runInput.conversation_record_sources?.length || runInput.space_references?.length) scope(session, 'records:read');
-      if (method === 'GET') return json(response, 200, { run: provenanceView(session,runs.get(user, id)) });
-      if (method === 'DELETE' || (method === 'POST' && path.endsWith('/cancel'))) return json(response, 200, { run: provenanceView(session,runs.cancel(user, id)) });
+      if (method === 'POST' && path === '/runs/'+id+'/retry') {
+        sessionOnly(session);privacy.require(user,'ai_processing');
+        if(runInput.remote_chat)remoteChat.reconcile();
+        const run=runs.retry(user,id);runs.wake();
+        return json(response,202,{run:provenanceView(session,run)});
+      }
+      if (method === 'GET' && path === '/runs/'+id) return json(response, 200, { run: provenanceView(session,runs.get(user, id)) });
+      if ((method==='DELETE' && path==='/runs/'+id) || (method==='POST' && path==='/runs/'+id+'/cancel')) {
+        const run=runs.cancel(user,id);if(runInput.remote_chat)remoteChat.reconcile();
+        return json(response,200,{run:provenanceView(session,run)});
+      }
     }
     if (path === '/voice/transcribe' && method === 'POST') {
       privacy.require(user,'voice_transcription');
@@ -842,6 +860,8 @@ export function createApplication({ config = configuration(), store = null, fetc
         const projected=input?.context_requires_space?{...data,context_requires_space:true}:data;
         return {...change,data:provenanceView(session,projected)};
       });
+      else result.changes=result.changes.map(change=>change.entity==='message'&&change.data?.reply_to_message_id
+        ?{...change,data:provenanceView(session,change.data)}:change);
       // Redaction never changes the page cursor or hides sequence advancement.
       return json(response,200,result);
     }

@@ -63,6 +63,11 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
   const cardEdits={read:key=>editAction(key,()=>drafts.read(key)),save:(key,value)=>editAction(key,()=>drafts.save(key,value)),remove:(key,options)=>editAction(key,()=>draftAdapter.remove(drafts.context(key).key,options))};
   return {
     desktopHost(){return {source:'macos',getIdentity,request,readNotes:createMacNoteReader({getIdentity,request}),drafts,user:{email:getState()?.account?.email},capabilities:()=>getState()?.account?.capabilities||{},captureDraftKeys:['mac-inline-record'],receivingRules:true,captureSubmit:onCapture,
+      localAgentShortcuts:()=>{
+        const state=getState();
+        return (state?.agents||[]).filter(agent=>agent.kind!=='tormie'&&agent.enabled&&localConnection(agent,state).connected)
+          .map(({id,name,kind})=>({id,name,kind,local:true}));
+      },
       captureAgents:()=>getState()?.agents.map(agent=>({...agent,enabled:!!agent.enabled&&(agent.kind==='tormie'?agent.accountSetup?.status==='ready':!!localConnection(agent,getState()).connected),location:agent.kind==='tormie'?'cloud':'mac'}))||[],
       pendingRecords:()=>(getState()?.records||[]).filter(record=>record.syncState==='pending').map(record=>({...record,captured_at:record.createdAt,pendingSync:true})),
       async workForNotes(ids){let shared={work:[]};try{shared=await request('/record-work?record_ids='+ids.join(','));}catch(error){if(error.status&&error.status<500)throw error;}const state=getState(),local=[];for(const thread of state.threads||[]){if(!ids.includes(thread.recordId))continue;const run=state.runs?.findLast(run=>run.threadId===thread.id);if(!run||run.remoteRunId&&shared.work?.some(work=>work.run_id===run.remoteRunId))continue;const agent=state.agents.find(agent=>agent.id===thread.agentId);local.push({record_id:thread.recordId,version:thread.recordVersion,coordinate:thread.sourceLayer||'original_text',run_id:run.id,agent_id:agent?.id,agent_name:agent?.name||'Agent',kind:'feedback',status:run.status==='completed'?'complete':run.status,text:run.text||thread.messages?.filter(message=>message.role==='assistant'&&message.runId===run.id).at(-1)?.text||'',scope:'local',thread_id:thread.id});}return {work:[...(shared.work||[]),...local]};},

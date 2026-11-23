@@ -72,6 +72,11 @@ struct ServiceConfig: Decodable, Sendable {
     var voiceJobs: Bool? = nil
     var voiceWaveforms: Bool? = nil
     var sharedLibrary: Bool? = nil
+    var recordActivity: Bool? = nil
+    var feedbackRunRetry: Bool? = nil
+    var focusedCardDiscussions: Bool? = nil
+    var conversationRunRetry: Bool? = nil
+    var feedbackQuotation: Bool? = nil
   }
   var auth: Auth
   var capabilities: Capabilities
@@ -309,6 +314,16 @@ struct RecordVersion: Decodable, Identifiable, Sendable {
   var assets: [ServiceAsset]? = nil
   var meta: RecordMetadata? = nil
   var id: Int { version }
+  func text(for source: SourceReference) -> String {
+    guard version == source.version else { return source.quote }
+    let bodyIsTranscript = meta?.textLayer.map { $0 == "derived_transcript" }
+      ?? (meta?.source == "ios" && meta?.transcript?.derived == true)
+    switch source.coordinate {
+    case "derived_transcript": return bodyIsTranscript ? text : (meta?.transcript?.text ?? source.quote)
+    case "original_text": return bodyIsTranscript ? source.quote : text
+    default: return text
+    }
+  }
 }
 
 struct LibrarySource: Decodable, Hashable, Sendable {
@@ -420,18 +435,26 @@ struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
   var text: String
   var sources: [SourceReference]?
   var memorySources: [SourceReference]? = nil
+  var citationSources: [SourceReference]? = nil
   var agentID: String? = nil
   var agentName: String? = nil
   var spaceVersion: Int? = nil
   var reactions: [MessageReaction]? = nil
   var reactionVersion: Int? = nil
+  struct Reply: Codable, Equatable, Sendable {
+    var messageId: String
+    var role: String
+    var author: String?
+    var quote: String
+  }
+  var replyTo: Reply? = nil
   var createdAt: String
   var status: String?
   enum CodingKeys: String, CodingKey {
     case id
     case conversationID = "conversationId"
     case agentID = "agentId"
-    case role, text, sources, memorySources, agentName, spaceVersion, reactions, reactionVersion, createdAt, status
+    case role, text, sources, memorySources, citationSources, agentName, spaceVersion, reactions, reactionVersion, replyTo, createdAt, status
   }
 }
 // Shared conversation identities must remain available to lightweight client
@@ -443,6 +466,7 @@ struct AgentIdentity: Codable, Equatable, Identifiable, Sendable {
   var hostName: String? = nil
   var status: String? = nil
   var lastSeenAt: String? = nil
+  var kind: String? = nil
   var isMac: Bool { location == "mac" }
   func availability(at now: Date, directoryRefreshedAt: Date?, directoryFailed: Bool) -> ConversationAgentAvailability {
     guard isMac else { return .online }
@@ -551,8 +575,14 @@ struct ServiceRun: Decodable, Sendable {
   var spaceVersion: Int? = nil
   var error: RunError?
   var toolRequests: [ChatToolRequest]? = nil
+  var conversationID: String? = nil
+  var triggerMessageID: String? = nil
+  var retryOf: String? = nil
+  var canRetry: Bool? = nil
   enum CodingKeys: String, CodingKey {
-    case id, status, partialText, memorySources, agentName, spaceVersion, toolRequests
+    case id, status, partialText, memorySources, agentName, spaceVersion, toolRequests, retryOf, canRetry
+    case conversationID = "conversationId"
+    case triggerMessageID = "triggerMessageId"
     case messageID = "messageId"
     case agentID = "agentId"
     case error
@@ -561,6 +591,7 @@ struct ServiceRun: Decodable, Sendable {
 struct RunError: Decodable, Sendable {
   var code: String?
   var message: String?
+  var retryable: Bool? = nil
 }
 struct RunResponse: Decodable, Sendable { var run: ServiceRun }
 struct SendResponse: Decodable, Sendable {
@@ -774,6 +805,34 @@ struct ServiceClient: Sendable {
       body: json(["expected_deleted_at": receipt.deletedAt]), idempotency: requestID.uuidString.lowercased())
   }
   func record(_ id: String) async throws -> RecordResponse { try await request("records/" + id) }
+  func recordFeedbackWork(_ ids: [String]) async throws -> [RecordFeedbackWork] {
+    struct Response: Decodable, Sendable { var work: [RecordFeedbackWork] }
+    let response: Response = try await request("record-work", query: [URLQueryItem(name: "record_ids", value: ids.joined(separator: ","))])
+    return response.work
+  }
+  func feedbackIncludesAttachedTranscript(recordID: String, version: Int, runID: String) async throws -> Bool {
+    struct Activity: Decodable, Sendable {
+      struct Source: Decodable, Sendable {
+        var recordId: String
+        var version: Int
+        var coordinate: String?
+      }
+      var run: ServiceRun
+      var sources: [Source]
+    }
+    struct Response: Decodable, Sendable { var activity: [Activity] }
+    let response: Response = try await request("record-activity", query: [URLQueryItem(name: "ids", value: recordID)])
+    guard let activity = response.activity.first(where: { $0.run.id == runID }),
+      !activity.sources.isEmpty, activity.sources.allSatisfy({ $0.recordId == recordID && $0.version == version })
+    else { throw WorkspaceError.invalidResponse }
+    let coordinates = Set(activity.sources.map { $0.coordinate ?? "original_text" })
+    return coordinates.contains("original_text") && coordinates.contains("derived_transcript")
+  }
+  func inspectedMessage(_ id: String) async throws -> ServiceMessage {
+    struct Response: Decodable, Sendable { var message: ServiceMessage }
+    let response: Response = try await request("messages/" + id + "/inspection")
+    return response.message
+  }
   func recordReplies(_ id: String, cursor: String? = nil, limit: Int = 60) async throws -> MessagePage {
     var query = [URLQueryItem(name: "limit", value: String(limit))]
     if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
@@ -809,10 +868,15 @@ struct ServiceClient: Sendable {
       "kind": capture.kind ?? "text", "captured_at": capture.createdAt,
       "meta": metadata,
     ]
+    let extraOriginals = capture.additionalMedia ?? []
+    let extraAssets = extraOriginals.compactMap(\.asset)
+    guard extraAssets.count == extraOriginals.count, extraAssets.isEmpty || capture.asset != nil else {
+      throw WorkspaceError.invalidResponse
+    }
     if let asset = capture.asset {
       let encoder = JSONEncoder()
       encoder.keyEncodingStrategy = .convertToSnakeCase
-      value["assets"] = [try JSONSerialization.jsonObject(with: encoder.encode(asset))]
+      value["assets"] = try JSONSerialization.jsonObject(with: encoder.encode([asset] + extraAssets))
     }
     return try json(value)
   }
@@ -941,15 +1005,18 @@ struct ServiceClient: Sendable {
       method: "PUT", body: json(payload), idempotency: id.uuidString)
     return result.message
   }
-  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil) throws -> Data {
+  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil) throws -> Data {
     let refs = sources.map {
       var value: [String: Any] = ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote]
       if let purpose = $0.purpose { value["purpose"] = purpose }
+      if let coordinate = $0.coordinate { value["coordinate"] = coordinate }
+      if let hash = $0.sourceHash { value["source_hash"] = hash }
       return value
     }
     var value: [String: Any] = ["id": id.uuidString.lowercased(), "text": text, "sources": refs, "request_ai": requestAI]
     if let agentID { value["agent_id"] = agentID }
     if let conversationID { value["conversation_id"] = conversationID }
+    if let replyTo { value["reply_to_message_id"] = replyTo }
     if analyzeImages { value["analyze_images"] = true }
     if allowReaction { value["allow_reaction"] = true }
     return try json(value)
@@ -963,12 +1030,22 @@ struct ServiceClient: Sendable {
     let result: RunResponse = try await request("runs/" + id)
     return result.run
   }
+  func changeReplyRun(_ id: String, retry: Bool) async throws -> ServiceRun {
+    guard UUID(uuidString: id) != nil else { throw WorkspaceError.invalidResponse }
+    let response: RunResponse = try await request("runs/" + id + (retry ? "/retry" : "/cancel"),
+      method: "POST", body: json([String: String]()))
+    return response.run
+  }
   func feedback(_ record: ServiceRecord, idempotency: UUID? = nil, includeTranscript: Bool = false) async throws -> ServiceRun {
-    var payload: [String: Any] = ["expected_version": record.version]
-    if includeTranscript { payload["include_transcript"] = true }
+    try await feedback(recordID: record.id, version: record.version, idempotency: idempotency ?? UUID(), includeTranscript: includeTranscript)
+  }
+  func feedback(recordID: String, version: Int, idempotency: UUID, includeTranscript: Bool = false, retryRunID: String? = nil) async throws -> ServiceRun {
+    var payload: [String: Any] = ["expected_version": version]
+    if let retryRunID { payload["retry_run_id"] = retryRunID }
+    else if includeTranscript { payload["include_transcript"] = true }
     let response: RunResponse = try await request(
-      "records/" + record.id + "/feedback", method: "POST", body: json(payload),
-      idempotency: (idempotency ?? UUID()).uuidString)
+      "records/" + recordID + "/feedback", method: "POST", body: json(payload),
+      idempotency: idempotency.uuidString)
     return response.run
   }
   func transcribe(data: Data, filename: String) async throws -> VoiceResponse {

@@ -180,6 +180,7 @@ def prepare(root, revision, phase):
             text = text.replace('if startWithPhotos {\n', """if ProcessInfo.processInfo.environment["TORMIE_QA_IMPORT_PHOTO"] == "1",
           stagedAttachment == nil {
           await attach(URL(fileURLWithPath: QAMetrics.root + "/synthetic-image.png"))
+          await attach(URL(fileURLWithPath: QAMetrics.root + "/synthetic-portrait.png"))
         } else if startWithPhotos {
 """, 1)
         if name == 'LiveRecordCard.swift':
@@ -189,6 +190,20 @@ def prepare(root, revision, phase):
             text = text.replace('TapGesture(count: 2).onEnded { onEdit() }', 'TapGesture(count: 2).onEnded { QAMetrics.mark("double-tap"); onEdit() }')
             text = text.replace('exclusively(before: TapGesture(count: 1).onEnded {', 'exclusively(before: TapGesture(count: 1).onEnded {\n          QAMetrics.mark("single-tap");')
         if name == 'LiveWorkspace.swift':
+            # Drive the UIKit notification in the generated QA app. The
+            # simulator's framebuffer screenshot does not deliver that event.
+            text = text.replace('content.overlay(alignment: .bottomTrailing) {\n      if let suggestion',
+                '''content.overlay(alignment: .bottomLeading) {
+      if enabled, ProcessInfo.processInfo.environment["TORMIE_QA_SCREENSHOT_EVENT"] == "1" {
+        Button("Simulate screenshot event") {
+          NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
+        }.padding(.leading, 16).padding(.bottom, bottomInset + 4)
+          .accessibilityIdentifier("qa-screenshot-event")
+      }
+    }.overlay(alignment: .bottomTrailing) {
+      if let suggestion''', 1)
+            text = text.replace('let candidates = records().filter { ShareCardDocument.record($0).hasContent }',
+                'let candidates = records().filter { ShareCardDocument.record($0).hasContent }\n      QAMetrics.mark("screenshot-share-candidates", ["count": candidates.count])', 1)
             text = text.replace('.onChange(of: store.messages.last?.id) { _, _ in followTail(proxy) }', '.onChange(of: store.messages.last?.id) { _, _ in QAMetrics.completedReply(store.messages.last); followTail(proxy) }')
             text = text.replace('.onChange(of: store.messages.last?.id) { _, _ in settleViewport(proxy) }', '.onChange(of: store.messages.last?.id) { _, _ in QAMetrics.completedReply(store.messages.last); settleViewport(proxy) }')
             text = text.replace('latest.update(distance: metrics.distance, viewport: metrics.height)', 'QAMetrics.chatGeometry(distance: metrics.distance, height: metrics.height)\n            latest.update(distance: metrics.distance, viewport: metrics.height)')
@@ -253,8 +268,11 @@ def prepare(root, revision, phase):
         if name == 'WorkspaceStore.swift':
             # Count each reference invocation in the generated QA client only.
             # Log identity/version, never the record's original text or draft.
-            text = text.replace('\n    referenceSelectionRevision &+= 1\n',
-                '\n    referenceSelectionRevision &+= 1\n    QAMetrics.mark("reference-selected", ["id": record.id, "version": record.version, "revision": referenceSelectionRevision])\n')
+            reference_entry = ('func referenceRecord(_ record: ServiceRecord) {\n'
+                               '    guard record.version > 0 else { return }\n'
+                               '    referenceSelectionRevision &+= 1\n')
+            text = text.replace(reference_entry, reference_entry +
+                '    QAMetrics.mark("reference-selected", ["id": record.id, "version": record.version, "revision": referenceSelectionRevision])\n', 1)
             text = text.replace('messageDraft = next\n    replySelectionRevision &+= 1',
                 'messageDraft = next\n    replySelectionRevision &+= 1\n    QAMetrics.mark("chat-reply-selected", ["id": message.id, "revision": replySelectionRevision])')
         if name == 'ChatMessageActions.swift':
@@ -305,6 +323,10 @@ def prepare(root, revision, phase):
     assets.mkdir(exist_ok=True)
     for name in ['app-icon', 'idle', 'wave', 'listening', 'thinking', 'saved', 'rest', 'photo']:
         shutil.copy2(REPO / 'design/assets/tormie' / f'{name}.png', assets / f'{name}.png')
+    portraits = assets / 'Agents'
+    portraits.mkdir(exist_ok=True)
+    for name in ('pi', 'codex', 'claude'):
+        shutil.copy2(REPO / 'apps/website/public/assets/agents' / f'{name}.png', portraits / f'{name}.png')
     fonts = assets / 'Fonts'
     fonts.mkdir(exist_ok=True)
     for font in (REPO / 'design/fonts').glob('*.ttf'):
@@ -334,6 +356,8 @@ def seed_image(root, config):
     # remote-only share fixture must still need a download after this capture.
     capture = png[:-12] + chunk(b'tEXt', b'Synthetic source\0device capture') + png[-12:]
     (root / 'synthetic-image.png').write_bytes(capture)
+    command(['sips', '-Z', '960', '-r', '90', root / 'synthetic-image.png',
+             '--out', root / 'synthetic-portrait.png'], stdout=subprocess.DEVNULL)
     command(['sips', '-Z', '960', '-s', 'format', 'heic', root / 'synthetic-image.png',
              '--out', root / 'synthetic-system.HEIC'], stdout=subprocess.DEVNULL)
     auth = json.loads((root / 'synthetic-auth.json').read_text())

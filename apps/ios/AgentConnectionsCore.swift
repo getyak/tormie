@@ -7,6 +7,7 @@ struct MCPTool:Decodable,Identifiable,Equatable,Sendable {
  var id:String{name}
 }
 struct MCPConnection:Decodable,Identifiable,Equatable,Sendable {
+ struct Account:Decodable,Equatable,Sendable{var email:String?}
  var id:String
  var name:String
  var url:String
@@ -17,6 +18,7 @@ struct MCPConnection:Decodable,Identifiable,Equatable,Sendable {
  var autoApprovedTools:[String]?
  var isEnabled:Bool{enabled != false}
  var tools:[MCPTool]
+ var account:Account?=nil
  var updatedAt:String?
  var error:MCPJSON?
  var isConnected:Bool{status=="connected"}
@@ -35,6 +37,12 @@ struct MCPConnectionPreset:Decodable,Identifiable,Equatable,Sendable {
  var authType:String
  var available:Bool
  var reason:String?
+ var category:String?
+ var icon:String?
+ var mark:String?
+ var flow:String?
+ var recommended:Bool?
+ var accessSummary:String?
 }
 private struct MCPConnectionPresets:Decodable,Sendable{var presets:[MCPConnectionPreset]}
 enum MCPConnectionWire {
@@ -67,6 +75,10 @@ enum MCPConnectionWire {
 }
 extension ServiceClient {
  func connectionPresets(agentID:String)async throws->[MCPConnectionPreset]{let value:MCPConnectionPresets=try await request("agents/"+agentID+"/connection-presets");return value.presets}
+ func accountConnectionPresets()async throws->[MCPConnectionPreset]{
+  do{let value:MCPConnectionPresets=try await request("connection-catalog");return value.presets}
+  catch let error as ServiceRequestError where error.status==404{return try await connectionPresets(agentID:"tormie")}
+ }
  func connectionPolicy(agentID:String,id:String,enabled:Bool,tools:[String])async throws->MCPConnection {
   let body=try JSONSerialization.data(withJSONObject:["enabled":enabled,"auto_approved_tools":tools])
   let value:MCPConnectionResponse=try await request(MCPConnectionWire.route(agentID,"/"+id+"/policy"),method:"PUT",body:body,idempotency:UUID().uuidString)

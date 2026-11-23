@@ -27,7 +27,7 @@ async function fixture(t,engine){
  return {page,context,app,user,capture,origin};
 }
 async function openAgent(page){
- await page.locator('[data-desktop-agent=tormie]').click();
+ await page.locator('#sidebar-nav-conversation').click();
  await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();
  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));
 }
@@ -125,7 +125,7 @@ test('a failed card draft blocks promotion to a full conversation without changi
  await page.evaluate(async()=>{const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');const save=WorkspaceDrafts.prototype.save;WorkspaceDrafts.prototype.save=function(key,value){if(window.failCardWrite&&key.startsWith('account-conversation:'))return Promise.reject(Error('Synthetic card draft write failed'));return save.call(this,key,value);};window.failCardWrite=true;});
  const message=page.getByRole('textbox',{name:'Message',exact:true});await message.fill('Synthetic retained card draft');
  await page.locator('.conversation-status').getByText('Synthetic card draft write failed',{exact:true}).waitFor();
- await page.locator('[data-desktop-agent=tormie]').click();
+ await page.locator('#sidebar-nav-conversation').click();
  await page.locator('[data-desktop-status]').getByText('Synthetic card draft write failed',{exact:true}).waitFor();
  assert.equal(await page.locator('.card-discussion-pane').count(),1);
  assert.equal(await page.locator('.web-conversations-page').count(),0);
@@ -186,7 +186,7 @@ for(const engine of [chromium,webkit]){
   await page.locator('#sidebar-more-toggle').press('ArrowDown');assert.equal(await page.getByRole('menuitem',{name:'Write a note',exact:true}).evaluate(n=>n===document.activeElement),true);
   await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
   assert.equal(await page.locator('#sidebar-more-toggle').getAttribute('aria-expanded'),'false');
-  await page.locator('[data-desktop-agent=tormie]').click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.locator('#sidebar-more-toggle').click();await menu.waitFor();const settings=page.getByRole('menuitem',{name:'Settings',exact:true});assert.equal(await settings.evaluate(n=>document.elementFromPoint(n.getBoundingClientRect().x+10,n.getBoundingClientRect().y+10)?.closest('[role=menuitem]')===n),true,'menu remains above the conversation page');await settings.click();await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
+  await page.locator('#sidebar-more-toggle').click();await menu.getByRole('menuitem',{name:'Conversations',exact:true}).click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.locator('#sidebar-more-toggle').click();await menu.waitFor();const settings=page.getByRole('menuitem',{name:'Settings',exact:true});assert.equal(await settings.evaluate(n=>document.elementFromPoint(n.getBoundingClientRect().x+10,n.getBoundingClientRect().y+10)?.closest('[role=menuitem]')===n),true,'menu remains above the conversation page');await settings.click();await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
   await page.getByRole('button',{name:'Close workspace',exact:true}).click();
   assert.equal(await capture.innerText(),'Synthetic writing remains while browsing menus');
  });
