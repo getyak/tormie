@@ -259,13 +259,23 @@ test('record photos are visible in the real studio, optional, and loaded for the
   const asset = { id, mime_type: 'image/png', filename: 'PRIVATE_NAME.png' };
   uploads.push(asset); uploadBytes.set(id, Buffer.from(photo.split(',')[1], 'base64'));
   records[0].text = '合成示例：窗外下雨了，今天就在这里慢慢写。'; records[0].kind = 'image'; records[0].assets = [asset];
-  const owners = [];
-  page.on('request', request => { if(request.url().includes('/api/v1/assets/'+id)) owners.push(request.headers()['x-tormie-user-id']); });
+  const owners = [], shareSources = [];
+  await page.route('**/api/v1/assets/' + id + '/preview?*', route => route.fulfill({
+    contentType: 'image/png', body: uploadBytes.get(id),
+  }));
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (!path.includes('/api/v1/assets/' + id)) return;
+    const owner = request.headers()['x-tormie-user-id'];
+    owners.push(owner);
+    if (owner) shareSources.push(path);
+  });
   await page.reload(); await page.locator('[data-card-menu]').click(); await page.getByRole('menuitem', {name:'Share',exact:true}).click();
   const studio = await customizeSharing(page);
   await studio.getByLabel('Include photos', {exact:true}).waitFor();
   await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
   assert.ok(owners.includes(user.id));
+  assert.deepEqual(shareSources, ['/api/v1/assets/' + id + '/preview'], 'the validated rendition avoids downloading the original');
   assert.equal(await studio.locator('pre').textContent(), records[0].text);
   const withPhoto = await studio.locator('canvas').evaluate(c => c.toDataURL());
   assert.ok(!await studio.textContent().then(text => text.includes('PRIVATE_NAME')));
@@ -301,7 +311,7 @@ test('failed photos block export until retry succeeds or photos are explicitly e
   records[0].text='合成示例：图片还没有准备好。'; records[0].assets=[{id:'12345678-1234-4234-8234-123456789013',mime_type:'image/png'}];
   await page.reload();await page.locator('[data-card-menu]').click();await page.getByRole('menuitem',{name:'Share',exact:true}).click();
   const studio=await customizeSharing(page);
-  await studio.getByText('Photos didn’t load. Retry or turn off Include photos to share text only.',{exact:true}).waitFor();
+  await studio.getByText('Photo 1 of 1 couldn’t load.', { exact: true }).waitFor();
   assert.equal(await studio.getByRole('button',{name:'Save image',exact:true}).isDisabled(),true);
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.syntheticCopiedShare = text; } } }));
   await studio.getByRole('button', { name: 'Copy text', exact: true }).click();
@@ -313,6 +323,43 @@ test('failed photos block export until retry succeeds or photos are explicitly e
   await studio.getByLabel('Selection count',{exact:true}).check();
   await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
   assert.notEqual(await studio.locator('canvas').evaluate(c=>c.toDataURL()),initial);
+});
+
+
+test('failed photos stay individual and do not hide later photos on the card', async t => {
+  const { page, records } = await workspace(t, { count: 1 });
+  const ids = [1, 2, 3].map(n => '12345678-1234-4234-8234-12345678902' + n);
+  records[0].assets = ids.map(id => ({ id, mime_type: 'image/png' }));
+  const photo = await page.evaluate(() => {
+    const canvas = document.createElement('canvas'); canvas.width = 32; canvas.height = 24;
+    const ctx = canvas.getContext('2d'); ctx.fillStyle = '#178539'; ctx.fillRect(0, 0, 32, 24);
+    return canvas.toDataURL().split(',')[1];
+  });
+  const calls = new Map();
+  await page.route('**/api/v1/assets/**', route => {
+    const id = new URL(route.request().url()).pathname.split('/')[4];
+    if (route.request().url().includes('/preview')) return route.fulfill({ status: 404, json: {} });
+    if (!route.request().headers()['x-tormie-user-id']) return route.fulfill({ status: 404, json: {} });
+    calls.set(id, (calls.get(id) || 0) + 1);
+    if (id === ids[1] || (id === ids[0] && calls.get(id) === 1)) return route.fulfill({ status: 503, json: {} });
+    return route.fulfill({ contentType: 'image/png', body: Buffer.from(photo, 'base64') });
+  });
+  await page.reload(); await page.locator('[data-card-menu]').click();
+  await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
+  const studio = page.locator('.share-studio');
+  await studio.getByText('Photo 2 of 3 couldn’t load.', { exact: true }).waitFor();
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector('.share-studio canvas');
+    const column = canvas.getContext('2d').getImageData(540, 0, 1, canvas.height).data;
+    return column.some((value, index) => index % 4 === 1 && value === 133 && column[index - 1] === 23);
+  });
+  assert.equal(await studio.locator('[data-share]').isDisabled(), true);
+  await studio.getByRole('button', { name: 'Retry photo 1', exact: true }).click();
+  await studio.getByRole('button', { name: 'Retry photo 1', exact: true }).waitFor({ state: 'hidden' });
+  assert.equal(await studio.locator('[data-share]').isDisabled(), true);
+  await studio.getByRole('button', { name: 'Remove photo 2 from card', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[data-share]').disabled);
+  assert.deepEqual(ids.map(id => calls.get(id)), [2, 1, 1]);
 });
 
 
@@ -445,13 +492,24 @@ test('turning off automatic size retains the current template typography', async
 });
 
 test('note journey uses library statistics, theme compositions and account-scoped information preferences', async t => {
-  const {page}=await workspace(t,{count:1});
+  const {page,user}=await workspace(t,{count:1});
+  await page.evaluate(userId => localStorage.setItem(
+    'tormie.share-information.v1:' + JSON.stringify([location.origin, userId]),
+    JSON.stringify({ showsNotes: true, showsDays: true, showsTime: true }),
+  ), user.id);
   await page.route('**/api/v1/records/share-stats',route=>route.fulfill({json:{total:5019,first_captured_at:'2025-01-01T00:00:00Z',as_of:'2026-11-22T12:00:00Z'}}));
   await page.evaluate(()=>{window.footerText=[];const original=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,x,y,...rest){window.footerText.push({text,x,y,align:this.textAlign});return original.call(this,text,x,y,...rest);};});
   const open=async()=>{await page.locator('[data-card-menu]').click();await page.getByRole('menuitem',{name:'Share',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-share]').disabled);};
   await open();
-  await page.waitForFunction(()=>window.footerText.some(row=>row.text==='5,019 NOTES · 691 DAYS'));
   const studio=await customizeSharing(page);await studio.locator('.share-details summary').click();
+  await studio.getByText('5,019 NOTES · 691 DAYS',{exact:true}).waitFor();
+  assert.equal(await studio.getByLabel('Total notes',{exact:true}).isChecked(),false);
+  assert.equal(await studio.getByLabel('Days of notes',{exact:true}).isChecked(),false);
+  assert.equal(await studio.getByLabel('Record time',{exact:true}).isChecked(),true);
+  assert.equal(await page.evaluate(()=>window.footerText.some(row=>row.text==='5,019 NOTES · 691 DAYS')),false);
+  await studio.getByLabel('Total notes',{exact:true}).check();
+  await studio.getByLabel('Days of notes',{exact:true}).check();
+  await page.waitForFunction(()=>window.footerText.some(row=>row.text==='5,019 NOTES · 691 DAYS'));
   await studio.getByLabel('Display name',{exact:true}).fill('Synthetic writer');
   await studio.getByLabel('Show name',{exact:true}).check();
   for(const style of ['paper','editorial','botanical','midnight','terracotta','postcard','journal','typewriter']) {
@@ -546,6 +604,11 @@ test('editing the share copy updates the exported image without creating a note 
   await trigger.click();
   const studio = page.locator('.share-studio'), editor = studio.getByRole('textbox', { name: 'Card text' });
   const share = studio.getByRole('button', { name: 'Share image', exact: true });
+  await studio.locator('.share-refinements > summary').click();
+  await studio.locator('.share-details > summary').click();
+  await studio.getByLabel('Total notes', { exact: true }).check();
+  await studio.getByLabel('Days of notes', { exact: true }).check();
+  await studio.locator('.share-refinements > summary').click();
   await page.waitForFunction(() => window.shareFooter.includes('3 NOTES · 3 DAYS')
     && !document.querySelector('.share-studio [data-share]').disabled);
   const preview = studio.locator('canvas');
