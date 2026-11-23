@@ -21,23 +21,22 @@ function workPreview(item){
  return words.slice(0,400)+(truncated||words.length>400?'…':'');
 }
 
-export function createDesktopNotes({root,host,onDiscuss=()=>{},onReference=onDiscuss,onOriginal=()=>{},onShare=()=>{},onLibrary=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onError=()=>{}}){
+export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onReference=onDiscuss,onOriginal=()=>{},onShare=()=>{},onLibrary=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onError=()=>{}}){
  const owner=identityKey(workspaceIdentity(host.getIdentity())),identity=()=>identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,composing=false,pendingRender=false,pins={},searchTimer,scopeReturn=null,workSerial=0,workFlight=false,localRecords=new Map(),work=[];
  const current=()=>!disposed&&identity()===owner;
+ searchRoot.innerHTML=`
+  <div class="desktop-search-field">
+   ${icon('search',16)}<input type="search" aria-label="Search your records" aria-keyshortcuts="Meta+K Control+K" placeholder="Search notes">
+   <button type="button" data-clear-search aria-label="Clear search" title="Clear search" hidden>${icon('close',14)}</button>
+  </div>`;
  root.innerHTML=`<section class="desktop-notes-content">
-  <div class="desktop-notes-search" role="search" aria-label="Notes">
-   <div class="desktop-search-field">
-    ${icon('search',16)}<input type="search" aria-label="Search your records" placeholder="Search notes">
-    <button type="button" data-clear-search aria-label="Clear search" title="Clear search" hidden>${icon('close',14)}</button>
-   </div>
-   <div class="desktop-note-scope"><span data-note-scope role="status"></span><button data-clear-scope type="button" hidden>Clear tag filter</button></div>
-  </div>
+  <div class="desktop-note-scope"><span data-note-scope role="status"></span><button data-clear-scope type="button" hidden>Clear tag filter</button></div>
   <div data-desktop-feed id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0">
    <div class="records-list"></div><div data-continuation role="status"></div>
   </div>
  </section>`;
- const scroller=root.querySelector('[data-desktop-feed]'),list=root.querySelector('.records-list'),search=root.querySelector('input'),continuation=root.querySelector('[data-continuation]'),clear=root.querySelector('[data-clear-scope]'),scopeLabel=root.querySelector('[data-note-scope]');
- const searchClear=root.querySelector('[data-clear-search]');
+ const scroller=root.querySelector('[data-desktop-feed]'),list=root.querySelector('.records-list'),continuation=root.querySelector('[data-continuation]'),clear=root.querySelector('[data-clear-scope]'),scopeLabel=root.querySelector('[data-note-scope]');
+ const search=searchRoot.querySelector('input'),searchClear=searchRoot.querySelector('[data-clear-search]');
  const storage=host.drafts.forIdentity?.(workspaceIdentity(host.getIdentity()))||host.drafts;
  const feed=new DesktopFeed({getIdentity:host.getIdentity,onChange:state=>{render();if(!state.loading)void refreshWork();},read:({query,tag,cursor,signal,identity})=>{const params=new URLSearchParams({limit:'50'});if(query)params.set('q',query);if(tag)params.set('tag',tag);if(cursor)params.set('cursor',cursor);return host.readNotes?host.readNotes({query,tag,cursor,signal,identity}):host.request('/records?'+params,{signal,identity});}});
  const retainedEdits=new Map(),recoveredRecords=new Map(),libraryReceipts=new Map();
@@ -122,5 +121,5 @@ export function createDesktopNotes({root,host,onDiscuss=()=>{},onReference=onDis
  root.addEventListener('dblclick',event=>{if(event.target.closest('button,a,input,textarea,code,pre,.voice-player'))return;const id=event.target.closest('[data-record]')?.dataset.record;if(id)inline.start(record(id));});
  root.addEventListener('compositionstart',()=>composing=true);root.addEventListener('compositionend',()=>{composing=false;if(pendingRender){pendingRender=false;render();}});
  const ready=(async()=>{pins=await storage.read('desktop-pins-v1')||host.initialPins||{};for(const key of await storage.keys('account-record-edit:')){const value=await storage.read(key);if(value&&typeof value.text==='string')retainedEdits.set(key.slice('account-record-edit:'.length),{...value,id:key.slice('account-record-edit:'.length)});}if(current())await feed.open();})().catch(onError);
- return {ready,selectTag,refresh:()=>feed.refresh(),focusSearch:()=>search.focus(),saved:(note,receipt)=>{if(note&&receipt?.organization){libraryReceipts.set(note.id,{version:note.version,organization:receipt.organization});if(libraryReceipts.size>50)libraryReceipts.delete(libraryReceipts.keys().next().value);}if(note&&receipt?.scope==='device'){localRecords.set(note.id,note);render();}return feed.refresh();},refreshWork,remove:id=>feed.remove(id),restored:()=>feed.refresh(),snapshot:()=>feed.snapshot(),dispose(){disposed=true;workSerial++;clearTimeout(searchTimer);feed.dispose();voices.dispose?.();voices.reset?.();inline.reset();menu.dispose();root.replaceChildren();}};
+ return {ready,selectTag,refresh:()=>feed.refresh(),focusSearch:()=>search.focus(),saved:(note,receipt)=>{if(note&&receipt?.organization){libraryReceipts.set(note.id,{version:note.version,organization:receipt.organization});if(libraryReceipts.size>50)libraryReceipts.delete(libraryReceipts.keys().next().value);}if(note&&receipt?.scope==='device'){localRecords.set(note.id,note);render();}return feed.refresh();},refreshWork,remove:id=>feed.remove(id),restored:()=>feed.refresh(),snapshot:()=>feed.snapshot(),dispose(){disposed=true;workSerial++;clearTimeout(searchTimer);feed.dispose();voices.dispose?.();voices.reset?.();inline.reset();menu.dispose();searchRoot.replaceChildren();root.replaceChildren();}};
 }

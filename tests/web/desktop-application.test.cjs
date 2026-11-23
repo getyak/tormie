@@ -40,15 +40,38 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
  assert.equal(await save.isDisabled(),true);
  await draft.fill('Draft kept across resizing and search');
  assert.equal(await save.isEnabled(),true);
+ const search=page.getByRole('searchbox',{name:'Search your records'});
+ const drafts=page.locator('.desktop-other-drafts > summary');
  for(const width of [320,390,820,1440]){
   await page.setViewportSize({width,height:640});
+  const [title,searchField,draftTrigger,composer]=await Promise.all([
+   page.locator('.feed-heading .wordmark').boundingBox(),
+   search.boundingBox(),
+   drafts.boundingBox(),
+   page.locator('.capture').boundingBox(),
+  ]);
+  assert.ok(title.x+title.width<searchField.x&&searchField.x+searchField.width<draftTrigger.x,width+'px header actions follow the wordmark');
+  assert.ok(searchField.y+searchField.height<composer.y&&draftTrigger.y+draftTrigger.height<composer.y,width+'px header actions sit above the composer');
+  assert.ok(Math.abs(draftTrigger.x+draftTrigger.width-composer.x-composer.width)<1,width+'px header actions align with the composer');
   const outside=await page.locator('.capture-footer :is(button,select)').evaluateAll(controls=>controls.filter(control=>{
    const box=control.getBoundingClientRect(),card=control.closest('.capture').getBoundingClientRect();
    return box.left<card.left||box.right>card.right||box.bottom>card.bottom||box.width<24||box.height<24;
   }).map(control=>control.getAttribute('aria-label')||control.textContent));
   assert.deepEqual(outside,[],width+'px capture controls');
  }
- const search=page.getByRole('searchbox',{name:'Search your records'});
+ await page.setViewportSize({width:320,height:640});
+ await drafts.focus();
+ await page.keyboard.press('Enter');
+ const find=page.getByRole('button',{name:'Find other drafts',exact:true});
+ await find.waitFor();
+ const panel=await page.locator('.desktop-draft-panel').boundingBox();
+ assert.ok(panel.x>=0&&panel.x+panel.width<=320,'draft popover fits the compact window');
+ await find.focus();
+ await page.keyboard.press('Escape');
+ assert.equal(await find.isVisible(),false);
+ assert.equal(await drafts.evaluate(node=>node===document.activeElement),true);
+ await page.keyboard.press('Control+k');
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search your records');
  await search.fill('note 2');
  await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] .record').length===1);
  await page.getByRole('button',{name:'Clear search',exact:true}).click();
