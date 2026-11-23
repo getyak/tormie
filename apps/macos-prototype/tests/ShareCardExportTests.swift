@@ -1,15 +1,18 @@
 import Cocoa
 
 @main struct ShareCardExportTests {
-    static func main() {
+    static func main() throws {
         func png(_ width: Int, _ height: Int) -> Data {
             let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
             return image.representation(using: .png, properties: [:])!
         }
-        for height in [1080, 1350, 1920] {
+        for height in [1080, 1350, 1798, 1920, 12_000] {
             let original = png(1080, height)
             let payload = ShareCardPayload(base64: original.base64EncodedString(), filename: "Tormie-001.png")
             precondition(payload?.data == original)
+        }
+        for height in [1078, 1081, 12_002] {
+            precondition(ShareCardPayload(base64: png(1080, height).base64EncodedString(), filename: "Tormie-001.png") == nil)
         }
         precondition(ShareCardPayload(base64: png(100, 100).base64EncodedString(), filename: "Tormie-001.png") == nil)
         precondition(ShareCardPayload(base64: png(1080, 1080).base64EncodedString(), filename: "../private.png") == nil)
@@ -22,6 +25,10 @@ import Cocoa
         }
         precondition(OriginalFilePayload(base64:"!",filename:"safe.bin") == nil)
         precondition(OriginalFilePayload(base64:"",filename:"safe.bin") == nil)
-        print("7 native PNG payload checks passed")
+        for path in CommandLine.arguments.dropFirst() {
+            let webKitPNG = try Data(contentsOf: URL(fileURLWithPath: path))
+            precondition(ShareCardPayload(base64: webKitPNG.base64EncodedString(), filename: "Tormie-001.png")?.data == webKitPNG)
+        }
+        print("Native share-card and original-file payload checks passed")
     }
 }

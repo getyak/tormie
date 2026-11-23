@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { readFile } = require('node:fs/promises');
+const { mkdir, readFile, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { workspace } = require('./helpers/workspace.cjs');
 const { customizeSharing } = require('./helpers/sharing.cjs');
@@ -243,4 +243,60 @@ test('late statistics cannot retire a native export or truncate an all-pages sav
   await page.waitForFunction(count=>window.exportedPages===count,count);
   await page.waitForFunction(()=>!document.querySelector('[data-share]').disabled);
   assert.equal(await page.locator('.share-studio').count(),1);
+});
+
+
+test('Mac shares a HEIC photo when the preview conversion fails and the original is generic binary', {
+  skip: process.platform !== 'darwin' || process.env.TORMIE_TEST_BROWSER !== 'webkit',
+}, async t => {
+  const { page } = await macSharing(t);
+  const ids = ['12345678-1234-4234-8234-123456789123', '12345678-1234-4234-8234-123456789124'];
+  // 32×24 synthetic green HEIC encoded with macOS sips.
+  const heic = Buffer.from('AAAAJGZ0eXBoZWljAAAAAG1pZjFNaVBybWlhZk1pSEJoZWljAAABhm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAADnBpdG0AAAAAAAEAAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAOZpcHJwAAAAxWlwY28AAAATY29scm5jbHgAAgACAAaAAAAADGNsbGkAywBAAAAAFGlzcGUAAAAAAAAAIAAAABgAAAAJaXJvdAAAAAAQcGl4aQAAAAADCAgIAAAAcWh2Y0MBA3AAAACwAAAAAAAe8AD8/fj4AAALA6AAAQAXQAEMAf//A3AAAAMAsAAAAwAAAwAecCShAAEAI0IBAQNwAAADALAAAAMAAAMAHqAUIEHAgwriHuRZVNwICBgCogABAAlEAcBhcshAUyQAAAAZaXBtYQAAAAAAAAABAAEGgQIDBYaEAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAAboAAABFAAAAAW1kYXQAAAAAAAAAVQAAAEEoAa+i8kaBfP/n+//7d///l/z1X/KnyPOAJ/z2D3TLJn+gPoNgWLrQD9mm9YP9R/ByFO4u164uz84SlU0dkXPT8A==', 'base64');
+  const requests = [];
+  await page.route('**/api/account/assets/**', async route => {
+    const url = new URL(route.request().url());
+    assert.equal(url.searchParams.get('workspace'), 'synthetic-workspace');
+    assert.equal(url.searchParams.get('epoch'), '1');
+    requests.push(url.pathname);
+    if (url.pathname.endsWith('/preview')) return route.fulfill({ status: 422, json: { error: 'Synthetic conversion failure' } });
+    return route.fulfill({
+      contentType: 'application/octet-stream',
+      headers: { 'Content-Disposition': 'attachment', 'X-Content-Type-Options': 'nosniff' },
+      body: heic,
+    });
+  });
+  await page.evaluate(async ids => {
+    const { createMacSharing } = await import('/sharing.mjs');
+    window.macSharing = createMacSharing({
+      getIdentity: () => ({ origin: location.origin, userId: 'synthetic-owner', workspaceKey: 'synthetic-workspace', generation: 1 }),
+      nativeRequest: async (action, { pngBase64 }) => { window.nativeShare = { action, pngBase64 }; return { ok: true }; },
+    });
+    // Sonoma's initial WebKit versions do not implement AbortSignal.any.
+    Object.defineProperty(AbortSignal, 'any', { value: undefined, configurable: true });
+    window.macSharing.shareNote({
+      text: 'Synthetic photo caption',
+      assets: ids.map(id => ({ id, mime_type: 'image/heic', size_bytes: 511 })),
+    });
+  }, ids);
+  const studio = page.locator('.share-studio');
+  await page.waitForFunction(() => !document.querySelector('[data-share]').disabled);
+  const preview = await studio.locator('canvas').evaluate(canvas => {
+    const green = [200, 950].every(y => {
+      const [r, g, b] = canvas.getContext('2d').getImageData(540, y, 1, 1).data;
+      return g > 140 && g > r + 60 && g > b + 60;
+    });
+    return { green, height: canvas.height, png: canvas.toDataURL().split(',')[1] };
+  });
+  assert.ok(preview.green, 'both HEIC photos contribute pixels to the card');
+  assert.ok(preview.height > 1350 && preview.height < 1920, 'Fit content uses a flexible height');
+  assert.deepEqual(requests, ids.flatMap(id => ['/api/account/assets/' + id + '/preview', '/api/account/assets/' + id]));
+  await studio.getByRole('button', { name: 'Share image', exact: true }).click();
+  await page.waitForFunction(() => Boolean(window.nativeShare));
+  assert.deepEqual(await page.evaluate(() => window.nativeShare), { action: 'shareCard', pngBase64: preview.png });
+  if (process.env.TORMIE_SHARE_EVIDENCE) {
+    await mkdir(process.env.TORMIE_SHARE_EVIDENCE, { recursive: true });
+    await studio.screenshot({ path: path.join(process.env.TORMIE_SHARE_EVIDENCE, 'synthetic-heic-studio.png') });
+    await writeFile(path.join(process.env.TORMIE_SHARE_EVIDENCE, 'synthetic-heic-card.png'), Buffer.from(preview.png, 'base64'));
+  }
 });
