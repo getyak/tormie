@@ -184,6 +184,19 @@ struct ChatEmojiEdit { let draft: String; let caret: Int }
 /// Calm reading projection. The source remains the canonical editable/exported
 /// string; cards never load remote Markdown images or execute embedded HTML.
 enum RecordMarkdown {
+  enum ParagraphGap: AttributedStringKey {
+    typealias Value = Bool
+    static let name = "tormie.record.paragraph-gap"
+  }
+
+  private static let paragraphGap: AttributedString = {
+    var gap = AttributedString("\n")
+    gap[ParagraphGap.self] = true
+    return gap
+  }()
+  // Imported notes can use full-width numbering without CommonMark syntax.
+  private static let fullWidthListItem = try! NSRegularExpression(pattern: #"(?m)^[ \t]{0,3}[0-9０-９]{1,3}[、．）][ \t]*\S"#)
+
   private final class Projection: NSObject {
     let text: AttributedString
     init(_ text: AttributedString) { self.text = text }
@@ -197,16 +210,17 @@ enum RecordMarkdown {
     if let cached = cards.object(forKey: key) { return cached.text }
     // Plain records retain their whitespace and avoid a Markdown parse on the
     // scrolling hot path. Only syntax-bearing originals need a projection.
-    guard source.contains(where: { "*_`#>[|~\n".contains($0) }) else { return AttributedString(source) }
+    guard source.contains(where: { "*_`#>[|~".contains($0) || $0.isNewline }) else { return AttributedString(source) }
     var result = AttributedString()
     var previous: ChatMarkdownBlock?
     for block in ChatMarkdown.parse(source, preservingLineBreaks: true) where !block.isRule {
       if let previous {
-        // Prose gets a visible paragraph boundary; list items and table rows
-        // remain compact. This projection never changes the stored original.
-        let compact = (previous.marker != nil && block.marker != nil)
-          || (previous.tableID != nil && previous.tableID == block.tableID)
-        result.append(AttributedString(compact ? "\n" : "\n\n"))
+        result.append(AttributedString("\n"))
+        // Wrapped lines and consecutive table rows stay together. Mark the
+        // blank paragraph so the native reader can give it a shorter height.
+        if previous.tableID == nil || previous.tableID != block.tableID {
+          result.append(paragraphGap)
+        }
       }
       if let checked = block.taskChecked { result.append(AttributedString(checked ? "☑ " : "☐ ")) }
       else if let marker = block.marker { result.append(AttributedString(marker + " ")) }
@@ -215,11 +229,30 @@ enum RecordMarkdown {
       }
       if block.heading != nil { text.inlinePresentationIntent = .stronglyEmphasized }
       if block.isCode { text.inlinePresentationIntent = .code }
-      result.append(text)
+      if block.isCode || block.tableID != nil || block.marker != nil { result.append(text) }
+      else { appendProse(text, to: &result) }
       previous = block
     }
     cards.setObject(Projection(result), forKey: key, cost: max(1, source.utf8.count * 4))
     return result
+  }
+
+  private static func appendProse(_ text: AttributedString, to result: inout AttributedString) {
+    let source = String(text.characters)
+    guard source.contains("\n"), source.contains(where: { "、．）".contains($0) }) else {
+      result.append(text)
+      return
+    }
+    var start = text.startIndex
+    for match in fullWidthListItem.matches(in: source, range: NSRange(source.startIndex..., in: source))
+      where match.range.location > 0 {
+      guard let boundary = Range(match.range, in: source)?.lowerBound,
+        let index = AttributedString.Index(boundary, within: text) else { continue }
+      result.append(text[start..<index])
+      result.append(paragraphGap)
+      start = index
+    }
+    result.append(text[start..<text.endIndex])
   }
 }
 

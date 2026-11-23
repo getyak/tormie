@@ -165,6 +165,21 @@ const server = createServer(async (req, res) => {
           assets: [heldPhotoAsset] });
       }
     }
+    if (req.url === '/qa/memo-reading') {
+      const id = '61700000-0000-4000-8000-000000000001';
+      store.insertRecord(user.id, {
+        id, kind: 'text', captured_at: new Date().toISOString(),
+        text: 'SYNTHETIC · Eval notebook\n\n' + [
+          '先写 evaluation objective，再决定怎样收集证据。举一个大家都能判断对错的例子。',
+          '为每项任务描述可观察的结果。把 judgment 交给看得到原始材料的人。',
+          '收录真实工作里常见的输入形态，包括 **mixed-language** notes 和很短的提问。',
+          '给每个失败例子留下上下文。记录谁发现了问题，以及当时看到的具体表现。',
+          '用成对比较检查 trade-offs。相同输入、相同环境，逐项比较输出和行为。',
+          '为反复出现的问题补 regression case。记录预期结果以及它保护的工作流。',
+          '留一组新的样本做 final review。复查时直接阅读原始笔记和完整结果。',
+        ].map((item, index) => `${index + 1}. ${item}`).join('\n'),
+      });
+    }
     if (req.url === '/qa/delay') { let body = ''; for await (const chunk of req) body += chunk; delay = Number(JSON.parse(body).milliseconds) || 0; }
     if (req.url === '/qa/message') {
       let body = '';

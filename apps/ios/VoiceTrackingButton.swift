@@ -10,11 +10,21 @@ final class VoiceTrackingButton: UIButton {
   var progress: ((VoiceGestureProgress) -> Void)?
   var activation: VoicePressIntent.Activation?
   var interrupted: (() -> Void)?
+  var highlightsOnPress = false
+  var acceptsNewTouches = true
+  override var isHighlighted: Bool {
+    didSet {
+      if highlightsOnPress {
+        backgroundColor = isHighlighted ? .tertiarySystemFill : .clear
+      }
+    }
+  }
   private var holdTask: Task<Void, Never>?
   private var intent = VoicePressIntent()
   private var origin = CGPoint.zero
   private var didStart = false
   override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+    guard acceptsNewTouches else { return false }
     origin = touch.location(in: window)
     // Delivery can lag behind the finger. Use the event's monotonic time so
     // a real hold is not mistaken for movement before the hold threshold.
@@ -57,6 +67,7 @@ final class VoiceTrackingButton: UIButton {
   }
   override func cancelTracking(with event: UIEvent?) { super.cancelTracking(with: event); interrupt() }
   override func accessibilityActivate() -> Bool {
+    guard acceptsNewTouches else { return false }
     if active { send(.finish) }
     else if shortcut == .voice { send(.start); send(.lock) }
     else { tap?() }
