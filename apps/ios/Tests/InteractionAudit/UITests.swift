@@ -128,7 +128,16 @@ import XCTest
     XCTAssertTrue(app.navigationBars["AI & permissions"].waitForExistence(timeout: 5))
     app.buttons["settings-done"].tap()
     openSettingsHome(); settingsControl("settings-capture").tap()
-    settingsControl("capture-processing").tap()
+    let captureProcessing = settingsControl("capture-processing")
+    let processing = app.navigationBars["Providers & processing"]
+    captureProcessing.tap()
+    if !processing.waitForExistence(timeout: 3) {
+      // XCTest can cancel the synthesized tap after scrolling at large text sizes.
+      XCTAssertTrue(app.navigationBars["Capture & voice"].exists)
+      XCTAssertTrue(captureProcessing.isHittable)
+      captureProcessing.tap()
+    }
+    XCTAssertTrue(processing.waitForExistence(timeout: 5))
     settingsControl("privacy-voice-processing")
     app.buttons["settings-done"].tap()
     openSettingsHome(); settingsControl("settings-devices").tap()
