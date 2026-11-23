@@ -13,7 +13,7 @@ test('native record validation, deferred owner binding and real window lifecycle
     const executable = join(dir, 'RecordWindowsTests');
     const appSource = join(dir, 'AppDelegate.swift');
     writeFileSync(appSource, readFileSync(join(root, 'TormieMac.swift'), 'utf8').split('@main struct TormieMacApp')[0]);
-    const compile = spawnSync('swiftc', ['-swift-version', '5', '-framework', 'Cocoa', '-framework', 'WebKit', '-framework', 'AuthenticationServices', '-framework', 'CoreLocation', '-framework', 'UserNotifications', appSource, join(root, 'InstallationLifecycle.swift'), join(root, 'MacLifecycleActions.swift'), join(root, 'ShareCardExport.swift'), join(root, 'NativeWorkspaceServices.swift'), join(root, 'RecordWindows.swift'), join(root, 'tests/RecordWindowsTests.swift'), '-o', executable], { encoding: 'utf8' });
+    const compile = spawnSync('swiftc', ['-swift-version', '5', '-framework', 'Cocoa', '-framework', 'WebKit', '-framework', 'AuthenticationServices', '-framework', 'CoreLocation', '-framework', 'UserNotifications', appSource, join(root, 'InstallationLifecycle.swift'), join(root, 'MacLifecycleActions.swift'), join(root, 'MacUpdates.swift'), join(root, 'ShareCardExport.swift'), join(root, 'NativeWorkspaceServices.swift'), join(root, 'RecordWindows.swift'), join(root, 'tests/RecordWindowsTests.swift'), '-o', executable], { encoding: 'utf8' });
     assert.equal(compile.status, 0, compile.stderr);
     const server = createServer((req, res) => {
       if (req.url === '/api/account/context') {

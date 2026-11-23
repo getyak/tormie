@@ -40,15 +40,38 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
  assert.equal(await save.isDisabled(),true);
  await draft.fill('Draft kept across resizing and search');
  assert.equal(await save.isEnabled(),true);
+ const search=page.getByRole('searchbox',{name:'Search your records'});
+ const drafts=page.locator('.desktop-other-drafts > summary');
  for(const width of [320,390,820,1440]){
   await page.setViewportSize({width,height:640});
+  const [title,searchField,draftTrigger,composer]=await Promise.all([
+   page.locator('.feed-heading .wordmark').boundingBox(),
+   search.boundingBox(),
+   drafts.boundingBox(),
+   page.locator('.capture').boundingBox(),
+  ]);
+  assert.ok(title.x+title.width<searchField.x&&searchField.x+searchField.width<draftTrigger.x,width+'px header actions follow the wordmark');
+  assert.ok(searchField.y+searchField.height<composer.y&&draftTrigger.y+draftTrigger.height<composer.y,width+'px header actions sit above the composer');
+  assert.ok(Math.abs(draftTrigger.x+draftTrigger.width-composer.x-composer.width)<1,width+'px header actions align with the composer');
   const outside=await page.locator('.capture-footer :is(button,select)').evaluateAll(controls=>controls.filter(control=>{
    const box=control.getBoundingClientRect(),card=control.closest('.capture').getBoundingClientRect();
    return box.left<card.left||box.right>card.right||box.bottom>card.bottom||box.width<24||box.height<24;
   }).map(control=>control.getAttribute('aria-label')||control.textContent));
   assert.deepEqual(outside,[],width+'px capture controls');
  }
- const search=page.getByRole('searchbox',{name:'Search your records'});
+ await page.setViewportSize({width:320,height:640});
+ await drafts.focus();
+ await page.keyboard.press('Enter');
+ const find=page.getByRole('button',{name:'Find other drafts',exact:true});
+ await find.waitFor();
+ const panel=await page.locator('.desktop-draft-panel').boundingBox();
+ assert.ok(panel.x>=0&&panel.x+panel.width<=320,'draft popover fits the compact window');
+ await find.focus();
+ await page.keyboard.press('Escape');
+ assert.equal(await find.isVisible(),false);
+ assert.equal(await drafts.evaluate(node=>node===document.activeElement),true);
+ await page.keyboard.press('Control+k');
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search your records');
  await search.fill('note 2');
  await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] .record').length===1);
  await page.getByRole('button',{name:'Clear search',exact:true}).click();
@@ -80,7 +103,35 @@ test('a duplicated browser tab acquires its own composer before either tab saves
  await other.reload();assert.equal(await (await sourceInput(other)).inputValue(),'Synthetic duplicated tab draft');
 });
 test('a closed tab draft recovers exact words and original bytes in a new tab',async t=>{
- const {page,context}=await current(t,{count:0,persistent:true});await (await sourceInput(page)).fill('  Synthetic closed-tab original 中文  ');const bytes=Buffer.from([0,255,1,13,10,128]);await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'closed-tab.bin',mimeType:'application/octet-stream',buffer:bytes});await page.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();const url=page.url();await page.close();const reopened=await context.newPage();await reopened.goto(url);await sourceInput(reopened);await reopened.locator('.desktop-other-drafts > summary').click();await reopened.getByRole('button',{name:'Find other drafts',exact:true}).click();await reopened.getByRole('button',{name:'Recover this draft',exact:true}).click();await reopened.getByText('Recovered copy on this device · not sent. The earlier draft is kept.',{exact:true}).waitFor();assert.equal(await (await sourceInput(reopened)).inputValue(),'  Synthetic closed-tab original 中文  ');await reopened.getByText('closed-tab.bin',{exact:false}).first().waitFor();const [download]=await Promise.all([reopened.waitForEvent('download'),reopened.getByRole('button',{name:'Download original',exact:true}).click()]);assert.deepEqual(await readFile(await download.path()),bytes);
+ const {page,context}=await current(t,{count:0,persistent:true});
+ await (await sourceInput(page)).fill('  Synthetic closed-tab original 中文  ');
+ const bytes=Buffer.from([0,255,1,13,10,128]);
+ await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'closed-tab.bin',mimeType:'application/octet-stream',buffer:bytes});
+ await page.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
+ const url=page.url();
+ await page.close();
+ const reopened=await context.newPage();
+ await reopened.setViewportSize({width:320,height:640});
+ await reopened.goto(url);
+ const draft=await sourceInput(reopened);
+ const trigger=reopened.locator('.desktop-other-drafts > summary');
+ const panel=reopened.locator('.desktop-draft-panel');
+ const recover=panel.getByRole('button',{name:'Recover this draft',exact:true});
+ await draft.fill('Synthetic current draft');
+ await trigger.click();
+ await panel.getByRole('button',{name:'Find other drafts',exact:true}).click();
+ await recover.click();
+ await panel.getByRole('status').filter({hasText:'Keep or save this draft before recovering another one.'}).waitFor();
+ assert.equal(await draft.inputValue(),'Synthetic current draft');
+ await trigger.click();
+ await draft.fill('');
+ await trigger.click();
+ assert.equal(await recover.evaluate(button=>{button.click();return document.querySelector('[data-capture-ready]').inert;}),true);
+ await reopened.getByText('Recovered copy on this device · not sent. The earlier draft is kept.',{exact:true}).waitFor();
+ assert.equal(await (await sourceInput(reopened)).inputValue(),'  Synthetic closed-tab original 中文  ');
+ await reopened.getByText('closed-tab.bin',{exact:false}).first().waitFor();
+ const [download]=await Promise.all([reopened.waitForEvent('download'),reopened.getByRole('button',{name:'Download original',exact:true}).click()]);
+ assert.deepEqual(await readFile(await download.path()),bytes);
 });
 test('a held upload leaves desktop Notes ready to save another original locally',async t=>{
  const {page,context,records}=await current(t,{count:0}),input=await sourceInput(page);

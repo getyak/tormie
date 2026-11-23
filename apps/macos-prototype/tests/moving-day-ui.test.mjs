@@ -43,3 +43,35 @@ test('Reduce Motion and missing WebGL keep the desk immediately usable',{timeout
  const f=await fixture(t,chromium,{reducedMotion:'reduce',webgl:false});
  await f.page.goto(f.url+'/?native=1');await f.page.waitForFunction(()=>document.querySelector('.shell')&&!document.querySelector('.moving-day'));await f.page.getByRole('textbox',{name:'New record',exact:true}).waitFor();assert.equal(await f.page.locator('.moving-day').count(),0);assert.deepEqual(f.errors,[]);
 });
+
+test('preparing an update keeps the demo draft and defers during composition or active work',{timeout:35000},async t=>{
+ const f=await fixture(t,chromium,{reducedMotion:'reduce',webgl:false});
+ await f.page.addInitScript(()=>{
+  window.keptUpdateDrafts=[];
+  window.webkit ??= {};
+  window.webkit.messageHandlers={tormie:{postMessage(message){
+   if(message.kind!=='reinstallPrepare')return;
+   window.keptUpdateDrafts.push(message.draft);
+   queueMicrotask(()=>dispatchEvent(new CustomEvent('tormie-native-result',{detail:{id:message.id,kept:true}})));
+  }}};
+ });
+ let activeRuns=0;
+ await f.page.route('**/api/lifecycle/inventory',route=>route.fulfill({json:{activeRuns,pendingReceipts:0,pendingUploads:2}}));
+ await f.page.goto(f.url+'/?native=1');
+ await f.page.waitForFunction(()=>document.querySelector('.shell')&&!document.querySelector('.moving-day'));
+ const editor=f.page.getByRole('textbox',{name:'New record',exact:true});
+ await editor.fill('Synthetic text to keep during update');
+ await editor.dispatchEvent('compositionstart');
+ assert.equal(await f.page.evaluate(()=>window.tormiePrepareForUpdate()),false);
+ await editor.dispatchEvent('compositionend');
+ activeRuns=1;
+ assert.equal(await f.page.evaluate(()=>window.tormiePrepareForUpdate()),false);
+ assert.equal(await f.page.locator('#app').evaluate(root=>root.inert),false);
+ activeRuns=0;
+ assert.equal(await f.page.evaluate(()=>window.tormiePrepareForUpdate()),true);
+ assert.equal(await f.page.evaluate(()=>window.keptUpdateDrafts[0]?.text),'Synthetic text to keep during update\n');
+ assert.equal(await f.page.locator('#app').evaluate(root=>root.inert),true);
+ await f.page.evaluate(()=>window.tormieReleaseUpdateDesk());
+ assert.equal(await f.page.locator('#app').evaluate(root=>root.inert),false);
+ assert.deepEqual(f.errors,[]);
+});
