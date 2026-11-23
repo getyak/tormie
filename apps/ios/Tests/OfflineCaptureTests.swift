@@ -68,8 +68,14 @@ extension WorkspaceDisk {
     for _ in 0..<10 { await Task.yield() }
     check(localReturned, "Text capture returns while its network acknowledgement is held")
     check(try await disk.load(identity: owner)?.pending.items.first?.text == "Synthetic held original", "Original is durable before network acknowledgement")
+    store.recordDraft = "Synthetic second note during upload"
+    check(await store.saveRecord(), "A second note saves while the first upload is held")
+    check(try await disk.load(identity: owner)?.pending.items.map(\.text) ==
+      ["Synthetic held original", "Synthetic second note during upload"], "Both originals are durable while the first upload is held")
+    check(store.recordDraft.isEmpty, "The second local receipt releases the writing draft")
     _ = try await control("release"); await save.value
-    _ = try await eventually { !store.syncing }
+    check(try await eventually { !store.syncing && store.pending.isEmpty && store.records.contains { $0.text == "Synthetic second note during upload" } },
+      "Both queued notes drain once the connection responds")
 
     let slowDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("slow")))
     let slow = makeStore("slow", disk: slowDisk)

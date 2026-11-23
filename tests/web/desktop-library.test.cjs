@@ -59,7 +59,7 @@ test('text capture retains its exact original and reports service organization a
   await page.getByRole('button', { name: 'Markdown source', exact: true }).click();
   await page.getByRole('textbox', { name: 'New record Markdown source', exact: true }).fill(original);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await page.getByText('Saved on this device · queued for sync.', { exact: true }).waitFor();
+  await page.getByText('Saved on this device.', { exact: true }).waitFor();
   assert.equal(await page.getByText('Organized in your Library.', { exact: true }).count(), 0);
   release();
   await page.getByText('Saved to your account. Library organization queued.', { exact: true }).waitFor();

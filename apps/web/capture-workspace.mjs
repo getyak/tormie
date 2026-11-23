@@ -184,13 +184,13 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
       receipt=await delivery.enqueueRecord(frozen);
       if(!owns(bound,generation))return;
       // Only the frozen submitted content is cleared after the durable receipt.
-      if(revision===submittedRevision&&text===submittedText){text='';revision++;captureContext={};startedAt=new Date().toISOString();mountEditor();await persistText();}
-      for(const original of originals){if(!owns(bound,generation))return;await media.remove(original.id);}
+      if(revision===submittedRevision&&text===submittedText){text='';revision++;captureContext={};startedAt=new Date().toISOString();mountEditor();}
+      if(originals.length)await media.removeMany(originals.map(original=>original.id));
       if(!owns(bound,generation))return;
       submission=null;await persistText();if(!owns(bound,generation))return;
-      const item=(await delivery.list()).find(item=>item.id===receipt.id) || {id:receipt.id,key:receipt.key,kind:'record',owner:bound,body:frozen.body,media:frozen.media,status:receipt.status};
-      announce('Saved on this device.');onQueued(receipt,item);await updateQueue(bound,generation);
-      if(owns(bound,generation))delivery.flush().catch(error=>{if(owns(bound,generation))announce(error.message);});
+      const item={id:receipt.id,key:receipt.key,kind:'record',owner:bound,body:frozen.body,media:originals,status:receipt.status};
+      announce('Saved on this device.');onQueued(receipt,item);
+      if(owns(bound,generation))void delivery.flush().catch(error=>{if(owns(bound,generation))announce(error.message);});
     }catch(error){if(owns(bound,generation))announce(receipt?'Saved on this device. The current draft could not be cleared.':error.message || 'Device storage did not confirm this note. Your draft is retained.');}
     finally{if(owns(bound,generation)){saving=false;controls();}}
   }

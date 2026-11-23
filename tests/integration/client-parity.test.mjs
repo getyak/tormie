@@ -175,21 +175,36 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     await commonPage(mac,'agent');assert.equal(await common(mac).getByRole('textbox',{name:'Tagline',exact:true}).inputValue(),'Synthetic cross-client identity');await common(mac).getByRole('button',{name:'Tasks',exact:true}).click();await common(mac).getByRole('button',{name:'New task',exact:true}).click();await common(mac).getByRole('textbox',{name:'Task title',exact:true}).fill('Synthetic paused parity task');await common(mac).getByRole('textbox',{name:'Task prompt',exact:true}).fill('Synthetic task; never run a provider.');await common(mac).getByRole('button',{name:'Save task',exact:true}).click();await common(mac).getByRole('heading',{name:'Synthetic paused parity task',exact:true}).waitFor();
     await commonPage(web,'agent');await common(web).getByRole('button',{name:'Refresh space',exact:true}).click();await common(web).getByRole('button',{name:'Tasks',exact:true}).click();await common(web).getByRole('heading',{name:'Synthetic paused parity task',exact:true}).waitFor();assert.match(await common(web).innerText(),/Paused/);const tasks=(await api('/agent-space/tasks')).tasks;assert.equal(tasks.length,1);assert.equal(tasks[0].enabled,false);assert.equal(tasks[0].version,1);
   });
-  await step('shipping Web and Mac share cards load the same responsive studio and all design options',async()=>{
-    for(const page of [web,mac]){
+  await step('shipping Web and Mac share cards edit the selected note in the same responsive studio',async()=>{
+    const {record: before}=await api('/records/'+note.id);
+    for(const [client,page] of [['web',web],['mac',mac]]){
       await close(page);
-      if(page===web){await page.locator('[data-card-nav="records"]').click();await page.locator('[data-record="'+note.id+'"]').locator('[data-card-menu]').click();await page.getByRole('menuitem',{name:'Share',exact:true}).click();}
-      else await page.locator('[data-record="'+note.id+'"]').getByRole('button',{name:'Share card',exact:true}).click();
-      const studio=page.locator('.share-studio');await studio.waitFor();
-      await studio.locator('.share-refinements > summary').click();
-      await studio.locator('.share-export-options > summary').click();
-      await page.waitForFunction(()=>getComputedStyle(document.querySelector('.share-workspace')).display==='flex');
-      assert.equal(await studio.locator('.share-style').count(),8);assert.equal(await studio.locator('[data-format] option').count(),4);
-      await studio.getByRole('button',{name:'Book style',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
+      await page.setViewportSize({width:1024,height:860});
+      await page.locator('[data-record="'+note.id+'"]').getByRole('button',{name:'Share card',exact:true}).click();
+      const studio=page.locator('.share-studio');
+      const editor=studio.getByRole('textbox',{name:'Card text',exact:true});
+      await studio.waitFor();
+      assert.equal(await editor.inputValue(),before.text);
+      await page.waitForFunction(()=>getComputedStyle(document.querySelector('.share-workspace')).display==='grid');
+      assert.equal(await studio.locator('.share-style').count(),8);
+      await editor.fill('Synthetic export only 中文 🪷');
+      await studio.getByRole('button',{name:'Book style',exact:true}).click();
+      await page.waitForFunction(()=>!document.querySelector('.share-studio [data-share]').disabled);
       assert.ok(await page.evaluate(()=>Array.from(document.fonts).some(face=>face.family.includes('Tormie Book')&&face.status==='loaded')));
-      assert.ok(await studio.evaluate(node=>node.getBoundingClientRect().width<=1020));
-      await studio.getByRole('button',{name:'Close sharing',exact:true}).click();await studio.waitFor({state:'detached'});
+      await page.screenshot({path:join(artifactRoot,'note-share-'+engineName+'-'+client+'.png')});
+      await studio.locator('.share-refinements > summary').click();
+      assert.equal(await studio.getByLabel('Format',{exact:true}).locator('option').count(),4);
+      await studio.locator('.share-refinements > summary').click();
+      await page.setViewportSize({width:390,height:844});
+      assert.equal(await studio.evaluate(node=>node.scrollWidth<=node.clientWidth),true);
+      assert.equal(await editor.inputValue(),'Synthetic export only 中文 🪷');
+      await studio.getByRole('button',{name:'Close sharing',exact:true}).click();
+      await studio.waitFor({state:'detached'});
+      await page.setViewportSize({width:1024,height:860});
     }
+    const {record: after}=await api('/records/'+note.id);
+    assert.equal(after.text,before.text);
+    assert.equal(after.version,before.version);
   });
   await step('aged interactive sessions renew; browser reload and actual Mac helper restart restore original account and common UI',async()=>{
     await close(web);await close(mac);const aged=new Date(Date.now()+10*86400000).toISOString();app.store.db.prepare("UPDATE sessions SET expires_at=? WHERE user_id=? AND kind='session'").run(aged,accounts[0].user.id);

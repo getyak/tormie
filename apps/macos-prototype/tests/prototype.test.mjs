@@ -100,11 +100,13 @@ test('HTTP prototype preserves source, receipts, isolated profile revisions, rea
   assert.equal(literal.status,200);assert.equal(literal.data.state.runs.filter(x=>x.recordId===literal.data.recordId).length,0);
   const invalid=await request('records',{text:'@Unknown ask',recipient_agent_ids:['foreign'],mentions:[],dispatch_mode:'single',receipt:'foreign-mention'});assert.equal(invalid.status,400);
   const explicitPayload={text:'@Pi A synthetic authored capture.',recipient_agent_ids:[agentId],mentions:[{agent_id:agentId,display:'Pi',range_utf16:[0,3]}],dispatch_mode:'single',reception:'manual',receipt:'authored-at'};
-  const explicit=await request('records',explicitPayload);assert.equal(explicit.status,200);
-  const explicitReplay=await request('records',explicitPayload);assert.equal(explicitReplay.data.recordId,explicit.data.recordId);
-  assert.equal((await request('records',{...explicitPayload,text:explicitPayload.text+' changed'})).status,409);
+  const explicit=await request('records?receipt=local',explicitPayload);assert.equal(explicit.status,200);
+  assert.equal(explicit.data.record.text,explicitPayload.text);assert.equal(explicit.data.state,undefined);
+  const explicitReplay=await request('records?receipt=local',explicitPayload);assert.equal(explicitReplay.data.recordId,explicit.data.recordId);
+  assert.equal((await request('records?receipt=local',{...explicitPayload,text:explicitPayload.text+' changed'})).status,409);
   await until(state=>state.runs.some(x=>x.recordId===explicit.data.recordId&&x.status==='completed'));
   const explicitState=(await request('state')).data;assert.equal(explicitState.records.find(x=>x.id===explicit.data.recordId).text,explicitPayload.text);
+  assert.equal(explicitState.runs.filter(x=>x.recordId===explicit.data.recordId).length,1);
   assert.deepEqual(explicitState.runs.find(x=>x.recordId===explicit.data.recordId).authoredEnvelope.recipient_agent_ids,[agentId]);
 
   const first = await request('records/' + record.id + '/invite', { expectedVersion: 1, agentId, receipt: 'invitation' });

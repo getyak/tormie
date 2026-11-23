@@ -179,13 +179,21 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       status = items.length ? 'Recovered original draft on this device · not sent.' : ''; emit(); return attachments();
     } catch (error) { if (current(bound, generation)) fail(error); else refreshIdentity(); return []; }
   }
-  async function remove(itemId) {
+  async function removeMany(itemIds) {
     if (!refreshIdentity()) return;
-    jobs.get(itemId)?.abort(); jobs.delete(itemId);
-    items = items.filter(item => item.id !== itemId);
-    if (urls.has(itemId)) { URL.revokeObjectURL(urls.get(itemId)); urls.delete(itemId); }
+    const bound = identity, generation = epoch, removed = new Set(itemIds);
+    for (const id of removed) {
+      jobs.get(id)?.abort(); jobs.delete(id);
+      if (urls.has(id)) { URL.revokeObjectURL(urls.get(id)); urls.delete(id); }
+    }
+    items = items.filter(item => !removed.has(item.id));
     emit();
-    try { await persist(); status = items.length ? 'Draft kept on this device · not sent.' : ''; emit(); } catch (error) { fail(error); }
+    await persist();
+    if (current(bound, generation)) { status = items.length ? 'Draft kept on this device · not sent.' : ''; emit(); }
+  }
+  async function remove(itemId) {
+    const bound = identity, generation = epoch;
+    try { await removeMany([itemId]); } catch (error) { if (current(bound, generation)) fail(error); }
   }
   async function clear() {
     if (!refreshIdentity()) return;
@@ -422,7 +430,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   }
   function mount(element) { if (!element?.replaceChildren) throw new TypeError('Capture needs a mount element.'); unbindRoot?.(); root = element; unbindRoot = bindInput(root); refreshIdentity(); render(); return api; }
   function dispose() { if (disposed) return; epoch++; permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs(); for (const unbind of inputBindings) unbind(); disposed = true; root?.replaceChildren(); toolStrip?.replaceChildren(); root = null; items = []; }
-  const api = { mount, settle, attachments, selectFiles, handlePaste, handleDrop, handleDragOver, bindInput, startRecording, stopRecording, clear, restore, dispose, remove, cancelRecording, refreshIdentity,
+  const api = { mount, settle, attachments, selectFiles, handlePaste, handleDrop, handleDragOver, bindInput, startRecording, stopRecording, clear, restore, dispose, remove, removeMany, cancelRecording, refreshIdentity,
     chooseFiles: () => { if (refreshIdentity()) root?.querySelector('input[type="file"]')?.click(); },
     upload: itemId => processOriginal(itemId, 'upload'),
     transcribe: (itemId, options) => processOriginal(itemId, 'transcribe', options), transcribeSaved };
