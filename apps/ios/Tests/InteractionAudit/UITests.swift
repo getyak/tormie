@@ -494,6 +494,7 @@ import XCTest
   func test03KeyboardComposerAndHistory() {
     launch(); conversation()
     let input = app.textFields["Message Tormie"]
+    snapshot("chat-composer-idle")
     input.tap(); input.typeText("SYNTHETIC GET-366 draft\nSecond line\nThird line")
     XCTAssertTrue(app.keyboards.firstMatch.exists)
     XCTAssertTrue(app.buttons["Send message"].isHittable)

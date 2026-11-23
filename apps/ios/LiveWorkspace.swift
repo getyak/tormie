@@ -1114,7 +1114,7 @@ struct LiveRecords: View {
       }
     }
     .modifier(ScreenshotShareSuggestion(enabled: screenshotSharingEnabled && replyContext == nil,
-      session: store.writingSessionID, surface: scope.selectedTag ?? "", bottomInset: 16,
+      session: store.writingSessionID, surface: scope.selectedTag ?? "", bottomInset: 16 + captureDockClearance,
       records: {
         rows.compactMap { item in
           screenshotRows.object(forKey: item.id as NSString)?.isVisibleForScreenshot(recordID: item.id) == true
