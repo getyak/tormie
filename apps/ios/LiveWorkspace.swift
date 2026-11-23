@@ -392,7 +392,8 @@ struct AccountWorkspace: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-  @ScaledMetric(relativeTo: .subheadline) private var captureSymbolHeight: CGFloat = 20
+  private let captureDockHeight: CGFloat = 52
+  private let captureDockBottomPadding: CGFloat = 8
   private var headerInk: Color { tab == 0 && colorScheme == .dark ? .primary : liveInk }
   private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
   private var canSuggestScreenshotShare: Bool {
@@ -403,8 +404,8 @@ struct AccountWorkspace: View {
   }
   private var recordsPage: some View {
     let owner = store.identity, session = store.writingSessionID
-    return VStack(spacing: 0) {
-      LiveRecords(store: store, isActive: tab == 0,
+    return LiveRecords(store: store, isActive: tab == 0,
+        captureDockClearance: captureDockHeight + captureDockBottomPadding,
         screenshotSharingEnabled: canSuggestScreenshotShare && focusedRecord == nil,
         onReference: reference,
         onOpen: { record in Task { await store.open(record) } },
@@ -422,7 +423,7 @@ struct AccountWorkspace: View {
         },
         onScrollGeometry: scrollGeometry,
         onScrollActivity: scrollActivity, onReturnLatest: restoreControls)
-        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { voicePanelHeight = max(140, $0 - 24) }
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { voicePanelHeight = max(140, $0 - captureDockHeight - captureDockBottomPadding - 24) }
         .clipped()
         .overlay {
           if voiceActive {
@@ -430,9 +431,10 @@ struct AccountWorkspace: View {
               .accessibilityHidden(true)
           }
         }
-        .overlay(alignment: .bottom) { captureAccessory.padding(.bottom, 8) }
-      captureBar
-    }
+        .overlay(alignment: .bottom) {
+          captureAccessory.padding(.bottom, captureDockHeight + captureDockBottomPadding + 8)
+        }
+        .overlay(alignment: .bottom) { captureDock.padding(.bottom, captureDockBottomPadding) }
       .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-records").environment(\.dynamicTypeSize, typeSize)
       .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
   }
@@ -451,17 +453,12 @@ struct AccountWorkspace: View {
           .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { chatVoiceHeight = max(140, $0 - 100) }
           .safeAreaInset(edge: .bottom, spacing: 0) {
             if !store.selectingMessages {
-            LiveMessageComposer(store: store, chatVoice: chatVoice, setupAssistant: setupAssistant, isActive: tab == 1,
-              maximumVoiceHeight: chatVoiceHeight).padding(.vertical, 8)
-              .background {
-                Color(white: 0.975).ignoresSafeArea(edges: .bottom)
-                  .overlay(alignment: .top) {
-                    LinearGradient(colors: [Color(white: 0.975).opacity(0), Color(white: 0.975)], startPoint: .top, endPoint: .bottom)
-                      .frame(height: 20).offset(y: -20)
-                  }.allowsHitTesting(false)
-              }
+              LiveMessageComposer(store: store, chatVoice: chatVoice, setupAssistant: setupAssistant, isActive: tab == 1,
+                maximumVoiceHeight: chatVoiceHeight).padding(.vertical, 8)
             }
-          }.id(store.conversationPresentationKey)
+          }
+          .background { Color(white: 0.975).ignoresSafeArea(.container, edges: .bottom) }
+          .id(store.conversationPresentationKey)
           .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-conversation").environment(\.dynamicTypeSize, typeSize)
           .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
       }
@@ -775,18 +772,12 @@ struct AccountWorkspace: View {
     Button("Video diary", systemImage: "video") { sheet = .video }
     Button("Files", systemImage: "folder") { sheet = .attachment }
   }
-  private var captureBar: some View {
+  private var captureDock: some View {
     let shortcuts = CaptureShortcuts.decode(storedShortcuts)
-    return HStack(spacing: 6) {
+    return HStack(spacing: 4) {
       ForEach(shortcuts) { action in shortcut(action) }
     }
-      .frame(maxWidth: 420).padding(.horizontal, 14).padding(.vertical, 6)
-      .frame(maxWidth: .infinity)
-      .background {
-        Color(colorScheme == .dark ? .secondarySystemBackground : .systemBackground)
-          .ignoresSafeArea(edges: .bottom)
-      }
-      .overlay(alignment: .top) { Divider().allowsHitTesting(false).accessibilityHidden(true) }
+      .glassEffect(.regular.interactive(), in: .capsule)
       .sensoryFeedback(.impact(weight: .light), trigger: voiceCapture.recording) { _, recording in recording }
       .task(id: voiceNotice) {
         guard let notice = voiceNotice else { return }
@@ -824,26 +815,19 @@ struct AccountWorkspace: View {
     let finishing = voice && voiceActive
     let available = voice || !voiceActive
     let tint = voice ? liveVoiceTint : Color.primary
-    return VStack(spacing: 3) {
-      Image(systemName: finishing ? "stop.fill" : (action == .add ? "paperclip" : action.symbol))
-        .font(.subheadline.weight(.medium)).frame(height: captureSymbolHeight)
-      Text(finishing ? "Finish" : action.barLabel).font(.caption.weight(.medium))
-        .lineLimit(1).minimumScaleFactor(0.72)
-    }
+    return Image(systemName: finishing ? "stop.fill" : action.symbol)
+      .font(.system(size: 19, weight: .medium))
       .foregroundStyle(tint)
       .opacity(available ? 1 : 0.45)
-      .frame(minWidth: 0, maxWidth: .infinity, minHeight: 52).padding(.vertical, 3)
-      .background(voice ? liveVoiceTint.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 12))
+      .frame(width: 52, height: captureDockHeight)
+      .background(voice ? liveVoiceTint.opacity(0.10) : .clear, in: Circle())
       .accessibilityHidden(true)
       .overlay {
-        GeometryReader { geometry in
-          DirectVoiceControl(shortcut: action, active: voiceActive, recording: voiceCapture.recording, action: handleVoice,
-            cancelArmed: { voiceCancelArmed = $0 }, holding: { voiceHolding = $0 },
-            progress: { voiceGesture = $0 }, tap: { openShortcut(action) },
-            showsSymbol: false, highlightsOnPress: true, acceptsNewTouches: available)
-            .frame(width: geometry.size.width, height: geometry.size.height)
-            .accessibilityHidden(!available)
-        }
+        DirectVoiceControl(shortcut: action, active: voiceActive, recording: voiceCapture.recording, action: handleVoice,
+          cancelArmed: { voiceCancelArmed = $0 }, holding: { voiceHolding = $0 },
+          progress: { voiceGesture = $0 }, tap: { openShortcut(action) },
+          showsSymbol: false, highlightsOnPress: true, acceptsNewTouches: available)
+          .accessibilityHidden(!available)
       }
   }
   private func openShortcut(_ action: CaptureShortcut) {
@@ -977,6 +961,7 @@ struct WorkspaceStatus: View {
 struct LiveRecords: View {
   @Bindable var store: WorkspaceStore
   var isActive = true
+  var captureDockClearance: CGFloat = 0
   var screenshotSharingEnabled = false
   var onReference: (ServiceRecord) -> Void
   var onOpen: (ServiceRecord) -> Void
@@ -1087,7 +1072,7 @@ struct LiveRecords: View {
         }
     }.listStyle(.plain).environment(\.defaultMinListRowHeight, 0)
       .scrollContentBackground(.hidden)
-      .contentMargins(.bottom, 12, for: .scrollContent)
+      .contentMargins(.bottom, 12 + captureDockClearance, for: .scrollContent)
       .task(id: readingCalendar) {
         await store.updateRecordCalendar(calendar, timeZone: timeZone)
       }
@@ -1111,7 +1096,10 @@ struct LiveRecords: View {
       onScrollActivity(phase == .interacting || phase == .decelerating)
     }.overlay { if scope.selectedTag == nil && rows.isEmpty { RecordListPlaceholder(store: store) } }
       .refreshable { if scope.selectedTag != nil { await scope.reload() } else { await store.refresh() } }.scrollDismissesKeyboard(.interactively)
-      .background(colorScheme == .dark ? Color(.systemBackground) : Color(red: 0.961, green: 0.957, blue: 0.941))
+      .background {
+        (colorScheme == .dark ? Color(.systemBackground) : Color(red: 0.961, green: 0.957, blue: 0.941))
+          .ignoresSafeArea(.container, edges: .bottom)
+      }
       .onChange(of: scope.selectedTag) { _, next in
         paging.policy = RecordPagingPolicy()
         if next == nil, let id = returnRecordID { proxy.scrollTo(id, anchor: .top) }
@@ -1589,7 +1577,6 @@ struct LiveConversation: View {
     .defaultScrollAnchor(.bottom, for: .alignment)
     .defaultScrollAnchor(nil, for: .sizeChanges)
     .scrollDismissesKeyboard(.immediately)
-    .background(Color(white: 0.975))
     .overlay {
       if !setupAssistant.active && (!store.onboarding.isActive || store.selectedConversationAgentID != "tormie") && store.messages.isEmpty && store.conversationPendingMessages.isEmpty && store.conversationActiveRuns.isEmpty && store.conversationToolRuns.isEmpty {
         if (!store.hasLoadedConversationPage && store.workspaceRefreshIssue != nil) || store.conversationHistoryIssue != nil {
@@ -1667,7 +1654,7 @@ struct LiveConversation: View {
               .background(.white, in: Capsule()).overlay { Capsule().strokeBorder(liveGreen.opacity(0.12), lineWidth: 0.5) }
           }.buttonStyle(TormiePressStyle()).frame(minHeight: 44)
             .accessibilityLabel("Return to latest").accessibilityIdentifier("chat-latest")
-        }.padding(.horizontal, 16).background(Color(white: 0.975))
+        }.padding(.horizontal, 16)
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {

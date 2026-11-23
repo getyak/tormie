@@ -76,12 +76,7 @@ struct LiveMessageComposer: View {
       }
       inputBar
         .padding(6)
-        .background(.white, in: RoundedRectangle(cornerRadius: 26))
-        .overlay {
-          RoundedRectangle(cornerRadius: 26).strokeBorder(liveInk.opacity(0.08), lineWidth: 1)
-            .allowsHitTesting(false)
-        }
-        .shadow(color: .black.opacity(0.025), radius: 8, y: 2)
+        .glassEffect(.regular, in: .rect(cornerRadius: 26))
         .overlay(alignment: .bottom) {
           if chatVoice.active, !voice {
             VoiceRecordingModule(capture: chatVoice.capture, store: store, cancelArmed: chatVoice.cancelArmed,
