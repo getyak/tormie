@@ -19,12 +19,17 @@ struct DirectVoiceControl: UIViewRepresentable {
   var hint: String? = nil
   var identifier: String? = nil
   var showsSymbol = true
+  var highlightsOnPress = false
+  var acceptsNewTouches = true
   func makeUIView(context: Context) -> VoiceTrackingButton { VoiceTrackingButton() }
   func updateUIView(_ view: VoiceTrackingButton, context: Context) {
     view.shortcut = shortcut; view.active = active; view.action = action
     view.cancelArmed = cancelArmed; view.holding = holding; view.tap = tap
     view.progress = progress
     view.activation = activation; view.interrupted = interrupted
+    view.highlightsOnPress = highlightsOnPress
+    view.acceptsNewTouches = acceptsNewTouches
+    if highlightsOnPress { view.layer.cornerRadius = 12 }
     view.isEnabled = context.environment.isEnabled
     view.setImage(showsSymbol ? UIImage(systemName: active && shortcut == .voice ? "stop.fill" : shortcut.symbol,
       withConfiguration: UIImage.SymbolConfiguration(pointSize: 19)) : nil, for: .normal)

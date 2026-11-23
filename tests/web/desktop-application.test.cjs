@@ -126,7 +126,7 @@ test('a closed tab draft recovers exact words and original bytes in a new tab',a
  await trigger.click();
  await draft.fill('');
  await trigger.click();
- await recover.click();
+ assert.equal(await recover.evaluate(button=>{button.click();return document.querySelector('[data-capture-ready]').inert;}),true);
  await reopened.getByText('Recovered copy on this device · not sent. The earlier draft is kept.',{exact:true}).waitFor();
  assert.equal(await (await sourceInput(reopened)).inputValue(),'  Synthetic closed-tab original 中文  ');
  await reopened.getByText('closed-tab.bin',{exact:false}).first().waitFor();

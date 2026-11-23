@@ -11,7 +11,7 @@ export const SHARE_STYLES = [
   { id: 'botanical', title: 'Marker', paper: '#f9fbf3', ink: '#2e3529', accent: '#66744f', marker: '#e5edc9', leading: 1.7 },
   { id: 'midnight', title: 'Night', paper: '#28303b', ink: '#f1efe9', accent: '#abb6c5', serif: true, leading: 1.7, left: 140, right: 140, top: 152, fonts: [{ name: 'Tormie Book', asset: '/design/fonts/TormieBook-Regular.woff2' }], family: '"Tormie Book", "Songti SC", Georgia, serif' },
   { id: 'terracotta', title: 'Letter', paper: '#fff5ed', ink: '#583f35', accent: '#8c6753', cursive: true, leading: 1.7, left: 132, right: 132, top: 140, sizes: [72, 64, 54], fonts: cursiveFonts, family: cursiveFamily },
-  { id: 'postcard', title: 'Field notes', paper: '#edf2ef', ink: '#2b3e37', accent: '#657b6b', cursive: true, leading: 1.72, left: 72, right: 72, top: 72, photoHeight: 840, photoGap: 36, fonts: cursiveFonts, family: cursiveFamily },
+  { id: 'postcard', title: 'Field notes', paper: '#edf2ef', ink: '#2b3e37', accent: '#657b6b', cursive: true, leading: 1.5, left: 72, right: 72, top: 72, sizes: [52, 48, 42], photoHeight: 840, photoGap: 32, fonts: cursiveFonts, family: cursiveFamily },
   { id: 'journal', title: 'Margin', paper: '#ffffff', ink: '#313832', accent: '#75806f', leading: 1.85, left: 160, right: 90, top: 104, family: '"Avenir Next", "PingFang SC", sans-serif', margin: true },
   { id: 'typewriter', title: 'Typewriter', paper: '#f1f2ed', ink: '#303735', accent: '#68745f', leading: 1.7, left: 104, right: 104, sizes: [62, 54, 48], family: 'Menlo, "SFMono-Regular", "PingFang SC", monospace' },
 ];
@@ -132,9 +132,10 @@ export function layoutCards(document, options = {}, measure, measureTag) {
   fresh();
   document.blocks.forEach((block, blockIndex) => {
     if (options.includesImages !== false) for (const image of block.images || []) {
-      if (!image.bitmap) continue;
-      const scale = Math.min(geometry.contentWidth / image.width, Math.min(geometry.style.photoHeight || 580, geometry.bottom - geometry.top) / image.height);
-      const width = Math.round(image.width * scale), height = Math.round(image.height * scale);
+      if (image.excluded || (!image.bitmap && !image.number)) continue;
+      const sourceWidth = image.width || 4, sourceHeight = image.height || 3;
+      const scale = Math.min(geometry.contentWidth / sourceWidth, Math.min(geometry.style.photoHeight || 580, geometry.bottom - geometry.top) / sourceHeight);
+      const width = Math.max(1, Math.round(sourceWidth * scale)), height = Math.max(1, Math.round(sourceHeight * scale));
       if (y + height > geometry.bottom) nextPage();
       current.images.push({ ...image, x: geometry.left + Math.round((geometry.contentWidth - width) / 2), y, width, height });
       y += height + (geometry.style.photoGap || 48);

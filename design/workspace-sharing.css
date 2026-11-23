@@ -98,6 +98,18 @@
 .share-note-studio .share-proof.is-long .share-canvas-scroll { max-width: 100%; scrollbar-gutter: stable; }
 .share-note-studio .share-canvas-scroll:focus-visible { outline-offset: 2px; }
 .share-note-studio canvas { cursor: text; }
+.share-photo-feedback { width: min(100%, 490px); }
+.share-photo-feedback p { margin: 0; }
+.share-photo-feedback p:empty, .share-photo-feedback ul:empty { display: none; }
+.share-photo-feedback ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.share-photo-feedback li {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+  padding: 5px 8px; border: 1px solid #c9d2c5; border-radius: 8px;
+  background: #f9faf7; color: #435640; font-size: 12px;
+}
+.share-photo-feedback li > span { margin-inline-end: auto; }
+.share-photo-feedback button { min-height: 32px; }
+.share-photo-feedback [hidden], .share-photo-feedback[hidden] { display: none; }
 .share-preview-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; }
 .share-preview-tools button:hover:not(:disabled) { background: #e2e9de; }
 .share-paper-editor { width: min(100%, 490px); box-shadow: 0 10px 30px -12px rgb(31 40 29 / 24%); }

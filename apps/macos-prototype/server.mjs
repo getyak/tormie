@@ -86,9 +86,23 @@ const capabilityRuntime = new CapabilityRuntime({ current: (ownerStore, epoch) =
 const sharedTormie = new SharedTormie({account,publish});
 const agentHost = new AgentHost({flushOutcomes:(store,epoch,run)=>flushHostLocalOutcomes({account,store,epoch,run}),account,getStore:()=>store,getHost:()=>host,getHarnesses:()=>harnesses,remoteReady:agent=>agent.kind!=='pi'||remotePiSupport({provider:agent.provider,model:agent.model}).supported,admit:admitDelegation,admitChat:admitRemoteChat,cancel});
 
-let lifecycleBusy=false,lifecycleFinalized=false;
+let lifecycleBusy=false,lifecycleFinalized=false,updateHold=null;
+function releaseUpdateHold(token){
+ if(!updateHold||updateHold.token!==token)return false;
+ clearTimeout(updateHold.expires);
+ updateHold=null;agentHost.restartPaused=false;
+ return true;
+}
+function holdForUpdate(){
+ // Do not interrupt a claim that is already in flight. A later attempt can retry.
+ if(lifecycleBusy||lifecycleFinalized||updateHold||agentHost.busy)return null;
+ const token=randomUUID();
+ const expires=setTimeout(()=>releaseUpdateHold(token),12000);expires.unref();
+ updateHold={token,expires};agentHost.restartPaused=true;
+ return token;
+}
 const validNative=req=>Boolean(nativeSecret)&&timingSafeEqual(createHash('sha256').update(String(req.headers['x-tormie-native']||'')).digest(),createHash('sha256').update(nativeSecret).digest());
-const macLifecycle=new MacLifecycleAPI({root:dataRoot,account,getStore:()=>store,clearConnectionSecrets:ownerStore=>clearWorkspaceConnectionSecrets(ownerStore,id=>connectionSecret(ownerStore,id,'clear')),freeze:busy=>{
+const macLifecycle=new MacLifecycleAPI({root:dataRoot,account,getStore:()=>store,holdUpdate:holdForUpdate,releaseUpdate:releaseUpdateHold,clearConnectionSecrets:ownerStore=>clearWorkspaceConnectionSecrets(ownerStore,id=>connectionSecret(ownerStore,id,'clear')),freeze:busy=>{
  lifecycleBusy=busy;
  if(busy){agentHost.close();clearInterval(account.timer);}
  else if(!lifecycleFinalized&&account.session){agentHost.closed=false;agentHost.timer=null;agentHost.start();account.timer=setInterval(()=>void account.synchronize(),20000);account.timer.unref();}
@@ -1006,14 +1020,14 @@ const server = http.createServer(async (req, res) => {
   if (path === '/' && req.method === 'GET') res.setHeader('Set-Cookie', 'tormie_proto=' + cookie + '; HttpOnly; SameSite=Strict; Path=/');
   else if (!authorized) { res.writeHead(401); res.end('Open the local app first.'); return; }
   if (path.startsWith('/api/') && !['GET', 'HEAD'].includes(req.method) && (req.headers.origin !== origin || req.headers['x-tormie-prototype'] !== '1')) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Open this action in Tormie.' })); return; }
-  if(lifecycleFinalized||lifecycleBusy&&!path.startsWith('/api/lifecycle/')){res.writeHead(409,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'This Mac is preparing to quit. Your archive and account are kept.'}));return;}
+  if(lifecycleFinalized||lifecycleBusy&&!path.startsWith('/api/lifecycle/')||updateHold&&path.startsWith('/api/')&&req.method!=='GET'&&path!=='/api/lifecycle/update-release'){res.writeHead(409,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'This Mac is preparing to quit. Your archive and account are kept.'}));return;}
   const bootstrap = path === '/api/account/status';
   const retainedDraft = req.method === 'PUT' && /^\/api\/client-drafts\/retained(?:\/assets\/[a-f\d-]{36})?$/i.test(path);
   const requestEpoch = account.epoch; const requestStore = store;
   const expected = req.headers['x-tormie-workspace'] || (path === '/api/events' || path.startsWith('/api/account/assets/') ? requestURL.searchParams.get('workspace') : null);
   const expectedEpoch = req.headers['x-tormie-epoch'] ?? requestURL.searchParams.get('epoch');
   if (path.startsWith('/api/') && !bootstrap && !retainedDraft && (expected !== account.workspaceKey || String(expectedEpoch) !== String(account.epoch))) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'The workspace changed. Reopen it before continuing.', code: 'workspace_changed' })); return; }
-  if (path.startsWith('/api/') && !retainedDraft && !path.startsWith('/api/account/') && !['/api/state', '/api/events', '/api/discover','/api/lifecycle/inventory','/api/lifecycle/prepare'].includes(path) && !['demo', 'signed_in'].includes(account.status)) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Sign in to open your workspace.' })); return; }
+  if (path.startsWith('/api/') && !retainedDraft && !path.startsWith('/api/account/') && !['/api/state', '/api/events', '/api/discover','/api/lifecycle/inventory','/api/lifecycle/prepare','/api/lifecycle/update-hold','/api/lifecycle/update-release'].includes(path) && !['demo', 'signed_in'].includes(account.status)) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Sign in to open your workspace.' })); return; }
   if (path === '/api/events' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
     res.write('event: state\ndata: ' + JSON.stringify(snapshot()) + '\n\n');

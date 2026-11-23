@@ -11,7 +11,7 @@ import {findMentionQuery,selectMention,reconcileMentions,validateMentionEnvelope
 export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},onDiscuss=()=>{},onError=()=>{}}){
  const identity=workspaceIdentity(host.getIdentity()),owner=identityKey(identity),key='desktop-capture-v1:'+(host.composerID||'main');
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
- let disposed=false,text='',revision=0,writes=Promise.resolve(),writeToken=0,submission=null,saving=false,ready=false,recipients=[],mediaState={},sourceMode=true,mentionQuery=null,mentionIndex=0,composing=false,recipient='',mediaSignature='[]',attachmentCount=0;
+ let disposed=false,text='',revision=0,writes=Promise.resolve(),writeToken=0,submission=null,saving=false,recovering=false,ready=false,recipients=[],mediaState={},sourceMode=true,mentionQuery=null,mentionIndex=0,composing=false,recipient='',mediaSignature='[]',attachmentCount=0;
  let envelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};
  root.inert=true;
  root.innerHTML='<section id="captureForm" class="capture" aria-label="Capture a note"><div data-capture-editor></div><div data-capture-media></div><div class="capture-footer"><div class="capture-tools" role="group" aria-label="Note tools"></div><label class="desktop-capture-recipient"><span>After saving</span> <select aria-label="After saving"><option value="">Save only</option></select></label><button type="button" class="capture-save" data-capture-save disabled>Save</button></div><p data-capture-status role="status"></p></section>';
@@ -76,8 +76,15 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
     recover.textContent='Recover this draft';
     recover.disabled=!!active;
     recover.onclick=async()=>{
+     if(!updateReady())return;
+     recovering=true;
+     root.inert=true;
+     updateSaveState();
      try{
-      if(!current()||saving||composing||mediaState.recording||mediaState.pendingPermission)return;
+      if(text||submission||media.attachments().length)throw Error('Keep or save this draft before recovering another one.');
+      await media.settle();
+      if(!current())return;
+      if(mediaState.recording||mediaState.pendingPermission)return;
       if(text||submission||media.attachments().length)throw Error('Keep or save this draft before recovering another one.');
       if(await host.isComposerActive?.(composer))throw Error('This draft is open in another tab.');
       if(!current())return;
@@ -100,6 +107,7 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
        recoverySummary.focus({preventScroll:true});
       }
      }catch(error){announceRecovery(error.message);}
+     finally{recovering=false;if(current()){root.inert=false;updateSaveState();}}
     };
     row.append(words,recover);
     recoveryItems.append(row);
@@ -138,7 +146,7 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
   const button=document.createElement('button');button.type='button';button.className='icon-button';button.setAttribute('aria-label',label);button.title=label;button.innerHTML=icon(symbol,18);if(symbol==='code')button.dataset.source='';button.onclick=action;tools.append(button);
  }
  tools.append(mediaTools);
- function updateSaveState(){save.disabled=!ready||saving||composing||mediaState.recording||mediaState.pendingPermission||!(text.trim()||attachmentCount||submission);}
+ function updateSaveState(){save.disabled=!ready||saving||recovering||composing||mediaState.recording||mediaState.pendingPermission||!(text.trim()||attachmentCount||submission);}
  function updateLabel(){updateSaveState();save.textContent=recipient==='rules'?'Save with rules':envelope.recipient_agent_ids.length>1?'Save & ask separately':envelope.recipient_agent_ids.length?'Save & ask':'Save';}
  const choices=()=>recipients.filter(agent=>!mentionQuery?.query||agent.name.toLowerCase().includes(mentionQuery.query.toLowerCase()));
  function renderPicker(){picker.innerHTML=mentionQuery?mentionPickerMarkup(choices(),mentionIndex,'capture',envelope.recipient_agent_ids):'';}
@@ -148,7 +156,7 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
  select.onchange=()=>{recipient=select.value;envelope={recipient_agent_ids:select.value&&select.value!=='rules'?[select.value]:[],mentions:[],dispatch_mode:select.value&&select.value!=='rules'?'single':'none'};mentionQuery=null;renderPicker();revision++;updateLabel();void persist();};
  save.onclick=()=>void submit();
  async function submit(){
-  if(!current()||saving||!ready||composing||mediaState.recording||mediaState.pendingPermission)return;
+  if(!updateReady())return;
   const value=text;if(!value.trim()&&!media.attachments().length&&!submission)return;
   saving=true;updateSaveState();let queued=false,localReceipt;
   try{
@@ -184,5 +192,17 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
   void delivery.flush().catch(error=>announce(error.message));
   void refreshQueue();
  })().catch(error=>{announce('Draft recovery did not finish. Keep this editor open.');onError(error);});
- return {setAgents,ready:initialization,focus:()=>editor.focus(),flush:()=>delivery.flush().catch(error=>announce(error.message)),async prepareClose(){await initialization;if(mediaState.recording||mediaState.pendingPermission)await media.stopRecording();await media.settle();await writes;},dispose(){disposed=true;recoveryEvents.abort();recoveryRoot.remove();unbind();delivery.dispose();media.dispose();editor.dispose();root.replaceChildren();}};
+ function updateReady(){
+  return current()&&ready&&!composing&&!saving&&!recovering&&!mediaState.recording&&!mediaState.pendingPermission;
+ }
+ async function prepareForRestart(){
+  if(!updateReady())return false;
+  await media.settle();
+  await writes;
+  return updateReady()&&!media.attachments().some(item=>!item.durable);
+ }
+ return {setAgents,ready:initialization,focus:()=>editor.focus(),flush:()=>delivery.flush().catch(error=>announce(error.message)),
+  canRestart:updateReady,prepareForRestart,
+  async prepareClose(){await initialization;if(mediaState.recording||mediaState.pendingPermission)await media.stopRecording();await media.settle();await writes;},
+  dispose(){disposed=true;recoveryEvents.abort();recoveryRoot.remove();unbind();delivery.dispose();media.dispose();editor.dispose();root.replaceChildren();}};
 }

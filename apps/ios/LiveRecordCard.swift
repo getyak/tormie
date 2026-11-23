@@ -114,18 +114,15 @@ struct LiveRecordRow: View {
       }
       if !showsFullText && (canExpand || expanded) {
         Button(expanded ? "Collapse" : "Show More") { setExpansion(!expanded) }
-          .font(.subheadline).foregroundStyle(liveGreen)
+          .font(.subheadline.weight(.medium)).foregroundStyle(liveVoiceTint)
           .frame(minHeight: 44, alignment: .leading)
           .buttonStyle(TormiePressStyle())
           .accessibilityIdentifier("record-expand-" + record.id)
       }
-    }.foregroundStyle(.primary).padding(.horizontal, 14).padding(.top, 2).padding(.bottom, 12)
+    }.foregroundStyle(.primary).padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 14)
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-      .background(colorScheme == .dark ? Color(.secondarySystemBackground) : Color(red: 0.969, green: 0.969, blue: 0.961), in: RoundedRectangle(cornerRadius: 16))
-      .overlay {
-        RoundedRectangle(cornerRadius: 16)
-          .stroke(Color(red: 0.90, green: 0.90, blue: 0.89), lineWidth: 0.5)
-      }.contentShape(RoundedRectangle(cornerRadius: 16))
+      .background(Color(colorScheme == .dark ? .secondarySystemBackground : .systemBackground), in: RoundedRectangle(cornerRadius: 16))
+      .contentShape(RoundedRectangle(cornerRadius: 16))
       .background(RecordSwipePriority(recordID: record.id, isActive: isActive,
         onHold: showsFullText || localActions != nil ? nil : focus, onAnchor: onRecordAnchor))
       .accessibilityElement(children: .contain)
@@ -189,11 +186,13 @@ struct LiveRecordRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("record-full-text")
     } else {
-    ExpandableRecordText(original: item.displayText, preview: item.preview, expanded: expanded,
-      overflows: $overflows, catalog: record.tags ?? [], onTag: { tag in
+    RecordTaggedText(text: expanded ? item.displayText : item.preview.text, sourceText: item.displayText,
+      catalog: record.tags ?? [], onTag: { tag in
         tagActivatedAt = ProcessInfo.processInfo.systemUptime
         selectTag(tag)
-      })
+      }, collapsedPreview: !expanded, onOverflow: item.preview.hasOmittedText ? nil : { overflows = $0 })
+      .font(.system(size: readingSize)).lineSpacing(4)
+      .frame(maxWidth: .infinity, alignment: .leading)
       // Only reading text waits for double-tap recognition. Sibling buttons,
       // menus and image previews retain their own native press/tap handling.
       .contentShape(Rectangle())
@@ -379,80 +378,5 @@ struct FocusedRecordView: View {
           .padding(.horizontal, 12).frame(minHeight: 48)
       }
     }.padding(.vertical, 4).contentShape(RoundedRectangle(cornerRadius: 16))
-  }
-}
-
-private struct ExpandableRecordText: View {
-  let original: String
-  let preview: RecordTextPreview
-  let expanded: Bool
-  @Binding var overflows: Bool
-  var catalog: [String]
-  var onTag: (String) -> Void
-  @ScaledMetric(relativeTo: .body) private var readingSize: CGFloat = 16
-  @State private var width: CGFloat = 0
-  @Environment(\.dynamicTypeSize) private var typeSize
-  var body: some View {
-    RecordTaggedText(text: expanded ? original : preview.text, sourceText: original, catalog: catalog, onTag: onTag)
-      .font(.system(size: readingSize)).lineSpacing(4)
-      .lineLimit(expanded ? nil : 6)
-      .fixedSize(horizontal: false, vertical: true)
-      .foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading)
-      .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { next in
-        width = next
-        measureOverflow()
-      }
-      .onChange(of: typeSize) { _, _ in measureOverflow() }
-      .onChange(of: preview) { _, _ in measureOverflow() }
-  }
-  private func measureOverflow() {
-    guard width > 0, !expanded else { return }
-    if preview.hasOmittedText { if !overflows { overflows = true }; return }
-    let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
-    let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 16), compatibleWith: traits)
-    let paragraph = NSMutableParagraphStyle()
-    paragraph.lineSpacing = 4
-    // Measure only a seventh line to detect six-line overflow. Long text
-    // already has an omission flag; neither path lays out a full original here.
-    let reading = RecordMarkdown.cardText(preview.text)
-    let measured = NSMutableAttributedString(string: String(reading.characters),
-      attributes: [.font: font, .paragraphStyle: paragraph])
-    var offset = 0
-    for run in reading.runs {
-      let length = String(reading[run.range].characters).utf16.count
-      let intent = run.inlinePresentationIntent ?? []
-      var face = font
-      if intent.contains(.code) { face = UIFont.monospacedSystemFont(ofSize: font.pointSize, weight: .regular) }
-      else {
-        var traits: UIFontDescriptor.SymbolicTraits = []
-        if intent.contains(.stronglyEmphasized) { traits.insert(.traitBold) }
-        if intent.contains(.emphasized) { traits.insert(.traitItalic) }
-        if let descriptor = font.fontDescriptor.withSymbolicTraits(traits) { face = UIFont(descriptor: descriptor, size: 0) }
-      }
-      measured.addAttribute(.font, value: face, range: NSRange(location: offset, length: length))
-      offset += length
-    }
-    let height = measured.boundingRect(
-      with: CGSize(width: width, height: font.lineHeight * 7 + 4 * 6),
-      options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height
-    let next = preview.hasOmittedText || height > font.lineHeight * 6 + 4 * 5 + 0.5
-    if overflows != next { overflows = next }
-  }
-  private var contentSizeCategory: UIContentSizeCategory {
-    switch typeSize {
-    case .xSmall: .extraSmall
-    case .small: .small
-    case .medium: .medium
-    case .large: .large
-    case .xLarge: .extraLarge
-    case .xxLarge: .extraExtraLarge
-    case .xxxLarge: .extraExtraExtraLarge
-    case .accessibility1: .accessibilityMedium
-    case .accessibility2: .accessibilityLarge
-    case .accessibility3: .accessibilityExtraLarge
-    case .accessibility4: .accessibilityExtraExtraLarge
-    case .accessibility5: .accessibilityExtraExtraExtraLarge
-    @unknown default: .large
-    }
   }
 }

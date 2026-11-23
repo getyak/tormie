@@ -1,3 +1,4 @@
+import { imagePreviewURL } from './api.mjs';
 import { SHARE_STYLES, SHARE_FORMATS, cardSettings, layoutCards, documentText, shareMetadata, shareTemplate, defaultShareStyle, shareJourney, shareFooterLayout, shareDisplayName, shareTagFont } from './share-core.mjs';
 
 const fontLoads = new Map(), readyFonts = new Set();
@@ -23,7 +24,20 @@ export function renderCard(canvas, document, options, pages, index) {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Image rendering is unavailable in this browser.');
   ctx.fillStyle = style.paper; ctx.fillRect(0, 0, g.width, g.height);
-  for (const image of page.images || []) ctx.drawImage(image.bitmap, image.x, image.y, image.width, image.height);
+  for (const image of page.images || []) {
+    if (image.bitmap) {
+      ctx.drawImage(image.bitmap, image.x, image.y, image.width, image.height);
+    } else {
+      ctx.fillStyle = style.accent;
+      ctx.globalAlpha = .12;
+      ctx.fillRect(image.x, image.y, image.width, image.height);
+      ctx.globalAlpha = 1;
+      ctx.font = '32px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`Photo ${image.number}`, image.x + image.width / 2, image.y + image.height / 2);
+    }
+  }
   if (style.margin) { ctx.fillStyle = '#cad4c5'; ctx.fillRect(104, page.lines[0]?.y ?? g.top, 3, 72); }
   ctx.textBaseline = 'top'; ctx.font = '500 28px -apple-system, BlinkMacSystemFont, sans-serif';
   ctx.fillStyle = style.accent;
@@ -89,25 +103,116 @@ export function renderCard(canvas, document, options, pages, index) {
   ctx.textAlign = 'left';
 }
 
-export async function readShareImage(asset, { signal, url, headers = {} } = {}) {
-  const limit = 8 * 1024 * 1024;
-  if (asset.size > limit) throw new Error('A photo is too large to prepare.');
-  const response = await fetch(url || '/api/v1/assets/' + encodeURIComponent(asset.id), { credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers, signal });
-  if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) throw new Error('A photo could not be loaded.');
-  if (Number(response.headers.get('content-length')) > limit) throw new Error('A photo is too large to prepare.');
-  const reader = response.body.getReader(), chunks = []; let size = 0;
-  try {
-    while (true) { const { done, value } = await reader.read(); if (done) break; size += value.byteLength; if (size > limit) throw new Error('A photo is too large to prepare.'); chunks.push(value); }
-  } finally { await reader.cancel().catch(() => {}); }
-  const blob = new Blob(chunks, { type: response.headers.get('content-type') });
-  let bitmap = await createImageBitmap(blob);
-  if (bitmap.width * bitmap.height > 40_000_000) { bitmap.close(); throw new Error('A photo is too large to prepare.'); }
-  if (Math.max(bitmap.width, bitmap.height) > 1800) {
-    const scale = 1800 / Math.max(bitmap.width, bitmap.height);
-    const smaller = await createImageBitmap(bitmap, { resizeWidth: Math.round(bitmap.width * scale), resizeHeight: Math.round(bitmap.height * scale), resizeQuality: 'high' });
-    bitmap.close(); bitmap = smaller;
+const SHARE_PHOTO_LIMIT = 8 * 1024 * 1024;
+const SHARE_PIXEL_LIMIT = 40_000_000;
+const SHARE_PHOTO_EDGE = 1800;
+const HEIF_TYPE = /^image\/(heic|heif)$/i;
+const RASTER_TYPE = /^image\/(jpeg|png|webp|gif|avif)$/i;
+
+async function readPhotoBytes(url, { signal, headers, isPreview }) {
+  const response = await fetch(url, { credentials: 'same-origin', cache: isPreview ? 'no-cache' : 'no-store', redirect: 'error', headers, signal });
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw Object.assign(new Error('The photo couldn’t load.'), { status: response.status });
   }
-  return { bitmap, width: bitmap.width, height: bitmap.height };
+  if (Number(response.headers.get('content-length')) > SHARE_PHOTO_LIMIT) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error('The photo is too large to prepare.');
+  }
+  const reader = response.body.getReader(), chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > SHARE_PHOTO_LIMIT) throw new Error('The photo is too large to prepare.');
+      chunks.push(value);
+    }
+  } finally { await reader.cancel().catch(() => {}); }
+  return new Blob(chunks, { type: response.headers.get('content-type')?.split(';')[0] || '' });
+}
+
+async function isHEIF(blob) {
+  const header = await blob.slice(0, 256).arrayBuffer();
+  if (header.byteLength < 16) return false;
+  const view = new DataView(header);
+  if (view.getUint32(4) !== 0x66747970) return false; // ISO BMFF file type box.
+  const length = view.getUint32(0);
+  if (length < 16 || length > blob.size || length % 4 !== 0) return false;
+  const brands = new Set(['heic', 'heix', 'heim', 'heis', 'mif1', 'msf1']);
+  const bytes = new Uint8Array(header);
+  for (let offset = 8; offset + 4 <= Math.min(length, header.byteLength); offset += 4) {
+    if (offset !== 12 && brands.has(String.fromCharCode(...bytes.subarray(offset, offset + 4)))) return true;
+  }
+  return false;
+}
+
+function sizedPhoto(image, width, height, { alwaysCopy = false } = {}) {
+  if (!width || !height || width * height > SHARE_PIXEL_LIMIT) throw new Error('The photo is too large to prepare.');
+  const scale = Math.min(1, SHARE_PHOTO_EDGE / Math.max(width, height));
+  if (!alwaysCopy && scale === 1) return { bitmap: image, width, height };
+  const canvas = window.document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const context = canvas.getContext('2d');
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return { bitmap: canvas, width: canvas.width, height: canvas.height };
+}
+
+async function decodeHEIF(blob, mime, signal) {
+  if (!await isHEIF(blob)) throw new Error('The photo couldn’t be decoded.');
+  signal?.throwIfAborted();
+  // The native WebKit image decoder also backs the Mac note's inline <img>.
+  const url = URL.createObjectURL(blob.slice(0, blob.size, mime)), image = new Image();
+  let abort;
+  try {
+    await new Promise((resolve, reject) => {
+      abort = () => reject(signal.reason);
+      signal?.addEventListener('abort', abort, { once: true });
+      image.onload = resolve;
+      image.onerror = () => reject(new Error('This device couldn’t decode the photo.'));
+      image.src = url;
+    });
+    signal?.throwIfAborted();
+    return sizedPhoto(image, image.naturalWidth, image.naturalHeight, { alwaysCopy: true });
+  } finally {
+    signal?.removeEventListener('abort', abort);
+    image.removeAttribute('src');
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function decodeRaster(blob, signal) {
+  if (!RASTER_TYPE.test(blob.type)) throw new Error('The photo couldn’t load.');
+  const bitmap = await createImageBitmap(blob);
+  let photo;
+  try {
+    signal?.throwIfAborted();
+    photo = sizedPhoto(bitmap, bitmap.width, bitmap.height);
+    return photo;
+  } finally {
+    if (photo?.bitmap !== bitmap) bitmap.close();
+  }
+}
+
+export async function readShareImage(asset, { signal, url, headers = {} } = {}) {
+  const original = url || '/api/v1/assets/' + encodeURIComponent(asset.id);
+  const heif = HEIF_TYPE.test(asset.mime);
+  const preview = (heif || RASTER_TYPE.test(asset.mime)) && imagePreviewURL(original, 1600);
+  if (preview) {
+    try {
+      return await decodeRaster(await readPhotoBytes(preview, { signal, headers, isPreview: true }), signal);
+    } catch (error) {
+      signal?.throwIfAborted();
+      if ([401, 403, 409].includes(error.status)) throw error;
+    }
+  }
+  if (asset.size > SHARE_PHOTO_LIMIT) throw new Error('The photo is too large to prepare.');
+  const blob = await readPhotoBytes(original, { signal, headers });
+  if (heif && (HEIF_TYPE.test(blob.type) || blob.type === 'application/octet-stream')) return decodeHEIF(blob, asset.mime, signal);
+  return decodeRaster(blob, signal);
 }
 
 const png = canvas => new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('The image could not be saved. Try again.')), 'image/png'));
@@ -122,7 +227,8 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   }
   const dialog = doc.createElement('dialog'); dialog.className = note ? 'share-studio share-note-studio' : 'share-studio'; dialog.setAttribute('aria-labelledby', 'shareStudioTitle');
   dialog.innerHTML = `<header class="share-heading"><h2 id="shareStudioTitle">Share</h2><button type="button" class="quiet-button" data-close aria-label="Close sharing">Done</button></header>
-    <div class="share-workspace"><section class="share-proof" aria-label="Card preview"><div class="share-canvas-scroll"><canvas role="img" aria-label="Selected words as a share card"></canvas></div>
+    <div class="share-workspace"><section class="share-proof" aria-label="Card preview"><div class="share-canvas-scroll"><canvas role="img" aria-label="${note?.images?.length ? 'Share card preview' : 'Selected words as a share card'}"></canvas></div>
+    <div class="share-photo-feedback" data-photo-feedback hidden><p data-photo-status role="status" class="share-scope"></p><ul data-photo-issues></ul><button type="button" class="quiet-button" data-text-only hidden>Continue without photos</button></div>
     ${note ? `<div class="share-paper-editor" hidden><textarea id="shareCardText" aria-label="Card text" placeholder="Write something for this card…" spellcheck="false"></textarea></div>
     <div class="share-preview-tools"><button type="button" class="quiet-button" data-reset-text hidden>Reset text</button>
     <button type="button" class="quiet-button" data-edit-text aria-controls="shareCardText">Edit text</button></div>` : ''}
@@ -133,9 +239,9 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     <details class="share-refinements"><summary>Customize</summary><div class="share-customize-grid"><label>Font<select data-font aria-label="Font"><option value="theme">Theme default</option><option value="serif">Serif</option><option value="sans">Sans serif</option><option value="mono">Mono</option><option value="cursive">Cursive</option></select></label><label>Alignment<select data-alignment aria-label="Alignment"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
     <label>Format<select data-format aria-label="Format"></select></label><div><label class="share-toggle"><input type="checkbox" data-auto-size checked>Automatic text size</label><label class="share-size-label">Text size<input type="range" min="32" max="72" step="2" value="48" data-size aria-label="Text size"></label></div>
     <label class="share-toggle" data-images-label hidden><input type="checkbox" data-images checked>Include photos</label>
-    <details class="share-details"><summary>Information</summary><label class="share-toggle"><input type="checkbox" data-date checked>Record date</label><label class="share-toggle"><input type="checkbox" data-time>Record time</label><label class="share-toggle"><input type="checkbox" data-count>Selection count</label><label class="share-toggle"><input type="checkbox" data-signature checked>Tormie signature</label><div data-journey-controls hidden><label class="share-toggle"><input type="checkbox" data-notes checked>Total notes</label><label class="share-toggle"><input type="checkbox" data-days checked>Days of notes</label><p class="share-scope">Calendar days since your earliest note, including the first day.</p><p data-stats-status role="status" class="share-scope"></p><button type="button" class="quiet-button" data-retry-stats hidden>Retry statistics</button></div><label class="share-toggle"><input type="checkbox" data-name>Show name</label><label>Display name<input type="text" data-display-name aria-label="Display name" maxlength="160" autocomplete="off"></label><p class="share-scope">Only the information enabled above is included.</p></details>
+    <details class="share-details"><summary>Information</summary><label class="share-toggle"><input type="checkbox" data-date checked>Record date</label><label class="share-toggle"><input type="checkbox" data-time>Record time</label><label class="share-toggle"><input type="checkbox" data-count>Selection count</label><label class="share-toggle"><input type="checkbox" data-signature checked>Tormie signature</label><div data-journey-controls hidden><label class="share-toggle"><input type="checkbox" data-notes>Total notes</label><label class="share-toggle"><input type="checkbox" data-days>Days of notes</label><p class="share-scope">Calendar days since your earliest note, including the first day.</p><p data-stats-status role="status" class="share-scope"></p><button type="button" class="quiet-button" data-retry-stats hidden>Retry statistics</button></div><label class="share-toggle"><input type="checkbox" data-name>Show name</label><label>Display name<input type="text" data-display-name aria-label="Display name" maxlength="160" autocomplete="off"></label><p class="share-scope">Only the information enabled above is included.</p></details>
     <details class="share-readable"><summary>${note ? 'Read original text' : 'Read selected text'}</summary><pre></pre></details></div></details>
-    <p data-status role="status" class="share-status"></p><button type="button" class="quiet-button" data-retry hidden>Retry photos</button><button type="button" class="quiet-button" data-text-only hidden>Share text only</button><button type="button" class="quiet-button" data-retry-preview hidden>Retry preview</button></section></div>
+    <p data-status role="status" class="share-status"></p><button type="button" class="quiet-button" data-retry-preview hidden>Retry preview</button></section></div>
     <footer class="share-actions"><details class="share-export-options"><summary>More ways</summary><div class="share-export-menu"><button class="quiet-button" data-save>Save image</button><button class="quiet-button" data-all hidden>Save all pages</button><button class="quiet-button" data-copy>Copy text</button></div></details><button class="solid-button" data-share>Share image</button></footer>`;
   doc.body.append(dialog);
   const $ = selector => dialog.querySelector(selector), canvas = $('canvas');
@@ -143,20 +249,73 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   const proof = $('.share-proof'), paperEditor = $('.share-paper-editor'), editText = $('[data-edit-text]');
   let composing = false, editing = false;
   let disposed = false, revision = 0, timer, busy = false, pages = [], index = 0, currentBlob = null, layoutDirty = false;
-  let options = { style: defaultShareStyle(document), font: 'theme', alignment: 'left', format: 'auto', textSize: 0, showsDate: true, showsTime: false, showsCount: false, showsSignature: true, includesImages: true, showsNotes: document.kind === 'note', showsDays: document.kind === 'note', showsName: false, displayName: '' };
-  const preferenceKey = ownerID ? 'tormie.share-information.v1:' + JSON.stringify([preferenceScope || location.origin, ownerID]) : null;
-  const informationFlags = ['showsDate','showsTime','showsCount','showsSignature','showsNotes','showsDays','showsName'];
+  let options = { style: defaultShareStyle(document), font: 'theme', alignment: 'left', format: 'auto', textSize: 0, showsDate: true, showsTime: false, showsCount: false, showsSignature: true, includesImages: true, showsNotes: false, showsDays: false, showsName: false, displayName: '' };
+  const preferenceScopeKey = ownerID ? JSON.stringify([preferenceScope || location.origin, ownerID]) : null;
+  const preferenceKey = preferenceScopeKey && 'tormie.share-information.v2:' + preferenceScopeKey;
+  const commonInformationFlags = ['showsDate','showsTime','showsCount','showsSignature','showsName'];
+  const informationFlags = [...commonInformationFlags, 'showsNotes', 'showsDays'];
   try {
-    const saved = preferenceKey && JSON.parse(localStorage.getItem(preferenceKey));
-    if (saved) { for (const key of informationFlags) if (typeof saved[key] === 'boolean') options[key] = saved[key]; options.displayName = shareDisplayName(saved.displayName); }
+    const current = preferenceKey && JSON.parse(localStorage.getItem(preferenceKey));
+    const legacy = !current && preferenceScopeKey && JSON.parse(localStorage.getItem('tormie.share-information.v1:' + preferenceScopeKey));
+    const saved = current || legacy;
+    if (saved) {
+      // V1 wrote the enabled totals whenever an unrelated preference changed.
+      for (const key of current ? informationFlags : commonInformationFlags) {
+        if (typeof saved[key] === 'boolean') options[key] = saved[key];
+      }
+      options.displayName = shareDisplayName(saved.displayName);
+    }
   } catch { /* Storage can be unavailable; sharing still works. */ }
   if (document.kind !== 'note') options.showsNotes = options.showsDays = false;
   const rememberInformation = () => {
     if (!preferenceKey || !alive()) return;
     try { const saved = JSON.parse(localStorage.getItem(preferenceKey) || '{}'); for (const key of informationFlags) if (document.kind === 'note' || !['showsNotes', 'showsDays'].includes(key)) saved[key] = options[key]; saved.displayName = shareDisplayName(options.displayName); localStorage.setItem(preferenceKey, JSON.stringify(saved)); } catch {}
   };
-  let loadingImages = false, imageError = false, loadingFont = false;
+  let loadingFont = false, activePhoto = null;
+  const photoQueue = [];
   const abort = new AbortController(), attachments = document.blocks.flatMap(block => block.images || []);
+  const photoFeedback = $('[data-photo-feedback]'), photoStatus = $('[data-photo-status]'), withoutPhotos = $('[data-text-only]');
+  const photosBlocked = () => options.includesImages && attachments.some(asset => !asset.excluded && !asset.bitmap);
+  const photoRows = attachments.map((asset, index) => {
+    asset.number = index + 1;
+    const row = doc.createElement('li'), label = doc.createElement('span');
+    const retry = doc.createElement('button'), remove = doc.createElement('button');
+    row.hidden = true;
+    retry.type = remove.type = 'button';
+    retry.className = remove.className = 'quiet-button';
+    retry.textContent = 'Retry'; retry.setAttribute('aria-label', `Retry photo ${asset.number}`);
+    remove.textContent = 'Remove from card'; remove.setAttribute('aria-label', `Remove photo ${asset.number} from card`);
+    retry.onclick = () => void prepareImages([asset]);
+    remove.onclick = () => {
+      asset.excluded = true;
+      if (activePhoto?.asset === asset) activePhoto.cancel();
+      update(true, true);
+      const next = photoRows.find(item => !item.row.hidden && !item.remove.disabled);
+      (next?.remove || ($('[data-share]').disabled ? $('[data-close]') : $('[data-share]'))).focus();
+    };
+    row.append(label, retry, remove);
+    $('[data-photo-issues]').append(row);
+    return { asset, row, label, retry, remove };
+  });
+  function photoControls() {
+    const pending = options.includesImages && attachments.some(asset => !asset.excluded && !asset.bitmap && !asset.failed);
+    let failed = 0;
+    for (const { asset, row, label, retry, remove } of photoRows) {
+      row.hidden = !options.includesImages || asset.excluded || (!asset.failed && activePhoto?.asset !== asset);
+      if (row.hidden) continue;
+      if (asset.failed) failed++;
+      const message = `Photo ${asset.number} of ${attachments.length} ${asset.failed ? 'couldn’t load.' : 'is preparing…'}`;
+      if (label.textContent !== message) label.textContent = message;
+      retry.hidden = !asset.failed;
+      retry.disabled = busy;
+      remove.disabled = busy;
+    }
+    photoFeedback.hidden = !pending && !failed;
+    const message = pending ? 'Preparing photos…' : failed ? 'Review the photos that couldn’t load before sharing.' : '';
+    if (photoStatus.textContent !== message) photoStatus.textContent = message;
+    withoutPhotos.hidden = !failed || !documentText(document).trim();
+    withoutPhotos.disabled = busy;
+  }
   $('[data-journey-controls]').hidden = document.kind !== 'note';
   $('[data-images-label]').hidden = !attachments.length;
   const urls = new Set(), revokeTimers = new Set();
@@ -277,8 +436,10 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   $('[data-auto-size]').onchange = event => { options.textSize = event.target.checked ? 0 : Number($('[data-size]').value); update(true); };
   for (const key of ['font', 'alignment']) $('[data-' + key + ']').onchange = event => { options[key] = event.target.value; update(true); };
   $('[data-images]').onchange = event => { options.includesImages = event.target.checked; update(true); };
-  $('[data-retry]').onclick = prepareImages;
-  $('[data-text-only]').onclick = () => { options.includesImages = false; $('[data-images]').checked = false; update(true); };
+  withoutPhotos.onclick = () => {
+    options.includesImages = false; $('[data-images]').checked = false; update(true);
+    $('[data-close]').focus();
+  };
   $('[data-retry-preview]').onclick = () => update(true);
   $('[data-format]').onchange = event => { options.format = event.target.value; update(true); };
   $('[data-size]').oninput = event => { options.textSize = Number(event.target.value); $('[data-auto-size]').checked = false; queueReflow(); };
@@ -292,7 +453,8 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   function applyStatistics(stats) {
     options.journeyStats = stats;
     $('[data-stats-status]').textContent = shareJourney(stats, { showsNotes: true, showsDays: true });
-    update(true);
+    if (options.showsNotes || options.showsDays) update(true);
+    else controls();
   }
   async function prepareStatistics() {
     if (!note || statsLoading || !alive()) return;
@@ -313,7 +475,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   $('[data-previous]').onclick = () => { index--; preview.scrollTop = 0; update(); };
   $('[data-next]').onclick = () => { index++; preview.scrollTop = 0; update(); };
   function controls() {
-    for (const action of dialog.querySelectorAll('.share-actions button:not([data-copy])')) action.disabled = editing || busy || loadingFont || (loadingImages && options.includesImages) || (imageError && options.includesImages) || !pages.length || !currentBlob;
+    for (const action of dialog.querySelectorAll('.share-actions button:not([data-copy])')) action.disabled = editing || busy || loadingFont || photosBlocked() || !pages.length || !currentBlob;
     $('[data-copy]').disabled = composing || !documentText(document).trim();
     if (editor) {
       editor.readOnly = busy;
@@ -322,16 +484,16 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     }
     $('[data-previous]').disabled = busy || composing || layoutDirty || loadingFont || index === 0;
     $('[data-next]').disabled = busy || composing || layoutDirty || loadingFont || index + 1 >= pages.length;
-    for (const input of dialog.querySelectorAll('.share-settings input, .share-settings select, .share-style, [data-retry], [data-retry-preview], [data-retry-stats], [data-text-only]')) input.disabled = busy;
+    for (const input of dialog.querySelectorAll('.share-settings input, .share-settings select, .share-style, [data-retry-preview], [data-retry-stats]')) input.disabled = busy;
+    photoControls();
   }
-  function update(reflow = false) {
+  function update(reflow = false, keepPage = false) {
     if (!alive()) { dispose(); return; }
     if (composing) return;
     try {
       revision++; clearTimeout(timer);
       currentBlob = null; controls();
       $('[data-retry-preview]').hidden = true;
-      $('[data-text-only]').hidden = !imageError || !options.includesImages || !documentText(document).trim();
       for (const button of dialog.querySelectorAll('[data-style]')) button.setAttribute('aria-pressed', String(button.dataset.style === options.style));
       const selectedStyle = shareTemplate(options.style, options.font);
       const geometry = cardSettings(options, document);
@@ -345,7 +507,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
         loadingFont = true; currentBlob = null; controls(); status('Preparing template…');
         const requestedRevision = revision;
         void prepareShareTemplate(selectedStyle.id, options.font).then(() => {
-          if (alive() && revision === requestedRevision) { loadingFont = false; update(true); }
+          if (alive() && revision === requestedRevision) { loadingFont = false; update(true, keepPage); }
         }).catch(() => { if (alive() && revision === requestedRevision) { loadingFont = false; $('[data-retry-preview]').hidden = false; status('Template font didn’t load. Choose another template or select this one to retry.'); controls(); } });
         return;
       }
@@ -354,7 +516,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
         const ctx = canvas.getContext('2d'); if (!ctx) throw new Error('Image rendering is unavailable.');
         ctx.font = geometry.font;
         const hasText = documentText(document).trim();
-        const hasPhotos = options.includesImages && attachments.some(asset => asset.bitmap);
+        const hasPhotos = options.includesImages && attachments.some(asset => !asset.excluded);
         const measureTag = value => {
           ctx.font = shareTagFont(geometry);
           const width = ctx.measureText(value).width;
@@ -362,13 +524,14 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
           return width;
         };
         pages = hasText || hasPhotos ? layoutCards(document, options, value => ctx.measureText(value).width, measureTag) : [];
-        index = 0; layoutDirty = false;
+        index = keepPage ? Math.min(index, Math.max(0, pages.length - 1)) : 0;
+        layoutDirty = false;
       }
       $('[data-all]').hidden = pages.length < 2;
       if (!pages.length) {
         canvas.width = canvas.height = 1;
         previewMode();
-        status(loadingImages ? 'Preparing photos…' : imageError && options.includesImages ? 'Photos didn’t load. Retry photos or add card text.' : 'Add text or include photos to make a share card.');
+        status('Add text or include photos to make a share card.');
         controls();
         return;
       }
@@ -376,14 +539,14 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
       renderCard(canvas, document, options, pages, index);
       currentBlob = null;
       const encodingRevision = revision;
-      png(canvas).then(blob => {
+      if (!photosBlocked()) png(canvas).then(blob => {
         if (!alive() || revision !== encodingRevision) return;
         currentBlob = blob; controls();
       }).catch(error => { if (alive() && revision === encodingRevision) { $('[data-retry-preview]').hidden = false; status(error.message); controls(); } });
       previewMode();
       $('.share-pages output').textContent = `${index + 1} / ${pages.length}`;
       $('[data-all]').textContent = `Save all ${pages.length} pages`;
-      status(loadingImages && options.includesImages ? 'Preparing photos…' : imageError && options.includesImages ? 'Photos didn’t load. Retry or turn off Include photos to share text only.' : ''); controls();
+      status(''); controls();
     } catch (error) { pages = []; currentBlob = null; $('[data-retry-preview]').hidden = false; controls(); status(error.message + ' Change a style or format to try again.'); }
   }
   function download(blob, page) {
@@ -394,7 +557,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   }
   async function exportImage({ share = false, all = false } = {}) {
     if (!alive()) { dispose(); return; }
-    if (editing || busy || loadingFont || (loadingImages && options.includesImages) || (imageError && options.includesImages) || !pages.length || !currentBlob) return;
+    if (editing || busy || loadingFont || photosBlocked() || !pages.length || !currentBlob) return;
     busy = true; controls(); const expected = revision;
     const output = all ? doc.createElement('canvas') : canvas;
     try {
@@ -433,18 +596,34 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     try { await navigator.clipboard.writeText(documentText(document)); status('Copied selected text.'); }
     catch { status(note ? 'Copy didn’t finish. Select and copy the card text directly.' : 'Copy didn’t finish. Open Read selected text to copy your words.'); }
   };
-  async function prepareImages() {
-    if (!alive() || loadingImages) return;
-    loadingImages = true; imageError = false; controls(); status('Preparing photos…');
-    try {
-      for (const asset of attachments) {
-        if (asset.bitmap) continue;
-        const loaded = await loadImage(asset, { signal: abort.signal });
-        if (!alive()) { loaded.bitmap?.close?.(); return; }
-        Object.assign(asset, loaded);
+  async function prepareImages(selected = attachments) {
+    if (!alive()) return;
+    for (const asset of selected) asset.failed = false;
+    photoQueue.unshift(...selected);
+    if (options.includesImages) update(true, true);
+    if (activePhoto) return;
+    while (photoQueue.length && alive()) {
+      const asset = photoQueue.shift();
+      if (asset.bitmap || asset.excluded) continue;
+      const request = new AbortController(), cancel = () => request.abort();
+      activePhoto = { asset, cancel };
+      controls();
+      abort.signal.addEventListener('abort', cancel, { once: true });
+      const photoTimer = setTimeout(cancel, 24_000);
+      try {
+        const loaded = await loadImage(asset, { signal: request.signal });
+        if (alive() && !asset.excluded) Object.assign(asset, loaded);
+        else loaded.bitmap?.close?.();
+      } catch {
+        if (alive() && !asset.excluded) asset.failed = true;
+      } finally {
+        clearTimeout(photoTimer);
+        abort.signal.removeEventListener('abort', cancel);
+        activePhoto = null;
       }
-    } catch { if (alive()) imageError = true; }
-    finally { if (alive()) { loadingImages = false; $('[data-retry]').hidden = !imageError; if (options.includesImages) update(true); else controls(); } }
+      if (alive() && options.includesImages && !asset.excluded) update(true, true);
+    }
+    if (alive()) controls();
   }
   if (!hasContent) {
     $('.share-proof').textContent = 'This selection has no text to turn into a card. Add text or create a transcript first. Original media can be exported from its original and versions view.';

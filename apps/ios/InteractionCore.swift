@@ -14,13 +14,11 @@ enum LatestScrollThreshold {
  }
 }
 
-/// Only the two floating chrome views read this state. The record list and page
-/// controller receive the reference without observing collapse transitions.
+/// Only the floating header reads this state. The record list and pager do
+/// not observe header collapse transitions.
 @MainActor @Observable final class ReadingChromeState {
- private(set) var dockCollapsed = false
  private(set) var headerCollapsed = false
- func update(dock: Bool, header: Bool) {
-  if dockCollapsed != dock { dockCollapsed = dock }
+ func update(header: Bool) {
   if headerCollapsed != header { headerCollapsed = header }
  }
 }

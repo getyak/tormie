@@ -1,5 +1,11 @@
 # Tormie design baseline
 
+## iPhone Memo reading and capture
+
+Give original text the strongest contrast. Use white note cards on a warm neutral field in Light Mode and system surfaces in Dark Mode. Keep the 16 pt Dynamic Type-scaled body, 4 pt line spacing and leading alignment for mixed-script text. Add a compact paragraph gap between prose blocks and list items. Keep authored line breaks and rows within the same table closer together. Show More and Collapse are inline actions after the text.
+
+The Notes capture bar occupies its own space below the scrolling viewport. Keep all three configured shortcuts visible at rest and during scrolling, with short labels and touch targets of at least 44 pt. Use sage for Voice and keep the same touch target through recording, with the recording controls opening above the bar. The Tormie header retains its separate scroll behavior. This supersedes the earlier floating and collapsing capture dock for the signed-in Notes page.
+
 The Agent shortcuts in the signed-in desktop sidebar show Tormie and up to two unambiguous, available Mac contacts. The Mac app takes those contacts from its local desk. Web uses the account's current Mac presence. More → Agents opens the complete account roster. Shortcuts inspect a profile first. Use Continue in Agent Space or Open local conversation in a Mac profile to start chatting. Web, Mac, and iPhone share Tormie and runtime artwork, with initials for account Agents that have no runtime portrait.
 
 The November 21 conversation design separates Reference and Discuss in the account workspace. Reference adds an unsent note chip to the current composer. Discuss opens its exact version, with a choice to pin a newer version in an existing discussion or start a separate one on Send. Reply progress stays beside the original conversation, and completed note feedback can be quoted explicitly. See [continuous conversation and focused discussions](docs/superpowers/specs/2026-11-21-conversation-continuity.md).
@@ -44,6 +50,8 @@ Native Notes uses a semantic leading Reference action: in LTR, a rightward card 
 The November 14 Web/Mac refinement uses bundled Cursive Latin and the existing Chinese handwriting face on Letter and Field notes. Copy text stays available independently of image preparation; image export requires the latest encoded preview, with an explicit retry after font or PNG failure. See [the scoped design](docs/superpowers/specs/2026-11-14-cursive-sharing-design.md). Native iPhone typography and distribution are separate.
 
 Sharing offers eight purpose-built templates: Paper, Book, Marker, Night, Letter, Field notes, Margin and Typewriter. The November 14 cross-platform refinement supersedes illustrated signatures and QR footers: use an icon-free, typographic composition with a small text colophon. Independent font/alignment controls and optional source date, source time and selection count belong to the studio. Count refers only to the shared records/messages, never an inferred account total. Letter and Field notes share bundled Latin cursive and Chinese handwriting faces on Web, Mac and iOS. Long cards retain complete text/photos and reading-width previews; the 12,000px bitmap budget starts another page. See [the current design](docs/superpowers/specs/2026-11-14-typographic-sharing-design.md). Source, installation and distribution evidence are separate.
+
+Desktop photo cards put the full image above its caption. Pending and failed attachments keep their place in the preview. Each unavailable photo can be retried or removed from the card before export. Note and day totals are opt-in under Information.
 
 Native capture uses three configurable actions, with text inside the dock rather than an extra keyboard control. Settings previews their arrangement; text opens a quiet, flexible editor and explicit voice entry starts recording directly. Existing-session inspection stays passive. See [the capture design](docs/superpowers/specs/2026-11-05-capture-buttons-design.md) and [verification limits](docs/capture-buttons-2026-11-05.md).
 

@@ -50,6 +50,16 @@ enum CaptureShortcut: String, CaseIterable, Identifiable {
     case .search: "Search records"
     }
   }
+  var barLabel: String {
+    switch self {
+    case .write: "Write"
+    case .voice: "Voice"
+    case .add: "Attach"
+    case .video: "Video"
+    case .conversation: "Chat"
+    case .search: "Search"
+    }
+  }
   var symbol: String {
     switch self {
     case .write: "keyboard"
