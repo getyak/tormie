@@ -2521,9 +2521,13 @@ import XCTest
     expand.tap(); waitLabel(expand, "Show More")
     app.terminate()
 
-    launch(dark: true, accessibility: true, composerVoice: true, requireFirstFixture: false, resetCaptureShortcuts: true)
+    launch(dark: true, accessibility: true, requireFirstFixture: false, resetCaptureShortcuts: true)
     assertSeparatedViewport()
     snapshot("memo-dark-large-text")
+    app.terminate()
+
+    launch(dark: true, accessibility: true, composerVoice: true, requireFirstFixture: false, resetCaptureShortcuts: true)
+    assertSeparatedViewport()
     let voice = actions[1]
     let idleFrame = voice.frame
     let writeFrame = actions[0].frame

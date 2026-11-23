@@ -393,6 +393,7 @@ struct AccountWorkspace: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   @ScaledMetric(relativeTo: .subheadline) private var captureSymbolHeight: CGFloat = 20
+  private var headerInk: Color { colorScheme == .dark ? .primary : liveInk }
   private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
   private var canSuggestScreenshotShare: Bool {
     tab == 0 && store.identity != nil && !voiceActive && sheet == nil && editingRecord == nil
@@ -722,7 +723,7 @@ struct AccountWorkspace: View {
               .font(.subheadline.weight(.semibold)).lineLimit(1)
               .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             if tab == 1 { Image(systemName: "chevron.down").font(.caption2.weight(.semibold)) }
-          }.foregroundStyle(liveInk).padding(.horizontal, 12).frame(height: 34)
+          }.foregroundStyle(headerInk).padding(.horizontal, 12).frame(height: 34)
             .glassEffect(.regular.interactive(), in: .capsule)
             .padding(.vertical, 5).contentShape(Capsule())
         }.frame(minHeight: 44).buttonStyle(TormiePressStyle())
@@ -764,7 +765,7 @@ struct AccountWorkspace: View {
     stopVoiceForNavigation(); remindedRecord = next
   }
   private func headerSymbol(_ symbol: String) -> some View {
-    Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(liveInk)
+    Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(headerInk)
       .frame(width: 34, height: 34)
       .glassEffect(.regular.interactive(), in: .circle)
       .frame(width: 44, height: 44).contentShape(Rectangle())
