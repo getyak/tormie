@@ -1,6 +1,9 @@
 import Cocoa
 import WebKit
 import AuthenticationServices
+#if canImport(Sparkle)
+import Sparkle
+#endif
 
 final class WindowDragRegion: NSView {
     override var isOpaque: Bool { false }
@@ -8,6 +11,13 @@ final class WindowDragRegion: NSView {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate, ASWebAuthenticationPresentationContextProviding {
+    #if canImport(Sparkle)
+    var macUpdater: SPUStandardUpdaterController?
+    var pendingMacUpdate: (() -> Void)?
+    var preparingMacUpdate = false
+    var macUpdateMayInstallOnQuit = false
+    var macUpdateDeskPreparedAt: TimeInterval?
+    #endif
     var window: NSWindow!
     var webView: WKWebView!
     let nativeLifecycleSecret=UUID().uuidString+UUID().uuidString
@@ -76,6 +86,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About Tormie", action: #selector(about), keyEquivalent: "")
         appMenu.addItem(.separator())
+        let help = NSMenu(title: "Help")
+        addMacControls(to: appMenu, help: help)
         appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Tormie", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -95,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windowRoot.submenu = windowMenu; main.addItem(windowRoot)
         let helpRoot=NSMenuItem();helpRoot.title="Help"
-        let help=NSMenu(title:"Help");help.addItem(withTitle:"Welcome to Tormie",action:#selector(replayWelcome),keyEquivalent:"")
+        help.addItem(withTitle:"Welcome to Tormie",action:#selector(replayWelcome),keyEquivalent:"")
         help.addItem(withTitle:"Prepare for Reinstall…",action:#selector(prepareReinstall),keyEquivalent:"")
         helpRoot.submenu=help;main.addItem(helpRoot)
         NSApp.mainMenu = main; NSApp.windowsMenu = windowMenu
@@ -148,9 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     @objc func about() {
-        let alert = NSAlert(); alert.messageText = "Tormie"
-        alert.informativeText = "A macOS preview with your Tormie account, synchronized originals, named Pi Agents, real replies and verified local files. Pi replies and files stay on this Mac."
-        alert.runModal()
+        NSApp.orderFrontStandardAboutPanel(nil)
     }
 
     func startHelper() {
@@ -454,6 +464,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             else { decisionHandler(.cancel) }
         }
         else { if navigationAction.navigationType == .linkActivated && ["https", "http"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }; decisionHandler(.cancel) }
+    }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        #if canImport(Sparkle)
+        return macUpdateTerminationReply(sender)
+        #else
+        return .terminateNow
+        #endif
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) { authentication?.cancel(); activeShareSave?.cancel(nil); activeShare?.cancel(); activePicker?.cancel(nil); recordWindows.closeAll(); helper?.terminate() }

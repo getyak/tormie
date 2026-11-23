@@ -102,5 +102,17 @@ export function createDesktopCapture({root,host,onSaved=()=>{},onDiscuss=()=>{},
   void delivery.flush().catch(error=>announce(error.message));
   void refreshQueue();
  })().catch(error=>{announce('Draft recovery did not finish. Keep this editor open.');onError(error);});
- return {setAgents,ready:initialization,focus:()=>editor.focus(),flush:()=>delivery.flush().catch(error=>announce(error.message)),async prepareClose(){await initialization;if(mediaState.recording||mediaState.pendingPermission)await media.stopRecording();await media.settle();await writes;},dispose(){disposed=true;unbind();delivery.dispose();media.dispose();editor.dispose();root.replaceChildren();}};
+ function updateReady(){
+  return current()&&ready&&!composing&&!saving&&!mediaState.recording&&!mediaState.pendingPermission;
+ }
+ async function prepareForRestart(){
+  if(!updateReady())return false;
+  await media.settle();
+  await writes;
+  return updateReady()&&!media.attachments().some(item=>!item.durable);
+ }
+ return {setAgents,ready:initialization,focus:()=>editor.focus(),flush:()=>delivery.flush().catch(error=>announce(error.message)),
+  canRestart:updateReady,prepareForRestart,
+  async prepareClose(){await initialization;if(mediaState.recording||mediaState.pendingPermission)await media.stopRecording();await media.settle();await writes;},
+  dispose(){disposed=true;unbind();delivery.dispose();media.dispose();editor.dispose();root.replaceChildren();}};
 }

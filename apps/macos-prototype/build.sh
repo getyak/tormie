@@ -11,7 +11,20 @@ mkdir -p "$bundle_path/Contents/MacOS" "$bundle_path/Contents/Resources/prototyp
 "$node_path" "$source_root/package-runtime.mjs" "$bundle_path/Contents/Resources/runtime"
 "$node_path" "$source_root/package-scenes.mjs" "$bundle_path/Contents/Resources/prototype/web/vendor/three"
 "$node_path" "$source_root/package-editor.mjs" "$bundle_path/Contents/Resources/prototype/vendor/vditor"
-swiftc -swift-version 5 -O -framework Cocoa -framework WebKit -framework AuthenticationServices -framework CoreLocation -framework UserNotifications "$source_root/MacLifecycleActions.swift" "$source_root/InstallationLifecycle.swift" "$source_root/TormieMac.swift" "$source_root/ShareCardExport.swift" "$source_root/NativeWorkspaceServices.swift" "$source_root/RecordWindows.swift" -o "$bundle_path/Contents/MacOS/TormiePiPrototype"
+sparkle_flags=()
+if [[ -n "${TORMIE_SPARKLE_ROOT:-}${TORMIE_MAC_UPDATE_FEED:-}${TORMIE_MAC_UPDATE_PUBLIC_KEY:-}" ]]; then
+  : "${TORMIE_SPARKLE_ROOT:?Point to the pinned Sparkle distribution}"
+  : "${TORMIE_MAC_UPDATE_FEED:?Provide the release appcast URL}"
+  : "${TORMIE_MAC_UPDATE_PUBLIC_KEY:?Provide the release appcast public key}"
+  mkdir -p "$bundle_path/Contents/Frameworks"
+  /usr/bin/ditto "$TORMIE_SPARKLE_ROOT/Sparkle.framework" "$bundle_path/Contents/Frameworks/Sparkle.framework"
+  cp "$TORMIE_SPARKLE_ROOT/LICENSE" "$bundle_path/Contents/Resources/Sparkle-LICENSE.txt"
+  sparkle_flags=(-F "$TORMIE_SPARKLE_ROOT" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
+elif [[ -e "$bundle_path/Contents/Frameworks/Sparkle.framework" ]]; then
+  echo 'Use a clean build bundle when switching updater configurations.' >&2
+  exit 1
+fi
+swiftc -swift-version 5 -O ${sparkle_flags[@]+"${sparkle_flags[@]}"} -framework Cocoa -framework WebKit -framework AuthenticationServices -framework CoreLocation -framework UserNotifications "$source_root/MacLifecycleActions.swift" "$source_root/MacUpdates.swift" "$source_root/InstallationLifecycle.swift" "$source_root/TormieMac.swift" "$source_root/ShareCardExport.swift" "$source_root/NativeWorkspaceServices.swift" "$source_root/RecordWindows.swift" -o "$bundle_path/Contents/MacOS/TormiePiPrototype"
 swiftc -swift-version 5 -O -framework Security "$source_root/SessionVault.swift" -o "$bundle_path/Contents/Resources/TormieSessionVault"
 swiftc -swift-version 5 -O -parse-as-library -framework Cocoa "$source_root/UninstallHelper.swift" -o "$bundle_path/Contents/Resources/TormieUninstall"
 cp "$source_root/"*.mjs "$source_root/pi-guard.ts" "$bundle_path/Contents/Resources/prototype/"
@@ -63,6 +76,9 @@ if os.environ.get('TORMIE_SESSION_NAMESPACE'): runtime['sessionNamespace']=os.en
 with (bundle/'Contents/Info.plist').open('wb') as f:
     plistlib.dump({'CFBundleName':'Tormie','CFBundleDisplayName':'Tormie','CFBundleIconFile':'Tormie.icns','CFBundleExecutable':'TormiePiPrototype','CFBundleIdentifier':'com.cubxxw.tormie.pi-prototype','CFBundleURLTypes':[{'CFBundleURLName':'com.cubxxw.tormie.records','CFBundleURLSchemes':['tormie']}],'CFBundleVersion':os.environ.get('TORMIE_MAC_BUILD','3'),'CFBundleShortVersionString':os.environ.get('TORMIE_MAC_VERSION','0.2.0'),'CFBundlePackageType':'APPL','LSMinimumSystemVersion':'14.0','NSHighResolutionCapable':True,'NSMicrophoneUsageDescription':'Record original audio when you choose voice capture.','NSCameraUsageDescription':'Record original video when you choose video capture.','NSLocationUsageDescription':'Add your current location to a note when you choose to.','NSAppTransportSecurity':{'NSAllowsLocalNetworking':True}},f)
 PY
+if [[ ${#sparkle_flags[@]} -gt 0 ]]; then
+  python3 "$source_root/../../scripts/release/macos/configure_update.py" "$bundle_path"
+fi
 "$node_path" "$source_root/package-cli.mjs" "$bundle_path"
-codesign --force --deep --sign - "$bundle_path" >/dev/null 2>&1
+codesign --force --deep --preserve-metadata=entitlements --sign - "$bundle_path" >/dev/null 2>&1
 echo "$bundle_path"

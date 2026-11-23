@@ -5,6 +5,18 @@ from types import SimpleNamespace
 spec=importlib.util.spec_from_file_location('mac_release',Path(__file__).resolve().parents[1]/'macos.py')
 release=importlib.util.module_from_spec(spec);spec.loader.exec_module(release)
 class ReleaseTests(unittest.TestCase):
+ def test_updater_requires_an_https_feed_and_exact_ed25519_public_key(self):
+  import base64
+  public=base64.b64encode(bytes(range(32))).decode()
+  for feed,key in [('http://example.test/appcast.xml',public),('https://name@example.test/appcast.xml',public),('https://example.test/appcast.xml?channel=preview',public),('https://example.test/appcast.xml','not-a-key')]:
+   with self.subTest(feed=feed,key=key),self.assertRaises(ValueError):
+    release.update_info(feed,key)
+  expected=release.update_info('https://example.test/preview/appcast.xml',public)
+  self.assertTrue(expected['SURequireSignedFeed'])
+  self.assertEqual(expected['SUSignedFeedFailureExpirationInterval'],0)
+  self.assertTrue(expected['SUVerifyUpdateBeforeExtraction'])
+  self.assertFalse(expected['SUEnableAutomaticChecks'])
+  self.assertFalse(expected['SUAllowsAutomaticUpdates'])
  def test_dmg_uses_native_applications_alias_and_fixed_point_layout(self):
   s=release.dmg_settings(Path('/fixture/Tormie.app'),Path('/fixture/background.tiff'))
   self.assertEqual(s['symlinks'],{'Applications':'/Applications'})
