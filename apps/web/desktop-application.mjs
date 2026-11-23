@@ -29,7 +29,7 @@ export function createDesktopApplication(options){
   });
  }
  start();
- return {ready,open:async(...args)=>{await ready;if(current())return app?.open(...args);},navigate:async(...args)=>{await ready;if(current())return app?.navigate(...args);},setRecoveryCount(count){recoveryCount=count;app?.setRecoveryCount(count);},refresh:async()=>{await ready;if(current())return app?.refresh();},hostChanged(){app?.hostChanged();},prepareClose:()=>app?.prepareClose()||Promise.resolve(),dispose(){if(disposed)return;disposed=true;resolveReady();if(app)app.dispose();else if(displayed&&root.contains(displayed))root.replaceChildren();}};
+ return {ready,open:async(...args)=>{await ready;if(current())return app?.open(...args);},navigate:async(...args)=>{await ready;if(current())return app?.navigate(...args);},setRecoveryCount(count){recoveryCount=count;app?.setRecoveryCount(count);},refresh:async()=>{await ready;if(current())return app?.refresh();},hostChanged(){app?.hostChanged();},canRestart:()=>app?.canRestart()===true,prepareForRestart:()=>app?.prepareForRestart()||Promise.resolve(false),prepareClose:()=>app?.prepareClose()||Promise.resolve(),dispose(){if(disposed)return;disposed=true;resolveReady();if(app)app.dispose();else if(displayed&&root.contains(displayed))root.replaceChildren();}};
 }
 
 /** The account product has one DOM owner. Hosts supply authority, never markup. */
@@ -182,5 +182,8 @@ function mountDesktopApplication({root,host}){
  const params=new URLSearchParams(location.search),recordID=params.get('record'),version=Number(params.get('version'));
  const libraryLink=libraryRoute(location.search);
  if(libraryLink&&libraryAvailable())void ready.then(()=>navigate('library',libraryLink)).catch(report);else if(recordID&&Number.isSafeInteger(version)&&version>0)void ready.then(()=>open('records',{source:{record_id:recordID,version}}));else if(['chat','conversation','agent'].includes(params.get('view')))void ready.then(()=>open(params.get('view')==='agent'?'agent':'conversation'));
- return {ready,open,navigate,setRecoveryCount(count){if(current()){const button=nav.querySelector('[data-desktop-route="recovery"]');if(button)button.lastChild.textContent='Data on this device'+(count?' · '+count+' waiting':'');}},refresh:()=>notes.refresh(),hostChanged(){if(hostTimer||!current())return;hostTimer=setTimeout(()=>{hostTimer=null;if(current()){renderNavigation();void notes.refreshWork();capture.setAgents(host.captureAgents?.(agents)||agents.filter(agent=>agent.location!=='mac'));}},250);},async prepareClose(){await capture.prepareClose();await workspace.close();},dispose};
+ return {ready,open,navigate,setRecoveryCount(count){if(current()){const button=nav.querySelector('[data-desktop-route="recovery"]');if(button)button.lastChild.textContent='Data on this device'+(count?' · '+count+' waiting':'');}},refresh:()=>notes.refresh(),hostChanged(){if(hostTimer||!current())return;hostTimer=setTimeout(()=>{hostTimer=null;if(current()){renderNavigation();void notes.refreshWork();capture.setAgents(host.captureAgents?.(agents)||agents.filter(agent=>agent.location!=='mac'));}},250);},canRestart:()=>capture.canRestart(),async prepareForRestart(){
+  if(!await capture.prepareForRestart())return false;
+  return await workspace.close()&&capture.canRestart();
+ },async prepareClose(){await capture.prepareClose();await workspace.close();},dispose};
 }

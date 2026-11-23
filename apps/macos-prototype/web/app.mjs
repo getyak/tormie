@@ -154,6 +154,46 @@ async function prepareReinstallDraft(){
  if(owner!==cardOwner())throw new Error('The account changed. Reopen this Mac’s settings.');
  return {text,envelope};
 }
+if(native){
+ let composingInput=false,heldDesk=null,releaseTimer;
+ document.addEventListener('compositionstart',()=>{composingInput=true;},true);
+ document.addEventListener('compositionend',()=>{queueMicrotask(()=>{composingInput=false;});},true);
+ window.tormieReleaseUpdateDesk=()=>{
+  clearTimeout(releaseTimer);
+  if(heldDesk){heldDesk.root.inert=heldDesk.wasInert;heldDesk=null;}
+ };
+ window.tormiePrepareForUpdate=async()=>{
+  const owner=cardOwner(),status=app.state?.account?.status,root=$('#app');
+  const busy=()=>composingInput||composing||auth.busy||app.busy||app.captureSaving||app.mediaSaving||app.replySending
+   ||document.querySelector('.share-studio[open], .inline-editor, [data-focus-key="finish-recording"]');
+  if(!root||heldDesk||busy()||!['signed_in','signed_out','demo'].includes(status)
+    ||commonDesktop&&!commonDesktop.canRestart())return false;
+  heldDesk={root,wasInert:root.inert};root.inert=true;
+  releaseTimer=setTimeout(window.tormieReleaseUpdateDesk,15000);
+  const kept=heldDesk;
+  let ready=false;
+  try{
+   const before=await api('lifecycle/inventory');
+   if(owner!==cardOwner()||updateWorkPending(before))return false;
+   if(commonDesktop){if(!await commonDesktop.prepareForRestart())return false;}
+   else if(status!=='signed_out'){
+    const draft=await prepareReinstallDraft();
+    const result=await nativeRequest('reinstallPrepare',{draft});
+    if(result?.kept!==true)return false;
+   }
+   const after=await api('lifecycle/inventory');
+   ready=kept===heldDesk&&owner===cardOwner()&&!busy()&&!updateWorkPending(after);
+   return ready;
+  }finally{
+   if(!ready&&kept===heldDesk)window.tormieReleaseUpdateDesk();
+  }
+ };
+}
+function updateWorkPending(inventory){
+ if(inventory.inspectionAvailable===false)return false;
+ // Durable upload queues resume on launch. Active runs and unacknowledged work receipts need review.
+ return ['activeRuns','pendingReceipts'].some(key=>inventory[key]!==0);
+}
 async function openAccountWorkspace(kind,detail={}){try{return await accountWorkspace().open(kind,detail);}catch(error){toast(error.message);}}
 let unifiedSettings,deviceCapabilities;
 function openDeviceCapabilities(){deviceCapabilities?.dispose();deviceCapabilities=createDeviceCapabilities({request:api,getState:()=>app.state,onState:updateState,onBack:()=>void openUnifiedSettings()});deviceCapabilities.open();}

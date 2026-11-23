@@ -43,3 +43,24 @@ test('logout failure resumes a completed device revocation on retry',async()=>{c
 test('the previous service acknowledges an already-revoked same-session host without accepting mismatches',async()=>{
  for(const code of ['host_revoked','host_session_mismatch']){const f=fixture();try{f.account.signedInRequest=async()=>{throw Object.assign(new Error('synthetic service rejection'),{status:403,code});};const r=await f.api.handle('POST','/api/lifecycle/export',{destination:join(f.root,'desk')},f.context);if(code==='host_revoked')assert((await f.api.handle('POST','/api/lifecycle/reset',{receipt:r.receipt},f.context)).cleared);else{await assert.rejects(f.api.handle('POST','/api/lifecycle/reset',{receipt:r.receipt},f.context),/rejection/);assert(existsSync(f.directory));assert.equal(f.counts().logout,0);}}finally{rmSync(f.root,{recursive:true,force:true});}}
 });
+
+test('only the current native owner can reserve an idle desk for an update',async()=>{
+ const f=fixture();
+ try{
+  let held=false;
+  f.api.holdUpdate=()=>{if(held)return null;held=true;return 'synthetic-hold';};
+  f.api.releaseUpdate=token=>{if(token!=='synthetic-hold'||!held)return false;held=false;return true;};
+  const reserve=(context=f.context)=>f.api.handle('POST','/api/lifecycle/update-hold',{},context);
+  await assert.rejects(reserve({...f.context,native:false}),/Mac app/);
+  await assert.rejects(reserve({...f.context,epoch:f.context.epoch+1}),/workspace changed/);
+  f.store.data.runs.push({status:'running'});
+  await assert.rejects(reserve(),/Finish active work/);
+  assert.equal(held,false);
+  f.store.data.runs.length=0;
+  assert.deepEqual(await reserve(),{hold:'synthetic-hold'});
+  await assert.rejects(reserve(),/Finish active work/);
+  assert.deepEqual(await f.api.handle('POST','/api/lifecycle/update-release',{hold:'wrong-token'},f.context),{released:false});
+  assert.deepEqual(await f.api.handle('POST','/api/lifecycle/update-release',{hold:'synthetic-hold'},f.context),{released:true});
+  assert.equal(held,false);
+ }finally{rmSync(f.root,{recursive:true,force:true});}
+});

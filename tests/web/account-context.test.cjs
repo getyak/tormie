@@ -178,7 +178,8 @@ for (const code of ['user_context_required', 'user_context_mismatch']) test(code
 
 test('shared original inspection binds asset requests and legacy recovery download URLs to the current account', { timeout: 30000 }, async t => {
   const f = await fixture(t);
-  const assetRequests=[];f.page.on('request',request=>{if(/\/api\/v1\/assets\/[a-f\d-]+(?:\/preview)?$/.test(new URL(request.url()).pathname))assetRequests.push(request);});
+  // Lazy feed thumbnails can load while the explicit original viewer is opening.
+  const assetRequests=[];f.page.on('request',request=>{if(request.resourceType()!=='image'&&/\/api\/v1\/assets\/[a-f\d-]+(?:\/preview)?$/.test(new URL(request.url()).pathname))assetRequests.push(request);});
   await f.page.locator('[data-record="'+f.mediaRecord.id+'"]').locator('[data-card-menu]').click();
   await f.page.getByRole('menuitem',{name:'More',exact:true}).click();await f.page.getByRole('menuitem',{name:'Original and versions',exact:true}).click();
   await f.page.locator('.desktop-workspace-dialog').waitFor();

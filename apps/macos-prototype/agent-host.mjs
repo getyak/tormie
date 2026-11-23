@@ -62,7 +62,7 @@ export class AgentHost {
   start(){if(this.timer||this.closed)return;this.timer=setInterval(()=>{void this.tick();},this.pollMs);this.timer.unref?.();void this.tick();}
   close(){this.closed=true;clearInterval(this.timer);this.timer=null;}
   async tick(){
-    if(this.busy||this.closed||this.account.status!=='signed_in')return;
+    if(this.busy||this.closed||this.restartPaused||this.account.status!=='signed_in')return;
     const store=this.getStore(),epoch=this.account.epoch;if(!this.current(store,epoch)||store.data.agentHostRevoked)return;
     this.busy=true;
     try{
