@@ -902,7 +902,12 @@ struct AccountWorkspace: View {
     applyControls()
   }
   private func scrollGeometry(_ old: ReadingScrollMetrics, _ new: ReadingScrollMetrics) {
-    guard controls.reading, tab == 0, !voiceOver else { return }
+    guard tab == 0, !voiceOver else { return }
+    if new.offset.isFinite, new.offset < 20 {
+      restoreControls()
+      return
+    }
+    guard controls.reading else { return }
     guard let movement = new.movement(since: old) else {
       controls.header.resetTravel()
       return
