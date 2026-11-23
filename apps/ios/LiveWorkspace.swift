@@ -589,7 +589,7 @@ struct AccountWorkspace: View {
     .onChange(of: store.writingSessionID) { _, _ in
       recordShare = nil; focusedRecord = nil; focusedIdentity = nil
     }
-    .onDisappear { controls.restoreDock?.cancel(); voiceStartTask?.cancel(); voiceCapture.stop(); chatVoice.interrupt(); store.setChatVoiceActive(false) }
+    .onDisappear { voiceStartTask?.cancel(); voiceCapture.stop(); chatVoice.interrupt(); store.setChatVoiceActive(false) }
   }
   @ViewBuilder private func workspaceSheet(_ item: WorkspaceSheet) -> some View {
     switch item {
