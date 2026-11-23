@@ -2492,6 +2492,64 @@ import XCTest
     XCTAssertEqual(workspaceIdentity.value as? String, "Records", "Continue preserves the page that opened Space")
   }
 
+  func test60MemoReadingAndCaptureBar() {
+    control("memo-reading", [:])
+    let id = "61700000-0000-4000-8000-000000000001"
+    let expand = app.buttons["record-expand-" + id]
+    let list = app.collectionViews.firstMatch
+    let actions = ["capture-shortcut-write", "capture-direct-voice", "capture-shortcut-add"].map { app.buttons[$0] }
+    func assertSeparatedViewport() {
+      XCTAssertTrue(list.exists)
+      for action in actions {
+        XCTAssertTrue(action.isHittable)
+        XCTAssertGreaterThanOrEqual(action.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(action.frame.height, 44)
+        XCTAssertLessThanOrEqual(list.frame.maxY, action.frame.minY + 1)
+      }
+    }
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true)
+    XCTAssertTrue(expand.waitForExistence(timeout: 10))
+    snapshot("memo-collapsed")
+    expand.tap(); waitLabel(expand, "Collapse")
+    snapshot("memo-expanded")
+    assertSeparatedViewport()
+    list.swipeUp(velocity: .slow)
+    XCTAssertTrue(expand.isHittable)
+    XCTAssertLessThanOrEqual(expand.frame.maxY, actions[0].frame.minY + 1)
+    assertSeparatedViewport()
+    snapshot("memo-end")
+    expand.tap(); waitLabel(expand, "Show More")
+    app.terminate()
+
+    launch(dark: true, accessibility: true, composerVoice: true, requireFirstFixture: false, resetCaptureShortcuts: true)
+    assertSeparatedViewport()
+    snapshot("memo-dark-large-text")
+    let voice = actions[1]
+    let idleFrame = voice.frame
+    let writeFrame = actions[0].frame
+    voice.tap()
+    let cancel = app.buttons["capture-voice-cancel"]
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+    XCTAssertTrue(cancel.isHittable)
+    XCTAssertLessThanOrEqual(cancel.frame.maxY, voice.frame.minY)
+    XCTAssertEqual(voice.frame, idleFrame, "Recording keeps the initiating touch target in place")
+    snapshot("memo-dark-recording")
+    app.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: writeFrame.midX - app.frame.minX, dy: writeFrame.midY - app.frame.minY)).tap()
+    XCTAssertTrue(cancel.isHittable, "The Write slot cannot accidentally send an active recording")
+    cancel.tap()
+    XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+    assertSeparatedViewport()
+
+    let hold = actions[0].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    hold.press(forDuration: 0.5, thenDragTo: hold.withOffset(CGVector(dx: 0, dy: -116)),
+      withVelocity: .slow, thenHoldForDuration: 0.15)
+    XCTAssertTrue(app.staticTexts["Hands-free"].waitForExistence(timeout: 10),
+      "A side shortcut keeps tracking its original hold after the recording panel appears")
+    XCTAssertTrue(cancel.isHittable)
+    cancel.tap()
+  }
+
   func test23CaptureButtonsAndTextDraft() {
     launch(resetCaptureShortcuts: true)
     snapshot("capture-dock-before-assertion")

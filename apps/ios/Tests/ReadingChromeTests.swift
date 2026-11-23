@@ -17,31 +17,23 @@ private final class InvalidationCounter: @unchecked Sendable {
     }
     let chrome = ReadingChromeState()
     let workspaceInvalidations = InvalidationCounter()
-    let dockInvalidations = InvalidationCounter()
     let headerInvalidations = InvalidationCounter()
     withObservationTracking {
       // Passing the reference through the workspace must not subscribe it to chrome.
       _ = chrome
     } onChange: { workspaceInvalidations.increment() }
-    withObservationTracking { _ = chrome.dockCollapsed }
-      onChange: { dockInvalidations.increment() }
     withObservationTracking { _ = chrome.headerCollapsed }
       onChange: { headerInvalidations.increment() }
-    chrome.update(dock: true, header: false)
+    chrome.update(header: true)
     check(workspaceInvalidations.value == 0, "Collapsing chrome does not invalidate its workspace owner")
-    check(dockInvalidations.value == 1 && headerInvalidations.value == 0,
-      "Only the changed chrome surface is invalidated")
+    check(headerInvalidations.value == 1, "Only the header is invalidated")
     let duplicateInvalidations = InvalidationCounter()
-    withObservationTracking { _ = chrome.dockCollapsed }
+    withObservationTracking { _ = chrome.headerCollapsed }
       onChange: { duplicateInvalidations.increment() }
-    for _ in 0..<1000 { chrome.update(dock: true, header: false) }
+    for _ in 0..<1000 { chrome.update(header: true) }
     check(duplicateInvalidations.value == 0, "Repeated geometry cannot publish an unchanged chrome state")
-    chrome.update(dock: false, header: true)
-    check(!chrome.dockCollapsed && chrome.headerCollapsed,
-      "Restoring capture does not restore the hidden reading header")
-    chrome.update(dock: false, header: false)
-    check(!chrome.dockCollapsed && !chrome.headerCollapsed,
-      "Page changes restore both chrome surfaces")
+    chrome.update(header: false)
+    check(!chrome.headerCollapsed, "Page changes can restore the header")
     if failures > 0 { exit(1) }
   }
 }

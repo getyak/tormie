@@ -10,7 +10,13 @@ struct RecordTaggedText: View {
   var sourceText: String? = nil
   var catalog: [String] = []
   var onTag: ((String) -> Void)? = nil
+  var collapsedPreview: Bool = false
+  var onOverflow: ((Bool) -> Void)? = nil
+  @ScaledMetric(relativeTo: .body) private var paragraphGap: CGFloat = 5
+  @State private var textHeight: CGFloat = 0
+  @State private var probeHeight: CGFloat = 0
   @Environment(\.selectRecordTag) private var selectTag
+  private var previewOverflows: Bool { probeHeight > textHeight + 0.5 }
   private var presentation: (text: AttributedString, tags: [RecordTagSpan]) {
     var value = RecordMarkdown.cardText(text)
     let displayed = String(value.characters)
@@ -21,13 +27,37 @@ struct RecordTaggedText: View {
         let end = AttributedString.Index(source.upperBound, within: value),
         let url = RecordTags.url(for: span.tag) else { continue }
       value[start..<end].link = url
-      value[start..<end].foregroundColor = liveGreen
+      value[start..<end].foregroundColor = liveVoiceTint
     }
+    let gaps = value.runs.filter { $0[RecordMarkdown.ParagraphGap.self] == true }.map(\.range)
+    for range in gaps { value[range].lineHeight = .exact(points: paragraphGap) }
     return (value, tags)
   }
   var body: some View {
     let reading = presentation
-    Text(reading.text).tint(liveGreen)
+    let content = Text(reading.text)
+    content.tint(liveVoiceTint)
+      .multilineTextAlignment(.leading)
+      .lineLimit(collapsedPreview ? 6 : nil)
+      .fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+        if collapsedPreview { textHeight = height }
+      }
+      .background(alignment: .topLeading) {
+        if collapsedPreview && onOverflow != nil {
+          // Measure just one additional line with the actual SwiftUI font,
+          // wrapping and paragraph styles. The probe never sizes the card.
+          GeometryReader { geometry in
+            content.lineLimit(7).fixedSize(horizontal: false, vertical: true)
+              .frame(width: geometry.size.width, alignment: .leading)
+              .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { probeHeight = $0 }
+          }.hidden().accessibilityHidden(true).allowsHitTesting(false)
+        }
+      }
+      .onChange(of: previewOverflows) { _, next in
+        if collapsedPreview { onOverflow?(next) }
+      }
       .environment(\.openURL, OpenURLAction { url in
         guard let tag = RecordTags.tag(from: url) else {
           return ["https", "http", "mailto"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded

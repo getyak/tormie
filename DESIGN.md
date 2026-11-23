@@ -1,5 +1,11 @@
 # Tormie design baseline
 
+## iPhone Memo reading and capture
+
+Give original text the strongest contrast. Use white note cards on a warm neutral field in Light Mode and system surfaces in Dark Mode. Keep the 16 pt Dynamic Type-scaled body, 4 pt line spacing and leading alignment for mixed-script text. Add a compact paragraph gap between prose blocks and list items. Keep authored line breaks and rows within the same table closer together. Show More and Collapse are inline actions after the text.
+
+The Notes capture bar occupies its own space below the scrolling viewport. Keep all three configured shortcuts visible at rest and during scrolling, with short labels and touch targets of at least 44 pt. Use sage for Voice and keep the same touch target through recording, with the recording controls opening above the bar. The Tormie header retains its separate scroll behavior. This supersedes the earlier floating and collapsing capture dock for the signed-in Notes page.
+
 The Agent shortcuts in the signed-in desktop sidebar show Tormie and up to two unambiguous, available Mac contacts. The Mac app takes those contacts from its local desk. Web uses the account's current Mac presence. More → Agents opens the complete account roster. Shortcuts inspect a profile first. Use Continue in Agent Space or Open local conversation in a Mac profile to start chatting. Web, Mac, and iPhone share Tormie and runtime artwork, with initials for account Agents that have no runtime portrait.
 
 The November 21 conversation design separates Reference and Discuss in the account workspace. Reference adds an unsent note chip to the current composer. Discuss opens its exact version, with a choice to pin a newer version in an existing discussion or start a separate one on Send. Reply progress stays beside the original conversation, and completed note feedback can be quoted explicitly. See [continuous conversation and focused discussions](docs/superpowers/specs/2026-11-21-conversation-continuity.md).

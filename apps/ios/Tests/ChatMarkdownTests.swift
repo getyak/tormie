@@ -50,8 +50,14 @@ import Foundation
     let paragraphBytes = Data(paragraphs.utf8)
     check(String(RecordMarkdown.cardText(paragraphs).characters) == "第一段第一行\n第一段第二行\n\n第二段\n下一行",
       "Record reading preserves authored line breaks and blank paragraph boundaries")
-    check(String(RecordMarkdown.cardText("- First\n- Second").characters) == "• First\n• Second",
-      "Adjacent list items keep compact spacing")
+    let memo = RecordMarkdown.cardText("1. 定义 evaluation objective\n2. 保留 **judgment** 的证据\n3. 检查结果")
+    check(String(memo.characters) == "1. 定义 evaluation objective\n\n2. 保留 judgment 的证据\n\n3. 检查结果",
+      "Mixed-language list items keep their text and gain visual boundaries")
+    check(memo.runs.filter { $0[RecordMarkdown.ParagraphGap.self] == true }.count == 2,
+      "Only list-item boundaries carry a paragraph gap")
+    let importedMemo = RecordMarkdown.cardText("1、评估目标\n补充说明\n２）收集证据\n3．作出判断")
+    check(String(importedMemo.characters) == "1、评估目标\n补充说明\n\n２）收集证据\n\n3．作出判断",
+      "Imported full-width list markers keep their original characters and standalone line breaks")
     check(Data(paragraphs.utf8) == paragraphBytes, "Reading leaves the original bytes intact")
     let card = RecordMarkdown.cardText("# Heading\n\n**Strong** and `code`\n\n- [x] Done\n\n| A | B |\n| --- | --- |\n| c | d |")
     let cardWords = String(card.characters)
