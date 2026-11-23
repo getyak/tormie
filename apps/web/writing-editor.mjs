@@ -1,5 +1,60 @@
 const capturePlaceholder = 'What’s on your mind?';
 
+function hasListContent(node) {
+  return node.textContent.replace(/[\u200b\ufeff]/g, '').trim() ||
+    node.querySelector('ul, ol, img, audio, video, iframe, svg, math, hr, pre, table, input:not([type=checkbox])');
+}
+
+// WebKit can insert a paragraph inside a loose list item on Return. Handle
+// the tail explicitly while leaving splits within the text to Vditor.
+function returnAtListEnd(root, vditor, event) {
+  const selection = root.ownerDocument.getSelection();
+  if (!selection?.isCollapsed || !root.contains(selection.anchorNode)) return false;
+  const anchor = selection.anchorNode;
+  const element = anchor.nodeType === Node.ELEMENT_NODE ? anchor : anchor.parentElement;
+  const item = element.closest('li');
+  if (!item || item.nextElementSibling || element.closest('.vditor-ir__marker')) return false;
+  const list = item.parentElement;
+  const tail = selection.getRangeAt(0).cloneRange();
+  tail.setEnd(item, item.childNodes.length);
+  const suffix = tail.cloneContents();
+  suffix.querySelectorAll('.vditor-ir__marker').forEach(marker => marker.remove());
+  if (hasListContent(suffix)) return false;
+
+  const paragraph = element.closest('p');
+  const trailingParagraph = paragraph?.parentElement === item && !paragraph.nextElementSibling;
+  const emptyItem = !hasListContent(item);
+  const emptyParagraph = trailingParagraph && !hasListContent(paragraph);
+  let outerList = list;
+  while (outerList.parentElement?.matches('li') && !outerList.nextElementSibling && !outerList.parentElement.nextElementSibling) {
+    outerList = outerList.parentElement.parentElement;
+  }
+  const exit = (emptyItem || emptyParagraph) && outerList.parentElement === root;
+  if (!exit && (!trailingParagraph || emptyParagraph || item.classList.contains('vditor-task'))) return false;
+
+  const blank = root.ownerDocument.createElement('p');
+  blank.append(root.ownerDocument.createElement('br'));
+  event.preventDefault();
+  event.stopPropagation();
+  vditor.undo.addToUndoStack(vditor);
+  if (exit) {
+    blank.dataset.block = '0';
+    outerList.after(blank);
+    if (emptyItem) {
+      item.remove();
+      if (!list.querySelector('li')) list.remove();
+    } else paragraph.remove();
+  } else {
+    const next = root.ownerDocument.createElement('li');
+    if (item.hasAttribute('data-marker')) next.dataset.marker = item.dataset.marker;
+    next.append(blank);
+    item.after(next);
+  }
+  selection.collapse(blank, 0);
+  vditor.undo.addToUndoStack(vditor);
+  return true;
+}
+
 // One editor per account epoch. Application renders move this node, not its document.
 export function createCaptureEditor({ owner, change, save, modeChanged, authored = () => {}, inputID = 'capture', accessibilityName = 'New record' }) {
   let session;
@@ -119,6 +174,13 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
       });
       host.addEventListener('keydown', event => {
         if (!owned(current) || !host.isConnected || event.isComposing || event.keyCode === 229) return;
+        if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey &&
+            current.ready && !current.source && !current.composing &&
+            returnAtListEnd(editable(current), current.live.vditor, event)) {
+          notify(current);
+          authoredInput(current, {inputType:'insertParagraph'});
+          return;
+        }
         if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
           event.preventDefault(); event.stopPropagation(); notify(current); save();
         }

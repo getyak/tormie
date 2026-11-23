@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync,rmSync,copyFileSync,chmodSync } from 'node:fs';
+import { mkdtempSync,rmSync,copyFileSync,chmodSync,readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
+import { createHash,randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createApplication } from '../../../server/http.mjs';
 import { configuration } from '../../../server/config.mjs';
@@ -13,7 +13,16 @@ import { LocalStore } from '../local-store.mjs';
 
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 test('real helper card endpoints preserve exact sources, pin all paging, safe shared deletion and workspace isolation',{timeout:60000},async t=>{
- const directory=mkdtempSync(join(tmpdir(),'tormie-card-http-'));const app=createApplication({config:configuration({TORMIE_DATA_DIR:join(directory,'service')})});let loseDeleteResponse=false,oldService=false,holdSync=false,omitMutationSeq=false;const service=createServer((req,res)=>{if(holdSync&&req.url.startsWith('/api/v1/sync?')){res.writeHead(503,{'content-type':'application/json'});res.end(JSON.stringify({error:{code:'synthetic_offline'}}));return;}if(oldService&&req.url==='/api/v1/config'){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({auth:{providers:{email:true}},capabilities:{}}));return;}if(loseDeleteResponse&&req.method==='DELETE'){loseDeleteResponse=false;holdSync=true;res.end=()=>res.destroy();}if(omitMutationSeq&&(req.method==='DELETE'||req.url.endsWith('/restore'))){const end=res.end.bind(res);res.end=(bytes,...args)=>{try{const body=JSON.parse(bytes);delete body.sync_seq;bytes=JSON.stringify(body);}catch{}return end(bytes,...args);};}return app.handle(req,res);});await new Promise(r=>service.listen(0,'127.0.0.1',r));
+ const directory=mkdtempSync(join(tmpdir(),'tormie-card-http-'));const app=createApplication({config:configuration({TORMIE_DATA_DIR:join(directory,'service')})});let loseDeleteResponse=false,oldService=false,holdSync=false,omitMutationSeq=false,holdCapture=false;
+ const uploadStarted=Promise.withResolvers(),uploadReleased=Promise.withResolvers();t.after(uploadReleased.resolve);
+ const service=createServer(async(req,res)=>{
+  if(holdCapture&&req.method==='POST'&&req.url==='/api/v1/records'){uploadStarted.resolve();await uploadReleased.promise;}
+  if(holdSync&&req.url.startsWith('/api/v1/sync?')){res.writeHead(503,{'content-type':'application/json'});res.end(JSON.stringify({error:{code:'synthetic_offline'}}));return;}
+  if(oldService&&req.url==='/api/v1/config'){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({auth:{providers:{email:true}},capabilities:{}}));return;}
+  if(loseDeleteResponse&&req.method==='DELETE'){loseDeleteResponse=false;holdSync=true;res.end=()=>res.destroy();}
+  if(omitMutationSeq&&(req.method==='DELETE'||req.url.endsWith('/restore'))){const end=res.end.bind(res);res.end=(bytes,...args)=>{try{const body=JSON.parse(bytes);delete body.sync_seq;bytes=JSON.stringify(body);}catch{}return end(bytes,...args);};}
+  return app.handle(req,res);
+ });await new Promise(r=>service.listen(0,'127.0.0.1',r));
  const user=app.store.createUser('synthetic-card@example.test','synthetic-pass');const record=app.store.createRecord(user.id,{text:'  Shared original #books\n',meta:{source:'synthetic-test'}},'shared-create');app.store.updateRecord(user.id,record.id,{text:'Shared latest #books',expected_version:1},'shared-edit');
  const local=new LocalStore(join(directory,'data'),{seed:false});local.data.records=Array.from({length:145},(_,i)=>({id:randomUUID(),text:'Synthetic card '+i+' #books',version:1,versions:[],synthetic:true,createdAt:new Date(2000000000000-i*1000).toISOString()}));local.save();const first=local.data.records[0],last=local.data.records.at(-1);
  const fake=join(directory,'pi'),vault=join(directory,'vault');for(const [name,path] of [['fake-pi.mjs',fake],['fixture-vault.mjs',vault]]){copyFileSync(new URL('./'+name,import.meta.url),path);chmodSync(path,0o700);}
@@ -39,8 +48,30 @@ test('real helper card endpoints preserve exact sources, pin all paging, safe sh
  for(let i=0;i<100;i++){const state=await request('/api/state');if(state.value.account.syncStatus==='synced')break;await pause(20);}
  assert.equal((await request('/api/records/'+last.id+'/pin','PUT',{pinned:false,expectedVersion:1},oldOwner)).status,409);
  const shared=await request('/api/records/'+record.id+'/card?version=1');assert.equal(shared.status,200);assert.equal(shared.value.record.text,record.text);assert.equal(shared.value.record.version,1);assert.equal(shared.value.latestVersion,2);assert.equal(shared.value.canDeleteFromAccount,true);assert.deepEqual(shared.value.record.meta,record.meta);assert.equal(shared.value.pinned,false);
- const sharedCapture={text:'Synthetic account capture receipt',receipt:'account-durable-capture',reception:'none'},sharedCreated=await request('/api/records','POST',sharedCapture);assert.equal(sharedCreated.status,200);const sharedCaptureID=sharedCreated.value.recordId;
- for(let i=0;i<100;i++){const state=await request('/api/state');if(state.value.records.find(item=>item.id===sharedCaptureID)?.syncState==='synced')break;await pause(25);}
+ const sharedCapture={text:'Synthetic account capture receipt',receipt:'account-durable-capture',reception:'none'};
+ holdCapture=true;
+ const sharedCreated=await request('/api/records?receipt=local','POST',sharedCapture);
+ assert.equal(sharedCreated.status,200);
+ assert.equal(sharedCreated.value.state,undefined);
+ const sharedCaptureID=sharedCreated.value.recordId;
+ assert.deepEqual([sharedCreated.value.record.id,sharedCreated.value.record.text,sharedCreated.value.record.syncState],[sharedCaptureID,sharedCapture.text,'pending']);
+ await uploadStarted.promise;
+ const secondCapture={text:'Synthetic note during a held upload',receipt:'second-durable-capture',reception:'none'};
+ const secondCreated=await request('/api/records?receipt=local','POST',secondCapture);
+ assert.equal(secondCreated.status,200);
+ assert.equal(secondCreated.value.record.syncState,'pending');
+ assert.equal((await request('/api/records?receipt=local','POST',sharedCapture)).value.recordId,sharedCaptureID);
+ const cacheKey=createHash('sha256').update(account.origin+'\n'+user.id).digest('hex');
+ const disk=JSON.parse(readFileSync(join(directory,'data','accounts',cacheKey,'workspace.json'),'utf8'));
+ assert.deepEqual(disk.outbox.map(item=>item.payload.text),[sharedCapture.text,secondCapture.text]);
+ holdCapture=false;uploadReleased.resolve();
+ const expectedSynced=new Set([sharedCaptureID,secondCreated.value.recordId]);
+ for(let i=0;i<240&&expectedSynced.size;i++){
+  const state=await request('/api/state');
+  for(const item of state.value.records)if(item.syncState==='synced')expectedSynced.delete(item.id);
+  if(expectedSynced.size)await pause(25);
+ }
+ assert.equal(expectedSynced.size,0,'both local receipts sync in the background');
  assert.equal((await request('/api/records','POST',sharedCapture)).value.recordId,sharedCaptureID,'a synced replay retains its original UUID');app.store.deleteRecord(user.id,sharedCaptureID,{expected_version:1},'external-delete-capture');await request('/api/account/sync','POST',{});
  for(let i=0;i<100;i++){if(!(await request('/api/state')).value.records.some(item=>item.id===sharedCaptureID))break;await pause(25);}
  const replayedCapture=await request('/api/records','POST',sharedCapture);assert.equal(replayedCapture.status,409);assert.equal(replayedCapture.value.code,'capture_deleted');assert.equal((await request('/api/state')).value.records.some(item=>item.text===sharedCapture.text),false);

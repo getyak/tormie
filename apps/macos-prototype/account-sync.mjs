@@ -285,11 +285,13 @@ export class AccountSync {
     finally { this.syncing = false; }
   }
   persist(store) { store.data.records.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || b.id.localeCompare(a.id)); store.save(); }
-  queueCapture(record, source = 'macos', organizeInLibrary = false) {
+  queueCapture(record, source = 'macos', organizeInLibrary = false, { deferSync = false } = {}) {
     if (!this.store || !this.session) return;
     record.cloud = true; record.syncState = 'pending';
     const payload = { id: record.id, text: record.text, kind: 'text', captured_at: record.createdAt, tags: [], assets: [], meta: { source, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } };
-    this.store.data.outbox.push({ id: randomUUID(), kind: 'create', recordId: record.id, receipt: 'mac-create-' + record.id, payload, status: 'pending', ...(organizeInLibrary ? { organizeInLibrary:true } : {}) }); this.store.save(); this.notify(); void this.synchronize();
+    this.store.data.outbox.push({ id: randomUUID(), kind: 'create', recordId: record.id, receipt: 'mac-create-' + record.id, payload, status: 'pending', ...(organizeInLibrary ? { organizeInLibrary:true } : {}) });
+    this.store.save();
+    if (!deferSync) { this.notify(); void this.synchronize(); }
   }
   queueEdit(record, text) {
     if (!this.store || !this.session) throw failure('Sign in to save this edit.');

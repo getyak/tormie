@@ -82,6 +82,25 @@ test('a duplicated browser tab acquires its own composer before either tab saves
 test('a closed tab draft recovers exact words and original bytes in a new tab',async t=>{
  const {page,context}=await current(t,{count:0,persistent:true});await (await sourceInput(page)).fill('  Synthetic closed-tab original 中文  ');const bytes=Buffer.from([0,255,1,13,10,128]);await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'closed-tab.bin',mimeType:'application/octet-stream',buffer:bytes});await page.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();const url=page.url();await page.close();const reopened=await context.newPage();await reopened.goto(url);await sourceInput(reopened);await reopened.locator('.desktop-other-drafts > summary').click();await reopened.getByRole('button',{name:'Find other drafts',exact:true}).click();await reopened.getByRole('button',{name:'Recover this draft',exact:true}).click();await reopened.getByText('Recovered copy on this device · not sent. The earlier draft is kept.',{exact:true}).waitFor();assert.equal(await (await sourceInput(reopened)).inputValue(),'  Synthetic closed-tab original 中文  ');await reopened.getByText('closed-tab.bin',{exact:false}).first().waitFor();const [download]=await Promise.all([reopened.waitForEvent('download'),reopened.getByRole('button',{name:'Download original',exact:true}).click()]);assert.deepEqual(await readFile(await download.path()),bytes);
 });
+test('a held upload leaves desktop Notes ready to save another original locally',async t=>{
+ const {page,context,records}=await current(t,{count:0}),input=await sourceInput(page);
+ let releaseUpload,observeUpload;
+ const blocked=new Promise(resolve=>{releaseUpload=resolve;}),started=new Promise(resolve=>{observeUpload=resolve;});
+ t.after(releaseUpload);
+ await context.route('**/api/v1/records',async route=>{
+  if(route.request().method()==='POST'&&route.request().postDataJSON().text==='Synthetic held note'){observeUpload();await blocked;}
+  await route.fallback();
+ });
+ const save=page.locator('[data-capture-save]');
+ await input.fill('Synthetic held note');await save.click();await started;
+ assert.equal(await input.inputValue(),'');
+ await input.fill('Synthetic next note');await save.click();
+ await page.waitForFunction(()=>document.querySelector('textarea[aria-label="New record Markdown source"]').value==='');
+ assert.equal(records.length,0);
+ releaseUpload();
+ await page.waitForFunction(()=>[...document.querySelectorAll('.record-body')].filter(node=>/Synthetic (held|next) note/.test(node.textContent)).length===2);
+ assert.deepEqual(records.map(record=>record.text).sort(),['Synthetic held note','Synthetic next note']);
+});
 test('a visible offline capture resumes once on reconnect without another Save',async t=>{
  const {page,context,records}=await current(t,{count:1});const input=await sourceInput(page);let offline=true;await context.route('**/api/v1/records',route=>offline&&route.request().method()==='POST'?route.abort('internetdisconnected'):route.fallback());await context.setOffline(true);await input.fill('Synthetic queued while offline');await page.locator('[data-capture-save]').click();
  await page.waitForFunction(()=>document.querySelector('.desktop-pending-delivery')?.hidden===false);offline=false;await context.setOffline(false);

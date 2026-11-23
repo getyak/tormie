@@ -11,7 +11,7 @@ for(const engine of [chromium,webkit]) for(const kind of ['capture','reply']) {
   test(`${engine.name()}: pending ${kind} exposes busy feedback without replacing its editor and retries the same failed intent`,async t=>{
     const {page,errors}=await fixture(t,engine);let entered;const releases=[],requests=[];
     const path=kind==='capture'?'/api/records':'/api/threads/earlier/messages';
-    await page.route('**'+path,async route=>{requests.push(route.request().postDataJSON());entered?.();await new Promise(resolve=>releases.push(resolve));await route.fulfill({status:503,json:{error:'Synthetic unconfirmed '+kind+'.'}});});
+    await page.route(url=>url.pathname===path,async route=>{requests.push(route.request().postDataJSON());entered?.();await new Promise(resolve=>releases.push(resolve));await route.fulfill({status:503,json:{error:'Synthetic unconfirmed '+kind+'.'}});});
     try{
       await page.waitForLoadState('networkidle');
       if(kind==='reply')await page.locator('#record-work-completed').click();
@@ -48,7 +48,7 @@ for(const engine of [chromium,webkit]) for(const kind of ['capture','reply']) {
 for(const engine of [chromium,webkit]) {
   test(`${engine.name()}: a retired owner's failed save cannot unlock the current owner's pending save`,async t=>{
     const {page,state,errors}=await fixture(t,engine);const releases=[],requests=[];let entered;
-    await page.route('**/api/records',async route=>{requests.push(route.request().headers()['x-tormie-workspace']);entered?.();await new Promise(resolve=>releases.push(resolve));await route.fulfill({status:503,json:{error:'Synthetic owner save failed.'}});});
+    await page.route(url=>url.pathname==='/api/records',async route=>{requests.push(route.request().headers()['x-tormie-workspace']);entered?.();await new Promise(resolve=>releases.push(resolve));await route.fulfill({status:503,json:{error:'Synthetic owner save failed.'}});});
     try{
       await page.waitForLoadState('networkidle');
       const input=()=>page.getByRole('textbox',{name:'New record',exact:true}),button=()=>page.locator('[data-action="save-record"]');

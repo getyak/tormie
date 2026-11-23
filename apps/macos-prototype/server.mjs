@@ -230,7 +230,7 @@ function findThread(record, agent) {
   return thread;
 }
 
-function admit(record, agent, input = {}, mode = 'invite', targetThread = null) {
+function admit(record, agent, input = {}, mode = 'invite', targetThread = null, {deferDispatch=false}={}) {
   if(!targetThread?.direct)assertNotDeleting(store,record.id);
   if (record.remoteDeleted) throw error('The original is unavailable.',409);
   if (!agent.enabled) throw error('This Agent is paused.');
@@ -267,8 +267,11 @@ function admit(record, agent, input = {}, mode = 'invite', targetThread = null) 
   if (!followup && input.text) thread.messages.push({ id: randomUUID(), role: 'user', text: run.requestText||input.text, runId: run.id, at: run.createdAt });
   if (followup) thread.messages.push({ id: randomUUID(), role: 'user', text: followup, runId: run.id, at: run.createdAt });
   thread.messages.push({ id: randomUUID(), role: 'assistant', text: '', runId: run.id, at: run.createdAt });
-  store.data.runs.push(run); store.data.receipts[receipt] = run.id; queue.push({ id: run.id, store }); publish();
-  void drain(); return run;
+  store.data.runs.push(run); store.data.receipts[receipt] = run.id;
+  if(deferDispatch)store.save();
+  queue.push({ id: run.id, store });
+  if(!deferDispatch){publish();void drain();}
+  return run;
 }
 
 function admitDelegation(task,agent,ownerStore,epoch){
@@ -740,32 +743,56 @@ async function route(method, path, input, query, context) {
     publish(); return snapshot();
   }
   if (method === 'POST' && path === '/api/records') {
+    const compact = query.get('receipt') === 'local';
     const authored = Object.hasOwn(input,'recipient_agent_ids') ? authoredRecipients(input.text,input,store.data.agents,{piConnected:host.connected,accountConnected:account.status==='signed_in',harnesses}) : null;
     const receipt = String(input.receipt || randomUUID());
     if(!receipt||receipt.length>150)throw error('Use a stable capture identity.');
     const organizeInLibrary = input.organizeInLibrary === true;
     const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,...(input.capture_intent==='feedback'?{capture_intent:'feedback'}:{}),...(organizeInLibrary?{organizeInLibrary:true}:{}),authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
+    const confirmed = record => compact
+      ? { recordId:record.id, record:{id:record.id,text:input.text,version:1,createdAt:record.createdAt,...(record.syncState ? {syncState:record.syncState} : {})} }
+      : { recordId:record.id, state:snapshot() };
     const prior=Object.hasOwn(store.data.captureReceipts||{},receipt)?store.data.captureReceipts[receipt]:null;
     if(prior){
       if(prior.requestHash?prior.requestHash!==requestHash:prior.textHash!==createHash('sha256').update(String(input.text||'')).digest('hex'))throw error('This send identity was used for another draft.',409);
-      if(!recordVisible(store,prior.id)||!store.data.records.some(record=>record.id===prior.id&&!record.remoteDeleted))throw Object.assign(error('This saved capture was deleted. Restore it from Trash instead of resending this capture.',409),{code:'capture_deleted'});
-      return {recordId:prior.id,state:snapshot()};
+      const record=store.data.records.find(record=>record.id===prior.id&&!record.remoteDeleted);
+      if(!record||!recordVisible(store,prior.id))throw Object.assign(error('This saved capture was deleted. Restore it from Trash instead of resending this capture.',409),{code:'capture_deleted'});
+      return confirmed(record);
     }
-    const existing = store.data.records.find(record => record.receipt === receipt); if (existing) { if(existing.captureRequestHash?existing.captureRequestHash!==requestHash:existing.text!==input.text)throw error('This send identity was used for another draft.',409); return { recordId: existing.id, state: snapshot() }; }
+    const existing = store.data.records.find(record => record.receipt === receipt); if (existing) { if(existing.captureRequestHash?existing.captureRequestHash!==requestHash:existing.text!==input.text)throw error('This send identity was used for another draft.',409); return confirmed(existing); }
     const record = { id: randomUUID(), text: validText(input.text, 'Record'), version: 1, versions: [], createdAt: new Date().toISOString(), receipt, captureRequestHash:requestHash, synthetic: false };
     if(authored)record.authoredEnvelope=structuredClone(authored.envelope);
     store.data.records.unshift(record);
-    if(store.data.reinstallDraft?.text===input.text)delete store.data.reinstallDraft;
+    const reinstallDraft=store.data.reinstallDraft;
+    if(reinstallDraft?.text===input.text)delete store.data.reinstallDraft;
     // queueCapture commits the original and outbox before notifying. A local
     // capture needs that same durable boundary, once, before any Agent runs.
-    if (account.status === 'signed_in') account.queueCapture(record, 'macos', organizeInLibrary); else publish();
+    try {
+      if (account.status === 'signed_in') account.queueCapture(record, 'macos', organizeInLibrary, {deferSync:compact});
+      else if(compact)store.save();else publish();
+    } catch (failure) {
+      store.data.records=store.data.records.filter(item=>item!==record);
+      if(store.data.outbox)store.data.outbox=store.data.outbox.filter(item=>item.recordId!==record.id);
+      delete store.data.captureReceipts?.[receipt];
+      if(reinstallDraft)store.data.reinstallDraft=reinstallDraft;
+      throw failure;
+    }
     const recipients = new Set(authored ? authored.envelope.recipient_agent_ids : input.reception === 'none' ? [] : Array.isArray(input.agentIds) ? input.agentIds : []);
     for (const agent of store.data.agents.filter(agent => !authored && agent.enabled && input.reception !== 'none' && input.reception !== 'manual')) {
       if (agent.routing === 'all' || (agent.routing === 'tags' && agent.tags.some(tag => recordTags(record.text).has(tag)))) recipients.add(agent.id);
     }
-    for (const id of recipients) { try { admit(record, store.require('agents', id), { receipt: receipt + ':' + id, ...(authored ? {authoredEnvelope:authored.envelope,...(input.capture_intent==='feedback'?{}:{text:record.text})} : {}) }); } catch (failure) { record.receptionIssues ||= []; record.receptionIssues.push({ agentId: id, message: failure.message }); } }
-    publish();
-    return { recordId: record.id, state: snapshot() };
+    for (const id of recipients) { try { admit(record, store.require('agents', id), { receipt: receipt + ':' + id, ...(authored ? {authoredEnvelope:authored.envelope,...(input.capture_intent==='feedback'?{}:{text:record.text})} : {}) }, 'invite', null, {deferDispatch:compact}); } catch (failure) { record.receptionIssues ||= []; record.receptionIssues.push({ agentId: id, message: failure.message }); } }
+    if(!compact)publish();
+    else {
+      if(record.receptionIssues)store.save();
+      setImmediate(()=>{
+        if(context.epoch!==account.epoch||context.store!==store||lifecycleBusy||lifecycleFinalized)return;
+        publish(store,{persist:false});
+        if(account.status==='signed_in')void account.synchronize();
+        if(recipients.size)void drain();
+      });
+    }
+    return confirmed(record);
   }
   const cardMatch = path.match(/^\/api\/records\/([a-f\d-]{36})\/(card|pin|related)$/i);
   if (cardMatch) {

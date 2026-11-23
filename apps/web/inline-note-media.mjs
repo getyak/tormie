@@ -100,13 +100,7 @@ export function createInlineNoteMedia({ getIdentity, drafts, request, delivery, 
       if (!current(bound, generation)) return null;
       const receipt = await delivery.enqueueRecord(frozen);
       if (!current(bound, generation)) return null;
-      for (const original of frozen.media) {
-        await capture.remove(original.id);
-        if (!current(bound, generation)) return null;
-      }
-      // Remove exposes a recoverable UI error itself. Its durable checkpoint
-      // must also succeed before retiring the frozen Save identity.
-      await capture.settle();
+      await capture.removeMany(frozen.media.map(original=>original.id));
       if (!current(bound, generation)) return null;
       const cleared = await storage(bound).remove(submissionKey, { expectedKey: frozen.key });
       if (!current(bound, generation)) return null;
