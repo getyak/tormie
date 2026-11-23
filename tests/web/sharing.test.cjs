@@ -282,6 +282,14 @@ test('record photos are visible in the real studio, optional, and loaded for the
   records[0].text='';await page.reload();await page.locator('[data-card-menu]').click();await page.getByRole('menuitem',{name:'Share',exact:true}).click();
   await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
   assert.equal(await studio.locator('canvas').evaluate(c=>c.height >= 720),true);
+  const photoOnly = await studio.locator('canvas').evaluate(c => c.toDataURL());
+  const caption = studio.getByRole('textbox', { name: 'Card text' });
+  await caption.fill('Synthetic caption');
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  assert.notEqual(await studio.locator('canvas').evaluate(c => c.toDataURL()), photoOnly);
+  await studio.getByRole('button', { name: 'Reset text' }).click();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  assert.equal(await studio.locator('canvas').evaluate(c => c.toDataURL()), photoOnly);
 });
 
 test('failed photos block export until retry succeeds or photos are explicitly excluded', async t => {
@@ -430,4 +438,95 @@ test('turning off automatic size retains the current template typography', async
   await studio.getByLabel('Automatic text size',{exact:true}).uncheck();await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
   assert.equal(await studio.locator('[data-size]').inputValue(),size);
   assert.equal(await studio.locator('canvas').evaluate(c=>c.toDataURL()),before);
+});
+
+async function commonNotes(t, count) {
+  const fixture = await workspace(t, { count });
+  await fixture.context.route('**/api/v1/config', route => route.fulfill({ json: {
+    auth: { providers: { email: true }, identity_policy: 'email-scoped-v1' },
+    capabilities: { desktop_application: true, shared_workspace: true, record_tags: true },
+  } }));
+  await fixture.context.route('**/api/v1/conversation-agents', route => route.fulfill({ json: {
+    agents: [{ id: 'tormie', name: 'Tormie', location: 'cloud', status: 'online' }],
+  } }));
+  await fixture.context.route('**/api/v1/record-work?*', route => route.fulfill({ json: { work: [] } }));
+  await fixture.page.reload();
+  return fixture;
+}
+
+test('the first note has an inset keyboard ring and a visible Share label', async t => {
+  const { page } = await commonNotes(t, 2);
+  const feed = page.locator('[data-desktop-feed]');
+  const note = feed.locator('[data-record]').first();
+  await feed.focus();
+  await page.keyboard.press('Tab');
+  // WebKit's system keyboard-navigation preference can skip articles on Tab.
+  // Focus the same card explicitly after establishing keyboard modality.
+  await note.focus();
+  assert.equal(await note.evaluate(node => node === document.activeElement), true);
+  const focus = await note.evaluate(node => {
+    const style = getComputedStyle(node);
+    return { visible: node.matches(':focus-visible'), width: parseFloat(style.outlineWidth), offset: parseFloat(style.outlineOffset) };
+  });
+  assert.equal(focus.visible, true);
+  assert.ok(focus.width >= 2 && focus.offset <= -focus.width, 'the ring fits inside the first card at the scroll boundary');
+  assert.equal(await note.locator('[data-desktop-share]').innerText(), 'Share');
+  if (process.env.TORMIE_SHARE_EVIDENCE) {
+    await mkdir(process.env.TORMIE_SHARE_EVIDENCE, { recursive: true });
+    await feed.locator('.records-list').screenshot({ path: join(process.env.TORMIE_SHARE_EVIDENCE, 'note-keyboard-focus.png') });
+  }
+  await page.locator('.feed-heading').click();
+  await note.locator('.record-body').click();
+  assert.equal(await note.evaluate(node => getComputedStyle(node).outlineStyle), 'none');
+});
+
+test('editing the share copy updates the exported image without creating a note version', async t => {
+  const { page, records, calls } = await commonNotes(t, 1);
+  const source = records[0].text;
+  const trigger = page.locator('[data-desktop-share]');
+  await trigger.click();
+  const studio = page.locator('.share-studio'), editor = studio.getByRole('textbox', { name: 'Card text' });
+  const share = studio.getByRole('button', { name: 'Share image', exact: true });
+  await page.waitForFunction(() => !document.querySelector('.share-studio [data-share]').disabled);
+  const preview = studio.locator('canvas');
+  const original = await preview.evaluate(canvas => canvas.toDataURL());
+  assert.equal(await editor.inputValue(), source);
+  assert.equal(await studio.locator('img, [data-qr]').count(), 0);
+  const edit = '  Synthetic card draft. 中文 👩🏽‍🚀\n\nSecond paragraph.  ';
+  await editor.evaluate(node => node.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })));
+  await editor.fill(edit);
+  assert.equal(await share.isDisabled(), true);
+  await editor.evaluate(node => node.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })));
+  await page.waitForFunction(() => !document.querySelector('.share-studio [data-share]').disabled);
+  const edited = await preview.evaluate(canvas => canvas.toDataURL());
+  assert.notEqual(edited, original);
+  assert.ok((await studio.locator('.share-style-sample').first().textContent()).includes('Synthetic card draft.'));
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
+    Object.defineProperty(navigator, 'share', { configurable: true, value: ({ files }) => new Promise(resolve => {
+      const reader = new FileReader();
+      reader.onload = () => { window.editedShareImage = reader.result; resolve(); };
+      reader.readAsDataURL(files[0]);
+    }) });
+  });
+  await share.click();
+  await page.waitForFunction(expected => window.editedShareImage === expected, edited);
+  if (process.env.TORMIE_SHARE_EVIDENCE) {
+    await mkdir(process.env.TORMIE_SHARE_EVIDENCE, { recursive: true });
+    await page.screenshot({ path: join(process.env.TORMIE_SHARE_EVIDENCE, 'note-share-editor.png') });
+  }
+  await editor.fill('  ');
+  await studio.getByText('Add text or include photos to make a share card.').waitFor();
+  assert.equal(await share.isDisabled(), true);
+  await studio.getByRole('button', { name: 'Reset text' }).click();
+  await page.waitForFunction(() => !document.querySelector('.share-studio [data-share]').disabled);
+  assert.equal(await editor.inputValue(), source);
+  assert.equal(await preview.evaluate(canvas => canvas.toDataURL()), original);
+  await editor.fill(edit);
+  await page.keyboard.press('Escape');
+  assert.equal(await studio.count(), 0);
+  assert.equal(await page.locator('.record-body').first().innerText(), source);
+  assert.equal(calls.some(call => call.method === 'PATCH' && call.endpoint.startsWith('/records/')), false);
+  await trigger.click();
+  assert.equal(await studio.getByRole('textbox', { name: 'Card text' }).inputValue(), source);
 });

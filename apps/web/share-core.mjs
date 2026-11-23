@@ -136,7 +136,7 @@ export function layoutCards(document, options = {}, measure) {
     }
     if (!block.text && !block.author) return;
     const lines = measuredBlocks[blockIndex];
-    const label = block.author || (document.derived ? 'Derived transcript' : '');
+    const label = block.author || (document.derived ? document.title || 'Derived transcript' : '');
     const labelHeight = label ? 52 : 0;
     if (y + labelHeight + geometry.lineHeight > geometry.bottom) nextPage();
     if (label) { current.labels.push({ text: label, y }); y += labelHeight; }
