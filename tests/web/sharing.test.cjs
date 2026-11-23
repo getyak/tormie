@@ -460,6 +460,9 @@ test('the first note has an inset keyboard ring and a visible Share label', asyn
   const note = feed.locator('[data-record]').first();
   await feed.focus();
   await page.keyboard.press('Tab');
+  // WebKit's system keyboard-navigation preference can skip articles on Tab.
+  // Focus the same card explicitly after establishing keyboard modality.
+  await note.focus();
   assert.equal(await note.evaluate(node => node === document.activeElement), true);
   const focus = await note.evaluate(node => {
     const style = getComputedStyle(node);
