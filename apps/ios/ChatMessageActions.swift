@@ -9,6 +9,11 @@ struct ChatMessageActions: ViewModifier {
   var onReact: (() -> Void)?
   var onSource: (SourceReference) -> Void
   var assistantName = "Tormie"
+  var shareOwner: WorkspaceIdentity? = nil
+  var shareEpoch: UUID? = nil
+  var shareIsCurrent: @MainActor (WorkspaceIdentity, UUID?) -> Bool = { _, _ in true }
+  @State private var sharingOwner: WorkspaceIdentity?
+  @State private var sharingEpoch: UUID?
   @State private var sharing: ShareCardDocument?
   @State private var showTime = false
   @State private var showingQuickActions = false
@@ -17,6 +22,10 @@ struct ChatMessageActions: ViewModifier {
   @State private var showingSources = false
   @State private var pendingSource: SourceReference?
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
+  private func presentShare(_ message: ServiceMessage) {
+    sharingOwner = shareOwner; sharingEpoch = shareEpoch
+    sharing = .messages([message], selected: [message.id])
+  }
   func body(content: Content) -> some View {
     actionSurface(content).accessibilityElement(children: .contain)
     .accessibilityLabel(message?.role == "user" ? "Your message" : assistantName + " message")
@@ -25,7 +34,7 @@ struct ChatMessageActions: ViewModifier {
       if let message {
         if let onQuote { Button("Reply", action: onQuote) }
         Button("Copy") { UIPasteboard.general.string = ChatMessageShare.text(message) }
-        Button("Share card") { beforeOriginalPresentation(); sharing = .messages([message], selected: [message.id]) }
+        Button("Share card") { beforeOriginalPresentation(); presentShare(message) }
         if let onSelect { Button("Select messages", action: onSelect) }
         if reactionsAvailable, let onReact { Button("React", action: onReact) }
         Button("Show time") { beforeOriginalPresentation(); showTime = true }
@@ -34,7 +43,11 @@ struct ChatMessageActions: ViewModifier {
         }
       }
     }
-    .sheet(item: $sharing) { ShareCardStudio(document: $0) }
+    .sheet(item: $sharing) { document in
+      if let owner = sharingOwner {
+        ShareCardStudio(document: document, owner: owner, isCurrent: { shareIsCurrent(owner, sharingEpoch) })
+      } else { ShareCardStudio(document: document) }
+    }
     .sheet(isPresented: $showingSources, onDismiss: {
       if let pendingSource { self.pendingSource = nil; onSource(pendingSource) }
     }) {
@@ -79,7 +92,7 @@ struct ChatMessageActions: ViewModifier {
             HStack(spacing: 0) {
               if let onQuote { actionIcon("Reply", "arrowshape.turn.up.left", action: onQuote) }
               actionIcon("Copy", "doc.on.doc") { UIPasteboard.general.string = ChatMessageShare.text(message) }
-              actionIcon("Share card", "square.and.arrow.up") { sharing = .messages([message], selected: [message.id]) }
+              actionIcon("Share card", "square.and.arrow.up") { presentShare(message) }
               if !message.replySourceList.isEmpty { actionIcon("Sources", "square.stack") { openSources(message) } }
               Button { showingMoreActions.toggle() } label: {
                 Label("More actions", systemImage: "ellipsis").labelStyle(.iconOnly)
@@ -140,7 +153,7 @@ struct ChatMessageActions: ViewModifier {
   @ViewBuilder private func messageActions(_ message: ServiceMessage) -> some View {
     if let onQuote { Button("Reply", systemImage: "arrowshape.turn.up.left", action: onQuote) }
     Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = ChatMessageShare.text(message) }
-    Button("Share card", systemImage: "square.and.arrow.up") { beforeOriginalPresentation(); sharing = .messages([message], selected: [message.id]) }
+    Button("Share card", systemImage: "square.and.arrow.up") { beforeOriginalPresentation(); presentShare(message) }
     if !message.replySourceList.isEmpty {
       Button("Sources", systemImage: "square.stack") { openSources(message) }
     }
@@ -161,6 +174,11 @@ struct ChatReactionStrip: View {
   let message: ServiceMessage
   var onReact: (() -> Void)?
   var assistantName = "Tormie"
+  var shareOwner: WorkspaceIdentity? = nil
+  var shareEpoch: UUID? = nil
+  var shareIsCurrent: @MainActor (WorkspaceIdentity, UUID?) -> Bool = { _, _ in true }
+  @State private var sharingOwner: WorkspaceIdentity?
+  @State private var sharingEpoch: UUID?
   var body: some View {
     if let reactions = message.reactions, !reactions.isEmpty {
       HStack(spacing: 6) {

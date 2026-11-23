@@ -20,7 +20,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
   const backgroundDelivery=WorkspaceDelivery({drafts,request,getIdentity,onChange:event=>{if(event.type==='saved')saved(event.receipt,event.item);}});
   const inlineMedia=createInlineNoteMedia({getIdentity,drafts,request,delivery:backgroundDelivery,onChange:onMediaChange,onQueued,onError});
   queueMicrotask(()=>{if(getIdentity())void backgroundDelivery.flush().catch(onError);});
-  const sharing=createMacSharing({getIdentity:()=>getIdentity()||{origin:location.origin,accountId:getState()?.workspaceKey||'demo',generation:getState()?.account?.generation},nativeRequest});
+  const sharing=createMacSharing({loadStats:options=>request("/records/share-stats",options),getIdentity:()=>getIdentity()||{origin:location.origin,accountId:getState()?.workspaceKey||'demo',generation:getState()?.account?.generation},nativeRequest});
   const external=async url=>{if(nativeRequest){const result=await nativeRequest('openExternal',{url});if(result?.error)throw new Error(result.error);}else window.open(url,'_blank','noopener,noreferrer');};
   const linkProvider=async(provider,{identity=getIdentity(),isCurrent=()=>true}={})=>{
     if(!nativeRequest)throw new Error('Open the Mac app to link this sign-in method.');

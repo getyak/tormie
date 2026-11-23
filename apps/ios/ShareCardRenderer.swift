@@ -262,27 +262,34 @@ final class ShareCardLayout: @unchecked Sendable {
         }
         CTFrameDraw(frame, cg); cg.restoreGState()
       }
-      let metadata = document.metadata(options), centered = options.style == .terracotta
-      let metrics = options.typography, footerY = size.height - 104
+      let metadata = document.metadata(options), composition = options.style.footerComposition
+      let centered = composition == "center"
+      let metrics = options.typography, footerY = size.height - options.footerHeight + 48
       let measure = item.content.width
-      if (!metadata.isEmpty || options.showsSignature) && [.editorial, .journal, .typewriter].contains(options.style) {
-        palette.accent.withAlphaComponent(0.3).setFill(); cg.fill(CGRect(x: metrics.left, y: footerY - 30, width: measure, height: 1))
+      let journey = document.isNote ? document.journeyStats?.journey(options) ?? "" : ""
+      let rows = [metadata, options.visibleName, journey].filter { !$0.isEmpty }
+      if (!rows.isEmpty || options.showsSignature) && [.editorial, .journal, .typewriter].contains(options.style) {
+        palette.accent.withAlphaComponent(0.3).setFill()
+        cg.fill(CGRect(x: centered ? 510 : metrics.left, y: footerY - 22, width: centered ? 60 : measure, height: 1))
       }
-      let smallFont = UIFont.systemFont(ofSize: 24)
-      let metadataWidth = (metadata as NSString).size(withAttributes: [.font: smallFont]).width
-      if !metadata.isEmpty {
-        draw(metadata, x: centered ? (size.width - metadataWidth) / 2 : metrics.left, y: footerY, font: smallFont, color: palette.accent)
+      for (index, row) in rows.enumerated() {
+        var font = row == options.visibleName ? options.typography.fonts.compactMap { UIFont(name: $0, size: 28) }.first ?? UIFont.systemFont(ofSize: 28)
+          : options.style == .typewriter ? UIFont.monospacedSystemFont(ofSize: 24, weight: .regular) : UIFont.systemFont(ofSize: 24)
+        var width = (row as NSString).size(withAttributes: [.font: font]).width
+        let maxWidth = composition == "split" ? measure - 150 : measure
+        if width > maxWidth { font = font.withSize(font.pointSize * maxWidth / width); width = maxWidth }
+        draw(row, x: centered ? (size.width - width) / 2 : metrics.left, y: footerY + Double(index) * 42, font: font, color: palette.accent)
       }
       if options.showsSignature {
         let font = options.typography.fonts.compactMap { UIFont(name: $0, size: 26) }.first ?? UIFont.systemFont(ofSize: 24)
         let width = ("Tormie" as NSString).size(withAttributes: [.font: font]).width
-        draw("Tormie", x: centered ? (size.width - width) / 2 : metrics.left + measure - width,
-          y: centered && !metadata.isEmpty ? footerY + 42 : footerY, font: font, color: palette.accent)
+        draw("Tormie", x: centered ? (size.width - width) / 2 : composition == "split" ? metrics.left + measure - width : metrics.left,
+          y: composition == "split" ? footerY : footerY + Double(rows.count) * 42, font: font, color: palette.accent)
       }
       if pages.count > 1 {
         let label = "\(page + 1) / \(pages.count)", font = UIFont.monospacedDigitSystemFont(ofSize: 23, weight: .regular)
         let width = (label as NSString).size(withAttributes: [.font: font]).width
-        draw(label, x: metrics.left + measure - width, y: footerY + 42, font: font, color: palette.accent)
+        draw(label, x: metrics.left + measure - width, y: size.height - 40, font: font, color: palette.accent)
       }
     }
   }

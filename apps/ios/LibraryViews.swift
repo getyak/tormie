@@ -311,7 +311,7 @@ private struct LibraryEntryDetail: View {
         }
       }
       .sheet(item: $share) { document in
-        if access.isCurrent { ShareCardStudio(document: document, isCurrent: { access.isCurrent }) }
+        if access.isCurrent { ShareCardStudio(document: document, owner: access.store.identity, isCurrent: { access.isCurrent }) }
       }
       .sheet(item: $change, onDismiss: { if appliedChange { onChange(); dismiss() } }) { operation in
         LibraryChangeReview(access: access, operation: operation, targetID: entry.id,

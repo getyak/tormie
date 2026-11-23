@@ -1671,7 +1671,11 @@ struct LiveConversation: View {
       if selecting { selectionShelf }
     }
     .sheet(item: $reacting) { message in ChatReactionSheet(store: store, message: message) }
-    .sheet(item: $sharingMessages) { ShareCardStudio(document: $0) }
+    .sheet(item: $sharingMessages) { document in
+      let owner = store.identity, epoch = store.connectionOwnerEpoch
+      ShareCardStudio(document: document, owner: owner,
+        isCurrent: { store.identity == owner && store.connectionOwnerEpoch == epoch })
+    }
     .sheet(item: $source) { selected in
       if reduceMotion {
         LiveSourceSheet(store: store, source: selected.reference,
@@ -1949,7 +1953,9 @@ struct LiveMessageBubble: View {
         }
         ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
     }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
-      onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: store.messageAuthor(message)))
+      onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: store.messageAuthor(message),
+      shareOwner: store.identity, shareEpoch: store.connectionOwnerEpoch,
+      shareIsCurrent: { owner, epoch in store.identity == owner && store.connectionOwnerEpoch == epoch }))
       .alert("Reply", isPresented: $showReplyIssue) {
         if store.canStopSentReply(message) {
           Button("Stop reply", role: .destructive) { Task { await store.changeSentReply(message, retry: false) } }
@@ -2007,6 +2013,8 @@ private struct LiveAssistantBubble: View {
         }
       }
     }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
-      onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: message.map(store.messageAuthor) ?? store.runAuthor(runID)))
+      onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: message.map(store.messageAuthor) ?? store.runAuthor(runID),
+      shareOwner: store.identity, shareEpoch: store.connectionOwnerEpoch,
+      shareIsCurrent: { owner, epoch in store.identity == owner && store.connectionOwnerEpoch == epoch }))
   }
 }
