@@ -515,6 +515,8 @@
 }
 :is(#app,#application).common-desktop-root .desktop-draft-panel button:hover:not(:disabled) { background:var(--accent-light); }
 :is(#app,#application).common-desktop-root .desktop-draft-panel button:disabled { color:var(--secondary); }
+:is(#app,#application).common-desktop-root .desktop-draft-status { margin:0; overflow-wrap:anywhere; }
+:is(#app,#application).common-desktop-root .desktop-draft-status:not(:empty) { margin-top:8px; }
 :is(#app,#application).common-desktop-root .desktop-draft-items:not(:empty) { margin-top:8px; }
 :is(#app,#application).common-desktop-root .desktop-draft-items article {
   padding-block:7px;

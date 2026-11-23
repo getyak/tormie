@@ -103,7 +103,35 @@ test('a duplicated browser tab acquires its own composer before either tab saves
  await other.reload();assert.equal(await (await sourceInput(other)).inputValue(),'Synthetic duplicated tab draft');
 });
 test('a closed tab draft recovers exact words and original bytes in a new tab',async t=>{
- const {page,context}=await current(t,{count:0,persistent:true});await (await sourceInput(page)).fill('  Synthetic closed-tab original 中文  ');const bytes=Buffer.from([0,255,1,13,10,128]);await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'closed-tab.bin',mimeType:'application/octet-stream',buffer:bytes});await page.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();const url=page.url();await page.close();const reopened=await context.newPage();await reopened.goto(url);await sourceInput(reopened);await reopened.locator('.desktop-other-drafts > summary').click();await reopened.getByRole('button',{name:'Find other drafts',exact:true}).click();await reopened.getByRole('button',{name:'Recover this draft',exact:true}).click();await reopened.getByText('Recovered copy on this device · not sent. The earlier draft is kept.',{exact:true}).waitFor();assert.equal(await (await sourceInput(reopened)).inputValue(),'  Synthetic closed-tab original 中文  ');await reopened.getByText('closed-tab.bin',{exact:false}).first().waitFor();const [download]=await Promise.all([reopened.waitForEvent('download'),reopened.getByRole('button',{name:'Download original',exact:true}).click()]);assert.deepEqual(await readFile(await download.path()),bytes);
+ const {page,context}=await current(t,{count:0,persistent:true});
+ await (await sourceInput(page)).fill('  Synthetic closed-tab original 中文  ');
+ const bytes=Buffer.from([0,255,1,13,10,128]);
+ await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'closed-tab.bin',mimeType:'application/octet-stream',buffer:bytes});
+ await page.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
+ const url=page.url();
+ await page.close();
+ const reopened=await context.newPage();
+ await reopened.setViewportSize({width:320,height:640});
+ await reopened.goto(url);
+ const draft=await sourceInput(reopened);
+ const trigger=reopened.locator('.desktop-other-drafts > summary');
+ const panel=reopened.locator('.desktop-draft-panel');
+ const recover=panel.getByRole('button',{name:'Recover this draft',exact:true});
+ await draft.fill('Synthetic current draft');
+ await trigger.click();
+ await panel.getByRole('button',{name:'Find other drafts',exact:true}).click();
+ await recover.click();
+ await panel.getByRole('status').filter({hasText:'Keep or save this draft before recovering another one.'}).waitFor();
+ assert.equal(await draft.inputValue(),'Synthetic current draft');
+ await trigger.click();
+ await draft.fill('');
+ await trigger.click();
+ await recover.click();
+ await reopened.getByText('Recovered copy on this device · not sent. The earlier draft is kept.',{exact:true}).waitFor();
+ assert.equal(await (await sourceInput(reopened)).inputValue(),'  Synthetic closed-tab original 中文  ');
+ await reopened.getByText('closed-tab.bin',{exact:false}).first().waitFor();
+ const [download]=await Promise.all([reopened.waitForEvent('download'),reopened.getByRole('button',{name:'Download original',exact:true}).click()]);
+ assert.deepEqual(await readFile(await download.path()),bytes);
 });
 test('a held upload leaves desktop Notes ready to save another original locally',async t=>{
  const {page,context,records}=await current(t,{count:0}),input=await sourceInput(page);

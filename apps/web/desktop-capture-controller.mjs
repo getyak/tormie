@@ -31,9 +31,10 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
   <div class="desktop-draft-panel">
    <h2>Other drafts on this device</h2>
    <button type="button">Find other drafts</button>
+   <p class="desktop-draft-status" role="status"></p>
    <div class="desktop-draft-items"></div>
   </div>`;
- const recoverySummary=recoveryRoot.querySelector('summary'),findDrafts=recoveryRoot.querySelector('button'),recoveryItems=recoveryRoot.querySelector('.desktop-draft-items');
+ const recoverySummary=recoveryRoot.querySelector('summary'),findDrafts=recoveryRoot.querySelector('button'),recoveryItems=recoveryRoot.querySelector('.desktop-draft-items'),recoveryStatus=recoveryRoot.querySelector('.desktop-draft-status');
  draftRoot.append(recoveryRoot);
  const recoveryEvents=new AbortController();
  document.addEventListener('pointerdown',event=>{
@@ -49,7 +50,63 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
   recoveryRoot.open=false;
   recoverySummary.focus({preventScroll:true});
  });
- findDrafts.onclick=async()=>{try{recoveryRoot.open=true;recoveryItems.replaceChildren();for(const draftKey of await store.keys('desktop-capture-v1:')){if(draftKey===key||draftKey.endsWith(':media'))continue;const value=await store.read(draftKey),originals=await store.read(draftKey+':media');if(!current())return;if(!value?.text&&!value?.submission&&!originals?.attachments?.length)continue;const active=await host.isComposerActive?.(draftKey.slice('desktop-capture-v1:'.length));if(!current())return;const row=document.createElement('article'),words=document.createElement('p'),recover=document.createElement('button');words.textContent=(value?.updatedAt?new Date(value.updatedAt).toLocaleString()+' · ':'')+(value?.text||'Original files')+' · '+(originals?.attachments?.length||0)+' files'+(active?' · Open in another tab':'');recover.type='button';recover.textContent='Recover this draft';recover.disabled=!!active;recover.onclick=async()=>{try{if(!current()||saving||composing||mediaState.recording||mediaState.pendingPermission)return;if(text||submission||media.attachments().length)throw Error('Keep or save this draft before recovering another one.');if(await host.isComposerActive?.(draftKey.slice('desktop-capture-v1:'.length)))throw Error('This draft is open in another tab.');if(!current())return;text=value?.text||'';revision++;envelope=value?.envelope||{recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};recipient=value?.recipient||'';submission=value?.submission||null;await store.save(key+':media',originals||{version:1,attachments:[]});await persist();if(!current())return;mountEditor(text);setAgents(recipients);await media.restore();if(current()){announce('Recovered copy on this device · not sent. The earlier draft is kept.');if(recoveryRoot.open){recoveryRoot.open=false;recoverySummary.focus({preventScroll:true});}}}catch(error){if(current())announce(error.message);}};row.append(words,recover);recoveryItems.append(row);}if(current()&&!recoveryItems.children.length)recoveryItems.textContent='No other unfinished drafts for this account.';}catch(error){if(current())announce(error.message);}};
+ function announceRecovery(message){
+  if(!current())return;
+  if(!recoveryRoot.open){announce(message);return;}
+  recoveryStatus.textContent=message;
+  recoveryStatus.scrollIntoView({block:'nearest'});
+ }
+ findDrafts.onclick=async()=>{
+  try{
+   recoveryRoot.open=true;
+   recoveryStatus.textContent='';
+   recoveryItems.replaceChildren();
+   for(const draftKey of await store.keys('desktop-capture-v1:')){
+    if(draftKey===key||draftKey.endsWith(':media'))continue;
+    const value=await store.read(draftKey),originals=await store.read(draftKey+':media');
+    if(!current())return;
+    if(!value?.text&&!value?.submission&&!originals?.attachments?.length)continue;
+    const composer=draftKey.slice('desktop-capture-v1:'.length);
+    const active=await host.isComposerActive?.(composer);
+    if(!current())return;
+    const row=document.createElement('article'),words=document.createElement('p'),recover=document.createElement('button');
+    const date=value?.updatedAt?new Date(value.updatedAt).toLocaleString()+' · ':'';
+    words.textContent=date+(value?.text||'Original files')+' · '+(originals?.attachments?.length||0)+' files'+(active?' · Open in another tab':'');
+    recover.type='button';
+    recover.textContent='Recover this draft';
+    recover.disabled=!!active;
+    recover.onclick=async()=>{
+     try{
+      if(!current()||saving||composing||mediaState.recording||mediaState.pendingPermission)return;
+      if(text||submission||media.attachments().length)throw Error('Keep or save this draft before recovering another one.');
+      if(await host.isComposerActive?.(composer))throw Error('This draft is open in another tab.');
+      if(!current())return;
+      text=value?.text||'';
+      revision++;
+      envelope=value?.envelope||{recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};
+      recipient=value?.recipient||'';
+      submission=value?.submission||null;
+      await store.save(key+':media',originals||{version:1,attachments:[]});
+      await persist();
+      if(!current())return;
+      mountEditor(text);
+      setAgents(recipients);
+      await media.restore();
+      if(!current())return;
+      announce('Recovered copy on this device · not sent. The earlier draft is kept.');
+      recoveryStatus.textContent='';
+      if(recoveryRoot.open){
+       recoveryRoot.open=false;
+       recoverySummary.focus({preventScroll:true});
+      }
+     }catch(error){announceRecovery(error.message);}
+    };
+    row.append(words,recover);
+    recoveryItems.append(row);
+   }
+   if(current()&&!recoveryItems.children.length)recoveryItems.textContent='No other unfinished drafts for this account.';
+  }catch(error){announceRecovery(error.message);}
+ };
  function announce(value){if(current())status.textContent=value;}
  function persist({coalesce=false,afterSave=false}={}){
   const token=++writeToken,value={text,revision,envelope,recipient,updatedAt:new Date().toISOString(),submission,key:crypto.randomUUID()};
