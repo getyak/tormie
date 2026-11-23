@@ -34,7 +34,7 @@ async function fixture(page,{records=false,many=false}={}) {
    return route.fulfill({json:{state,threadId:'direct-thread',runId:'direct-run'}});
   }
   if(path==='/api/events')return route.fulfill({status:200,contentType:'text/event-stream',body:': synthetic\n\n'});
-  if(path==='/api/records'){requests.push(route.request().postDataJSON());return route.fulfill({json:{state,recordId:'synthetic-new'}});}
+  if(path==='/api/records'){const payload=route.request().postDataJSON();requests.push(payload);return route.fulfill({json:{recordId:'synthetic-new',record:{id:'synthetic-new',version:1,text:payload.text}}});}
   if(path==='/api/records/view')return route.fulfill({json:{revision:'synthetic',records:state.records,earlier:[],nextOffset:null}});
   let file;
   if(path.startsWith('/vendor/vditor/'))file=new URL('../../../node_modules/vditor/'+path.slice('/vendor/vditor/'.length),import.meta.url);
@@ -72,7 +72,7 @@ test('real Vditor authors explicit mentions with exact ranges and deliberate ind
    if(path==='/api/account/status')return route.fulfill({json:{account}});
    if(path==='/api/state')return route.fulfill({json:state});
    if(path==='/api/events')return route.fulfill({status:200,contentType:'text/event-stream',body:': synthetic\n\n'});
-   if(path==='/api/records'){requests.push(route.request().postDataJSON());return route.fulfill({json:{state,recordId:'synthetic-new'}});}
+   if(path==='/api/records'){const payload=route.request().postDataJSON();requests.push(payload);return route.fulfill({json:{recordId:'synthetic-new',record:{id:'synthetic-new',version:1,text:payload.text}}});}
    if(path==='/api/records/view')return route.fulfill({json:{revision:'synthetic',records:[],earlier:[],nextOffset:null}});
    if(path.endsWith('.png'))return route.fulfill({status:204});
    let file;

@@ -4,6 +4,45 @@ import {chromium,webkit} from 'playwright';
 import {fixture} from './helpers/mac-surface.mjs';
 
 for(const engine of [chromium,webkit]) {
+  test(`${engine.name()}: Return exits loose lists and nested lists at the end of a note`,async t=>{
+    const {page,errors}=await fixture(t,engine);
+    const editor=page.getByRole('textbox',{name:'New record',exact:true});
+    const toggle=page.getByRole('button',{name:'Markdown source',exact:true});
+    const source=page.getByRole('textbox',{name:'New record Markdown source',exact:true});
+    const examples=[
+      ['- First\n\n- **Last** details',2],
+      ['1. First\n\n2. Last',2],
+      ['- First\n\n- `Last`',2,'code'],
+      ['- First\n\n- [Last](https://example.invalid/)',2,'.vditor-ir__link'],
+      ['- Parent\n  - Last child',2],
+      ['- [x] Parent\n  - [ ] Last child',2],
+    ];
+    for(const [markdown,count,inline] of examples){
+      await toggle.click();
+      await source.fill(markdown);
+      await toggle.click();
+      await editor.focus();
+      const originalItems=await editor.locator('li').allTextContents();
+      await editor.locator('li').last().evaluate((item,selector)=>{
+        const block=selector?item.querySelector(selector):item.lastElementChild?.matches('p')?item.lastElementChild:item;
+        const text=[...block.childNodes]
+          .findLast(node=>node.nodeType===Node.TEXT_NODE&&node.textContent.trim());
+        getSelection().collapse(text,text.length);
+      },inline);
+      await page.keyboard.press('Enter');
+      assert.equal(await editor.locator('li').count(),count+1);
+      await page.keyboard.press('Enter');
+      assert.equal(await editor.locator('li').count(),count);
+      await page.keyboard.insertText('A new paragraph.');
+      assert.equal(await editor.locator(':scope > p').last().innerText(),'A new paragraph.');
+      assert.deepEqual(await editor.locator('li').allTextContents(),originalItems);
+      await toggle.click();
+      assert.match(await source.inputValue(),/\n\nA new paragraph\.\n?$/);
+      await toggle.click();
+    }
+    assert.deepEqual(errors,[]);
+  });
+
   test(`${engine.name()}: a workspace generation boundary retires sidebar focus and its drawer opener`,async t=>{
     const {page,state,errors,mutations}=await fixture(t,engine);
     await page.addInitScript(()=>{
