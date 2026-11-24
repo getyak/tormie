@@ -85,7 +85,7 @@ function inlineEditor(){
 }
 function shareSavedNote(id,snapshot){
   const record=snapshot||state.records.find(item=>recordID(item)===id);
-  if(record)shareDocument(noteDocument(text(record),{assets:record.assets,tags:record.tags,derived:bodyIsDerivedTranscript(record),date:record.captured_at||record.capturedAt||record.created_at||record.createdAt}));
+  if(record)shareDocument(noteDocument(text(record),{captureContext:record.meta?.capture_context,assets:record.assets,tags:record.tags,derived:bodyIsDerivedTranscript(record),date:record.captured_at||record.capturedAt||record.created_at||record.createdAt}));
 }
 function editCard(id,snapshot){const record=snapshot||state.records.find(value=>recordID(value)===id);if(record)return inlineEditor().start({...record,id:recordID(record),text:text(record),version:version(record)},document.querySelector('[data-record="'+CSS.escape(id)+'"] .record-body')?.getBoundingClientRect().height||0);}
 async function openCommonWorkspace(kind,detail={}) {try{const host=commonWorkspace();if(kind==='capture')fullCaptureLease=host.writingDraftLease($('#captureInput')?.value||'');return await host.open(kind,detail);}catch(error){notice(error.message);}}

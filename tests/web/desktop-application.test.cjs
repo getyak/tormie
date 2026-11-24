@@ -44,15 +44,16 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
  const drafts=page.locator('.desktop-other-drafts > summary');
  for(const width of [320,390,820,1440]){
   await page.setViewportSize({width,height:640});
-  const [title,searchField,draftTrigger,composer]=await Promise.all([
+  const [title,searchField,draftTrigger,composer,headerTools]=await Promise.all([
    page.locator('.feed-heading .wordmark').boundingBox(),
    search.boundingBox(),
    drafts.boundingBox(),
    page.locator('.capture').boundingBox(),
+   page.locator('.desktop-notes-tools').boundingBox(),
   ]);
   assert.ok(title.x+title.width<searchField.x&&searchField.x+searchField.width<draftTrigger.x,width+'px header actions follow the wordmark');
   assert.ok(searchField.y+searchField.height<composer.y&&draftTrigger.y+draftTrigger.height<composer.y,width+'px header actions sit above the composer');
-  assert.ok(Math.abs(draftTrigger.x+draftTrigger.width-composer.x-composer.width)<1,width+'px header actions align with the composer');
+  assert.ok(Math.abs(headerTools.x+headerTools.width-composer.x-composer.width)<1,width+'px header actions align with the composer');
   const outside=await page.locator('.capture-footer :is(button,select)').evaluateAll(controls=>controls.filter(control=>{
    const box=control.getBoundingClientRect(),card=control.closest('.capture').getBoundingClientRect();
    return box.left<card.left||box.right>card.right||box.bottom>card.bottom||box.width<24||box.height<24;
@@ -78,6 +79,99 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
  await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] .record').length===3);
  assert.equal(await search.evaluate(node=>node===document.activeElement),true);
  assert.equal(await draft.inputValue(),'Draft kept across resizing and search');
+});
+test('typing an existing tag ranks exact and nested spellings and keeps the selected canonical path',async t=>{
+ const {tagCompletion}=await import('../../apps/web/record-tags.mjs');
+ assert.equal(tagCompletion('See #tor+extra',8),null);
+ assert.equal(tagCompletion('See #tor𠀀',8),null);
+ const url='https://example.com/(#tor';
+ assert.equal(tagCompletion(url,url.length),null);
+ const {page,context,records}=await current(t,{count:0});
+ await context.route('**/api/v1/tags',route=>route.fulfill({json:{tags:[
+  {path:'#Work/Tormie',count:15},{path:'#Tormie',count:2},{path:'#项目/设计',count:3},{path:'#Home Projects/Tormie',count:4}
+ ]}}));
+ const input=await sourceInput(page);
+ await input.pressSequentially('#tormei');
+ const suggestions=page.getByRole('group',{name:'Suggested tags',exact:true});
+ await suggestions.getByRole('button',{name:'#Tormie',exact:true}).waitFor();
+ const [picker,toolbar]=await Promise.all([suggestions.boundingBox(),page.locator('.capture-footer').boundingBox()]);
+ assert.ok(picker.y+picker.height<=toolbar.y,'tag suggestions leave the capture toolbar unobstructed');
+ await input.press('Enter');
+ assert.equal(await input.inputValue(),'#Work/Tormie ');
+ await input.fill('');
+ await input.pressSequentially('#tor');
+ await suggestions.getByRole('button',{name:'#Tormie',exact:true}).waitFor();
+ await input.press('Enter');
+ assert.equal(await input.inputValue(),'#Tormie ');
+ await page.locator('[data-capture-save]').click();
+ await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');
+ assert.equal(records[0].text,'#Tormie ');
+ await input.fill('See ()  ');
+ await input.evaluate(node=>node.setSelectionRange(5,5));
+ await input.pressSequentially('#hom');
+ await suggestions.getByRole('button',{name:'#Home Projects/Tormie',exact:true}).waitFor();
+ await input.press('Enter');
+ assert.equal(await input.inputValue(),'See (#Home Projects/Tormie)  ');
+ await Promise.all([
+  page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/records'&&response.request().method()==='POST'),
+  page.locator('[data-capture-save]').click()
+ ]);
+ assert.equal(records[0].text,'See (#Home Projects/Tormie)  ');
+ assert.deepEqual(records[0].tags,['#Home Projects/Tormie']);
+ await page.getByRole('button',{name:'Markdown source',exact:true}).click();
+ const live=page.getByRole('textbox',{name:'New record',exact:true});
+ await live.pressSequentially('Filed #tor');
+ await suggestions.getByRole('button',{name:'#Tormie',exact:true}).waitFor();
+ await live.press('Enter');
+ assert.match(await live.innerText(),/Filed #Tormie/);
+});
+
+test('attached photos stay compact while writing and remain visible while editing a saved card',async t=>{
+ const {page,context,records}=await current(t,{count:1});
+ const original=records[0];
+ const png=await require('sharp')({create:{width:160,height:90,channels:3,background:'#819b86'}}).png().toBuffer();
+ const asset={id:'4cfc4804-c451-4efd-bcfb-4047329f343c',filename:'Saved.png',mime_type:'image/png',size_bytes:png.length};
+ original.assets=[asset];
+ original.meta={capture_context:{place:{city:'Synthetic City',district:'North District'}}};
+ await context.route('**/api/v1/assets/'+asset.id+'*',route=>route.fulfill({body:png,contentType:'image/png'}));
+ await page.reload();
+ const draft=await sourceInput(page);
+ await draft.fill('Synthetic photo draft');
+ await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Pending.png',mimeType:'image/png',buffer:png});
+ const preview=page.getByRole('img',{name:'Pending.png',exact:true});
+ await preview.waitFor();
+ await page.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
+ await page.waitForFunction(()=>{
+  const height=document.querySelector('[data-capture-photo] img')?.getBoundingClientRect().height;
+  return height>0&&height<=80;
+ });
+ const card=page.locator('[data-record="'+original.id+'"]');
+ await card.getByText('Synthetic City · North District',{exact:true}).waitFor();
+ await card.getByText(original.text,{exact:true}).dblclick();
+ const edit=card.getByRole('textbox',{name:'Edit note',exact:true});
+ await edit.waitFor();
+ await card.getByRole('img',{name:'Saved.png',exact:true}).waitFor();
+ await edit.fill('Synthetic caption revision');
+ assert.equal(await card.getByRole('img',{name:'Saved.png',exact:true}).isVisible(),true);
+ assert.equal(await draft.inputValue(),'Synthetic photo draft');
+ const place=await page.evaluate(async()=>{
+  const {noteDocument,shareMetadata}=await import('/share-core.mjs');
+  const document=noteDocument('Synthetic caption',{captureContext:{place:{city:'Synthetic City',district:'North District'}}});
+  return [shareMetadata(document,{}),shareMetadata(document,{showsLocation:true})];
+ });
+ assert.deepEqual(place,['','Synthetic City · North District']);
+ await card.getByRole('button',{name:'Cancel editing',exact:true}).click();
+ await card.getByRole('button',{name:'Share card',exact:true}).click();
+ const studio=page.locator('.share-studio');
+ await studio.waitFor();
+ await page.waitForFunction(()=>!document.querySelector('.share-studio [data-share]').disabled);
+ await studio.locator('.share-refinements > summary').click();
+ await studio.getByText('Information',{exact:true}).click();
+ const location=studio.getByRole('checkbox',{name:'Include location',exact:true});
+ assert.equal(await location.isChecked(),false);
+ const clean=await studio.locator('canvas').evaluate(canvas=>canvas.toDataURL());
+ await location.check();
+ await page.waitForFunction(before=>document.querySelector('.share-studio canvas').toDataURL()!==before,clean);
 });
 test('recording has an explicit finish and keeps Save disabled until the original is retained',async t=>{
  const {page,context}=await current(t,{count:0});await context.grantPermissions(['microphone']);const input=await sourceInput(page);await input.fill('Synthetic microphone caption');

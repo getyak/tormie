@@ -786,7 +786,11 @@ async function route(method, path, input, query, context) {
     const receipt = String(input.receipt || randomUUID());
     if(!receipt||receipt.length>150)throw error('Use a stable capture identity.');
     const organizeInLibrary = input.organizeInLibrary === true;
-    const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,...(input.capture_intent==='feedback'?{capture_intent:'feedback'}:{}),...(organizeInLibrary?{organizeInLibrary:true}:{}),authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
+    const tags = input.tags ?? [];
+    if (!Array.isArray(tags) || tags.length > 200 || tags.some(tag=>typeof tag!=='string'||tag.length>200)) {
+      throw error('Choose a bounded list of tags.');
+    }
+    const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,...(tags.length?{tags}:{}),...(input.capture_intent==='feedback'?{capture_intent:'feedback'}:{}),...(organizeInLibrary?{organizeInLibrary:true}:{}),authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
     const confirmed = record => compact
       ? { recordId:record.id, record:{id:record.id,text:input.text,version:1,createdAt:record.createdAt,...(record.syncState ? {syncState:record.syncState} : {})} }
       : { recordId:record.id, state:snapshot() };
@@ -798,7 +802,7 @@ async function route(method, path, input, query, context) {
       return confirmed(record);
     }
     const existing = store.data.records.find(record => record.receipt === receipt); if (existing) { if(existing.captureRequestHash?existing.captureRequestHash!==requestHash:existing.text!==input.text)throw error('This send identity was used for another draft.',409); return confirmed(existing); }
-    const record = { id: randomUUID(), text: validText(input.text, 'Record'), version: 1, versions: [], createdAt: new Date().toISOString(), receipt, captureRequestHash:requestHash, synthetic: false };
+    const record = { id: randomUUID(), text: validText(input.text, 'Record'), version: 1, versions: [], createdAt: new Date().toISOString(), receipt, captureRequestHash:requestHash, synthetic: false, ...(tags.length?{tags}:{}) };
     if(authored)record.authoredEnvelope=structuredClone(authored.envelope);
     store.data.records.unshift(record);
     const reinstallDraft=store.data.reinstallDraft;

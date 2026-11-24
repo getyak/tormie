@@ -6,6 +6,7 @@
   "desktop-capture-controller.mjs",
   "desktop-feed.mjs",
   "desktop-notes.mjs",
+  "note-location.mjs",
   "browser-desktop-entry.mjs",
   "record-text-layer.mjs",
   "mac-note-search-model.mjs",

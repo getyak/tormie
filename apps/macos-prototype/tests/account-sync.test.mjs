@@ -131,8 +131,10 @@ test('latest bootstrap and sync replay preserve newer versions, exact originals 
 test('outbox is owner-bound and lost acknowledgements replay one stable creation', async t => {
   const f = fixture(t); const a = f.users['a@example.test'];
   await f.account.login({ email: a.email, password: 'synthetic' }); await settled(f.account); const aStore = f.account.store;
-  f.offline(true); const record = { id: randomUUID(), text: 'Local original kept exactly.\n', version: 1, versions: [], createdAt: '2026-11-09T03:00:00Z' }; aStore.data.records.push(record); f.account.queueCapture(record); await settled(f.account);
-  assert.equal(aStore.data.outbox.length, 1); await f.account.signOut();
+  f.offline(true); const record = { id: randomUUID(), text: 'Local original kept exactly.\n#Home Projects/Tormie', tags: ['#Home Projects/Tormie'], version: 1, versions: [], createdAt: '2026-11-09T03:00:00Z' }; aStore.data.records.push(record); f.account.queueCapture(record); await settled(f.account);
+  assert.equal(aStore.data.outbox.length, 1);
+  assert.deepEqual(aStore.data.outbox[0].payload.tags, record.tags);
+  await f.account.signOut();
   f.offline(false); await f.account.login({ email: 'b@example.test', password: 'synthetic' }); await settled(f.account);
   assert.equal(f.account.store.data.records.length, 0); assert.equal(f.states.get(f.users['b@example.test'].id).inserts, 0);
   await f.account.signOut(); f.loseAck(); await f.account.login({ email: a.email, password: 'synthetic' }); await settled(f.account);

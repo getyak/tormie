@@ -60,7 +60,7 @@ export function createMacSharing({ getIdentity, nativeRequest, loadStats }) {
       const derived = meta.text_layer != null ? meta.text_layer === 'derived_transcript'
         : meta.source === 'ios' && record.kind === 'audio' && meta.transcript?.derived === true;
       return open(noteDocument(String(record.text ?? record.body ?? ''), {
-        assets: record.assets, tags: record.tags, derived, date: record.captured_at ?? record.capturedAt ?? record.created_at ?? record.createdAt,
+        captureContext: meta.capture_context, assets: record.assets, tags: record.tags, derived, date: record.captured_at ?? record.capturedAt ?? record.created_at ?? record.createdAt,
       }));
     },
     shareMessages(messages, selected) { return open(conversationDocument(messages, selected)); },

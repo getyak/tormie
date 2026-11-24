@@ -1,3 +1,4 @@
+import {noteLocation} from './note-location.mjs';
 import { normalizeTag } from './record-tags.mjs';
 
 const cursiveFonts = [
@@ -31,9 +32,10 @@ export function conversationDocument(messages, selected) {
   return { kind: 'conversation', title: 'Conversation', date: chosen[0]?.created_at || chosen[0]?.createdAt,
     blocks: chosen.map(message => ({ author: message.role === 'assistant' ? message.agent_name || (message.agent_id && message.agent_id !== 'tormie' ? 'Agent' : 'Tormie') : 'You', text: String(message.text ?? message.content ?? '') })) };
 }
-export function noteDocument(body, { derived = false, date, assets = [], tags = [] } = {}) {
+export function noteDocument(body, { derived = false, date, assets = [], tags = [], captureContext } = {}) {
   const noteTags = Array.isArray(tags) ? [...new Set(tags.map(normalizeTag).filter(Boolean))] : [];
-  return { kind: 'note', title: derived ? 'Derived transcript' : 'Note', derived, date, tags: noteTags, blocks: [{ text: body, images: shareImages(assets) }] };
+  const location = noteLocation(captureContext)?.label;
+  return { kind: 'note', title: derived ? 'Derived transcript' : 'Note', derived, date, tags: noteTags, ...(location ? { location } : {}), blocks: [{ text: body, images: shareImages(assets) }] };
 }
 export function defaultShareStyle(document) {
   if (document.blocks.some(block => block.images?.length)) return 'postcard';
@@ -48,6 +50,7 @@ export function shareMetadata(document, options = {}) {
     if (options.showsDate) parts.push(date.toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' }));
     if (options.showsTime) parts.push(date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }));
   }
+  if (options.showsLocation && document.location) parts.push(document.location);
   if (options.showsCount) {
     const count = document.kind === 'conversation' ? document.blocks.length : 1;
     const noun = document.kind === 'conversation' ? 'message' : 'record';
@@ -66,7 +69,7 @@ export function shareTemplate(styleID, font = 'theme') {
   return { ...style, ...fonts[font] };
 }
 export function shareFooterHeight(options = {}) {
-  return options.showsName || options.showsNotes || options.showsDays ? 300 : options.showsSignature !== false || options.showsDate || options.showsTime || options.showsCount ? 180 : 96;
+  return options.showsName || options.showsNotes || options.showsDays ? 300 : options.showsSignature !== false || options.showsDate || options.showsTime || options.showsCount || options.showsLocation ? 180 : 96;
 }
 export function cardSettings(options = {}, document) {
   const style = shareTemplate(options.style, options.font);

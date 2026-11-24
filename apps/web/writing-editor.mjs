@@ -259,11 +259,11 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
     }
     session.value = ''; session.updating = false;
   }
-  function replaceMention(query, token) {
+  function replaceMention(query, token, trigger = '@') {
     const current=session,info=selectionInfo();
     if(!current||!owned(current)||current.composing)return null;
     const text=read(),switching=query.mode==='recipient';
-    if(text.slice(query.start,query.end)!=='@'+query.query)return null;
+    if(text.slice(query.start,query.end)!==trigger+query.query)return null;
     if(switching?text!==query.text:!info?.collapsed||info.caret!==query.end)return null;
     if(current.source) {
       current.raw.setRangeText(token,query.start,query.replace_end??query.end,'end');notify(current);return read();
@@ -293,7 +293,7 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
       return null;
     }
     const selection=window.getSelection(),node=selection.anchorNode,offset=selection.anchorOffset,length=query.end-query.start;
-    if(node.nodeType!==3||offset<length||node.textContent.slice(offset-length,offset)!=='@'+query.query)return null;
+    if(node.nodeType!==3||offset<length||node.textContent.slice(offset-length,offset)!==trigger+query.query)return null;
     const end=offset+(query.replace_end??query.end)-query.end;if(end>node.length)return null;
     const range=document.createRange();range.setStart(node,offset-length);range.setEnd(node,end);selection.removeAllRanges();selection.addRange(range);
     // Markdown insertion trims a terminal space and would join the next word to
@@ -325,5 +325,5 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
     else current.live.insertMD(text);
     notify(current); authoredInput(current,{inputType:'format'+kind});
   }
-  return { mount, beforeRender, read, focus, toggleSource, insert, insertText, clear, dispose, selectionInfo, replaceMention, contains: node => !!session?.host.contains(node) };
+  return { mount, beforeRender, read, focus, toggleSource, insert, insertText, clear, dispose, selectionInfo, replaceMention, replaceTag: (query, token) => replaceMention(query, token, '#'), contains: node => !!session?.host.contains(node) };
 }
