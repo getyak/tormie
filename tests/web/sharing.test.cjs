@@ -576,7 +576,7 @@ test('the first note has an inset keyboard ring and a visible Share label', asyn
   });
   assert.equal(focus.visible, true);
   assert.ok(focus.width >= 2 && focus.offset <= -focus.width, 'the ring fits inside the first card at the scroll boundary');
-  assert.equal(await note.locator('[data-desktop-share]').innerText(), 'Share');
+  assert.equal((await note.getByRole('button',{name:'Share card',exact:true}).innerText()).trim(),'');
   if (process.env.TORMIE_SHARE_EVIDENCE) {
     await mkdir(process.env.TORMIE_SHARE_EVIDENCE, { recursive: true });
     await feed.locator('.records-list').screenshot({ path: join(process.env.TORMIE_SHARE_EVIDENCE, 'note-keyboard-focus.png') });
@@ -601,6 +601,7 @@ test('editing the share copy updates the exported image without creating a note 
   });
   const source = records[0].text;
   const trigger = page.locator('[data-desktop-share]');
+  await page.locator('[data-record]').first().hover();
   await trigger.click();
   const studio = page.locator('.share-studio'), editor = studio.getByRole('textbox', { name: 'Card text' });
   const share = studio.getByRole('button', { name: 'Share image', exact: true });
@@ -676,7 +677,9 @@ test('a thousand-character share card fills the preview width and scrolls on one
       return fillText.call(this, text, ...args);
     };
   });
-  await page.locator('[data-desktop-share]').click();
+  const card=page.locator('[data-record]').first();
+  await card.hover();
+  await card.getByRole('button',{name:'Share card',exact:true}).click();
   const studio = page.locator('.share-studio'), canvas = studio.locator('canvas');
   const ready = () => page.waitForFunction(() => !document.querySelector('.share-studio [data-share]').disabled);
   await ready();

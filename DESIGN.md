@@ -1,6 +1,6 @@
 # Tormie design baseline
 
-On Mac and Web, the note discussion uses one pane with the responder, exact-version source preview, and composer in reach. Source details and Agent Space temporarily take over that pane. Back returns to the mounted discussion and unsent draft. At narrow window widths the pane fills the window.
+On Mac and Web, note discussions use a compact messenger layout. A single bar shows the responder, original-note access, and an action menu. Messages use quiet left and right bubbles with compact reference links. Routine draft and AI availability feedback stays out of the visual composer, with failures and blocked sends visible. The desktop Notes composer groups save mode and Save at the end of the tool row and reflows when the note column is narrow. The composer integrates its attachment, emoji, explicit AI reply and send controls. Source and Agent screens each offer a direct return to the mounted discussion and draft. The pane fills narrow windows.
 
 ## iPhone Memo reading and capture
 

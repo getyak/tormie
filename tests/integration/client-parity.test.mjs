@@ -182,7 +182,9 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     for(const [client,page] of [['web',web],['mac',mac]]){
       await close(page);
       await page.setViewportSize({width:1024,height:860});
-      await page.locator('[data-record="'+note.id+'"]').getByRole('button',{name:'Share card',exact:true}).click();
+      const card=page.locator('[data-record="'+note.id+'"]');
+      await card.hover();
+      await card.getByRole('button',{name:'Share card',exact:true}).click();
       const studio=page.locator('.share-studio');
       const editor=studio.getByRole('textbox',{name:'Card text',exact:true});
       await studio.waitFor();

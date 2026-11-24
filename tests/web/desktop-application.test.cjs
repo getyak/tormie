@@ -168,6 +168,7 @@ test('attached photos stay compact while writing and remain visible while editin
  assert.deepEqual(original.assets,[asset]);
  await card.getByText('Synthetic City · North District',{exact:true}).waitFor();
  await card.getByRole('img',{name:'Saved.png',exact:true}).waitFor();
+ await card.hover();
  await card.getByRole('button',{name:'Share card',exact:true}).click();
  const studio=page.locator('.share-studio');
  await studio.waitFor();

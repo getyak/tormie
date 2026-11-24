@@ -184,7 +184,10 @@ export function createDesktopWorkspace(options) {
     }
     await controller.open(next==='annotation'?{}:detail);
     if(token!==generation||owner!==fingerprint(getIdentity()))return;
-    dialog.setAttribute('aria-busy','false');return controller;
+    dialog.setAttribute('aria-busy','false');
+    if(side&&[document.body,back].includes(document.activeElement))
+      content.querySelector('.account-conversation-heading .conversation-back')?.focus({preventScroll:true});
+    return controller;
     }catch(error){if(token!==generation||expected!==fingerprint(getIdentity()))return;throw error;}
   }
   async function reference(source,identity=getIdentity()){

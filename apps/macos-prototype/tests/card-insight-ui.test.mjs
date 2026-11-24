@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import {chromium, webkit} from 'playwright';
 import {fixture} from './helpers/mac-surface.mjs';
 
-const insight = (page, id) => page.locator(`[data-record="${id}"] [data-action="card-insight"]`);
+async function openInsight(page,id) {
+  const card=page.locator(`[data-record="${id}"]`);
+  await card.hover();
+  await card.getByRole('button',{name:'Discuss with AI',exact:true}).click();
+}
 const publish = (page, state) => page.evaluate(next => window.emitSyntheticState(next), state);
 function admissions(page) {
   const requests = [];
@@ -18,7 +22,7 @@ for (const engine of [chromium, webkit]) {
   test(`${engine.name()}: an ordinary card opens a focused Insight draft with one recipient and no dispatch`, async t => {
     const {page, errors} = await fixture(t, engine);
     const requests = admissions(page);
-    await insight(page, 'ordinary').click();
+    await openInsight(page,'ordinary');
     const reply = page.locator('#reply');
     assert.equal(await reply.isEnabled(), true);
     assert.equal(await reply.evaluate(node => node === document.activeElement), true);
@@ -46,12 +50,12 @@ for (const engine of [chromium, webkit]) {
     state.runs = [];
     await publish(page, state);
     const requests = admissions(page);
-    await insight(page, 'note').click();
+    await openInsight(page,'note');
     assert.equal(await page.locator('#thread-select').inputValue(), 'exact-original');
     assert.equal(await page.locator('#conversation .markdown').innerText(), 'Synthetic exact original answer.');
     assert.equal(await page.locator('#discussion-source').getAttribute('title'), 'Original note · version 2');
     await page.getByRole('button', {name:'Close record discussion', exact:true}).click();
-    await insight(page, 'note').click();
+    await openInsight(page,'note');
     assert.equal(await page.locator('#thread-select').inputValue(), 'exact-original');
     assert.equal(await page.locator('#conversation .message').count(), 1);
     state.records[0].meta = {text_layer:'derived_transcript'};
@@ -59,7 +63,7 @@ for (const engine of [chromium, webkit]) {
     state.recordsRevision = 'synthetic-transcript-layer';
     await publish(page, state);
     await page.getByRole('button', {name:'Close record discussion', exact:true}).click();
-    await insight(page, 'note').click();
+    await openInsight(page,'note');
     assert.equal(await page.locator('#thread-select').inputValue(), 'exact-transcript');
     assert.equal(await page.locator('#conversation .markdown').innerText(), 'Synthetic exact transcript answer.');
     assert.equal(await page.locator('#discussion-source').getAttribute('title'), 'Derived transcript · version 2');
@@ -74,19 +78,19 @@ for (const engine of [chromium, webkit]) {
     state.runs = [];
     await publish(page, state);
     const requests = admissions(page);
-    await insight(page, 'note').click();
+    await openInsight(page,'note');
     assert.equal(await page.locator('.inspector .insight-start').isVisible(), true);
     assert.equal(await page.locator('#conversation .message').count(), 0);
     assert.equal(await page.locator('#discussion-source').getAttribute('title'), 'Original note · version 2');
     assert.ok((await page.locator('#discussion-source').innerText()).includes('Synthetic current version.'));
     await page.locator('#reply').fill('Synthetic draft for current A.');
-    await insight(page, 'ordinary').click();
+    await openInsight(page,'ordinary');
     assert.equal(await page.locator('#reply').inputValue(), '');
     await page.locator('#reply').fill('Synthetic draft for B.');
-    await insight(page, 'note').click();
+    await openInsight(page,'note');
     assert.equal(await page.locator('#reply').inputValue(), 'Synthetic draft for current A.');
     assert.equal(await page.locator('#discussion-source').getAttribute('title'), 'Original note · version 2');
-    await insight(page, 'ordinary').click();
+    await openInsight(page,'ordinary');
     assert.equal(await page.locator('#reply').inputValue(), 'Synthetic draft for B.');
     assert.deepEqual(requests, [], 'switching and editing provisional drafts cannot send either draft');
     assert.deepEqual(errors, []);
@@ -105,7 +109,7 @@ for (const engine of [chromium, webkit]) {
       state.threads.push(thread);
       return route.fulfill({json:{state, threadId:thread.id}});
     });
-    await insight(page, 'ordinary').click();
+    await openInsight(page,'ordinary');
     const reply = page.locator('#reply');
     await reply.fill(firstLine);
     await reply.press('Shift+Enter');
