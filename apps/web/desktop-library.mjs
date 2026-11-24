@@ -166,12 +166,13 @@ export function createDesktopLibrary({ root, getIdentity, request, share, onOrig
   function browseMarkup() {
     const { entities = [], entries = [] } = view.data || {};
     const scope = [['', 'All'], ...Object.entries(kinds).map(([key, value]) => [key, value.plural])];
+    const collection=view.type?kinds[view.type]?.plural.toLowerCase():'results';
     return `${title('Library', button('Settings', 'settings', 'class="library-settings" aria-label="Library settings"', 'settings'))}
-      <form class="library-search" data-library-search>${icon('search', 18)}<input aria-label="Search Library" type="search" name="query" maxlength="200" placeholder="Search films, people, and books" value="${esc(view.query)}"><button type="submit">Search</button></form>
+      <form class="library-search" data-library-search>${icon('search', 18)}<input aria-label="Search films, people, and books" type="search" name="query" maxlength="200" placeholder="Search films, people, and books" value="${esc(view.query)}"><button type="submit">Search</button>${view.query?button('Clear', 'clear-search', 'aria-label="Clear Library search"'):''}</form>
       <div class="library-filters" role="group" aria-label="Library collections">${scope.map(([value, label]) => button(label, 'filter', `data-id="${value}" aria-pressed="${view.type === value}"`)).join('')}</div>
       ${entities.length ? '<div class="library-entities" aria-label="Collections">' + entities.map(entityButton).join('') + '</div>' : ''}
       ${entryRows(entries, { heading: view.query ? 'Matching entries' : 'Recent entries' })}
-      ${view.data && !entities.length && !entries.length ? `<div class="library-empty"><span>${icon(kindFor(view.type).icon, 25)}</span><h2>${view.query ? 'No matching results' : (kinds[view.type]?.empty || 'Your Library is empty.')}</h2><p>${view.query ? 'Try another name or phrase.' : 'New notes about films, people, and books can appear here after they’re saved.'}</p>${!view.query ? button('Back to Notes', 'notes') : ''}</div>` : ''}`;
+      ${view.data && !entities.length && !entries.length ? `<div class="library-empty"><span>${icon(kindFor(view.type).icon, 25)}</span><h2>${view.query ? 'No matching '+collection : (kinds[view.type]?.empty || 'Your Library is empty.')}</h2><p>${view.query ? 'Nothing matched “'+esc(view.query)+'”. Try another name or clear your search.' : 'New notes about films, people, and books can appear here after they’re saved.'}</p>${!view.query ? button('Back to Notes', 'notes') : ''}</div>` : ''}`;
   }
 
   function entityMarkup() {
@@ -375,6 +376,14 @@ export function createDesktopLibrary({ root, getIdentity, request, share, onOrig
         const previous = stack.pop();
         if (!previous) return onNotes();
         return show(previous, { remember: false });
+      }
+      case 'clear-search': {
+        const input=root.querySelector('[data-library-search] input');
+        input.value='';
+        input.focus({ preventScroll:true });
+        view.query='';
+        view.data=null;
+        return void load();
       }
       case 'filter':
         if (id === view.type) return;

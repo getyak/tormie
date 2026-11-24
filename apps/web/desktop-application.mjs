@@ -63,7 +63,7 @@ function mountDesktopApplication({root,host}){
   const destination=workTarget(work);
   if(host.source==='web'){destination.noteResult={preview:note?.quote?.trim().slice(0,320)||null};destination.navigationOpener=trigger;}
   await open('conversation',destination);
- }},onError:report});
+ }},onTagScope:tag=>{tags.state.scope=tag;renderNavigation();},onError:report});
  const capture=createDesktopCapture({root:root.querySelector('[data-desktop-capture]'),draftRoot:root.querySelector('[data-desktop-drafts]'),host,onSaved:(record,receipt)=>{void notes.saved(record,receipt);if(receipt?.scope!=='device')host.onSaved?.({record});},onError:report});
  capture.setAgents(host.captureAgents?.(agents)||[]);
  const tags=createTagNavigation({getOwner:()=>owner,getQuery:()=>notes.snapshot().query,icon,escape:esc,request:path=>{if(path!=='records/tags')throw Error('Choose a tag operation.');return host.request('/tags');},onSelect:async path=>{await navigate('notes');await notes.selectTag(path);layout.dismiss();},onChange:()=>renderNavigation()});
