@@ -26,7 +26,9 @@ ssh:
   forwardAgent: false
   forwardX11: false
 portForwards:
-  - guestPortRange: [1, 65535]
+  - guestIP: 0.0.0.0
+    guestIPMustBeZero: false
+    proto: any
     ignore: true
 provision:
   - mode: system

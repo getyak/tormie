@@ -31,6 +31,8 @@ LEAFHOUR_COPY_EVIDENCE = (
     ".reader-runtime/manifest.json", "docs/copy/copy-inventory.csv",
     "docs/copy/copy-candidates.csv",
 )
+IGNORE_GUEST_PORTS = {"guestIP": "0.0.0.0", "guestIPMustBeZero": False,
+                      "proto": "any", "ignore": True}
 
 
 @dataclass(frozen=True)
@@ -156,10 +158,15 @@ def verify_vm_config(env, alias, instance):
     cfg = alias / instance / "lima.yaml"
     settings = command("limactl", "template", "yq", str(cfg),
                        '(.mounts // [] | length) == 0 and (.ssh.forwardAgent != true) '
-                       'and (.networkOpts.hostLoopback == false)',
+                       'and (.networkOpts.hostLoopback == false) '
+                       'and ((.portForwards | length) == 1) '
+                       'and (.portForwards[0].ignore == true) '
+                       'and (.portForwards[0].guestIP == "0.0.0.0") '
+                       'and (.portForwards[0].guestIPMustBeZero == false) '
+                       'and (.portForwards[0].proto == "any")',
                        capture=True, env=env)
     if settings.stdout.strip() != "true":
-        raise RuntimeError("Runner VM host mounts, loopback and SSH agent must be disabled")
+        raise RuntimeError("Runner VM host mounts, loopback, SSH agent and port forwarding must be disabled")
 
 
 def remove_instance(env, alias, instance):
@@ -245,8 +252,9 @@ def serve(job, pool, alias, base):
     log_dir = pool / "runs" / name
     log_dir.mkdir(mode=0o700, parents=True)
     try:
-        command("limactl", "clone", "--yes", "--mount-none", base, instance, env=env,
-                timeout=300)
+        command("limactl", "clone", "--yes", "--mount-none", "--set",
+                f".portForwards = {json.dumps([IGNORE_GUEST_PORTS])}", base, instance,
+                env=env, timeout=300)
         verify_vm_config(env, alias, instance)
         command("limactl", "start", "--yes", "--timeout", "5m", instance,
                 env=env, timeout=360)
