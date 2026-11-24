@@ -1,5 +1,6 @@
 import {imagePreviewURL,supportsImagePreview} from '/api.mjs';
 import {agentPortrait} from './agent-identity.mjs';
+import {createMacNoteSearch,macSearchButton} from './mac-note-search.mjs';
 import {mountMacDesktop} from './mac-desktop-entry.mjs';
 import {createReinstallPanel} from './moving-day-settings.mjs';
 import {createMovingDay} from './moving-day.mjs';
@@ -118,6 +119,8 @@ const reinstallPanel=createReinstallPanel({request:api,nativeRequest,getState:()
 window.addEventListener('tormie-prepare-reinstall',()=>void reinstallPanel.open());
 
 let commonDesktop=null,commonDesktopOwner=null,localDesktop=false;
+let noteSearch;
+const usesHeaderSearch=()=>native || app.state?.account?.capabilities?.desktop_application===true;
 let sharedWorkspaceHost=null;
 let inlineMediaBinding=null,inlineMediaOwner=null;
 function accountWorkspace() {
@@ -287,6 +290,60 @@ function iconButton(action, name, title, extra = '') { return '<button class="ic
 
 let cardMenuRequest=0;
 const cardOwner=()=>JSON.stringify([app.state?.workspaceKey,app.state?.account?.generation]);
+
+function macNoteSearch() {
+  if (!noteSearch) {
+    const demoHistory = new Map();
+    noteSearch = createMacNoteSearch({
+      getOwner:cardOwner,
+      getCached:()=>app.state?.records || [],
+      getCacheRevision:()=>app.state?.recordsRevision,
+      async localPage(filter,cursor,signal) {
+        const params = new URLSearchParams({q:filter.query,tag:filter.tag,kind:filter.kind});
+        if (filter.cutoff!==null) params.set('cutoff',String(filter.cutoff));
+        if (cursor) {
+          const {offset,revision} = JSON.parse(cursor);
+          params.set('offset',String(offset));
+          params.set('revision',String(revision));
+        }
+        const page = await api('records/search?'+params,undefined,'GET',{signal});
+        return {...page,next_cursor:page.next_offset===null?null:
+          JSON.stringify({offset:page.next_offset,revision:page.revision})};
+      },
+      async remotePage(filter,cursor,signal) {
+        const params = new URLSearchParams({q:filter.query,tag:filter.tag,limit:'60'});
+        if (cursor) params.set('cursor',cursor);
+        return accountWorkspace().voiceRequest('/records?'+params,{signal});
+      },
+      async readNote(id,where,signal) {
+        const result = where==='remote'
+          ? await accountWorkspace().voiceRequest('/records/'+encodeURIComponent(id),{signal})
+          : await api('records/search?'+new URLSearchParams({id}),undefined,'GET',{signal});
+        return result.record;
+      },
+      assetURL(asset,note,where) {
+        if (app.state.account.status!=='signed_in') return null;
+        const params=new URLSearchParams({workspace:app.state.workspaceKey,epoch:String(app.state.account.generation)});
+        if (where==='remote') params.set('record',note.id);
+        return '/api/account/assets/'+encodeURIComponent(asset.id)+'?'+params;
+      },
+      storageFor:()=>app.state.account.status==='signed_in' ? accountWorkspace().voiceDrafts : {
+        async read(key) { return demoHistory.get(cardOwner()+key); },
+        async save(key,value) { demoHistory.set(cardOwner()+key,value); },
+      },
+    });
+  }
+  return noteSearch;
+}
+function openLocalSearch() {
+  if (app.modal || app.quickNote || app.page!=='records') return;
+  closeSidebarMore();
+  closeNoteFilter();
+  macNoteSearch().open({
+    account:false,tag:tagNavigation.state.scope,getTrigger:()=> $('[data-mac-note-search]'),
+    onReference:app.state.account.status==='signed_in'?source=>accountWorkspace().reference(source):undefined,
+  });
+}
 function insightSources(run, thread = app.state?.threads.find(item => item.id === run?.threadId)) {
   return collectInsightSources({thread,run,runs:app.state?.runs || []});
 }
@@ -731,7 +788,7 @@ function noteFilterMarkup() {
 
 function captureMarkup(){
   const formats=[['heading','Heading'],['bold','Bold'],['list','List'],['task','To-do'],['quote','Quote'],['code','Code'],['table','Table']];
-  return `<div class="capture"><div id="capture-slot"></div><div id="inline-note-media"></div><div class="capture-footer"><div class="format-menu" ${app.formatting?'':'hidden'}>${formats.map(([kind,name])=>`<button data-action="format-note" data-format="${kind}">${name}</button>`).join('')}</div><div class="capture-tools" role="toolbar" aria-label="Note tools">${iconButton('insert-tag','hash','Add a tag')}${app.state.account.status==='signed_in'?iconButton('add-note-media','image','Add an image or file · paste or drop here')+iconButton('shared-capture','mic','Voice and full note'):''}${iconButton('toggle-format','type','Formatting',`aria-expanded="${app.formatting}"`)}<button class="icon-button source-toggle" data-action="toggle-source" aria-label="Markdown source" aria-pressed="false" title="Show Markdown source">${icon('code',18)}</button></div>${captureSearchMarkup()}<div id="capture-routing">${routingMarkup('capture')}</div><button class="capture-save mention-save" data-action="save-record" aria-label="${esc(captureSaveLabel())}" title="${esc(captureSaveLabel())} (⌘ Return)" ${!app.capture.trim()||app.busy?'disabled':''}>${captureSaveMarkup()}</button></div><div id="capture-mention-picker" class="mention-anchor"></div></div>`;
+  return `<div class="capture"><div id="capture-slot"></div><div id="inline-note-media"></div><div class="capture-footer"><div class="format-menu" ${app.formatting?'':'hidden'}>${formats.map(([kind,name])=>`<button data-action="format-note" data-format="${kind}">${name}</button>`).join('')}</div><div class="capture-tools" role="toolbar" aria-label="Note tools">${iconButton('insert-tag','hash','Add a tag')}${app.state.account.status==='signed_in'?iconButton('add-note-media','image','Add an image or file · paste or drop here')+iconButton('shared-capture','mic','Voice and full note'):''}${iconButton('toggle-format','type','Formatting',`aria-expanded="${app.formatting}"`)}<button class="icon-button source-toggle" data-action="toggle-source" aria-label="Markdown source" aria-pressed="false" title="Show Markdown source">${icon('code',18)}</button></div>${usesHeaderSearch()?'':captureSearchMarkup()}<div id="capture-routing">${routingMarkup('capture')}</div><button class="capture-save mention-save" data-action="save-record" aria-label="${esc(captureSaveLabel())}" title="${esc(captureSaveLabel())} (⌘ Return)" ${!app.capture.trim()||app.busy?'disabled':''}>${captureSaveMarkup()}</button></div><div id="capture-mention-picker" class="mention-anchor"></div></div>`;
 }
 function captureSearchMarkup(){return `<div class="search" role="search">${icon('search',15)}<input id="search" aria-label="Search your records" placeholder="Search notes" value="${esc(app.search)}">${app.search||app.reviewMode?`<button class="search-clear" data-action="clear-note-filter" aria-label="Show all notes" title="Show all notes">${icon('close',13)}</button>`:'<kbd aria-hidden="true">⌘ K</kbd>'}</div>`;}
 function displayedRecords(){
@@ -746,7 +803,7 @@ function applyVoiceRecord(record){
 }
 function recordsPane() {
   const records=displayedRecords();
-  return `<section class="records-pane" aria-label="Notes"><div class="feed-column"><div class="capture-dock">${noteFilterMarkup()}${tagNavigation.scopeMarkup()}${captureMarkup()}</div><div id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0" data-read-key="${esc(recordReadKey())}"><div class="records-list">${records.length?records.map(recordCard).join(''):tagNavigation.state.scope?(!tagNavigation.state.loading&&!tagNavigation.state.error?'<div class="no-records" role="status" aria-live="polite">No notes in this tag match your search.</div>':''):`<div class="no-records" role="status" aria-live="polite">${app.noteFilterError?`<p>${esc(app.noteFilterError)}</p><button class="text-button" data-action="filter-notes" data-filter="review">Try again</button>`:app.viewRefreshing?'Loading notes…':app.reviewMode?'Nothing needs review.':app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${tagNavigation.resultMarkup()}${app.reviewMode&&app.searchNext!=null?'<button class="load-records" data-action="load-records">More notes</button>':''}${recordContinuationMarkup()}</div><div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Example workspace'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
+  return `<section class="records-pane" aria-label="Notes"><div class="feed-column"><div class="capture-dock">${usesHeaderSearch()?'<div class="mac-notes-heading">'+noteFilterMarkup()+macSearchButton()+'</div>':noteFilterMarkup()}${tagNavigation.scopeMarkup()}${captureMarkup()}</div><div id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0" data-read-key="${esc(recordReadKey())}"><div class="records-list">${records.length?records.map(recordCard).join(''):tagNavigation.state.scope?(!tagNavigation.state.loading&&!tagNavigation.state.error?'<div class="no-records" role="status" aria-live="polite">No notes in this tag match your search.</div>':''):`<div class="no-records" role="status" aria-live="polite">${app.noteFilterError?`<p>${esc(app.noteFilterError)}</p><button class="text-button" data-action="filter-notes" data-filter="review">Try again</button>`:app.viewRefreshing?'Loading notes…':app.reviewMode?'Nothing needs review.':app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${tagNavigation.resultMarkup()}${app.reviewMode&&app.searchNext!=null?'<button class="load-records" data-action="load-records">More notes</button>':''}${recordContinuationMarkup()}</div><div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Example workspace'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
 }
 
 function activityMarkup(run) {
@@ -896,10 +953,11 @@ function runsTable(runs) {
 }
 
 function render() {
+  noteSearch?.reconcile();
   if(app.state?.account?.status==='signed_in'&&app.state.account.capabilities?.desktop_application&&!localDesktop){
     const owner=cardOwner();
     if(commonDesktopOwner!==owner){commonDesktop?.dispose();commonDesktop=null;commonDesktopOwner=owner;}
-    if(!commonDesktop)commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),onError:error=>toast(error.message),
+    if(!commonDesktop)commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),noteSearch:{button:macSearchButton,open:options=>macNoteSearch().open({...options,account:true}),close:focus=>noteSearch?.close(focus)},onError:error=>toast(error.message),
       onLocalWorkspace:({agentID}={})=>{
         if(agentID&&!agent(agentID))throw new Error('This Agent is unavailable on this Mac.');
         localDesktop=true;commonDesktop?.dispose();commonDesktop=null;
@@ -1367,6 +1425,7 @@ document.addEventListener('click', async event => {
   if (!event.target.isConnected||event.target.closest?.('[data-inline-editor]')?.dataset?.inlineEditor) return;
   const capControl = event.target.closest('[data-cap-action]');
   if (capControl?.dataset.capAction) { await handleCapabilityAction(capControl); return; }
+  if (usesHeaderSearch() && event.target.closest('.mac-notes-heading [data-mac-note-search]')) { openLocalSearch(); return; }
   const control = event.target.closest('[data-action]');
   if (!control) {
     if(event.target.closest('.work-facets,.activity-disclosure,.cap-receipts'))return;
@@ -1626,7 +1685,7 @@ document.addEventListener('keydown', event => {
     if(event.key==='Enter'&&!event.repeat&&!event.shiftKey&&!event.altKey&&!event.metaKey&&!event.ctrlKey&&candidates[app.mentionIndex]){event.preventDefault();chooseMention(candidates[app.mentionIndex].id,app.mentionQuery.composer);return;}
   }
   if(event.target.id==='reply'&&replyKeyboard.keyDown(event))return;
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); const focusSearch=()=>{app.page='records';render();$('#search')?.focus();}; if(app.quickNote) void changeWindow('expand').then(focusSearch); else focusSearch(); return; }
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); const focusSearch=()=>{if(commonDesktop){void commonDesktop.focusSearch().catch(error=>toast(error.message));return;}app.page='records';render();if(usesHeaderSearch())openLocalSearch();else $('#search')?.focus();}; if(app.quickNote) void changeWindow('expand').then(focusSearch); else focusSearch(); return; }
   if(event.key==='Escape'&&!app.modal){const menu=document.querySelector('.discussion-actions[open]');if(menu){event.preventDefault();menu.open=false;menu.querySelector('summary')?.focus();return;}}
   if (event.key === 'Escape' && app.modal) { event.preventDefault(); closeModal(); return; }
   if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -1662,6 +1721,7 @@ function mediaMarkup(item) {
 }
 function emptyState(account, host = app.state?.host || {}) { return { account, host, workspaceKey: account.workspaceKey, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] }; }
 function resetWorkspace(account) {
+  noteSearch?.close(false);
   commonDesktop?.dispose();commonDesktop=null;commonDesktopOwner=null;localDesktop=false;
   replyKeyboard.reset();inlineMediaBinding?.();inlineMediaBinding=null;inlineMediaOwner=null;app.mediaSaving=false;app.captureSaving=false;app.replySending=null;
   closeSidebarMore();

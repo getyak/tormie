@@ -95,11 +95,13 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
         await page.evaluate(()=>document.activeElement?.blur());
         await page.waitForFunction(()=>!document.querySelector('.account-row').getAnimations().length);
       }
-      const ownership=page=>page.evaluate(()=>Object.fromEntries(['.records-pane','.capture','.capture-footer','.capture-tools','.capture-save','.desktop-search-field','.account-row','.account-avatar'].map(selector=>{
+      const ownership=page=>page.evaluate(()=>Object.fromEntries(['.records-pane','.capture','.capture-footer','.capture-tools','.capture-save','.account-row','.account-avatar'].map(selector=>{
         const style=getComputedStyle(document.querySelector(selector));
         return [selector,[style.display,style.borderRadius,style.fontSize,style.color,style.backgroundColor,style.padding]];
       })));
       assert.deepEqual(await ownership(web),await ownership(mac),width+'px shared Notes appearance');
+      await web.locator('.feed-heading .desktop-search-field').waitFor();
+      await mac.locator('.feed-heading').getByRole('button',{name:'Search notes',exact:true}).waitFor();
     }
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
   });
@@ -138,7 +140,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     for(const page of [web,mac]){await close(page);await page.locator('[data-desktop-route="notes"]').click();if(await page.locator('[data-clear-scope]').isVisible())await page.locator('[data-clear-scope]').click();await page.locator('[data-record="'+note.id+'"] .record-body').waitFor();await page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();}
     for(const width of [1440,820,390]){
       for(const page of [web,mac]){await page.setViewportSize({width,height:1000});await page.evaluate(()=>document.fonts.ready);await page.waitForTimeout(100);}
-      const metrics=async page=>page.evaluate(id=>Object.fromEntries(['.topbar','.shell','.sidebar','.workspace','.records-pane','.feed-heading','.desktop-other-drafts > summary','.capture','.capture-editor','.desktop-notes-search input','[data-record="'+id+'"]','[data-record="'+id+'"] .record-top','[data-record="'+id+'"] .record-body','[data-record="'+id+'"] .record-body p'].map(selector=>{const node=document.querySelector(selector),box=node.getBoundingClientRect(),style=getComputedStyle(node);return [selector,{rect:['x','y','width','height'].map(key=>Math.round(box[key]*100)/100),font:style.font,fontSize:style.fontSize,lineHeight:style.lineHeight,padding:style.padding,margin:style.margin,color:style.color,background:style.backgroundColor,border:style.borderRadius,borderWidth:style.borderWidth,whiteSpace:style.whiteSpace,display:style.display}];})),note.id);
+      const metrics=async page=>page.evaluate(id=>Object.fromEntries(['.topbar','.shell','.sidebar','.workspace','.records-pane','.feed-heading','.desktop-other-drafts > summary','.capture','.capture-editor','[data-record="'+id+'"]','[data-record="'+id+'"] .record-top','[data-record="'+id+'"] .record-body','[data-record="'+id+'"] .record-body p'].map(selector=>{const node=document.querySelector(selector),box=node.getBoundingClientRect(),style=getComputedStyle(node);return [selector,{rect:['x','y','width','height'].map(key=>Math.round(box[key]*100)/100),font:style.font,fontSize:style.fontSize,lineHeight:style.lineHeight,padding:style.padding,margin:style.margin,color:style.color,background:style.backgroundColor,border:style.borderRadius,borderWidth:style.borderWidth,whiteSpace:style.whiteSpace,display:style.display}];})),note.id);
       const snapshots={web:await metrics(web),mac:await metrics(mac)};await writeFile(join(artifactRoot,'geometry-'+engineName+'-'+width+'.json'),JSON.stringify(snapshots,null,2));await Promise.all([web.screenshot({path:join(artifactRoot,'common-notes-'+engineName+'-'+width+'-web.png')}),mac.screenshot({path:join(artifactRoot,'common-notes-'+engineName+'-'+width+'-mac.png')})]);for(const selector of Object.keys(snapshots.web)){const left=snapshots.web[selector],right=snapshots.mac[selector];assert.deepEqual({...left,rect:undefined},{...right,rect:undefined},selector+' computed style');assert.ok(left.rect.every((value,index)=>Math.abs(value-right.rect[index])<=1),selector+' geometry differs by more than 1 CSS px: '+JSON.stringify([left.rect,right.rect]));}
     }
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
@@ -252,6 +254,30 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   await step('Mac keeps cached originals readable offline and retains the explicit local workspace entrance',async()=>{
     await close(mac);const reject=route=>route.fulfill({status:503,json:{error:{message:'Synthetic service interruption'}}});await mac.route('**/api/shared/records?*',reject);await mac.reload();await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await mac.locator('[data-record="'+note.id+'"] .record-body').waitFor();assert.match(await mac.locator('[data-record="'+note.id+'"] .record-body').innerText(),/Mac v2/);await mac.unroute('**/api/shared/records?*',reject);await mac.evaluate(()=>window.dispatchEvent(new Event('online')));await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor({state:'hidden'});
     const menu=mac.locator('.desktop-more');if(await menu.getAttribute('open')===null)await menu.locator('summary').click();await menu.locator('[data-desktop-route="local"]').click();await mac.getByRole('button',{name:'Account workspace',exact:true}).waitFor();assert.equal(await mac.locator('[data-desktop-application]').count(),0);assert.equal(await mac.locator('#app.common-desktop-root').count(),0);await mac.getByRole('button',{name:'Account workspace',exact:true}).click();await mac.locator('[data-desktop-application]').waitFor();
+  });
+  await step('Mac search opens the same original from both Notes headers',async()=>{
+    const find = async heading=>{
+      await mac.locator(heading).getByRole('button',{name:'Search notes',exact:true}).click();
+      const search = mac.getByRole('dialog',{name:'Search notes'});
+      const query = search.getByRole('searchbox');
+      await query.fill('Mac v2');
+      await search.locator('mark').filter({hasText:'Mac v2'}).first().waitFor();
+      await search.getByRole('region',{name:'Search results'}).getByRole('button',{name:/Mac v2/}).first().click();
+      await search.getByRole('region',{name:'Note',exact:true}).getByText(/Mac v2/).first().waitFor();
+      await search.getByRole('button',{name:'Back to results'}).click();
+      assert.equal(await query.inputValue(),'Mac v2');
+      await query.press('Escape');
+      await search.waitFor({state:'detached'});
+    };
+    await find('.feed-heading');
+    const menu=mac.locator('.desktop-more');
+    if(await menu.getAttribute('open')===null)await menu.locator('summary').click();
+    await menu.locator('[data-desktop-route="local"]').click();
+    await mac.getByRole('button',{name:'Account workspace',exact:true}).waitFor();
+    await mac.locator('#sidebar-nav-records').click();
+    await find('.mac-notes-heading');
+    await mac.getByRole('button',{name:'Account workspace',exact:true}).click();
+    await mac.locator('[data-desktop-application]').waitFor();
   });
   await step('the signed-in Mac opens an owned local Agent profile before starting its local conversation',async()=>{
     const {account}=await mac.request.get(helperURL+'/api/account/status').then(response=>response.json());
