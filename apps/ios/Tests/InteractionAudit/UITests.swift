@@ -2856,6 +2856,35 @@ import XCTest
   }
 
 
+  func test53SocialShareUsesOnePreviewAndExposesWeChatQuote() {
+    let id = UUID().uuidString.lowercased()
+    control("share-photo", ["id": id, "caption": "SYNTHETIC social share."])
+    defer { control("share-photo", [:]) }
+    launch(requireFirstFixture: false)
+    let more = app.buttons["record-more-" + id]
+    XCTAssertTrue(more.waitForExistence(timeout: 10))
+    more.tap()
+    app.buttons["record-focus-share"].tap()
+    XCTAssertTrue(app.navigationBars["Share"].waitForExistence(timeout: 5))
+    let destination = app.buttons["share-card-destination"]
+    let primary = app.buttons["share-card-export"]
+    XCTAssertTrue(destination.waitForExistence(timeout: 5))
+    for (platform, actionPrefix) in [("小红书", "Save"), ("WeChat", "Share"), ("Threads", "Share"), ("即刻", "Save")] {
+      destination.tap()
+      let choice = app.buttons[platform]
+      XCTAssertTrue(choice.waitForExistence(timeout: 5), platform)
+      choice.tap()
+      let expected = NSPredicate(format: "label BEGINSWITH %@", actionPrefix)
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: expected, object: primary)], timeout: 8), .completed)
+      XCTAssertTrue(app.navigationBars["Share"].exists)
+      if platform == "WeChat" {
+        app.buttons["Copy as Quote"].tap()
+        XCTAssertTrue(app.staticTexts["Quote copied. Paste it into your WeChat chat."].waitForExistence(timeout: 5))
+        snapshot("wechat-quote")
+      }
+    }
+  }
+
   func test52SavedPhotoStaysVisibleDuringEditAndPlaceIsOptionalInShare() {
     let id = UUID().uuidString.lowercased()
     control("share-photo", ["id": id, "withPlace": true])

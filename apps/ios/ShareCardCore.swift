@@ -41,6 +41,49 @@ enum ShareCardFormat: String, CaseIterable, Identifiable, Sendable {
   var height: Int { switch self { case .auto: 12000; case .portrait: 1350; case .square: 1080; case .story: 1920 } }
   var title: String { switch self { case .auto: "Fit content"; case .portrait: "Portrait · 4:5"; case .square: "Square · 1:1"; case .story: "Story · 9:16" } }
 }
+enum ShareCardAction: Equatable {
+  case shareImages, saveImages, copyText, openThreads(URL)
+}
+
+enum ShareCardDestination: String, CaseIterable, Identifiable {
+  case system, xiaohongshu, wechat, threads, jike
+  var id: Self { self }
+  var title: String {
+    switch self {
+    case .system: "Any App"
+    case .xiaohongshu: "小红书"
+    case .wechat: "WeChat"
+    case .threads: "Threads"
+    case .jike: "即刻"
+    }
+  }
+
+  func format(_ selected: ShareCardFormat) -> ShareCardFormat {
+    selected == .auto && self != .system ? .portrait : selected
+  }
+
+  func action(for document: ShareCardDocument, includesPhotos: Bool) -> ShareCardAction {
+    switch self {
+    case .system, .wechat: return .shareImages
+    case .xiaohongshu: return .saveImages
+    case .threads, .jike:
+      let text = document.copyText
+      guard !includesPhotos, document.hasWords, text.utf16.count <= 500 else {
+        return self == .threads ? .shareImages : .saveImages
+      }
+      if self == .jike { return .copyText }
+      var composer = URLComponents()
+      composer.scheme = "https"
+      composer.host = "www.threads.com"
+      composer.path = "/intent/post"
+      composer.queryItems = [URLQueryItem(name: "text", value: text)]
+      // A raw plus in a query value can be decoded as a space.
+      composer.percentEncodedQuery = composer.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+      return composer.url.map(ShareCardAction.openThreads) ?? .shareImages
+    }
+  }
+}
+
 struct ShareCardOptions: Equatable, Sendable {
   var style: ShareCardStyle = .paper
   var font: ShareCardFont = .theme
@@ -111,6 +154,13 @@ struct ShareCardDocument: Identifiable, Sendable {
   var isNote: Bool { title == "Note" || title == "Derived transcript" }
   var copyText: String {
     blocks.map { block in block.author.map { $0 + "\n" + block.text } ?? block.text }.joined(separator: "\n\n")
+  }
+  var weChatQuote: String {
+    blocks.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map { block in
+      let text = block.author.map { $0 + "\n" + block.text } ?? block.text
+      return text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        .map { "> " + $0 }.joined(separator: "\n")
+    }.joined(separator: "\n\n")
   }
   var hasContent: Bool { hasWords || !images.isEmpty }
   func metadata(_ options: ShareCardOptions) -> String {
