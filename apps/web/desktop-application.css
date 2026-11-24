@@ -561,6 +561,28 @@
   min-width:0;
   width:13rem;
 }
+#application.common-desktop-root .desktop-notes-search:focus-within {
+  flex-basis: min(28rem,55vw);
+  width: min(28rem,55vw);
+}
+#application.common-desktop-root .desktop-search-context {
+  display:flex;
+  align-items:baseline;
+  flex-wrap:wrap;
+  gap:2px 8px;
+  padding:8px 0;
+  font-size:13px;
+  overflow-wrap:anywhere;
+}
+#application.common-desktop-root .desktop-search-context span { color:var(--desktop-muted); }
+#application.common-desktop-root [data-search-pending] .no-records { display:none; }
+#application.common-desktop-root .no-records [data-empty-clear] {
+  min-height:32px;
+  padding:4px 10px;
+  border-radius:6px;
+  color:var(--accent);
+  background:var(--accent-light);
+}
 :is(#app,#application).common-desktop-root .desktop-search-field {
   display:flex;
   align-items:center;

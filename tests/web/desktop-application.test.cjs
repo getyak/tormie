@@ -20,6 +20,37 @@ test('AI note previews show readable words without exposing citation syntax or l
  assert.equal(await page.evaluate(()=>window.previewExecuted),undefined);
  assert.equal((await page.locator('[data-record="'+id+'"] .record-body').innerText()).trim(),records[0].text);
 });
+test('desktop search exposes its full query and suppresses empty results during a pending read',async t=>{
+ const {page}=await current(t,{count:4,viewport:{width:1280,height:800}});
+ const search=page.getByRole('searchbox',{name:'Search your records'});
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ await feed.getByText('Synthetic imported note 1.',{exact:true}).waitFor();
+ const unfocused=(await search.boundingBox()).width;
+ await search.press('Control+k');
+ assert.ok((await search.boundingBox()).width>=unfocused+100);
+ const query='Synthetic missing note query with a long context 中文 Français';
+ let release,started;
+ const pending=new Promise(resolve=>release=resolve),requested=new Promise(resolve=>started=resolve);
+ t.after(()=>release());
+ await page.route('**/api/v1/records?*',async route=>{
+  if(new URL(route.request().url()).searchParams.get('q')===query){
+   started();await pending;
+  }
+  await route.fallback().catch(()=>{});
+ });
+ await search.fill(query);
+ await requested;
+ assert.equal(await feed.getByText('No matching notes.',{exact:true}).isVisible(),false);
+ assert.equal(await feed.getByText('No notes match “'+query+'”.',{exact:true}).isVisible(),false);
+ await page.getByText('Search results',{exact:true}).waitFor();
+ release();
+ await feed.getByText('No notes match “'+query+'”.',{exact:true}).waitFor();
+ await search.press('Escape');
+ await feed.getByText('Synthetic imported note 1.',{exact:true}).waitFor();
+ assert.equal(await search.inputValue(),'');
+ assert.equal(await search.evaluate(input=>document.activeElement===input),true);
+});
+
 test('Web enters the common persistent desktop application and reads beyond one page',async t=>{
  const {page}=await current(t);await page.locator('[data-desktop-application]').waitFor({timeout:5000});
  await page.locator('[data-capture-ready]').waitFor();const live=page.getByRole('textbox',{name:'New record',exact:true});await live.waitFor();await page.getByRole('button',{name:'Markdown source',exact:true}).click();const input=page.getByRole('textbox',{name:'New record Markdown source',exact:true});await input.fill('Synthetic retained original 中文  ');
