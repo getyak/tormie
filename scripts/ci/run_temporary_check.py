@@ -204,7 +204,14 @@ def stop_runner(process):
             continue
 
 
+def require_current_base(base):
+    ref = gh("api", f"{API}/git/ref/heads/main")
+    if ref["object"]["sha"] != base:
+        raise RuntimeError("The live main ref changed since review; update the PR before rerunning.")
+
+
 def run_check(args, artifact):
+    require_current_base(args.base)
     pr = gh("api", f"{API}/pulls/{args.pr}")
     original = run_state(args.run)
     merge = gh("api", f"{API}/git/commits/{args.workflow_sha}")
@@ -240,6 +247,7 @@ def run_check(args, artifact):
                     cwd=runner, env={**env, "ACTIONS_RUNNER_INPUT_TOKEN": token},
                     stdout=log, stderr=subprocess.STDOUT, check=True, timeout=90)
                 del token
+                require_current_base(args.base)
                 if run_state(args.run)["run_attempt"] != old_attempt:
                     raise RuntimeError("The run was retried by another operator.")
                 triggered = True

@@ -22,6 +22,11 @@ class TemporaryCheckTests(unittest.TestCase):
                     self.fail("The new runner must not start")
             api.assert_called_once()
 
+    def test_stale_main_ref_stops_before_registration(self):
+        with patch.object(operator, "gh", return_value={"object": {"sha": "new"}}):
+            with self.assertRaisesRegex(RuntimeError, "live main ref changed"):
+                operator.require_current_base("old")
+
     def test_rejects_a_hosted_job_even_if_completed(self):
         with patch.object(operator, "run_state", return_value={"run_attempt": 2}), \
                 patch.object(operator, "attempt_job", return_value={
