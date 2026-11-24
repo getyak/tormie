@@ -14,6 +14,19 @@ function transferredFiles(data) {
   return files.length ? files : Array.from(data?.items || []).filter(item => item.kind === 'file').map(item => item.getAsFile?.()).filter(Boolean);
 }
 
+function weChatImageReference(value) {
+  if (typeof value !== 'string' || value.length > 4096 || /[\r\n\0]/.test(value)) return '';
+  let path = value;
+  if (value.startsWith('file://')) {
+    try {
+      const url = new URL(value);
+      if (url.host || url.username || url.password || url.search || url.hash) return '';
+      path = decodeURIComponent(url.pathname);
+    } catch { return ''; }
+  }
+  return /^\/Users\/[^/]+\/Library\/Containers\/com\.tencent\.xinWeChat\/Data\/Documents\/xwechat_files\/[^/]+\/temp\/RWTemp\/.+\.(?:jpe?g|png|gif|webp|heic|heif|tiff?|bmp|avif)$/i.test(path) ? value : '';
+}
+
 function relayRichCaption(event) {
   const target = event.target, editor = target?.closest?.('[contenteditable="true"]');
   const document = editor?.ownerDocument, view = document?.defaultView;
@@ -53,7 +66,7 @@ export function recordingMimeType({video=false}={}) {
   return candidates.find(type=>globalThis.MediaRecorder?.isTypeSupported?.(type));
 }
 
-export function createCaptureMedia({ request, getIdentity, onChange = () => {}, onError = () => {}, drafts, draftKey = 'capture-media', liveCaptions = null, exportFile, deferTranscription = false, compact = false, toolbar = null } = {}) {
+export function createCaptureMedia({ request, getIdentity, onChange = () => {}, onError = () => {}, drafts, draftKey = 'capture-media', liveCaptions = null, exportFile, deferTranscription = false, compact = false, toolbar = null, readPastedImage = null } = {}) {
   if (typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Capture requires an account request and identity.');
   drafts ||= new WorkspaceDrafts({ getIdentity });
   let identity = workspaceIdentity(getIdentity()), epoch = 0, disposed = false;
@@ -63,14 +76,14 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   const handledTransfers = new WeakSet(), inputBindings = new Set();
   const owner = () => workspaceIdentity(getIdentity());
   const current = (bound, generation = epoch) => !disposed && generation === epoch && identityKey(bound) === identityKey(owner());
-  function emit() { render(); onChange(attachments(), { status, recording: !!recording, pendingPermission: !!permission, caption, identity }); }
+  function emit() { render(); onChange(attachments(), { status, recording: !!recording, pendingPermission: !!permission, pendingPaste: pendingPastes.size > 0, caption, identity }); }
   function fail(error) { if (disposed) return; status = error.message || 'This action did not complete. Original files are retained.'; onError(error); emit(); }
   function revokeURLs() { for (const url of urls.values()) URL.revokeObjectURL(url); urls.clear(); }
   function abortJobs() { for (const job of jobs.values()) job.abort(); jobs.clear(); }
   function refreshIdentity() {
     const next = owner();
     if (identityKey(next) === identityKey(identity)) return !!next && !disposed;
-    epoch++; permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs();
+    epoch++; pendingPastes.clear(); permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs();
     items = []; savedTranscriptKeys.clear(); identity = next; caption = ''; status = ''; liveEnabled = false; emit();
     return !!next && !disposed;
   }
@@ -89,12 +102,12 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     persistQueue = task;
     await task;
   }
-  const selecting=new Set();
+  const selecting=new Set(), pendingPastes=new Set();
   function selectFiles(files) {
     const task=retainFiles(files);selecting.add(task);
     return task.finally(()=>selecting.delete(task));
   }
-  async function settle(){await Promise.all([...selecting]);await persistQueue;}
+  async function settle(){await Promise.all([...selecting, ...pendingPastes]);await persistQueue;}
   async function retainFiles(files) {
     if (!refreshIdentity()) return fail(problem('draft_identity', 'Sign in before selecting original files.'));
     const bound = identity, generation = epoch;
@@ -137,7 +150,32 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     selectFiles(files);
     return true;
   }
-  function handlePaste(event) { return receiveTransfer(event, event?.clipboardData, true); }
+  function handlePaste(event) {
+    if (!event || disposed || event.defaultPrevented || event.isComposing || handledTransfers.has(event)) return false;
+    const data = event.clipboardData;
+    const reference = weChatImageReference(data?.getData?.('text/plain'));
+    if (!reference) return receiveTransfer(event, data, true);
+    const files = transferredFiles(data), hasImage = files.some(file => file.size && file.type.startsWith('image/'));
+    if (!readPastedImage || !event.isTrusted) return receiveTransfer(event, data, !hasImage);
+
+    event.preventDefault(); handledTransfers.add(event);
+    if (!refreshIdentity()) { fail(problem('draft_identity', 'Sign in before pasting an image.')); return true; }
+    const bound = identity, generation = epoch;
+    const task = (async () => {
+      try {
+        const image = await readPastedImage(reference);
+        if (current(bound, generation)) await retainFiles([image]);
+      } catch (error) {
+        if (!current(bound, generation)) return;
+        if (hasImage) await retainFiles(files.filter(file => file.size));
+        else fail(error);
+      }
+    })();
+    pendingPastes.add(task);
+    status = 'Reading pasted image…'; emit();
+    task.finally(() => { pendingPastes.delete(task); if (current(bound, generation)) emit(); });
+    return true;
+  }
   function handleDrop(event) { return receiveTransfer(event, event?.dataTransfer); }
   function handleDragOver(event) {
     const data = event?.dataTransfer;
@@ -149,11 +187,11 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   /** Bind the existing composer or its form. Returns an idempotent cleanup.
    * Paste/drop retain local originals only; Send remains the authority boundary.
    */
-  function bindInput(element) {
+  function bindInput(element, {canReceive=()=>true}={}) {
     if (!element?.addEventListener || disposed) return () => {};
     let composing = false;
     const receive = handler => event => {
-      if (composing || !handler(event)) return;
+      if (composing || !canReceive() || !handler(event)) return;
       if (event.type === 'paste' && !event.defaultPrevented && relayRichCaption(event)) return;
       if (event.defaultPrevented) event.stopPropagation();
     };
@@ -166,7 +204,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const unbind = () => { for (const [name, handler] of Object.entries(listeners)) element.removeEventListener(name, handler, options); inputBindings.delete(unbind); };
     inputBindings.add(unbind); return unbind;
   }
-  async function restore({ merge = false } = {}) {
+  async function restore({ merge = false, strict = false } = {}) {
     if (!refreshIdentity()) return [];
     const bound = identity, generation = epoch;
     try {
@@ -177,7 +215,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       if (merge) items = [...recovered.filter(item => !items.some(current => current.id === item.id)).map(item => ({ ...item, durable: true })), ...items];
       else { revokeURLs(); items = recovered.map(item => ({ ...item, durable: true })); }
       status = items.length ? 'Recovered original draft on this device · not sent.' : ''; emit(); return attachments();
-    } catch (error) { if (current(bound, generation)) fail(error); else refreshIdentity(); return []; }
+    } catch (error) { if (current(bound, generation)) { fail(error); if (strict) throw error; } else refreshIdentity(); return []; }
   }
   async function removeMany(itemIds) {
     if (!refreshIdentity()) return;
@@ -195,14 +233,14 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const bound = identity, generation = epoch;
     try { await removeMany([itemId]); } catch (error) { if (current(bound, generation)) fail(error); }
   }
-  async function clear() {
+  async function clear({ strict = false } = {}) {
     if (!refreshIdentity()) return;
     epoch++; abortJobs(); cancelActiveRecording(false); revokeURLs(); items = []; caption = ''; status = ''; emit();
     // Serialize behind any older snapshot so a delayed write cannot resurrect it.
     const bound = identity, generation = epoch;
     const task = persistQueue.catch(() => {}).then(async () => { if (current(bound, generation)) await drafts.remove(draftKey); });
     persistQueue = task;
-    try { await task; } catch (error) { if (current(bound, generation)) fail(error); }
+    try { await task; } catch (error) { if (current(bound, generation)) { fail(error); if (strict) throw error; } }
   }
   async function processOriginal(itemId, action, { again = false } = {}) {
     if (!refreshIdentity()) return null;
@@ -429,7 +467,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     }
   }
   function mount(element) { if (!element?.replaceChildren) throw new TypeError('Capture needs a mount element.'); unbindRoot?.(); root = element; unbindRoot = bindInput(root); refreshIdentity(); render(); return api; }
-  function dispose() { if (disposed) return; epoch++; permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs(); for (const unbind of inputBindings) unbind(); disposed = true; root?.replaceChildren(); toolStrip?.replaceChildren(); root = null; items = []; }
+  function dispose() { if (disposed) return; epoch++; pendingPastes.clear(); permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs(); for (const unbind of inputBindings) unbind(); disposed = true; root?.replaceChildren(); toolStrip?.replaceChildren(); root = null; items = []; }
   const api = { mount, settle, attachments, selectFiles, handlePaste, handleDrop, handleDragOver, bindInput, startRecording, stopRecording, clear, restore, dispose, remove, removeMany, cancelRecording, refreshIdentity,
     chooseFiles: () => { if (refreshIdentity()) root?.querySelector('input[type="file"]')?.click(); },
     upload: itemId => processOriginal(itemId, 'upload'),

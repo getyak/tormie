@@ -97,3 +97,30 @@ test('account erasure deletes preview bytes and cached previews never outlive an
   new AccountPrivacy({ store: app.store, config: app.config }).erase(owner.user.id);
   assert.equal(app.store.db.prepare('SELECT count(*) n FROM image_previews WHERE user_id=?').get(owner.user.id).n, 0);
 });
+
+test('appending an original image keeps the earlier note revision and rejects foreign assets', async t => {
+  const { app, base, asset, owner, peer, auth } = await fixture(t);
+  const previous = app.store.createRecord(owner.user.id, { text: 'Original note', assets: [asset.id] }, 'original-note');
+  const next = await (await fetch(base + '/assets', {
+    method: 'POST', headers: { ...auth, 'Content-Type': 'image/png', 'X-Filename': 'pasted.png' },
+    body: Buffer.from('synthetic image bytes')
+  })).json();
+  const edit = (ids, key) => fetch(base + '/records/' + previous.id, {
+    method: 'PATCH', headers: { ...auth, 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: JSON.stringify({ expected_version: 1, append_asset_ids: ids })
+  });
+  const foreign = await (await fetch(base + '/assets', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + peer.access_token, 'Content-Type': 'image/png' },
+    body: Buffer.from('synthetic foreign bytes')
+  })).json();
+  assert.equal((await edit([next.asset.id, foreign.asset.id], 'foreign')).status, 404);
+  assert.equal(app.store.getRecord(owner.user.id, previous.id).record.version, 1);
+  const response = await edit([next.asset.id], 'append-photo');
+  assert.equal(response.status, 200);
+  const { record } = await response.json();
+  assert.equal(record.version, 2);
+  assert.equal(record.text, previous.text);
+  assert.deepEqual(record.assets.map(a => a.id), [asset.id, next.asset.id]);
+  assert.deepEqual(await (await edit([next.asset.id], 'append-photo')).json(), { record });
+  assert.deepEqual(app.store.getRecord(owner.user.id, previous.id).versions.map(v => v.assets.map(a => a.id)), [[asset.id], [asset.id, next.asset.id]]);
+});

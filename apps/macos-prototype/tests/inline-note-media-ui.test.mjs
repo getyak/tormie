@@ -14,13 +14,15 @@ async function mediaRoutes(f) {
   let explicitSave = false;
   // WebKit's intercepted request omits Blob postData. Observe that same real
   // Blob before fetch without replacing or converting its outgoing body.
-  await f.page.evaluate(() => {
+  const observeBinaryRequests = () => {
     const fetch = window.fetch.bind(window); window.syntheticBinaryBodies = new Map();
     window.fetch = async (input, options) => {
       if (options?.body instanceof Blob) window.syntheticBinaryBodies.set(new URL(input, location.href).pathname, [...new Uint8Array(await options.body.arrayBuffer())]);
       return fetch(input, options);
     };
-  });
+  };
+  await f.page.addInitScript(observeBinaryRequests);
+  await f.page.evaluate(observeBinaryRequests);
   const binaryBody = async request => request.postDataBuffer() || Buffer.from(await f.page.evaluate(path => window.syntheticBinaryBodies.get(path), new URL(request.url()).pathname));
   await f.page.route('**/api/**', async route => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname;
@@ -43,6 +45,14 @@ async function mediaRoutes(f) {
       shared.set(id, { bytes, asset });
       return route.fulfill({ json: { asset } });
     }
+    if (path === '/api/shared/records/note' && method === 'PATCH') {
+      const body = request.postDataJSON(); delivered.push({ body, headers });
+      const record = f.state.records.find(note => note.id === 'note');
+      record.text = body.text ?? record.text; record.version++;
+      record.assets = [...(record.assets || []), ...body.append_asset_ids.map(id => shared.get(id).asset)];
+      f.state.recordsRevision = 'synthetic-inline-edit-saved';
+      return route.fulfill({ json: { record } });
+    }
     if (path === '/api/shared/records' && method === 'POST') {
       const body = request.postDataJSON(); delivered.push({ body, headers });
       const record = { ...body, user_id: f.state.account.userId, version: 1, created_at: body.captured_at };
@@ -54,14 +64,15 @@ async function mediaRoutes(f) {
       const value = shared.get(assetMatch[1]); return route.fulfill({ body: value.bytes, contentType: value.asset.mime_type });
     }
     if (path === '/api/account/sync') return route.fulfill({ json: f.state });
+    if (path === '/api/shared/records' && method === 'GET' && f.state.account.capabilities?.desktop_application) return route.fallback();
     if (path.startsWith('/api/shared/')) return route.fulfill({ status: 400, json: { error: 'Unexpected synthetic shared action.' } });
     return route.fallback();
   });
   return { local, shared, operations, delivered, markSave: () => { explicitSave = true; } };
 }
 
-async function imageTransfer(page, mode, filename, clipboard = {}) {
-  return page.getByRole('textbox', { name: 'New record', exact: true }).evaluate(async (writer, { mode, filename, clipboard }) => {
+async function imageTransfer(page, mode, filename, clipboard = {}, writerName = 'New record') {
+  return page.getByRole('textbox', { name: writerName, exact: true }).evaluate(async (writer, { mode, filename, clipboard }) => {
     const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 160;
     const context = canvas.getContext('2d'); context.fillStyle = '#e8eee2'; context.fillRect(0, 0, 320, 160);
     context.fillStyle = '#42533d'; context.font = '20px sans-serif'; context.fillText('Synthetic image', 24, 56);
@@ -191,3 +202,57 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await f.page.getByRole('dialog').count(), 0); assert.deepEqual(f.errors, []);
   });
 }
+
+for (const engine of [chromium, webkit]) {
+  test(`${engine.name()}: paste a WeChat image into an existing note and save its original`, async t => {
+    const f = await fixture(t, engine, { signedIn: true, timeout: 12000, desktop: engine === webkit, capabilities: { note_attachment_edits: true } });
+    const routes = await mediaRoutes(f);
+    const card = f.page.locator('[data-record="note"]');
+    await card.locator('.record-body').dblclick();
+    const edit = card.getByRole('textbox', { name: 'Edit note' });
+    const original = await edit.inputValue();
+    const pasted = await imageTransfer(f.page, 'paste', 'Synthetic WeChat.png', {
+      text: '/Users/synthetic/Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files/synthetic/temp/RWTemp/2026-11/transfer/image.png'
+    }, 'Edit note');
+    assert.equal(pasted.prevented, true, 'the temporary path must not fall through to text paste');
+    await card.locator('[data-inline-media] img').evaluate(image => image.decode());
+    assert.equal(await edit.inputValue(), original);
+    assert.equal(routes.shared.size, 0);
+    routes.markSave();
+    await card.getByRole('button', { name: 'Save edit', exact: true }).click();
+    await card.locator('[data-inline-editor]').waitFor({ state: 'detached' });
+    assert.equal(routes.delivered.length, 1);
+    assert.deepEqual(routes.delivered[0].body, { expected_version: 2, append_asset_ids: [...routes.shared.keys()] });
+    assert.deepEqual([...routes.shared.values()][0].bytes, Buffer.from(pasted.bytes));
+    assert.equal(f.state.records[0].text, original);
+    assert.equal(f.state.records[0].version, 3);
+    assert.deepEqual(f.errors, []);
+  });
+}
+
+test('webkit: restored attachment-only edit preserves newer synced words', async t => {
+  const f = await fixture(t, webkit, { signedIn: true, timeout: 12000, capabilities: { note_attachment_edits: true } });
+  const routes = await mediaRoutes(f);
+  const card = f.page.locator('[data-record="note"]'), edit = card.getByRole('textbox', { name: 'Edit note' });
+  await card.locator('.record-body').dblclick();
+  await edit.waitFor();
+  const retained = f.page.waitForResponse(response => response.request().method() === 'PUT' &&
+    decodeURIComponent(response.url()).includes('account-record-edit:note:media'));
+  await imageTransfer(f.page, 'paste', 'Synthetic recovered.png', {}, 'Edit note');
+  await retained;
+  await f.page.waitForFunction(() => !document.querySelector('[data-inline-save]').disabled);
+  await f.page.waitForLoadState('networkidle');
+  f.state.records[0].text = 'Newer words from the other device.';
+  f.state.records[0].version = 3; f.state.recordsRevision = 'synthetic-other-device';
+  await f.page.reload();
+  await card.locator('.record-body').dblclick();
+  await card.locator('[data-inline-media] img').evaluate(image => image.decode());
+  assert.equal(routes.shared.size, 0);
+  routes.markSave();
+  await card.getByRole('button', { name: 'Save my edit as a new version' }).click();
+  await card.locator('[data-inline-editor]').waitFor({ state: 'detached' });
+  assert.deepEqual(routes.delivered[0].body, { expected_version: 3, append_asset_ids: [...routes.shared.keys()] });
+  assert.equal(f.state.records[0].text, 'Newer words from the other device.');
+  assert.equal(f.state.records[0].version, 4);
+  assert.deepEqual(f.errors, []);
+});

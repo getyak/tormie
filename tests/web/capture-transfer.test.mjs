@@ -196,3 +196,50 @@ test('merging a delayed local restore keeps originals pasted while recovery was 
   t.mock.restoreAll();
   assert.deepEqual((await drafts.read('capture-media')).attachments.map(item => item.filename), ['Synthetic recovered.png', 'Synthetic newer.png']);
 });
+
+test('a trusted Mac paste of a WeChat path keeps the image local and suppresses the path', async t => {
+  const path = '/Users/synthetic/Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files/synthetic/temp/RWTemp/test image.png';
+  let finishRead, reads = 0;
+  const { capture, requests, drafts, errors } = fixture(t, {
+    readPastedImage(reference) {
+      assert.equal(reference, path);
+      reads++;
+      return new Promise(resolve => { finishRead = resolve; });
+    },
+  });
+  const synthetic = transferEvent('paste', [], { text: path });
+  assert.equal(capture.handlePaste(synthetic), false);
+  assert.equal(reads, 0);
+  const paste = transferEvent('paste', [], { text: path });
+  Object.defineProperty(paste, 'isTrusted', { value: true });
+  assert.equal(capture.handlePaste(paste), true);
+  assert.equal(paste.defaultPrevented, true);
+  assert.equal(capture.handlePaste(paste), false);
+  assert.equal(reads, 1);
+  const pending = capture.settle();
+  finishRead(new File(['original image bytes'], 'test image.png', { type: 'image/png' }));
+  await pending;
+  assert.equal(await (await drafts.read('capture-media')).attachments[0].blob.text(), 'original image bytes');
+  assert.deepEqual(requests, []);
+  assert.deepEqual(errors, []);
+});
+
+test('a WeChat paste prefers native original bytes over an empty WebKit file', async t => {
+  let reads = 0;
+  const { capture, requests, errors } = fixture(t, {
+    async readPastedImage() {
+      reads++;
+      return new File(['native image bytes'], 'image.jpg', { type: 'image/jpeg' });
+    },
+  });
+  const text = '/Users/synthetic/Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files/synthetic/temp/RWTemp/image.jpg';
+  const paste = transferEvent('paste', [new File([], 'image.jpg', { type: 'image/jpeg' })], { text });
+  Object.defineProperty(paste, 'isTrusted', { value: true });
+  assert.equal(capture.handlePaste(paste), true);
+  await capture.settle();
+  assert.equal(paste.defaultPrevented, true);
+  assert.equal(reads, 1);
+  assert.equal(await capture.attachments()[0].blob.text(), 'native image bytes');
+  assert.deepEqual(requests, []);
+  assert.deepEqual(errors, []);
+});

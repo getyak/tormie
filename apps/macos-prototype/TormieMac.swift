@@ -1,9 +1,52 @@
 import Cocoa
 import WebKit
 import AuthenticationServices
+import ImageIO
+import UniformTypeIdentifiers
 #if canImport(Sparkle)
 import Sparkle
 #endif
+
+enum WeChatClipboardImage {
+    static let maximumBytes = 30 * 1024 * 1024
+
+    static func localPath(_ reference: String) -> String? {
+        guard reference.utf8.count <= 4096, reference.rangeOfCharacter(from: .newlines) == nil,
+              !reference.contains("\0") else { return nil }
+        if reference.hasPrefix("/") { return reference }
+        guard let url = URL(string: reference), url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return nil }
+        return url.path
+    }
+
+    static func fileURL(reference: String, clipboard: String?, root: URL) -> URL? {
+        guard let path = localPath(reference), let clipboard, localPath(clipboard) == path,
+              path.hasPrefix(root.path + "/") else { return nil }
+        let relative = String(path.dropFirst(root.path.count + 1))
+        let parts = relative.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count >= 4, parts[1] == "temp", parts[2] == "RWTemp",
+              parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
+        let url = root.resolvingSymlinksInPath().appendingPathComponent(relative)
+        guard url.resolvingSymlinksInPath().path == url.path else { return nil }
+        return url
+    }
+
+    static func read(_ url: URL) -> [String: String]? {
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              info.st_size > 0, info.st_size <= maximumBytes,
+              let data = try? handle.read(upToCount: maximumBytes + 1), !data.isEmpty, data.count <= maximumBytes,
+              let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
+              let type = CGImageSourceGetType(source), let mime = UTType(type as String)?.preferredMIMEType,
+              ["image/jpeg", "image/png", "image/gif", "image/webp", "image/heic", "image/heif",
+               "image/tiff", "image/bmp", "image/avif"].contains(mime) else { return nil }
+        return ["filename": url.lastPathComponent, "mime": mime, "base64": data.base64EncodedString()]
+    }
+}
 
 final class WindowDragRegion: NSView {
     override var isOpaque: Bool { false }
@@ -318,6 +361,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let respond: ([String: Any]) -> Void = { values in
             guard isCurrent() else { return }
             self.reply(id, values: values, to: sender)
+        }
+        if kind == "readPastedWeChatImage" {
+            let error = ["error": "This WeChat image could not be opened. Copy it again in WeChat, or save it and attach the file."]
+            guard sender === webView, owner.isReady, NSApp.isActive, sender.window?.isKeyWindow == true,
+                  let reference = body["reference"] as? String else { respond(error); return }
+            let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+                "Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files", isDirectory: true)
+            let pasteboard = NSPasteboard.general
+            let url = [pasteboard.string(forType: .string), pasteboard.string(forType: .fileURL)]
+                .lazy.compactMap { WeChatClipboardImage.fileURL(reference: reference, clipboard: $0, root: root) }.first
+            guard let url else { respond(error); return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let image = WeChatClipboardImage.read(url)
+                DispatchQueue.main.async { respond(image ?? error) }
+            }
+            return
         }
         if sender === self.webView, handleLifecycle(kind,body:body,key:key,epoch:epoch,isCurrent:isCurrent,respond:respond) { return }
         scopedRequest("api/account/context", key: key, epoch: epoch) { context in

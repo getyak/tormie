@@ -10,33 +10,33 @@ const failure = (code, message) => Object.assign(new Error(message), { code });
  * delivery and account transport. Only Save grants delivery authority; this
  * variant never requests a brief response, transcription or image analysis.
  */
-export function createInlineNoteMedia({ getIdentity, drafts, request, delivery, onChange = () => {}, onQueued = () => {}, onError = () => {}, draftKey = 'mac-inline-note-media', source = 'macos' } = {}) {
+export function createInlineNoteMedia({ getIdentity, drafts, request, readPastedImage, delivery, onChange = () => {}, onQueued = () => {}, onError = () => {}, draftKey = 'mac-inline-note-media', source = 'macos' } = {}) {
   if (typeof getIdentity !== 'function' || typeof request !== 'function' || !drafts?.save || !delivery?.enqueueRecord || !delivery?.flush) throw new TypeError('Inline originals require account drafts and delivery.');
   const submissionKey = draftKey + '-submission';
   let identity = workspaceIdentity(getIdentity()), epoch = 0, disposed = false, submission = null, saveFlight = null, restoreFlight = null;
-  let panel = null, feedback = null, status = '';
+  let panel = null, feedback = null, status = '', pendingPaste = false;
   const owner = () => workspaceIdentity(getIdentity());
   const current = (bound, generation) => !disposed && epoch === generation && identityKey(bound) === identityKey(owner());
   const storage = bound => drafts.forIdentity?.(bound) || drafts;
   function refreshIdentity() {
     const next = owner();
     if (identityKey(next) !== identityKey(identity)) {
-      identity = next; epoch++; submission = null; saveFlight = null; restoreFlight = null; status = '';
+      identity = next; epoch++; submission = null; saveFlight = null; restoreFlight = null; status = ''; pendingPaste = false;
     }
     return !!identity && !disposed;
   }
   function notify(items = capture.attachments(), announce = true) {
     refreshIdentity();
-    if (feedback) { feedback.textContent = status; feedback.hidden = !status; }
-    if (panel) panel.hidden = !items.length && !submission && !saveFlight && !status;
-    if (!disposed && announce) onChange(items, { hasMedia: !!(items.length || submission), saving: !!saveFlight, pending: !!submission, status, identity });
+    if (feedback) { feedback.textContent = pendingPaste ? 'Reading pasted image…' : status; feedback.hidden = !feedback.textContent; }
+    if (panel) panel.hidden = !items.length && !submission && !saveFlight && !pendingPaste && !status;
+    if (!disposed && announce) onChange(items, { hasMedia: !!(items.length || submission || pendingPaste), saving: !!saveFlight || pendingPaste, pending: !!submission, status, identity });
   }
   function report(error) { if (!disposed) { status = error.message || 'This original is kept. Try saving again.'; notify(); onError(error); } }
-  const capture = createCaptureMedia({ getIdentity, drafts, request, draftKey, compact: true,
-    onChange: items => notify(items), onError: report });
+  const capture = createCaptureMedia({ getIdentity, drafts, request, readPastedImage, draftKey, compact: true,
+    onChange: (items, details) => { pendingPaste = details.pendingPaste; notify(items); }, onError: report });
   function attachments() { refreshIdentity(); return capture.attachments(); }
   // An uncertain Save remains actionable even if its draft cleanup completed.
-  function hasMedia() { return !!(attachments().length || submission); }
+  function hasMedia() { return !!(attachments().length || submission || pendingPaste); }
   function mount(slot) {
     if (!slot?.replaceChildren) throw new TypeError('Inline originals require a media slot.');
     refreshIdentity();
@@ -77,15 +77,16 @@ export function createInlineNoteMedia({ getIdentity, drafts, request, delivery, 
     if (!refreshIdentity()) { report(failure('draft_identity', 'Sign in before saving an original.')); return Promise.resolve(null); }
     if (saveFlight) return saveFlight;
     if (typeof text !== 'string') { report(failure('inline_text', 'Keep the original note text before saving.')); return Promise.resolve(null); }
-    const bound = identity, generation = epoch, selected = attachments();
-    const task = saveOriginal(text, selected, bound, generation);
+    const bound = identity, generation = epoch;
+    const task = saveOriginal(text, bound, generation);
     saveFlight = task; notify();
     task.finally(() => { if (saveFlight === task) { saveFlight = null; if (current(bound, generation)) notify(); } });
     return task;
   }
-  async function saveOriginal(text, selected, bound, generation) {
+  async function saveOriginal(text, bound, generation) {
     try {
-      await restore(); if (!current(bound, generation)) return null;
+      await restore(); await capture.settle(); if (!current(bound, generation)) return null;
+      const selected = attachments();
       if (!submission) {
         if (!text.trim() && !selected.length) throw failure('inline_empty', 'Add words or an original file.');
         const media = selected.map(item => ({ ...item, transcript: null, transcriptionRequested: false }));
@@ -93,7 +94,6 @@ export function createInlineNoteMedia({ getIdentity, drafts, request, delivery, 
       }
       const frozen = submission;
       status = 'Saving…'; notify();
-      await capture.settle(); if (!current(bound, generation)) return null;
       // Persist the exact caller identity and payload before enqueue. A lost
       // local acknowledgement or reload must replay this same note and key.
       await storage(bound).save(submissionKey, { version: 1, owner: bound, key: frozen.key, submission: frozen });

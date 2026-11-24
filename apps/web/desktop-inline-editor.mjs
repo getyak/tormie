@@ -1,6 +1,8 @@
+import {createCaptureMedia} from './capture-media.mjs';
+
 // Unsent human edits remain distinct from the saved original and its versions.
 export function createInlineCardEditor({
-  getIdentity,getRecord,saveRecord,storage,onChange,onSaved,onDiscard=()=>{},icon,escape
+  getIdentity,getRecord,saveRecord,storage,editMedia=()=>null,onChange,onSaved,onDiscard=()=>{},icon,escape
 }
 ) {
   const drafts=new Map();
@@ -9,6 +11,33 @@ export function createInlineCardEditor({
   const savedText=record=>record.pendingEdit?.status==='pending'?record.pendingEdit.text:record.text;
   const key=id=>'account-record-edit:'+id;
   const field=draft=>draft.host?.querySelector('textarea');
+  const canSaveContent=draft=>!!draft.media?.attachments().length
+    || (!!draft.text.trim()&&draft.text!==draft.original);
+  async function saveWithMedia(draft,record,text,version) {
+    const {request,getIdentity:mediaIdentity,canSave}=draft.mediaOptions;
+    if(!canSave())throw Error('Adding attachments to an existing note is unavailable on this service. Your draft is kept.');
+    const identity=mediaIdentity();
+    await draft.media.settle();
+    const items=draft.media.attachments();
+    const append_asset_ids=[];
+    for(const item of items){
+      if(!current(draft))throw Error('The account changed. Reopen this edit.');
+      const asset=item.asset||await draft.media.upload(item.id);
+      if(!asset?.id)throw Error('An attachment could not be uploaded. Your edit is kept. Try saving again.');
+      if(!append_asset_ids.includes(asset.id))append_asset_ids.push(asset.id);
+    }
+    if(!current(draft))throw Error('The account changed. Reopen this edit.');
+    const body={expected_version:version,append_asset_ids,...(text!==record.text?{text}:{})};
+    const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([draft.id,body])));
+    const idempotencyKey=Array.from(new Uint8Array(bytes),value=>value.toString(16).padStart(2,'0')).join('');
+    if(!current(draft))throw Error('The account changed. Reopen this edit.');
+    const {record:saved}=await request('/records/'+encodeURIComponent(draft.id),{method:'PATCH',body,idempotencyKey,identity});
+    const savedIds=new Set(saved?.assets?.map(asset=>asset.id));
+    if(saved?.id!==draft.id||saved.version!==version+1||saved.text!==text||append_asset_ids.some(id=>!savedIds.has(id)))throw Error('The saved attachments could not be confirmed. Your edit is kept.');
+    if(current(draft))await draft.media.clear({strict:true});
+    return saved;
+  }
+
   function grow(draft){
     const node=field(draft);
     if(!node?.isConnected)return;
@@ -21,25 +50,30 @@ export function createInlineCardEditor({
   function refresh(draft){
     if(!current(draft)||!draft.host)return;
     const record=getRecord(draft.id),changed=record&&record.version!==draft.expectedVersion;
-    draft.host.querySelector('[data-inline-save]').disabled=draft.saving||draft.closing||draft.loading||draft.restoreError||draft.composing||!draft.text.trim()||draft.text===draft.original||!!changed||!!record?.pendingEdit||!record||record.remoteDeleted;
+    draft.host.querySelector('[data-inline-save]').disabled=draft.saving||draft.closing||draft.loading||draft.restoreError||draft.composing||draft.pasting||!canSaveContent(draft)||!!changed||!!record?.pendingEdit||!record||record.remoteDeleted;
     draft.host.querySelector('[data-inline-cancel]').disabled=draft.saving||draft.closing||draft.composing;
-    field(draft).readOnly=!!(draft.closing||draft.loading||draft.restoreError);
-    for(const button of draft.host.querySelectorAll('[data-inline-format]'))button.disabled=!!(draft.closing||draft.loading||draft.restoreError||draft.composing);
+    field(draft).readOnly=!!(draft.closing||draft.loading||draft.restoreError||draft.savingMedia);
+    const mediaSlot=draft.host.querySelector('[data-inline-media]');
+    if(mediaSlot){
+      mediaSlot.inert=!!(draft.saving||draft.closing||draft.loading||draft.restoreError);
+      draft.host.querySelector('[data-inline-attach]').disabled=mediaSlot.inert||draft.composing;
+    }
+    for(const button of draft.host.querySelectorAll('[data-inline-format]'))button.disabled=!!(draft.closing||draft.loading||draft.restoreError||draft.composing||draft.savingMedia);
     draft.host.querySelector('[data-inline-count]').textContent=String([...draft.text].length);
     const status=draft.host.querySelector('[data-inline-status]');
-    status.textContent=draft.loading?'Restoring edit…':draft.error||(!record||record.remoteDeleted?'This original is unavailable. Your edit is kept.':draft.saving?'Saving…':'');
+    status.textContent=draft.loading?'Restoring edit…':draft.error||(draft.pasting?'Reading pasted image…':'')||(!record||record.remoteDeleted?'This original is unavailable. Your edit is kept.':draft.saving?'Saving…':'');
     const conflict=draft.host.querySelector('[data-inline-conflict]');
     const signature=changed?JSON.stringify([record.version,record.text]):'';
     const html=changed?'<p>This note changed. Your edit is kept.</p><details><summary>View current version '+record.version+'</summary><div class="inline-latest">'+escape(record.text)+'</div></details><button type="button" data-inline-rebase>Save my edit as a new version</button>':'';
     if(draft.conflictSignature!==signature){draft.conflictSignature=signature;conflict.innerHTML=html;}
     const retry=draft.host.querySelector('[data-inline-retry]');retry.hidden=!draft.restoreError;
-    const rebase=draft.host.querySelector('[data-inline-rebase]');if(rebase)rebase.disabled=!!(draft.loading||draft.restoreError||draft.saving||draft.composing||draft.closing||!draft.text.trim()||record?.pendingEdit);
+    const rebase=draft.host.querySelector('[data-inline-rebase]');if(rebase)rebase.disabled=!!(draft.loading||draft.restoreError||draft.saving||draft.composing||draft.closing||draft.pasting||!canSaveContent(draft)||record?.pendingEdit);
   }
   function keep(draft){
     if(!current(draft))return;
     draft.dirty=true;
     const snapshot={
-      text:draft.text,expectedVersion:draft.expectedVersion,key:crypto.randomUUID()
+      text:draft.text,textChanged:draft.text!==draft.original,expectedVersion:draft.expectedVersion,key:crypto.randomUUID()
     }
     ;
     draft.latestKey=snapshot.key;
@@ -117,25 +151,53 @@ export function createInlineCardEditor({
     }
     );
     draft.host=host;
+    if(draft.mediaOptions){
+      const slot=document.createElement('div');
+      slot.dataset.inlineMedia='';
+      input.after(slot);
+      draft.media=createCaptureMedia({...draft.mediaOptions,draftKey:key(draft.id)+':media',compact:true,
+        onChange:(items,details)=>{
+          if(!current(draft))return;
+          draft.pasting=details.pendingPaste;
+          const signature=items.map(item=>item.id).join(',');
+          if(!draft.loading&&!draft.saving&&!draft.closing&&signature!==draft.mediaSignature){
+            if(signature)draft.error='';
+            keep(draft);
+          }
+          draft.mediaSignature=signature;
+          slot.hidden=!items.length;
+          refresh(draft);
+        },
+        onError:error=>{if(current(draft)){draft.error=error.message;refresh(draft);}}
+      });
+      const attach=document.createElement('button');
+      attach.type='button';attach.dataset.inlineAttach='';
+      attach.setAttribute('aria-label','Attach a file');attach.title='Attach a file';
+      attach.innerHTML=icon('paperclip',18);
+      attach.onclick=()=>draft.media.chooseFiles();
+      host.querySelector('.inline-edit-tools').append(attach);
+      draft.media.mount(slot);
+      draft.media.bindInput(input,{canReceive:()=>!draft.loading&&!draft.restoreError&&!draft.closing&&!draft.saving});
+    }
     if(window.ResizeObserver){let width=0;draft.resize=new ResizeObserver(()=>{if(!current(draft)||!host.isConnected)return;const next=input.getBoundingClientRect().width;if(next!==width){width=next;grow(draft);}});draft.resize.observe(input);}
     return host;
   }
   async function restore(draft){
     const adapter=storage();if(!adapter){draft.loading=false;return;}
     const attempt=(draft.restoreAttempt||0)+1;draft.restoreAttempt=attempt;draft.loading=true;draft.restoreError=false;draft.error='';refresh(draft);
-    try{const value=await adapter.read(key(draft.id));if(!current(draft)||draft.restoreAttempt!==attempt)return;
-      if(value!==null&&value!==undefined){if(typeof value.text!=='string'||!Number.isInteger(value.expectedVersion)||value.expectedVersion<1)throw new Error('This edit draft could not be read. Retry before writing.');draft.text=value.text;draft.expectedVersion=value.expectedVersion;draft.savedKey=value.key??null;field(draft).value=value.text;draft.dirty=true;}
+    try{const [value]=await Promise.all([adapter.read(key(draft.id)),draft.media?.restore({strict:true})]);if(!current(draft)||draft.restoreAttempt!==attempt)return;
+      if(value!==null&&value!==undefined){if(typeof value.text!=='string'||!Number.isInteger(value.expectedVersion)||value.expectedVersion<1)throw new Error('This edit draft could not be read. Retry before writing.');draft.text=value.text;if(value.textChanged===false)draft.original=value.text;draft.expectedVersion=value.expectedVersion;draft.savedKey=value.key??null;field(draft).value=value.text;draft.dirty=true;}
       draft.loading=false;grow(draft);refresh(draft);
     }catch(error){if(current(draft)&&draft.restoreAttempt===attempt){draft.loading=false;draft.restoreError=true;draft.error=error.message||'This edit draft could not be restored. Retry before writing.';refresh(draft);}}
   }
-  function retire(draft){draft.resize?.disconnect();draft.host.remove();drafts.delete(draft.id);if(active===draft.id)active=null;}
+  function retire(draft){draft.media?.dispose();draft.resize?.disconnect();draft.host.remove();drafts.delete(draft.id);if(active===draft.id)active=null;}
   function resume(id){const draft=drafts.get(id);if(draft&&current(draft)){active=id;draft.focus=true;onChange();}}
   async function start(record,minimum=0){
     if(!record||record.remoteDeleted)return;
     let draft=drafts.get(record.id);
     if(!draft||!current(draft)){
       draft={
-        id:record.id,owner:getIdentity(),record:structuredClone(record),expectedVersion:record.version,original:savedText(record),text:savedText(record),minimum,revision:0,queue:Promise.resolve(),request:0
+        id:record.id,owner:getIdentity(),record:structuredClone(record),expectedVersion:record.version,original:savedText(record),text:savedText(record),mediaOptions:editMedia(),mediaSignature:'',minimum,revision:0,queue:Promise.resolve(),request:0
       }
       ;
       drafts.set(record.id,draft);
@@ -156,7 +218,14 @@ export function createInlineCardEditor({
     try{
       await draft.queue;
       if(!current(draft))return;
-      if(!hadUnknownDraft)await storage()?.remove(key(draft.id),{expectedKey:draft.savedKey??null});
+      if(!hadUnknownDraft){
+        await draft.media?.settle();
+        if(!current(draft))return;
+        const items=draft.media?.attachments()||[];
+        if(items.length)await draft.media.clear({strict:true});
+        if(!current(draft))return;
+        await storage()?.remove(key(draft.id),{expectedKey:draft.savedKey??null});
+      }
       if(!current(draft)||owner!==getIdentity())return;
       retire(draft);
       onDiscard(draft.id);
@@ -171,7 +240,7 @@ export function createInlineCardEditor({
     }
   }
   async function save(draft,rebase=false){
-    if(!current(draft)||draft.saving||draft.closing||draft.loading||draft.restoreError||draft.composing||!draft.text.trim()||(!rebase&&draft.text===draft.original))return;
+    if(!current(draft)||draft.saving||draft.closing||draft.loading||draft.restoreError||draft.composing||draft.pasting||!canSaveContent(draft))return;
     const record=getRecord(draft.id);
     if(!record||record.remoteDeleted){
       draft.error='This original is unavailable. Your edit is kept.';
@@ -187,18 +256,21 @@ export function createInlineCardEditor({
       refresh(draft);
       return;
     }
-    const version=rebase?record.version:draft.expectedVersion,text=draft.text,revision=draft.revision,submittedKey=draft.latestKey??draft.savedKey??null,request=++sequence;
+    const version=rebase?record.version:draft.expectedVersion;
+    const attachmentOnly=draft.media?.attachments().length&&draft.text===draft.original;
+    const text=attachmentOnly?savedText(record):draft.text;
+    const revision=draft.revision,submittedKey=draft.latestKey??draft.savedKey??null,request=++sequence;
     draft.saving=true;
+    draft.savingMedia=!!draft.media?.attachments().length;
     draft.error='';
     draft.request=request;
     refresh(draft);
     try{
       await draft.queue;
       if(!current(draft))return;
-      const state=await saveRecord(draft.id,{
-        text,expectedVersion:version
-      }
-      );
+      const state=draft.savingMedia
+        ? await saveWithMedia(draft,record,text,version)
+        : await saveRecord(draft.id,{text,expectedVersion:version});
       if(!current(draft)||draft.request!==request)return;
       if(draft.revision===revision&&!draft.composing){
         await storage()?.remove(key(draft.id),{expectedKey:submittedKey});
@@ -225,7 +297,7 @@ export function createInlineCardEditor({
     }
     finally{
       if(current(draft)){
-        draft.saving=false;
+        draft.saving=false;draft.savingMedia=false;
         refresh(draft);
       }
     }
@@ -270,7 +342,7 @@ export function createInlineCardEditor({
     sequence++;
     for(const draft of drafts.values()){
       if(draft.host){
-        draft.resize?.disconnect();field(draft).value='';
+        draft.media?.dispose();draft.resize?.disconnect();field(draft).value='';
         draft.host.remove();
       }
     }
@@ -278,7 +350,13 @@ export function createInlineCardEditor({
     active=null;
   }
   return {
-    start,resume,beforeRender,attach,reset,recoveries:()=>[...drafts.values()].filter(draft=>current(draft)&&draft.dirty&&(!getRecord(draft.id)||getRecord(draft.id).remoteDeleted)).map(draft=>({...draft.record,text:draft.text,inlineUnavailable:true})),isEditing:id=>active===id,markup:id=>'<div data-inline-slot="'+escape(id)+'"></div>'
+    start,resume,beforeRender,attach,reset,async prepareClose(){
+      await Promise.all([...drafts.values()].map(async draft=>{
+        await draft.media?.settle();
+        await draft.queue;
+        if(current(draft)&&draft.media?.attachments().some(item=>!item.durable))throw Error('An attachment is still being kept. Keep the editor open.');
+      }));
+    },recoveries:()=>[...drafts.values()].filter(draft=>current(draft)&&draft.dirty&&(!getRecord(draft.id)||getRecord(draft.id).remoteDeleted)).map(draft=>({...draft.record,text:draft.text,inlineUnavailable:true})),isEditing:id=>active===id,markup:id=>'<div data-inline-slot="'+escape(id)+'"></div>'
   }
   ;
 }

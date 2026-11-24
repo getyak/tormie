@@ -8,7 +8,7 @@ export async function fixture(t, engine = chromium, options = {}) {
   page.setDefaultNavigationTimeout(30000);
   page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(options.timeout||6000);
   const account=options.signedIn?{status:'signed_in',workspaceKey:'synthetic:work',generation:1,userId:'11111111-1111-4111-8111-111111111111',origin:'https://synthetic.example.invalid',email:'qa@example.invalid',syncStatus:'synced'}:{status:'demo',workspaceKey:'synthetic:work',generation:1};
-  if(options.desktop)account.capabilities={desktop_application:true};
+  if(options.desktop||options.capabilities)account.capabilities={...(options.desktop?{desktop_application:true}:{}),...options.capabilities};
   const drafts=new Map(),writes=[];
   const old='Synthetic original before the edit.';
   const long='# A useful result\n\nA source-linked interpretation.\n\n## What to try\n\n'+('A small, reversible next step with a source you can reopen.\n\n'.repeat(7));
