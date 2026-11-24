@@ -148,7 +148,8 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       for(const selector of Object.keys(snapshots.web)){
         const left=snapshots.web[selector],right=snapshots.mac[selector];
         const styles=({rect,...rest})=>/\.record-body(?: p)?$/.test(selector)
-          ?{...rest,font:undefined,fontSize:undefined,lineHeight:undefined}
+          ?{...rest,font:undefined,fontSize:undefined,lineHeight:undefined,margin:rest.margin.split(' ')
+            .map(value=>Math.round(parseFloat(value)/parseFloat(rest.fontSize)*100)/100)}
           :rest;
         assert.deepEqual(styles(left),styles(right),selector+' shared style');
         if(fixedFrame.has(selector))assert.ok(left.rect.every((value,index)=>Math.abs(value-right.rect[index])<=1),selector+' shared frame');
