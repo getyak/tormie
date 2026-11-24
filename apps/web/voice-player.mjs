@@ -27,7 +27,7 @@ export function reconcileVoiceDOM(root,markup){
      if(node.matches('select')&&node.value!==fresh.value)node.value=fresh.value;
      for(const attr of [...node.attributes])if(!fresh.hasAttribute(attr.name))node.removeAttribute(attr.name);
      for(const attr of [...fresh.attributes])if(node.getAttribute(attr.name)!==attr.value)node.setAttribute(attr.name,attr.value);
-     if(!node.hasAttribute('data-voice-slot')&&!node.matches('textarea,input,[contenteditable=true]')&&!node.isEqualNode(fresh))children(node,fresh);
+     if(!node.matches('[data-voice-slot],[data-desktop-mount]')&&!node.matches('textarea,input,[contenteditable=true]')&&!node.isEqualNode(fresh))children(node,fresh);
     }
    }cursor=node.nextSibling;
   }
