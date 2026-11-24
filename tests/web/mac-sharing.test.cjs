@@ -47,6 +47,41 @@ test('Mac cursive image sharing retains the preview after cancellation and faile
   }
 });
 
+test('Mac copies the current rendered page from the share footer and reports the result', async t => {
+  const { page } = await macSharing(t);
+  await page.evaluate(async () => {
+    const { createMacSharing } = await import('/sharing.mjs');
+    window.copyCalls = [];
+    const sharing = createMacSharing({
+      getIdentity: () => ({ origin: location.origin, userId: 'synthetic-owner', generation: 1 }),
+      nativeRequest: async (kind, payload) => {
+        window.copyCalls.push({ kind, ...payload });
+        return window.copyCalls.length === 1 ? { error: 'Synthetic clipboard failure' } : { ok: true };
+      },
+    });
+    sharing.shareNote({ text: 'Synthetic words and 汉字 for pagination. '.repeat(90) });
+  });
+  const studio = await customizeSharing(page);
+  const copy = studio.getByRole('button', { name: 'Copy image', exact: true });
+  assert.equal(await copy.isVisible(), true);
+  await studio.getByLabel('Format', { exact: true }).selectOption('square');
+  await studio.getByRole('button', { name: 'Next card page' }).click();
+  await copy.click();
+  await page.waitForFunction(() => document.querySelector('[data-status]').textContent.startsWith('Copy didn’t finish.'));
+  await copy.click();
+  await page.waitForFunction(() => document.querySelector('[data-copy-image]').textContent === 'Copied');
+  const { calls, preview } = await page.evaluate(() => ({
+    calls: window.copyCalls,
+    preview: document.querySelector('.share-studio canvas').toDataURL('image/png').split(',')[1],
+  }));
+  assert.deepEqual(calls, Array.from({ length: 2 }, () => ({ kind: 'copyShareCard', filename: 'Tormie-002.png', pngBase64: preview })));
+  assert.equal(await studio.locator('[data-status]').textContent(), 'Image copied.');
+  await studio.getByRole('button', { name: 'Previous card page' }).click();
+  assert.equal(await copy.textContent(), 'Copy image');
+  await studio.getByRole('button', { name: 'Edit text', exact: true }).click();
+  assert.equal(await copy.isDisabled(), true);
+});
+
 test('Mac original export preserves opaque bytes and rejects a late account handoff',async t=>{
   const {page}=await macSharing(t);
   const result=await page.evaluate(async()=>{

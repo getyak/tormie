@@ -422,12 +422,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                         catch { respond(["error":"The original could not be saved. Try another location."]) }
                     }
                 }
-            } else if kind == "shareCard" || kind == "saveShareCard" {
+            } else if kind == "shareCard" || kind == "saveShareCard" || kind == "copyShareCard" {
                 guard let base64 = body["pngBase64"] as? String, let filename = body["filename"] as? String,
                       let payload = ShareCardPayload(base64: base64, filename: filename) else {
                     respond(["error": "The card image is unavailable. Prepare it again."]); return
                 }
-                if kind == "saveShareCard" {
+                if kind == "copyShareCard" {
+                    guard isCurrent() else { respond(["cancelled": true]); return }
+                    respond(payload.copy(to: .general) ? ["ok": true] : ["error": "The image could not be copied."])
+                } else if kind == "saveShareCard" {
                     let panel = NSSavePanel(); self.activeShareSave?.cancel(nil); self.activeShareSave = panel
                     panel.nameFieldStringValue = payload.filename; panel.allowedContentTypes = [.png]
                     panel.canCreateDirectories = true
