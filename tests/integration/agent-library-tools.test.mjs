@@ -195,6 +195,14 @@ test('legacy Agent attachment reads and reattachment respect excluded notes', as
   await assert.rejects(agent.request('/voice/transcribe',{method:'POST',body:{asset_id:asset},key:'excluded-voice'}),{status:404});
   await assert.rejects(agent.createNote({text:'A synthetic attachment.',assets:[asset]},'attachment-create'),{status:404});
   await assert.rejects(agent.createNote({text:'Try to attach the hidden file.',assets:[asset]},'attachment-reattach'),{status:404});
+  const visible = (await owner.createNote({text:'A visible synthetic note.'},'visible-edit-target')).record;
+  await assert.rejects(agent.request('/records/'+visible.id,{method:'PATCH',body:{
+    expected_version:visible.version,append_asset_ids:[asset],
+  },key:'excluded-asset-edit'}),{status:404});
+  const unchanged = (await owner.request('/records/'+visible.id)).record;
+  assert.equal(unchanged.version,visible.version);
+  assert.deepEqual(unchanged.assets,[]);
+  await assert.rejects(agent.request('/assets/'+asset),{status:404});
   await owner.createNote({text:'Independently shared.',assets:[asset]},'attachment-independent');
   assert.equal((await agent.request('/assets')).assets[0].id,asset);
 });

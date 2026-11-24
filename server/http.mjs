@@ -573,6 +573,7 @@ export function createApplication({ config = configuration(), store = null, fetc
         scope(session, 'records:write'); const input = await data(request);
         agentSource(id);
         if (Object.hasOwn(input, 'transcript_text') || Object.hasOwn(input, 'append_asset_ids')) scope(session, 'records:read');
+        if (Object.hasOwn(input, 'append_asset_ids')) checkAssetReferences([{ assets: input.append_asset_ids }]);
         return json(response, 200, { record: store.updateRecord(user, id, input, key(request)) });
       }
       if (method === 'DELETE' && !recordPath[2]) {
