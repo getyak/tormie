@@ -108,7 +108,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource, 
     const footer = part('footer', 'card-citation-preview-footer');
     const open = part('button', 'card-citation-open', 'Open cited version'); open.type = 'button'; footer.append(open); panel.append(footer);
     const value = current = { anchor, source, owner, panel, controller: new AbortController() };
-    open.addEventListener('click', () => { if (valid(value)) { close(); void onOpenSource(source); } });
+    open.addEventListener('click', () => { if (valid(value)) { close(); void onOpenSource(source,anchor); } });
     panel.addEventListener('pointerenter', () => clearTimeout(closeTimer));
     panel.addEventListener('pointerleave', event => { if (!anchor.contains(event.relatedTarget) && !panel.contains(doc.activeElement)) scheduleClose(); });
     (anchor.closest('dialog[open]') || doc.body).append(panel);
@@ -165,7 +165,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource, 
   listen(root, 'click', event => {
     const anchor = find(event.target); if (!anchor) return;
     event.preventDefault(); const source = trusted(anchor);
-    if (source && getOwner()) { close(); void onOpenSource(source); }
+    if (source && getOwner()) { close(); void onOpenSource(source,anchor); }
   });
   listen(doc, 'pointerdown', event => { if (current && !current.anchor.contains(event.target) && !current.panel.contains(event.target)) close(); }, true);
   listen(doc, 'keydown', event => {

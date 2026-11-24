@@ -108,7 +108,7 @@ h2{font-size:21px;letter-spacing:-.4px}
 .directory-controls{margin:18px 0}
 .directory-row{display:flex;width:100%;justify-content:space-between;text-align:left;gap:12px;margin:4px 0;padding:12px;height:auto}
 .directory-row small{white-space:nowrap;color:var(--muted)}
-@media(min-width:1120px){body:has(.card-discussion-pane[open]) main.shell{margin-right:clamp(360px,34vw,440px);width:auto}}
+@media(min-width:1120px){body:has(.card-discussion-pane[open]) main.shell{margin-right:var(--card-discussion-width);width:auto}}
 @media(min-width:1000px){
  .desktop-workspace-dialog.mac-conversation-detail[open]{position:fixed;inset:46px 0 0 auto;margin:0;width:clamp(360px,40vw,640px);height:calc(100dvh - 46px);border-radius:12px 0 0 0;z-index:40}
  body:has(.mac-conversation-detail[open]) main.shell{margin-right:clamp(360px,40vw,640px);width:auto}

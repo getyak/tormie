@@ -41,6 +41,68 @@ for(const engine of [chromium,webkit]){
   await page.getByRole('button',{name:'Back to note',exact:true}).click();await capture.waitFor();
   assert.equal(await capture.innerText(),'Synthetic note before card discussion');
  });
+ test(`${engine.name()}: a note discussion gives source and Agent views the whole pane and restores the draft`,async t=>{
+  const {page,app,user}=await fixture(t,engine);
+  await page.setViewportSize({width:1150,height:740});
+  await page.locator('[data-card-menu]').first().click();
+  await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();
+  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+  const message=pane.getByRole('textbox',{name:'Message',exact:true});
+  const draft='Synthetic draft retained through the source and Agent views.';
+  await message.fill(draft);
+  await message.evaluate(node=>window.discussionInput=node);
+  const evidence=process.env.TORMIE_UI_EVIDENCE_DIR;
+  if(evidence)await page.screenshot({path:join(evidence,engine.name()+'-discussion.png')});
+  const source=pane.getByRole('button',{name:'View source',exact:true});
+  assert.match(await source.innerText(),/Synthetic note for a separate discussion.*v1/s);
+  await source.click();
+  await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
+  assert.equal(await message.isVisible(),false);
+  if(evidence)await pane.screenshot({path:join(evidence,engine.name()+'-source.png')});
+  assert.equal(await pane.locator('.discussion-inspection-body p').innerText(),'Synthetic note for a separate discussion');
+  await page.keyboard.press('Escape');
+  assert.equal(await source.evaluate(node=>node===document.activeElement),true);
+  assert.equal(await message.inputValue(),draft);
+
+  await pane.getByRole('button',{name:'Open Tormie Agent space',exact:true}).click();
+  const inspector=pane.getByRole('complementary',{name:'Agent space',exact:true});
+  await inspector.getByRole('heading',{name:'Agent space',exact:true}).waitFor();
+  assert.equal(await message.isVisible(),false);
+  for(const width of [1150,390]){
+   await page.setViewportSize({width,height:740});
+   const [frame,view]=await Promise.all([pane.boundingBox(),inspector.boundingBox()]);
+   assert.ok(Math.abs(view.width-frame.width)<=1);
+   assert.ok(Math.abs(view.x-frame.x)<=1);
+  }
+  const back=inspector.getByRole('button',{name:'Back to discussion',exact:true});
+  if(evidence)await page.screenshot({path:join(evidence,engine.name()+'-agent-narrow.png')});
+  const inspectorTop=(await back.boundingBox()).y;
+  await inspector.evaluate(node=>{node.scrollTop=node.scrollHeight;});
+  assert.equal((await back.boundingBox()).y,inspectorTop);
+  await inspector.getByRole('button',{name:'Back to discussion',exact:true}).click();
+  assert.equal(await message.inputValue(),draft);
+  assert.equal(await message.evaluate(node=>node===window.discussionInput),true);
+  const composer=pane.locator('.conversation-composer');
+  const fits=await composer.evaluate(form=>{
+   const bounds=form.getBoundingClientRect();
+   const controls=form.querySelectorAll('.conversation-composer-actions summary,.conversation-composer-actions button');
+   return Array.from(controls).every(control=>{
+    const {left,right}=control.getBoundingClientRect();
+    return left>=bounds.left&&right<=bounds.right&&control.scrollWidth<=control.clientWidth;
+   });
+  });
+  assert.equal(fits,true);
+  if(evidence)await page.screenshot({path:join(evidence,engine.name()+'-discussion-narrow.png')});
+
+  app.store.createRecord(user.id,{text:'Synthetic second source'},randomUUID());
+  await pane.getByRole('button',{name:'Context',exact:true}).click();
+  await pane.getByRole('button',{name:'Add notes',exact:true}).click();
+  await pane.getByRole('checkbox',{name:'Synthetic second source',exact:true}).check();
+  await pane.getByRole('button',{name:'Add selected',exact:true}).click();
+  await pane.getByText('Unsent reference',{exact:true}).waitFor();
+  assert.equal(await message.evaluate(node=>node===document.activeElement),true);
+  assert.equal(await message.inputValue(),draft);
+ });
  test(`${engine.name()}: Agent, navigation and Escape agree on the current page and retain both drafts`,async t=>{
   const {page,capture}=await fixture(t,engine);await capture.fill('Synthetic original stays in Notes');
   await capture.evaluate(node=>window.retainedNoteEditor=node);

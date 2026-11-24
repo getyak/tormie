@@ -1,5 +1,7 @@
 # Tormie design baseline
 
+On Mac and Web, the note discussion uses one pane with the responder, exact-version source preview, and composer in reach. Source details and Agent Space temporarily take over that pane. Back returns to the mounted discussion and unsent draft. At narrow window widths the pane fills the window.
+
 ## iPhone Memo reading and capture
 
 Use the system body text style for notes and conversation prose so the platform matches Chinese and English glyphs and scales both with Dynamic Type. Set readable line and paragraph spacing, with tighter spacing within lists and table rows. Give authored Markdown headings a clear hierarchy. Use the system serif for top-level Latin headings and the default system design for Chinese and mixed-language headings. Keep prose in high-contrast ink and use softer tones for dates, authors and other metadata. Use white note cards on a warm neutral field in Light Mode and system surfaces in Dark Mode. Show More and Collapse stay inline after the text.

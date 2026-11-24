@@ -340,9 +340,12 @@ test('historical work opens its own settings-bound discussion and layer after th
  assert.doesNotMatch(await messages.innerText(),/Current transcript discussion|Caption discussion/);
  assert.equal(await f.page.locator('.discussion-toolbar').getByRole('button',{name:/Discussion reply/}).count(),1);
  await messages.locator('.message-sources summary').click();
- await messages.getByRole('button',{name:/Derived transcript/}).click();
+ const transcript=messages.getByRole('button',{name:/Derived transcript/});
+ await transcript.click();
  const panel=f.page.locator('.discussion-inspection');
  await panel.getByText('Attached spoken words',{exact:true}).waitFor();assert.doesNotMatch(await panel.innerText(),/Written caption/);
+ await panel.getByRole('button',{name:'Back to discussion',exact:true}).click();
+ assert.equal(await transcript.evaluate(control=>control===document.activeElement),true);
  await f.msg.fill('Continue original settings');await f.page.getByRole('button',{name:'Send',exact:true}).click();
  await messages.getByText('Continue original settings',{exact:true}).waitFor();
  assert.equal(f.writes.at(-1).body.conversation_id,first.conversation.id);
