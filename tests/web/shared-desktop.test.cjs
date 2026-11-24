@@ -24,3 +24,32 @@ test('shared paper cards render Markdown and clickable full-path tags while edit
 test('closing the shared menu restores polling eligibility and its source window opens the cited version',async t=>{const {page,records}=await workspace(t,{count:1});await page.locator('[data-card-menu]').click();await page.getByRole('menu',{name:'Note actions',exact:true}).waitFor();await page.keyboard.press('Escape');assert.equal(await page.locator('.card-menu').count(),0);await page.goto(new URL('?record='+records[0].id+'&version=1',page.url()).href);await page.locator('#accountDialog[open] .original-content').waitFor();assert.match(await page.locator('#accountDialog .original-content').innerText(),/Synthetic imported note 1/);assert.equal(new URL(page.url()).searchParams.has('record'),false);});
 test('shared sidebar opener exposes drawer state and keeps focus visible across a real width crossing',async t=>{const {page}=await workspace(t,{count:1,viewport:{width:390,height:844}});const toggle=page.getByRole('button',{name:'Toggle sidebar',exact:true});assert.equal(await toggle.getAttribute('aria-expanded'),'false');await toggle.click();assert.equal(await toggle.getAttribute('aria-expanded'),'true');await page.locator('[data-card-nav="records"]').focus();await page.setViewportSize({width:1200,height:900});await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarMode==='desktop');await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarState==='closed');assert.equal(await page.evaluate(()=>!!document.activeElement?.getClientRects().length),true);});
 test('the shared full-note entrance keeps its mounted action after entering Notes',async t=>{const {page}=await workspace(t,{count:1});await page.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true},identity_policy:'email-scoped-v1'},capabilities:{shared_workspace:true,agent_module:true,agent_space:true,identity_context:true,record_tags:true}}}));await page.reload();await page.locator('[data-record]').waitFor();await page.locator('[data-card-nav="records"]').click();await page.getByRole('button',{name:'Write a note',exact:true}).click();await page.locator('.desktop-workspace-dialog[data-workspace-kind="capture"]').waitFor();});
+
+test('Return closes an unchanged inline edit without creating a note version', async t => {
+  const {page, records, calls} = await workspace(t, {count: 1});
+  const {id, text, version} = records[0];
+  const card = page.locator('[data-record]');
+  const edit = card.getByRole('textbox', {name: 'Edit note', exact: true});
+  for (const shortcut of ['Enter', 'Meta+Enter', 'Control+Enter']) {
+    await card.locator('.record-body').dblclick();
+    await edit.waitFor();
+    await page.waitForFunction(() => !document.querySelector('[data-inline-editor] textarea')?.readOnly);
+    await edit.press(shortcut);
+    await edit.waitFor({state: 'detached', timeout: 2000});
+  }
+  await card.locator('.record-body').dblclick();
+  await edit.waitFor();
+  await page.waitForFunction(() => !document.querySelector('[data-inline-editor] textarea')?.readOnly);
+  await edit.dispatchEvent('compositionstart');
+  await edit.dispatchEvent('keydown', {key: 'Enter', isComposing: true});
+  assert.equal(await edit.inputValue(), text);
+  await edit.dispatchEvent('compositionend');
+  await edit.press('End');
+  await edit.press('Shift+Enter');
+  assert.equal(await edit.inputValue(), text + '\n');
+  await edit.press('Enter');
+  assert.equal(await edit.inputValue(), text + '\n\n');
+  assert.equal(records[0].version, version);
+  assert.equal(records[0].text, text);
+  assert.equal(calls.filter(call => call.method === 'PATCH' && call.endpoint === '/records/' + id).length, 0);
+});

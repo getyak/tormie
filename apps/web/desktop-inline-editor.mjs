@@ -116,10 +116,16 @@ export function createInlineCardEditor({
     );
     input.addEventListener('keydown',event=>{
       if(event.isComposing||draft.composing||event.keyCode===229)return;
-      if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){
+      if(event.key==='Enter'){
+        const saveShortcut=event.metaKey||event.ctrlKey;
+        const unchanged=!draft.loading&&!draft.restoreError&&!draft.pasting
+          &&draft.text===draft.original&&!draft.media?.attachments().length;
+        const closeUnchanged=unchanged&&(saveShortcut||(!event.shiftKey&&!event.altKey));
+        if(!saveShortcut&&!closeUnchanged)return;
         event.preventDefault();
         event.stopPropagation();
-        void save(draft);
+        if(closeUnchanged)void cancel(draft);
+        else void save(draft);
       }
       else if(event.key==='Escape'){
         event.preventDefault();
