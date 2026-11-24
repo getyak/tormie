@@ -34,7 +34,7 @@ export function createDesktopApplication(options){
 
 /** The account product has one DOM owner. Hosts supply authority, never markup. */
 function mountDesktopApplication({root,host}){
- const previousClass=root.className,owner=identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,page='notes',workspacePage=null,navigationSerial=0,workspace,agents=[],readSerial=0,tagComposing=false,tagMarkup='',contactMarkup='',hostTimer;const events=new AbortController();
+ const previousClass=root.className,owner=identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,page='notes',workspacePage=null,navigationSerial=0,workspace,agents=[],readSerial=0,tagComposing=false,tagMarkup='',contactMarkup='',hostTimer;const events=new AbortController(),recentConversation={};
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
  const report=error=>{if(!current())return;root.querySelector('[data-desktop-status]').textContent=error.message||String(error);host.onError?.(error);};
 
@@ -104,7 +104,7 @@ function mountDesktopApplication({root,host}){
   closeMore();
   const serial=++navigationSerial;if(!current())return;try{if(next!=='notes'&&next!=='tags')await capture.prepareClose();if(!current()||serial!==navigationSerial)return;const closed=await workspace.close();if(!closed||!current()||serial!==navigationSerial)return;trash.close();if(page==='library'&&next!=='library'){library.close();page='notes';}if(['notes','trash','library'].includes(next))page=next;
   renderPage();
-  if(next==='notes'){}else if(next==='library')library.open(detail);else if(next==='trash')await trash.open({root:pageRoot});else if(next==='local'){await host.onLocalWorkspace?.(detail);return;}else if(next==='recovery')await host.onRecovery?.();else if(next==='tags'){page='notes';tags.toggle();}else {await workspace.open(next);if(!current()||serial!==navigationSerial)return;}
+  if(next==='notes'){}else if(next==='library')library.open(detail);else if(next==='trash')await trash.open({root:pageRoot});else if(next==='local'){await host.onLocalWorkspace?.(detail);return;}else if(next==='recovery')await host.onRecovery?.();else if(next==='tags'){page='notes';tags.toggle();}else {await workspace.open(next,next==='conversation'&&host.source==='web'?{resumeRecent:recentConversation}:undefined);if(!current()||serial!==navigationSerial)return;}
   if(current()&&serial===navigationSerial){renderPage();renderNavigation();layout.dismiss();}
   }catch(error){if(current()&&serial===navigationSerial)throw error;}
  }

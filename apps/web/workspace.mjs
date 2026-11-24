@@ -614,7 +614,9 @@ function mountLegacyAssistant(epoch) {
   });
 }
 function attachSharedEntrances() {
-  if (!sharedWorkspaceAvailable(state.config) || !$('#captureForm')) return;
+  // Only the legacy form owns these capture-phase bindings. The common desktop
+  // shell keeps the same navigation markers and handles its own clicks.
+  if (!sharedWorkspaceAvailable(state.config) || !$('#captureForm')?.matches('form')) return;
   if(state.config.capabilities?.conversation_context_management && $('#application').dataset.sharedNavigation!=='true'){
     $('#application').dataset.sharedNavigation='true';
     const session=capabilitySession;
