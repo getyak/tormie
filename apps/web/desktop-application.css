@@ -250,6 +250,18 @@
 :is(#app,#application).common-desktop-root .record-body { width:auto; max-width:none; }
 :is(#app,#application).common-desktop-root .record-body p { margin:0 0 .65em; font:inherit; white-space:pre-wrap; }
 :is(#app,#application).common-desktop-root .record-body p:last-child { margin-bottom:0; }
+
+/* Keep the Web reading measure and keyboard targets comfortable on a wide desk. */
+#application.common-desktop-root .feed-column { max-width:744px; }
+#application.common-desktop-root .record-body.note-markdown {
+  font-size:16px;
+  line-height:1.68;
+  overflow-wrap:anywhere;
+}
+#application.common-desktop-root .note-markdown :is(ol,ul) > li { margin-block-end:.5em; }
+#application.common-desktop-root .note-markdown :is(ol,ul) > li:last-child { margin-block-end:0; }
+#application.common-desktop-root .record-top time { font-size:13px; }
+
 :is(#app,#application).common-desktop-root .record-actions > button {
   width:28px;
   height:28px;
@@ -257,6 +269,19 @@
   padding:0;
   color:var(--secondary);
   opacity:1;
+}
+#application.common-desktop-root .record-actions > button {
+  width:32px;
+  height:32px;
+  min-height:32px;
+}
+#application.common-desktop-root .record-actions > button:hover {
+  background:var(--desktop-hover);
+  color:var(--desktop-ink);
+}
+#application.common-desktop-root .record-actions > button:focus-visible {
+  outline:2px solid var(--desktop-focus);
+  outline-offset:2px;
 }
 :is(#app,#application).common-desktop-root .record-work { margin-top:16px; padding:10px 0 2px 14px; border-left:2px solid #dce4d8; }
 :is(#app,#application).common-desktop-root .record-work > button {
