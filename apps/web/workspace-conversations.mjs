@@ -359,17 +359,26 @@ export function createConversationWorkspace(options) {
     if(managed&&!Object.keys(value).length){
       const saved=await drafts.read(remembered);
       assertLive(token);
-      if(saved)value=saved;
+      if(saved||resumeRecent?.value)value=saved||resumeRecent.value;
       else if(resumeRecent){
         value={daily:true};
-        try{
-          const {conversations}=await call('/conversations?view=workspace&limit=1',{},token);
-          const latest=conversations[0];
-          if(latest){
-            value=latest.is_primary?{daily:true}:{conversationID:latest.id,agentID:latest.agent_id};
-            rememberRecent=true;
-          }
-        }catch{assertLive(token);}
+        rememberRecent=true;
+        let recent;
+        try{recent=await call('/conversations?view=workspace&limit=1',{signal:AbortSignal.timeout(2500)},token);}
+        catch{assertLive(token);rememberRecent=false;}
+        const latest=recent?.conversations[0];
+        if(latest&&!latest.is_primary){
+          // Older releases could save a daily draft before remembering the
+          // selected conversation. Give that draft priority over remote activity.
+          const dailyDraftKey=options.capabilities?.shared_agent_conversation?recent.primary_conversation_id:'tormie';
+          const [draft,media]=dailyDraftKey?await Promise.all([
+            drafts.read('account-conversation:'+dailyDraftKey),
+            drafts.read('account-conversation-media:'+dailyDraftKey),
+          ]):[];
+          assertLive(token);
+          if(!(draft?.text||draft?.references?.length||draft?.reply||media?.attachments?.length))
+            value={conversationID:latest.id,agentID:latest.agent_id};
+        }
       }else value={daily:true};
     }
     assertLive(token);selection=value;
@@ -506,11 +515,7 @@ export function createConversationWorkspace(options) {
     const sharedDaily=options.capabilities?.shared_agent_conversation===true && !target.draftScope && !target.cardContext && !target.prepareTopic;
     await chat.open(sharedDaily?(value.agentID?{agentID:value.agentID}:{}):{agentID:conversation?.agent_id||agentID});
     assertLive(token);
-    if(rememberRecent){
-      try{await drafts.save(remembered,value);}
-      catch(error){if(live(token))status.textContent=error.message;}
-      assertLive(token);
-    }
+    if(rememberRecent)resumeRecent.value=value;
     if(value.work)await workView(value.work);
     if(value.recoveryItem)showPanel(element('h3','Retained message'),
       button('Restore words and attachments',async()=>{await chat.recover(value.recoveryItem);closePanel({toComposer:true});}));

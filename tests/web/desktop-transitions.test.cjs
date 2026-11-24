@@ -96,6 +96,27 @@ for(const engine of [chromium,webkit]){
   assert.deepEqual(writes,[]);
  });
 
+ test(`${engine.name()}: new conversation activity cannot displace an existing unsent daily draft`,async t=>{
+  const f=await fixture(t,engine);await f.ready();
+  const {page,app,user}=f;
+  const daily=app.store.primaryConversation(user.id);
+  await page.evaluate(async({userID,conversationID})=>{
+   const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+   const storage=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:userID,generation:1})});
+   await storage.save('account-conversation:'+conversationID,{text:'Synthetic legacy daily draft'});
+   await storage.close();
+  },{userID:user.id,conversationID:daily.id});
+  const response=await page.request.post(f.origin+'/api/v1/conversations',{
+   data:{title:'Synthetic newer topic',sources:[]},
+   headers:{'Idempotency-Key':randomUUID(),'X-Tormie-User-ID':user.id},
+  });
+  assert.equal(response.status(),201,await response.text());
+  const {conversation}=await response.json();
+  app.store.createMessage(user.id,{conversation_id:conversation.id,text:'Synthetic remote activity'},randomUUID());
+  await agent(page);
+  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic legacy daily draft');
+ });
+
  test(`${engine.name()}: cold navigation keeps the opening screen until imported desktop styles load`,async t=>{
   const held=gate(),release=gate();t.after(()=>release.release());
   const f=await fixture(t,engine,{before:async page=>page.route('**/desktop-application-base.css',async route=>{held.release();await release.promise;await route.continue();})});
