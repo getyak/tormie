@@ -136,8 +136,10 @@ export function createDesktopWorkspace(options) {
       if(token!==generation||expected!==fingerprint(getIdentity()))return;
     }
     await loadWorkspaceStyles();if(token!==generation||expected!==fingerprint(getIdentity()))return;
+    if(navigationOpener?.isConnected)opener=navigationOpener;
     if(!dialog){
-      opener=navigationOpener||(detail.card?document.querySelector('[data-card-menu="'+CSS.escape(detail.card.record_id)+'"]')||document.activeElement:document.activeElement);owner=expected;
+      if(!navigationOpener?.isConnected)opener=detail.card?document.querySelector('[data-card-menu="'+CSS.escape(detail.card.record_id)+'"]')||document.activeElement:document.activeElement;
+      owner=expected;
       dialog=document.createElement('dialog');dialog.className='desktop-workspace-dialog';dialog.dataset.workspaceNavigation=options.hostNavigation?'host':'local';
       dialog.innerHTML='<header class="desktop-workspace-heading"><strong data-workspace-title>Tormie</strong><nav aria-label="Account workspace"></nav><button type="button" data-workspace-more hidden>More settings</button><button type="button" data-workspace-signout hidden>Sign out</button><button type="button" data-workspace-close aria-label="Close workspace">Close</button></header><main class="desktop-workspace-content"></main>';
       content=dialog.querySelector('main');
