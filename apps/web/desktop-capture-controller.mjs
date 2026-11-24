@@ -30,7 +30,6 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
  mediaTools.className='capture-media-tools';
  mediaTools.setAttribute('role','group');
  mediaTools.setAttribute('aria-label','Media');
- const web=host.source==='web';
  const more=web?document.createElement('details'):null;
  const secondaryMedia=web?document.createElement('div'):null;
  const formatting=web?document.createElement('div'):tools;
