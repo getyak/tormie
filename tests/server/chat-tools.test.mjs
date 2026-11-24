@@ -10,7 +10,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(f){for(let n=0;n<300;n++){const r=f();if(r)return r;await pause(5);}throw Error('Synthetic chat did not reach expected state.');}
 const response=message=>new Response(JSON.stringify({choices:[{message,finish_reason:message.tool_calls?'tool_calls':'stop'}]}),{headers:{'Content-Type':'application/json'}});
 const call=(name,args,id=randomUUID())=>({content:null,tool_calls:[{id,type:'function',function:{name,arguments:JSON.stringify(args)}}]});
-function fixture(t,{sse=false,auto=false,transport}={}){
+function fixture(t,{sse=false,auto=false,transport,tracing}={}){
  const directory=mkdtempSync(join(tmpdir(),'tormie-chat-tools-')),store=new Store(directory),user=store.createUser('tools@example.invalid','synthetic-password');
  const session=store.issueSession(user.id),sessionHash=sha(session.token),connection=randomUUID();let enabled=true,generation=0,effects=0;
  const metadata={connection_id:connection,service:'Synthetic counter',generation:0,schema_hash:'counter-schema-v1',name:'add',function_name:'mcp_synthetic_add',description:'Add to a synthetic counter.',inputSchema:{type:'object',properties:{amount:{type:'integer'}},required:['amount'],additionalProperties:false}};
@@ -18,7 +18,7 @@ function fixture(t,{sse=false,auto=false,transport}={}){
  const bodies=[];let service;
  const fetchImpl=async(_url,options)=>{const body=JSON.parse(options.body);bodies.push(body);const results=body.messages.filter(x=>x.role==='tool');if(!results.length)return response(call('search_tools',{query:'counter add'}));if(results.length===1){if(!sse)return response(call('mcp_synthetic_add',{amount:2},'external-call-1'));return new Response('data: '+JSON.stringify({choices:[{delta:{tool_calls:[{index:0,id:'external-call-1',type:'function',function:{name:'mcp_synthetic_',arguments:'{"amount":'}}]},finish_reason:null}]})+'\n\ndata: '+JSON.stringify({choices:[{delta:{tool_calls:[{index:0,function:{name:'add',arguments:'2}'}}]},finish_reason:'tool_calls'}]})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});}return response({content:results.at(-1).content.includes('denied')?'The operation was declined.':'The synthetic counter is now 2.'});};
  const config={ai:{enabled:true,base_url:'https://synthetic-provider.invalid/v1',key:'synthetic-provider-secret',model:'synthetic',input_budget:16000,output_tokens:128,concurrency:1,timeout_ms:5000}};
- const create=()=>new RunService({store,config,fetchImpl,connections});service=create();
+ const create=()=>new RunService({store,config,fetchImpl,connections,tracing});service=create();
  t.after(async()=>{await service.close();store.close();rmSync(directory,{recursive:true,force:true});});
  function enqueue(extra={}){const message=store.createMessage(user.id,{text:'Add two to the connected synthetic counter.'},randomUUID());return service.insert(user.id,{kind:'conversation',message_id:message.id,tools_authorized:true,tool_session_hash:sessionHash,tool_origin:'https://tormie.example.invalid',...extra});}
  return {store,user,session,sessionHash,bodies,connections,config,enqueue,get service(){return service;},setEnabled:v=>enabled=v,setGeneration:v=>generation=v,effects:()=>effects,restart:async()=>{await service.close();service=create();service.start();},wait:async(run,status)=>until(()=>{const r=service.get(user.id,run.id);return r.status===status&&r;})};
@@ -206,4 +206,51 @@ test('parallel correction retains completed effects and still requires approval 
  assert.deepEqual(next.tool_requests[1].arguments,{amount:3});
  f.service.decideTool(f.user.id,run.id,next.tool_requests[1].id,true,'next',f.sessionHash);
  const done=await f.wait(run,'complete');assert.equal(f.effects(),5);assert.equal(done.tool_requests.length,2);
+});
+
+test('traces each model round and persisted tool transition across approval', async t => {
+ const events = [];
+ const tracing = {
+  start: () => {},
+  run: () => {},
+  generation: (row, input) => result => events.push(['model', row.id, input.round, result.outcome]),
+  tool: (row, request) => events.push(['tool', row.id, request.status]),
+  flush: async () => {},
+ };
+ const f = fixture(t, {tracing});
+ const run = f.enqueue();
+ f.service.start();
+ const pending = await f.wait(run, 'awaiting_approval');
+ f.service.decideTool(f.user.id, run.id, pending.tool_requests[0].id, true, 'trace-approval', f.sessionHash);
+ await f.wait(run, 'complete');
+ assert.deepEqual(events.filter(e => e[0] === 'model').map(e => e.slice(2)), [[1, 'tool_calls'], [2, 'tool_calls'], [3, 'complete']]);
+ assert.deepEqual(events.filter(e => e[0] === 'tool').map(e => e[2]), ['proposed', 'awaiting_approval', 'approved', 'dispatching', 'complete']);
+ assert.ok(events.every(e => e[1] === run.id));
+});
+
+test('tracing marks an interrupted external action uncertain after restart', async t => {
+ const events = [];
+ const tracing = {
+  start: () => {},
+  run: (row, status) => events.push([row.id, 'run', status]),
+  generation: () => () => {},
+  tool: (row, request) => events.push([row.id, 'tool', request.status, request.automatic]),
+  flush: async () => {},
+ };
+ let finish;
+ const f = fixture(t, {auto:true, tracing, transport: () => new Promise(resolve => { finish = resolve; })});
+ t.after(() => finish?.({content: []}));
+ const run = f.enqueue();
+ f.service.start();
+ await until(() => events.some(event => event[2] === 'dispatching') && finish);
+ await f.restart();
+ const done = await f.wait(run, 'failed');
+ assert.equal(done.tool_requests[0].status, 'uncertain');
+ assert.deepEqual(events.filter(event => ['dispatching', 'uncertain', 'failed'].includes(event[2])), [
+  [run.id, 'tool', 'dispatching', true],
+  [run.id, 'tool', 'uncertain', true],
+  [run.id, 'run', 'failed'],
+ ]);
+ assert.equal(f.effects(), 2);
+ finish({content: []});
 });

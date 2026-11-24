@@ -1,3 +1,4 @@
+import { createAiTracing } from './ai-tracing.mjs';
 import {prepareGroundedReply} from './note-grounding.mjs';
 import {messageCitationSources,projectCitationSources} from './citation-sources.mjs';
 import {replyExcerpt} from '../apps/web/reply-excerpt.mjs';
@@ -49,7 +50,7 @@ function abortable(promise, signal) {
 }
 
 export class RunService {
-  constructor({ store, config, fetchImpl = fetch, spaces = null, agents = null, onboarding = null, connections = null, cardTools = null, agentTools = null, webTools = null, conversationTools = null, capabilities = null }) {
+  constructor({ store, config, fetchImpl = fetch, spaces = null, agents = null, onboarding = null, connections = null, cardTools = null, agentTools = null, webTools = null, conversationTools = null, capabilities = null, tracing = createAiTracing() }) {
     this.store = store;
     this.agents = agents || new AgentModule(store,spaces);
     this.spaces = this.agents.spaces;
@@ -63,6 +64,7 @@ export class RunService {
     this.conversationTools=conversationTools||new ConversationTools(store,this.agents);
     if(capabilities)this.conversationTools.evidence.capabilities=capabilities;
     this.fetch = fetchImpl;
+    this.tracing = tracing;
     this.active = new Map();
     this.closed = false;
     this.scheduled = false;
@@ -204,27 +206,50 @@ export class RunService {
       const run=this.get(user,next);this.store.event(user,'run',next,run);return run;
     });
   }
+  traceToolChanges(row, previous, current) {
+    if (!this.tracing) return;
+    const before = new Map((previous || []).map(request => [request.id, request]));
+    for (const request of current || []) {
+      const prior = before.get(request.id);
+      if (!prior) this.tracing.tool(row, { ...request, status: 'proposed' });
+      if (prior?.status !== request.status || prior?.evidence_withheld !== request.evidence_withheld) {
+        this.tracing.tool(row, request);
+      }
+    }
+  }
+
+  traceTransition(row, input, status) {
+    if (!this.tracing) return;
+    this.traceToolChanges(row, JSON.parse(row.input).tool_state?.requests, input.tool_state?.requests);
+    if (status !== row.status) this.tracing.run(row, status);
+  }
+
   decideTool(user, runID, requestID, approved, key, sessionHash, confirmation) { if(JSON.parse(this.owned(user,runID).input).remote_chat===true&&this.remoteTools)return this.remoteTools.decide(user,runID,requestID,approved,key,sessionHash,confirmation);
     return decideRunTool(this, user, runID, requestID, approved, key, sessionHash, confirmation); }
 
   start() {
     if (this.closed || this.started) return;
     this.started = true;
+    const recovered = [];
     this.store.transaction(() => {
       for (const row of this.store.db.prepare("SELECT * FROM runs WHERE status IN ('running','pending')").all()) {
         const input = JSON.parse(row.input);
         const interrupted=reconcileToolDispatch(this,row,input);
         if (interrupted) {
           this.store.db.prepare("UPDATE runs SET input=?,status='failed',lease=NULL,error=?,updated_at=? WHERE id=?").run(json(input),json(interrupted),now(),row.id);
-          this.store.event(row.user_id,'run',row.id,this.get(row.user_id,row.id)); continue;
+          this.store.event(row.user_id,'run',row.id,this.get(row.user_id,row.id));
+          if (this.tracing) recovered.push([row, input, 'failed']);
+          continue;
         }
         if (row.status !== 'running') continue;
         const exhausted = row.attempt >= MAX_ATTEMPTS;
         const error = exhausted ? json({ code: 'restart_interrupted', message: 'The reply was interrupted and its retry limit has been reached.', retryable: false }) : null;
         this.store.db.prepare("UPDATE runs SET status=?,lease=NULL,partial_text='',error=?,updated_at=? WHERE id=? AND status='running'").run(exhausted ? 'failed' : 'pending', error, now(), row.id);
         this.store.event(row.user_id, 'run', row.id, this.get(row.user_id, row.id));
+        if (this.tracing) recovered.push([row, input, exhausted ? 'failed' : 'pending']);
       }
     });
+    for (const change of recovered) this.traceTransition(...change);
     reconcileOrphanToolRuns(this);
     this.wake();
   }
@@ -264,6 +289,8 @@ export class RunService {
         const controller = new AbortController();
         const active = { controller, lease, promise: null };
         this.active.set(claimed.id, active);
+        if (pending.attempt === 0) this.tracing?.start(claimed);
+        this.tracing?.run(claimed, 'running');
         active.promise = this.execute(claimed, controller).catch(() => {
           // execute handles all expected failures. A storage failure cannot be
           // logged with user input; its running lease is reconciled at restart.
@@ -542,7 +569,8 @@ export class RunService {
     });
   }
   complete(row, input, text, metrics) {
-    this.store.transaction(() => {
+    const reactionTrace = input.reaction_action && this.tracing?.inline?.(row, 'reaction');
+    const committed = this.store.transaction(() => {
       if (!this.current(row)) return;
       let sources = this.sources(row, input);
       if(input.note_grounding||usedLibrary(input)){const grounded=prepareGroundedReply({store:this.store,user:row.user_id,input:{...input,note_grounding:true},text,cardTools:this.cardTools,connectionManagement:this.connectionManagement});sources=grounded.sources;text=grounded.text;input.note_grounding_receipt=grounded.receipt;}
@@ -554,7 +582,9 @@ export class RunService {
       // Publish an upsert after binding it so sync readers receive those exact refs.
       this.store.event(row.user_id, 'message', message.id, this.store.message(message));
       this.store.event(row.user_id, 'run', row.id, this.get(row.user_id, row.id));
+      return true;
     });
+    if (committed && reactionTrace) reactionTrace('complete');
   }
   failed(row, error, metrics) {
     this.store.transaction(() => {
@@ -568,7 +598,24 @@ export class RunService {
   async execute(row, controller) {
     const began = Date.now(); const input = JSON.parse(row.input);
     const metrics = { attempt: row.attempt, started_at: now(), queued_ms: Math.max(0, began - Date.parse(row.created_at)), first_token_ms: null };
-    let timer;
+    let timer, finishModel, modelStarted, modelHttpStatus, firstTokenMs;
+    const startModel = (body, round) => {
+      if (!this.tracing) return;
+      modelStarted = performance.now();
+      modelHttpStatus = firstTokenMs = undefined;
+      const finish = this.tracing.generation(row, {
+        model: this.config.ai.model, round, inputBytes: Buffer.byteLength(body), maxTokens: metrics.output_token_limit,
+      });
+      finishModel = (outcome, usage = {}, calls) => {
+        finish({ outcome, calls, firstTokenMs, httpStatus: modelHttpStatus,
+          promptTokens: usage.prompt_tokens, completionTokens: usage.completion_tokens,
+          cachedTokens: usage.prompt_cache_hit_tokens });
+        finishModel = undefined;
+      };
+    };
+    const traceToken = () => {
+      if (finishModel && firstTokenMs === undefined) firstTokenMs = Math.round(performance.now() - modelStarted);
+    };
     try {
       this.store.privacy?.requireRun(row.user_id,input);
       const images = await selectedImageParts({store: this.store, user: row.user_id,
@@ -615,7 +662,9 @@ export class RunService {
           const requestBody = json({ model: this.config.ai.model, ...toolContext, stream: true, stream_options: { include_usage: true }, max_tokens: metrics.output_token_limit });
           if(Buffer.byteLength(requestBody)>48*1024*1024) throw failure('vision_request_limit','Selected photos exceed the model request limit.');
           this.store.privacy?.requireRun(row.user_id,input);
+          startModel(requestBody, toolRuntime.state.model_turns);
           const response = await abortable(this.fetch(endpoint.href, { method: 'POST', headers: { Authorization: `Bearer ${this.config.ai.key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json', 'Idempotency-Key': `${row.id}:${row.attempt}:${toolRuntime.state.model_turns}` }, body: requestBody, redirect: 'error', signal: controller.signal }), controller.signal);
+          modelHttpStatus = response.status;
           if (!response.ok) {
             response.body?.cancel().catch(() => {});
             throw failure(response.status === 429 ? 'provider_rate_limit' : 'provider_unavailable', 'The model provider could not complete the reply.', response.status === 429 || response.status >= 500);
@@ -625,28 +674,32 @@ export class RunService {
             if (typeof value !== 'string') throw failure('provider_protocol', 'The model response could not be read safely.');
             if (!value) return;
             if (controller.signal.aborted || !this.current(row)) throw failure('aborted', 'The run was interrupted.');
+            traceToken();
             text += value;
             if (Buffer.byteLength(text) > (row.kind==='feedback'?1200:MAX_OUTPUT_BYTES)) throw failure('provider_output_limit', 'The reply exceeded the supported output size.');
             if (metrics.first_token_ms === null) metrics.first_token_ms = Date.now() - began;
             if (Date.now() - lastFlush >= 250) { this.progress(row, input, text, metrics); lastFlush = Date.now(); }
           };
           let calls;
+          const usage = {};
           try {
-            if ((response.headers.get('content-type') || '').includes('text/event-stream')) calls = await this.readSse(response, controller.signal, append, metrics, true);
-            else calls = await this.readJson(response, controller.signal, append, metrics, true);
+            if ((response.headers.get('content-type') || '').includes('text/event-stream')) calls = await this.readSse(response, controller.signal, append, usage, true);
+            else calls = await this.readJson(response, controller.signal, append, usage, true);
             if (calls?.length > 1) throw failure('tool_parallel_unsupported', 'Only one reviewed tool call can run at a time.');
           } catch (error) {
             // No call in this rejected turn has reached admission or dispatch.
             // Retry once within the same deadline and persisted turn budget.
             // Earlier completed calls remain in the durable continuation ledger.
             if (error.code !== 'tool_parallel_unsupported') throw error;
+            finishModel?.('invalid_tool_calls', usage, calls?.length);
             if (metrics.parallel_tool_corrections) throw failure('tool_parallel_unsupported', 'The model could not prepare one tool at a time. Your message is saved. Try sending it again.');
             metrics.parallel_tool_corrections = 1;
             context.messages[0].content += '\nReturn exactly one tool call per turn. The previous multi-tool turn was rejected and none of its calls ran. Wait for that single result before choosing another tool.';
             text = ''; this.progress(row, input, text, metrics);
             continue;
-          }
-          toolRuntime?.validateEvidence();
+          } finally { Object.assign(metrics, usage); }
+          finishModel?.(calls?.length ? 'tool_calls' : text.trim() ? 'complete' : 'failed', usage, calls?.length || 0);
+          toolRuntime.validateEvidence();
           if(calls?.length) {
             if(input.reaction_action) throw new ReactionToolError();
             if(calls.some(call=>call.function?.name===reactionTool.function.name)) {
@@ -675,16 +728,19 @@ export class RunService {
           ...(toolTurn ? {tools:[reactionTool],tool_choice:'auto',parallel_tool_calls:false}: {}) });
         if(Buffer.byteLength(requestBody)>48*1024*1024) throw failure('vision_request_limit','Selected photos exceed the model request limit.');
         this.store.privacy?.requireRun(row.user_id,input);
-          const response = await abortable(this.fetch(endpoint.href, { method: 'POST', headers: { Authorization: `Bearer ${this.config.ai.key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json', 'Idempotency-Key': `${row.id}:${row.attempt}` }, body: requestBody, redirect: 'error', signal: controller.signal }), controller.signal);
+        startModel(requestBody, 1);
+        const response = await abortable(this.fetch(endpoint.href, { method: 'POST', headers: { Authorization: `Bearer ${this.config.ai.key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json', 'Idempotency-Key': `${row.id}:${row.attempt}` }, body: requestBody, redirect: 'error', signal: controller.signal }), controller.signal);
+        modelHttpStatus = response.status;
         if (!response.ok) {
           response.body?.cancel().catch(() => {});
           throw failure(response.status === 429 ? 'provider_rate_limit' : 'provider_unavailable', 'The model provider could not complete the reply.', response.status === 429 || response.status >= 500);
         }
         text = ''; let lastFlush = 0;
-        const append = value => {
+        const append = (value, countToken = true) => {
           if (typeof value !== 'string') throw failure('provider_protocol', 'The model response could not be read safely.');
           if (!value) return;
           if (controller.signal.aborted || !this.current(row)) throw failure('aborted', 'The run was interrupted.');
+          if (countToken) traceToken();
           text += value;
           if (Buffer.byteLength(text) > (row.kind==='feedback'?1200:MAX_OUTPUT_BYTES)) throw failure('provider_output_limit', 'The reply exceeded the supported output size.');
           if (metrics.first_token_ms === null) metrics.first_token_ms = Date.now() - began;
@@ -693,6 +749,7 @@ export class RunService {
         if ((response.headers.get('content-type') || '').includes('text/event-stream')) await this.readReactionSse(response, controller.signal, append, metrics, toolTurn);
         else await this.readReactionJson(response, controller.signal, append, metrics, toolTurn);
         const reaction = toolTurn?.action();
+        finishModel?.(reaction ? 'tool_calls' : text.trim() ? 'complete' : 'failed', metrics, reaction ? 1 : 0);
         if (reaction) {
           input.reaction_action = reaction;
           const continuation = [toolTurn.assistant(text),{role:'tool',tool_call_id:toolTurn.value.id,
@@ -704,12 +761,15 @@ export class RunService {
           if (Buffer.byteLength(nextBody)>48*1024*1024) throw failure('vision_request_limit','Selected photos exceed the model request limit.');
           this.sources(row,input);
           this.store.privacy?.requireRun(row.user_id,input);
+          startModel(nextBody, 2);
           const next=await abortable(this.fetch(endpoint.href,{method:'POST',headers:{Authorization:`Bearer ${this.config.ai.key}`,'Content-Type':'application/json',Accept:'text/event-stream, application/json','Idempotency-Key':`${row.id}:${row.attempt}:reaction-result`},body:nextBody,redirect:'error',signal:controller.signal}),controller.signal);
+          modelHttpStatus = next.status;
           if (!next.ok) { next.body?.cancel().catch(()=>{}); throw failure('provider_unavailable','The model provider could not complete the reaction reply.',next.status===429 || next.status>=500); }
-          if (text && !/\s$/.test(text)) append('\n\n');
+          if (text && !/\s$/.test(text)) append('\n\n', false);
           const followupUsage={};
           if ((next.headers.get('content-type') || '').includes('text/event-stream')) await this.readReactionSse(next,controller.signal,append,followupUsage);
           else await this.readReactionJson(next,controller.signal,append,followupUsage);
+          finishModel?.('complete', followupUsage, 0);
           for (const [name,value] of Object.entries(followupUsage)) metrics[name]=(metrics[name] || 0)+value;
           metrics.provider_requests=2;
           metrics.reaction_tool_calls=1;
@@ -731,7 +791,14 @@ export class RunService {
       else safe = failure('provider_unavailable', 'The model provider could not complete the reply.', true);
       metrics.duration_ms = Date.now() - began;
       this.failed(row, safe, metrics);
-    } finally { clearTimeout(timer); }
+    } finally {
+      clearTimeout(timer);
+      finishModel?.(controller.signal.aborted ? controller.signal.reason === 'timeout' ? 'timeout' : 'cancelled' : 'failed');
+      if (this.tracing && !this.closed) {
+        const current = this.store.db.prepare('SELECT status FROM runs WHERE id=?').get(row.id);
+        if (current && current.status !== 'running' && current.status !== 'cancelled') this.tracing.run(row, current.status);
+      }
+    }
   }
   async readJson(response, signal, append, metrics, toolsAllowed = false) {
     let body;
@@ -928,6 +995,13 @@ export class RunService {
       this.store.event(user, 'run', id, run);
       return run;
     });
+    if (this.tracing) {
+      const input = JSON.parse(before.input);
+      if (!input.remote_chat) {
+        const current = this.owned(user, id);
+        this.traceTransition(before, JSON.parse(current.input), current.status);
+      }
+    }
     this.active.get(id)?.controller.abort('cancelled');
     this.agentTools?.reconcile?.();
     this.wake();
@@ -942,6 +1016,6 @@ export class RunService {
       for (const [id, active] of this.active) this.store.db.prepare("UPDATE runs SET status='pending',lease=NULL,partial_text='',updated_at=? WHERE id=? AND status='running' AND lease=?").run(now(), id, active.lease);
     });
     for (const active of this.active.values()) active.controller.abort('shutdown');
-    return Promise.allSettled([...this.active.values()].map(active => active.promise));
+    return Promise.allSettled([...this.active.values()].map(active => active.promise)).then(() => this.tracing?.flush());
   }
 }
