@@ -39,7 +39,11 @@ test('Return closes an unchanged inline edit without creating a note version', a
   await edit.dispatchEvent('compositionstart');
   await edit.dispatchEvent('keydown', {key: 'Enter', isComposing: true});
   assert.equal(await edit.inputValue(), text);
-  await edit.dispatchEvent('compositionend');
+  const confirmationReachedInput = await edit.evaluate(input => {
+    input.dispatchEvent(new CompositionEvent('compositionend'));
+    return input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', cancelable: true}));
+  });
+  assert.equal(confirmationReachedInput, true);
   await edit.press('End');
   await edit.press('Shift+Enter');
   assert.equal(await edit.inputValue(), text + '\n');

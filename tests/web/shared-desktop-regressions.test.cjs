@@ -7,4 +7,20 @@ test('menu reference keeps its frozen original version through a background reco
 test('an unconfirmed edit receipt retains the original draft and refuses saved feedback',async t=>{const {page}=await workspace(t,{count:1});await page.locator('.record-body').dblclick();const field=page.getByRole('textbox',{name:'Edit note',exact:true});await field.fill('Synthetic pending exact edit');await page.route('**/api/v1/records/*',route=>route.request().method()==='PATCH'?route.fulfill({json:{record:{id:randomUUID(),version:2,text:'Synthetic wrong receipt'}}}):route.fallback());await page.getByRole('button',{name:'Save edit',exact:true}).click();await page.getByRole('status').filter({hasText:'could not be confirmed'}).waitFor();assert.equal(await field.inputValue(),'Synthetic pending exact edit');assert.equal(await page.getByText('Edit saved.',{exact:true}).count(),0);});
 test('remote removal leaves the active unsent edit reachable in the original feed',async t=>{const {page,records}=await workspace(t,{count:1});await page.locator('.record-body').dblclick();await page.getByRole('textbox',{name:'Edit note',exact:true}).fill('Synthetic recoverable words');records.splice(0);await refreshRecords(page);await page.getByRole('status').filter({hasText:'This original is unavailable. Your edit is kept.'}).waitFor();assert.equal(await page.getByRole('textbox',{name:'Edit note',exact:true}).inputValue(),'Synthetic recoverable words');assert.equal(await page.getByRole('button',{name:'Save edit',exact:true}).isDisabled(),true);});
 test('an old tab clear cannot overwrite a newer same-account capture draft',async t=>{const {page,user}=await workspace(t,{count:0});const value=await page.evaluate(async user=>{const {createBrowserWorkspaceHost}=await import('/browser-workspace-host.mjs');const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');const state={user,epoch:1,config:{}};const host=createBrowserWorkspaceHost({getState:()=>state,request:async()=>({})});await host.keepWritingDraft('Synthetic old tab');const lease=host.writingDraftLease('Synthetic old tab'),other=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:user.id,generation:1})});await other.save('desktop-inline-record',{text:'Synthetic newer tab',key:'newer-tab'});await host.clearWritingDraft(lease);const result=await other.read('desktop-inline-record');await host.dispose();await other.close();return result.text;},user);assert.equal(value,'Synthetic newer tab');});
-test('a removed original still exposes its durable edit after browser reload',async t=>{const {page,records}=await workspace(t,{count:1});await page.locator('.record-body').dblclick();await page.getByRole('textbox',{name:'Edit note',exact:true}).fill('Synthetic durable removed edit');await page.evaluate(()=>new Promise(r=>setTimeout(r,100)));records.splice(0);await page.reload();await page.getByRole('button',{name:'Resume unsent edit',exact:true}).click();assert.equal(await page.getByRole('textbox',{name:'Edit note',exact:true}).inputValue(),'Synthetic durable removed edit');assert.equal(await page.getByRole('button',{name:'Save edit',exact:true}).isDisabled(),true);});
+test('a removed original retains its recovered unsent edit when Return is pressed', async t => {
+ const {page, records} = await workspace(t, {count:1});
+ const text = 'Synthetic durable removed edit';
+ const edit = page.getByRole('textbox', {name:'Edit note', exact:true});
+ await page.locator('.record-body').dblclick();
+ await edit.fill(text);
+ await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 100)));
+ records.splice(0);
+ await page.reload();
+ await page.getByRole('button', {name:'Resume unsent edit', exact:true}).click();
+ await page.waitForFunction(() => document.querySelector('[data-inline-editor] textarea')?.readOnly === false);
+ assert.equal(await edit.inputValue(), text);
+ assert.equal(await page.getByRole('button', {name:'Save edit', exact:true}).isDisabled(), true);
+ await edit.press('End');
+ await edit.press('Enter');
+ assert.equal(await edit.inputValue({timeout:2000}), text + '\n');
+});
