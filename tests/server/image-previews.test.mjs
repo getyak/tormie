@@ -124,3 +124,32 @@ test('appending an original image keeps the earlier note revision and rejects fo
   assert.deepEqual(await (await edit([next.asset.id], 'append-photo')).json(), { record });
   assert.deepEqual(app.store.getRecord(owner.user.id, previous.id).versions.map(v => v.assets.map(a => a.id)), [[asset.id], [asset.id, next.asset.id]]);
 });
+
+test('removing a saved image is versioned and preserves other attachments and original bytes', async t => {
+  const { app, base, original, asset, owner, auth, upload, get } = await fixture(t);
+  const file = await upload(Buffer.from('synthetic file'), 'text/plain');
+  const other = await upload(Buffer.from('synthetic replacement'));
+  const previous = app.store.createRecord(owner.user.id, { text: 'Original caption', assets: [asset.id, file.id] }, 'photo-note');
+  const edit = (input, key, headers = auth) => fetch(base + '/records/' + previous.id, {
+    method: 'PATCH', headers: { ...headers, 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: JSON.stringify({ expected_version: 1, ...input })
+  });
+  const removal = { remove_image_asset_ids: [asset.id], append_asset_ids: [other.id] };
+  const writeOnly = app.store.issueSession(owner.user.id, { kind: 'api', scopes: ['records:write'], name: 'synthetic write-only' });
+  assert.equal((await edit({ remove_image_asset_ids: [asset.id] }, 'write-only', { Authorization: 'Bearer ' + writeOnly.token })).status, 403);
+  assert.equal((await edit({ remove_image_asset_ids: [file.id] }, 'file')).status, 400);
+  const response = await edit(removal, 'remove-photo');
+  assert.equal(response.status, 200);
+  const { record } = await response.json();
+  assert.equal(record.text, previous.text);
+  assert.equal(record.version, 2);
+  assert.deepEqual(record.assets.map(a => a.id), [file.id, other.id]);
+  assert.equal((await edit(removal, 'stale')).status, 409);
+  assert.deepEqual(await (await edit(removal, 'remove-photo')).json(), { record });
+  assert.deepEqual(app.store.getRecord(owner.user.id, previous.id).versions.map(v => v.assets.map(a => a.id)),
+    [[asset.id, file.id], [file.id, other.id]]);
+  assert.deepEqual(Buffer.from(await (await get()).arrayBuffer()), original);
+  const unattached = await upload(Buffer.from('unattached synthetic upload'));
+  const inventory = await (await fetch(base + '/assets?unattached=true', { headers: auth })).json();
+  assert.deepEqual(inventory.assets.map(item => item.id), [unattached.id]);
+});
