@@ -113,7 +113,7 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
  }
  function autoPage(){if(!current()||root.hidden)return;if(scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<Math.max(600,scroller.clientHeight))void feed.next();}
  scroller.addEventListener('scroll',()=>{autoPage();void refreshWork();},{passive:true});
- if(macSearch) searchRoot.querySelector('button').onclick=()=>focusSearch();
+ if(macSearch) searchRoot.querySelector('button').onclick=()=>focusSearch(true);
  else search.oninput=event=>{
   clearTimeout(searchTimer);searchClear.hidden=!search.value;
   if(!event.isComposing)searchTimer=setTimeout(()=>void feed.open({query:search.value,tag:feed.snapshot().tag}),180);
@@ -124,7 +124,7 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
   search.value='';searchClear.hidden=true;search.focus({preventScroll:true});
   void feed.open({tag:feed.snapshot().tag});
  };
- const focusSearch=()=>macSearch?macSearch.open({tag:feed.snapshot().tag,onReference,getTrigger:()=>searchRoot.querySelector('button')}):search.focus();
+ const focusSearch=(toggle=false)=>macSearch?macSearch.open({toggle,tag:feed.snapshot().tag,onReference,getTrigger:()=>searchRoot.querySelector('button')}):search.focus();
  const selectTag=async tag=>{if(!current())return;clearTimeout(searchTimer);if(!feed.snapshot().tag)scopeReturn={query:search?.value||'',top:scroller.scrollTop};await feed.open({tag,query:search?.value});scroller.scrollTop=0;};
  clear.onclick=async()=>{const prior=scopeReturn;scopeReturn=null;clearTimeout(searchTimer);if(search){search.value=prior?.query||'';searchClear.hidden=!search.value;}await feed.open({query:search?.value});scroller.scrollTop=prior?.top||0;};
  const click=event=>{const button=event.target.closest('[data-desktop-work],[data-desktop-library-note],[data-desktop-share],[data-desktop-menu],[data-desktop-discuss],[data-desktop-original],[data-record-tag]');if(!button||!current())return;event.preventDefault();event.stopPropagation();if(button.dataset.desktopWork){const selected=work.find(item=>item.run_id===button.dataset.desktopWork);if(selected)onWork(structuredClone(selected));return;}if(button.dataset.recordTag){void selectTag(button.dataset.recordTag);return;}const note=record(button.dataset.desktopShare||button.dataset.desktopMenu||button.dataset.desktopDiscuss||button.dataset.desktopOriginal||button.dataset.desktopLibraryNote);if(!note)return;if(button.hasAttribute('data-desktop-share'))return onShare(note);if(button.hasAttribute('data-desktop-library-note'))return onLibrary(note);if(button.hasAttribute('data-desktop-menu'))menu.open({anchor:button,record:{...note,pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canDeleteFromAccount:host.capabilities()?.record_trash===true}});else if(button.hasAttribute('data-desktop-discuss'))onDiscuss(source(note));else onOriginal(source(note));};

@@ -260,7 +260,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   await step('Mac search opens the same original from both Notes headers',async()=>{
     const find = async heading=>{
       await mac.locator(heading).getByRole('button',{name:'Search notes',exact:true}).click();
-      const search = mac.getByRole('dialog',{name:'Search notes'});
+      const search = mac.getByRole('region',{name:'Search notes',exact:true});
       const query = search.getByRole('searchbox');
       await query.fill('Mac v2');
       await search.locator('mark').filter({hasText:'Mac v2'}).first().waitFor();

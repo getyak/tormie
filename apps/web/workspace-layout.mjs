@@ -23,7 +23,6 @@ export function mountWorkspaceLayout({ root = document, breakpoint = 680, accoun
   let activeSurface = preferredView === 'chat' ? 'chat' : 'records';
   let lastRecordsFocus,composing=false;
   workspace.classList.add('workspace');separator.classList.add('discussion-resize');separator.dataset.discussionResize='';
-  const discussionScrim=document.createElement('button');discussionScrim.className='discussion-scrim';discussionScrim.dataset.discussionScrim='';discussionScrim.setAttribute('aria-label','Back to notes');discussionScrim.hidden=true;workspace.append(discussionScrim);
   const geometry=createDiscussionLayout({getIdentity:()=>accountID,onClose:()=>openConversation(false),isComposing:()=>composing,onChange:value=>{ratio=Number((1-value.ratio).toFixed(6));widthChoice.value=[50,61,70].includes(Math.round(ratio*100))?String(Math.round(ratio*100)):'custom';persist();}});
   root.addEventListener('compositionstart',()=>composing=true,{signal});root.addEventListener('compositionend',()=>composing=false,{signal});
   const scroll = { records: 0, chat: 0 };
@@ -114,5 +113,5 @@ export function mountWorkspaceLayout({ root = document, breakpoint = 680, accoun
   window.addEventListener('resize', () => apply(), { signal });
   apply();
   if (accountID) persist();
-  return { setView, openConversation, dispose() { controller.abort();geometry.dispose();discussionScrim.remove();document.body.classList.remove('resizing-workspace'); } };
+  return { setView, openConversation, dispose() { controller.abort();geometry.dispose();document.body.classList.remove('resizing-workspace'); } };
 }

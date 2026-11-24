@@ -171,3 +171,47 @@
 @media (max-width: 760px) {
   .desktop-workspace-dialog.card-discussion-pane[data-workspace-kind=conversation] { width: 100vw; border: 0; border-radius: 0; }
 }
+
+[data-card-discussion-slot]:empty,
+.quick-note [data-card-discussion-slot],
+.workspace:not(:has(> .records-pane:not([hidden]))) > [data-card-discussion-slot] { display:none; }
+.workspace:not(.quick-note .workspace):has(> .records-pane:not([hidden])):has(> [data-card-discussion-slot] > [open]) {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(320px,39%);
+  grid-template-rows:minmax(0,1fr);
+}
+.workspace:not(.quick-note .workspace):has(> .records-pane:not([hidden])):has(> [data-card-discussion-slot] > [open]) > .records-pane { grid-area:1 / 1; }
+.workspace:not(.quick-note .workspace):has(> .records-pane:not([hidden])):has(> [data-card-discussion-slot] > [open]) > :is(.inspector,.discussion-resize) { display:none; }
+[data-card-discussion-slot]:has(> [open]) {
+  grid-area:1 / 2;
+  min-width:0;
+  min-height:0;
+  border-inline-start:1px solid #dce3d8;
+}
+[data-card-discussion-slot] > .card-discussion-pane[data-workspace-kind=conversation] {
+  position:relative;
+  inset:auto;
+  width:100%;
+  height:100%;
+  border:0;
+  border-radius:0;
+  box-shadow:none;
+  z-index:auto;
+}
+.workspace:not(.quick-note .workspace):has(> .records-pane:not([hidden])):has(> [data-card-discussion-slot] > [data-card-discussion-layout=stacked][open]) {
+  grid-template-columns:minmax(0,1fr);
+  grid-template-rows:minmax(var(--discussion-notes-min-height,240px),1fr) minmax(240px,43%);
+  overflow-y:auto;
+}
+[data-card-discussion-slot]:has(> [data-card-discussion-layout=stacked][open]) {
+  grid-area:2 / 1;
+  border-inline-start:0;
+  border-top:1px solid #e1e8dd;
+}
+@media (prefers-reduced-motion:no-preference) {
+  [data-card-discussion-slot] > .card-discussion-pane[open],
+  .workspace:is([data-discussion-mode=split],[data-discussion-mode=stacked]) > .inspector {
+    animation:discussion-enter 150ms ease-out;
+  }
+  @keyframes discussion-enter { from { opacity:.55; } to { opacity:1; } }
+}
