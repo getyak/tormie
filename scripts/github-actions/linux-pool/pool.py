@@ -259,6 +259,21 @@ def serve(job, pool, alias, base):
         command("limactl", "start", "--yes", "--timeout", "5m", instance,
                 env=env, timeout=360)
         shell = ("limactl", "shell", "--workdir", "/tmp", instance, "--")
+        if job.repo == "roamorrow" and job.label.endswith(("-go-security", "-nearby-postgis")):
+            # The disposable guest can fetch the existing pinned Docker Hub
+            # manifests through Google's public cache when the origin drops TLS.
+            command(*shell, "sudo", "bash", "-ec", r'''
+                config=/etc/docker/daemon.json
+                test -f "$config" || printf '{}\n' > "$config"
+                jq '."registry-mirrors" = (["https://mirror.gcr.io"] +
+                    ((."registry-mirrors" // []) | map(select(. != "https://mirror.gcr.io"))))' \
+                    "$config" > "$config.getyak-ci"
+                dockerd --validate --config-file "$config.getyak-ci"
+                mv -T "$config.getyak-ci" "$config"
+                systemctl restart docker
+                docker info --format '{{json .RegistryConfig.Mirrors}}' |
+                    jq -e '.[0] | rtrimstr("/") == "https://mirror.gcr.io"'
+            ''', env=env, timeout=120)
         command(*shell, "bash", "-ec",
                 f"sudo install -d -m 0700 -o \"$(id -u)\" -g \"$(id -g)\" {GUEST_DIR}", env=env)
         policy = log_dir / "policy.json"

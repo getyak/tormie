@@ -12,3 +12,5 @@ python3 scripts/github-actions/linux-pool/pool.py \
 ```
 
 Use explicit selection of the reviewed run, attempt and job during the pilot. The Mac pool uses the shared heavy-job queue. The GitHub job label binds its run, attempt and slot. A pre-job hook checks the event against the approved repository and head. Registration credentials stay out of the worktree and the guest VM is discarded after the job. Retain the external listener log and verify the original GitHub job before rolling each repository out. Keep Mac pool PR execution under explicit approval until merge-SHA admission and LAN and Tailnet isolation are verified. Public repositories and release jobs are outside the scope of the pool.
+
+The Roamorrow Go and PostGIS jobs enable Google's Docker Hub cache in their disposable VM's Docker daemon. The workflows still use the original pinned image digests. The mirror configuration is discarded with those VMs.
