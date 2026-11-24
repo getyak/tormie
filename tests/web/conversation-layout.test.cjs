@@ -52,8 +52,19 @@ for(const engine of [chromium,webkit]){
   await page.getByRole('heading',{name:'Discuss note',exact:true}).waitFor();
   assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'page');
   assert.equal(await page.locator('.records-pane').isVisible(),true);
-  await page.getByRole('button',{name:'Back to note',exact:true}).click();await capture.waitFor();
+  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+  const notes=page.locator('.records-pane');
+  let noteBounds=await notes.boundingBox(),paneBounds=await pane.boundingBox();
+  assert.ok(noteBounds.x+noteBounds.width<=paneBounds.x+1);
+  await page.setViewportSize({width:650,height:700});
+  await page.locator('.card-discussion-pane[data-card-discussion-layout=stacked]').waitFor();
+  noteBounds=await notes.boundingBox();paneBounds=await pane.boundingBox();
+  assert.ok(noteBounds.y+noteBounds.height<=paneBounds.y+1);
   assert.equal(await capture.innerText(),'Synthetic note before card discussion');
+  await capture.fill('Synthetic note edited with discussion visible');
+  assert.equal(await pane.isVisible(),true);
+  await page.getByRole('button',{name:'Back to note',exact:true}).click();await capture.waitFor();
+  assert.equal(await capture.innerText(),'Synthetic note edited with discussion visible');
  });
  test(`${engine.name()}: a note discussion gives source and Agent views the whole pane and restores the draft`,async t=>{
   const {page,app,user}=await fixture(t,engine);

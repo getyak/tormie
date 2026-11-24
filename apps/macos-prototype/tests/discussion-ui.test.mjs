@@ -24,14 +24,21 @@ for(const engine of [chromium,webkit]){
     await page.keyboard.press('Enter');assert.ok(Math.abs((await page.locator('.inspector').boundingBox()).width-before.width)<2);
     assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
   });
-  test(`${engine.name()}: cancelled resize restores geometry and selection; narrow AI overlays without losing drafts`,async t=>{
+  test(`${engine.name()}: cancelled resize restores geometry and selection; narrow AI leaves note editing available`,async t=>{
     const {page,errors}=await fixture(t,engine);await open(page);const divider=page.getByRole('separator',{name:'Resize notes and AI'});await divider.waitFor();
     const initial=await page.locator('.inspector').boundingBox(),b=await divider.boundingBox();
     await page.mouse.move(b.x+4,b.y+80);await page.mouse.down();await page.mouse.move(b.x-80,b.y+80);await page.keyboard.press('Escape');await page.mouse.up();
     assert.ok(Math.abs((await page.locator('.inspector').boundingBox()).width-initial.width)<2);assert.equal(await page.evaluate(()=>document.body.style.userSelect),'');
-    await page.locator('#reply').fill('A synthetic draft across widths.');await page.setViewportSize({width:650,height:500});await page.waitForFunction(()=>document.querySelector('.workspace').dataset.discussionMode==='overlay');
-    assert.equal(await page.locator('.records-pane').evaluate(n=>n.inert),true);assert.equal(await page.locator('#reply').inputValue(),'A synthetic draft across widths.');
+    await page.locator('#reply').fill('A synthetic draft across widths.');await page.setViewportSize({width:650,height:500});await page.waitForFunction(()=>document.querySelector('.workspace').dataset.discussionMode==='stacked');
+    assert.equal(await page.locator('.records-pane').evaluate(n=>n.inert),false);assert.equal(await page.locator('#reply').inputValue(),'A synthetic draft across widths.');
+    const records=await page.locator('.records-pane').boundingBox(),inspector=await page.locator('.inspector').boundingBox();
+    assert.ok(records.y+records.height<=inspector.y+1);
+    const card=page.locator('[data-record="note"]');
+    await card.locator('.record-body').dblclick();
+    const editor=card.getByRole('textbox',{name:'Edit note',exact:true});
+    await editor.fill('Synthetic original draft while AI is visible.');
     const close=page.getByRole('button',{name:'Close record discussion'});assert.ok((await close.boundingBox()).y<500);await close.click();assert.equal(await page.locator('.inspector').count(),0);
+    assert.equal(await editor.inputValue(),'Synthetic original draft while AI is visible.');
     await page.setViewportSize({width:1200,height:820});assert.equal(await page.locator('.inspector').count(),0);await open(page);assert.equal(await page.locator('#reply').inputValue(),'A synthetic draft across widths.');assert.deepEqual(errors,[]);
   });
   test(`${engine.name()}: owner replacement aborts a held divider without leaving body selection disabled`,async t=>{

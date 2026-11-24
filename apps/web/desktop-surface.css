@@ -151,7 +151,7 @@
 #application.desktop-surface .record-work{padding:6px 12px;margin-top:10px;border-left:2px solid #dce4d8;color:#61715c;font-size:13px}
 #application.desktop-surface .record-work p{margin:4px 0}
 #application.desktop-surface .record-work button{padding:3px 8px 3px 0;border:0;background:transparent;color:#455e40;font-size:12px;cursor:pointer}
-@media(min-width:1120px){body:has(.card-discussion-pane[open]) #application.desktop-surface{margin-right:var(--card-discussion-width);width:auto} }
+@media(min-width:1120px){body:has(> .card-discussion-pane[open]) #application.desktop-surface{margin-right:var(--card-discussion-width);width:auto} }
 #application[data-shared-navigation=true] :is(#workspaceOptions,#conversationButton,.sidebar-title,[data-desktop-search]){display:none}
 #application[data-shared-navigation=true]:not([data-notes-search-open=true]) #recordSearch{display:none}
 #application[data-shared-navigation=true] #recordSearch{margin:0 0 10px}
