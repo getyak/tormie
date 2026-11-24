@@ -102,6 +102,12 @@ test('inline list Return preserves indentation, plain code lines, and IME confir
   await edit.press('Enter');
   assert.equal(await edit.inputValue(), code + '\n');
 
+  const markerLine = '1. First\n2. ';
+  await edit.fill(markerLine + '\n   Continued item');
+  await edit.evaluate((input, caret) => input.setSelectionRange(caret, caret), markerLine.length);
+  await edit.press('Enter');
+  assert.equal(await edit.inputValue(), markerLine + '\n\n   Continued item');
+
   await edit.fill('2026.');
   await edit.press('Enter');
   assert.equal(await edit.inputValue(), '2026.\n');

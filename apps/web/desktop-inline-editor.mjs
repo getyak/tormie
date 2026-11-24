@@ -1,5 +1,5 @@
 import {createCaptureMedia} from './capture-media.mjs';
-import {hasOrderedListItemAtLine} from './workspace-markdown.mjs';
+import {hasSingleLineOrderedListItem} from './workspace-markdown.mjs';
 
 function continueNumberedList(input) {
   const { value, selectionStart: caret, selectionEnd } = input;
@@ -13,7 +13,7 @@ function continueNumberedList(input) {
   const empty = !content.trim();
   const next = String(Number(number) + 1).padStart(number.length, '0');
   const lines = value.slice(0, lineStart).split('\n');
-  if ((!empty && next.length > 9) || !hasOrderedListItemAtLine(value, lines.length - 1)) return false;
+  if ((!empty && next.length > 9) || !hasSingleLineOrderedListItem(value, lines.length - 1)) return false;
 
   const from = empty ? lineStart : caret;
   let replacement = '\n' + indent + next + marker + ' ';

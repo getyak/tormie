@@ -40,11 +40,14 @@ function parser(breaks) {
   return md;
 }
 const ordinary = parser(false); const authored = parser(true);
-export function hasOrderedListItemAtLine(source, line) {
+export function hasSingleLineOrderedListItem(source, line) {
   // Source line maps distinguish list markers from numbered lines inside code.
   const tokens = [];
   ordinary.block.parse(source, ordinary, {}, tokens);
-  return tokens.some(token => token.type === 'list_item_open' && (token.markup === '.' || token.markup === ')') && token.map[0] === line);
+  const item = tokens.find(token => token.type === 'list_item_open' &&
+    (token.markup === '.' || token.markup === ')') && token.map[0] === line);
+  // Blank separator lines can be included in the item map.
+  return !!item && source.split('\n', item.map[1]).slice(line + 1).every(text => !text.trim());
 }
 export function markdown(text, { preserveLineBreaks = false, sources = [] } = {}) {
   const source = String(text || '');
