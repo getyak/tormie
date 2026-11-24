@@ -54,6 +54,11 @@ workflow. From the Mac controller, pass the PR number, run ID, attempt,
 job ID, head, base and merge SHA to `pilot.py`. It verifies the test result,
 removes the owned job container and verifies the runner registration is gone.
 
-A production rollout needs validation for every job type and an unattended
-dispatcher. This pilot keeps
-manual approval tied to a specific PR revision.
+The Tormie controller polls only for the current `main` check. Run it under
+a local login with GitHub and Tailscale access. It leaves PR admission to
+`pilot.py`, which binds approval to a specific revision. The Tormie workflow
+uses `GETYAK_LINUX_CI_MAIN=enabled` for main and a separate exact-head
+`GETYAK_LINUX_CI` value for a PR pilot.
+
+Leafhour and Roamorrow continue to use the manual pilot for the selected
+jobs until their remaining job types have been verified.

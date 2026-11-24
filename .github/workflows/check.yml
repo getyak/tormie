@@ -18,16 +18,16 @@ jobs:
       fromJSON(vars.TORMIE_LOCAL_CHECK_ROUTES || '{}')[format('{0}:{1}:{2}', github.event.number, github.event.pull_request.head.sha, github.event.pull_request.base.sha)] ||
       (github.event.pull_request.head.sha == vars.TORMIE_LOCAL_CI_HEAD && github.event.pull_request.base.sha == vars.TORMIE_LOCAL_CI_BASE && format('{0}', github.event.number) == vars.TORMIE_LOCAL_CI_PR && vars.TORMIE_LOCAL_CHECK_RUNNER)) ||
       (github.repository == 'getyak/tormie' && github.event.repository.private &&
-      ((github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.GETYAK_LINUX_CI == 'enabled') ||
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.GETYAK_LINUX_CI_MAIN == 'enabled') ||
        (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
-        (vars.GETYAK_LINUX_CI == 'enabled' || vars.GETYAK_LINUX_CI == github.event.pull_request.head.sha))) &&
+        vars.GETYAK_LINUX_CI == github.event.pull_request.head.sha)) &&
        format('["getyak-linux-{0}-{1}-check"]', github.run_id, github.run_attempt)) || '["ubuntu-latest"]') }}
     env:
       TORMIE_LOCAL_CI_HEAD: ${{ github.event.pull_request.head.sha || vars.TORMIE_LOCAL_CI_HEAD }}
       TORMIE_LOCAL_CI_BASE: ${{ github.event.pull_request.base.sha || vars.TORMIE_LOCAL_CI_BASE }}
       TORMIE_PRIVATE_SERVICE_BASELINE: ${{ github.event_name == 'pull_request' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha == vars.TORMIE_LOCAL_CI_HEAD && github.event.pull_request.base.sha == vars.TORMIE_LOCAL_CI_BASE && format('{0}', github.event.number) == vars.TORMIE_LOCAL_CI_PR && vars.TORMIE_LOCAL_CHECK_RUNNER && vars.TORMIE_PRIVATE_SERVICE_BASELINE || '' }}
       TORMIE_PRIVATE_SERVICE_RELEASE: ${{ github.event_name == 'pull_request' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha == vars.TORMIE_LOCAL_CI_HEAD && github.event.pull_request.base.sha == vars.TORMIE_LOCAL_CI_BASE && format('{0}', github.event.number) == vars.TORMIE_LOCAL_CI_PR && vars.TORMIE_LOCAL_CHECK_RUNNER && vars.TORMIE_PRIVATE_SERVICE_RELEASE || '' }}
-    timeout-minutes: ${{ fromJSON((vars.GETYAK_LINUX_CI == 'enabled' || (github.event_name == 'pull_request' && (vars[format('TORMIE_LOCAL_CHECK_ROUTE_PR_{0}', github.event.number)] || vars.GETYAK_LINUX_CI == github.event.pull_request.head.sha))) && '30' || '15') }}
+    timeout-minutes: ${{ fromJSON(((github.event_name == 'push' && vars.GETYAK_LINUX_CI_MAIN == 'enabled') || (github.event_name == 'pull_request' && (vars[format('TORMIE_LOCAL_CHECK_ROUTE_PR_{0}', github.event.number)] || vars.GETYAK_LINUX_CI == github.event.pull_request.head.sha))) && '30' || '15') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

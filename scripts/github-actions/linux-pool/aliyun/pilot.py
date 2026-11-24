@@ -66,20 +66,27 @@ def main():
     slot = labels[0].removeprefix(prefix)
     if (path, slot) != ROUTES[args.repo]:
         raise RuntimeError("The workflow job is outside the Linux allowlist")
-    current = api(endpoint)
-    if current["status"] != "queued" or current["labels"] != labels:
-        raise RuntimeError("The reviewed job changed before registration")
-
-    name = "getyak-aliyun-" + secrets.token_hex(6)
     policy = {
         "repository": repo, "pr": args.pr, "run": args.run, "attempt": args.attempt,
         "slot": slot, "head": args.head, "base": args.base, "workflow_sha": args.merge,
         "merge_base": parents[0]["sha"],
         "event": "pull_request", "workflow": path,
     }
+    return run_approved_job(args.repo, args.job, labels[0], policy)
+
+
+def run_approved_job(repo, job_id, label, policy):
+    repository = f"getyak/{repo}"
+    root = f"repos/{repository}"
+    endpoint = f"{root}/actions/jobs/{job_id}"
+    current = api(endpoint)
+    if current["status"] != "queued" or current["labels"] != [label]:
+        raise RuntimeError("The reviewed job changed before registration")
+    name = "getyak-aliyun-" + secrets.token_hex(6)
+    print(f"Aliyun runner {name} for GitHub job {job_id}.", flush=True)
     token = api(f"{root}/actions/runners/registration-token", "POST")["token"]
     worker = subprocess.Popen(
-        [*SSH, "/opt/getyak-ci/launch.sh", "job", repo, labels[0], name],
+        [*SSH, "/opt/getyak-ci/launch.sh", "job", repository, label, name],
         stdin=subprocess.PIPE, text=True,
     )
     try:
@@ -107,7 +114,7 @@ def main():
                 except subprocess.TimeoutExpired:
                     worker.kill()
                     worker.wait()
-            remove_runner(args.repo, name)
+            remove_runner(repo, name)
             runners = api(f"{root}/actions/runners?per_page=100")["runners"]
             if any(runner["name"] == name for runner in runners):
                 raise RuntimeError("The temporary GitHub runner is still registered")

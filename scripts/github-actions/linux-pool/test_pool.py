@@ -1,8 +1,10 @@
 from pathlib import Path
 import runpy
+import sys
 import unittest
+from unittest.mock import patch
 
-from pool import choose_job
+from pool import Job, choose_job
 
 
 class QueueSelectionTests(unittest.TestCase):
@@ -86,6 +88,49 @@ class JobHookTests(unittest.TestCase):
         event["pull_request"]["head"]["sha"] = "b" * 40
         with self.assertRaises(SystemExit):
             validate(policy, event, env)
+
+
+    def test_main_guard_checks_the_exact_workflow_revision(self):
+        validate = runpy.run_path(str(Path(__file__).with_name("job-guard.py")))["validate"]
+        repository = "getyak/tormie"
+        workflow = ".github/workflows/check.yml"
+        head = "a" * 40
+        policy = {"repository": repository, "workflow": workflow, "head": head,
+                  "run": 42, "attempt": 3, "slot": "check", "event": "push", "workflow_sha": head}
+        event = {"repository": {"full_name": repository, "private": True}}
+        env = {
+            "GITHUB_REPOSITORY": repository, "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "3",
+            "GITHUB_JOB": "check", "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main",
+            "GITHUB_WORKFLOW_REF": f"{repository}/{workflow}@refs/heads/main",
+            "GITHUB_SHA": head, "GITHUB_WORKFLOW_SHA": head,
+        }
+        validate(policy, event, env)
+        with self.assertRaises(SystemExit):
+            validate(policy, event, {**env, "GITHUB_WORKFLOW_SHA": "b" * 40})
+
+
+class TormieControllerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        path = Path(__file__).parent / "aliyun" / "tormie-controller.py"
+        with patch.object(sys, "path", [str(path.parent), *sys.path]):
+            cls.namespace = runpy.run_path(str(path))
+
+    def job(self, event="pull_request"):
+        return Job("tormie", 100, 2, 101, "getyak-linux-100-2-check", "",
+                   ".github/workflows/check.yml", "a" * 40, event)
+
+    def test_main_must_match_the_current_ref(self):
+        job = self.job("push")
+        approve = self.namespace["approve"]
+        with patch.dict(approve.__globals__, {"api": lambda _: {"object": {"sha": "b" * 40}}}):
+            self.assertIsNone(approve(job))
+        with patch.dict(approve.__globals__, {"api": lambda _: {"object": {"sha": job.head}}}):
+            self.assertEqual(approve(job)["workflow_sha"], job.head)
+
+    def test_pull_requests_are_never_approved_by_the_controller(self):
+        approve = self.namespace["approve"]
+        self.assertIsNone(approve(self.job()))
 
 
 if __name__ == "__main__":

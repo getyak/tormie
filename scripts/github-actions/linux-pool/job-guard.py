@@ -17,7 +17,8 @@ def validate(policy, event, env):
     }
     if "workflow_sha" in policy:
         expected.update({
-            "GITHUB_REF": f"refs/pull/{policy['pr']}/merge",
+            "GITHUB_REF": (f"refs/pull/{policy['pr']}/merge"
+                           if policy["event"] == "pull_request" else "refs/heads/main"),
             "GITHUB_SHA": policy["workflow_sha"],
             "GITHUB_WORKFLOW_SHA": policy["workflow_sha"],
         })
