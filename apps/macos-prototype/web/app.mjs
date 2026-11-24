@@ -1425,7 +1425,7 @@ document.addEventListener('click', async event => {
   if (!event.target.isConnected||event.target.closest?.('[data-inline-editor]')?.dataset?.inlineEditor) return;
   const capControl = event.target.closest('[data-cap-action]');
   if (capControl?.dataset.capAction) { await handleCapabilityAction(capControl); return; }
-  if (event.target.closest('.mac-notes-heading [data-mac-note-search]')) { openLocalSearch(); return; }
+  if (usesHeaderSearch() && event.target.closest('.mac-notes-heading [data-mac-note-search]')) { openLocalSearch(); return; }
   const control = event.target.closest('[data-action]');
   if (!control) {
     if(event.target.closest('.work-facets,.activity-disclosure,.cap-receipts'))return;

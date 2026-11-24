@@ -424,8 +424,14 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
     tagField.oncompositionend = ()=>start();
     dialog.oncancel = event=>{event.preventDefault();if (reading) showResults();else close();};
     dialog.onkeydown = event=>{
-      if (event.isComposing) return;
+      if (event.isComposing || event.keyCode===229) return;
       event.stopPropagation();
+      if (event.key==='Escape') {
+        event.preventDefault();
+        if (reading) showResults();
+        else close();
+        return;
+      }
       if (event.key==='Enter' && (event.target===input || event.target===tagField)) {
         event.preventDefault();
         saveQuery();
