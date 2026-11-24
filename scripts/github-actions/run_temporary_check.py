@@ -67,7 +67,8 @@ def temporary_route(pr, key, label):
     name = f"{VARIABLE_PREFIX}{pr}"
     collection = f"{API}/actions/variables"
     endpoint = f"{collection}/{name}"
-    value = json.dumps({key: [label]}, separators=(",", ":"))
+    labels = json.dumps([label], separators=(",", ":"))
+    value = json.dumps({key: labels}, separators=(",", ":"))
     if gh("api", endpoint, allow_missing=True) is not None:
         raise RuntimeError("A route already owns this PR.")
     try:
@@ -121,7 +122,7 @@ def runner_environment(root, args, attempt):
         "runs": {str(args.run): {"attempt": str(attempt), "workflow": WORKFLOW}},
     }))
     guard = root / "runner_guard.py"
-    shutil.copyfile(Path(__file__).with_name("runner_guard.py"), guard)
+    shutil.copyfile((Path(__file__).resolve().parents[1] / "ci" / "runner_guard.py"), guard)
     hook = root / "pre-job.sh"
     hook.write_text(
         '#!/bin/bash\nset -eu\ntest "${GITHUB_JOB:-}" = check\n'
@@ -153,8 +154,10 @@ def unregister(label):
 def wait_for_job(run, attempt, label, process, seconds):
     deadline = time.monotonic() + seconds
     exited_at = None
+    completed_at = None
     while time.monotonic() < deadline:
-        if run_state(run)["run_attempt"] > attempt:
+        state = run_state(run)
+        if state["run_attempt"] > attempt:
             raise RuntimeError("A different operator replaced the selected attempt.")
         job = attempt_job(run, attempt)
         if job and job["labels"] != [label]:
@@ -167,6 +170,10 @@ def wait_for_job(run, attempt, label, process, seconds):
                     and step["conclusion"] == "success" for step in job["steps"]):
                 raise RuntimeError("Successful job lacked exact checkout verification.")
             return job
+        if state["run_attempt"] == attempt and state["status"] == "completed" and not job:
+            completed_at = completed_at or time.monotonic()
+            if time.monotonic() - completed_at >= 15:
+                raise RuntimeError("The workflow completed without creating the selected job.")
         if process.poll() is not None:
             exited_at = exited_at or time.monotonic()
             if time.monotonic() - exited_at >= 15:

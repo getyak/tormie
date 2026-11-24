@@ -8,7 +8,7 @@ On an Apple Silicon host with the shared Mac pilot tools installed, run this fro
 
 ```sh
 dev-heavy-run run --project tormie --kind ci --task GET-419-check -- \
-  dev-external-run GET-419-check -- python3 scripts/ci/run_temporary_check.py \
+  dev-external-run GET-419-check -- python3 scripts/github-actions/run_temporary_check.py \
     --pr <number> --run <run-id> --head <head-sha> --base <base-sha> \
     --workflow-sha <test-merge-sha>
 ```

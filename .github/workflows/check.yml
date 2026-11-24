@@ -54,6 +54,6 @@ jobs:
       - name: Test the temporary runner policy and operator
         run: |
           python3 scripts/ci/test_runner_guard.py
-          python3 scripts/ci/test_temporary_check.py
+          python3 scripts/github-actions/test_temporary_check.py
       - run: python3 scripts/ci/test_native_summary.py
       - run: python3 scripts/release/test_ios_signing.py

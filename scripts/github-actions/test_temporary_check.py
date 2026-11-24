@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -8,11 +9,13 @@ import run_temporary_check as operator
 
 class TemporaryCheckTests(unittest.TestCase):
     def test_route_cleanup_deletes_only_its_pr_variable(self):
-        owned = {"value": '{"target":["one-job"]}'}
+        owned = {"value": json.dumps({"target": json.dumps(["one-job"])}, separators=(",", ":"))}
         with patch.object(operator, "gh", side_effect=[None, None, owned, owned, None, None]) as api:
             with self.assertRaisesRegex(RuntimeError, "job failed"):
                 with operator.temporary_route(7, "target", "one-job"):
                     raise RuntimeError("job failed")
+        value = api.call_args_list[1].args[-1].split("=", 1)[1]
+        self.assertEqual(json.loads(json.loads(value)["target"]), ["one-job"])
         delete = api.call_args_list[4]
         self.assertEqual(delete.args[1:3], ("--method", "DELETE"))
         self.assertTrue(delete.args[-1].endswith("/TORMIE_LOCAL_CHECK_ROUTE_PR_7"))
