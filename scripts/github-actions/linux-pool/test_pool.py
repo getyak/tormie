@@ -82,6 +82,7 @@ class JobHookTests(unittest.TestCase):
         event["pull_request"]["base"]["sha"] = "d" * 40
         with self.assertRaises(SystemExit):
             validate(approved, event, approved_env)
+        validate({**approved, "merge_base": "d" * 40}, event, approved_env)
         event["pull_request"]["head"]["sha"] = "b" * 40
         with self.assertRaises(SystemExit):
             validate(policy, event, env)

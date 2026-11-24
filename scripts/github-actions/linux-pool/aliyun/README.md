@@ -1,7 +1,7 @@
 # Aliyun Linux runner pilot
 
-This worker accepts one reviewed Roamorrow secret-scanning or Leafhour CI
-planning job at a time. The Mac controller checks the PR and GitHub run before sending any registration
+This worker accepts one reviewed Roamorrow secret scan, Leafhour CI planning
+job or Tormie service and Web check at a time. The Mac controller checks the PR and GitHub run before sending any registration
 token. The Ubuntu x64 container repeats the identity check before checkout. The
 runner uses an exclusive job label and GitHub removes it after the job.
 
@@ -38,7 +38,16 @@ file read-only to the container. The workflow repeats checksum verification.
 
 For the Leafhour planning job, stage the official Node v22.23.5 Linux x64 and
 Go 1.25.14 Linux amd64 archives and run `seed-leafhour-tools.sh`. It verifies
-both release hashes and publishes a read-only runner tool cache.
+both release hashes and publishes a read-only runner tool cache. The official
+actionlint 1.7.12 Linux amd64 archive can also be placed in that cache.
+Leafhour checks its published digest before running it.
+
+For Tormie, run `launch.sh build-browser` to add the Ubuntu dependencies
+for Playwright 1.64.1 and pin `launch.sh identify-browser` in
+`/opt/getyak-ci/chromium-image.id`. Stage the matching Linux x64 Chromium,
+headless shell and FFmpeg releases in the bounded store's `chromium-cache`.
+Their directories must contain the completion markers from Playwright. Run
+`launch.sh probe-browser` to check runtime libraries before the GitHub job.
 
 Set `GETYAK_LINUX_CI` to the approved PR head and rerun the corresponding
 workflow. From the Mac controller, pass the PR number, run ID, attempt,

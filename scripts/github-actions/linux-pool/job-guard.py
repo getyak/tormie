@@ -34,9 +34,10 @@ def validate(policy, event, env):
             and pr["base"]["repo"]["full_name"] == repository
         )
         if "base" in policy:
+            verified_bases = {policy["base"], policy.get("merge_base", policy["base"])}
             valid_source = (
                 valid_source and event["number"] == policy["pr"]
-                and pr["base"]["ref"] == "main" and pr["base"]["sha"] == policy["base"]
+                and pr["base"]["ref"] == "main" and pr["base"]["sha"] in verified_bases
             )
     else:
         valid_source = env.get("GITHUB_SHA") == policy["head"]

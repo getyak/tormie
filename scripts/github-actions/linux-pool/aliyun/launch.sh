@@ -20,7 +20,7 @@ description="getyak-ci-$1"
 if [[ $1 == job ]]; then
     [[ $# == 4 && $3 =~ ^getyak-linux-[0-9]+-[0-9]+-([a-z-]+)$ ]]
     case "$2:${BASH_REMATCH[1]}" in
-        getyak/roamorrow:gitleaks|getyak/leafhour:changes) ;;
+        getyak/roamorrow:gitleaks|getyak/leafhour:changes|getyak/tormie:check) ;;
         *) exit 2 ;;
     esac
     unit="getyak-ci-worker-$name"
@@ -29,7 +29,7 @@ fi
 [[ $(nft --stateless list table inet getyak_ci | sha256sum | cut -d' ' -f1) == "$(cat /opt/getyak-ci/egress.sha256)" ]]
 [[ $(awk '$1 == "memory" {print $4}' /proc/cgroups) == 1 ]]
 case "$1" in
-    import|build|identify|migrate|probe|job) ;;
+    import|build|identify|migrate|probe|build-browser|identify-browser|probe-browser|job) ;;
     *) exit 2 ;;
 esac
 storage=/var/lib/getyak-ci/storage

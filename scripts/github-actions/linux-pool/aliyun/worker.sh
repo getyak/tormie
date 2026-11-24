@@ -10,8 +10,15 @@ podman=("${old_podman[@]}" --root "$storage/containers" --runroot "$XDG_RUNTIME_
         --storage-driver overlay --storage-opt overlay.mount_program=/usr/bin/fuse-overlayfs)
 network=slirp4netns:allow_host_loopback=false,enable_ipv6=false
 image=localhost/getyak-ci:ubuntu24-x64
-if [[ $1 == probe || $1 == job ]]; then
+browser_image=localhost/getyak-ci:chromium1248-x64
+tool_cache=/opt/getyak-ci/tool-cache
+browser_cache=$storage/chromium-cache
+if [[ $1 == probe-browser || ( $1 == job && $2 == getyak/tormie ) ]]; then
+    image=$(cat /opt/getyak-ci/chromium-image.id)
+elif [[ $1 == probe || $1 == job ]]; then
     image=$(cat /opt/getyak-ci/image.id)
+fi
+if [[ $1 == probe* || $1 == job ]]; then
     [[ $image =~ ^sha256:[a-f0-9]{64}$ ]]
 fi
 case "$1" in
@@ -34,6 +41,21 @@ case "$1" in
         exec "${podman[@]}" build --network "$network" --pull=never \
             --volume /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem:/run/bootstrap-ca.pem:ro \
             --tag "$image" /opt/getyak-ci
+        ;;
+    build-browser)
+        base=$("${podman[@]}" image inspect --format '{{.Id}}' "$image")
+        [[ sha256:${base#sha256:} == "$(cat /opt/getyak-ci/image.id)" ]]
+        exec "${podman[@]}" build --network "$network" --pull=never \
+            --file /opt/getyak-ci/Containerfile.chromium --tag "$browser_image" /opt/getyak-ci
+        ;;
+    identify-browser)
+        exec "${podman[@]}" image inspect --format '{{.Id}}' "$browser_image"
+        ;;
+    probe-browser)
+        exec "${podman[@]}" run --rm --pull=never --runtime=crun --cgroups=disabled \
+            --network none --cap-drop=all --security-opt=no-new-privileges \
+            --volume "$browser_cache:/opt/getyak-browsers:ro" "$image" \
+            /opt/getyak-browsers/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell --version
         ;;
     cleanup)
         "${podman[@]}" rm --force --ignore "$2" >/dev/null
@@ -73,10 +95,19 @@ for endpoint in sys.argv[1:]:
                 options=(--volume "$cache:/opt/gha-cache/${cache##*/}:ro")
                 ;;
             getyak/leafhour)
-                tool_cache=/opt/getyak-ci/tool-cache
                 test -x "$tool_cache/node/22.23.5/x64/bin/node"
                 test -x "$tool_cache/go/1.25.14/x64/bin/go"
                 options=(--volume "$tool_cache:/opt/getyak-tools:ro" --env GOFLAGS=-p=2)
+                ;;
+            getyak/tormie)
+                test -x "$tool_cache/node/22.23.5/x64/bin/node"
+                for browser in chromium-1248 chromium_headless_shell-1248 ffmpeg-1013; do
+                    test -f "$browser_cache/$browser/INSTALLATION_COMPLETE"
+                done
+                options=(--volume "$tool_cache:/opt/getyak-tools:ro"
+                         --volume "$browser_cache:/opt/getyak-browsers:ro"
+                         --env PLAYWRIGHT_BROWSERS_PATH=/opt/getyak-browsers
+                         --env TORMIE_LOCAL_CI_USE_INSTALLED_CHROMIUM=1)
                 ;;
             *) exit 2 ;;
         esac
@@ -84,7 +115,9 @@ for endpoint in sys.argv[1:]:
         trap '"${podman[@]}" rm --force --ignore "$name" >/dev/null' EXIT
         "${podman[@]}" run --rm -i --name "$name" --pull=never \
             --runtime=crun --cgroups=disabled --network "$network" --cap-drop=all \
-            --security-opt=no-new-privileges "${options[@]}" "$image" bash -ec '
+            --security-opt=no-new-privileges \
+            --volume /opt/getyak-ci/job-guard.py:/opt/gha-task/job-guard.py:ro \
+            "${options[@]}" "$image" bash -ec '
                 IFS= read -r policy
                 umask 077
                 printf "%s\n" "$policy" > /opt/gha-task/policy.json

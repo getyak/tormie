@@ -13,6 +13,7 @@ from pool import api, remove_runner, wait_for_job  # noqa: E402
 ROUTES = {
     "roamorrow": (".github/workflows/secret-scan.yml", "gitleaks"),
     "leafhour": (".github/workflows/ci.yml", "changes"),
+    "tormie": (".github/workflows/check.yml", "check"),
 }
 
 SSH = (
@@ -40,6 +41,9 @@ def main():
     pr = api(f"{root}/pulls/{args.pr}")
     run = api(f"{root}/actions/runs/{args.run}/attempts/{args.attempt}")
     job = api(endpoint)
+    parents = api(f"{root}/git/commits/{args.merge}")["parents"]
+    if len(parents) != 2 or parents[1]["sha"] != args.head:
+        raise RuntimeError("The approved merge does not contain the reviewed head")
     repository = run.get("head_repository") or {}
     if (pr["state"] != "open" or pr["head"]["sha"] != args.head
             or pr["base"]["sha"] != args.base or pr["merge_commit_sha"] != args.merge
@@ -70,6 +74,7 @@ def main():
     policy = {
         "repository": repo, "pr": args.pr, "run": args.run, "attempt": args.attempt,
         "slot": slot, "head": args.head, "base": args.base, "workflow_sha": args.merge,
+        "merge_base": parents[0]["sha"],
         "event": "pull_request", "workflow": path,
     }
     token = api(f"{root}/actions/runners/registration-token", "POST")["token"]
