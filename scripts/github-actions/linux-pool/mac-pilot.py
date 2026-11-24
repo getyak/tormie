@@ -239,10 +239,19 @@ def execute(args, home, artifact):
                                            env=env, stdout=log, stderr=subprocess.STDOUT,
                                            start_new_session=True, umask=0o022)
                 job = wait_for_job(args, name, label, process)
+            evidence = artifact / "native-evidence"
+            if job["conclusion"] == "success":
+                for output in OUTPUTS:
+                    path = evidence / output
+                    if path.suffix == ".xcresult":
+                        path /= "Info.plist"
+                    if not path.is_file() or path.resolve() != path or not path.stat().st_size:
+                        raise RuntimeError(f"The native success receipt is missing {output}.")
             receipt = {key: job[key] for key in
                        ("id", "run_id", "run_attempt", "head_sha", "status",
                         "conclusion", "html_url", "runner_id", "runner_name")}
             receipt.update(base=args.base, workflow_sha=args.workflow_sha,
+                           evidence=str(evidence),
                            steps=[{"name": s["name"], "conclusion": s["conclusion"]} for s in job["steps"]])
             (artifact / "mac-result.json").write_text(json.dumps(receipt, indent=2) + "\n")
             print(json.dumps({key: receipt[key] for key in ("id", "html_url", "conclusion")}), flush=True)
