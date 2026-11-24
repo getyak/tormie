@@ -22,13 +22,33 @@ VARIABLE_PREFIX = "TORMIE_LOCAL_CHECK_ROUTE_PR_"
 API = f"repos/{REPO}"
 
 
+class GitHubError(RuntimeError):
+    def __init__(self, method, endpoint, status):
+        self.transient = status in (None, 408, 429, 500, 502, 503, 504)
+        self.status = status
+        super().__init__(f"GitHub REST {method} {endpoint} failed ("
+                         + (f"HTTP {status}" if status else "connection error") + ").")
+
+
 def gh(*args, allow_missing=False):
-    result = subprocess.run(["gh", *args], text=True, capture_output=True, timeout=30)
-    if result.returncode:
-        if allow_missing and "HTTP 404" in result.stderr:
-            return None
-        raise RuntimeError(f"GitHub command failed: {args[0]} {args[1]}")
-    return json.loads(result.stdout) if result.stdout.strip() else None
+    method, endpoint = (args[2], args[3]) if args[1] == "--method" else ("GET", args[1])
+    attempts = 4 if method in ("GET", "DELETE") else 1
+    for attempt in range(attempts):
+        try:
+            result = subprocess.run(["gh", *args], text=True, capture_output=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            failure = GitHubError(method, endpoint, None)
+        else:
+            if not result.returncode:
+                return json.loads(result.stdout) if result.stdout.strip() else None
+            match = re.search(r"HTTP ([0-9]{3})", result.stderr)
+            status = int(match[1]) if match else None
+            if allow_missing and status == 404:
+                return None
+            failure = GitHubError(method, endpoint, status)
+        if not failure.transient or attempt == attempts - 1:
+            raise failure
+        time.sleep(2 ** attempt)
 
 
 def run_state(run):
@@ -113,8 +133,12 @@ def install_runner(root, cached_archive):
 
 
 def runner_environment(root, args, attempt):
-    for path in ("home", "tmp", "tool-cache"):
+    for path in ("home", "tmp"):
         (root / path).mkdir(mode=0o700)
+    cache = args.cache_dir or root / "cache"
+    cache.mkdir(mode=0o700, exist_ok=True)
+    for path in ("node", "npm", "playwright"):
+        (cache / path).mkdir(mode=0o700, exist_ok=True)
     policy = root / "policy.json"
     policy.write_text(json.dumps({
         "repository": REPO, "pr": args.pr, "head": args.head, "base": args.base,
@@ -132,7 +156,10 @@ def runner_environment(root, args, attempt):
     return {
         "PATH": f"{tools}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         "HOME": str(root / "home"), "TMPDIR": str(root / "tmp") + "/",
-        "RUNNER_TOOL_CACHE": str(root / "tool-cache"),
+        "RUNNER_TOOL_CACHE": str(cache / "node"),
+        "npm_config_cache": str(cache / "npm"),
+        "npm_config_prefer_offline": "true",
+        "PLAYWRIGHT_BROWSERS_PATH": str(cache / "playwright"),
         "ACTIONS_RUNNER_HOOK_JOB_STARTED": str(hook),
         "CI_POLICY_PYTHON": sys.executable, "CI_POLICY_GUARD": str(guard),
         "CI_POLICY_PATH": str(policy),
@@ -146,8 +173,18 @@ def unregister(label):
     for runner in result["runners"]:
         if runner["name"] == label:
             endpoint = f"{API}/actions/runners/{runner['id']}"
-            gh("api", "--method", "DELETE", endpoint, allow_missing=True)
-            if gh("api", endpoint, allow_missing=True) is not None:
+            for _ in range(12):
+                try:
+                    gh("api", "--method", "DELETE", endpoint, allow_missing=True)
+                except GitHubError as error:
+                    if error.status != 409:
+                        raise
+                    time.sleep(5)
+                    continue
+                if gh("api", endpoint, allow_missing=True) is None:
+                    break
+                time.sleep(5)
+            else:
                 raise RuntimeError(f"Could not remove runner {label}.")
 
 
@@ -156,10 +193,17 @@ def wait_for_job(run, attempt, label, process, seconds):
     exited_at = None
     completed_at = None
     while time.monotonic() < deadline:
-        state = run_state(run)
+        try:
+            state = run_state(run)
+            job = attempt_job(run, attempt)
+        except GitHubError as error:
+            if not error.transient:
+                raise
+            print(f"{error} Waiting for GitHub to respond.", file=sys.stderr, flush=True)
+            time.sleep(5)
+            continue
         if state["run_attempt"] > attempt:
             raise RuntimeError("A different operator replaced the selected attempt.")
-        job = attempt_job(run, attempt)
         if job and job["labels"] != [label]:
             raise RuntimeError("GitHub did not route the new attempt to the unique label.")
         if job and job["status"] == "completed":
@@ -301,7 +345,9 @@ def main():
     parser.add_argument("--workflow-sha", required=True)
     parser.add_argument("--runner-archive", type=Path,
                         help="Reuse an official archive after verifying the current GitHub checksum.")
-    parser.add_argument("--timeout", type=int, default=1200)
+    parser.add_argument("--cache-dir", type=Path,
+                        help="Owner-controlled tool cache in a registered external artifact.")
+    parser.add_argument("--timeout", type=int, default=2100)
     args = parser.parse_args()
     if (min(args.pr, args.run, args.timeout) < 1
             or any(not re.fullmatch(r"[0-9a-f]{40}", sha)
@@ -310,6 +356,12 @@ def main():
     artifact = os.environ.get("DEV_ARTIFACT_DIR")
     if (platform.system(), platform.machine()) != ("Darwin", "arm64") or not artifact:
         parser.error("Run on Apple Silicon through dev-heavy-run and dev-external-run.")
+    if args.cache_dir is not None:
+        managed = Path(artifact).resolve().parent
+        cache = args.cache_dir.resolve()
+        if not cache.is_relative_to(managed) or len(cache.relative_to(managed).parts) < 2:
+            parser.error("Use a dedicated cache directory inside a registered external artifact.")
+        args.cache_dir = cache
     os.umask(0o077)
 
     def interrupt(signum, _frame):

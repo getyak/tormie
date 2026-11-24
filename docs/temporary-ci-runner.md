@@ -17,6 +17,8 @@ The operator creates `TORMIE_LOCAL_CHECK_ROUTE_PR_<number>` with an exact PR/hea
 
 Pass `--runner-archive /absolute/path/to/official-package.tar.gz` to reuse a cached download. The operator verifies it against the repository runner API checksum before extracting it and leaves the original archive in place. If the external launcher times out auditing a large registry, finish `dev-storage-guard audit`, reserve the same heavy queue slot, recheck resources and the private volume, and use a freshly registered `dev-storage-guard new-artifact` directory as `DEV_ARTIFACT_DIR`.
 
+For a slow network, pass `--cache-dir` pointing at an owner-controlled subdirectory inside a registered external artifact. It holds private Node, npm and Playwright caches across reviewed runs. Seed it only from trusted tool installations. The per-PR route allows 30 minutes for the same checks on slower local workers.
+
 The external artifact contains the listener log and `result.json` with the actual GitHub conclusion. Check results come from the workflow itself. A product test failure is reported as a failure. If cleanup was interrupted, use the runner name printed at startup and the exact PR variable name to check GitHub, and remove those resources only after verifying their ownership. The hosting Mac is shared and the guard does not isolate arbitrary code. Use fully reviewed code from the private repository. See [GitHub runner security](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners).
 
 ## Existing manual routes

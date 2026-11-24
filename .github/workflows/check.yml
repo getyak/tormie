@@ -22,7 +22,7 @@ jobs:
       TORMIE_LOCAL_CI_BASE: ${{ github.event.pull_request.base.sha || vars.TORMIE_LOCAL_CI_BASE }}
       TORMIE_PRIVATE_SERVICE_BASELINE: ${{ github.event_name == 'pull_request' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha == vars.TORMIE_LOCAL_CI_HEAD && github.event.pull_request.base.sha == vars.TORMIE_LOCAL_CI_BASE && format('{0}', github.event.number) == vars.TORMIE_LOCAL_CI_PR && vars.TORMIE_LOCAL_CHECK_RUNNER && vars.TORMIE_PRIVATE_SERVICE_BASELINE || '' }}
       TORMIE_PRIVATE_SERVICE_RELEASE: ${{ github.event_name == 'pull_request' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha == vars.TORMIE_LOCAL_CI_HEAD && github.event.pull_request.base.sha == vars.TORMIE_LOCAL_CI_BASE && format('{0}', github.event.number) == vars.TORMIE_LOCAL_CI_PR && vars.TORMIE_LOCAL_CHECK_RUNNER && vars.TORMIE_PRIVATE_SERVICE_RELEASE || '' }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ fromJSON(github.event_name == 'pull_request' && vars[format('TORMIE_LOCAL_CHECK_ROUTE_PR_{0}', github.event.number)] && '30' || '15') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -26,6 +27,18 @@ class TemporaryCheckTests(unittest.TestCase):
                 with operator.temporary_route(7, "target", "another"):
                     self.fail("The new runner must not start")
             api.assert_called_once()
+
+    def test_retry_transient_read_but_do_not_repeat_a_post(self):
+        unavailable = subprocess.CompletedProcess([], 1, "", "gh: HTTP 502")
+        available = subprocess.CompletedProcess([], 0, '{"ok":true}', "")
+        with patch.object(operator.subprocess, "run", side_effect=[unavailable, available]) as call, \
+                patch.object(operator.time, "sleep"):
+            self.assertEqual(operator.gh("api", "repos/test"), {"ok": True})
+            self.assertEqual(call.call_count, 2)
+        with patch.object(operator.subprocess, "run", return_value=unavailable) as call:
+            with self.assertRaisesRegex(operator.GitHubError, "POST repos/test failed"):
+                operator.gh("api", "--method", "POST", "repos/test")
+            call.assert_called_once()
 
     def test_cached_runner_is_verified_before_extraction(self):
         package = {
