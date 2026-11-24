@@ -344,6 +344,74 @@ test('registration cancel is honest and a transport that resolves late cannot re
   assert.equal(await page.getByText('old@example.test', { exact: true }).count(), 0);
 });
 
+test('the HTML opening screen survives a held stylesheet and offers a safe retry', async t => {
+  const { page, calls } = await signIn(t);
+  await page.clock.install();
+  let release, started;
+  const pending = new Promise(resolve => { release = resolve; });
+  const requested = new Promise(resolve => { started = resolve; });
+  t.after(() => release());
+  await page.route('**/design/workspace.css', async route => {
+    started();
+    await pending;
+    await route.continue().catch(() => {});
+  }, { times: 1 });
+  const reload = page.reload({ waitUntil: 'commit' });
+  await requested;
+  const opening = page.getByText('Opening Tormie…', { exact: true });
+  await opening.waitFor({ timeout: 2_000 });
+  assert.equal(await page.locator('#authForm').isVisible(), false);
+  await page.clock.fastForward(10_001);
+  await page.getByText('This is taking longer than expected.', { exact: true }).waitFor();
+  const retry = page.getByRole('link', { name: 'Retry', exact: true });
+  assert.equal(await retry.isVisible(), false);
+  await page.clock.fastForward(10_000);
+  await retry.waitFor();
+  await reload;
+  await retry.click();
+  release();
+  await page.locator('#authForm').waitFor();
+  assert.equal(calls.filter(call => call.method === 'POST').length, 0);
+});
+
+test('a failed bootstrap script leaves an actionable first screen', async t => {
+  const { page } = await signIn(t);
+  await page.route('**/boot.js', route => route.abort(), { times: 1 });
+  await page.reload();
+  await page.getByText('Opening Tormie…', { exact: true }).waitFor();
+  await page.getByText('Tormie could not load. Try opening it again.', { exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Retry', exact: true }).click();
+  await page.locator('#authForm').waitFor();
+});
+
+test('desktop Notes can retry a timed-out initial page without losing the draft', async t => {
+  const { page, context, calls, records } = await workspace(t, { count: 1 });
+  await page.clock.install();
+  await context.route('**/api/v1/config', route => route.fulfill({ json: {
+    auth: { providers: { email: true } }, capabilities: { desktop_application: true, shared_workspace: true },
+  } }));
+  let release, started;
+  const pending = new Promise(resolve => { release = resolve; });
+  const requested = new Promise(resolve => { started = resolve; });
+  t.after(() => release());
+  await page.route('**/api/v1/records?*', async route => {
+    started(); await pending; await route.continue().catch(() => {});
+  }, { times: 1 });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await requested;
+  const feed = page.getByRole('region', { name: 'Saved notes' });
+  await feed.getByText('Loading notes…', { exact: true }).waitFor();
+  const draft = page.getByRole('textbox', { name: 'New record', exact: true });
+  await draft.fill('Synthetic unsent startup draft');
+  await page.clock.fastForward(20_001);
+  await feed.getByText('Notes did not load in time.', { exact: false }).waitFor();
+  assert.equal(await feed.getByText('A place for your first note.', { exact: true }).isVisible(), false);
+  await feed.getByRole('button', { name: 'Try again', exact: true }).click();
+  await feed.getByText(records[0].text, { exact: true }).waitFor();
+  assert.equal(await draft.innerText(), 'Synthetic unsent startup draft');
+  assert.equal(calls.filter(call => call.method === 'POST').length, 0);
+});
+
 for (const endpoint of ['config', 'auth/session']) test(`held ${endpoint} boot is bounded and a later retry ignores the old result`, async t => {
   const { page } = await signIn(t);
   await page.clock.install();

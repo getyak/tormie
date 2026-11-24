@@ -187,7 +187,7 @@ function mountDesktopApplication({root,host}){
  const resume=()=>{if(current()){void notes.refresh();void refreshAgents();void capture.flush();void host.onResume?.().catch(report);}};
  window.addEventListener('online',resume);
  const monitor=setInterval(()=>{if(!current())dispose();},100);
- const poll=setInterval(()=>{if(current()&&!document.hidden){void notes.refresh();void host.onResume?.().catch(report);}},1500);const agentPoll=setInterval(()=>{if(current()&&!document.hidden)void refreshAgents();},15000);
+ const poll=setInterval(()=>{if(current()&&!document.hidden){void notes.refresh({background:true});void host.onResume?.().catch(report);}},1500);const agentPoll=setInterval(()=>{if(current()&&!document.hidden)void refreshAgents();},15000);
  renderNavigation();
  const ready=Promise.all([notes.ready,capture.ready,refreshAgents()]);
  const params=new URLSearchParams(location.search),recordID=params.get('record'),version=Number(params.get('version'));
