@@ -181,6 +181,7 @@ async function clearTagFilter() {
   }
 }
 
+document.body.className = 'connected-app';
 document.body.innerHTML = `<div id="application" class="app-loading" role="status">Opening Tormie…</div><div id="liveNotice" class="toast" role="status" hidden></div><dialog id="accountDialog" aria-labelledby="dialogTitle"><div class="dialog-heading"><h2 id="dialogTitle"></h2><button type="button" id="closeDialog" class="quiet-button" aria-label="Close dialog">Close</button></div><div id="dialogBody"></div></dialog>`;
 $('#closeDialog').onclick = () => { dialogRevision++; motion.closeDialog($('#accountDialog')); };
 $('#accountDialog').addEventListener('close', () => { if ($('#accountDialog').open) return; dialogRevision++; dialogURLs.forEach(URL.revokeObjectURL); dialogURLs = []; });
@@ -439,9 +440,11 @@ async function boot() {
   bootNeedsRetry = false;
   if (application.classList.contains('app-loading')) {
     application.removeAttribute('role');
-    application.innerHTML = '<span role="status">Opening Tormie…</span><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie">Cancel</button>';
+    application.innerHTML = '<span role="status">Checking your sign-in…</span><p data-sign-in-slow role="status" hidden>This is taking longer than expected.</p><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie">Cancel</button>';
     application.setAttribute('aria-busy', 'true');
   }
+  const slow = $('#application [data-sign-in-slow]');
+  const slowTimer = setTimeout(() => { if (attempt.current() && slow?.isConnected) slow.hidden = false; }, 10000);
   const retry = $('#retryBoot'), cancel = $('#cancelBoot');
   if (retry) { retry.disabled = true; retry.textContent = 'Connecting…'; retry.parentElement.setAttribute('aria-busy', 'true'); }
   if (cancel) { cancel.hidden = false; cancel.onclick = () => attempt.stop('cancelled'); }
@@ -484,7 +487,7 @@ async function boot() {
     }
     if (error.status === 401) authGate();
     else bootRecovery(navigator.onLine ? 'Tormie could not be reached. Your sign-in has been kept. Try again when you’re ready.' : 'You are offline. Your sign-in and queued originals remain on this device. Reconnect to continue.');
-  } finally { attempt.finish(); }
+  } finally { clearTimeout(slowTimer); attempt.finish(); }
 }
 const keepLegacyWriting=()=>$('#workspace')&&(capabilitySession?.touched||$('#captureInput')?.value||$('#chatInput')?.value||state.contexts.length||selectedMedia.length||voiceBlob||mediaRecorder);
 async function activateDesktopApplication(){
