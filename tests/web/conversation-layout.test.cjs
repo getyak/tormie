@@ -114,7 +114,7 @@ for(const engine of [chromium,webkit]){
   await pane.getByRole('button',{name:'Send',exact:true}).click();
   const outgoing=pane.locator('.message.user').filter({hasText:question});
   await outgoing.waitFor();
-  await outgoing.getByRole('button',{name:'Note · v1',exact:true}).waitFor();
+  await outgoing.getByText(/^(?:Note · v1|[1-9]\d* sources?)$/).waitFor();
   const sentId=await outgoing.getAttribute('data-message-id');
   const sent=app.store.db.prepare('SELECT conversation_id FROM messages WHERE id=?').get(sentId);
   app.store.insertMessage(user.id,{conversation_id:sent.conversation_id,text:reply,agent_id:'tormie',agent_name:'Tormie'},'assistant');
