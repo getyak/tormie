@@ -157,7 +157,7 @@ def runner_environment(root, args, attempt):
     return {
         "PATH": f"{tools}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         "HOME": str(mac_home), "TMPDIR": str(root / "tmp") + "/",
-        "GIT_CONFIG_GLOBAL": "/dev/null", "npm_config_userconfig": "/dev/null",
+        "GIT_CONFIG_GLOBAL": str(root / "gitconfig"), "npm_config_userconfig": "/dev/null",
         "TORMIE_LOCAL_CI_USE_INSTALLED_CHROMIUM": "1",
         "RUNNER_TOOL_CACHE": str(cache / "node"),
         "npm_config_cache": str(cache / "npm"),
