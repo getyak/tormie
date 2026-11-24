@@ -2855,4 +2855,52 @@ import XCTest
     snapshot("share-previously-loaded-photo")
   }
 
+
+  func test52SavedPhotoStaysVisibleDuringEditAndPlaceIsOptionalInShare() {
+    let id = UUID().uuidString.lowercased()
+    control("share-photo", ["id": id, "withPlace": true])
+    control("share-photo", [:])
+    launch(requireFirstFixture: false)
+    let menu = app.buttons["record-more-" + id]
+    XCTAssertTrue(menu.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["Synthetic City · North District"].exists)
+    menu.tap()
+    let edit = app.buttons["record-focus-edit"]
+    XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    edit.tap()
+    XCTAssertTrue(app.navigationBars["Edit record"].waitForExistence(timeout: 5))
+    let photo = app.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "record-edit-photo-", "Image preview")).firstMatch
+    XCTAssertTrue(photo.waitForExistence(timeout: 8))
+    let caption = app.textViews["record-edit-draft"]
+    XCTAssertTrue(caption.waitForExistence(timeout: 5))
+    caption.tap()
+    caption.typeText(" Edited.")
+    XCTAssertTrue(photo.isHittable)
+    snapshot("saved-photo-caption-edit")
+    app.buttons["record-edit-save"].tap()
+    XCTAssertTrue(app.navigationBars["Edit record"].waitForNonExistence(timeout: 8))
+    let saved = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    let savedCaption = saved.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Edited.")).firstMatch
+    XCTAssertTrue(savedCaption.waitForExistence(timeout: 8))
+    menu.tap()
+    app.buttons["record-focus-share"].tap()
+    let export = app.buttons["share-card-export"]
+    XCTAssertTrue(export.waitForExistence(timeout: 5))
+    app.buttons["share-card-customize"].tap()
+    let place = app.switches["share-card-include-location"]
+    let content = app.scrollViews["share-card-content"]
+    for _ in 0..<5 where !place.isHittable { content.swipeUp() }
+    XCTAssertTrue(place.isHittable)
+    XCTAssertEqual(place.value as? String, "0")
+    place.tap()
+    XCTAssertEqual(place.value as? String, "1")
+    let rendered = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "enabled == true AND label == %@", "Share image"), object: export)
+    XCTAssertEqual(XCTWaiter.wait(for: [rendered], timeout: 10), .completed)
+    snapshot("saved-place-option")
+    let preview = app.descendants(matching: .any)["share-card-preview"].firstMatch
+    for _ in 0..<5 where !preview.isHittable { content.swipeDown() }
+    snapshot("saved-place-share-preview")
+  }
 }

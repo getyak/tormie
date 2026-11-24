@@ -160,7 +160,14 @@ test('attached photos stay compact while writing and remain visible while editin
   return [shareMetadata(document,{}),shareMetadata(document,{showsLocation:true})];
  });
  assert.deepEqual(place,['','Synthetic City · North District']);
- await card.getByRole('button',{name:'Cancel editing',exact:true}).click();
+ await edit.fill('');
+ await card.getByRole('button',{name:'Save edit',exact:true}).click({timeout:2500});
+ await edit.waitFor({state:'hidden'});
+ assert.equal(original.text,'');
+ assert.equal(original.version,2);
+ assert.deepEqual(original.assets,[asset]);
+ await card.getByText('Synthetic City · North District',{exact:true}).waitFor();
+ await card.getByRole('img',{name:'Saved.png',exact:true}).waitFor();
  await card.hover();
  await card.getByRole('button',{name:'Share card',exact:true}).click();
  const studio=page.locator('.share-studio');

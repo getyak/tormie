@@ -30,6 +30,7 @@ import Foundation
   var explicitPause=ChatFollowPolicy();explicitPause.pause();explicitPause.geometry(distance:0);explicitPause.userPhase(scrolling:false)
   check(!explicitPause.mayFollow,"Programmatic scrolling cannot undo an old-reference pause")
   check(OriginalText.validate("  导入摘记\n")=="  导入摘记\n" && OriginalText.validate(" \n")==nil,"Original validation preserves whitespace and rejects blank input")
+  check(OriginalText.canSaveEdit("",hasSavedAttachment:true) && !OriginalText.canSaveEdit("",hasSavedAttachment:false),"Removing a caption needs a saved attachment")
   let cited="  Meet Alex on Friday.\n",edited="Meet Alex next Monday."
   check(OriginalText.inspectionText(current:edited,citedSnapshot:cited)==cited,"Inspecting an old reference shows its saved text after the current record is edited")
   check(OriginalText.inspectionText(current:edited)==edited,"Direct original inspection uses the current record without a cited snapshot")

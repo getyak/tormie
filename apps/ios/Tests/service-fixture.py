@@ -11,6 +11,8 @@ from urllib.parse import urlsplit, parse_qs
 
 USER = "12345678-1234-4234-8234-123456789012"
 RECORD = {"id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "user_id": USER, "text": "  Original words\n", "kind": "text", "captured_at": "2026-10-30T01:02:03.000Z", "created_at": "2026-10-30T01:02:03.000Z", "updated_at": "2026-10-30T01:02:03.000Z", "version": 2, "tags": [], "assets": [], "meta": {"schema_version": 1, "source_hash": "synthetic-source-fingerprint", "source": "flomo", "source_id": "synthetic-flomo-1", "original_html": "<p>Synthetic</p>"}}
+PHOTO_RECORD = dict(RECORD, id="aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                    assets=[{"id": "aaaaaaa2-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "mime_type": "image/png"}])
 MESSAGE = {"id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "conversation_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "role": "assistant", "text": "Synthetic reply.", "sources": [{"record_id": RECORD["id"], "version": 2, "quote": RECORD["text"]}], "created_at": "2026-10-30T01:03:03Z", "status": "complete"}
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -235,9 +237,10 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(404, {"error": {"code": "not_found", "message": "Not found."}})
     def do_PATCH(self):
         value = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
-        if value.get("expected_version") != RECORD["version"]:
+        record = PHOTO_RECORD if urlsplit(self.path).path == "/api/v1/records/" + PHOTO_RECORD["id"] else RECORD
+        if value.get("expected_version") != record["version"]:
             return self.reply(409, {"error": {"code": "version_conflict", "message": "This record changed. Your draft is unchanged."}})
-        return self.reply(200, {"record": dict(RECORD, text=value["text"], version=RECORD["version"]+1)})
+        return self.reply(200, {"record": dict(record, text=value["text"], version=record["version"]+1)})
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         path = urlsplit(self.path).path

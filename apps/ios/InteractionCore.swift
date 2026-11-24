@@ -152,7 +152,11 @@ enum RecordSwipeDirection {
 
 enum OriginalText {
  static func inspectionText(current:String,citedSnapshot:String?=nil)->String {citedSnapshot ?? current}
- static func validate(_ text:String)->String? {let clean=text.trimmingCharacters(in:.whitespacesAndNewlines);return clean.isEmpty ? nil:text}}
+ static func validate(_ text:String)->String? {let clean=text.trimmingCharacters(in:.whitespacesAndNewlines);return clean.isEmpty ? nil:text}
+ static func canSaveEdit(_ text: String, hasSavedAttachment: Bool) -> Bool {
+  hasSavedAttachment || validate(text) != nil
+ }
+}
 
 /// A tap used to stop momentum is not an edit request. Time is monotonic.
 struct RecordEditIntent {

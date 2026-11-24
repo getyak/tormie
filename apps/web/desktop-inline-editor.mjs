@@ -12,7 +12,7 @@ export function createInlineCardEditor({
   const key=id=>'account-record-edit:'+id;
   const field=draft=>draft.host?.querySelector('textarea');
   const canSaveContent=draft=>!!draft.media?.attachments().length
-    || (!!draft.text.trim()&&draft.text!==draft.original);
+    || (draft.text!==draft.original&&(!!draft.text.trim()||!!getRecord(draft.id)?.assets?.length));
   async function saveWithMedia(draft,record,text,version) {
     const {request,getIdentity:mediaIdentity,canSave}=draft.mediaOptions;
     if(!canSave())throw Error('Adding attachments to an existing note is unavailable on this service. Your draft is kept.');

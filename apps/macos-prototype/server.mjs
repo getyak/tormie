@@ -46,7 +46,7 @@ import {refreshInvocationProfile,reusableInvocationProfile,admissibleInvocationM
 import {HostLocalRemoteBroker,flushHostLocalOutcomes} from './host-local-remote-broker.mjs';
 import {setLocalCapabilityCeiling} from './local-capability-ceiling.mjs';
 import {ExecutionSlots} from './execution-slots.mjs';
-import { readTagCatalog, readTagPage } from './tag-reader.mjs';
+import { cachedRecordHasTag, readTagCatalog, readTagPage } from './tag-reader.mjs';
 
 const cardDefinitions = await loadCardCatalog();
 const here = dirname(fileURLToPath(import.meta.url));
@@ -186,6 +186,10 @@ function rejectTokenMetadata(token,...values) {
 function validText(value, label, max = 40000) {
   if (typeof value !== 'string' || !value.trim() || value.length > max) throw error(label + ' is required and must be shorter than ' + max + ' characters.');
   return value;
+}
+function validRecordEdit(record, text) {
+  if (record.assets?.length && typeof text === 'string' && text.length <= 40000) return text;
+  return validText(text, 'Record');
 }
 function addActivity(run, label, detail, status = 'completed') {
   run.activity.push({ id: randomUUID(), label, detail, status, at: new Date().toISOString() });
@@ -716,7 +720,7 @@ async function route(method, path, input, query, context) {
   }
   if (method === 'GET' && path === '/api/records/page') {
     const offset = Math.max(0, Number(query.get('offset')) || 0); const text = (query.get('q') || '').toLowerCase();
-    const tag=query.get('tag');const list = orderedRecords(store).filter(record => record.text.toLowerCase().includes(text)&&(!tag||recordTags(record.text).some(path=>path===tag||path.startsWith(tag+'/'))));
+    const tag=query.get('tag');const list = orderedRecords(store).filter(record => record.text.toLowerCase().includes(text)&&(!tag||cachedRecordHasTag(record,tag)));
     return { revision: store.recordsRevision, records: list.slice(offset, offset + 60), nextOffset: offset + 60 < list.length ? offset + 60 : null, total: list.length };
   }
   if (method === 'POST' && path === '/api/records/view') {
@@ -941,12 +945,16 @@ async function route(method, path, input, query, context) {
   const recover = path.match(/^\/api\/records\/([^/]+)\/recover$/);
   if (method === 'POST' && recover) { const replacement = account.recoverAsNew(store.require('records', recover[1]), validText(input.text, 'Original')); return { recordId: replacement.id, state: snapshot() }; }
   const resolveEdit = path.match(/^\/api\/records\/([^/]+)\/resolve-edit$/);
-  if (method === 'POST' && resolveEdit) { account.resolveEdit(store.require('records', resolveEdit[1]), validText(input.text, 'Edit'), input.expectedVersion); return snapshot(); }
+  if (method === 'POST' && resolveEdit) {
+    const record = store.require('records', resolveEdit[1]);
+    account.resolveEdit(record, validRecordEdit(record, input.text), input.expectedVersion);
+    return snapshot();
+  }
   if (method === 'PATCH' && recordMatch) {
     const record = store.require('records', recordMatch[1]);
     assertNotDeleting(store,record.id);
     if (input.expectedVersion !== record.version) throw error('This record changed. Review the current version before editing.', 409);
-    const text = validText(input.text, 'Record'); if (account.status === 'signed_in') { account.queueEdit(record, text); return snapshot(); } record.versions.push({ text: record.text, version: record.version }); record.text = text; record.version++; publish(); return snapshot();
+    const text = validRecordEdit(record, input.text); if (account.status === 'signed_in') { account.queueEdit(record, text); return snapshot(); } record.versions.push({ text: record.text, version: record.version }); record.text = text; record.version++; publish(); return snapshot();
   }
   const invite = path.match(/^\/api\/records\/([^/]+)\/(invite|again)$/);
   if (method === 'POST' && invite) {

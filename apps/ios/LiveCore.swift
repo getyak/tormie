@@ -164,6 +164,13 @@ struct RecordCaptureContext: Codable, Equatable, Sendable {
   var locale = Locale.current.identifier
   var location: CaptureLocationSnapshot? = nil
   var place: CapturePlace? = nil
+
+  var savedLocationLabel: String? {
+    if let label = place?.label.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty { return label }
+    guard let location, (-90...90).contains(location.latitude), (-180...180).contains(location.longitude)
+    else { return nil }
+    return String(format: "%.2f, %.2f", locale: Locale(identifier: "en_US_POSIX"), location.latitude, location.longitude)
+  }
 }
 struct RecordWritingDraft: Codable, Sendable {
   var text: String

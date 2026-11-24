@@ -146,7 +146,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.url === '/qa/share-photo') {
       let body = ''; for await (const chunk of req) body += chunk;
-      const { id, reopen, deviceCapture, caption } = JSON.parse(body);
+      const { id, reopen, deviceCapture, caption, withPlace } = JSON.parse(body);
       if (deviceCapture) {
         const image = store.db.prepare("SELECT id FROM assets WHERE user_id=? AND filename='synthetic-image.png'").get(user.id);
         if (!image) { res.writeHead(404).end('Synthetic capture has not uploaded yet'); return; }
@@ -162,7 +162,8 @@ const server = createServer(async (req, res) => {
           heldPhotoAsset + '.png', image.mime_type, image.size_bytes, image.path, new Date().toISOString());
         store.insertRecord(user.id, { id, kind: 'image',
           text: typeof caption === 'string' && caption.startsWith('SYNTHETIC ') ? caption : 'SYNTHETIC share while the photo loads.',
-          assets: [heldPhotoAsset] });
+          assets: [heldPhotoAsset],
+          ...(withPlace === true ? {meta:{capture_context:{format:'markdown',writing_started_at:new Date().toISOString(),timezone:'UTC',locale:'en',place:{city:'Synthetic City',district:'North District'}}}} : {}) });
       }
     }
     if (req.url === '/qa/reading-typography') {
