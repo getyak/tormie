@@ -438,7 +438,15 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       const row = element('li'), name = element('span', item.filename, { className: 'capture-media-filename' }); row.append(name);
       let url = urls.get(item.id); if (!url) { url = URL.createObjectURL(item.blob); urls.set(item.id, url); }
       const type = mediaType(item.mime);
-      if (type === 'image') row.append(element('img', '', { src: url, alt: item.filename }));
+      if (type === 'image') {
+        const photo = element('img', '', { src: url, alt: item.filename });
+        if (toolStrip) {
+          row.dataset.capturePhoto = '';
+          row.prepend(photo);
+        } else {
+          row.append(photo);
+        }
+      }
       if (type === 'audio' || type === 'video') { const preview = element(type, '', { src: url, controls: true, preload: 'metadata' }); preview.setAttribute('aria-label', 'Original ' + type + ': ' + item.filename); row.append(preview); }
       if(exportFile){const bound=identity,generation=epoch;row.append(button('Download original',async()=>{if(!current(bound,generation))return;try{await exportFile({blob:item.blob,filename:item.filename,isCurrent:()=>current(bound,generation)});}catch{if(current(bound,generation))fail(problem('capture_export','The original could not be exported. Its draft is kept.'));}}));}
       else row.append(element('a', 'Download original', { href: url, download: item.filename }));
@@ -448,7 +456,10 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
         if (!item.transcript) row.append(element('small',deferTranscription?'Save the original before transcription starts.':'Transcription sends this original for processing.'));
       }
       const discard = button('Remove ' + item.filename, () => remove(item.id)); discard.dataset.focusKey = item.id + '-remove'; row.append(discard);
-      if (compact) { discard.textContent = 'Remove'; discard.setAttribute('aria-label', 'Remove ' + item.filename); }
+      if (compact || toolStrip && type === 'image') {
+        discard.textContent = 'Remove';
+        discard.setAttribute('aria-label', 'Remove ' + item.filename);
+      }
       if (item.transcript) row.append(element('p', item.transcript.text, { className: 'capture-media-transcript' }));
       if (item.transcript) row.append(element('small', 'Derived transcript · original file retained.'));
       list.append(row);

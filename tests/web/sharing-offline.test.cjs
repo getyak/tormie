@@ -23,13 +23,17 @@ test('previously loaded cursive cards remain renderable after an offline documen
   await page.reload();
   const result = await page.evaluate(async () => {
     const { prepareShareTemplate, openShareStudio } = await import('/share-studio.mjs');
+    const { noteDocument } = await import('/share-core.mjs');
     await prepareShareTemplate('terracotta');
     const fonts = [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replaceAll('"', ''));
-    openShareStudio({ document: { title: 'Note', blocks: [{ text: 'Synthetic offline note. 合成离线手写卡片。' }] } });
+    openShareStudio({ document: noteDocument('Synthetic offline note. 合成离线手写卡片。', { captureContext: { place: { city: 'Synthetic City' } } }) });
     document.querySelector('[data-style="terracotta"]').click();
     return fonts;
   });
   assert.ok(result.includes('Tormie Cursive') && result.includes('Tormie Letter'));
   await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
   assert.equal(await page.locator('.share-studio canvas').evaluate(c => c.width), 1080);
+  await page.locator('.share-refinements > summary').click();
+  await page.getByText('Information',{exact:true}).click();
+  assert.equal(await page.getByRole('checkbox',{name:'Include location',exact:true}).isChecked(),false);
 });

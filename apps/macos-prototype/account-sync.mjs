@@ -288,7 +288,7 @@ export class AccountSync {
   queueCapture(record, source = 'macos', organizeInLibrary = false, { deferSync = false } = {}) {
     if (!this.store || !this.session) return;
     record.cloud = true; record.syncState = 'pending';
-    const payload = { id: record.id, text: record.text, kind: 'text', captured_at: record.createdAt, tags: [], assets: [], meta: { source, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } };
+    const payload = { id: record.id, text: record.text, kind: 'text', captured_at: record.createdAt, tags: record.tags || [], assets: [], meta: { source, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } };
     this.store.data.outbox.push({ id: randomUUID(), kind: 'create', recordId: record.id, receipt: 'mac-create-' + record.id, payload, status: 'pending', ...(organizeInLibrary ? { organizeInLibrary:true } : {}) });
     this.store.save();
     if (!deferSync) { this.notify(); void this.synchronize(); }

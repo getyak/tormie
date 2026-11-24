@@ -9,7 +9,7 @@ const cacheStamp=store=>JSON.stringify([store.data.cloudSync?.cursor,store.recor
 const pathOK=value=>typeof value==='string'&&value.startsWith('#')&&value.length<=200&&value.length>1&&!/[#\u0000-\u001f\u007f]/u.test(value.slice(1))&&value.slice(1).split('/').every(part=>part.trim());
 function exampleRows({account,store,epoch}) {
   if(account.status!=='demo'||account.session||account.store||store.data.owner||!account.current(epoch))throw fail('The workspace changed before these tags opened.',409);
-  return orderedRecords(store).map(record=>({record,tags:extractTags(record.text)}));
+  return orderedRecords(store).map(record=>({record,tags:extractTags(record.text,record.tags || [])}));
 }
 function validatePage(tag,query,cursor) {
   if(!pathOK(tag)||typeof query!=='string'||query.length>500||cursor!==null&&(typeof cursor!=='string'||cursor.length>2000))throw fail('Choose a valid tag and search.',400);

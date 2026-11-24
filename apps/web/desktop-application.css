@@ -610,3 +610,98 @@
 }
 @keyframes desktop-menu-in { from { opacity:0; transform:scale(.98); } }
 @keyframes desktop-scrim-in { from { opacity:0; } }
+
+:is(#app,#application).common-desktop-root .desktop-notes-tools {
+  gap:0;
+  padding:2px;
+  border:1px solid var(--hairline);
+  border-radius:12px;
+  background:var(--field);
+}
+:is(#app,#application).common-desktop-root .desktop-notes-tools :is(.desktop-search-field,[data-mac-note-search],.desktop-other-drafts > summary) {
+  border-color:transparent;
+  border-radius:8px;
+  background:transparent;
+}
+:is(#app,#application).common-desktop-root .desktop-notes-tools > [data-desktop-drafts] {
+  border-inline-start:1px solid var(--hairline);
+  padding-inline-start:2px;
+}
+:is(#app,#application).common-desktop-root .desktop-notes-tools .desktop-other-drafts > summary span {
+  display:none;
+}
+:is(#app,#application).common-desktop-root .desktop-notes-tools :is(button,summary):hover {
+  background:var(--desktop-hover);
+}
+:is(#app,#application).common-desktop-root [data-capture-media] .capture-media-originals:has([data-capture-photo]) {
+  display:flex;
+  align-items:flex-start;
+  gap:6px;
+  overflow-x:auto;
+  margin-block:4px 8px;
+}
+:is(#app,#application).common-desktop-root [data-capture-media] [data-capture-photo] {
+  flex:0 0 min(180px,90%);
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  gap:4px 6px;
+  padding:6px;
+}
+:is(#app,#application).common-desktop-root [data-capture-media] [data-capture-photo] img {
+  grid-column:1/-1;
+  width:100%;
+  height:72px;
+  border-radius:5px;
+}
+:is(#app,#application).common-desktop-root [data-capture-media] [data-capture-photo] .capture-media-filename {
+  grid-column:1/-1;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  font-size:11px;
+}
+:is(#app,#application).common-desktop-root [data-capture-media] [data-capture-photo] :is(button,a) {
+  min-height:28px;
+  padding-inline:4px;
+  font-size:11px;
+  white-space:nowrap;
+}
+:is(#app,#application).common-desktop-root .desktop-edit-originals { margin-top:8px; }
+:is(#app,#application).common-desktop-root .desktop-edit-originals:empty { display:none; }
+:is(#app,#application).common-desktop-root .desktop-edit-originals img {
+  width:100px;
+  height:72px;
+  object-fit:contain;
+}
+:is(#app,#application).common-desktop-root .desktop-record-place {
+  display:inline-flex;
+  align-items:center;
+  gap:3px;
+  margin-inline-start:6px;
+  color:var(--secondary);
+  font-size:11px;
+}
+:is(#app,#application).common-desktop-root .mention-anchor:has(.capture-tag-suggestions) { height:auto; }
+:is(#app,#application).common-desktop-root .capture-tag-suggestions {
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px;
+  margin-block:4px;
+}
+:is(#app,#application).common-desktop-root .capture-tag-suggestions button {
+  max-width:100%;
+  min-height:30px;
+  padding:4px 10px;
+  overflow:hidden;
+  border:1px solid var(--hairline);
+  border-radius:8px;
+  background:var(--field);
+  color:var(--ink);
+  font-size:12px;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+:is(#app,#application).common-desktop-root .capture-tag-suggestions button:is(.is-current,:hover,:focus-visible) {
+  background:var(--accent-light);
+  color:var(--accent);
+}

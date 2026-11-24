@@ -53,6 +53,7 @@
 .share-customize-grid { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 18px 28px; max-width: 580px; margin: 4px auto 12px; padding: 22px 0 4px; border-top: 1px solid #dce1d9; font-size: 13px; }
 .share-studio .share-settings select { display: block; width: 100%; min-height: 44px; margin-top: 6px; padding: 8px 10px; border: 1px solid #dce1d9; border-radius: 7px; background: #fff; color: #282d29; font: inherit; font-size: 14px; }
 .share-toggle { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 13px; }
+.share-toggle[hidden] { display: none; }
 .share-toggle input { width: 17px; height: 17px; margin: 0; accent-color: #53694e; }
 .share-size-label { display: block; color: #65705f; }
 .share-settings input[type="range"] { display: block; width: 100%; min-height: 32px; margin-top: 6px; accent-color: #53694e; }
