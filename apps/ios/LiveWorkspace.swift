@@ -592,12 +592,12 @@ struct AccountWorkspace: View {
     .onChange(of: voiceOver) { _, _ in restoreControls() }
     .onChange(of: store.identity) { _, _ in
       chatVoice.interrupt(); store.invalidateChatVoice()
-      focusedRecord = nil; focusedIdentity = nil; recordShare = nil; showCaptureAttachments = false
+      editingRecord = nil; focusedRecord = nil; focusedIdentity = nil; recordShare = nil; showCaptureAttachments = false
       captureAttachmentDestination = nil; recentCaptureDraft = nil; capturePickerOwner = nil; preparingCapturePhoto = false
     }
     .onChange(of: tab) { old, new in if old != new { focusedRecord = nil } }
     .onChange(of: store.writingSessionID) { _, _ in
-      recordShare = nil; focusedRecord = nil; focusedIdentity = nil
+      editingRecord = nil; recordShare = nil; focusedRecord = nil; focusedIdentity = nil
     }
     .onDisappear { voiceStartTask?.cancel(); voiceCapture.stop(); chatVoice.interrupt(); store.setChatVoiceActive(false) }
   }

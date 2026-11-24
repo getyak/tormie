@@ -24,7 +24,7 @@ test('real helper card endpoints preserve exact sources, pin all paging, safe sh
   return app.handle(req,res);
  });await new Promise(r=>service.listen(0,'127.0.0.1',r));
  const user=app.store.createUser('synthetic-card@example.test','synthetic-pass');const record=app.store.createRecord(user.id,{text:'  Shared original #books\n',meta:{source:'synthetic-test'}},'shared-create');app.store.updateRecord(user.id,record.id,{text:'Shared latest #books',expected_version:1},'shared-edit');
- const local=new LocalStore(join(directory,'data'),{seed:false});local.data.records=Array.from({length:145},(_,i)=>({id:randomUUID(),text:'Synthetic card '+i+' #books',version:1,versions:[],synthetic:true,createdAt:new Date(2000000000000-i*1000).toISOString()}));local.save();const first=local.data.records[0],last=local.data.records.at(-1);
+ const local=new LocalStore(join(directory,'data'),{seed:false});local.data.records=Array.from({length:145},(_,i)=>({id:randomUUID(),text:'Synthetic card '+i+' #books',version:1,versions:[],synthetic:true,createdAt:new Date(2000000000000-i*1000).toISOString()}));local.data.records.at(-1).tags=['#Travel Notes/Tormie'];local.data.records[0].text+=' #ImportedOnly';local.data.records[0].tags=['#books'];local.data.records[0].meta={source:'flomo'};local.save();const first=local.data.records[0],last=local.data.records.at(-1);
  const fake=join(directory,'pi'),vault=join(directory,'vault');for(const [name,path] of [['fake-pi.mjs',fake],['fixture-vault.mjs',vault]]){copyFileSync(new URL('./'+name,import.meta.url),path);chmodSync(path,0o700);}
  const child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,PORT:'0',TORMIE_START_DEMO:'1',TORMIE_PROTO_DATA:join(directory,'data'),TORMIE_PI_BIN:fake,TORMIE_KEYCHAIN_HELPER:vault,TORMIE_FIXTURE_VAULT:join(directory,'vault.json'),TORMIE_SERVICE_URL:'http://127.0.0.1:'+service.address().port},stdio:['ignore','pipe','pipe']});
  t.after(async()=>{child.kill('SIGTERM');await Promise.race([once(child,'exit'),pause(4500)]);service.closeAllConnections();await new Promise(r=>service.close(r));await app.close();rmSync(directory,{recursive:true,force:true});});
@@ -34,6 +34,12 @@ test('real helper card endpoints preserve exact sources, pin all paging, safe sh
  const request=async(path,method='GET',body,owner=account,headers={})=>{const response=await fetch(ready.url+path,{method,headers:{cookie,Origin:ready.url,'Content-Type':'application/json','X-Tormie-Prototype':'1','X-Tormie-Workspace':owner.workspaceKey,'X-Tormie-Epoch':String(owner.generation),...headers},...(body?{body:JSON.stringify(body)}:{})});return {status:response.status,value:await response.json()};};
  const pin=await request('/api/records/'+last.id+'/pin','PUT',{pinned:true,expectedVersion:1});assert.equal(pin.status,200);assert.equal(pin.value.state.records[0].id,last.id);assert.equal(pin.value.pinned,true);
  const page=await request('/api/records/page');assert.equal(page.value.records[0].id,last.id);assert.equal(page.value.records[0].pinned,true);
+ const tagged=await request('/api/records/page?tag='+encodeURIComponent('#Travel Notes'));
+ assert.equal(tagged.status,200);
+ assert.deepEqual(tagged.value.records.map(note=>note.id),[last.id]);
+ const imported=await request('/api/records/page?tag='+encodeURIComponent('#ImportedOnly'));
+ assert.equal(imported.status,200);
+ assert.deepEqual(imported.value.records,[]);
  const view=await request('/api/records/view','POST',{query:'Synthetic',searchLimit:145,earlierLimit:65,selectedId:last.id});assert.equal(view.value.records[0].id,last.id);assert.equal(view.value.selected.pinned,true);assert.deepEqual(view.value.earlier.map(x=>x.id),view.value.records.slice(80).map(x=>x.id));
  const exact=await request('/api/records/'+last.id+'/card?version=1');assert.equal(exact.value.record.text,last.text);assert.equal(exact.value.canDeleteFromAccount,true);
  assert.equal((await request('/api/records/'+last.id+'/card?version=2')).status,404);

@@ -2987,8 +2987,9 @@ private struct SavedVoiceTextKey: Hashable {
     detailError = nil
     detailLoading = false
   }
-  func edit(record: ServiceRecord, text: String) async -> Bool {
-    guard OriginalText.validate(text) != nil, let client else { return false }
+  func edit(record: ServiceRecord, text: String, sessionID: UUID? = nil) async -> Bool {
+    guard sessionID == nil || sessionID == generation,
+      OriginalText.canSaveEdit(text, hasSavedAttachment: record.assets?.isEmpty == false), let client else { return false }
     let stamp = generation
     do {
       let result = try await client.edit(record, text: text)

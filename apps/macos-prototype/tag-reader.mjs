@@ -3,10 +3,18 @@ import {orderedRecords} from './card-state.mjs';
 import {existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 // The native bundle packages the shared parser beside its browser resources.
-const {extractTags}=await import(existsSync(new URL('./web/record-tags.mjs',import.meta.url))?'./web/record-tags.mjs':'../web/record-tags.mjs');
+const {extractTags,normalizeTag,mergeTags}=await import(existsSync(new URL('./web/record-tags.mjs',import.meta.url))?'./web/record-tags.mjs':'../web/record-tags.mjs');
 const fail=(message,status=502)=>Object.assign(new Error(message),{status});
 const cacheStamp=store=>JSON.stringify([store.data.cloudSync?.cursor,store.recordsRevision,store.data.records.map(record=>[record.id,record.version,record.cloudSeq,record.remoteDeleted,record.pendingEdit?.status])]);
 const pathOK=value=>typeof value==='string'&&value.startsWith('#')&&value.length<=200&&value.length>1&&!/[#\u0000-\u001f\u007f]/u.test(value.slice(1))&&value.slice(1).split('/').every(part=>part.trim());
+export function cachedRecordHasTag(record, tag) {
+  const saved = record.tags || [];
+  const tags = record.meta?.source === "flomo" ? saved : mergeTags(saved, extractTags(record.text, saved));
+  return tags.some(value => {
+    const path = normalizeTag(value);
+    return path !== null && (path === tag || path.startsWith(tag + '/'));
+  });
+}
 function exampleRows({account,store,epoch}) {
   if(account.status!=='demo'||account.session||account.store||store.data.owner||!account.current(epoch))throw fail('The workspace changed before these tags opened.',409);
   return orderedRecords(store).map(record=>({record,tags:extractTags(record.text,record.tags || [])}));

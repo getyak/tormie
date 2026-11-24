@@ -528,7 +528,7 @@ struct LiveRecordDetail: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
           Text(current.capturedAt).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-          if let place = current.meta?.captureContext?.place { RecordPlaceLabel(place: place) }
+          if let location = current.meta?.captureContext?.savedLocationLabel { RecordPlaceLabel(label: location) }
           if editing {
             TextEditor(text: $draft).font(.body).frame(minHeight: 230)
           } else {
@@ -705,10 +705,12 @@ struct LiveRecordDetail: View {
             Button("Save version") {
               saving = true
               Task {
-                if await store.edit(record: editingBasis ?? current, text: draft) { editing = false }
+                if let detailSession, await store.edit(record: editingBasis ?? current, text: draft, sessionID: detailSession) {
+                  editing = false
+                }
                 saving = false
               }
-            }.disabled(saving || OriginalText.validate(draft) == nil)
+            }.disabled(saving || !OriginalText.canSaveEdit(draft, hasSavedAttachment: (editingBasis ?? current).assets?.isEmpty == false))
           } else {
             Button("Edit") {
               draft = current.text
@@ -951,6 +953,8 @@ struct LiveAssetView: View {
 struct LiveRecordEditor: View {
   @Bindable var store: WorkspaceStore
   let record: ServiceRecord
+  @State private var owner: WorkspaceIdentity?
+  @State private var editorSession: UUID
   @State private var base: ServiceRecord
   @State private var latest: ServiceRecord?
   @State private var comparing = false
@@ -965,14 +969,37 @@ struct LiveRecordEditor: View {
   @Environment(\.dismiss) private var dismiss
   init(store: WorkspaceStore, record: ServiceRecord) {
     self.store = store; self.record = record
+    _owner = State(initialValue: store.identity)
+    _editorSession = State(initialValue: store.writingSessionID)
     _draft = State(initialValue: record.text)
     _base = State(initialValue: record)
   }
   private var changed: Bool { draft != base.text }
+  private var isCurrent: Bool { owner != nil && store.identity == owner && store.writingSessionID == editorSession }
+  private var photos: [ServiceAsset] {
+    (base.assets ?? []).filter { $0.mimeType?.lowercased().hasPrefix("image/") == true }
+  }
+  @ViewBuilder private var savedPhotos: some View {
+    if let owner, isCurrent, !photos.isEmpty {
+      ScrollView(.horizontal) {
+        LazyHStack(spacing: 8) {
+          ForEach(photos) { photo in
+            LiveImagePreview(client: store.client, identity: owner, asset: photo, height: 72,
+              compact: true, cropsThumbnail: true, opensViewer: true, allowsRetry: true)
+              .frame(width: 96, height: 72)
+              .accessibilityIdentifier("record-edit-photo-" + photo.id)
+          }
+        }
+      }.frame(height: 72).scrollIndicators(.hidden)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Saved photos")
+    }
+  }
   var body: some View {
     NavigationStack {
       VStack(alignment: .leading, spacing: 12) {
         WritingTools(control: editorControl, sourceMode: $sourceMode)
+        savedPhotos
         MarkdownEditor(text: $draft, focused: $focused, sourceMode: sourceMode, control: editorControl,
           accessibilityName: "Edit original record", accessibilityID: "record-edit-draft").disabled(saving)
         if let failure {
@@ -982,13 +1009,17 @@ struct LiveRecordEditor: View {
         }
         if failure != nil {
           Button(loadingLatest ? "Loading latest version…" : "Compare latest version") {
+            guard isCurrent, let client = store.client else { return }
             loadingLatest = true
             Task {
+              defer { loadingLatest = false }
               do {
-                latest = try await store.client?.record(record.id).record
-                comparing = latest != nil
-              } catch { failure = "The latest version couldn’t load. Your draft is still here." }
-              loadingLatest = false
+                let loaded = try await client.record(record.id).record
+                guard isCurrent else { return }
+                latest = loaded; comparing = true
+              } catch {
+                if isCurrent { failure = "The latest version couldn’t load. Your draft is still here." }
+              }
             }
           }.font(.footnote).frame(minHeight: 44).disabled(loadingLatest || saving)
         }
@@ -1004,13 +1035,13 @@ struct LiveRecordEditor: View {
             Button {
               saving = true; failure = nil
               Task {
-                if await store.edit(record: base, text: draft) { dismiss() }
+                if await store.edit(record: base, text: draft, sessionID: editorSession) { dismiss() }
                 else { failure = store.error ?? "This version wasn’t saved. Your draft is still here." }
                 saving = false
               }
             } label: {
               if saving { ProgressView() } else { Text("Save") }
-            }.disabled(saving || !changed || OriginalText.validate(draft) == nil)
+            }.disabled(!isCurrent || saving || !changed || !OriginalText.canSaveEdit(draft, hasSavedAttachment: base.assets?.isEmpty == false))
               .accessibilityIdentifier("record-edit-save")
           }
         }.confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {

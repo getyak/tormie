@@ -136,6 +136,10 @@ struct ShareCardStudio: View {
                   if document.title != "Library entry" { Toggle("Record date", isOn: $options.showsDate).frame(minHeight: 44) }
                   Toggle("Tormie signature", isOn: $options.showsSignature).frame(minHeight: 44)
                   if document.title != "Library entry" { Toggle("Record time", isOn: $options.showsTime).frame(minHeight: 44) }
+                  if let place = document.locationLabel, !place.isEmpty {
+                    Toggle("Include location", isOn: $options.showsLocation)
+                      .frame(minHeight: 44).accessibilityIdentifier("share-card-include-location")
+                  }
                   Toggle("Selection count", isOn: $options.showsCount).frame(minHeight: 44)
                   if document.isNote {
                     Toggle("Total notes", isOn: $options.showsNotes).frame(minHeight: 44)

@@ -21,6 +21,13 @@ import Foundation
   check(!(await store.edit(record:stale,text:"Synthetic stale edit")),"Stale expected version is rejected")
   check(store.records.first?.text==text && store.error != nil,"A conflict retains the latest original and exposes recovery")
   check(!(await store.edit(record:original,text:"   \n")),"Empty edit cannot create a revision")
+  check(!(await store.edit(record:original,text:"Synthetic retired edit",sessionID:UUID())),"An editor from a retired session cannot send a save")
+  let photo = ServiceAsset(id:"aaaaaaa2-aaaa-4aaa-8aaa-aaaaaaaaaaaa",mimeType:"image/png")
+  var photoRecord = original
+  photoRecord.id = "aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaaa"; photoRecord.assets = [photo]
+  check(await store.edit(record:photoRecord,text:"",sessionID:store.writingSessionID),"An attachment-backed record can save a cleared caption")
+  let savedPhoto = store.records.first { $0.id == photoRecord.id }
+  check(savedPhoto?.text == "" && savedPhoto?.assets == [photo] && savedPhoto?.version == 3,"Caption removal preserves the exact attachment")
   print("\(checks) editor checks, 0 failures")
  }
 }
