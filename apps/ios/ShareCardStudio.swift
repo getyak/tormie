@@ -72,6 +72,7 @@ struct ShareCardStudio: View {
     return ShareCardPreviewKey(options: effectiveOptions, page: page, photoIDs: ids, stats: journeyStats)
   }
   private var canExport: Bool { preview != nil && preparedKey == renderKey && !rendering && !exporting }
+  private var canSaveImages: Bool { canExport && !waitingForPhotos }
   private var pageCount: Int { layout?.pages.count ?? 0 }
   private var sharesAllPagesByDefault: Bool { !document.images.isEmpty && pageCount > 1 }
   private var action: ShareCardAction {
@@ -81,16 +82,24 @@ struct ShareCardStudio: View {
     if exporting { return "Preparing images…" }
     switch action {
     case .shareImages: return exportTitle
-    case .saveImages: return pageCount > 1 ? "Save \(pageCount) to Photos" : "Save to Photos"
+    case .saveImages: return saveTitle
     case .copyText: return "Copy text"
-    case .openThreads: return "Open Threads draft"
+    case .openThreads: return "Open text draft"
     }
   }
   private var canPerformAction: Bool {
     switch action {
-    case .shareImages, .saveImages: canExport
+    case .shareImages: canExport
+    case .saveImages: canSaveImages
     case .copyText, .openThreads: document.hasWords && !exporting
     }
+  }
+  private var saveTitle: String {
+    if waitingForPhotos { return "Waiting for photos…" }
+    if missingPhotos {
+      return renderKey.photoIDs.isEmpty ? "Save text-only card" : "Save available images"
+    }
+    return pageCount > 1 ? "Save \(pageCount) to Photos" : "Save to Photos"
   }
   private var exportTitle: String {
     if destination != .system && pageCount > 1 {
@@ -248,10 +257,14 @@ struct ShareCardStudio: View {
             if document.hasWords && destination != .wechat && action != .copyText {
               Button("Copy Text", systemImage: "doc.on.doc") { copyText() }
             }
+            if action != .shareImages {
+              Button("Share Images", systemImage: "square.and.arrow.up") { prepareExport(all: true) }
+                .disabled(!canExport)
+            }
             if destination == .wechat || destination == .threads {
-              Button("Save to Photos", systemImage: "arrow.down.to.line") {
+              Button(saveTitle, systemImage: "arrow.down.to.line") {
                 prepareExport(all: true, saveToPhotos: true)
-              }.disabled(!canExport)
+              }.disabled(!canSaveImages)
             }
             if pageCount > 1 {
               if destination == .system && !sharesAllPagesByDefault {
@@ -296,7 +309,12 @@ struct ShareCardStudio: View {
 
   private func copyText() {
     guard isCurrent(), document.hasWords else { return }
-    UIPasteboard.general.string = destination == .wechat ? document.weChatQuote : document.copyText
+    if destination == .system {
+      UIPasteboard.general.string = document.copyText
+    } else {
+      let text = destination == .wechat ? document.weChatQuote : document.copyText
+      UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true])
+    }
     switch destination {
     case .wechat: handoffStatus = "Quote copied. Paste it into your WeChat chat."
     case .jike: handoffStatus = "Text copied. Paste it into a new post in 即刻."
@@ -491,7 +509,7 @@ struct ShareCardStudio: View {
     }
   }
   private func prepareExport(all: Bool, saveToPhotos: Bool = false) {
-    guard isCurrent(), canExport, let layout else { return }
+    guard isCurrent(), saveToPhotos ? canSaveImages : canExport, let layout else { return }
     exporting = true; error = nil; handoffStatus = nil
     let indices = all ? Array(layout.pages.indices) : [page]
     exportTask = Task {
@@ -504,7 +522,9 @@ struct ShareCardStudio: View {
           let authorization = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
           guard !Task.isCancelled, isCurrent() else { return }
           guard authorization == .authorized || authorization == .limited else {
-            handoffStatus = "Allow Add Photos access in Settings to save these cards."
+            handoffStatus = action == .shareImages
+              ? "Allow Add Photos access in Settings, or share with the button below."
+              : "Allow Add Photos access in Settings, or use Share Images."
             return
           }
           try await PHPhotoLibrary.shared().performChanges {

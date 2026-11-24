@@ -2845,6 +2845,7 @@ import XCTest
     let photoReady = NSPredicate(format: "enabled == true AND label == %@", "Share image")
     XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: photoReady, object: export)], timeout: 8), .completed)
     snapshot("share-photo-recovered")
+    verifySocialShareDestinations()
     app.terminate()
     // Re-block the same endpoint after the app has persisted its preview.
     control("share-photo", ["reopen": id])
@@ -2856,16 +2857,7 @@ import XCTest
   }
 
 
-  func test53SocialShareUsesOnePreviewAndExposesWeChatQuote() {
-    let id = UUID().uuidString.lowercased()
-    control("share-photo", ["id": id, "caption": "SYNTHETIC social share."])
-    defer { control("share-photo", [:]) }
-    launch(requireFirstFixture: false)
-    let more = app.buttons["record-more-" + id]
-    XCTAssertTrue(more.waitForExistence(timeout: 10))
-    more.tap()
-    app.buttons["record-focus-share"].tap()
-    XCTAssertTrue(app.navigationBars["Share"].waitForExistence(timeout: 5))
+  private func verifySocialShareDestinations() {
     let destination = app.buttons["share-card-destination"]
     let primary = app.buttons["share-card-export"]
     XCTAssertTrue(destination.waitForExistence(timeout: 5))
@@ -2883,6 +2875,8 @@ import XCTest
         snapshot("wechat-quote")
       }
     }
+    destination.tap()
+    app.buttons["Any App"].tap()
   }
 
   func test52SavedPhotoStaysVisibleDuringEditAndPlaceIsOptionalInShare() {
