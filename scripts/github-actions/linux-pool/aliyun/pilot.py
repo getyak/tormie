@@ -19,6 +19,7 @@ ROUTES = {
         (".github/workflows/ci.yml", "changes"),
         (".github/workflows/ci.yml", "catalog-sources"),
         (".github/workflows/ci.yml", "ios-release-contracts"),
+        (".github/workflows/ci.yml", "gate"),
     },
     "tormie": {(".github/workflows/check.yml", "check")},
 }

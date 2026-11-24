@@ -1,7 +1,7 @@
 # Aliyun Linux runner pilot
 
 This worker accepts one job at a time. The pilot covers Roamorrow secret scans
-and schema parity, Leafhour CI planning, catalog and release contract checks,
+and schema parity, Leafhour CI planning, catalog, release contracts and the aggregate gate,
 and Tormie service and Web checks. The Mac controller verifies the GitHub run
 before sending a registration token. The Ubuntu x64 container repeats the
 identity check before checkout. Each registration uses a job-specific label
@@ -32,7 +32,8 @@ into the bounded store. The launcher fails if the store is unmounted.
 Before the canary, call `launch.sh probe` with reachable host-local and
 Tailnet endpoints to check that the container cannot reach them. Confirm the
 deny counters advance under the dedicated account. The transient job unit
-limits the whole process tree to 1050 MiB, 1.5 CPU cores and 224 tasks.
+limits the whole process tree to 1050 MiB and 1.5 CPU cores. It allows up to
+224 tasks, or 512 for the Tormie check running both browser engines.
 
 Stage the official `gitleaks_8.30.1_linux_x64.tar.gz` in `/opt/getyak-ci`.
 The worker verifies the release checksum before exposing that single public
