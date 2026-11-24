@@ -1,4 +1,32 @@
 import {createCaptureMedia} from './capture-media.mjs';
+import {hasSingleLineOrderedListItem} from './workspace-markdown.mjs';
+
+function continueNumberedList(input) {
+  const { value, selectionStart: caret, selectionEnd } = input;
+  if (input.readOnly || caret !== selectionEnd || (caret < value.length && value[caret] !== '\n')) return false;
+
+  const lineStart = caret === 0 ? 0 : value.lastIndexOf('\n', caret - 1) + 1;
+  const match = /^([ \t]*)(\d{1,9})([.)])[ \t]+(.*)$/.exec(value.slice(lineStart, caret));
+  if (!match) return false;
+
+  const [, indent, number, marker, content] = match;
+  const empty = !content.trim();
+  const next = String(Number(number) + 1).padStart(number.length, '0');
+  const lines = value.slice(0, lineStart).split('\n');
+  if ((!empty && next.length > 9) || !hasSingleLineOrderedListItem(value, lines.length - 1)) return false;
+
+  const from = empty ? lineStart : caret;
+  let replacement = '\n' + indent + next + marker + ' ';
+  // Markdown needs a blank line before the next paragraph can leave the list.
+  if (empty) replacement = lines.at(-2)?.trim() ? '\n' : '';
+  input.setSelectionRange(from, caret);
+  // Use the same native text insertion as the format toolbar to retain undo.
+  if (!document.execCommand(replacement ? 'insertText' : 'delete', false, replacement)) {
+    input.setRangeText(replacement, from, caret, 'end');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  return true;
+}
 
 // Unsent human edits remain distinct from the saved original and its versions.
 export function createInlineCardEditor({
@@ -129,7 +157,13 @@ export function createInlineCardEditor({
         // Safari can dispatch the IME confirmation Enter just after compositionend.
         const sinceComposition=event.timeStamp-compositionEndedAt;
         const recentlyComposed=sinceComposition>=0&&sinceComposition<50;
-        const closeUnchanged=!saveShortcut&&!event.shiftKey&&!event.altKey&&!recentlyComposed&&canCloseUnchanged(draft);
+        const plainReturn=!saveShortcut&&!event.shiftKey&&!event.altKey&&!recentlyComposed;
+        if(plainReturn&&continueNumberedList(input)){
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        const closeUnchanged=plainReturn&&canCloseUnchanged(draft);
         if(!saveShortcut&&!closeUnchanged)return;
         event.preventDefault();
         event.stopPropagation();

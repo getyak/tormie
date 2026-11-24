@@ -53,3 +53,71 @@ test('Return closes an unchanged inline edit without creating a note version', a
   assert.equal(records[0].text, text);
   assert.equal(calls.filter(call => call.method === 'PATCH' && call.endpoint === '/records/' + id).length, 0);
 });
+
+test('Return continues a saved numbered list in a shared inline edit and exits an empty item', async t => {
+  const {page, records, calls} = await workspace(t, {count: 1});
+  const original = 'Synthetic notes\n1. 第一项';
+  records[0].text = original;
+  await page.reload();
+  const card = page.locator('[data-record]');
+  const edit = card.getByRole('textbox', {name: 'Edit note', exact: true});
+  await card.locator('.record-body li').dblclick();
+  await page.waitForFunction(() => document.querySelector('[data-inline-editor] textarea')?.readOnly === false);
+  await edit.evaluate(input => input.setSelectionRange(input.value.length, input.value.length));
+  await edit.press('Enter');
+  assert.equal(await edit.inputValue(), original + '\n2. ');
+  assert.equal(await edit.evaluate(input => input.selectionStart), original.length + 4);
+  await edit.press('ControlOrMeta+z');
+  assert.equal(await edit.inputValue(), original);
+  await edit.press('Enter');
+  await page.keyboard.insertText('第二项');
+  await edit.press('Enter');
+  assert.equal(await edit.inputValue(), original + '\n2. 第二项\n3. ');
+  await edit.press('Enter');
+  assert.equal(await edit.inputValue(), original + '\n2. 第二项\n\n');
+  await page.keyboard.insertText('Synthetic next paragraph');
+  assert.equal(calls.filter(call => call.method === 'PATCH' && call.endpoint.startsWith('/records/')).length, 0);
+  await edit.press('Meta+Enter');
+  await edit.waitFor({state: 'detached'});
+  assert.equal(records[0].text, original + '\n2. 第二项\n\nSynthetic next paragraph');
+  assert.equal(await card.locator('.record-body > p').last().textContent(), 'Synthetic next paragraph');
+});
+
+test('inline list Return preserves indentation, plain code lines, and IME confirmation', async t => {
+  const {page} = await workspace(t, {count: 1});
+  await page.locator('.record-body').dblclick();
+  const edit = page.getByRole('textbox', {name: 'Edit note', exact: true});
+  await page.waitForFunction(() => document.querySelector('[data-inline-editor] textarea')?.readOnly === false);
+  const original = '  09) Synthetic item';
+  await edit.fill(original);
+  await edit.press('Shift+Enter');
+  assert.equal(await edit.inputValue(), original + '\n');
+
+  await edit.fill(original);
+  await edit.press('Enter');
+  assert.equal(await edit.inputValue(), original + '\n  10) ');
+
+  const code = '~~~\n1. Synthetic code';
+  await edit.fill(code);
+  await edit.press('Enter');
+  assert.equal(await edit.inputValue(), code + '\n');
+
+  const markerLine = '1. First\n2. ';
+  await edit.fill(markerLine + '\n   Continued item');
+  await edit.evaluate((input, caret) => input.setSelectionRange(caret, caret), markerLine.length);
+  await edit.press('Enter');
+  assert.equal(await edit.inputValue(), markerLine + '\n\n   Continued item');
+
+  await edit.fill('2026.');
+  await edit.press('Enter');
+  assert.equal(await edit.inputValue(), '2026.\n');
+
+  await edit.fill(original);
+  const confirmationReachedInput = await edit.evaluate(input => {
+    input.dispatchEvent(new CompositionEvent('compositionstart'));
+    input.dispatchEvent(new CompositionEvent('compositionend'));
+    return input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', cancelable: true}));
+  });
+  assert.equal(confirmationReachedInput, true);
+  assert.equal(await edit.inputValue(), original);
+});

@@ -51,7 +51,7 @@ async function fixture(t) {
     };
     window.drafts=new WorkspaceDrafts({getIdentity:()=>identity});
     window.delivery=WorkspaceDelivery({drafts,request,getIdentity:()=>identity,onChange:e=>events.push(e)});
-    window.makeChat=()=>{window.chat=createAccountConversation({root:document.querySelector('#chat'),drafts,request,getIdentity:()=>identity,sharing:{shareMessages:(messages,selected)=>shared.push({messages,selected:[...selected]}),exportFile:window.exportOriginal},onOriginal:(...args)=>originals.push(args),capabilities:{ai:true,message_reactions:true,typed_replies:true}});return chat;};
+    window.makeChat=()=>{window.chat=createAccountConversation({root:document.querySelector('#chat'),drafts,request,getIdentity:()=>identity,sharing:{shareMessages:(messages,selected)=>shared.push({messages,selected:[...selected]}),exportFile:window.exportOriginal},onOriginal:(...args)=>originals.push(args),onInspect:window.inspectResult,capabilities:{ai:true,message_reactions:true,typed_replies:true}});return chat;};
     window.media=()=>({id:crypto.randomUUID(),key:crypto.randomUUID(),filename:'Synthetic original.wav',mime:'audio/wav',blob:new Blob([new Uint8Array([0,255,17,30])],{type:'audio/wav'}),transcript:null});
   });
   await setup();return{page,setup};
@@ -479,6 +479,54 @@ test('review: a second flush requested during a send drains newly enqueued work'
  const{page}=await fixture(t);const result=await page.evaluate(async()=>{gatePath='/messages';let release;gate=new Promise(resolve=>release=resolve);await delivery.enqueueMessage({body:{text:'Synthetic One',conversation_id:ids.conversation,request_ai:false}});const first=delivery.flush();while(!calls.some(call=>call.path==='/messages'))await new Promise(resolve=>setTimeout(resolve,5));await delivery.enqueueMessage({body:{text:'Synthetic Two',conversation_id:ids.conversation,request_ai:false}});const second=delivery.flush();release();await Promise.all([first,second]);return{sent:calls.filter(call=>call.path==='/messages').map(call=>call.body.text),remaining:(await delivery.list()).length};});assert.deepEqual(result.sent,['Synthetic One','Synthetic Two']);assert.equal(result.remaining,0);
 });
 
+test('message actions fit a narrow discussion and close without losing the selected message',async t=>{
+ const {page}=await fixture(t);
+ await page.setViewportSize({width:350,height:620});
+ await page.evaluate(async()=>{
+  document.body.classList.add('card-discussion-pane');
+  document.querySelector('#chat').style.width='190px';
+  window.inspectResult=message=>{window.inspectedMessage=message.id;};
+  syntheticMessages[0]={...syntheticMessages[0],text:'Short reply.',sources:[],memory_sources:[],reactions:[]};
+  await makeChat().open();
+  const scroller=document.querySelector('.message-scroller');
+  scroller.style.height='280px';scroller.style.flex='none';
+ });
+ const trigger=page.locator('.conversation-message-menu summary');
+ const panel=page.locator('.conversation-message-actions');
+ const scroller=page.locator('.message-scroller');
+ async function assertPanelFits(){
+  const bounds=await panel.boundingBox(),region=await scroller.boundingBox();
+  assert.ok(bounds.x>=region.x && bounds.x+bounds.width<=region.x+region.width);
+  assert.ok(bounds.y>=region.y && bounds.y+bounds.height<=region.y+region.height);
+ }
+ await trigger.press('Enter');
+ await panel.waitFor();
+ await assertPanelFits();
+ await panel.getByRole('button',{name:'Read result',exact:true}).click();
+ assert.equal(await page.evaluate(()=>inspectedMessage),await page.evaluate(()=>ids.message));
+ assert.equal(await panel.isVisible(),false);
+ await trigger.click();
+ await panel.getByRole('button',{name:'React',exact:true}).click();
+ await assertPanelFits();
+ await panel.getByRole('button',{name:'React 👍',exact:true}).press('Escape');
+ assert.equal(await panel.isVisible(),false);
+ assert.equal(await trigger.evaluate(el=>el===document.activeElement),true);
+ await trigger.click();
+ assert.equal(await panel.getByRole('button',{name:'React 👍',exact:true}).isVisible(),false);
+ await panel.getByRole('checkbox',{name:'Select message by Tormie'}).check();
+ assert.equal(await panel.isVisible(),false);
+ await page.getByText('1 selected',{exact:true}).waitFor();
+ await trigger.click();
+ await page.getByRole('textbox',{name:'Message',exact:true}).click();
+ assert.equal(await panel.isVisible(),false);
+ await page.locator('[data-message-id]').evaluate(el=>{el.style.paddingTop='214px';});
+ await trigger.click();
+ await panel.waitFor();
+ await assertPanelFits();
+ const above=await panel.boundingBox();
+ assert.ok(above.y+above.height<=(await trigger.boundingBox()).y);
+});
+
 test('review: concurrent delivery instances claim an owner drain once and report one saved event',async t=>{
  const{page}=await fixture(t);const result=await page.evaluate(async()=>{const{WorkspaceDelivery}=await import('/workspace-delivery.mjs');const extra=WorkspaceDelivery({drafts,request,getIdentity:()=>identity,onChange:event=>events.push(event)});gatePath='/messages';let release;gate=new Promise(resolve=>release=resolve);await delivery.enqueueMessage({body:{text:'Synthetic single claim',conversation_id:ids.conversation,request_ai:false}});const first=delivery.flush(),second=extra.flush();await new Promise(resolve=>setTimeout(resolve,150));release();await Promise.all([first,second]);return{writes:calls.filter(call=>call.path==='/messages').length,saved:events.filter(event=>event.type==='saved').length};});assert.equal(result.writes,1);assert.equal(result.saved,1);
 });
@@ -533,7 +581,7 @@ test('peer delivery appears without Refresh and keeps opened originals, selectio
  await page.getByText('Sources',{exact:true}).first().click();
  await page.locator('.conversation-message-menu summary').first().click();await page.getByRole('checkbox',{name:'Select message by Tormie'}).check();
  await page.getByRole('textbox',{name:'Message'}).fill('Unsent synthetic draft');
- await page.evaluate(()=>{window.retainedRow=document.querySelector('[data-message-id]');window.retainedSource=retainedRow.querySelector('details');const audio=document.createElement('audio');audio.controls=true;retainedRow.append(audio);window.retainedAudio=audio;window.peerID=crypto.randomUUID();syntheticMessages.push({id:peerID,role:'user',text:'Synthetic peer delivery',sources:[]});});
+ await page.evaluate(()=>{window.retainedRow=document.querySelector('[data-message-id]');window.retainedSource=retainedRow.querySelector('.message-sources');const audio=document.createElement('audio');audio.controls=true;retainedRow.append(audio);window.retainedAudio=audio;window.peerID=crypto.randomUUID();syntheticMessages.push({id:peerID,role:'user',text:'Synthetic peer delivery',sources:[]});});
  await page.getByText('Synthetic peer delivery',{exact:true}).waitFor({timeout:5500});
  assert.deepEqual(await page.evaluate(()=>({sameRow:document.querySelector('[data-message-id="'+ids.message+'"]')===retainedRow,sameAudio:retainedRow.querySelector('audio')===retainedAudio,sourceOpen:retainedSource.open,selected:retainedRow.querySelector('input[type="checkbox"]').checked,draft:document.querySelector('textarea').value,posted:calls.filter(c=>c.path==='/messages').length})),{sameRow:true,sameAudio:true,sourceOpen:true,selected:true,draft:'Unsent synthetic draft',posted:0});
 });
