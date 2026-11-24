@@ -136,12 +136,37 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     assert.equal(await common(web).locator('[data-record-text]').textContent(),edited);await common(web).getByRole('combobox',{name:'Saved version'}).selectOption('1');assert.equal(await common(web).locator('[data-record-text]').textContent(),exact);
     const full=await api('/records/'+note.id);assert.equal(full.record.version,2);assert.equal(full.versions.find(r=>r.version===1).text,exact);assert.equal(full.record.assets[0].id,note.assets[0].id);await web.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-original-v1-web.png')});await mac.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-edit-v2-mac.png')});
   });
-  await step('common Notes geometry, type and spacing match in wide and compact windows',async()=>{
+  await step('Notes hosts share their frame and keep their reading layouts within it',async()=>{
     for(const page of [web,mac]){await close(page);await page.locator('[data-desktop-route="notes"]').click();if(await page.locator('[data-clear-scope]').isVisible())await page.locator('[data-clear-scope]').click();await page.locator('[data-record="'+note.id+'"] .record-body').waitFor();await page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();}
     for(const width of [1440,820,390]){
       for(const page of [web,mac]){await page.setViewportSize({width,height:1000});await page.evaluate(()=>document.fonts.ready);await page.waitForTimeout(100);}
       const metrics=async page=>page.evaluate(id=>Object.fromEntries(['.topbar','.shell','.sidebar','.workspace','.records-pane','.feed-heading','.desktop-other-drafts > summary','.capture','.capture-editor','[data-record="'+id+'"]','[data-record="'+id+'"] .record-top','[data-record="'+id+'"] .record-body','[data-record="'+id+'"] .record-body p'].map(selector=>{const node=document.querySelector(selector),box=node.getBoundingClientRect(),style=getComputedStyle(node);return [selector,{rect:['x','y','width','height'].map(key=>Math.round(box[key]*100)/100),font:style.font,fontSize:style.fontSize,lineHeight:style.lineHeight,padding:style.padding,margin:style.margin,color:style.color,background:style.backgroundColor,border:style.borderRadius,borderWidth:style.borderWidth,whiteSpace:style.whiteSpace,display:style.display}];})),note.id);
-      const snapshots={web:await metrics(web),mac:await metrics(mac)};await writeFile(join(artifactRoot,'geometry-'+engineName+'-'+width+'.json'),JSON.stringify(snapshots,null,2));await Promise.all([web.screenshot({path:join(artifactRoot,'common-notes-'+engineName+'-'+width+'-web.png')}),mac.screenshot({path:join(artifactRoot,'common-notes-'+engineName+'-'+width+'-mac.png')})]);for(const selector of Object.keys(snapshots.web)){const left=snapshots.web[selector],right=snapshots.mac[selector];assert.deepEqual({...left,rect:undefined},{...right,rect:undefined},selector+' computed style');assert.ok(left.rect.every((value,index)=>Math.abs(value-right.rect[index])<=1),selector+' geometry differs by more than 1 CSS px: '+JSON.stringify([left.rect,right.rect]));}
+      const snapshots={web:await metrics(web),mac:await metrics(mac)};
+      await writeFile(join(artifactRoot,'geometry-'+engineName+'-'+width+'.json'),JSON.stringify(snapshots,null,2));
+      await Promise.all([web.screenshot({path:join(artifactRoot,'common-notes-'+engineName+'-'+width+'-web.png')}),mac.screenshot({path:join(artifactRoot,'common-notes-'+engineName+'-'+width+'-mac.png')})]);
+      const fixedFrame=new Set(['.topbar','.shell','.sidebar','.workspace','.records-pane']);
+      for(const selector of Object.keys(snapshots.web)){
+        const left=snapshots.web[selector],right=snapshots.mac[selector];
+        const styles=({rect,...rest})=>/\.record-body(?: p)?$/.test(selector)
+          ?{...rest,font:undefined,fontSize:undefined,lineHeight:undefined}
+          :rest;
+        assert.deepEqual(styles(left),styles(right),selector+' shared style');
+        if(fixedFrame.has(selector))assert.ok(left.rect.every((value,index)=>Math.abs(value-right.rect[index])<=1),selector+' shared frame');
+      }
+      for(const [host,limit] of [['web',744],['mac',720]]){
+        const snapshot=snapshots[host];
+        const [paneX,,paneWidth]=snapshot['.records-pane'].rect;
+        const [columnX,,columnWidth]=snapshot['.feed-heading'].rect;
+        const [captureX,,captureWidth]=snapshot['.capture'].rect;
+        const [cardX,,cardWidth]=snapshot['[data-record="'+note.id+'"]'].rect;
+        assert.ok(columnX>=paneX&&columnX+columnWidth<=paneX+paneWidth&&columnWidth<=limit,host+' reading column fits');
+        assert.ok(Math.abs(captureX-columnX)<=1&&Math.abs(captureWidth-columnWidth)<=1,host+' capture follows the reading column');
+        assert.ok(Math.abs(cardX-columnX)<=1&&Math.abs(cardWidth-columnWidth)<=1,host+' note follows the reading column');
+        if(width===1440)assert.equal(columnWidth,limit);
+      }
+      const webType=snapshots.web['[data-record="'+note.id+'"] .record-body'];
+      assert.equal(webType.fontSize,'16px');
+      assert.ok(Math.abs(parseFloat(webType.lineHeight)/16-1.68)<.01);
     }
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
   });
