@@ -76,6 +76,7 @@ test('Mac copies the current rendered page from the share footer and reports the
   }));
   assert.deepEqual(calls, Array.from({ length: 2 }, () => ({ kind: 'copyShareCard', filename: 'Tormie-002.png', pngBase64: preview })));
   assert.equal(await studio.locator('[data-status]').textContent(), 'Image copied.');
+  assert.equal(await studio.locator('[data-save]').isVisible(), false);
   await studio.getByRole('button', { name: 'Previous card page' }).click();
   assert.equal(await copy.textContent(), 'Copy image');
   await studio.getByRole('button', { name: 'Edit text', exact: true }).click();

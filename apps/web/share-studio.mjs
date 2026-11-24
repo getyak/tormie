@@ -596,7 +596,10 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
       else status(copy ? 'Copy didn’t finish. Try again or choose Save image.' : 'Sharing didn’t finish. Try again or choose Save image.');
     } finally { if (all) output.width = output.height = 1; if (alive()) { busy = false; if (pendingStats) { const stats = pendingStats; pendingStats = null; applyStatistics(stats); } else controls(); } }
   }
-  if (copyImage) copyImage.onclick = () => exportImage({ copy: true });
+  if (copyImage) copyImage.onclick = () => {
+    $('.share-export-options').open = false;
+    return exportImage({ copy: true });
+  };
   $('[data-share]').onclick = () => exportImage({ share: true });
   $('[data-save]').onclick = () => exportImage();
   $('[data-all]').onclick = () => exportImage({ all: true });
