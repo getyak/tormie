@@ -57,6 +57,7 @@ for(const engine of [chromium,webkit]){
   let noteBounds=await notes.boundingBox(),paneBounds=await pane.boundingBox();
   assert.ok(noteBounds.x+noteBounds.width<=paneBounds.x+1);
   await page.setViewportSize({width:650,height:700});
+  await page.locator('.card-discussion-pane[data-card-discussion-layout=stacked]').waitFor();
   noteBounds=await notes.boundingBox();paneBounds=await pane.boundingBox();
   assert.ok(noteBounds.y+noteBounds.height<=paneBounds.y+1);
   assert.equal(await capture.innerText(),'Synthetic note before card discussion');
