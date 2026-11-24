@@ -624,13 +624,24 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     for(const run of runs.values()){
       if(run.conversation_id&&run.conversation_id!==conversationID)continue;
       const row=node('article',undefined,'message assistant partial-reply');row.dataset.runId=run.id;
-      const status={failed:'Reply did not finish · your message is saved',awaiting_approval:'Waiting for explicit tool approval',waiting_for_agent:'Waiting for the Agent',cancelled:'Reply cancelled'}[run.status]||'Reply in progress';
+      const retrying=activeRunActions.has(run.id)&&terminalReply(run);
+      const label={failed:'Reply interrupted. Your message is saved.',awaiting_approval:'Waiting for explicit tool approval',waiting_for_agent:'Waiting for the Agent',cancelled:'Reply cancelled'}[run.status]||'Reply in progress';
+      const status=retrying?'Retrying reply…':label;
       row.append(node('strong',authorOf({...run,role:'assistant'})+' · AI'),node('small',status));
       const body=node('div',undefined,'message-body');body.innerHTML=markdown(run.partial_text||'',{sources:sourcesFor(null,run)});
       row.append(body);renderSources(row,run.memory_sources,true);
       if(capability('conversation_run_retry')===true && (!terminalReply(run)||run.can_retry)){
         const action=terminalReply(run)?'retry':'cancel';
-        const control=button(action==='retry'?'Retry reply':'Stop reply',runAction(()=>changeRun(run,action)));
+        const control=button(action==='retry'?'Retry reply':'Stop reply',runAction(async()=>{
+          try{await changeRun(run,action);}
+          catch(error){
+            if(action==='retry'&&error.status===0&&current()){
+              announce('Retry could not connect. Your message is saved.',true);
+              return;
+            }
+            throw error;
+          }
+        }));
         control.dataset.runAction=action;control.disabled=activeRunActions.has(run.id);row.append(control);
         if(focusedRun===run.id && focusedAction===action)nextFocus=control;
       }
