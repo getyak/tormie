@@ -48,21 +48,23 @@ jobs:
           node-version: 22
           cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
       - run: npm ci
-      - name: Prepare Chromium
+      - name: Prepare Chromium and WebKit
         run: |
           if [ "${TORMIE_LOCAL_CI_USE_INSTALLED_CHROMIUM:-}" != 1 ]; then
-            npx playwright install --with-deps chromium
+            npx playwright install --with-deps chromium webkit
             exit
           fi
           node --input-type=module <<'JS'
-          import { chromium } from 'playwright';
-          const browser = await chromium.launch();
-          try {
-            const page = await browser.newPage();
-            await page.setContent('<button>Chromium ready</button>');
-            await page.getByRole('button').click({ timeout: 5000 });
-          } finally {
-            await browser.close();
+          import { chromium, webkit } from 'playwright';
+          for (const engine of [chromium, webkit]) {
+            const browser = await engine.launch();
+            try {
+              const page = await browser.newPage();
+              await page.setContent('<button>Browser ready</button>');
+              await page.getByRole('button').click({ timeout: 5000 });
+            } finally {
+              await browser.close();
+            }
           }
           JS
       - run: npm run check
