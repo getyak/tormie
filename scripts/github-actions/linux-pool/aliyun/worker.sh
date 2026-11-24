@@ -94,7 +94,9 @@ for endpoint in sys.argv[1:]:
             getyak/roamorrow)
                 if [[ $3 == *-schema-parity ]]; then
                     test -x "$tool_cache/node/22.23.5/x64/bin/node"
-                    options=(--volume "$tool_cache:/opt/getyak-tools:ro")
+                    options=(--volume "$tool_cache:/opt/getyak-tools:ro"
+                             --env PNPM_CONFIG_NETWORK_CONCURRENCY=8
+                             --env PNPM_CONFIG_FETCH_TIMEOUT=180000)
                 else
                     cache=/opt/getyak-ci/gitleaks_8.30.1_linux_x64.tar.gz
                     digest=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb

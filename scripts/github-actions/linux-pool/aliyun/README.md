@@ -46,7 +46,7 @@ actionlint 1.7.12 Linux amd64 archive can also be placed in that cache.
 Leafhour checks its published digest before running it.
 
 For Tormie, run `launch.sh build-browser` to add the Ubuntu dependencies
-for Playwright 1.64.1 and pin `launch.sh identify-browser` in
+for Playwright 1.64.1 and the FFmpeg executable for voice tests. Pin `launch.sh identify-browser` in
 `/opt/getyak-ci/chromium-image.id`. Stage the matching Linux x64 Chromium,
 headless shell, WebKit and FFmpeg releases in the bounded store's `chromium-cache`.
 Their directories must contain the completion markers from Playwright. Run
