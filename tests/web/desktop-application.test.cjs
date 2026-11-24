@@ -126,6 +126,86 @@ test('typing an existing tag ranks exact and nested spellings and keeps the sele
  assert.match(await live.innerText(),/Filed #Tormie/);
 });
 
+test('saved photo groups stay compact and open the selected photo in order',async t=>{
+ const {page,context,records}=await current(t,{count:3});
+ const {randomUUID}=require('node:crypto'),sharp=require('sharp');
+ const portrait=await sharp({create:{width:240,height:320,channels:3,background:'#a65c40'}}).png().toBuffer();
+ const landscape=await sharp({create:{width:320,height:180,channels:3,background:'#608b80'}}).png().toBuffer();
+ const photos=Array.from({length:8},(_,index)=>({id:randomUUID(),filename:`Synthetic photo ${index+1}.png`,mime_type:'image/png'}));
+ const attachment={id:randomUUID(),filename:'Synthetic receipt.pdf',mime_type:'application/pdf'};
+ records[0].assets=photos.slice(0,2);
+ records[1].assets=[photos[0],photos[0],photos[2],attachment,...photos.slice(3)];
+ records[2].assets=[photos[0]];
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true},identity_policy:'email-scoped-v1'},
+  capabilities:{desktop_application:true,shared_workspace:true,image_previews:true}
+ }}));
+ let failedPreviews=0;
+ await context.route('**/api/v1/assets/**',route=>{
+  const url=new URL(route.request().url()),index=photos.findIndex(asset=>url.pathname.split('/')[4]===asset.id);
+  // Photo 2 falls back to the original. Photo 7 is unavailable from both routes.
+  if(index===1&&url.pathname.endsWith('/preview')){failedPreviews++;return route.fulfill({status:422});}
+  if(index===6)return route.fulfill({status:422});
+  return route.fulfill({body:index%2===0?portrait:landscape,contentType:'image/png'});
+ });
+ await page.reload();
+ const card=index=>page.locator('[data-record="'+records[index].id+'"]');
+ const pair=card(0).getByRole('group',{name:'2 note photos',exact:true});
+ const pairTiles=pair.getByRole('button');
+ await pair.waitFor();
+ await page.waitForFunction(()=>Array.from(document.querySelectorAll('[aria-label="2 note photos"] img')).every(photo=>photo.naturalWidth>0));
+ const fallback=pairTiles.nth(1).locator('img');
+ assert.equal(new URL(await fallback.getAttribute('src')).pathname,'/api/v1/assets/'+photos[1].id);
+ const originalFailedCount=failedPreviews;
+ records[0].text='Synthetic refreshed photo note.';
+ await card(0).getByText(records[0].text,{exact:true}).waitFor();
+ assert.equal(new URL(await fallback.getAttribute('src')).pathname,'/api/v1/assets/'+photos[1].id);
+ assert.equal(failedPreviews,originalFailedCount,'feed refresh retains the fallback without retrying the broken preview');
+ for(const width of [1440,380]){
+  await page.setViewportSize({width,height:760});
+  const [first,second]=await Promise.all([pairTiles.nth(0).boundingBox(),pairTiles.nth(1).boundingBox()]);
+  assert.equal(first.y,second.y,'the portrait and landscape sit side by side');
+  assert.equal(first.height,second.height);
+  assert.ok(first.height<170&&second.x+second.width<=width);
+ }
+ await page.setViewportSize({width:1440,height:900});
+ const second=pairTiles.nth(1);
+ await second.click();
+ const viewer=page.getByRole('dialog',{name:'Note photos'});
+ await viewer.getByRole('img',{name:photos[1].filename,exact:true}).waitFor();
+ assert.equal(await viewer.locator('[data-photo-position]').innerText(),'2 of 2');
+ assert.equal(await viewer.locator('img').evaluate(photo=>getComputedStyle(photo).objectFit),'contain');
+ await page.keyboard.press('ArrowLeft');
+ await viewer.getByRole('img',{name:photos[0].filename,exact:true}).waitFor();
+ await page.keyboard.press('Escape');
+ await viewer.waitFor({state:'hidden'});
+ await page.waitForFunction(id=>document.activeElement?.dataset.asset===id,photos[1].id+'/0');
+
+ const album=card(1).getByRole('group',{name:'8 note photos',exact:true});
+ assert.equal(await album.getByRole('button').count(),6);
+ await album.getByRole('button',{name:'Open photo 2 of 8: '+photos[0].filename}).click();
+ assert.equal(await viewer.locator('[data-photo-position]').innerText(),'2 of 8');
+ await viewer.getByRole('button',{name:'Close photos',exact:true}).click();
+ await viewer.waitFor({state:'hidden'});
+ assert.equal(await page.getByRole('button',{name:attachment.filename,exact:true}).count(),1);
+ const more=album.getByRole('button',{name:'Open photo 6 of 8, 2 more photos'});
+ assert.equal(await more.innerText(),'+2');
+ await more.click();
+ assert.equal(await viewer.locator('[data-photo-position]').innerText(),'6 of 8');
+ await viewer.getByRole('button',{name:'Next photo',exact:true}).click();
+ await viewer.getByText('Photo preview unavailable',{exact:true}).waitFor();
+ assert.equal(await viewer.locator('[data-photo-position]').innerText(),'7 of 8');
+ await viewer.getByRole('button',{name:'Next photo',exact:true}).click();
+ await viewer.getByRole('img',{name:photos[7].filename,exact:true}).waitFor();
+ await viewer.getByRole('button',{name:'Close photos',exact:true}).click();
+ await viewer.waitFor({state:'hidden'});
+
+ const single=card(2).getByRole('img',{name:photos[0].filename,exact:true});
+ await single.scrollIntoViewIfNeeded();
+ await single.evaluate(photo=>photo.decode());
+ const box=await single.boundingBox();
+ assert.ok(Math.abs(box.width/box.height-240/320)<0.01,'single photo retains its proportions');
+});
 test('attached photos stay compact while writing and remain visible while editing a saved card',async t=>{
  const {page,context,records}=await current(t,{count:1});
  const original=records[0];
