@@ -5,7 +5,7 @@ Mac controller checks the PR and GitHub run before sending any registration
 token. The Ubuntu x64 container repeats the identity check before checkout. The
 runner uses an exclusive job label and GitHub removes it after the job.
 
-The Aliyun host needs Podman, slirp4netns and fuse-overlayfs from its signed
+The Aliyun host needs Podman, crun, slirp4netns and fuse-overlayfs from its signed
 distribution repositories. Deploy the root-owned files in this directory to
 `/opt/getyak-ci` and stage `guest-runner.sh` as `run.sh`, alongside
 `job-guard.py` and `pre-job.sh`. Stage the GitHub Actions Linux x64 runner

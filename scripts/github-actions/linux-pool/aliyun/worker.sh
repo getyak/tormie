@@ -28,8 +28,8 @@ case "$1" in
         test -z "$("${podman[@]}" ps -aq --filter "name=^$2$")"
         ;;
     probe)
-        exec "${podman[@]}" run --rm --pull=never --cgroups=disabled \
-            --network "$network" --cap-drop=all --security-opt=no-new-privileges "$image" bash -ec '
+        exec "${podman[@]}" run --rm --pull=never \
+            --runtime=crun --cgroups=disabled --network "$network" --cap-drop=all --security-opt=no-new-privileges "$image" bash -ec '
                 test "$(id -un)" = runner
                 test "$(uname -m)" = x86_64
                 test ! -e /run/docker.sock
@@ -55,8 +55,8 @@ for endpoint in sys.argv[1:]:
     job)
         name=$4
         trap '"${podman[@]}" rm --force --ignore "$name" >/dev/null' EXIT
-        "${podman[@]}" run --rm -i --name "$name" --pull=never --cgroups=disabled \
-            --network "$network" --cap-drop=all --security-opt=no-new-privileges "$image" bash -ec '
+        "${podman[@]}" run --rm -i --name "$name" --pull=never \
+            --runtime=crun --cgroups=disabled --network "$network" --cap-drop=all --security-opt=no-new-privileges "$image" bash -ec '
                 IFS= read -r policy
                 umask 077
                 printf "%s\n" "$policy" > /opt/gha-task/policy.json
