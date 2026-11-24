@@ -12,7 +12,7 @@ enum ShareCardStyle: String, CaseIterable, Identifiable, Sendable {
     case .midnight: ShareCardTypography(left: 140, right: 140, top: 152, leading: 1.7, fonts: ["TormieBook-Regular"])
     case .terracotta: ShareCardTypography(left: 132, right: 132, top: 140, leading: 1.7, sizes: [72, 64, 54], fonts: ["TormieCursive-Regular", "TormieLetter-Regular"])
     case .postcard: ShareCardTypography(left: 72, right: 72, top: 72, leading: 1.72, fonts: ["TormieCursive-Regular", "TormieLetter-Regular"], photoHeight: 1160)
-    case .journal: ShareCardTypography(left: 160, leading: 1.85, fonts: ["AvenirNext-Regular"])
+    case .journal: ShareCardTypography(left: 112, right: 112, top: 120, leading: 1.55, fonts: ["AvenirNext-Regular"], minimumHeight: 720, topEdge: 8)
     case .typewriter: ShareCardTypography(left: 104, right: 104, leading: 1.7, sizes: [62, 54, 48], fonts: ["Menlo-Regular"])
     }
   }
@@ -33,6 +33,8 @@ struct ShareCardTypography: Sendable {
   var sizes: [Double] = [64, 56, 48]
   var fonts: [String] = []
   var photoHeight: Double = 1040
+  var minimumHeight: Double = 1080
+  var topEdge: Double = 0
   var width: Double { 1080 - left - right }
 }
 enum ShareCardFormat: String, CaseIterable, Identifiable, Sendable {

@@ -373,14 +373,20 @@ struct ShareCardStudio: View {
         ForEach(ShareCardStyle.allCases) { style in
           Button { options.style = style } label: {
             VStack(spacing: 10) {
+              let palette = ShareCardPalette(style)
               let excerpt = document.blocks.first(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.text ?? "Tormie"
               Text(String(excerpt.prefix(48)))
                 .font(style.typography.fonts.first.map { .custom($0, fixedSize: 4.3) } ?? .system(size: 4.3))
                 .lineSpacing(1).lineLimit(5).multilineTextAlignment(.leading)
-                .foregroundStyle(Color(uiColor: ShareCardPalette(style).ink))
+                .foregroundStyle(Color(uiColor: palette.ink))
                 .frame(width: 48, height: 44, alignment: .leading).clipped()
                 .frame(width: 64, height: 64)
-                .background(Color(uiColor: ShareCardPalette(style).paper))
+                .background(Color(uiColor: palette.paper))
+                .overlay(alignment: .top) {
+                  if style.typography.topEdge > 0 {
+                    Rectangle().fill(Color(uiColor: palette.accent)).frame(height: 1)
+                  }
+                }
                 .overlay { Rectangle().strokeBorder(Color.primary.opacity(0.06), lineWidth: 1) }
                 .overlay { Rectangle().strokeBorder(options.style == style ? liveGreen : .clear, lineWidth: 1).padding(-4) }
                 .accessibilityHidden(true)

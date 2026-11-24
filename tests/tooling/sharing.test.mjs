@@ -167,3 +167,21 @@ test('every theme reserves all enabled colophon rows without losing original pag
   assert.equal(module.shareDisplayName('👩🏽‍🚀'.repeat(50)),'👩🏽‍🚀'.repeat(40));
   assert.equal(module.shareJourney({total:0,first_captured_at:null,as_of:'invalid'},{showsNotes:true,showsDays:true}),'0 NOTES');
 });
+
+test('Margin uses a paper edge and compact bilingual layout without changing the note', async () => {
+  const { renderCard } = await import('../../apps/web/share-studio.mjs');
+  const source = '雨停以后。\n\nThe street was quiet.\n\n灯亮了。';
+  const document = module.noteDocument(source);
+  const options = { style: 'journal', showsSignature: false };
+  const pages = module.layoutCards(document, options, text => [...text].length * 32);
+  const [page] = pages;
+  assert.equal(pages.length, 1);
+  assert.equal(page.lines.map(line => line.raw).join(''), source);
+  assert.equal(page.geometry.left, 112);
+  assert.equal(page.geometry.contentWidth, 856);
+  assert.equal(page.geometry.height, 720);
+  const fills = [];
+  const canvas = { getContext: () => ({ fillRect: (...rect) => fills.push(rect), fillText() {} }) };
+  renderCard(canvas, document, options, pages, 0);
+  assert.deepEqual(fills, [[0, 0, 1080, 720], [0, 0, 1080, 8]]);
+});

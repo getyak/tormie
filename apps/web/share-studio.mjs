@@ -24,6 +24,10 @@ export function renderCard(canvas, document, options, pages, index) {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Image rendering is unavailable in this browser.');
   ctx.fillStyle = style.paper; ctx.fillRect(0, 0, g.width, g.height);
+  if (style.topEdge) {
+    ctx.fillStyle = style.accent;
+    ctx.fillRect(0, 0, g.width, style.topEdge);
+  }
   for (const image of page.images || []) {
     if (image.bitmap) {
       ctx.drawImage(image.bitmap, image.x, image.y, image.width, image.height);
@@ -38,7 +42,6 @@ export function renderCard(canvas, document, options, pages, index) {
       ctx.fillText(`Photo ${image.number}`, image.x + image.width / 2, image.y + image.height / 2);
     }
   }
-  if (style.margin) { ctx.fillStyle = '#cad4c5'; ctx.fillRect(104, page.lines[0]?.y ?? g.top, 3, 72); }
   ctx.textBaseline = 'top'; ctx.font = '500 28px -apple-system, BlinkMacSystemFont, sans-serif';
   ctx.fillStyle = style.accent;
   const textX = g.alignment === 'center' ? g.left + g.contentWidth / 2 : g.alignment === 'right' ? g.left + g.contentWidth : g.left;
