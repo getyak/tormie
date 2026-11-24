@@ -56,6 +56,7 @@ test('text capture retains its exact original and reports service organization a
     } }));
   });
   await page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();
+  await page.locator('#captureForm .capture-more-tools summary').click();
   await page.getByRole('button', { name: 'Markdown source', exact: true }).click();
   await page.getByRole('textbox', { name: 'New record Markdown source', exact: true }).fill(original);
   await page.getByRole('button', { name: 'Save', exact: true }).click();

@@ -71,7 +71,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   drafts ||= new WorkspaceDrafts({ getIdentity });
   let identity = workspaceIdentity(getIdentity()), epoch = 0, disposed = false;
   let items = [], root = null, unbindRoot = null, status = '', recording = null, permission = null;
-  let persistQueue = Promise.resolve(), liveEnabled = false, caption = '';
+  let persistQueue = Promise.resolve(), liveEnabled = false, caption = '', recordingSetup = null;
   const jobs = new Map(), urls = new Map(), savedTranscriptKeys = new Map();
   const handledTransfers = new WeakSet(), inputBindings = new Set();
   const owner = () => workspaceIdentity(getIdentity());
@@ -84,7 +84,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const next = owner();
     if (identityKey(next) === identityKey(identity)) return !!next && !disposed;
     epoch++; pendingPastes.clear(); permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs();
-    items = []; savedTranscriptKeys.clear(); identity = next; caption = ''; status = ''; liveEnabled = false; emit();
+    items = []; savedTranscriptKeys.clear(); identity = next; caption = ''; status = ''; liveEnabled = false; recordingSetup = null; emit();
     return !!next && !disposed;
   }
   function attachments() { refreshIdentity(); return items.map(item => ({ ...item })); }
@@ -390,12 +390,19 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   function cancelRecording() { permission = null; cancelActiveRecording(false); caption = ''; status = 'Recording cancelled.'; emit(); }
   function element(tag, text, properties = {}) { const node = document.createElement(tag); if (text) node.textContent = text; Object.assign(node, properties); return node; }
   function button(text, action, disabled = false) { const node = element('button', text, { type: 'button', disabled, className: 'quiet-button' }); node.onclick = action; return node; }
-  const toolStrip=toolbar?.root;
+  const toolStrip=toolbar?.root, moreTools=toolbar?.secondaryRoot;
+  const canUseLiveText=liveCaptions?.enabled && typeof liveCaptions.start==='function';
+  function chooseRecording(video){
+    if(!toolbar?.recordingSetup||!canUseLiveText)return startRecording({video});
+    recordingSetup={video};
+    render();
+    root?.querySelector('[data-focus-key="start-recording"]')?.focus({preventScroll:true});
+  }
   function render() {
     if (!root || disposed) return;
     const activeElement=document.activeElement;
     const focused = root.contains(activeElement) ? activeElement.dataset.focusKey : null;
-    const toolbarFocus=toolStrip?.contains(activeElement)?activeElement.dataset.mediaAction:null;
+    const toolbarFocus=toolStrip?.contains(activeElement)||moreTools?.contains(activeElement)?activeElement.dataset.mediaAction:null;
     root.replaceChildren(); root.classList.add('capture-media');
     const controls = element('div', '', { className: 'capture-media-controls' });
     const picker = element('input', '', { type: 'file', multiple: true, hidden: true });
@@ -403,10 +410,10 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const camera = element('input', '', { type: 'file', accept: 'image/*', hidden: true }); camera.setAttribute('capture', 'environment'); camera.setAttribute('aria-label', 'Take or choose a photo'); camera.onchange = () => { const files = [...camera.files]; camera.value = ''; selectFiles(files); };
     const idle = !recording && !permission;
     const actions = [
-      ['files','Add files','paperclip',() => picker.click(),!identity],
+      ['files',moreTools?'Attach file':'Add files','paperclip',() => picker.click(),!identity],
       ['photo','Photo','camera',() => camera.click(),!identity],
-      ['voice','Record voice','mic',() => startRecording(),!idle || !identity],
-      ['video','Record video','video',() => startRecording({ video: true }),!idle || !identity],
+      ['voice',moreTools?'Record audio':'Record voice','mic',() => chooseRecording(false),!idle || !identity],
+      ['video','Record video','video',() => chooseRecording(true),!idle || !identity],
     ];
     const buttons=actions.map(([key,label,symbol,action,disabled])=>{
       const control=button(label,action,disabled);
@@ -419,7 +426,11 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       }
       return control;
     });
-    if(toolStrip)toolStrip.replaceChildren(...buttons);
+    if(moreTools){
+      const [files,photo,voice,video]=buttons;
+      toolStrip.replaceChildren(files,voice);
+      moreTools.replaceChildren(photo,video);
+    }else if(toolStrip)toolStrip.replaceChildren(...buttons);
     else controls.append(...buttons);
     controls.append(picker,camera);
     if (!idle) {
@@ -427,8 +438,23 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       finish.dataset.focusKey='finish-recording';cancel.dataset.focusKey='cancel-recording';
       controls.append(finish,cancel);
     }
-    if (liveCaptions?.enabled && typeof liveCaptions.start === 'function') {
+    if (canUseLiveText && (!toolbar?.recordingSetup || recordingSetup || !idle)) {
       const label = element('label'), checkbox = element('input', '', { type: 'checkbox', checked: liveEnabled, disabled: !idle }); checkbox.onchange = () => { liveEnabled = checkbox.checked; }; label.append(checkbox, document.createTextNode(' Live text (sends microphone audio)')); controls.append(label);
+    }
+    if(recordingSetup){
+      const start=button('Start recording',()=>{
+        const setup=recordingSetup;
+        recordingSetup=null;
+        if(setup)void startRecording(setup);
+      });
+      start.dataset.focusKey='start-recording';
+      const cancel=button('Close recording options',()=>{
+        const key=recordingSetup?.video?'video':'voice';
+        recordingSetup=null;
+        render();
+        (key==='video'?moreTools:toolStrip)?.querySelector('[data-media-action="'+key+'"]')?.focus({preventScroll:true});
+      });
+      controls.append(start,cancel);
     }
     root.append(compact ? picker : controls);
     if (status && !compact) { const feedback = element('p', status, { className: 'capture-media-status' }); feedback.setAttribute('role', 'status'); root.append(feedback); }
@@ -478,7 +504,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     }
   }
   function mount(element) { if (!element?.replaceChildren) throw new TypeError('Capture needs a mount element.'); unbindRoot?.(); root = element; unbindRoot = bindInput(root); refreshIdentity(); render(); return api; }
-  function dispose() { if (disposed) return; epoch++; pendingPastes.clear(); permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs(); for (const unbind of inputBindings) unbind(); disposed = true; root?.replaceChildren(); toolStrip?.replaceChildren(); root = null; items = []; }
+  function dispose() { if (disposed) return; epoch++; pendingPastes.clear(); permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs(); for (const unbind of inputBindings) unbind(); disposed = true; root?.replaceChildren(); toolStrip?.replaceChildren(); moreTools?.replaceChildren(); root = null; items = []; }
   const api = { mount, settle, attachments, selectFiles, handlePaste, handleDrop, handleDragOver, bindInput, startRecording, stopRecording, clear, restore, dispose, remove, removeMany, cancelRecording, refreshIdentity,
     chooseFiles: () => { if (refreshIdentity()) root?.querySelector('input[type="file"]')?.click(); },
     upload: itemId => processOriginal(itemId, 'upload'),
