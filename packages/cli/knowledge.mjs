@@ -3,9 +3,10 @@ import {TormieClient,ApiError,apiOrigin} from './client.mjs';
 import {workspaceStatus} from './workspace.mjs';
 import {CliError,globals,aliases,discovery,help,schemaFor} from './catalog.mjs';
 import {memoryRead} from './memory.mjs';
+import {readAttachments} from './attachments.mjs';
 import {withLibraryStatsCompatibility} from '../knowledge/library-stats.mjs';
 import {callLibraryClient} from '../knowledge/library-tools.mjs';
-const modernRoots=new Set(['search','read','related','on-date','terms','stats','context','memory','library','schema','help']);
+const modernRoots=new Set(['search','read','related','on-date','terms','stats','context','memory','library','attachments','schema','help']);
 const booleanFlags=new Set(['help','json','input-stdin','token-stdin','metadata-only','include-memory']);
 const bad=()=>new CliError('invalid_arguments','Invalid, unknown or conflicting command arguments.','Run tormie help COMMAND or tormie schema COMMAND; use the documented fields.');
 export function parseKnowledgeArgs(argv){
@@ -28,6 +29,7 @@ function argumentObject(raw){try{if(Buffer.byteLength(raw)>65536)throw Error();c
 function validate(schema,args){const parsed=z.fromJSONSchema(schema).safeParse(args);if(!parsed.success)throw bad();return parsed.data;}
 function flagsFor(def){
  const result={...globals};for(const [key,schema]of Object.entries(def.input_schema.properties))result[key.replaceAll('_','-')]=schema;
+ if(def.command.startsWith('attachments '))result.id=def.input_schema.properties.record_id;
  if(def.tool==='tormie_notes_read')Object.assign(result,{id:def.input_schema.properties.record_id,...Object.fromEntries(Object.entries(aliases).filter(([,field])=>field in def.input_schema.properties).map(([flag,field])=>[flag,def.input_schema.properties[field]]))});
  if(['search','on-date','related','notes browse','context get','stats'].includes(def.command))Object.assign(result,{tag:{type:'string'},since:{type:'string'},until:{type:'string'}});
  return result;
@@ -69,6 +71,7 @@ export async function runKnowledgeCli(argv,{client,stdin=process.stdin,legacyHel
  let agent=flags.agent;
  if(args.agent!==undefined){if(agent&&agent!==args.agent)throw bad();agent=args.agent;delete args.agent;}
  if(agent!==undefined&&(typeof agent!=='string'||!/^(?:tormie|[0-9a-f]{8}-[0-9a-f-]{27})$/i.test(agent)))throw bad();
+ if(name.startsWith('attachments ')&&agent!==undefined)throw bad();
  args=validate(def.input_schema,args);
  if(name==='read'&&(!args.requests&&(!args.record_id||!args.version)||args.requests&&(args.record_id!==undefined||args.version!==undefined)))throw bad();
  if(name==='read'&&args.requests&&(Object.keys(args).some(key=>key!=='requests')||args.requests.some(x=>!x.record_id||!x.version)))throw bad();
@@ -78,6 +81,10 @@ export async function runKnowledgeCli(argv,{client,stdin=process.stdin,legacyHel
  const state=await workspaceStatus(client,{expectedUserId:flags['expected-user-id']??process.env.TORMIE_EXPECTED_USER_ID??client.expectedUserId,expectedEmail:flags['expected-email']??process.env.TORMIE_EXPECTED_EMAIL??client.expectedEmail});
  const pinned=Object.assign(Object.create(Object.getPrototypeOf(client)),client,{expectedUserId:state.account.id});
  for(const scope of [...def.required_scopes,...(args.include_memory?['space:read']:[])])if(state.effective_scopes&&!state.effective_scopes.includes(scope))throw new ApiError(403,'scope_denied');
+ if (name.startsWith('attachments ')) {
+  if (state.authentication.kind !== 'api') throw new CliError('api_token_required','Attachment reads require a scoped API token.','Use the linked read-only CLI profile.',403);
+  return {handled:true,result:await readAttachments(pinned,args)};
+ }
  if (name.startsWith('library ')) {
   if (agent !== undefined) throw new CliError('invalid_arguments','Library is shared across the account. Omit the Agent selector.');
   if (state.capabilities.shared_library !== true) throw new CliError('capability_unavailable','This service does not advertise the shared Library.');

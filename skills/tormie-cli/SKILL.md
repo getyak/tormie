@@ -27,6 +27,12 @@ Verify `tormie agent status` against the intended service and account before dat
 
 Pipe that object to `tormie context build --input-stdin`. Select `items[].ref` from search/read evidence rather than passing `items` or the search envelope. The service's current context cap is 4,000 bytes even when a larger request is supplied. If `context.coverage.omitted` is positive, run `tormie` with the returned `search.recovery.argv` array and pipe `search.recovery.input` as stdin before advancing `search.next_cursor`. Use the same protected token environment; the argv pins service/account and the input retains the selected Agent. Do not eval a shell string or drop these transport fields; this recovers exact IDs within the same Agent policy and candidate page for separate reads. A context build has no search cursor.
 
+## Read original attachments
+
+- Use `tormie attachments list --record-id UUID --version N` with the exact reference returned by search or read. This is the full original attachment inventory for that version. Text-read metadata can limit its preview to four entries.
+- Download a selected original into an existing private directory with `tormie attachments download --record-id UUID --version N --asset-id UUID --output PATH`. Use a new path. The CLI checks the byte size and SHA-256 before publishing the file, then prints a JSON receipt.
+- These commands use the scoped API profile and its account Library exclusions. If discovery used an explicit `--agent`, retain that scope and report that attachment bytes are unavailable in that mode. Do not reopen those results using the account Library route.
+
 ## Memory is a distinct layer
 
 The existing Space endpoint needs `records:read` alongside `space:read` whenever any Memory retains source references, even disabled/unavailable entries. Do not broaden automatically.

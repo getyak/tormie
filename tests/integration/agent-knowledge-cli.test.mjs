@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {randomUUID} from 'node:crypto';
-import {mkdtempSync,rmSync,writeFileSync,readlinkSync} from 'node:fs';
+import {mkdtempSync,rmSync,writeFileSync,readlinkSync,readFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {execFile} from 'node:child_process';
@@ -71,6 +71,60 @@ test('rich search and exact batch reads use the shared service and preserve evid
  assert.equal(batch.items[0].text,[...f.record.text].slice(0,10).join(''));
  await assert.rejects(runCli(['read','--id',f.alien.id,'--version','1'],{client:f.client}),e=>e.status===404);
  await assert.rejects(runCli(['read','--id',f.record.id,'--version','1','--source-hash','0'.repeat(64)],{client:f.client}),e=>e.status===409);
+});
+test('CLI lists every saved attachment and verifies exact original downloads without overwriting',async t=>{
+ const f=await fixture(t);
+ const writer=f.app.store.issueSession(f.user.id,{kind:'api',scopes:['records:write']});
+ const upload=new TormieClient({baseUrl:f.baseUrl,token:writer.token});
+ const original=Buffer.from('Synthetic original attachment');
+ const assets=[];
+ for(let index=0;index<6;index++){
+  const {asset}=await upload.request('/assets',{method:'POST',binary:original,headers:{'X-Filename':`sample-${index}.txt`}});
+  assets.push(asset);
+ }
+ const record=f.app.store.createRecord(f.user.id,{text:'Synthetic note with files',assets:assets.slice(0,5)},'asset-note');
+ f.app.store.updateRecord(f.user.id,record.id,{expected_version:1,append_asset_ids:[assets[5].id]},'append-file');
+ const args=['--id',record.id,'--version','1'];
+ const run=(...args)=>runCli(args,{client:f.client});
+ const listed=await run('attachments','list',...args);
+ assert.deepEqual(listed.attachments.map(a=>a.id),assets.slice(0,5).map(a=>a.id));
+ assert.equal((await run('attachments','list','--id',record.id,'--version','2')).attachments.length,6);
+ const target=mkdtempSync(join(tmpdir(),'tormie-attachment-test-'));
+ t.after(()=>rmSync(target,{recursive:true,force:true}));
+ const path=join(target,'original.txt'),download=['attachments','download',...args,'--asset-id',assets[4].id,'--output',path];
+ assert.equal((await run(...download)).sha256,assets[4].sha256);
+ assert.deepEqual(readFileSync(path),original);
+ await assert.rejects(run(...download),e=>e.code==='attachment_output_exists');
+ await assert.rejects(run('attachments','list',...args,'--agent','tormie'),e=>e.code==='invalid_arguments');
+ await assert.rejects(run('attachments','list','--id',f.alien.id,'--version','1'),e=>e.status===404);
+ await assert.rejects(run(...download.slice(0,-3),assets[5].id,'--output',join(target,'unrelated')),e=>e.status===404);
+ const fetchAsset=f.client.fetch;
+ f.client.fetch=(url,options)=>url.endsWith('/assets/'+assets[4].id)
+  ? Promise.resolve(new Response('Wrong bytes'))
+  : fetchAsset(url,options);
+ const invalid=join(target,'invalid');
+ await assert.rejects(run(...download.slice(0,-1),invalid),e=>e.code==='attachment_integrity_failed');
+ assert.equal(existsSync(invalid),false);
+
+ const scoped=f.app.store.issueSession(f.user.id,{kind:'api',scopes:['space:read']});
+ const session=f.app.store.issueSession(f.user.id,{kind:'session'});
+ for(const [token,code] of [[scoped.token,'scope_denied'],[session.token,'api_token_required']]){
+  const client=new TormieClient({baseUrl:f.baseUrl,token});
+  await assert.rejects(runCli(['attachments','list',...args],{client}),error=>error.code===code);
+ }
+ f.client.fetch=fetchAsset;
+ const legacy=f.app.store.createRecord(f.user.id,{text:'Synthetic legacy asset',assets:[assets[0]]},'legacy-asset');
+ f.app.store.db.prepare('UPDATE records SET assets=? WHERE id=?').run(JSON.stringify([assets[0].id]),legacy.id);
+ const legacyArgs=['--id',legacy.id,'--version','1'];
+ const [metadata]=(await run('attachments','list',...legacyArgs)).attachments;
+ assert.equal(metadata.filename,assets[0].filename);
+ assert.equal(metadata.sha256,assets[0].sha256);
+ f.app.store.db.prepare('UPDATE records SET assets=? WHERE id=?').run(JSON.stringify([{id:assets[0].id,sha256:'0'.repeat(64)}]),legacy.id);
+ await assert.rejects(run('attachments','list',...legacyArgs),e=>e.code==='attachment_integrity_failed');
+ f.app.store.db.prepare('INSERT INTO library_exclusions VALUES(?,?,?)').run(f.user.id,record.id,new Date().toISOString());
+ await assert.rejects(run('attachments','list',...args),e=>e.code==='source_unavailable');
+ await assert.rejects(run(...download.slice(0,-1),invalid),e=>e.code==='source_unavailable');
+ assert.equal(existsSync(invalid),false);
 });
 test('context returns bounded exact evidence, search coverage and explicitly included Memory',async t=>{
  const f=await fixture(t);
