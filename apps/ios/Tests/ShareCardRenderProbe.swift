@@ -1,6 +1,7 @@
 // Synthetic UIKit renderer proof. Compile for Simulator with the real share sources.
 import UIKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main struct ShareCardRenderProbe: App {
   var sample: ShareCardDocument {
@@ -13,7 +14,7 @@ import SwiftUI
   var body: some Scene {
     WindowGroup {
       ShareCardStudio(document: sample).task {
-        do { try prove() } catch { fatalError("Share render proof failed: \(error)") }
+        do { try await prove() } catch { fatalError("Share render proof failed: \(error)") }
       }
     }
   }
@@ -24,7 +25,7 @@ import SwiftUI
     let reduced = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
     try reduced.pngData()!.write(to: url.deletingPathExtension().appendingPathExtension("360.png"))
   }
-  func prove() throws {
+  func prove() async throws {
     let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     let short = "把日子过慢一点，\n让值得记住的事浮上来。"
     let paragraph = "今天没有急着回家，沿着河边多走了一站。路过的店正在收椅子，有人在门口浇花，水顺着台阶慢慢流下来。\n\n这些事平时也在发生。只是今天，我终于有空看见了。"
@@ -141,6 +142,29 @@ import SwiftUI
     precondition(exported.files.enumerated().allSatisfy { index, url in
       UIImage(contentsOfFile: url.path)?.size == split.pages[index].size
     })
+    var socialOptions = ShareCardOptions()
+    socialOptions.format = ShareCardDestination.xiaohongshu.format(.auto)
+    let social = try ShareCardLayout(document: longPhoto, options: socialOptions, photos: photos)
+    precondition(social.pages.count > 1 && social.pages.allSatisfy { $0.size == CGSize(width: 1080, height: 1350) })
+    precondition(social.reconstructedText == longPhoto.copyText && social.pages.flatMap(\.photos).count == 3)
+    let socialExport = try ShareCardExport(layout: social, pages: Array(social.pages.indices))
+    let providers = socialExport.imageProviders
+    precondition(providers.count == social.pages.count)
+    for (index, provider) in providers.enumerated() {
+      precondition(provider.suggestedName == String(format: "Tormie-%03d", index + 1))
+      precondition(provider.hasItemConformingToTypeIdentifier(UTType.png.identifier))
+      let bytes = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+        _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.png.identifier) { url, error in
+          continuation.resume(with: Result {
+            guard let url else { throw error ?? ShareCardError.export }
+            return try Data(contentsOf: url)
+          })
+        }
+      }
+      let expected = try Data(contentsOf: socialExport.files[index])
+      precondition(bytes == expected && UIImage(data: bytes)?.size == social.pages[index].size)
+    }
+    evidence.append(["case": "social-image-handoff", "orderedPNGPages": providers.count, "exactRangeCoverage": true])
     evidence.append(["case": "mixed-proportions", "textFirst": true, "orderedPhotos": true, "aspectPreserved": true])
     evidence.append(["case": "photo-pagination", "pages": split.pages.count, "exactRangeCoverage": true, "fullExport": true])
     try JSONSerialization.data(withJSONObject: evidence, options: .prettyPrinted).write(to: directory.appendingPathComponent("native-proof.json"))

@@ -24,14 +24,14 @@ export function createMacSharing({ getIdentity, nativeRequest, loadStats }) {
     studio = openShareStudio({ document, isCurrent, ownerID: getIdentity()?.userId, preferenceScope: getIdentity()?.origin, loadStats: loadStats || (async () => { throw new Error("Statistics unavailable"); }), loadImage: (asset, { signal }) => { const identity = getIdentity(); const url = '/api/account/assets/' + encodeURIComponent(asset.id) + '?workspace=' + encodeURIComponent(identity.workspaceKey || identity.accountId || '') + '&epoch=' + encodeURIComponent(identity.generation || 0); return readShareImage(asset, { signal, url }); }, onClose: () => {
       if (generation !== expected) return;
       clearInterval(monitor); monitor = null; studio = null;
-    }, ...(nativeRequest ? { exportFile: async ({ blob, filename, share, isCurrent: currentExport }) => {
+    }, ...(nativeRequest ? { canCopyImage: true, exportFile: async ({ blob, filename, share, copy, isCurrent: currentExport }) => {
       // Encode only the current PNG; never pass source metadata to the host.
       const bytes = new Uint8Array(await blob.arrayBuffer());
       if (!currentExport()) { retire(); return { cancelled: true }; }
       let binary = '';
       for (let start = 0; start < bytes.length; start += 32768) binary += String.fromCharCode(...bytes.subarray(start, start + 32768));
       if (!currentExport()) { retire(); return { cancelled: true }; }
-      const result = await nativeRequest(share ? 'shareCard' : 'saveShareCard', { filename, pngBase64: btoa(binary) });
+      const result = await nativeRequest(copy ? 'copyShareCard' : share ? 'shareCard' : 'saveShareCard', { filename, pngBase64: btoa(binary) });
       if (!currentExport()) { retire(); return { cancelled: true }; }
       if (result?.error || (!result?.ok && !result?.cancelled)) throw new Error('Image export failed.');
       return result;

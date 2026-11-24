@@ -88,6 +88,27 @@ test('Chinese punctuation wraps with its sentence and exact originals survive pa
   assert.ok(lines.every(line => Array.from(line.text).length <= 10));
 });
 
+test('note cards keep a numbered item with its body and preserve the original text', () => {
+  const text = '1.查看地图\r\n2. 记录天气\r\n3.\r\n   沿着山间的小路步行看到很多不同颜色的花和树\r\n\r\n4.';
+  const document = module.noteDocument(text);
+  const measure = value => Array.from(value).length * 48;
+  const pages = module.layoutCards(document, { style: 'paper', format: 'square', textSize: 72 }, measure);
+  const lines = pages.flatMap(page => page.lines);
+  assert.equal(module.documentText(document), text);
+  assert.equal(lines.map(line => line.raw).join(''), text);
+  assert.deepEqual(lines.slice(0, 2).map(line => line.text), ['1. 查看地图', '2. 记录天气']);
+  assert.match(lines[2].text, /^3\. 沿着/u);
+  assert.equal(lines[3].indent, measure('3. '));
+  assert.equal(lines.at(-1).text, '4.');
+  for (const page of pages) {
+    for (const line of page.lines) assert.ok(measure(line.text) + (line.indent || 0) <= page.geometry.contentWidth);
+  }
+
+  const separate = '版本 1.23\n1.23 米\n2.\n\n独立段落\n';
+  const separateLines = module.layoutCards(module.noteDocument(separate), { style: 'paper' }, measure)[0].lines;
+  assert.deepEqual(separateLines.map(line => line.text), separate.split('\n'));
+});
+
 test('selected record photos retain order and aspect ratios without source URLs or filenames', () => {
   const doc = module.noteDocument('照片旁的一句话。', { assets: [
     { id: 'one', mime_type: 'image/png', filename: 'PRIVATE', url: 'https://private.invalid' },
