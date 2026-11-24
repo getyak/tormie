@@ -32,3 +32,26 @@ test('Mac preview proxy retains account checks, conditional cache reads and orig
  const originalRead=await fetch(origin+'/api/v1/assets/'+asset.id,{headers:{Authorization:'Bearer '+login.token}});assert.deepEqual(Buffer.from(await originalRead.arrayBuffer()),original);
  account.epoch=2;assert.equal((await fetch(url,{headers:{'If-None-Match':first.headers.get('etag')}})).status,404);
 });
+
+test('a remote search attachment is streamed only from its verified owned note',async t=>{
+ const bytes=Buffer.from([1,2,3,4]),store={data:{records:[]}},session={user:{id:'owner'}};
+ let record={id:'cloud-note',user_id:'owner',assets:[{id:'cloud-asset'}]};
+ const calls=[];
+ const account={status:'signed_in',epoch:1,workspaceKey:'synthetic',store,session,async signedInRequest(path){
+   calls.push(path);
+   return path.startsWith('records/')?{record}:{bytes,type:'image/png'};
+ }};
+ const proxy=createServer((req,res)=>proxyAccountAsset({req,res,account,store,epoch:1,workspaceKey:'synthetic',assetID:'cloud-asset',recordID:'cloud-note'}).catch(error=>res.writeHead(error.status||500).end()));
+ await new Promise(resolve=>proxy.listen(0,'127.0.0.1',resolve));
+ t.after(()=>new Promise(resolve=>{proxy.closeAllConnections();proxy.close(resolve);}));
+ const url='http://127.0.0.1:'+proxy.address().port;
+ const response=await fetch(url);
+ assert.equal(response.status,200);
+ assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes);
+ record={...record,user_id:'another-owner'};
+ assert.equal((await fetch(url)).status,404);
+ record={...record,user_id:'owner',assets:[]};
+ assert.equal((await fetch(url)).status,404);
+ assert.deepEqual(calls,['records/cloud-note','assets/cloud-asset','records/cloud-note','records/cloud-note']);
+ assert.deepEqual(store.data.records,[]);
+});

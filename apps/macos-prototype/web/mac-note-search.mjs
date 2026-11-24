@@ -1,0 +1,450 @@
+import {desktopTimestamp} from './desktop-view.mjs';
+import {markdown} from './markdown.mjs';
+import {icon} from './icons.mjs';
+import {normalizeTag} from './record-tags.mjs';
+import {
+  assetType,attachedTranscript,dateCutoff,highlightedParts,noteKind,recordDate,
+  searchHit,searchQuery,searchRecords,transcriptBody,
+} from './mac-note-search-model.mjs';
+
+const kinds = {text:'Text',photo:'Photos',audio:'Voice',video:'Video',file:'Attachment'};
+const initialHistory = () => ({queries:[],opened:[]});
+const historyItems = value => (Array.isArray(value)?value:[]).filter(item=>typeof item==='string').slice(0,6);
+const pending = note => note.pendingSync || note.syncState==='pending' || note.syncState==='local-only';
+const remember = (list,value) => [value,...list.filter(item=>item!==value)].slice(0,6);
+async function withTimeout(signal,operation) {
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  if (signal.aborted) cancel();
+  signal.addEventListener('abort',cancel,{once:true});
+  const timer = setTimeout(cancel,8000);
+  try { return await operation(controller.signal); }
+  finally {
+    signal.removeEventListener('abort',cancel);
+    clearTimeout(timer);
+  }
+}
+const errorStatus = error => error.status || 0;
+
+export function macSearchButton() {
+  return `<button type="button" class="mac-search-button" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K" data-mac-note-search>${icon('search',15)}<span>Search notes</span><kbd aria-hidden="true">⌘ K</kbd></button>`;
+}
+
+function element(tag,text) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  return node;
+}
+
+function button(text,action) {
+  const node = element('button',text);
+  node.type = 'button';
+  node.onclick = action;
+  return node;
+}
+
+function highlighted(tag,text,query) {
+  const node = element(tag);
+  const parts = highlightedParts(text,query);
+  node.append(parts.before);
+  if (parts.match) node.append(element('mark',parts.match),parts.after);
+  return node;
+}
+
+export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPage,remotePage,readNote,assetURL,storageFor}) {
+  let session;
+  let historyWrites = Promise.resolve();
+
+  function close(restoreFocus = true) {
+    if (!session) return;
+    const old = session;
+    session = null;
+    clearTimeout(old.timer);
+    old.request?.abort();
+    old.lifetime.abort();
+    old.dialog.close();
+    old.dialog.remove();
+    if (restoreFocus && getOwner()===old.owner) old.getTrigger()?.focus({preventScroll:true});
+  }
+
+  function open({account,tag,getTrigger,onReference}) {
+    if (session?.owner===getOwner() && session.account===account) {
+      session.input.focus();
+      return;
+    }
+    close(false);
+    const dialog = document.createElement('dialog');
+    dialog.className = 'mac-note-search';
+    dialog.setAttribute('aria-label','Search notes');
+    dialog.innerHTML = `
+      <section data-search-shell>
+        <header class="mac-search-bar">
+          ${icon('search',18)}
+          <input type="search" aria-label="Search words, tags, or transcripts" placeholder="Search words, tags, or transcripts" autofocus>
+          <button type="button" data-search-clear aria-label="Clear search" hidden>${icon('close',15)}</button>
+          <button type="button" data-search-close aria-label="Close search">Esc</button>
+        </header>
+        <div class="mac-search-filters">
+          <label><span>Type</span><select aria-label="Note type"><option value="">Any type</option><option value="text">Text</option><option value="photo">Photos</option><option value="audio">Voice</option><option value="video">Video</option></select></label>
+          <label><span>Date</span><select aria-label="Capture date"><option value="">Any time</option><option value="7">Past 7 days</option><option value="30">Past 30 days</option></select></label>
+          <label><span>Tag</span><input aria-label="Tag filter" placeholder="#tag" maxlength="200"></label>
+          <button type="button" data-search-reset hidden>Clear filters</button>
+        </div>
+        <div class="mac-search-results" role="region" aria-label="Search results"></div>
+        <footer class="mac-search-status" role="status" aria-live="polite"></footer>
+      </section>
+      <section class="mac-search-reader" aria-label="Note" hidden></section>`;
+    const shell = dialog.querySelector('[data-search-shell]');
+    const input = dialog.querySelector('input[type=search]');
+    const [kind,date] = dialog.querySelectorAll('select');
+    const tagField = dialog.querySelector('[aria-label="Tag filter"]');
+    const results = dialog.querySelector('.mac-search-results');
+    const status = dialog.querySelector('.mac-search-status');
+    const reader = dialog.querySelector('.mac-search-reader');
+    const clear = dialog.querySelector('[data-search-clear]');
+    const reset = dialog.querySelector('[data-search-reset]');
+    const lifetime = new AbortController();
+    const owner = getOwner();
+    const historyStore = storageFor(account);
+    const historyKey = account ? 'mac-account-search-v1' : 'mac-device-search-v1';
+    const current = {owner,account,dialog,input,getTrigger,lifetime};
+    session = current;
+    let history = initialHistory(), reading = false, readerRequest;
+    let historyVersion = 0;
+    let storedHistory = history;
+    const historyReady = historyWrites.then(async()=>{
+      if (getOwner()!==owner) return;
+      const value = await historyStore.read(historyKey).catch(()=>null);
+      if (!value) return;
+      storedHistory = {queries:historyItems(value.queries),opened:historyItems(value.opened)};
+      if (live() && !historyVersion) {history=storedHistory;render();}
+    });
+    let filter, cached = [], loaded = new Map(), recentNotes = new Map();
+    let cursor = null, seen = new Set(), source, busy = false, failed = false, deviceOnly = false, remoteReady = false;
+    let localCount = 60;
+    const live = () => session===current && owner===getOwner() && !lifetime.signal.aborted;
+    const idle = () => !input.value.trim() && !kind.value && !date.value && !tagField.value.trim();
+
+    function saveHistory(update) {
+      const version = ++historyVersion;
+      history = update(history);
+      historyWrites = historyWrites.then(async()=>{
+        await historyReady;
+        if (getOwner()!==owner) return;
+        storedHistory = update(storedHistory);
+        await historyStore.save(historyKey,storedHistory);
+        if (live() && version===historyVersion) {history=storedHistory;if (idle()) render();}
+      }).catch(()=>{});
+    }
+
+    function saveQuery() {
+      const query = searchQuery(input.value);
+      if (query) saveHistory(value=>({...value,queries:remember(value.queries,query)}));
+    }
+
+    function row(note,query,where) {
+      const hit = searchHit(note,query);
+      const node = button('',()=>void openNote(note,where));
+      node.className = 'mac-search-hit';
+      const kindLabel = kinds[noteKind(note)];
+      const stamp = recordDate(note) ? desktopTimestamp(recordDate(note)) : '';
+      node.append(highlighted('strong',hit.title,query));
+      if (hit.excerpt) node.append(highlighted('span',hit.excerpt,query));
+      node.append(element('small',[hit.transcript?'Transcript':'',kindLabel,stamp].filter(Boolean).join(' · ')));
+      return node;
+    }
+
+    function mergedRows() {
+      const combined = new Map(loaded);
+      for (const note of cached) {
+        if (remoteReady && !pending(note)) continue;
+        const previous = combined.get(note.id)?.note;
+        if (!previous || pending(note) || previous.version<note.version) {
+          const isLocal = !account || deviceOnly || pending(note);
+          combined.set(note.id,{note,where:isLocal?'local':'remote'});
+        }
+      }
+      return [...combined.values()].sort((a,b)=>(Date.parse(recordDate(b.note))||0)-(Date.parse(recordDate(a.note))||0));
+    }
+
+    function render() {
+      if (!live()) return;
+      const top = results.scrollTop;
+      const focused = results.contains(document.activeElement);
+      clear.hidden = !input.value;
+      reset.hidden = !kind.value && !date.value && !tagField.value.trim();
+      const next = document.createDocumentFragment();
+      let message = '';
+      status.replaceChildren();
+      if (idle()) {
+        const recent = history.opened.map(id=>recentNotes.get(id)).filter(Boolean);
+        if (recent.length) next.append(element('h3','Recently opened'),...recent.map(({note,where})=>row(note,'',where)));
+        if (history.queries.length) {
+          next.append(element('h3','Recent searches'));
+          for (const query of history.queries) next.append(button(query,()=>{input.value=query;input.focus();start(true);}));
+        }
+        if (history.opened.length || history.queries.length) {
+          next.append(button('Clear search history',()=>{saveHistory(initialHistory);recentNotes.clear();render();input.focus();}));
+        }
+      } else if (!filter) {
+        message = 'Enter a complete tag path.';
+      } else {
+        const rows = mergedRows();
+        next.append(...rows.slice(0,localCount).map(({note,where})=>row(note,filter.query,where)));
+        if (busy) message = source==='remote'?'Searching account notes…':'Searching this Mac…';
+        else if (deviceOnly) message = rows.length || cursor ? 'Showing notes cached on this Mac.' : 'No matching notes cached on this Mac.';
+        else if (!rows.length && !cursor && !failed) message = 'No matching notes.';
+        if (failed) {
+          if (!message) message = 'Search could not continue.';
+          status.append(button('Retry search',()=>void load(source,cursor)));
+        } else if (deviceOnly && !busy) {
+          status.append(button('Search all account notes',()=>start(true)));
+        }
+        if (!busy && !failed && (cursor || rows.length>localCount)) {
+          status.append(button('More results',()=>{
+            if (rows.length>localCount) {localCount+=60;render();}
+            else void load(source,cursor);
+          }));
+        }
+      }
+      if (message) status.prepend(element('span',message));
+      if (focused && !reading) {
+        const label = document.activeElement.textContent;
+        results.replaceChildren(next);
+        ([...results.querySelectorAll('button')].find(item=>item.textContent===label) || input).focus({preventScroll:true});
+      } else results.replaceChildren(next);
+      results.scrollTop = top;
+    }
+
+    async function load(where,position = null) {
+      if (!live() || !filter) return;
+      const signal = current.request.signal;
+      const stillActive = () => live() && !signal.aborted;
+      source = where;
+      busy = true;
+      failed = false;
+      render();
+      try {
+        // Refine sparse account pages, leaving a manual continuation when needed.
+        for (let count=0; count<3; count++) {
+          const page = await withTimeout(signal,requestSignal=>(where==='remote'?remotePage:localPage)(filter,position,requestSignal));
+          if (!stillActive()) return;
+          if (where==='remote' && filter.tag && page.tag_scope!==filter.tag) throw Object.assign(new Error('Search tag scope changed.'),{status:409});
+          const next = page.next_cursor || null;
+          if (next && seen.has(next)) throw new Error('Search cursor was repeated.');
+          if (next) seen.add(next);
+          const pageMatches = searchRecords(page.records,filter,{serverScoped:true});
+          for (const note of pageMatches) loaded.set(note.id,{note,where});
+          if (where==='remote') remoteReady = true;
+          cursor = next;
+          if (pageMatches.length || !next) break;
+          position = next;
+        }
+      } catch (error) {
+        if (!stillActive()) return;
+        if (where==='remote' && !cursor && (!errorStatus(error) || errorStatus(error)>=500)) {
+          deviceOnly = true;
+          return load('local');
+        }
+        failed = true;
+        if (where==='local' && errorStatus(error)===409) {
+          cursor = null;
+          loaded.clear();
+          seen.clear();
+        }
+      }
+      if (stillActive()) {busy=false;render();}
+    }
+
+    function start(immediate = false) {
+      clearTimeout(current.timer);
+      current.request?.abort();
+      current.request = new AbortController();
+      cursor = null;
+      seen = new Set();
+      loaded = new Map();
+      cached = [];
+      localCount = 60;
+      deviceOnly = failed = busy = remoteReady = false;
+      source = account?'remote':'local';
+      results.scrollTop = 0;
+      const tagText = tagField.value.startsWith('#') ? tagField.value : tagField.value.trim();
+      const normalized = normalizeTag(tagText);
+      filter = tagText && !normalized ? null : {
+        query:searchQuery(input.value),kind:kind.value,tag:normalized || '',cutoff:dateCutoff(Number(date.value)),
+      };
+      if (!idle() && filter) {
+        cached = searchRecords(getCached().filter(note=>!note.remoteDeleted || pending(note)),filter);
+        busy = true;
+        if (source==='local') void load(source);
+        else {
+          const signal = current.request.signal;
+          void withTimeout(signal,requestSignal=>localPage(filter,null,requestSignal)).then(page=>{
+            if (!live() || signal.aborted || remoteReady || deviceOnly) return;
+            cached = page.records;
+            render();
+          }).catch(()=>{});
+          if (immediate) void load(source);
+          else current.timer = setTimeout(()=>void load(source),180);
+        }
+      }
+      render();
+    }
+
+    function showResults() {
+      reading = false;
+      readerRequest?.abort();
+      reader.hidden = true;
+      reader.replaceChildren();
+      shell.hidden = false;
+      input.focus({preventScroll:true});
+    }
+
+    function showOriginal(note,where,fromCache) {
+      const hit = searchHit(note,'');
+      if (fromCache) reader.append(element('small','Cached on this Mac'));
+      reader.append(element('h2',hit.title));
+      const words = element('div');
+      words.className = 'note-markdown';
+      if (transcriptBody(note)) reader.append(element('small','Derived transcript'));
+      words.innerHTML = markdown(note.text || '',{preserveLineBreaks:true});
+      reader.append(words);
+      for (const asset of note.assets || []) {
+        const url = assetURL(asset,note,where);
+        if (!url) continue;
+        const type = assetType(asset);
+        if (type.startsWith('image/')) {
+          const image = element('img');
+          image.alt = asset.filename || 'Original image';
+          image.src = url;
+          reader.append(image);
+        } else if (type.startsWith('audio/') || type.startsWith('video/')) {
+          const media = element(type.split('/')[0]);
+          media.src = url;
+          media.controls = true;
+          media.preload = 'none';
+          reader.append(media);
+        } else {
+          const link = element('a',asset.filename || 'Original attachment');
+          link.href = url;
+          link.download = '';
+          reader.append(link);
+        }
+      }
+      if (onReference && !fromCache && (where==='remote' || note.syncState==='synced')) {
+        const reference = button('Reference in conversation',async()=>{
+          reference.disabled = true;
+          const source = {record_id:note.id,version:note.version,quote:note.text,coordinate:transcriptBody(note)?'derived_transcript':'original_text'};
+          try {
+            await onReference(source);
+            if (live()) close(false);
+          } catch {
+            if (live()) {reference.disabled=false;reader.append(element('p','Could not reference this note.'));}
+          }
+        });
+        reader.append(reference);
+      }
+      const transcript = attachedTranscript(note);
+      if (transcript) {
+        const section = element('section');
+        section.append(element('h3','Transcript'),element('p',transcript));
+        reader.append(section);
+      }
+    }
+
+    async function openNote(note,where) {
+      saveQuery();
+      reading = true;
+      shell.hidden = true;
+      reader.hidden = false;
+      const back = button('Back to results',showResults);
+      const loading = element('p','Opening note…');
+      loading.setAttribute('role','status');
+      reader.replaceChildren(back,loading);
+      back.focus();
+      readerRequest = new AbortController();
+      const request = readerRequest;
+      try {
+        let verified, fromCache = false;
+        try { verified = await withTimeout(request.signal,signal=>readNote(note.id,where,signal)); }
+        catch (error) {
+          if (!request.signal.aborted && live() && where==='remote' && (!errorStatus(error) || errorStatus(error)>=500)) {
+            verified = await withTimeout(request.signal,signal=>readNote(note.id,'local',signal));
+            fromCache = true;
+          } else throw error;
+        }
+        if (!live() || request.signal.aborted) return;
+        if (verified?.id!==note.id) throw new Error('Note unavailable.');
+        loading.remove();
+        const verifiedWhere = fromCache?'local':where;
+        showOriginal(verified,verifiedWhere,fromCache);
+        recentNotes.set(note.id,{note:verified,where:verifiedWhere});
+        saveHistory(value=>({...value,opened:remember(value.opened,note.id)}));
+        render();
+      } catch (error) {
+        if (!live() || request.signal.aborted) return;
+        loading.textContent = [404,410].includes(errorStatus(error))?'This note is unavailable.':'Could not open this note.';
+        if (![404,410].includes(errorStatus(error))) reader.append(button('Retry opening note',()=>void openNote(note,where)));
+        else {
+          recentNotes.delete(note.id);
+          if (history.opened.includes(note.id)) saveHistory(value=>({...value,opened:value.opened.filter(id=>id!==note.id)}));
+          render();
+        }
+      }
+    }
+
+    async function loadHistory() {
+      await historyReady;
+      if (!live()) return;
+      await Promise.all(storedHistory.opened.map(async id=>{
+        let note, where = account?'remote':'local';
+        try {
+          note = await withTimeout(lifetime.signal,signal=>readNote(id,where,signal));
+        } catch (error) {
+          const isPending = errorStatus(error)===404 && getCached().some(record=>record.id===id && (record.pendingSync || record.syncState==='pending'));
+          if (!live() || where==='local' || (!isPending && errorStatus(error) && errorStatus(error)<500)) return;
+          where = 'local';
+          note = await withTimeout(lifetime.signal,signal=>readNote(id,where,signal)).catch(()=>null);
+        }
+        if (live() && storedHistory.opened.includes(id) && note?.id===id) {
+          recentNotes.set(id,{note,where});
+          if (idle()) render();
+        }
+      }));
+    }
+
+    tagField.value = tag || '';
+    clear.onclick = ()=>{input.value='';input.focus();start();};
+    reset.onclick = ()=>{kind.value=date.value=tagField.value='';input.focus();start(true);};
+    dialog.querySelector('[data-search-close]').onclick = ()=>close();
+    input.oninput = event=>{if(!event.isComposing) start();};
+    input.oncompositionend = ()=>start();
+    kind.onchange = date.onchange = ()=>start(true);
+    tagField.oninput = event=>{if(!event.isComposing) start();};
+    tagField.oncompositionend = ()=>start();
+    dialog.oncancel = event=>{event.preventDefault();if (reading) showResults();else close();};
+    dialog.onkeydown = event=>{
+      if (event.isComposing) return;
+      event.stopPropagation();
+      if (event.key==='Enter' && (event.target===input || event.target===tagField)) {
+        event.preventDefault();
+        saveQuery();
+        start(true);
+      }
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+    input.focus();
+    let cacheRevision = getCacheRevision();
+    current.reconcile = ()=>{
+      const revision = getCacheRevision();
+      if (revision===cacheRevision) return;
+      cacheRevision = revision;
+      if (!idle()) start();
+    };
+    start(true);
+    void loadHistory();
+  }
+
+  return {open,close,reconcile(){if (session && session.owner!==getOwner()) close(false);else session?.reconcile();}};
+}
