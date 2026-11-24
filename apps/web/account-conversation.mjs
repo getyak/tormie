@@ -268,7 +268,13 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     root.replaceChildren(); root.classList.add('account-conversation'); root.setAttribute('aria-label','Account conversation');
     const heading = node('header',undefined,'account-conversation-heading');
     ui.avatar = button('T',runAction(()=>onAgentSpace({agentID})), 'conversation-agent-avatar');ui.avatar.setAttribute('aria-label','Open Tormie Agent space');
-    if(onBack){const back=button('Back to notes',runAction(onBack),'conversation-back');back.setAttribute('aria-label','Back to notes');back.title='Back to notes';back.innerHTML=icon('left',18);heading.append(back);}
+    if(onBack){
+      const label=contextBar?'Back to note':'Back to notes';
+      const back=button(label,runAction(onBack),'conversation-back');
+      back.setAttribute('aria-label',label);back.title=label;back.innerHTML=icon('left',18);
+      if(contextBar)back.classList.add('conversation-icon-control');
+      heading.append(back);
+    }
     ui.title = node('h2','With Tormie');
     const headerControls=node('div',undefined,'account-conversation-actions');
     if(headerActions)headerControls.append(headerActions);
@@ -277,7 +283,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(contextBar){
       const identity=node('div',undefined,'discussion-identity');
       ui.agentName=node('span','Tormie');
-      identity.append(ui.title,ui.agentName);
+      identity.append(ui.agentName,ui.title);
       heading.append(ui.avatar,identity,headerControls);
     }else heading.append(ui.avatar,ui.title,headerControls);
     ui.selectBar = node('div',undefined,'conversation-selection');
@@ -305,8 +311,11 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const attachmentPanel=node('div',undefined,'conversation-attachment-panel');
     ui.media = node('div',undefined,'conversation-media');attachmentPanel.append(ui.media);ui.attachments.append(ui.attachmentsLabel,attachmentPanel);mountCapture();
     const options = node('div',undefined,'conversation-send-options');
-    const askLabel = node('label'); ui.ask = node('input'); ui.ask.type='checkbox'; ui.ask.checked = capability('ai') !== false; ui.askText=document.createTextNode('Ask Tormie to reply');askLabel.append(ui.ask,ui.askText); options.append(askLabel);
-    ui.replyAvailability=node('small');options.append(ui.replyAvailability);
+    const askLabel = node('label'); ui.ask = node('input'); ui.ask.type='checkbox'; ui.ask.checked = capability('ai') !== false;
+    ui.askText=document.createTextNode(contextBar?'AI reply':'Ask Tormie to reply');
+    askLabel.append(ui.ask,ui.askText); options.append(askLabel);
+    ui.replyAvailability=node('small',undefined,contextBar?'discussion-reply-availability':undefined);
+    if(!contextBar)options.append(ui.replyAvailability);
     ui.ask.addEventListener('change',()=>{if(!current())return;composer.replyPreferences||={};composer.replyPreferences[agentID]=ui.ask.checked;composer.prepared=null;edited();});
     if(capability('vision')){const visionLabel=node('label',undefined,'conversation-vision-option');ui.vision=node('input');ui.vision.type='checkbox';visionLabel.append(ui.vision,document.createTextNode('Let Tormie inspect these attached images'));ui.media.after(visionLabel);}
     const actions = node('div',undefined,'conversation-composer-actions');
@@ -315,9 +324,10 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     ui.emoji = node('div',undefined,'conversation-emoji');ui.emoji.hidden=true;ui.emoji.setAttribute('aria-label','Insert emoji');
     for(const emoji of EMOJI)ui.emoji.append(button(emoji,()=>insertEmoji(emoji)));
     ui.send = node('button','Send','solid-button');ui.send.type='submit';ui.send.disabled=true;
+    if(contextBar)iconControl(ui.send,'send','Send');
     actions.append(ui.attachments,ui.emojiToggle,options,ui.send);
     ui.status=node('p','', 'conversation-status');ui.status.setAttribute('role','status');
-    ui.fields=node('fieldset',undefined,'conversation-fields');ui.fields.append(ui.contexts,label,ui.input,actions,ui.emoji);ui.form.append(ui.fields,ui.status);
+    ui.fields=node('fieldset',undefined,'conversation-fields');ui.fields.append(ui.contexts,label,ui.input,actions,ui.emoji);ui.form.append(ui.fields,...(contextBar?[ui.replyAvailability]:[]),ui.status);
     ui.form.addEventListener('submit',event=>{event.preventDefault();runAction(send)();});
     root.append(heading,...(contextBar?[contextBar]:[]),ui.selectBar,ui.scroller,ui.delivery,ui.recovery,ui.form);renderMessages();renderContexts();resizeInput();updateReplyAvailability();
   }
@@ -601,7 +611,10 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     }finally{if(current(owner,token)){sending=false;ui.fields.disabled=false;ui.input.disabled=false;updateSendAvailability();ui.input.focus();}}
   }
   function updateAgentIdentity(){
-    ui.title.textContent=target?.title||'With '+agentName;if(ui.agentName)ui.agentName.textContent=agentName;ui.avatar.innerHTML=agentPortrait(selectedContact()||{id:agentID,name:agentName});ui.avatar.setAttribute('aria-label','Open '+agentName+' Agent space');ui.input.placeholder='Write to '+agentName+'…';ui.askText.textContent='Ask '+agentName+' to reply';updateReplyAvailability();
+    ui.title.textContent=target?.title||'With '+agentName;if(ui.agentName)ui.agentName.textContent=agentName;ui.avatar.innerHTML=agentPortrait(selectedContact()||{id:agentID,name:agentName});ui.avatar.setAttribute('aria-label','Open '+agentName+' Agent space');ui.input.placeholder='Write to '+agentName+'…';const ask='Ask '+agentName+' to reply';
+    if(contextBar)ui.ask.parentElement.title=ask;
+    else ui.askText.textContent=ask;
+    updateReplyAvailability();
   }
   async function selectAgent(agent){
     if(!current())return;

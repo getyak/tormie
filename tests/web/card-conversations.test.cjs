@@ -74,7 +74,7 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   await page.locator('.conversation-media').getByText('synthetic.txt',{exact:true}).waitFor();await back();
   await discuss(record.id);assert.equal(await message.inputValue(),'First draft');
   assert.equal(writes.filter(url=>/\/(messages|conversations|agent\/run)$/.test(url)).length,0);assert.equal(providerCalls,1);
-  await page.getByLabel('Ask Tormie to reply',{exact:true}).uncheck();
+  await page.getByLabel('AI reply',{exact:true}).uncheck();
   await page.getByRole('button',{name:'Send',exact:true}).click();
   await page.getByText('Message saved to your account.',{exact:true}).waitFor();
   const row=app.store.db.prepare('SELECT conversation_id FROM messages WHERE text=?').get('First draft');
@@ -310,7 +310,7 @@ test('provisional card requires explicit Send after IME confirmation and a delet
  await f.back();assert.equal(f.writes.length,0);assert.equal(f.app.store.db.prepare("SELECT count(*) n FROM runs").get().n,0);
  // A visible editor is still read-only while contact discovery restores its draft.
  await f.page.route('**/api/v1/*agents',async route=>{await new Promise(resolve=>setTimeout(resolve,200));await route.continue();});
- await f.discuss();assert.equal(await f.msg.inputValue(),'未完成');await f.page.getByLabel('Ask Tormie to reply').uncheck();
+ await f.discuss();assert.equal(await f.msg.inputValue(),'未完成');await f.page.getByLabel('AI reply',{exact:true}).uncheck();
  await send.click();await f.page.locator('[data-account-messages]').getByText('未完成',{exact:true}).waitFor();assert.equal(f.writes.length,1);assert.equal(await send.isDisabled(),true);
  await f.back();await f.request('/records/'+f.a.id,'DELETE',{expected_version:1});
  await f.page.locator('[data-card-nav=conversation]').click();
