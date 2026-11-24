@@ -42,7 +42,7 @@
 }
 [data-style="terracotta"] .share-style-sample { text-align: center; }
 [data-style="botanical"] .share-style-sample-text { background: var(--share-marker); }
-[data-style="journal"] .share-style-sample-text { border-inline-start: 1px solid var(--share-accent); padding-inline-start: 3px; }
+[data-style="journal"] .share-style-sample { border-block-start-color: var(--share-accent); }
 .share-style[aria-pressed="true"] { color: #282d29; }
 .share-style[aria-pressed="true"] .share-style-sample { outline: 1px solid #677661; outline-offset: 4px; }
 .share-style[aria-pressed="true"] > span:last-child { font-weight: 500; }

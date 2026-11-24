@@ -83,6 +83,44 @@ test('Mac copies the current rendered page from the share footer and reports the
   assert.equal(await copy.isDisabled(), true);
 });
 
+test('Mac forwards the compact Margin preview to copy, save and share', async t => {
+  const { page } = await macSharing(t);
+  const text = '雨停了。 The rain stopped.';
+  await page.evaluate(async source => {
+    const { createMacSharing } = await import('/sharing.mjs');
+    window.marginExports = [];
+    createMacSharing({
+      getIdentity: () => ({ origin: location.origin, userId: 'synthetic-owner', generation: 1 }),
+      nativeRequest: async (kind, payload) => {
+        window.marginExports.push({ kind, ...payload });
+        return { ok: true };
+      },
+    }).shareNote({ text: source });
+  }, text);
+  const studio = await customizeSharing(page);
+  await studio.getByRole('button', { name: 'Margin style', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[data-share]').disabled);
+  assert.equal(await studio.locator('pre').textContent(), text);
+  const preview = await studio.locator('canvas').evaluate(canvas => canvas.toDataURL().split(',')[1]);
+  const bytes = Buffer.from(preview, 'base64');
+  assert.equal(bytes.readUInt32BE(20), 720);
+
+  await studio.locator('[data-copy-image]').click();
+  await page.waitForFunction(() => document.querySelector('[data-copy-image]').textContent === 'Copied');
+  await studio.locator('.share-export-options > summary').click();
+  await studio.locator('[data-save]').click();
+  await studio.locator('[data-share]').click();
+  await page.waitForFunction(() => window.marginExports.length === 3);
+  const exports = await page.evaluate(() => window.marginExports);
+  assert.deepEqual(exports, ['copyShareCard', 'saveShareCard', 'shareCard'].map(kind => ({
+    kind, filename: 'Tormie-001.png', pngBase64: preview,
+  })));
+  if (process.env.TORMIE_SHARE_EVIDENCE) {
+    await mkdir(process.env.TORMIE_SHARE_EVIDENCE, { recursive: true });
+    await writeFile(path.join(process.env.TORMIE_SHARE_EVIDENCE, 'margin-compact-mac.png'), bytes);
+  }
+});
+
 test('Mac original export preserves opaque bytes and rejects a late account handoff',async t=>{
   const {page}=await macSharing(t);
   const result=await page.evaluate(async()=>{
