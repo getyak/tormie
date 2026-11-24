@@ -290,7 +290,7 @@ export function createConversationWorkspace(options) {
   async function workView(row){
     const token=serial,fromNote=!!selection.noteResult;
     const preview=selection.noteResult?.preview||
-      (discussionSource?.record_id===row.record_id&&discussionSource.version===row.version?discussionSource.preview:null);
+      (discussionSource?.record_id===row.record_id&&discussionSource.version===row.version&&(!row.coordinate||row.coordinate===discussionSource.coordinate)?discussionSource.preview:null);
     const result=options.source==='web'&&cardPane?{row,source:noteResultSource(row.version,preview)}:null;
     if(result){
       panel.dataset.resultOrigin=fromNote?'notes':'discussion';
@@ -537,7 +537,12 @@ export function createConversationWorkspace(options) {
     const sharedDaily=options.capabilities?.shared_agent_conversation===true && !target.draftScope && !target.cardContext && !target.prepareTopic;
     await chat.open(sharedDaily?(value.agentID?{agentID:value.agentID}:{}):{agentID:conversation?.agent_id||agentID});
     assertLive(token);
-    if(value.quoteFromResult)await chat.quote(value.quoteFromResult);
+    if(value.quoteFromResult){
+      await chat.quote(value.quoteFromResult);
+      assertLive(token);
+      await drafts.save(remembered,value.daily?{daily:true}:{conversationID:target.conversationID,agentID});
+      assertLive(token);
+    }
     if(value.work)await workView(value.work);
     if(value.recoveryItem)showPanel(element('h3','Retained message'),
       button('Restore words and attachments',async()=>{await chat.recover(value.recoveryItem);closePanel({toComposer:true});}));

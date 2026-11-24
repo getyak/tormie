@@ -55,7 +55,11 @@ test('a desktop note reply opens with its source and returns directly to the sam
  assert.equal(await result.evaluate(button=>document.activeElement===button),true);
  await result.click();
  await pane.getByRole('button',{name:'Continue in conversation',exact:true}).click();
- await page.locator('.web-conversations-page .conversation-reply-context').getByText('Synthetic completed reply',{exact:true}).waitFor();
+ const quote=page.locator('.web-conversations-page .conversation-reply-context').getByText('Synthetic completed reply',{exact:true});
+ await quote.waitFor();
+ await page.locator('#sidebar-nav-records').click();
+ await page.locator('#sidebar-nav-conversation').click();
+ await quote.waitFor();
  assert.equal(calls.filter(call=>call.method==='POST').length,0);
 });
 
