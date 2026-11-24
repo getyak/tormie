@@ -13,6 +13,12 @@ export function createInlineCardEditor({
   const field=draft=>draft.host?.querySelector('textarea');
   const canSaveContent=draft=>!!draft.media?.attachments().length
     || (draft.text!==draft.original&&(!!draft.text.trim()||!!getRecord(draft.id)?.assets?.length));
+  function canCloseUnchanged(draft){
+    if(draft.loading||draft.restoreError||draft.pasting||draft.text!==draft.original||draft.media?.attachments().length)return false;
+    const record=getRecord(draft.id);
+    return !!record&&!record.inlineUnavailable&&!record.remoteDeleted&&!record.pendingEdit
+      &&record.version===draft.expectedVersion&&record.text===draft.text;
+  }
   async function saveWithMedia(draft,record,text,version) {
     const {request,getIdentity:mediaIdentity,canSave}=draft.mediaOptions;
     if(!canSave())throw Error('Adding attachments to an existing note is unavailable on this service. Your draft is kept.');
@@ -109,17 +115,26 @@ export function createInlineCardEditor({
     input.value=draft.text;
     input.addEventListener('input',()=>change(draft));
     input.addEventListener('compositionstart',()=>draft.composing=true);
-    input.addEventListener('compositionend',()=>{
+    let compositionEndedAt=-Infinity;
+    input.addEventListener('compositionend',event=>{
       draft.composing=false;
+      compositionEndedAt=event.timeStamp;
       change(draft);
     }
     );
     input.addEventListener('keydown',event=>{
       if(event.isComposing||draft.composing||event.keyCode===229)return;
-      if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){
+      if(event.key==='Enter'){
+        const saveShortcut=event.metaKey||event.ctrlKey;
+        // Safari can dispatch the IME confirmation Enter just after compositionend.
+        const sinceComposition=event.timeStamp-compositionEndedAt;
+        const recentlyComposed=sinceComposition>=0&&sinceComposition<50;
+        const closeUnchanged=!saveShortcut&&!event.shiftKey&&!event.altKey&&!recentlyComposed&&canCloseUnchanged(draft);
+        if(!saveShortcut&&!closeUnchanged)return;
         event.preventDefault();
         event.stopPropagation();
-        void save(draft);
+        if(closeUnchanged)void cancel(draft);
+        else void save(draft);
       }
       else if(event.key==='Escape'){
         event.preventDefault();
