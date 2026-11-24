@@ -6,20 +6,22 @@ function continueNumberedList(input) {
   if (input.readOnly || caret !== selectionEnd || (caret < value.length && value[caret] !== '\n')) return false;
 
   const lineStart = caret === 0 ? 0 : value.lastIndexOf('\n', caret - 1) + 1;
-  const match = /^([ \t]*)(\d{1,9})([.)])(?:[ \t]+(.*))?$/.exec(value.slice(lineStart, caret));
+  const match = /^([ \t]*)(\d{1,9})([.)])[ \t]+(.*)$/.exec(value.slice(lineStart, caret));
   if (!match) return false;
 
   const [, indent, number, marker, content] = match;
-  const empty = !content?.trim();
+  const empty = !content.trim();
   const next = String(Number(number) + 1).padStart(number.length, '0');
-  const line = value.slice(0, lineStart).split('\n').length - 1;
-  if ((!empty && next.length > 9) || !hasOrderedListItemAtLine(value, line)) return false;
+  const lines = value.slice(0, lineStart).split('\n');
+  if ((!empty && next.length > 9) || !hasOrderedListItemAtLine(value, lines.length - 1)) return false;
 
   const from = empty ? lineStart : caret;
-  const replacement = empty ? '' : '\n' + indent + next + marker + ' ';
+  let replacement = '\n' + indent + next + marker + ' ';
+  // Markdown needs a blank line before the next paragraph can leave the list.
+  if (empty) replacement = lines.at(-2)?.trim() ? '\n' : '';
   input.setSelectionRange(from, caret);
   // Use the same native text insertion as the format toolbar to retain undo.
-  if (!document.execCommand(empty ? 'delete' : 'insertText', false, replacement)) {
+  if (!document.execCommand(replacement ? 'insertText' : 'delete', false, replacement)) {
     input.setRangeText(replacement, from, caret, 'end');
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }

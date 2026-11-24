@@ -74,12 +74,13 @@ test('Return continues a saved numbered list in a shared inline edit and exits a
   await edit.press('Enter');
   assert.equal(await edit.inputValue(), original + '\n2. 第二项\n3. ');
   await edit.press('Enter');
-  assert.equal(await edit.inputValue(), original + '\n2. 第二项\n');
+  assert.equal(await edit.inputValue(), original + '\n2. 第二项\n\n');
   await page.keyboard.insertText('Synthetic next paragraph');
   assert.equal(calls.filter(call => call.method === 'PATCH' && call.endpoint.startsWith('/records/')).length, 0);
   await edit.press('Meta+Enter');
   await edit.waitFor({state: 'detached'});
-  assert.equal(records[0].text, original + '\n2. 第二项\nSynthetic next paragraph');
+  assert.equal(records[0].text, original + '\n2. 第二项\n\nSynthetic next paragraph');
+  assert.equal(await card.locator('.record-body > p').last().textContent(), 'Synthetic next paragraph');
 });
 
 test('inline list Return preserves indentation, plain code lines, and IME confirmation', async t => {
@@ -100,6 +101,10 @@ test('inline list Return preserves indentation, plain code lines, and IME confir
   await edit.fill(code);
   await edit.press('Enter');
   assert.equal(await edit.inputValue(), code + '\n');
+
+  await edit.fill('2026.');
+  await edit.press('Enter');
+  assert.equal(await edit.inputValue(), '2026.\n');
 
   await edit.fill(original);
   const confirmationReachedInput = await edit.evaluate(input => {
