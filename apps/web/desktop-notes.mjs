@@ -110,7 +110,7 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
   photo.onload=()=>{
    if(!active())return;
    setState('ready');
-   onPreviewReady?.(selection.trigger);
+   if(selection.trigger?.dataset.asset===photos[index].key)onPreviewReady?.(selection.trigger);
   };
   photo.onerror=()=>{
    if(!active())return;
