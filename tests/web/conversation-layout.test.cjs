@@ -97,8 +97,9 @@ for(const engine of [chromium,webkit]){
   const inspector=pane.getByRole('complementary',{name:'Agent space',exact:true});
   await inspector.getByRole('heading',{name:'Agent space',exact:true}).waitFor();
   assert.equal(await message.isVisible(),false);
-  for(const width of [1150,390]){
+  for(const [width,layout] of [[1150,'split'],[390,'stacked']]){
    await page.setViewportSize({width,height:740});
+   await pane.and(page.locator('[data-card-discussion-layout="'+layout+'"]')).waitFor();
    const [frame,view]=await Promise.all([pane.boundingBox(),inspector.boundingBox()]);
    assert.ok(Math.abs(view.width-frame.width)<=1);
    assert.ok(Math.abs(view.x-frame.x)<=1);
