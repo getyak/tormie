@@ -133,11 +133,10 @@ def install_runner(root, cached_archive):
 
 
 def runner_environment(root, args, attempt):
-    for path in ("home", "tmp"):
-        (root / path).mkdir(mode=0o700)
+    (root / "tmp").mkdir(mode=0o700)
     cache = args.cache_dir or root / "cache"
     cache.mkdir(mode=0o700, exist_ok=True)
-    for path in ("node", "npm", "playwright"):
+    for path in ("node", "npm"):
         (cache / path).mkdir(mode=0o700, exist_ok=True)
     policy = root / "policy.json"
     policy.write_text(json.dumps({
@@ -152,14 +151,18 @@ def runner_environment(root, args, attempt):
         '#!/bin/bash\nset -eu\ntest "${GITHUB_JOB:-}" = check\n'
         'exec "$CI_POLICY_PYTHON" "$CI_POLICY_GUARD" --policy "$CI_POLICY_PATH"\n')
     hook.chmod(0o700)
-    tools = Path.home() / ".local" / "bin"
+    mac_home = Path.home()
+    tools = mac_home / ".local" / "bin"
+    browser_cache = args.browser_cache or mac_home / "Library" / "Caches" / "ms-playwright"
     return {
         "PATH": f"{tools}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-        "HOME": str(root / "home"), "TMPDIR": str(root / "tmp") + "/",
+        "HOME": str(mac_home), "TMPDIR": str(root / "tmp") + "/",
+        "GIT_CONFIG_GLOBAL": "/dev/null", "npm_config_userconfig": "/dev/null",
+        "TORMIE_LOCAL_CI_USE_INSTALLED_CHROMIUM": "1",
         "RUNNER_TOOL_CACHE": str(cache / "node"),
         "npm_config_cache": str(cache / "npm"),
         "npm_config_prefer_offline": "true",
-        "PLAYWRIGHT_BROWSERS_PATH": str(cache / "playwright"),
+        "PLAYWRIGHT_BROWSERS_PATH": str(browser_cache),
         "ACTIONS_RUNNER_HOOK_JOB_STARTED": str(hook),
         "CI_POLICY_PYTHON": sys.executable, "CI_POLICY_GUARD": str(guard),
         "CI_POLICY_PATH": str(policy),
@@ -307,7 +310,7 @@ def run_check(args, artifact):
                 gh("api", "--method", "POST", f"{API}/actions/runs/{args.run}/rerun")
                 process = subprocess.Popen(
                     [str(runner / "bin" / "Runner.Listener"), "run"], cwd=runner, env=env,
-                    stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                    stdout=log, stderr=subprocess.STDOUT, start_new_session=True, umask=0o022)
                 job = wait_for_job(args.run, attempt, label, process, args.timeout)
                 completed_job = True
                 verify_workflow_result(args.run, attempt, job["conclusion"])
@@ -345,6 +348,8 @@ def main():
     parser.add_argument("--workflow-sha", required=True)
     parser.add_argument("--runner-archive", type=Path,
                         help="Reuse an official archive after verifying the current GitHub checksum.")
+    parser.add_argument("--browser-cache", type=lambda path: Path(path).resolve(),
+                        help="Read an existing trusted Playwright browser installation.")
     parser.add_argument("--cache-dir", type=Path,
                         help="Owner-controlled tool cache in a registered external artifact.")
     parser.add_argument("--timeout", type=int, default=2100)
