@@ -161,6 +161,7 @@ test('attached photos stay compact while writing and remain visible while editin
  });
  assert.deepEqual(place,['','Synthetic City · North District']);
  await card.getByRole('button',{name:'Cancel editing',exact:true}).click();
+ await card.hover();
  await card.getByRole('button',{name:'Share card',exact:true}).click();
  const studio=page.locator('.share-studio');
  await studio.waitFor();

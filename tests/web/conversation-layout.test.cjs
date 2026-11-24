@@ -34,9 +34,20 @@ async function openAgent(page){
 for(const engine of [chromium,webkit]){
  test(`${engine.name()}: a note discussion keeps Notes selected and its editor mounted`,async t=>{
   const {page,capture}=await fixture(t,engine);await capture.fill('Synthetic note before card discussion');
-  const insight=page.getByRole('button',{name:'Discuss with AI',exact:true}).first();
+  const card=page.locator('[data-record]').first();
+  const insight=card.getByRole('button',{name:'Discuss with AI',exact:true});
+  const share=card.getByRole('button',{name:'Share card',exact:true});
+  const opacity=locator=>locator.evaluate(node=>getComputedStyle(node).opacity);
   assert.equal((await insight.innerText()).trim(),'');
+  assert.equal((await share.innerText()).trim(),'');
+  await page.mouse.move(0,0);
+  assert.deepEqual(await Promise.all([opacity(insight),opacity(share)]),['0','0']);
+  await card.hover();
+  assert.deepEqual(await Promise.all([opacity(insight),opacity(share)]),['1','1']);
+  await page.mouse.move(0,0);
+  await page.keyboard.press('Tab');
   await insight.focus();
+  assert.deepEqual(await Promise.all([opacity(insight),opacity(share)]),['1','1']);
   await page.keyboard.press('Enter');
   await page.getByRole('heading',{name:'Discuss note',exact:true}).waitFor();
   assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'page');

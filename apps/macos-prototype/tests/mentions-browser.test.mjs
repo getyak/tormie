@@ -124,7 +124,10 @@ test('Settings separates interface and reply language, recovers a failed save, a
   assert.equal(await language.inputValue(),'zh-Hans');assert.equal(await language.isDisabled(),false);
   await language.selectOption('en');await page.locator('.settings-save-state').getByText('Saved',{exact:true}).waitFor();
   await page.reload();await page.getByRole('button',{name:'Open Settings',exact:true}).click();assert.equal(await language.inputValue(),'en');
-  await page.keyboard.press('Escape');await page.locator('[data-action="card-insight"][data-id="note-1"]').click();
+  await page.keyboard.press('Escape');
+  const card=page.locator('[data-record="note-1"]');
+  await card.hover();
+  await card.getByRole('button',{name:'Discuss with AI',exact:true}).click();
   await page.locator('#discussion-actions').click();await page.getByRole('button',{name:'Invite another',exact:true}).click();
   await page.locator('[data-action="invite-agent"][data-id="tormie"]').click();
   await page.locator('.reply-state').waitFor();assert.equal(f.invitations.length,1);assert.equal(f.invitations[0].expectedVersion,1);

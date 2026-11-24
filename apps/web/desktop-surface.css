@@ -31,12 +31,15 @@
 :is(.desktop-surface,#application.desktop-surface) .record { background:var(--desktop-paper); border:0; border-radius:17px; padding:14px 20px 16px; color:var(--desktop-ink); box-shadow:none; }
 :is(.desktop-surface,#application.desktop-surface) .record-top { display:flex; align-items:center; gap:10px; min-height:27px; margin-bottom:7px; }
 :is(.desktop-surface,#application.desktop-surface) .record-top time { color:#8a9580; font-size:12px; font-weight:400; line-height:1.5; font-variant-numeric:tabular-nums; }
-:is(.desktop-surface,#application.desktop-surface) .record-actions { display:flex; align-items:center; gap:5px; margin-left:auto; }
+:is(.desktop-surface,#application.desktop-surface) .record-actions { display:flex; align-items:center; gap:2px; margin-left:auto; }
 :is(.desktop-surface,#application.desktop-surface) .record-actions button { display:grid; place-items:center; width:27px; height:27px; padding:0; border:0; background:transparent; border-radius:7px; color:#7d8d70; }
 :is(.desktop-surface,#application.desktop-surface) .record-actions button:hover { color:#455c34; background:#edf2e8; }
-:is(.desktop-surface,#application.desktop-surface) .record-actions > .record-share {
-  display:inline-flex; align-items:center; justify-content:center; gap:5px;
-  width:auto; padding-inline:8px; font-size:12px; font-weight:550;
+:is(.desktop-surface,#application.desktop-surface) .record-actions > :is(.record-insight,.record-share,[data-desktop-menu],[data-action="record-menu"]) svg { width:16px; height:16px; }
+/* Keep action positions stable when quick actions appear. */
+:is(.desktop-surface,#application.desktop-surface) .record-actions > :is(.record-insight,.record-share) { opacity:0; pointer-events:none; }
+:is(.desktop-surface,#application.desktop-surface) .record:is(:focus-visible,:has(:focus-visible)) .record-actions > :is(.record-insight,.record-share) { opacity:1; pointer-events:auto; }
+@media (hover:hover) {
+  :is(.desktop-surface,#application.desktop-surface) .record:hover .record-actions > :is(.record-insight,.record-share) { opacity:1; pointer-events:auto; }
 }
 /* Keep the focus indicator inside the clipped Notes viewport. */
 :is(.desktop-surface,#application.desktop-surface) :is(.record[data-record],.record-scroll,#recordScroller):focus:not(:focus-visible) { outline:none; }

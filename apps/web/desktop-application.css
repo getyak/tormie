@@ -258,11 +258,6 @@
   color:var(--secondary);
   opacity:1;
 }
-:is(#app,#application).common-desktop-root .record-actions > .record-insight {
-  display:grid;
-  place-items:center;
-  color:var(--accent);
-}
 :is(#app,#application).common-desktop-root .record-work { margin-top:16px; padding:10px 0 2px 14px; border-left:2px solid #dce4d8; }
 :is(#app,#application).common-desktop-root .record-work > button {
   display:block;
