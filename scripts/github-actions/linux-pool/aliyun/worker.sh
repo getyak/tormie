@@ -3,7 +3,11 @@ set -euo pipefail
 [[ $(id -un) == getyak-ci ]]
 export XDG_RUNTIME_DIR=/run/getyak-ci
 cd /var/lib/getyak-ci
-podman=(/usr/bin/podman --cgroup-manager=cgroupfs)
+old_podman=(/usr/bin/podman --cgroup-manager=cgroupfs)
+storage=/var/lib/getyak-ci/storage
+export TMPDIR=$storage/tmp
+podman=("${old_podman[@]}" --root "$storage/containers" --runroot "$XDG_RUNTIME_DIR/storage"
+        --storage-driver overlay --storage-opt overlay.mount_program=/usr/bin/fuse-overlayfs)
 network=slirp4netns:allow_host_loopback=false,enable_ipv6=false
 image=localhost/getyak-ci:ubuntu24-x64
 if [[ $1 == probe || $1 == job ]]; then
@@ -11,6 +15,14 @@ if [[ $1 == probe || $1 == job ]]; then
     [[ $image =~ ^sha256:[a-f0-9]{64}$ ]]
 fi
 case "$1" in
+    migrate)
+        pinned=$(cat /opt/getyak-ci/image.id)
+        [[ $pinned =~ ^sha256:[a-f0-9]{64}$ ]]
+        if ! "${podman[@]}" image exists "$pinned"; then
+            "${old_podman[@]}" save --format oci-archive "$pinned" | "${podman[@]}" load
+        fi
+        "${podman[@]}" tag "$pinned" "$image"
+        ;;
     identify)
         exec "${podman[@]}" image inspect --format '{{.Id}}' "$image"
         ;;
@@ -53,10 +65,26 @@ for endpoint in sys.argv[1:]:
             ' bash "${@:2}"
         ;;
     job)
+        case "$2" in
+            getyak/roamorrow)
+                cache=/opt/getyak-ci/gitleaks_8.30.1_linux_x64.tar.gz
+                digest=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+                printf '%s  %s\n' "$digest" "$cache" | sha256sum --check --status
+                options=(--volume "$cache:/opt/gha-cache/${cache##*/}:ro")
+                ;;
+            getyak/leafhour)
+                tool_cache=/opt/getyak-ci/tool-cache
+                test -x "$tool_cache/node/22.23.5/x64/bin/node"
+                test -x "$tool_cache/go/1.25.14/x64/bin/go"
+                options=(--volume "$tool_cache:/opt/getyak-tools:ro" --env GOFLAGS=-p=2)
+                ;;
+            *) exit 2 ;;
+        esac
         name=$4
         trap '"${podman[@]}" rm --force --ignore "$name" >/dev/null' EXIT
         "${podman[@]}" run --rm -i --name "$name" --pull=never \
-            --runtime=crun --cgroups=disabled --network "$network" --cap-drop=all --security-opt=no-new-privileges "$image" bash -ec '
+            --runtime=crun --cgroups=disabled --network "$network" --cap-drop=all \
+            --security-opt=no-new-privileges "${options[@]}" "$image" bash -ec '
                 IFS= read -r policy
                 umask 077
                 printf "%s\n" "$policy" > /opt/gha-task/policy.json

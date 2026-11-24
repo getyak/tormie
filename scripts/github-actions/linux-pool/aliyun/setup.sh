@@ -9,10 +9,16 @@ uid=$(id -u getyak-ci)
 awk -F: '$1 == "getyak-ci" && $3 >= 65536 { found=1 } END { exit !found }' /etc/subuid
 awk -F: '$1 == "getyak-ci" && $3 >= 65536 { found=1 } END { exit !found }' /etc/subgid
 install -d -m 0700 -o getyak-ci -g getyak-ci /var/lib/getyak-ci /run/getyak-ci
+if [[ ! -e /run/getyak-ci/worker.lock ]]; then
+    install -m 0600 -o getyak-ci -g getyak-ci /dev/null /run/getyak-ci/worker.lock
+fi
 install -d -m 0755 -o root -g root /opt/getyak-ci
 install -d -m 0700 -o getyak-ci -g getyak-ci /var/lib/getyak-ci/.config/containers
 install -m 0600 -o getyak-ci -g getyak-ci /dev/null /var/lib/getyak-ci/.config/containers/mounts.conf
-if ! nft list table inet getyak_ci >/dev/null 2>&1; then
+checksum=/opt/getyak-ci/egress.sha256
+if nft list table inet getyak_ci >/dev/null 2>&1; then
+    test -s "$checksum"
+else
     nft -f - <<RULES
 table inet getyak_ci {
   chain egress {
@@ -28,4 +34,10 @@ table inet getyak_ci {
 }
 RULES
 fi
-nft --stateless list table inet getyak_ci | sha256sum | cut -d' ' -f1 >/opt/getyak-ci/egress.sha256
+actual=$(nft --stateless list table inet getyak_ci | sha256sum | cut -d' ' -f1)
+if [[ -f $checksum ]]; then
+    [[ $actual == "$(cat "$checksum")" ]]
+else
+    umask 022
+    printf '%s\n' "$actual" >"$checksum"
+fi

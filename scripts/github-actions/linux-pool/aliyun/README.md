@@ -1,7 +1,7 @@
 # Aliyun Linux runner pilot
 
-This worker accepts one reviewed Roamorrow secret-scanning job at a time. The
-Mac controller checks the PR and GitHub run before sending any registration
+This worker accepts one reviewed Roamorrow secret-scanning or Leafhour CI
+planning job at a time. The Mac controller checks the PR and GitHub run before sending any registration
 token. The Ubuntu x64 container repeats the identity check before checkout. The
 runner uses an exclusive job label and GitHub removes it after the job.
 
@@ -19,21 +19,32 @@ from x64 manifest
 Check the staged checksum before importing.
 
 On the host, run `setup.sh` to initialize the dedicated account and egress
-rules, then `launch.sh import` and `launch.sh build`. Run
+rules. Enable `getyak-ci-network.service` to reapply the rules after reboot.
+Run `storage.sh` to reserve and mount the worker's 8 GiB filesystem before
+running `launch.sh import` and `launch.sh build`. Run
 `launch.sh identify` and write the resulting `sha256:...` image ID to a
 root-owned `/opt/getyak-ci/image.id`. The probe and runner start that ID.
-After a reboot, rerun the setup before using the worker.
+For an existing pilot image, `launch.sh migrate` copies its pinned ID
+into the bounded store. The launcher fails if the store is unmounted.
 
 Before the canary, call `launch.sh probe` with reachable host-local and
 Tailnet endpoints to check that the container cannot reach them. Confirm the
 deny counters advance under the dedicated account. The transient job unit
 limits the whole process tree to 1050 MiB, 1.5 CPU cores and 224 tasks.
 
-Set `GETYAK_LINUX_CI` to the approved PR head and rerun the Secret Scanning
+Stage the official `gitleaks_8.30.1_linux_x64.tar.gz` in `/opt/getyak-ci`.
+The worker verifies the release checksum before exposing that single public
+file read-only to the container. The workflow repeats checksum verification.
+
+For the Leafhour planning job, stage the official Node v22.23.5 Linux x64 and
+Go 1.25.14 Linux amd64 archives and run `seed-leafhour-tools.sh`. It verifies
+both release hashes and publishes a read-only runner tool cache.
+
+Set `GETYAK_LINUX_CI` to the approved PR head and rerun the corresponding
 workflow. From the Mac controller, pass the PR number, run ID, attempt,
 job ID, head, base and merge SHA to `pilot.py`. It verifies the test result,
 removes the owned job container and verifies the runner registration is gone.
 
-A production rollout on this shared host needs bounded worker disk storage,
-validation for every job type and an unattended dispatcher. This pilot keeps
+A production rollout needs validation for every job type and an unattended
+dispatcher. This pilot keeps
 manual approval tied to a specific PR revision.

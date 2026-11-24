@@ -10,6 +10,11 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pool import api, remove_runner, wait_for_job  # noqa: E402
 
+ROUTES = {
+    "roamorrow": (".github/workflows/secret-scan.yml", "gitleaks"),
+    "leafhour": (".github/workflows/ci.yml", "changes"),
+}
+
 SSH = (
     "ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
     "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=10",
@@ -19,6 +24,7 @@ SSH = (
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", choices=ROUTES, default="roamorrow")
     parser.add_argument("--pr", required=True, type=int)
     parser.add_argument("--run", required=True, type=int)
     parser.add_argument("--attempt", required=True, type=int)
@@ -28,7 +34,7 @@ def main():
     parser.add_argument("--merge", required=True)
     args = parser.parse_args()
 
-    repo = "getyak/roamorrow"
+    repo = f"getyak/{args.repo}"
     root = f"repos/{repo}"
     endpoint = f"{root}/actions/jobs/{args.job}"
     pr = api(f"{root}/pulls/{args.pr}")
@@ -54,7 +60,7 @@ def main():
         raise RuntimeError("The job has no exclusive runner label")
     path = run["path"]
     slot = labels[0].removeprefix(prefix)
-    if path != ".github/workflows/secret-scan.yml" or slot != "gitleaks":
+    if (path, slot) != ROUTES[args.repo]:
         raise RuntimeError("The workflow job is outside the Linux allowlist")
     current = api(endpoint)
     if current["status"] != "queued" or current["labels"] != labels:
@@ -96,7 +102,7 @@ def main():
                 except subprocess.TimeoutExpired:
                     worker.kill()
                     worker.wait()
-            remove_runner("roamorrow", name)
+            remove_runner(args.repo, name)
             runners = api(f"{root}/actions/runners?per_page=100")["runners"]
             if any(runner["name"] == name for runner in runners):
                 raise RuntimeError("The temporary GitHub runner is still registered")
