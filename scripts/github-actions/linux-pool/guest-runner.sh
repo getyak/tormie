@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy NO_PROXY no_proxy
 repo=$1
 label=$2
 name=$3

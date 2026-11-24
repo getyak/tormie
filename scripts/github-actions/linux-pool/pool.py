@@ -99,7 +99,9 @@ def command(*args, timeout=180, capture=False, **kwargs):
 def lima_env(pool, alias):
     if alias.resolve(strict=True) != (pool / "l").resolve(strict=True):
         raise RuntimeError("Lima alias points outside its registered state directory")
-    return {**os.environ, "LIMA_HOME": str(alias), "XDG_CACHE_HOME": str(pool / "cache"),
+    host_env = {key: value for key, value in os.environ.items()
+                if key.lower() not in {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}}
+    return {**host_env, "LIMA_HOME": str(alias), "XDG_CACHE_HOME": str(pool / "cache"),
             "TMPDIR": str(pool / "t"),
             "PATH": f"{pool / 'tools/lima/bin'}:{os.environ['PATH']}"}
 
