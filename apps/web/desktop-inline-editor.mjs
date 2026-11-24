@@ -118,9 +118,9 @@ export function createInlineCardEditor({
       if(event.isComposing||draft.composing||event.keyCode===229)return;
       if(event.key==='Enter'){
         const saveShortcut=event.metaKey||event.ctrlKey;
-        const unchanged=!draft.loading&&!draft.restoreError&&!draft.pasting
+        const closeUnchanged=!saveShortcut&&!event.shiftKey&&!event.altKey
+          &&!draft.loading&&!draft.restoreError&&!draft.pasting
           &&draft.text===draft.original&&!draft.media?.attachments().length;
-        const closeUnchanged=unchanged&&(saveShortcut||(!event.shiftKey&&!event.altKey));
         if(!saveShortcut&&!closeUnchanged)return;
         event.preventDefault();
         event.stopPropagation();

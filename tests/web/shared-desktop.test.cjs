@@ -30,16 +30,12 @@ test('Return closes an unchanged inline edit without creating a note version', a
   const {id, text, version} = records[0];
   const card = page.locator('[data-record]');
   const edit = card.getByRole('textbox', {name: 'Edit note', exact: true});
-  for (const shortcut of ['Enter', 'Meta+Enter', 'Control+Enter']) {
-    await card.locator('.record-body').dblclick();
-    await edit.waitFor();
-    await page.waitForFunction(() => !document.querySelector('[data-inline-editor] textarea')?.readOnly);
-    await edit.press(shortcut);
-    await edit.waitFor({state: 'detached', timeout: 2000});
-  }
   await card.locator('.record-body').dblclick();
-  await edit.waitFor();
-  await page.waitForFunction(() => !document.querySelector('[data-inline-editor] textarea')?.readOnly);
+  await page.waitForFunction(() => document.querySelector('[data-inline-editor] textarea')?.readOnly === false);
+  await edit.press('Enter');
+  await edit.waitFor({state: 'detached'});
+  await card.locator('.record-body').dblclick();
+  await page.waitForFunction(() => document.querySelector('[data-inline-editor] textarea')?.readOnly === false);
   await edit.dispatchEvent('compositionstart');
   await edit.dispatchEvent('keydown', {key: 'Enter', isComposing: true});
   assert.equal(await edit.inputValue(), text);
