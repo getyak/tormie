@@ -186,12 +186,14 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
    const sized=host.capabilities?.()?.image_previews&&supportsImagePreview(asset.mime_type);
    const preview=sized?imagePreviewURL(original,columns===1?960:480):null;
    const source=preview||original,recovery=thumbnailRecovery.get(source);
+   const responsive=preview&&columns===1&&!recovery
+    ?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${esc(preview)} 960w" sizes="(max-width: 540px) 80vw, 460px"`:'';
    const remaining=index===visibleCount-1?photos.length-visibleCount:0;
    const label=remaining?`Open photo ${index+1} of ${photos.length}, ${remaining} more photos`
     :photos.length===1?`Open photo: ${filename}`:`Open photo ${index+1} of ${photos.length}: ${filename}`;
    return `<button type="button" class="desktop-photo-tile" data-asset="${esc(key)}" data-note-photo aria-haspopup="dialog" aria-label="${esc(label)}">
     <span class="desktop-photo-placeholder" aria-hidden="true">${icon('image',20)}</span>
-    <img loading="lazy" decoding="async" src="${esc(recovery?.src||source)}" data-photo-src="${esc(source)}" ${recovery?.unavailable?"hidden":""} ${preview?`data-original-src="${esc(original)}"`:''} alt="${esc(filename)}">
+    <img loading="lazy" decoding="async" src="${esc(recovery?.src||source)}" ${responsive} data-photo-src="${esc(source)}" ${recovery?.unavailable?"hidden":""} ${preview?`data-original-src="${esc(original)}"`:''} alt="${esc(filename)}">
     ${remaining?`<span class="desktop-photo-more" aria-hidden="true">+${remaining}</span>`:''}
    </button>`;
   }).join('');
@@ -208,8 +210,11 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
    thumbnailRecovery.delete(thumbnailRecovery.keys().next().value);
   }
   thumbnailRecovery.set(source,{src:original||source,unavailable:!canFallback});
-  if(canFallback)photo.src=original;
-  else photo.hidden=true;
+  if(canFallback){
+   photo.removeAttribute('srcset');
+   photo.removeAttribute('sizes');
+   photo.src=original;
+  }else photo.hidden=true;
  },true);
  list.addEventListener('click',event=>{
   const trigger=event.target.closest('[data-note-photo]');
