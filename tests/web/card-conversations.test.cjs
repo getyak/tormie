@@ -82,6 +82,7 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   await back();assert.equal(await capture.inputValue(),'Retained capture');await discuss(record.id);
   await page.locator('[data-account-messages]').getByText('First draft',{exact:true}).waitFor();
   await message.fill('After first Send');await back();await discuss(record.id);assert.equal(await message.inputValue(),'After first Send');
+  await page.locator('.card-discussion-pane').getByLabel('More',{exact:true}).click();
   await page.getByRole('button',{name:'Context',exact:true}).click();await page.getByRole('button',{name:'Add notes'}).click();
   await page.getByLabel('Synthetic second note',{exact:true}).check();await page.getByRole('button',{name:'Add selected'}).click();
   await page.getByRole('button',{name:'Remove source'}).click();
@@ -339,8 +340,9 @@ test('historical work opens its own settings-bound discussion and layer after th
  await messages.getByText('Earlier transcript discussion',{exact:true}).waitFor();
  assert.doesNotMatch(await messages.innerText(),/Current transcript discussion|Caption discussion/);
  assert.equal(await f.page.locator('.discussion-toolbar').getByRole('button',{name:/Discussion reply/}).count(),1);
- await messages.locator('.message-sources summary').click();
- const transcript=messages.getByRole('button',{name:/Derived transcript/});
+ const disclosure=messages.locator('.message-sources summary');
+ if(await disclosure.count())await disclosure.click();
+ const transcript=messages.getByRole('button',{name:/Derived transcript|Transcript · v1/});
  await transcript.click();
  const panel=f.page.locator('.discussion-inspection');
  await panel.getByText('Attached spoken words',{exact:true}).waitFor();assert.doesNotMatch(await panel.innerText(),/Written caption/);

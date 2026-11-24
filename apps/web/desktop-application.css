@@ -286,9 +286,9 @@
 .desktop-original-image img { max-width:100%; max-height:400px; object-fit:contain; }
 
 :is(#app,#application).common-desktop-root .capture {
-  --editor-min-height:4.25rem;
+  --editor-min-height:3.5rem;
   margin:0;
-  padding:14px 15px 9px;
+  padding:13px 13px 8px;
   border:1px solid var(--hairline);
   border-radius:var(--desktop-card-radius);
   background:var(--paper);
@@ -302,13 +302,19 @@
 }
 :is(#app,#application).common-desktop-root .capture-editor > textarea { outline:none; }
 :is(#app,#application).common-desktop-root .capture-footer {
-  display:grid;
-  grid-template-columns:minmax(0,1fr) auto auto;
+  display:flex;
+  flex-wrap:wrap;
   align-items:center;
-  gap:8px;
-  margin-top:6px;
-  padding-top:6px;
-  border-top:1px solid #e9ede7;
+  justify-content:space-between;
+  gap:4px 8px;
+  margin-top:5px;
+}
+:is(#app,#application).common-desktop-root .desktop-capture-submit {
+  display:flex;
+  align-items:center;
+  gap:4px;
+  min-width:0;
+  margin-inline-start:auto;
 }
 :is(#app,#application).common-desktop-root .capture-tools {
   flex-wrap:wrap;
@@ -320,17 +326,16 @@
   gap:2px;
   align-items:center;
   margin-inline-start:3px;
-  padding-inline-start:5px;
-  border-inline-start:1px solid var(--hairline);
 }
 :is(#app,#application).common-desktop-root .capture-tools button {
-  width:30px;
-  height:32px;
+  width:25px;
+  height:30px;
   color:var(--secondary);
   border-radius:var(--desktop-control-radius);
 }
 :is(#app,#application).common-desktop-root .capture-tools [aria-pressed=true] { background:var(--accent-light); color:var(--accent); }
 :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient {
+  position:relative;
   display:flex;
   align-items:center;
   gap:5px;
@@ -340,27 +345,39 @@
   font-size:11px;
   white-space:nowrap;
 }
+:is(#app,#application).common-desktop-root .capture .desktop-capture-recipient > span { display:none; }
+:is(#app,#application).common-desktop-root .capture .desktop-capture-recipient:has(select:not([hidden]))::after {
+  content:"";
+  position:absolute;
+  inset-inline-end:7px;
+  width:5px;
+  height:5px;
+  border:solid currentColor;
+  border-width:0 1px 1px 0;
+  transform:translateY(-1px) rotate(45deg);
+  pointer-events:none;
+}
 :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select {
   min-width:0;
   max-width:100%;
   height:32px;
   margin:0;
-  padding-inline:6px 4px;
-  border:1px solid var(--hairline);
+  padding-inline:5px 17px;
+  border:0;
   border-radius:var(--desktop-control-radius);
-  background:var(--field);
-  color:var(--ink);
+  background:transparent;
+  color:var(--secondary);
   font-size:12px;
   text-overflow:ellipsis;
-  appearance:auto;
+  appearance:none;
   box-shadow:none;
-  width:158px;
+  width:136px;
 }
 :is(#app,#application).common-desktop-root .capture .capture-save {
   margin:0;
-  min-width:58px;
-  height:34px;
-  padding:0 14px;
+  min-width:49px;
+  height:30px;
+  padding:0 10px;
   border:0;
   border-radius:var(--desktop-control-radius);
   background:var(--accent);
@@ -577,12 +594,9 @@
 }
 
 @container note-column (max-width:34rem) {
-  :is(#app,#application).common-desktop-root .capture { --editor-min-height:3.75rem; }
-  :is(#app,#application).common-desktop-root .capture-footer { grid-template-columns:minmax(0,1fr) auto; }
-  :is(#app,#application).common-desktop-root .capture-tools { grid-column:1 / -1; }
-  :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient > span { display:none; }
   :is(#app,#application).common-desktop-root .record { padding:12px 14px 14px; }
-  :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select { width:min(100%,182px); }
+  :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select { width:104px; }
+  :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select:has(option:checked[value=""]) { width:78px; }
 }
 @container note-column (max-width:22rem) {
   :is(#app,#application).common-desktop-root .desktop-other-drafts > summary { padding-inline:8px; }
@@ -598,6 +612,7 @@
   :is(#app,#application).common-desktop-root .capture-editor > textarea,
   :is(#app,#application).common-desktop-root .capture-live .vditor-reset,
   :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select { font-size:16px; }
+  :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select:has(option:checked[value=""]) { min-width:96px; }
 }
 @media (max-height:470px) {
   :is(#app,#application).common-desktop-root .records-pane { padding-top:10px; }

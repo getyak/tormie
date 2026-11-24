@@ -195,22 +195,32 @@
 .card-discussion-pane .discussion-workspace { position: relative; color: var(--im-ink); }
 .card-discussion-pane .discussion-workspace>.conversation-directory { display: none; }
 .card-discussion-pane .account-conversation-heading {
-  min-height: 58px;
-  padding: 8px 14px;
+  min-height: 56px;
+  padding: 7px 14px;
   gap: 8px;
-  border: 0;
+  border-color: var(--im-line);
 }
 .card-discussion-pane .account-conversation-heading .conversation-back { display: grid; }
 .card-discussion-pane .discussion-identity { flex: 1; line-height: 1.35; }
-.card-discussion-pane .discussion-identity>span,
-.card-discussion-pane .account-conversation-heading h2 {
+.card-discussion-pane .discussion-identity>span {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 15px;
+  font-weight: 650;
 }
-.card-discussion-pane .discussion-identity>span { font-size: 15px; font-weight: 650; }
-.card-discussion-pane .account-conversation-heading h2 { font-size: 12px; font-weight: 400; color: var(--im-muted); }
+.card-discussion-pane .discussion-sr-only,
+.card-discussion-pane .discussion-identity h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .card-discussion-pane .conversation-agent-avatar { width: 34px; height: 34px; border-radius: 50%; padding: 4px; }
 .card-discussion-pane .discussion-toolbar {
   flex: none;
@@ -218,16 +228,21 @@
   gap: 2px 4px;
   border-color: var(--im-line);
 }
-.card-discussion-pane .discussion-toolbar [data-context-action],
+.card-discussion-pane .account-conversation-actions>.conversation-header-tools {
+  display: flex;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+}
 .card-discussion-pane .discussion-toolbar [data-configuration-warning] { display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: center; }
 .card-discussion-pane .discussion-toolbar>p { margin: 0; font-size: 13px; }
 .card-discussion-pane .discussion-toolbar button,
-.card-discussion-pane .discussion-toolbar summary { min-height: 32px; background: transparent; }
-.card-discussion-pane .discussion-toolbar summary,
-.card-discussion-pane .discussion-toolbar .discussion-context-button {
+.card-discussion-pane .discussion-toolbar summary { min-height: 34px; background: transparent; }
+.card-discussion-pane .conversation-header-tools .discussion-source-link,
+.card-discussion-pane .conversation-header-tools details>summary {
   display: grid;
   place-items: center;
-  width: 32px;
+  width: 34px;
   padding: 0;
   list-style: none;
   border-radius: 8px;
@@ -246,20 +261,6 @@
 }
 .card-discussion-pane .discussion-toolbar details:not([open])>.discussion-more-actions { display: none; }
 .card-discussion-pane .discussion-more-actions>button { width: 100%; text-align: start; }
-.card-discussion-pane .discussion-toolbar .discussion-source-link {
-  display: grid;
-  grid-template-columns: 15px minmax(0,1fr) auto;
-  gap: 7px;
-  align-items: center;
-  flex: 1 1 170px;
-  padding: 5px 9px;
-  text-align: start;
-  background: var(--im-incoming);
-  border-radius: 8px;
-}
-.card-discussion-pane .discussion-toolbar .discussion-source-link>span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card-discussion-pane .discussion-source-link>small { color: var(--im-muted); font-size: 11px; }
-.card-discussion-pane .discussion-source-link svg { display: block; }
 .card-discussion-pane .discussion-toolbar button:hover,
 .card-discussion-pane .discussion-toolbar summary:hover { background: var(--im-outgoing); }
 .card-discussion-pane .message-scroller { padding: 18px 14px; }
@@ -278,6 +279,27 @@
 .card-discussion-pane .message .author { color: var(--im-muted); font-size: 11px; }
 .card-discussion-pane .message .message-body>:first-child { margin-top: 2px; }
 .card-discussion-pane .message .message-body>:last-child { margin-bottom: 2px; }
+.card-discussion-pane .message-sources,
+.card-discussion-pane .message-memory-sources { margin: 3px 0 0; font-size: 11px; }
+.card-discussion-pane .message-sources>summary,
+.card-discussion-pane .message-memory-sources>summary,
+.card-discussion-pane .message .discussion-inline-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  margin: 1px 0 0;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--im-action);
+  background: transparent;
+  font-size: 11px;
+  list-style: none;
+}
+.card-discussion-pane .message :is(.message-sources,.message-memory-sources)>summary::-webkit-details-marker { display: none; }
+.card-discussion-pane .message :is(.message-sources,.message-memory-sources)>summary:hover,
+.card-discussion-pane .message .discussion-inline-source:hover { background: #dce8df; }
 .card-discussion-pane .message.assistant .conversation-message-menu { position: static; }
 .card-discussion-pane .message.assistant .share-message-actions {
   inset-inline: 0 auto;
@@ -359,6 +381,7 @@
 }
 .card-discussion-pane .discussion-reply-availability[hidden],
 .card-discussion-pane .conversation-status:empty { display: none; }
+.card-discussion-pane .discussion-sr-only { margin: -1px; }
 .card-discussion-pane .conversation-status[data-error=true] { color: #8c413b; }
 .card-discussion-pane .discussion-detail[inert] { position: absolute; inset: 0; visibility: hidden; }
 .card-discussion-pane .discussion-inspection:not(:empty) {

@@ -59,7 +59,11 @@ export function createConversationWorkspace(options) {
       const token=serial;
       try{
         assertLive(token);
-        if(cardPane&&tools.contains(node))node.focus({preventScroll:true});
+        if(cardPane&&(tools.contains(node)||headerTools.contains(node))){
+          const menu=node.closest('.discussion-more-actions')?.parentElement;
+          if(menu){menu.open=false;menu.querySelector('summary').focus({preventScroll:true});}
+          else node.focus({preventScroll:true});
+        }
         await fn();
       }catch(error){if(live(token))status.textContent=error.message;}
     };
@@ -301,19 +305,14 @@ export function createConversationWorkspace(options) {
     await drafts.save(remembered,value);await open(value);
   }
   function toolbar(){
-    headerTools.replaceChildren();for(const node of tools.querySelectorAll('[data-context-action],[data-configuration-warning]'))node.remove();if(!managed)return;
+    headerTools.querySelector('[data-context-action]')?.remove();
+    for(const node of tools.querySelectorAll('[data-context-action],[data-configuration-warning]'))node.remove();
+    if(!managed)return;
     const group=element('div');group.dataset.contextAction='';
-    const sourceLink=cardPane&&tools.querySelector('.discussion-source-link');
-    if(sourceLink)sourceLink.after(group);
+    if(cardPane)headerTools.append(group);
     else (options.composeConversationHeader?headerTools:tools).prepend(group);
     const contextButton=button('Context',inspectContext);
-    if(cardPane){
-      contextButton.className='discussion-context-button';
-      contextButton.setAttribute('aria-label','Context');
-      contextButton.title='Selected notes and context';
-      contextButton.innerHTML=icon('library',16);
-    }
-    group.append(contextButton);
+    if(!cardPane)group.append(contextButton);
     if(context?.configuration_changed && (context.anchor || target.kind==='topic')){
       const warning=element('div');warning.dataset.configurationWarning='';warning.append(element('span','Assistant settings changed'),button('Use updated settings',()=>context.anchor?open({card:context.anchor,agentID:selection.agentID,updated:true}):startUpdatedTopic()));tools.append(warning);
     }
@@ -321,24 +320,26 @@ export function createConversationWorkspace(options) {
       ?button('New discussion',()=>open({card:context.anchor,agentID:chat?.selectedAgent()?.id||selection.agentID,newDiscussion:true}))
       :null;
     if(newDiscussion&&!cardPane)group.append(newDiscussion);
-    if(target?.conversationID && target.kind && !['daily','primary'].includes(target.kind)){
-      const more=element('details'),summary=element('summary','More');
-      const archive=button(target.archived?'Restore':'Archive',async()=>{
-        await write('/conversations/'+target.conversationID,'PATCH',{archived:!target.archived});target.archived=!target.archived;toolbar();if(shelf.open)await list();
+    const canArchive=target?.conversationID&&target.kind&&!['daily','primary'].includes(target.kind);
+    if(!cardPane&&!canArchive)return;
+    const more=element('details'),summary=element('summary','More');
+    const archive=canArchive?button(target.archived?'Restore':'Archive',async()=>{
+      await write('/conversations/'+target.conversationID,'PATCH',{archived:!target.archived});target.archived=!target.archived;toolbar();if(shelf.open)await list();
+    }):null;
+    more.append(summary);
+    if(cardPane){
+      summary.innerHTML=icon('more',18);summary.setAttribute('aria-label','More');summary.title='Discussion actions';
+      const actions=element('div');actions.className='discussion-more-actions';
+      actions.append(contextButton,button('Refresh',()=>chat?.refresh()));
+      if(newDiscussion)actions.append(newDiscussion);
+      if(archive)actions.append(archive);
+      more.append(actions);
+      more.addEventListener('keydown',event=>{
+        if(event.key!=='Escape'||event.isComposing||!more.open)return;
+        event.preventDefault();event.stopPropagation();more.open=false;summary.focus();
       });
-      more.append(summary);
-      if(cardPane){
-        summary.innerHTML=icon('more',16);summary.setAttribute('aria-label','More');summary.title='Discussion actions';
-        const actions=element('div');actions.className='discussion-more-actions';
-        if(newDiscussion)actions.append(newDiscussion);
-        actions.append(archive);more.append(actions);
-        more.addEventListener('keydown',event=>{
-          if(event.key!=='Escape'||event.isComposing||!more.open)return;
-          event.preventDefault();event.stopPropagation();more.open=false;summary.focus();
-        });
-      }else more.append(archive);
-      group.append(more);
-    }else if(cardPane&&newDiscussion)group.append(newDiscussion);
+    }else more.append(archive);
+    group.append(more);
   }
   async function provisionalScope(ref,updated,configurationKey){
     return 'card:'+await digest(JSON.stringify([exact(ref),!!updated,configurationKey]));
@@ -452,12 +453,10 @@ export function createConversationWorkspace(options) {
         if(cardPane){
           source.className='discussion-source-link';
           source.innerHTML=icon('file',15);
-          const preview=element('span',layerText(snap,ref.coordinate)?.trim().split('\n',1)[0].slice(0,180)||'View source');
-          const version=element('small','v'+ref.version);
+          const preview=layerText(snap,ref.coordinate)?.trim().split('\n',1)[0].slice(0,140);
           source.setAttribute('aria-label','View source');
-          source.title='View source · version '+ref.version;
-          source.append(preview,version);
-          tools.prepend(source);
+          source.title=preview?preview+' · v'+ref.version:'View source · v'+ref.version;
+          headerTools.prepend(source);
         }else tools.append(source);
         if(original.record.version!==ref.version)tools.append(element('span','Based on an earlier version'),button('Discuss latest',()=>open({card:{record_id:ref.record_id,version:original.record.version,coordinate:coordinate(original.record)},agentID})));
         try{
@@ -483,7 +482,7 @@ export function createConversationWorkspace(options) {
     }
     const composedHeader=managed&&options.composeConversationHeader===true;
     root.dataset.composedHeader=String(composedHeader);
-    chat=createAccountConversation({...options,root:detail,target,headerActions:composedHeader?headerTools:null,contextBar:cardPane?tools:null,onBack:cardPane?options.onClose:composedHeader?options.onBack:null,
+    chat=createAccountConversation({...options,root:detail,target,headerActions:cardPane||composedHeader?headerTools:null,contextBar:cardPane?tools:null,onBack:cardPane?options.onClose:composedHeader?options.onBack:null,
       getIdentity:()=>identityKey(workspaceIdentity(getIdentity()))===ownerKey?owner:null,
       onOriginal:(source,opener)=>sourceView(source,null,opener),onInspect:inspectResult,onReviewContext:reviewChanged,onResolved:resolved});
     // A daily conversation's nominal owner is not a request to replace this

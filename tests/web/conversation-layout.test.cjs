@@ -56,7 +56,9 @@ for(const engine of [chromium,webkit]){
   assert.equal(await heading.getByRole('button',{name:'Back to note',exact:true}).isVisible(),true);
   assert.equal(await pane.locator('.desktop-workspace-heading').isVisible(),false);
   const source=pane.getByRole('button',{name:'View source',exact:true});
-  assert.match(await source.innerText(),/Synthetic note for a separate discussion.*v1/s);
+  assert.equal(await source.getAttribute('title'),'Synthetic note for a separate discussion · v1');
+  assert.equal(await pane.locator('.discussion-reply-availability').evaluate(node=>getComputedStyle(node).position),'absolute');
+  await pane.locator('.conversation-status.discussion-sr-only').getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
   await source.click();
   await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
   assert.equal(await message.isVisible(),false);
@@ -96,6 +98,8 @@ for(const engine of [chromium,webkit]){
   assert.equal(fits,true);
 
   app.store.createRecord(user.id,{text:'Synthetic second source'},randomUUID());
+  const actions=pane.getByLabel('More',{exact:true});
+  await actions.click();
   await pane.getByRole('button',{name:'Context',exact:true}).click();
   await pane.getByRole('button',{name:'Add notes',exact:true}).click();
   await pane.getByRole('checkbox',{name:'Synthetic second source',exact:true}).check();
@@ -110,15 +114,16 @@ for(const engine of [chromium,webkit]){
   await pane.getByRole('button',{name:'Send',exact:true}).click();
   const outgoing=pane.locator('.message.user').filter({hasText:question});
   await outgoing.waitFor();
+  await outgoing.getByRole('button',{name:'Note · v1',exact:true}).waitFor();
   const sentId=await outgoing.getAttribute('data-message-id');
   const sent=app.store.db.prepare('SELECT conversation_id FROM messages WHERE id=?').get(sentId);
   app.store.insertMessage(user.id,{conversation_id:sent.conversation_id,text:reply,agent_id:'tormie',agent_name:'Tormie'},'assistant');
+  await actions.click();
   await heading.getByRole('button',{name:'Refresh',exact:true}).click();
   const incoming=pane.locator('.message.assistant').filter({hasText:reply});
   await incoming.waitFor();
   const [fromAgent,fromUser]=await Promise.all([incoming.boundingBox(),outgoing.boundingBox()]);
   assert.ok(fromAgent.x<fromUser.x,'Incoming and outgoing bubbles align to opposite edges');
-  const actions=pane.getByLabel('More',{exact:true});
   await actions.click();
   await pane.getByRole('button',{name:'New discussion',exact:true}).waitFor();
   await actions.press('Escape');

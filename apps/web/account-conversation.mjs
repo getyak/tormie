@@ -108,7 +108,12 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     ui.ask.disabled=!available;
     if(restorePreference||changed)ui.ask.checked=available && composer.replyPreferences?.[agentID]!==false;
     ui.replyAvailability.textContent = activeReply() ? 'Waiting for the current reply · your next draft stays here.' : available ? '' : remoteSelected() ? 'This Mac Agent is not available to reply.' : 'AI replies unavailable · messages still save';
-    ui.replyAvailability.hidden = !ui.replyAvailability.textContent;updateSendAvailability();
+    ui.replyAvailability.hidden = !ui.replyAvailability.textContent;
+    if(contextBar){
+      ui.replyAvailability.classList.toggle('discussion-sr-only',!activeReply()&&(!remoteSelected()||available));
+      ui.ask.parentElement.title=ui.replyAvailability.textContent||'Ask '+agentName+' to reply';
+    }
+    updateSendAvailability();
   }
   async function refreshContacts(owner = bound, token = epoch) {
     let result;
@@ -122,7 +127,14 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     updateAgentIdentity();
   }
   function emptyComposer() { return { text: '', references: [], reply: null, prepared: null, pendingRuns: [], reactionIntents: {}, toolDecisions: {} }; }
-  function announce(text, error = false) { status = text; if (ui.status) { ui.status.textContent = text; ui.status.dataset.error = String(error); } }
+  function announce(text,error=false,{quiet=false}={}) {
+    status=text;
+    if(ui.status){
+      ui.status.textContent=text;
+      ui.status.dataset.error=String(error);
+      if(contextBar)ui.status.classList.toggle('discussion-sr-only',quiet);
+    }
+  }
   function runAction(action) { return async event => { try { await action(event); } catch (error) { if (!disposed && current()) announce(error.message || 'This action did not finish. Your draft is retained.', true); } }; }
   function saveDraft() {
     const owner = bound, key = draftKey(), snapshot = copy(composer), token = epoch;
@@ -143,7 +155,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     // must not turn an empty composer into a permanently tall input.
     ui.input.style.height=(ui.input.value?Math.min(ui.input.scrollHeight,Math.max(44,Math.min(180,innerHeight*.24))):44)+'px';
   }
-  function edited() { updateSend();resizeInput();composer.prepared = null; saveDraft().then(()=>{ if(current()) announce('Draft kept on this device · not sent.'); }).catch(error=>{if(current())announce(error.message,true);}); }
+  function edited() { updateSend();resizeInput();composer.prepared = null; saveDraft().then(()=>{ if(current()) announce('Draft kept on this device · not sent.',false,{quiet:true}); }).catch(error=>{if(current())announce(error.message,true);}); }
   async function call(path, options = {}, owner = bound, token = epoch) {
     if (!current(owner,token)) throw problem('conversation_identity','The account changed. Reopen this conversation.');
     const controller = new AbortController(); requests.add(controller);
@@ -279,7 +291,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const headerControls=node('div',undefined,'account-conversation-actions');
     if(headerActions)headerControls.append(headerActions);
     const refreshButton=button('Refresh',runAction(refresh));
-    headerControls.append(contextBar?iconControl(refreshButton,'refresh','Refresh'):refreshButton);
+    if(!contextBar)headerControls.append(refreshButton);
     if(contextBar){
       const identity=node('div',undefined,'discussion-identity');
       ui.agentName=node('span','Tormie');
@@ -315,7 +327,10 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     ui.askText=document.createTextNode(contextBar?'AI reply':'Ask Tormie to reply');
     askLabel.append(ui.ask,ui.askText); options.append(askLabel);
     ui.replyAvailability=node('small',undefined,contextBar?'discussion-reply-availability':undefined);
-    if(!contextBar)options.append(ui.replyAvailability);
+    if(contextBar){
+      ui.replyAvailability.id=inputID+'-reply-status';
+      ui.ask.setAttribute('aria-describedby',ui.replyAvailability.id);
+    }else options.append(ui.replyAvailability);
     ui.ask.addEventListener('change',()=>{if(!current())return;composer.replyPreferences||={};composer.replyPreferences[agentID]=ui.ask.checked;composer.prepared=null;edited();});
     if(capability('vision')){const visionLabel=node('label',undefined,'conversation-vision-option');ui.vision=node('input');ui.vision.type='checkbox';visionLabel.append(ui.vision,document.createTextNode('Let Tormie inspect these attached images'));ui.media.after(visionLabel);}
     const actions = node('div',undefined,'conversation-composer-actions');
@@ -336,15 +351,32 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(composer.reply){const reply=node('section',undefined,'conversation-reply-context');reply.append(node('strong','Reply to '+composer.reply.author),node('blockquote',composer.reply.quote),button('Remove reply',()=>{composer.reply=null;renderContexts();edited();}));ui.contexts.append(reply);}
     for(const source of composer.references){const context=node('section',undefined,'conversation-reference');context.append(node('small','Unsent reference'),sourceButton(source),button('Remove reference',()=>{composer.references=composer.references.filter(item=>item!==source);renderContexts();edited();}));ui.contexts.append(context);}
   }
-  function sourceButton(source) {
+  function sourceButton(source,{compact=false}={}) {
     const label = `${source.coordinate==='derived_transcript'?'Derived transcript':'Original'} · version ${source.version}`;
     const open = button(label,runAction(async()=>{if(current())await onOriginal(copy(source),open);}),'sent-source');
     open.dataset.sourceRecord=source.record_id;open.dataset.sourceVersion=String(source.version);
-    if(source.quote)open.append(node('span',source.quote,'sent-source-excerpt'));return open;
+    if(compact){
+      open.classList.add('discussion-inline-source');
+      open.title=source.quote?.trim().split('\n',1)[0].slice(0,140)||label;
+      open.setAttribute('aria-description',label);
+      open.innerHTML=icon('file',13);
+      open.append((source.coordinate==='derived_transcript'?'Transcript':'Note')+' · v'+source.version);
+    }else if(source.quote)open.append(node('span',source.quote,'sent-source-excerpt'));
+    return open;
   }
   function renderSources(container, sources, memory = false) {
     if(!sources?.length)return;
-    const details=node('details',undefined,memory?'message-memory-sources':'message-sources');details.append(node('summary',memory?'Memory evidence':'Sources'));
+    const source=sources[0];
+    if(contextBar&&!memory&&sources.length===1&&source.record_id&&source.version&&!source.assets?.length){
+      container.append(sourceButton(source,{compact:true}));return;
+    }
+    const details=node('details',undefined,memory?'message-memory-sources':'message-sources');
+    const summary=node('summary',memory?'Memory evidence':'Sources');
+    if(contextBar){
+      summary.innerHTML=icon(memory?'book':'link',13);
+      summary.append(memory?'Memory':sources.length===1?'1 source':sources.length+' sources');
+    }
+    details.append(summary);
     if(memory)details.append(node('p','Curated Memory is a later interpretation. Its original sources remain separate.','secondary'));
     for(const source of sources){if(source.record_id&&source.version){const section=node('section',undefined,'message-source');section.append(sourceButton(source));
       for(const asset of source.assets||[]){const attachment=node('div',undefined,'chat-original');attachment.append(node('span',asset.filename||'Original attachment'),button('Open original '+(asset.filename||'attachment'),runAction(()=>openAsset(asset,attachment))));section.append(attachment);}
@@ -612,8 +644,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   }
   function updateAgentIdentity(){
     ui.title.textContent=target?.title||'With '+agentName;if(ui.agentName)ui.agentName.textContent=agentName;ui.avatar.innerHTML=agentPortrait(selectedContact()||{id:agentID,name:agentName});ui.avatar.setAttribute('aria-label','Open '+agentName+' Agent space');ui.input.placeholder='Write to '+agentName+'…';const ask='Ask '+agentName+' to reply';
-    if(contextBar)ui.ask.parentElement.title=ask;
-    else ui.askText.textContent=ask;
+    if(!contextBar)ui.askText.textContent=ask;
     updateReplyAvailability();
   }
   async function selectAgent(agent){
