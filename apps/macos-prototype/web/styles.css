@@ -1,1 +1,28 @@
 @import url('/desktop-application-base.css');
+
+.mac-update-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  margin: 0 0 4px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: #365841;
+  background: #eaf0e5;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color .15s ease;
+}
+@media (prefers-reduced-motion: reduce) { .mac-update-button { transition: none; } }
+.mac-update-button svg { flex: none; }
+.mac-update-button:hover { background: #e1eadb; }
+.mac-update-button:focus-visible { outline: 2px solid #52715b; outline-offset: 2px; }
+.mac-update-copy { display: grid; min-width: 0; gap: 1px; }
+.mac-update-copy strong { font-size: 12px; font-weight: 600; }
+.mac-update-copy small { font-size: 11px; color: #546955; }
+.shell[data-sidebar-state="rail"] .mac-update-button { justify-content: center; padding-inline: 0; }
+.shell[data-sidebar-state="rail"] .mac-update-copy { display: none; }

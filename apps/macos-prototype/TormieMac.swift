@@ -13,6 +13,10 @@ final class WindowDragRegion: NSView {
 final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate, ASWebAuthenticationPresentationContextProviding {
     #if canImport(Sparkle)
     var macUpdater: SPUStandardUpdaterController?
+    var availableMacVersion: String?
+    var lastQuietMacCheck: TimeInterval?
+    var quietMacCheckInFlight = false
+    var reviewAfterQuietMacCheck = false
     var pendingMacUpdate: (() -> Void)?
     var preparingMacUpdate = false
     var macUpdateMayInstallOnQuit = false
@@ -79,6 +83,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         startHelper()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        #if canImport(Sparkle)
+        checkMacUpdateAvailability()
+        #endif
     }
 
     func buildMenu() {
@@ -156,8 +166,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     func windowDidResize(_ notification: Notification) { reportWindow() }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if webView === self.webView { reportWindow(force: true) }
-        else { recordWindows.reportState(for: webView, owner: recordWindowOwner) }
+        if webView === self.webView {
+            reportWindow(force: true)
+            #if canImport(Sparkle)
+            reportMacUpdate()
+            #endif
+        } else { recordWindows.reportState(for: webView, owner: recordWindowOwner) }
     }
 
     @objc func about() {
@@ -269,6 +283,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         guard message.frameInfo.isMainFrame, let sender = message.webView, let source = message.frameInfo.request.url,
               source.scheme == "http", source.host == origin?.host, source.port == origin?.port,
               let body = message.body as? [String: Any], let id = body["id"] as? String, let kind = body["kind"] as? String else { return }
+        #if canImport(Sparkle)
+        if kind == "reviewMacUpdate" {
+            guard sender === webView, NSApp.isActive,
+                  availableMacVersion != nil || pendingMacUpdate != nil else {
+                reply(id, values: ["ok": false], to: sender); return
+            }
+            checkForMacUpdates(nil)
+            reply(id, values: ["ok": true], to: sender)
+            return
+        }
+        #endif
         if kind == "workspaceChanged" {
             guard sender === webView, let key = body["workspaceKey"] as? String, !key.isEmpty,
                   let generation = body["generation"] as? Int, generation >= 0 else { return }
