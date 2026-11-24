@@ -96,7 +96,7 @@ for(const engine of [chromium,webkit]){
   assert.deepEqual(writes,[]);
  });
 
- test(`${engine.name()}: new conversation activity cannot displace an existing unsent daily draft`,async t=>{
+ for(const draftFormat of ['current','legacy'])test(`${engine.name()}: new activity cannot displace a ${draftFormat} unsent daily draft`,async t=>{
   const f=await fixture(t,engine);await f.ready();
   const {page,app,user}=f;
   const daily=app.store.primaryConversation(user.id);
@@ -105,7 +105,7 @@ for(const engine of [chromium,webkit]){
    const storage=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:userID,generation:1})});
    await storage.save('account-conversation:'+conversationID,{text:'Synthetic legacy daily draft'});
    await storage.close();
-  },{userID:user.id,conversationID:daily.id});
+  },{userID:user.id,conversationID:draftFormat==='legacy'?'tormie':daily.id});
   const response=await page.request.post(f.origin+'/api/v1/conversations',{
    data:{title:'Synthetic newer topic',sources:[]},
    headers:{'Idempotency-Key':randomUUID(),'X-Tormie-User-ID':user.id},

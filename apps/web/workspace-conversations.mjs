@@ -370,11 +370,15 @@ export function createConversationWorkspace(options) {
         if(latest&&!latest.is_primary){
           // Older releases could save a daily draft before remembering the
           // selected conversation. Give that draft priority over remote activity.
-          const dailyDraftKey=options.capabilities?.shared_agent_conversation?recent.primary_conversation_id:'tormie';
-          const [draft,media]=dailyDraftKey?await Promise.all([
-            drafts.read('account-conversation:'+dailyDraftKey),
-            drafts.read('account-conversation-media:'+dailyDraftKey),
-          ]):[];
+          const shared=options.capabilities?.shared_agent_conversation;
+          const dailyDraftKey=shared?recent.primary_conversation_id:'tormie';
+          const readDraft=key=>Promise.all([drafts.read('account-conversation:'+key),drafts.read('account-conversation-media:'+key)]);
+          let [draft,media]=dailyDraftKey?await readDraft(dailyDraftKey):[null,null];
+          assertLive(token);
+          if(shared&&draft===null&&media===null&&(!dailyDraftKey||!await drafts.read('account-conversation-upgrade:'+dailyDraftKey))){
+            assertLive(token);
+            [draft,media]=await readDraft('tormie');
+          }
           assertLive(token);
           if(!(draft?.text||draft?.references?.length||draft?.reply||media?.attachments?.length))
             value={conversationID:latest.id,agentID:latest.agent_id};
