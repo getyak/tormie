@@ -20,7 +20,7 @@ description="getyak-ci-$1"
 if [[ $1 == job ]]; then
     [[ $# == 4 && $3 =~ ^getyak-linux-[0-9]+-[0-9]+-([a-z-]+)$ ]]
     case "$2:${BASH_REMATCH[1]}" in
-        getyak/roamorrow:gitleaks|getyak/leafhour:changes|getyak/tormie:check) ;;
+        getyak/roamorrow:gitleaks|getyak/leafhour:changes|getyak/leafhour:ios-release-contracts|getyak/tormie:check) ;;
         *) exit 2 ;;
     esac
     unit="getyak-ci-worker-$name"

@@ -9,6 +9,7 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
+import tarfile
 import time
 
 REPOS = {
@@ -24,6 +25,12 @@ REPOS = {
 }
 GUEST_DIR = "/opt/gha-task"
 GUEST_IMAGE = "getyak-ci-amd64:ubuntu24"
+MAX_LEAFHOUR_COPY_EVIDENCE = 64 * 1024 * 1024
+LEAFHOUR_COPY_EVIDENCE = (
+    "build/copy/lint-report.json", "build/copy/manifest.json",
+    ".reader-runtime/manifest.json", "docs/copy/copy-inventory.csv",
+    "docs/copy/copy-candidates.csv",
+)
 
 
 @dataclass(frozen=True)
@@ -164,6 +171,63 @@ def remove_instance(env, alias, instance):
         command("limactl", "delete", "--force", instance, env=env, timeout=90)
 
 
+def preserve_leafhour_copy_evidence(shell, env, name, require_complete):
+    private_store = Path.home() / ".local" / "bin" / "dev-private-store"
+    command(sys.executable, str(private_store), "check", capture=True)
+    destination = (
+        Path("/Volumes/AgentColdStore/Evidence/TaskRuns")
+        / "GET-419-leafhour-copy" / name
+    )
+    destination.mkdir(mode=0o700, parents=True)
+    archive = destination / "copy-guardrails.tar"
+    gather = """
+import sys
+import tarfile
+from pathlib import Path
+
+root = Path(sys.argv[1])
+if not root.is_dir() or root.resolve() != root:
+    raise SystemExit("Leafhour evidence workspace is unavailable")
+files = []
+for relative in sys.argv[3:]:
+    source = root / relative
+    if source.is_file() and source.resolve() == source:
+        files.append(source)
+if sum(source.stat().st_size for source in files) > int(sys.argv[2]):
+    raise SystemExit("Leafhour copy diagnostics exceed the evidence transfer limit")
+with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as output:
+    for source in files:
+        output.add(source, arcname=str(source.relative_to(root)), recursive=False)
+"""
+    partial = archive.with_suffix(".tar.part")
+    try:
+        with partial.open("wb") as output:
+            subprocess.run(
+                [*shell, "sudo", "-n", "python3", "-c", gather,
+                 f"{GUEST_DIR}/runner/_work/leafhour/leafhour",
+                 str(MAX_LEAFHOUR_COPY_EVIDENCE), *LEAFHOUR_COPY_EVIDENCE],
+                env=env, stdout=output, check=True, timeout=60,
+            )
+        if partial.stat().st_size > MAX_LEAFHOUR_COPY_EVIDENCE + 64 * 1024:
+            raise RuntimeError("Leafhour copy evidence transfer exceeded the archive limit")
+        with tarfile.open(partial) as saved:
+            members = saved.getmembers()
+            if any(member.name not in LEAFHOUR_COPY_EVIDENCE or not member.isfile()
+                   for member in members):
+                raise RuntimeError("Unexpected Leafhour evidence member")
+            present = {member.name for member in members if member.size > 0}
+            if require_complete and present != set(LEAFHOUR_COPY_EVIDENCE):
+                raise RuntimeError("A successful Leafhour job did not preserve every copy diagnostic")
+        if not members:
+            print("The Leafhour run did not produce copy diagnostics.", flush=True)
+            return None
+        partial.replace(archive)
+        return archive
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+
 def serve(job, pool, alias, base):
     env = lima_env(pool, alias)
     private_store = Path.home() / ".local" / "bin" / "dev-private-store"
@@ -176,6 +240,7 @@ def serve(job, pool, alias, base):
     if current["status"] != "queued" or current["labels"] != [job.label]:
         raise RuntimeError("The reviewed queue entry changed before VM boot")
     package = archive(pool, REPOS[job.repo][0])
+    preserve_copy = job.repo == "leafhour" and job.label.endswith("-test")
     scripts = Path(__file__).resolve().parent
     log_dir = pool / "runs" / name
     log_dir.mkdir(mode=0o700, parents=True)
@@ -211,12 +276,13 @@ def serve(job, pool, alias, base):
         runner = ("bash", f"{GUEST_DIR}/run.sh", f"getyak/{job.repo}", job.label, name)
         if REPOS[job.repo][0] == "x64":
             command(*shell, "sudo", "chown", "-R", "1501:1501", GUEST_DIR, env=env)
+            local_evidence = "-e GETYAK_LOCAL_EVIDENCE=1 " if preserve_copy else ""
             runner = (
                 "bash", "-ec",
                 'exec sudo docker run -i --rm --platform linux/amd64 --network host '
                 '--user 1501:1501 --group-add "$(stat -c %g /var/run/docker.sock)" '
                 '-v /var/run/docker.sock:/var/run/docker.sock '
-                f'-v {GUEST_DIR}:{GUEST_DIR} {GUEST_IMAGE} "$@"', "bash", *runner,
+                f'{local_evidence}-v {GUEST_DIR}:{GUEST_DIR} {GUEST_IMAGE} "$@"', "bash", *runner,
             )
         else:
             runner = ("bash", "-ec", 'exec sudo -n /usr/bin/setpriv --reuid="$(id -u)" --regid=docker --init-groups -- "$@"', "bash",
@@ -248,6 +314,14 @@ def serve(job, pool, alias, base):
                         worker.wait()
         receipt = {field: current[field] for field in
                    ("id", "status", "conclusion", "html_url", "runner_id", "runner_name")}
+        if preserve_copy and current.get("runner_name") == name:
+            saved = preserve_leafhour_copy_evidence(
+                shell, env, name, require_complete=current["conclusion"] == "success",
+            )
+            if saved is not None:
+                with saved.open("rb") as source:
+                    receipt["copy_evidence_sha256"] = hashlib.file_digest(source, "sha256").hexdigest()
+                receipt["copy_evidence"] = str(saved)
         (log_dir / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
         print(json.dumps(receipt), flush=True)
         if current["runner_name"] != name or current["status"] != "completed":

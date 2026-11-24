@@ -11,9 +11,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pool import api, remove_runner, wait_for_job  # noqa: E402
 
 ROUTES = {
-    "roamorrow": (".github/workflows/secret-scan.yml", "gitleaks"),
-    "leafhour": (".github/workflows/ci.yml", "changes"),
-    "tormie": (".github/workflows/check.yml", "check"),
+    "roamorrow": {(".github/workflows/secret-scan.yml", "gitleaks")},
+    "leafhour": {
+        (".github/workflows/ci.yml", "changes"),
+        (".github/workflows/ci.yml", "ios-release-contracts"),
+    },
+    "tormie": {(".github/workflows/check.yml", "check")},
 }
 
 SSH = (
@@ -64,7 +67,7 @@ def main():
         raise RuntimeError("The job has no exclusive runner label")
     path = run["path"]
     slot = labels[0].removeprefix(prefix)
-    if (path, slot) != ROUTES[args.repo]:
+    if (path, slot) not in ROUTES[args.repo]:
         raise RuntimeError("The workflow job is outside the Linux allowlist")
     policy = {
         "repository": repo, "pr": args.pr, "run": args.run, "attempt": args.attempt,
