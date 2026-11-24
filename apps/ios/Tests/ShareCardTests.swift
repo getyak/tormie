@@ -49,7 +49,23 @@ import Foundation
     var photoRecord = record
     photoRecord.text = ""
     photoRecord.assets = [ServiceAsset(id: "photo", mimeType: "image/png"), ServiceAsset(id: "audio", mimeType: "audio/mp4")]
+    photoRecord.meta = RecordMetadata(captureContext: RecordCaptureContext(place: CapturePlace(city: "Synthetic City", district: "North District")))
     let photoDocument = ShareCardDocument.record(photoRecord)
+    var placeOptions = ShareCardOptions()
+    placeOptions.showsDate = false
+    placeOptions.showsSignature = false
+    precondition(photoDocument.metadata(placeOptions).isEmpty)
+    placeOptions.showsLocation = true
+    precondition(photoDocument.metadata(placeOptions) == "Synthetic City · North District")
+    precondition(placeOptions.footerHeight == 180)
+    precondition(ShareCardDocument.record(record).metadata(placeOptions).isEmpty)
+    precondition(!photoDocument.copyText.contains("Synthetic City"))
+    var legacyRecord = photoRecord
+    let legacyLocation = CaptureLocationSnapshot(latitude: 12.34567, longitude: -81.23456,
+      horizontalAccuracyMeters: 40, capturedAt: first.createdAt, precision: "full")
+    legacyRecord.meta = RecordMetadata(captureContext: RecordCaptureContext(location: legacyLocation))
+    precondition(ShareCardDocument.record(legacyRecord).metadata(placeOptions) == "12.35, -81.23")
+    precondition(ShareCardDocument.record(legacyRecord).metadata(ShareCardOptions(showsDate: false)).isEmpty)
     precondition(photoDocument.hasContent && !photoDocument.hasWords)
     precondition(photoDocument.images.map(\.id) == ["photo"])
     precondition(photoDocument.copyText.isEmpty)

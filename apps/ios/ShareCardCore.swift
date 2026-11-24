@@ -49,6 +49,7 @@ struct ShareCardOptions: Equatable, Sendable {
   var textSize: Double = 0
   var showsDate = true
   var showsTime = false
+  var showsLocation = false
   var showsCount = false
   var showsSignature = true
   var includesImages = true
@@ -70,7 +71,7 @@ struct ShareCardOptions: Equatable, Sendable {
     textSize > 0 ? textSize : style.typography.sizes[document.copyText.count <= 56 ? 0 : document.copyText.count <= 180 ? 1 : 2]
   }
   var footerHeight: Double {
-    showsName || showsNotes || showsDays ? 300 : showsSignature || showsDate || showsTime || showsCount ? 180 : 96
+    showsName || showsNotes || showsDays ? 300 : showsSignature || showsDate || showsTime || showsCount || showsLocation ? 180 : 96
   }
   var typography: ShareCardTypography {
     var metrics = style.typography
@@ -104,6 +105,7 @@ struct ShareCardDocument: Identifiable, Sendable {
   var blocks: [ShareCardBlock]
   var date: String?
   var images: [ServiceAsset] = []
+  var locationLabel: String? = nil
   var isLocalRecord = false
   var journeyStats: ServiceShareStats? = nil
   var isNote: Bool { title == "Note" || title == "Derived transcript" }
@@ -123,6 +125,7 @@ struct ShareCardDocument: Identifiable, Sendable {
         parts.append(formatter.string(from: date))
       }
     }
+    if options.showsLocation, let locationLabel { parts.append(locationLabel) }
     if options.showsCount {
       let count = title == "Conversation" ? blocks.count : 1
       let noun = switch title {
@@ -140,7 +143,7 @@ struct ShareCardDocument: Identifiable, Sendable {
     Self(title: record.bodyIsDerivedTranscript ? "Derived transcript" : "Note",
       blocks: [ShareCardBlock(text: record.text)], date: record.capturedAt,
       images: (record.assets ?? []).filter { $0.mimeType?.lowercased().hasPrefix("image/") == true },
-      isLocalRecord: record.version == 0)
+      locationLabel: record.meta?.captureContext?.savedLocationLabel, isLocalRecord: record.version == 0)
   }
   static func libraryEntry(_ entry: LibraryEntry) -> Self {
     Self(title: "Library entry", blocks: [ShareCardBlock(text: entry.summary)])

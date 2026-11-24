@@ -4,10 +4,13 @@ import UIKit
 private let recordMetadataInk = Color.secondary
 
 struct RecordPlaceLabel: View {
-  let place: CapturePlace
+  let label: String
+
+  init(label: String) { self.label = label }
+  init(place: CapturePlace) { self.init(label: place.label) }
 
   var body: some View {
-    Label(place.label, systemImage: "mappin")
+    Label(label, systemImage: "mappin")
       .font(.caption).foregroundStyle(.secondary)
       .fixedSize(horizontal: false, vertical: true)
   }
@@ -105,8 +108,8 @@ struct LiveRecordRow: View {
         }
       }.font(.caption).foregroundStyle(recordMetadataInk)
       recordContent
-      if let place = record.meta?.captureContext?.place {
-        RecordPlaceLabel(place: place).padding(.top, 2)
+      if let location = record.meta?.captureContext?.savedLocationLabel {
+        RecordPlaceLabel(label: location).padding(.top, 2)
       }
       if let localActions, replyState == nil {
         Text(localActions.status).font(.caption).foregroundStyle(.secondary)
