@@ -92,10 +92,15 @@ for endpoint in sys.argv[1:]:
     job)
         case "$2" in
             getyak/roamorrow)
-                cache=/opt/getyak-ci/gitleaks_8.30.1_linux_x64.tar.gz
-                digest=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-                printf '%s  %s\n' "$digest" "$cache" | sha256sum --check --status
-                options=(--volume "$cache:/opt/gha-cache/${cache##*/}:ro")
+                if [[ $3 == *-schema-parity ]]; then
+                    test -x "$tool_cache/node/22.23.5/x64/bin/node"
+                    options=(--volume "$tool_cache:/opt/getyak-tools:ro")
+                else
+                    cache=/opt/getyak-ci/gitleaks_8.30.1_linux_x64.tar.gz
+                    digest=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+                    printf '%s  %s\n' "$digest" "$cache" | sha256sum --check --status
+                    options=(--volume "$cache:/opt/gha-cache/${cache##*/}:ro")
+                fi
                 ;;
             getyak/leafhour)
                 test -x "$tool_cache/node/22.23.5/x64/bin/node"

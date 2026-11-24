@@ -11,9 +11,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pool import api, remove_runner, wait_for_job  # noqa: E402
 
 ROUTES = {
-    "roamorrow": {(".github/workflows/secret-scan.yml", "gitleaks")},
+    "roamorrow": {
+        (".github/workflows/secret-scan.yml", "gitleaks"),
+        (".github/workflows/ios-ci.yml", "schema-parity"),
+    },
     "leafhour": {
         (".github/workflows/ci.yml", "changes"),
+        (".github/workflows/ci.yml", "catalog-sources"),
         (".github/workflows/ci.yml", "ios-release-contracts"),
     },
     "tormie": {(".github/workflows/check.yml", "check")},

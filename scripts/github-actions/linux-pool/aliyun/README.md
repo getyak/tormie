@@ -1,9 +1,11 @@
 # Aliyun Linux runner pilot
 
-This worker accepts one reviewed Roamorrow secret scan, Leafhour CI planning
-job or Tormie service and Web check at a time. The Mac controller checks the PR and GitHub run before sending any registration
-token. The Ubuntu x64 container repeats the identity check before checkout. The
-runner uses an exclusive job label and GitHub removes it after the job.
+This worker accepts one job at a time. The pilot covers Roamorrow secret scans
+and schema parity, Leafhour CI planning, catalog and release contract checks,
+and Tormie service and Web checks. The Mac controller verifies the GitHub run
+before sending a registration token. The Ubuntu x64 container repeats the
+identity check before checkout. Each registration uses a job-specific label
+and is removed after the job.
 
 The Aliyun host needs Podman, crun, slirp4netns and fuse-overlayfs from its signed
 distribution repositories. Deploy the root-owned files in this directory to
@@ -36,8 +38,9 @@ Stage the official `gitleaks_8.30.1_linux_x64.tar.gz` in `/opt/getyak-ci`.
 The worker verifies the release checksum before exposing that single public
 file read-only to the container. The workflow repeats checksum verification.
 
-For the Leafhour planning job, stage the official Node v22.23.5 Linux x64 and
-Go 1.25.14 Linux amd64 archives and run `seed-leafhour-tools.sh`. It verifies
+For Leafhour planning and Roamorrow schema parity, stage the official Node
+v22.23.5 Linux x64 and Go 1.25.14 Linux amd64 archives and run
+`seed-leafhour-tools.sh`. It verifies
 both release hashes and publishes a read-only runner tool cache. The official
 actionlint 1.7.12 Linux amd64 archive can also be placed in that cache.
 Leafhour checks its published digest before running it.
