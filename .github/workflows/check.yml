@@ -14,7 +14,8 @@ jobs:
     # metadata keeps the normal hosted job; it never skips the check.
     runs-on: >-
       ${{ fromJSON(github.event_name == 'pull_request' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository &&
-      (fromJSON(vars.TORMIE_LOCAL_CHECK_ROUTES || '{}')[format('{0}:{1}:{2}', github.event.number, github.event.pull_request.head.sha, github.event.pull_request.base.sha)] ||
+      (fromJSON(vars[format('TORMIE_LOCAL_CHECK_ROUTE_PR_{0}', github.event.number)] || '{}')[format('{0}:{1}:{2}', github.event.number, github.event.pull_request.head.sha, github.event.pull_request.base.sha)] ||
+      fromJSON(vars.TORMIE_LOCAL_CHECK_ROUTES || '{}')[format('{0}:{1}:{2}', github.event.number, github.event.pull_request.head.sha, github.event.pull_request.base.sha)] ||
       (github.event.pull_request.head.sha == vars.TORMIE_LOCAL_CI_HEAD && github.event.pull_request.base.sha == vars.TORMIE_LOCAL_CI_BASE && format('{0}', github.event.number) == vars.TORMIE_LOCAL_CI_PR && vars.TORMIE_LOCAL_CHECK_RUNNER)) || '["ubuntu-latest"]') }}
     env:
       TORMIE_LOCAL_CI_HEAD: ${{ github.event.pull_request.head.sha || vars.TORMIE_LOCAL_CI_HEAD }}
@@ -50,6 +51,9 @@ jobs:
       - name: Verify exact private resident source
         if: env.TORMIE_PRIVATE_SERVICE_RELEASE != '' && env.TORMIE_PRIVATE_SERVICE_BASELINE != ''
         run: node --test --test-concurrency=1 --test-timeout=600000 tests/tooling/private-service-overlay.test.mjs
-      - run: python3 scripts/ci/test_runner_guard.py
+      - name: Test the temporary runner policy and operator
+        run: |
+          python3 scripts/ci/test_runner_guard.py
+          python3 scripts/ci/test_temporary_check.py
       - run: python3 scripts/ci/test_native_summary.py
       - run: python3 scripts/release/test_ios_signing.py

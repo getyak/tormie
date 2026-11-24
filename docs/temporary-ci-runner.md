@@ -2,6 +2,23 @@
 
 The ordinary service/Web and native workflows still select GitHub-hosted workers. A repository administrator can temporarily route a single reviewed, same-repository private PR to dedicated one-job runners when hosted execution is unavailable. This executes real GitHub Actions jobs; no check result is written manually. A macOS service/Web result is macOS evidence, not an Ubuntu result.
 
+## Service and Web operator
+
+On an Apple Silicon host with the shared Mac pilot tools installed, run this from a trusted checkout of the operator. Review the exact same-repository PR head, current main base, test-merge tree, and workflow before opening a runner. Obtain the three full SHAs from GitHub's PR and test merge ref. Select the failed service/Web run for that head and confirm its job was blocked by the budget before running any step. The reviewed run must already contain the per-PR route in its workflow. For older runs, update the PR against main after the route lands or use the existing manual route below.
+
+```sh
+dev-heavy-run run --project tormie --kind ci --task GET-419-check -- \
+  dev-external-run GET-419-check -- python3 scripts/ci/run_temporary_check.py \
+    --pr <number> --run <run-id> --head <head-sha> --base <base-sha> \
+    --workflow-sha <test-merge-sha>
+```
+
+The operator creates `TORMIE_LOCAL_CHECK_ROUTE_PR_<number>` with an exact PR/head/base key and a random one-job label. GitHub creates that variable atomically. Other operators and the legacy route map keep their entries. The independent pre-job guard binds the chosen run, attempt, test merge SHA and job identifier before checkout. The standard check verifies the PR head checkout and runs its normal tests. The temporary worker processes one job and uses a fresh working directory and a minimal environment.
+
+The external artifact contains the listener log and `result.json` with the actual GitHub conclusion. Check results come from the workflow itself. A product test failure is reported as a failure. If cleanup was interrupted, use the runner name printed at startup and the exact PR variable name to check GitHub, and remove those resources only after verifying their ownership. The hosting Mac is shared and the guard does not isolate arbitrary code. Use fully reviewed code from the private repository. See [GitHub runner security](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners).
+
+## Existing manual routes
+
 The legacy route requires **all** of `TORMIE_LOCAL_CI_HEAD`, `TORMIE_LOCAL_CI_BASE`, `TORMIE_LOCAL_CI_PR` and the job's JSON label array (`TORMIE_LOCAL_CHECK_RUNNER` or `TORMIE_LOCAL_NATIVE_RUNNER`). Missing metadata, another head/base, a fork or another event keeps the original hosted route. These variables are temporary operating state, not committed credentials.
 
 Service/Web jobs also support concurrent task-owned entries in the optional `TORMIE_LOCAL_CHECK_ROUTES` JSON object. Each exact `PR_NUMBER:HEAD_SHA:BASE_SHA` key maps to a JSON-encoded label array, for example `{"90:FULL_HEAD_SHA:FULL_BASE_SHA":"[\"UNIQUE_ONE_JOB_LABEL\"]"}`. A match retains the private, same-repository PR checks and the independent run/attempt policy below. It takes precedence over the legacy shared route for that exact tuple; other jobs keep their existing selection. The checkout validation takes head/base directly from the PR event. Add and later remove only the owned map entry, preserving other entries and the legacy variables. No persistent runner or manually written check result is implied.
@@ -26,3 +43,8 @@ Remote Actions cache/artifact billing is separate from runner compute. The tempo
 After execution, read GitHub's actual runner ID, executed steps and conclusions for the latest reviewed head. Passing local commands alone are insufficient. Remove the task-owned transient variables or map entry and any owned server registration, verify their absence, preserve other tasks' configuration and unique evidence, and reclaim only the task's inactive rebuildable files. A rerun must have a newly verified policy; do not leave an offline runner or permanent fallback enabled. Repository gates and device/provider acceptance remain distinct.
 
 Sources: [GitHub ephemeral runners](https://docs.github.com/en/actions/reference/runners/self-hosted-runners#ephemeral-runners-for-autoscaling), [runner hook implementation](https://github.com/actions/runner/blob/v2.338.2/src/Runner.Worker/JobExtension.cs#L272-L287), [security boundaries](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners), [billing](https://docs.github.com/en/actions/concepts/billing-and-usage).
+
+
+## Extending to other repositories
+
+Keep the enrollment and evidence contract common, while choosing runners that match each workflow's platform and dependencies. Leafhour's Web workflow needs Linux x64 Vale, native PostgreSQL tools and Docker for Linux AMD64 runtime validation. Roamorrow's Linux jobs use separate PostgreSQL service containers. Validate those jobs in a dedicated Linux x64 guest or host with its own Docker daemon. Start with one private repository and one reviewed job, then prove its existing gate still waits for every selected check before enabling broader routing. Keep native testing in the Mac queue with the managed simulator lock, and validate platform-specific differences before adopting Apple Silicon for jobs written for Intel. Signing and publishing use their dedicated release paths.
