@@ -122,11 +122,51 @@ export function wrapText(text, width, measure) {
   }
   return lines;
 }
+// A note can store a list marker and its body on separate source lines.
+// Keep the authored bytes for copy text and only compose them for the image.
+function wrapCardText(text, geometry, measure) {
+  const marker = /^([ \t]{0,3}[0-9]{1,4}[.)．、])([ \t]+|(?=\p{Script=Han})|(?=[\r\n]|$))/u;
+  const sourceLines = text.split(/(?<=\n)|(?<=\r)(?!\n)/u);
+  const lines = [];
+  for (let index = 0; index < sourceLines.length; index++) {
+    const source = sourceLines[index];
+    const match = marker.exec(source);
+    let prefix = '', originalPrefix = '', body = source;
+    if (match) {
+      const rest = source.slice(match[0].length);
+      const next = sourceLines[index + 1];
+      if (rest.trim()) {
+        prefix = match[1] + ' ';
+        originalPrefix = match[0];
+        body = rest;
+      } else if (next?.trim() && !marker.test(next)) {
+        prefix = match[1] + ' ';
+        const textStart = next.search(/[^ \t]/u);
+        originalPrefix = source + next.slice(0, textStart);
+        body = next.slice(textStart);
+        index++;
+      }
+    }
+    const indent = measure(prefix);
+    const wrapped = wrapText(body, geometry.contentWidth - indent, measure);
+    if (index < sourceLines.length - 1 && /[\r\n]$/u.test(body)) wrapped.pop();
+    if (prefix) {
+      wrapped[0].raw = originalPrefix + wrapped[0].raw;
+      wrapped[0].text = prefix + wrapped[0].text;
+      if (geometry.alignment === 'left') {
+        for (const line of wrapped.slice(1)) if (line.raw) line.indent = indent;
+      }
+    }
+    for (const line of wrapped) lines.push(line);
+  }
+  return lines;
+}
 export const shareTagFont = geometry => geometry.font.replace(/^\d+px/, '26px');
 
 export function layoutCards(document, options = {}, measure, measureTag) {
   let geometry = cardSettings(options, document);
-  const measuredBlocks = document.blocks.map(block => wrapText(block.text, geometry.contentWidth, measure));
+  const measuredBlocks = document.blocks.map(block => document.kind === 'note'
+    ? wrapCardText(block.text, geometry, measure) : wrapText(block.text, geometry.contentWidth, measure));
   const pages = [];
   let current, y;
   const fresh = () => { current = { lines: [], labels: [], images: [], tags: [], geometry }; y = geometry.top; };

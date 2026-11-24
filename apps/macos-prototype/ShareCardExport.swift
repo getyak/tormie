@@ -34,6 +34,13 @@ struct ShareCardPayload {
               CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else { return nil }
         data = bytes; self.filename = filename
     }
+
+    func copy(to pasteboard: NSPasteboard) -> Bool {
+        let item = NSPasteboardItem()
+        guard item.setData(data, forType: .png) else { return false }
+        pasteboard.clearContents()
+        return pasteboard.writeObjects([item])
+    }
 }
 
 final class ShareCardActivity: NSObject, NSSharingServicePickerDelegate, NSSharingServiceDelegate {

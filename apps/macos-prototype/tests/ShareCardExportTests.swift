@@ -11,6 +11,13 @@ import Cocoa
             let payload = ShareCardPayload(base64: original.base64EncodedString(), filename: "Tormie-001.png")
             precondition(payload?.data == original)
         }
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let cardPNG = png(1080, 2400)
+        let card = ShareCardPayload(base64: cardPNG.base64EncodedString(), filename: "Tormie-002.png")!
+        precondition(card.copy(to: pasteboard))
+        precondition(pasteboard.data(forType: .png) == cardPNG)
+        precondition(NSImage(pasteboard: pasteboard)?.representations.first?.pixelsHigh == 2400)
         for height in [1078, 1081, 12_002] {
             precondition(ShareCardPayload(base64: png(1080, height).base64EncodedString(), filename: "Tormie-001.png") == nil)
         }
