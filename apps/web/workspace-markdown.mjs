@@ -40,6 +40,12 @@ function parser(breaks) {
   return md;
 }
 const ordinary = parser(false); const authored = parser(true);
+export function hasOrderedListItemAtLine(source, line) {
+  // Source line maps distinguish list markers from numbered lines inside code.
+  const tokens = [];
+  ordinary.block.parse(source, ordinary, {}, tokens);
+  return tokens.some(token => token.type === 'list_item_open' && (token.markup === '.' || token.markup === ')') && token.map[0] === line);
+}
 export function markdown(text, { preserveLineBreaks = false, sources = [] } = {}) {
   const source = String(text || '');
   // Keep pathological nesting visible instead of dropping text at the parser's limit.
