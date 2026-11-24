@@ -72,6 +72,16 @@ class JobHookTests(unittest.TestCase):
         for key in ("GITHUB_RUN_ATTEMPT", "GITHUB_JOB", "GITHUB_WORKFLOW_REF"):
             with self.subTest(key=key), self.assertRaises(SystemExit):
                 validate(policy, event, {**env, key: "wrong"})
+        approved = {**policy, "pr": 15, "base": "b" * 40, "workflow_sha": "c" * 40}
+        event["number"] = 15
+        event["pull_request"]["base"].update(ref="main", sha=approved["base"])
+        approved_env = {**env, "GITHUB_SHA": "c" * 40, "GITHUB_WORKFLOW_SHA": "c" * 40}
+        validate(approved, event, approved_env)
+        with self.assertRaises(SystemExit):
+            validate(approved, event, {**approved_env, "GITHUB_WORKFLOW_SHA": "d" * 40})
+        event["pull_request"]["base"]["sha"] = "d" * 40
+        with self.assertRaises(SystemExit):
+            validate(approved, event, approved_env)
         event["pull_request"]["head"]["sha"] = "b" * 40
         with self.assertRaises(SystemExit):
             validate(policy, event, env)

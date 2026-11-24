@@ -15,6 +15,12 @@ def validate(policy, event, env):
         "GITHUB_EVENT_NAME": policy["event"],
         "GITHUB_WORKFLOW_REF": f"{repository}/{policy['workflow']}@{ref}",
     }
+    if "workflow_sha" in policy:
+        expected.update({
+            "GITHUB_REF": f"refs/pull/{policy['pr']}/merge",
+            "GITHUB_SHA": policy["workflow_sha"],
+            "GITHUB_WORKFLOW_SHA": policy["workflow_sha"],
+        })
     if any(env.get(key) != value for key, value in expected.items()):
         raise SystemExit("Worker run identity does not match its approved job")
     if event.get("repository", {}).get("full_name") != repository:
@@ -27,6 +33,11 @@ def validate(policy, event, env):
             and pr["head"]["repo"]["full_name"] == repository
             and pr["base"]["repo"]["full_name"] == repository
         )
+        if "base" in policy:
+            valid_source = (
+                valid_source and event["number"] == policy["pr"]
+                and pr["base"]["ref"] == "main" and pr["base"]["sha"] == policy["base"]
+            )
     else:
         valid_source = env.get("GITHUB_SHA") == policy["head"]
     if not valid_source or not event["repository"].get("private"):
