@@ -1,3 +1,5 @@
+from pathlib import Path
+import runpy
 import unittest
 
 from pool import choose_job
@@ -44,6 +46,35 @@ class QueueSelectionTests(unittest.TestCase):
         self.assertIsNone(self.pick())
         self.run["head_branch"] = "main"
         self.assertEqual(self.pick().job, 9002)
+
+
+class JobHookTests(unittest.TestCase):
+    def test_guards_exact_workflow_head_and_slot(self):
+        namespace = runpy.run_path(str(Path(__file__).with_name("job-guard.py")))
+        validate = namespace["validate"]
+        policy = {
+            "repository": "getyak/tormie", "workflow": ".github/workflows/check.yml",
+            "run": 42, "attempt": 3, "slot": "check", "event": "pull_request", "head": "a" * 40,
+        }
+        repo = {"full_name": policy["repository"], "private": True}
+        event = {
+            "repository": repo,
+            "pull_request": {"number": 15, "head": {"sha": policy["head"], "repo": repo},
+                             "base": {"repo": repo}},
+        }
+        env = {
+            "GITHUB_REPOSITORY": policy["repository"], "GITHUB_RUN_ID": "42",
+            "GITHUB_RUN_ATTEMPT": "3", "GITHUB_JOB": "check", "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_REF": "refs/pull/15/merge",
+            "GITHUB_WORKFLOW_REF": "getyak/tormie/.github/workflows/check.yml@refs/pull/15/merge",
+        }
+        validate(policy, event, env)
+        for key in ("GITHUB_RUN_ATTEMPT", "GITHUB_JOB", "GITHUB_WORKFLOW_REF"):
+            with self.subTest(key=key), self.assertRaises(SystemExit):
+                validate(policy, event, {**env, key: "wrong"})
+        event["pull_request"]["head"]["sha"] = "b" * 40
+        with self.assertRaises(SystemExit):
+            validate(policy, event, env)
 
 
 if __name__ == "__main__":

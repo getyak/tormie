@@ -186,7 +186,7 @@ def serve(job, pool, alias, base):
         command("limactl", "start", "--yes", "--timeout", "5m", instance,
                 env=env, timeout=360)
         shell = ("limactl", "shell", "--workdir", "/tmp", instance, "--")
-        command(*shell, "bash", "-ceu",
+        command(*shell, "bash", "-ec",
                 f"sudo install -d -m 0700 -o \"$(id -u)\" -g \"$(id -g)\" {GUEST_DIR}", env=env)
         policy = log_dir / "policy.json"
         policy.write_text(json.dumps({
@@ -201,18 +201,25 @@ def serve(job, pool, alias, base):
         ):
             command("limactl", "copy", str(file), f"{instance}:{GUEST_DIR}/{target}", env=env)
         command(*shell, "chmod", "0700", f"{GUEST_DIR}/pre-job.sh", env=env)
+        browsers = pool / "packages" / "playwright-chromium-arm64.tar"
+        if job.repo == "tormie" and browsers.is_file():
+            command("limactl", "copy", str(browsers), f"{instance}:{GUEST_DIR}/browsers.tar",
+                    env=env, timeout=180)
+            command(*shell, "bash", "-ec",
+                    f"cd {GUEST_DIR}; mkdir browsers; tar -xf browsers.tar -C browsers; rm browsers.tar",
+                    env=env, timeout=180)
         runner = ("bash", f"{GUEST_DIR}/run.sh", f"getyak/{job.repo}", job.label, name)
         if REPOS[job.repo][0] == "x64":
             command(*shell, "sudo", "chown", "-R", "1501:1501", GUEST_DIR, env=env)
             runner = (
-                "bash", "-ceu",
+                "bash", "-ec",
                 'exec sudo docker run -i --rm --platform linux/amd64 --network host '
                 '--user 1501:1501 --group-add "$(stat -c %g /var/run/docker.sock)" '
                 '-v /var/run/docker.sock:/var/run/docker.sock '
                 f'-v {GUEST_DIR}:{GUEST_DIR} {GUEST_IMAGE} "$@"', "bash", *runner,
             )
         else:
-            runner = ("bash", "-ceu", 'exec sudo -u "$(id -un)" -g docker -- "$@"', "bash",
+            runner = ("bash", "-ec", 'exec sudo -n /usr/bin/setpriv --reuid="$(id -u)" --regid=docker --init-groups -- "$@"', "bash",
                       *runner)
         current = api(endpoint)
         if current["status"] != "queued" or current["labels"] != [job.label]:

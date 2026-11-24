@@ -6,8 +6,14 @@ label=$2
 name=$3
 cd /opt/gha-task
 export HOME=/opt/gha-task/home
+if [[ -d /opt/getyak-tools/node ]]; then
+  export RUNNER_TOOL_CACHE=/opt/getyak-tools
+fi
 export ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/gha-task/pre-job.sh
 mkdir -p home runner
+if [[ -d /opt/gha-task/browsers ]]; then
+  export PLAYWRIGHT_BROWSERS_PATH=/opt/gha-task/browsers
+fi
 tar -xzf /opt/gha-task/runner.tar.gz -C runner
 cd runner
 IFS= read -r ACTIONS_RUNNER_INPUT_TOKEN
