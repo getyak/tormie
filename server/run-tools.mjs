@@ -122,10 +122,12 @@ export class RunTools {
   persist(status = null) {
     const s = this.service;
     if (!s.current(this.row)) fail(409, 'tool_run_interrupted', 'This tool request was interrupted.');
+    const before = s.tracing ? JSON.parse(s.owned(this.row.user_id, this.row.id).input).tool_state?.requests : null;
     s.store.transaction(() => {
       s.store.db.prepare("UPDATE runs SET input=?,status=COALESCE(?,status),lease=CASE WHEN ? IN ('awaiting_approval','waiting_for_agent') THEN NULL ELSE lease END,updated_at=? WHERE id=? AND status='running' AND lease=?").run(JSON.stringify(this.input), status, status, stamp(), this.row.id, this.row.lease);
       s.store.event(this.row.user_id, 'run', this.row.id, s.get(this.row.user_id, this.row.id));
     });
+    s.traceToolChanges(this.row, before, this.state.requests);
   }
   definitions() {
     if(this.input.capability_manifest?.mode==='none')return [];
@@ -173,6 +175,23 @@ export class RunTools {
     return request;
   }
   async accept(calls, text, signal) {
+    const name = calls?.[0]?.function?.name;
+    const operation = name === 'search_tools' ? 'discovery'
+      : name === libraryRecall.name ? 'library'
+        : connectionManagementNames.has(name) ? 'connection_setup'
+          : ['tormie_skills_list', 'tormie_skill_read'].includes(name) ? 'skill' : null;
+    const finish = operation && this.service.tracing?.inline?.(this.row, operation);
+    try {
+      const accepted = await this.acceptCall(calls, text, signal);
+      if (finish) finish(accepted ? 'complete' : 'cancelled');
+      return accepted;
+    } catch (error) {
+      if (finish) finish('failed');
+      throw error;
+    }
+  }
+
+  async acceptCall(calls, text, signal) {
     this.authorize();
     this.validateEvidence();
     if (!Array.isArray(calls) || calls.length !== 1) fail(502, 'tool_parallel_unsupported', 'Only one reviewed tool call can run at a time.');
@@ -409,6 +428,10 @@ export function decideRunTool(service, user, runID, requestID, approved, key, se
     service.store.db.prepare("UPDATE runs SET input=?,status=?,lease=NULL,error=NULL,updated_at=? WHERE id=? AND user_id=? AND status='awaiting_approval'").run(JSON.stringify(input), status, stamp(), runID, user);
     const run = service.get(user, runID); service.store.event(user, 'run', runID, run); return run;
   });
+  if (service.tracing) {
+    const current = service.owned(user, runID);
+    service.traceTransition(before, JSON.parse(current.input), current.status);
+  }
   service.wake(); return result;
 }
 export function reconcileToolDispatch(service,row,input,uncertainMessage='The service stopped before its external outcome could be confirmed.') {
@@ -430,6 +453,7 @@ export function reconcileToolDispatch(service,row,input,uncertainMessage='The se
 // authorizing login expired. Reconcile before queue selection to release the
 // conversation without borrowing a later login's authority.
 export function reconcileOrphanToolRuns(service) {
+  const reconciled = [];
   service.store.transaction(() => {
     for (const row of service.store.db.prepare("SELECT * FROM runs WHERE status IN ('pending','awaiting_approval','waiting_for_agent')").all()) {
       const input = JSON.parse(row.input);
@@ -437,7 +461,9 @@ export function reconcileOrphanToolRuns(service) {
         try{service.checkContextRevision(row,input);}
         catch(error){
           if(error.code!=='context_revision_conflict')throw error;
-          expireApproval(service,row,input,error);continue;
+          expireApproval(service,row,input,error);
+          if (service.tracing) reconciled.push([row, input, 'failed']);
+          continue;
         }
       }
       if (input.tools_authorized !== true || activeToolSession(service, row.user_id, input.tool_session_hash)) continue;
@@ -454,6 +480,8 @@ export function reconcileOrphanToolRuns(service) {
       service.store.db.prepare("UPDATE runs SET input=?,status=?,lease=NULL,error=?,partial_text='',updated_at=? WHERE id=? AND status IN ('pending','awaiting_approval','waiting_for_agent')")
         .run(JSON.stringify(input),outcome?'failed':'cancelled',outcome?JSON.stringify(outcome):null,stamp(),row.id);
       service.store.event(row.user_id,'run',row.id,service.get(row.user_id,row.id));
+      if (service.tracing) reconciled.push([row, input, outcome ? 'failed' : 'cancelled']);
     }
   });
+  for (const change of reconciled) service.traceTransition(...change);
 }
