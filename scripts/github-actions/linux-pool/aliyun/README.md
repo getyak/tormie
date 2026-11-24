@@ -45,7 +45,7 @@ Leafhour checks its published digest before running it.
 For Tormie, run `launch.sh build-browser` to add the Ubuntu dependencies
 for Playwright 1.64.1 and pin `launch.sh identify-browser` in
 `/opt/getyak-ci/chromium-image.id`. Stage the matching Linux x64 Chromium,
-headless shell and FFmpeg releases in the bounded store's `chromium-cache`.
+headless shell, WebKit and FFmpeg releases in the bounded store's `chromium-cache`.
 Their directories must contain the completion markers from Playwright. Run
 `launch.sh probe-browser` to check runtime libraries before the GitHub job.
 

@@ -279,10 +279,10 @@ def serve(job, pool, alias, base):
             local_evidence = "-e GETYAK_LOCAL_EVIDENCE=1 " if preserve_copy else ""
             runner = (
                 "bash", "-ec",
-                'exec sudo docker run -i --rm --platform linux/amd64 --network host '
+                'exec sudo docker run -i --rm --init --platform linux/amd64 --network host '
                 '--user 1501:1501 --group-add "$(stat -c %g /var/run/docker.sock)" '
                 '-v /var/run/docker.sock:/var/run/docker.sock '
-                f'{local_evidence}-v {GUEST_DIR}:{GUEST_DIR} {GUEST_IMAGE} "$@"', "bash", *runner,
+                f'{local_evidence}-v {GUEST_DIR}:{GUEST_DIR} {GUEST_IMAGE} setsid --fork --wait "$@"', "bash", *runner,
             )
         else:
             runner = ("bash", "-ec", 'exec sudo -n /usr/bin/setpriv --reuid="$(id -u)" --regid=docker --init-groups -- "$@"', "bash",

@@ -10,7 +10,7 @@ podman=("${old_podman[@]}" --root "$storage/containers" --runroot "$XDG_RUNTIME_
         --storage-driver overlay --storage-opt overlay.mount_program=/usr/bin/fuse-overlayfs)
 network=slirp4netns:allow_host_loopback=false,enable_ipv6=false
 image=localhost/getyak-ci:ubuntu24-x64
-browser_image=localhost/getyak-ci:chromium1248-x64
+browser_image=localhost/getyak-ci:chromium1248-webkit2370-x64
 tool_cache=/opt/getyak-ci/tool-cache
 browser_cache=$storage/chromium-cache
 if [[ $1 == probe-browser || ( $1 == job && $2 == getyak/tormie ) ]]; then
@@ -55,7 +55,10 @@ case "$1" in
         exec "${podman[@]}" run --rm --pull=never --runtime=crun --cgroups=disabled \
             --network none --cap-drop=all --security-opt=no-new-privileges \
             --volume "$browser_cache:/opt/getyak-browsers:ro" "$image" \
-            /opt/getyak-browsers/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell --version
+            bash -ec '
+                /opt/getyak-browsers/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell --version
+                /opt/getyak-browsers/webkit-2370/pw_run.sh --headless --version
+            '
         ;;
     cleanup)
         "${podman[@]}" rm --force --ignore "$2" >/dev/null
@@ -101,7 +104,7 @@ for endpoint in sys.argv[1:]:
                 ;;
             getyak/tormie)
                 test -x "$tool_cache/node/22.23.5/x64/bin/node"
-                for browser in chromium-1248 chromium_headless_shell-1248 ffmpeg-1013; do
+                for browser in chromium-1248 chromium_headless_shell-1248 ffmpeg-1013 webkit-2370; do
                     test -f "$browser_cache/$browser/INSTALLATION_COMPLETE"
                 done
                 options=(--volume "$tool_cache:/opt/getyak-tools:ro"
@@ -113,7 +116,7 @@ for endpoint in sys.argv[1:]:
         esac
         name=$4
         trap '"${podman[@]}" rm --force --ignore "$name" >/dev/null' EXIT
-        "${podman[@]}" run --rm -i --name "$name" --pull=never \
+        "${podman[@]}" run --rm -i --init --name "$name" --pull=never \
             --runtime=crun --cgroups=disabled --network "$network" --cap-drop=all \
             --security-opt=no-new-privileges \
             --volume /opt/getyak-ci/job-guard.py:/opt/gha-task/job-guard.py:ro \
@@ -121,7 +124,7 @@ for endpoint in sys.argv[1:]:
                 IFS= read -r policy
                 umask 077
                 printf "%s\n" "$policy" > /opt/gha-task/policy.json
-                exec bash /opt/gha-task/run.sh "$@"
+                exec setsid --fork --wait bash /opt/gha-task/run.sh "$@"
             ' bash "${@:2}"
         ;;
     *) exit 2 ;;
