@@ -85,7 +85,7 @@ def temporary_route(pr, key, label):
                 raise RuntimeError(f"Could not remove the owned route {name}.")
 
 
-def install_runner(root):
+def install_runner(root, cached_archive):
     downloads = gh("api", f"{API}/actions/runners/downloads")
     package = next(item for item in downloads if item["os"] == "osx"
                    and item["architecture"] == "arm64")
@@ -94,10 +94,11 @@ def install_runner(root):
                          package["download_url"])
             or not re.fullmatch(r"[0-9a-f]{64}", package["sha256_checksum"])):
         raise RuntimeError("GitHub did not provide a verifiable runner package.")
-    archive = root / "runner.tar.gz"
-    subprocess.run(["/usr/bin/curl", "--fail", "--silent", "--show-error", "--location",
-                    "--max-time", "240", "--output", str(archive), package["download_url"]],
-                   check=True)
+    archive = cached_archive or root / "runner.tar.gz"
+    if cached_archive is None:
+        subprocess.run(["/usr/bin/curl", "--fail", "--silent", "--show-error", "--location",
+                        "--max-time", "900", "--output", str(archive), package["download_url"]],
+                       check=True)
     with archive.open("rb") as source:
         digest = hashlib.file_digest(source, "sha256").hexdigest()
     if digest != package["sha256_checksum"]:
@@ -105,7 +106,8 @@ def install_runner(root):
     runner = root / "runner"
     runner.mkdir()
     subprocess.run(["/usr/bin/tar", "-xzf", str(archive), "-C", str(runner)], check=True)
-    archive.unlink()
+    if cached_archive is None:
+        archive.unlink()
     return runner
 
 
@@ -231,7 +233,7 @@ def run_check(args, artifact):
     print(f"Run {args.run}, attempt {attempt}, runner {label}", flush=True)
     with tempfile.TemporaryDirectory(prefix="tormie-ci-", dir=artifact) as directory:
         root = Path(directory)
-        runner = install_runner(root)
+        runner = install_runner(root, args.runner_archive)
         env = runner_environment(root, args, attempt)
         with (artifact / "runner.log").open("w") as log, temporary_route(args.pr, key, label):
             process = None
@@ -290,6 +292,8 @@ def main():
     parser.add_argument("--head", required=True)
     parser.add_argument("--base", required=True)
     parser.add_argument("--workflow-sha", required=True)
+    parser.add_argument("--runner-archive", type=Path,
+                        help="Reuse an official archive after verifying the current GitHub checksum.")
     parser.add_argument("--timeout", type=int, default=1200)
     args = parser.parse_args()
     if (min(args.pr, args.run, args.timeout) < 1

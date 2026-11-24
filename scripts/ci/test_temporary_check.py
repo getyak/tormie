@@ -1,3 +1,5 @@
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -21,6 +23,23 @@ class TemporaryCheckTests(unittest.TestCase):
                 with operator.temporary_route(7, "target", "another"):
                     self.fail("The new runner must not start")
             api.assert_called_once()
+
+    def test_cached_runner_is_verified_before_extraction(self):
+        package = {
+            "os": "osx", "architecture": "arm64", "sha256_checksum": "0" * 64,
+            "download_url": "https://github.com/actions/runner/releases/download/"
+                            "v2.338.2/actions-runner-osx-arm64-2.338.2.tar.gz",
+        }
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(operator, "gh", return_value=[package]), \
+                patch.object(operator.subprocess, "run") as invoke:
+            root = Path(directory)
+            archive = root / "cached.tar.gz"
+            archive.write_bytes(b"invalid")
+            with self.assertRaisesRegex(RuntimeError, "checksum mismatch"):
+                operator.install_runner(root, archive)
+            invoke.assert_not_called()
+            self.assertTrue(archive.is_file())
 
     def test_stale_main_ref_stops_before_registration(self):
         with patch.object(operator, "gh", return_value={"object": {"sha": "new"}}):

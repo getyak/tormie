@@ -15,6 +15,8 @@ dev-heavy-run run --project tormie --kind ci --task GET-419-check -- \
 
 The operator creates `TORMIE_LOCAL_CHECK_ROUTE_PR_<number>` with an exact PR/head/base key and a random one-job label. GitHub creates that variable atomically. Other operators and the legacy route map keep their entries. The independent pre-job guard binds the chosen run, attempt, test merge SHA and job identifier before checkout. The standard check verifies the PR head checkout and runs its normal tests. The temporary worker processes one job and uses a fresh working directory and a minimal environment.
 
+Pass `--runner-archive /absolute/path/to/official-package.tar.gz` to reuse a cached download. The operator verifies it against the repository runner API checksum before extracting it and leaves the original archive in place. If the external launcher times out auditing a large registry, finish `dev-storage-guard audit`, reserve the same heavy queue slot, recheck resources and the private volume, and use a freshly registered `dev-storage-guard new-artifact` directory as `DEV_ARTIFACT_DIR`.
+
 The external artifact contains the listener log and `result.json` with the actual GitHub conclusion. Check results come from the workflow itself. A product test failure is reported as a failure. If cleanup was interrupted, use the runner name printed at startup and the exact PR variable name to check GitHub, and remove those resources only after verifying their ownership. The hosting Mac is shared and the guard does not isolate arbitrary code. Use fully reviewed code from the private repository. See [GitHub runner security](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners).
 
 ## Existing manual routes
