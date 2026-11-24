@@ -277,6 +277,151 @@
 .desktop-original-image { display:block; padding:0; }
 .desktop-original-image img { max-width:100%; max-height:400px; object-fit:contain; }
 
+.desktop-note-photos {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:6px;
+  width:min(100%, 590px);
+}
+.desktop-note-photos[data-photo-columns="2"] {
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  width:min(100%, 406px);
+}
+.desktop-note-photos[data-photo-columns="1"] {
+  grid-template-columns:minmax(0,1fr);
+  justify-items:start;
+  width:min(100%, 460px);
+}
+.record-media .desktop-photo-tile {
+  position:relative;
+  display:grid;
+  place-items:center;
+  min-width:0;
+  padding:0;
+  border:0;
+  border-radius:8px;
+  overflow:hidden;
+  aspect-ratio:5/4;
+  background:var(--field);
+  color:var(--desktop-muted);
+  cursor:zoom-in;
+}
+.record-media .desktop-photo-tile img {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  max-height:none;
+  border-radius:inherit;
+  object-fit:cover;
+  object-position:center;
+}
+.record-media .desktop-photo-tile img[hidden] { display:none; }
+.record-media [data-photo-columns="1"] .desktop-photo-tile {
+  aspect-ratio:auto;
+  min-width:min(100%, 72px);
+  min-height:48px;
+  max-width:100%;
+}
+.record-media [data-photo-columns="1"] img {
+  position:relative;
+  width:auto;
+  height:auto;
+  max-height:320px;
+  object-fit:contain;
+}
+.desktop-photo-placeholder { display:grid; place-items:center; }
+.desktop-photo-tile:has(img:not([hidden])) .desktop-photo-placeholder { visibility:hidden; }
+[data-photo-columns="1"] .desktop-photo-placeholder { position:absolute; inset:0; }
+.desktop-photo-more {
+  position:absolute;
+  inset:0;
+  display:grid;
+  place-items:center;
+  background:rgb(18 24 20 / 58%);
+  color:white;
+  font-size:clamp(1rem, 3vw, 1.5rem);
+  font-weight:650;
+}
+.record-media .desktop-photo-tile:hover img { filter:brightness(.94); }
+.record-media .desktop-photo-tile:focus-visible {
+  outline:2px solid var(--desktop-focus);
+  outline-offset:2px;
+}
+.desktop-photo-viewer {
+  box-sizing:border-box;
+  position:fixed;
+  inset:0;
+  width:min(960px, calc(100% - 24px));
+  max-width:none;
+  max-height:none;
+  margin:auto;
+  padding:0;
+  border:1px solid #444b45;
+  border-radius:14px;
+  background:#1b201c;
+  color:#f4f6f2;
+  box-shadow:0 16px 55px rgb(0 0 0 / 35%);
+}
+.desktop-photo-viewer::backdrop { background:rgb(14 20 15 / 72%); }
+.desktop-photo-viewer header,
+.desktop-photo-viewer footer {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  padding:8px 12px;
+}
+.desktop-photo-viewer header > div { display:grid; min-width:0; gap:2px; }
+.desktop-photo-viewer header strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
+.desktop-photo-viewer header span { color:#bfc9bf; font-size:12px; }
+.desktop-photo-viewer footer { justify-content:flex-end; }
+.desktop-photo-viewer button {
+  display:inline-grid;
+  place-items:center;
+  min-width:36px;
+  min-height:36px;
+  padding:0 8px;
+  border:0;
+  border-radius:7px;
+  background:#323a33;
+  color:inherit;
+  cursor:pointer;
+}
+.desktop-photo-viewer button[hidden] { display:none; }
+.desktop-photo-viewer button:hover { background:#465248; }
+.desktop-photo-viewer button:focus-visible { outline:2px solid #bce1bd; outline-offset:2px; }
+.desktop-photo-stage {
+  display:grid;
+  grid-template-columns:36px minmax(0,1fr) 36px;
+  align-items:center;
+  gap:6px;
+  padding:0 8px;
+}
+.desktop-photo-stage [data-photo-frame] {
+  grid-column:2;
+  grid-row:1;
+  display:grid;
+  place-items:center;
+  height:min(68dvh, 680px, calc(100dvh - 134px));
+  min-height:96px;
+  border-radius:8px;
+  background:#121613;
+  color:#cbd4ca;
+  text-align:center;
+}
+.desktop-photo-stage [data-photo-next] { grid-column:3; grid-row:1; }
+.desktop-photo-stage:has([data-photo-prev][hidden]) { grid-template-columns:minmax(0,1fr); }
+.desktop-photo-stage:has([data-photo-prev][hidden]) [data-photo-frame] { grid-column:1; }
+.desktop-photo-stage img {
+  width:100%;
+  height:100%;
+  min-height:0;
+  object-fit:contain;
+}
+.desktop-photo-stage img[hidden] { display:none; }
+
+
 :is(#app,#application).common-desktop-root .capture {
   --editor-min-height:3.5rem;
   margin:0;
