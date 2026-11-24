@@ -113,6 +113,36 @@ const capabilityDrafts = new Map(); let capabilitySequence = 0; let capabilityMo
 app.libraryView = {tab:'skills',search:''}; app.capabilityBusy = false;
 let composing = false; let compositionSession = null; let deferredRender = false;
 const native = new URLSearchParams(location.search).get('native') === '1';
+let macUpdate = null;
+function syncMacUpdateButton() {
+  if (!native) return;
+  const footer = document.querySelector('#app .sidebar-bottom');
+  if (!footer) return;
+  const previous = footer.querySelector('[data-mac-update]');
+  if (!macUpdate) { previous?.remove(); return; }
+  const {version,ready} = macUpdate;
+  const action = ready ? 'Install update' : 'Update available';
+  const label = action + ', version ' + version;
+  if (previous?.getAttribute('aria-label') === label) return;
+  const control = previous || document.createElement('button');
+  control.type = 'button';
+  control.className = 'mac-update-button';
+  control.id = 'mac-update-button';
+  control.dataset.macUpdate = '';
+  control.setAttribute('aria-label',label);
+  control.title = label;
+  control.innerHTML = icon('download',16) + '<span class="mac-update-copy"><strong></strong><small></small></span>';
+  control.querySelector('strong').textContent = action;
+  control.querySelector('small').textContent = 'Version ' + version;
+  control.onclick = ()=>void nativeRequest('reviewMacUpdate');
+  if (!previous) footer.prepend(control);
+}
+window.addEventListener('tormie-mac-update',event=>{
+  if (!native) return;
+  const {version,ready} = event.detail || {};
+  macUpdate = typeof version==='string' && /^\d+(?:\.\d+){1,3}$/.test(version) ? {version,ready:ready===true} : null;
+  syncMacUpdateButton();
+});
 const movingDay=createMovingDay({request:api,getState:()=>app.state,onContinue:()=>render()});
 window.addEventListener('tormie-replay-welcome',()=>movingDay.replay());
 const reinstallPanel=createReinstallPanel({request:api,nativeRequest,getState:()=>app.state,isNative:native,prepareDraft:prepareReinstallDraft});
@@ -957,13 +987,15 @@ function render() {
   if(app.state?.account?.status==='signed_in'&&app.state.account.capabilities?.desktop_application&&!localDesktop){
     const owner=cardOwner();
     if(commonDesktopOwner!==owner){commonDesktop?.dispose();commonDesktop=null;commonDesktopOwner=owner;}
-    if(!commonDesktop)commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),noteSearch:{button:macSearchButton,open:options=>macNoteSearch().open({...options,account:true}),close:focus=>noteSearch?.close(focus)},onError:error=>toast(error.message),
+    if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),noteSearch:{button:macSearchButton,open:options=>macNoteSearch().open({...options,account:true}),close:focus=>noteSearch?.close(focus)},onError:error=>toast(error.message),
       onLocalWorkspace:({agentID}={})=>{
         if(agentID&&!agent(agentID))throw new Error('This Agent is unavailable on this Mac.');
         localDesktop=true;commonDesktop?.dispose();commonDesktop=null;
         if(agentID)inspectLocalAgent(agentID);else{app.page='agents';render();}
       },
       onSignOut:async()=>{await commonDesktop?.prepareClose();const result=await api('account/logout',{});await adoptWorkspace(result.account);}});
+      void commonDesktop.ready.then(syncMacUpdateButton).catch(()=>{});
+    }
     commonDesktop.hostChanged();return;
   }
   if(commonDesktop){commonDesktop.dispose();commonDesktop=null;commonDesktopOwner=null;}
@@ -1007,6 +1039,7 @@ function render() {
   if(app.page==='trash')trashSurface?.remove();else recordTrash.close();
   const content = app.page==='conversations'?conversationsPage()+(app.hideInspector?'':inspector()):app.page==='trash'?'<div id="trash-page" class="trash-page-host"></div>':app.page==='chat'?directChatPage():app.page === 'records' ? recordsPane() + (app.hideInspector ? '' : inspector()) : app.page === 'setup' ? setupPage() : app.page === 'profile' ? profilePage() : app.page === 'library' ? libraryPage({...app.state,capabilityBusy:app.capabilityBusy}, app.libraryView) : app.page === 'activity' ? '<section class="full-pane"><div class="pane-header"><h1>Activity</h1></div>' + runsTable(app.state.runs) + '</section>' : agentsPage();
   reconcileVoiceDOM($('#app'),topbar() + '<main data-capture-position="pinned" class="shell desktop-surface '+(app.quickNote?'quick-note':'')+'">'+sidebar()+'<div id="sidebar-resize" class="sidebar-resize" data-sidebar-resize role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin="60" aria-valuemax="360" aria-valuenow="252" tabindex="0" style="position:absolute"></div><button id="sidebar-scrim" class="sidebar-scrim" aria-label="Close sidebar"></button><div class="workspace '+(app.hideInspector?'':'discussion-open')+'">'+content+'<div id="discussion-resize" class="discussion-resize" data-discussion-resize role="separator" aria-label="Resize notes and AI" aria-orientation="vertical" tabindex="0" hidden></div><button class="discussion-scrim" data-discussion-scrim aria-label="Back to notes" hidden></button></div></main>');
+  syncMacUpdateButton();
   syncVoiceRecords();
   if(app.page==='trash')void recordTrash.open({root:$('#trash-page')});
   captureEditor.mount($('#capture-slot')||document.querySelector('.capture-dock .capture-editor'), { key: app.state.workspaceKey, generation: app.state.account.generation }, app.capture);

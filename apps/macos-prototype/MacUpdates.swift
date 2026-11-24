@@ -14,6 +14,10 @@ extension AppDelegate {
             let downloads = help.addItem(withTitle: "Mac Downloads & Release Notes", action: #selector(showMacDownloads), keyEquivalent: "")
             downloads.target = self
             macUpdater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
+            let timer = Timer.scheduledTimer(timeInterval: 60, target: self,
+                                             selector: #selector(periodicMacUpdateCheck(_:)), userInfo: nil, repeats: true)
+            timer.tolerance = 10
+            DispatchQueue.main.async { [weak self] in self?.checkMacUpdateAvailability() }
         }
         #endif
 
@@ -86,9 +90,50 @@ extension AppDelegate: NSMenuItemValidation {
 
 #if canImport(Sparkle)
 extension AppDelegate: SPUUpdaterDelegate {
-    @objc fileprivate func checkForMacUpdates(_ sender: Any?) {
-        if pendingMacUpdate != nil { prepareForMacUpdate() }
-        else { macUpdater?.checkForUpdates(sender) }
+    private static let macUpdateCheckInterval: TimeInterval = 30 * 60
+
+    @objc private func periodicMacUpdateCheck(_ timer: Timer) {
+        checkMacUpdateAvailability()
+    }
+
+    func checkMacUpdateAvailability() {
+        guard let updater = macUpdater?.updater, !updater.sessionInProgress, !quietMacCheckInFlight,
+              pendingMacUpdate == nil, !preparingMacUpdate else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let lastQuietMacCheck, now - lastQuietMacCheck < Self.macUpdateCheckInterval { return }
+        lastQuietMacCheck = now
+        quietMacCheckInFlight = true
+        updater.checkForUpdateInformation()
+    }
+
+    @objc func checkForMacUpdates(_ sender: Any?) {
+        if pendingMacUpdate != nil {
+            prepareForMacUpdate()
+        } else if quietMacCheckInFlight {
+            reviewAfterQuietMacCheck = true
+        } else {
+            macUpdater?.checkForUpdates(sender)
+        }
+    }
+
+    func reportMacUpdate() {
+        guard let webView, let url = webView.url, url.scheme == "http",
+              url.host == origin?.host, url.port == origin?.port else { return }
+        var detail: [String: Any] = ["ready": pendingMacUpdate != nil]
+        if let availableMacVersion { detail["version"] = availableMacVersion }
+        guard let data = try? JSONSerialization.data(withJSONObject: detail),
+              let json = String(data: data, encoding: .utf8) else { return }
+        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-mac-update',{detail:" + json + "}))")
+    }
+
+    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        availableMacVersion = item.displayVersionString
+        reportMacUpdate()
+    }
+
+    func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
+        availableMacVersion = nil
+        reportMacUpdate()
     }
 
     @objc fileprivate func showMacDownloads() {
@@ -99,6 +144,10 @@ extension AppDelegate: SPUUpdaterDelegate {
 
     func updater(_ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice,
                  forUpdate item: SUAppcastItem, state: SPUUserUpdateState) {
+        if choice == .skip {
+            availableMacVersion = nil
+            reportMacUpdate()
+        }
         if choice == .install || state.stage == .installing {
             macUpdateMayInstallOnQuit = true
         }
@@ -108,12 +157,23 @@ extension AppDelegate: SPUUpdaterDelegate {
                  untilInvokingBlock install: @escaping () -> Void) -> Bool {
         macUpdateMayInstallOnQuit = true
         pendingMacUpdate = install
+        availableMacVersion = item.displayVersionString
+        reportMacUpdate()
         DispatchQueue.main.async { [weak self] in self?.prepareForMacUpdate() }
         return true
     }
 
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
+        if updateCheck == .updateInformation {
+            quietMacCheckInFlight = false
+            if reviewAfterQuietMacCheck {
+                reviewAfterQuietMacCheck = false
+                DispatchQueue.main.async { [weak self] in self?.checkForMacUpdates(nil) }
+            }
+            return
+        }
         pendingMacUpdate = nil
+        reportMacUpdate()
         if error != nil { releaseUpdateDesk() }
     }
 
@@ -204,6 +264,7 @@ extension AppDelegate: SPUUpdaterDelegate {
                 return
             }
             self.pendingMacUpdate = nil
+            self.reportMacUpdate()
             install()
         }
     }
