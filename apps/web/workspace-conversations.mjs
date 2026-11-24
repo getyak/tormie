@@ -354,8 +354,24 @@ export function createConversationWorkspace(options) {
   async function open(detailOptions={}) {
     const token=++serial;await chat?.prepareClose?.();if(!live(token))return;++listSerial;chat?.dispose();chat=null;target=null;context=null;
     tools.replaceChildren();headerTools.replaceChildren();root.insertBefore(tools,status);closePanel({restore:false});detail.replaceChildren();directory.replaceChildren();shelf.open=false;shelf.hidden=cardPane||!managed||!!options.hasConversationDirectory?.();status.textContent='';directoryTouched=false;
-    let value={...detailOptions};
-    if(!Object.keys(value).length && managed)value=await drafts.read(remembered)||{daily:true};
+    const {resumeRecent,...explicit}=detailOptions;
+    let value=explicit,rememberRecent=false;
+    if(managed&&!Object.keys(value).length){
+      const saved=await drafts.read(remembered);
+      assertLive(token);
+      if(saved)value=saved;
+      else if(resumeRecent){
+        value={daily:true};
+        try{
+          const {conversations}=await call('/conversations?view=workspace&limit=1',{},token);
+          const latest=conversations[0];
+          if(latest){
+            value=latest.is_primary?{daily:true}:{conversationID:latest.id,agentID:latest.agent_id};
+            rememberRecent=true;
+          }
+        }catch{assertLive(token);}
+      }else value={daily:true};
+    }
     assertLive(token);selection=value;
     let agentID=value.agentID||'tormie';
     let conversation,card=value.card,result;
@@ -489,7 +505,13 @@ export function createConversationWorkspace(options) {
     // device's retained next responder. Only an explicit Agent choice does that.
     const sharedDaily=options.capabilities?.shared_agent_conversation===true && !target.draftScope && !target.cardContext && !target.prepareTopic;
     await chat.open(sharedDaily?(value.agentID?{agentID:value.agentID}:{}):{agentID:conversation?.agent_id||agentID});
-    assertLive(token);if(value.work)await workView(value.work);
+    assertLive(token);
+    if(rememberRecent){
+      try{await drafts.save(remembered,value);}
+      catch(error){if(live(token))status.textContent=error.message;}
+      assertLive(token);
+    }
+    if(value.work)await workView(value.work);
     if(value.recoveryItem)showPanel(element('h3','Retained message'),
       button('Restore words and attachments',async()=>{await chat.recover(value.recoveryItem);closePanel({toComposer:true});}));
   }

@@ -79,8 +79,8 @@ function mountDesktopApplication({root,host}){
     ...(host.onRecovery?[['recovery','Data on this device','records']]:[]),
     ...(host.onLocalWorkspace?[['local','On this Mac','laptop']]:[]),
    ];
-   nav.innerHTML=desktopNavItem({id:'sidebar-nav-records',label:'Notes',symbol:icon('records',18),attributes:'data-desktop-route="notes" data-card-nav="records"'})+
-    desktopNavItem({id:'sidebar-nav-conversation',label:'Conversations',symbol:icon('conversation',18),attributes:'data-desktop-route="conversation" data-card-nav="conversation"'})+
+   nav.innerHTML=desktopNavItem({id:'sidebar-nav-records',label:'Notes',symbol:icon('records',18),attributes:'data-desktop-route="notes"'})+
+    desktopNavItem({id:'sidebar-nav-conversation',label:'Conversations',symbol:icon('conversation',18),attributes:'data-desktop-route="conversation"'})+
     desktopNavItem({id:'sidebar-nav-library',label:'Library',symbol:icon('library',18),attributes:'data-desktop-route="library"'})+
     desktopNavItem({id:'sidebar-nav-tags',label:'Tags',symbol:icon('hash',18),attributes:'data-desktop-route="tags"'})+
     '<div data-desktop-tag-directory></div>'+desktopMoreMenu(destinations);
@@ -104,7 +104,7 @@ function mountDesktopApplication({root,host}){
   closeMore();
   const serial=++navigationSerial;if(!current())return;try{if(next!=='notes'&&next!=='tags')await capture.prepareClose();if(!current()||serial!==navigationSerial)return;const closed=await workspace.close();if(!closed||!current()||serial!==navigationSerial)return;trash.close();if(page==='library'&&next!=='library'){library.close();page='notes';}if(['notes','trash','library'].includes(next))page=next;
   renderPage();
-  if(next==='notes'){}else if(next==='library')library.open(detail);else if(next==='trash')await trash.open({root:pageRoot});else if(next==='local'){await host.onLocalWorkspace?.(detail);return;}else if(next==='recovery')await host.onRecovery?.();else if(next==='tags'){page='notes';tags.toggle();}else {await workspace.open(next);if(!current()||serial!==navigationSerial)return;}
+  if(next==='notes'){}else if(next==='library')library.open(detail);else if(next==='trash')await trash.open({root:pageRoot});else if(next==='local'){await host.onLocalWorkspace?.(detail);return;}else if(next==='recovery')await host.onRecovery?.();else if(next==='tags'){page='notes';tags.toggle();}else {await workspace.open(next,next==='conversation'&&host.source==='web'?{resumeRecent:true}:undefined);if(!current()||serial!==navigationSerial)return;}
   if(current()&&serial===navigationSerial){renderPage();renderNavigation();layout.dismiss();}
   }catch(error){if(current()&&serial===navigationSerial)throw error;}
  }
