@@ -325,7 +325,19 @@ export class Store {
     return this.receipt(user, 'records:edit:' + id, key, input, () => {
       const { record } = this.getRecord(user, id);
       if (input.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before saving.');
-      const value = this.validateRecord({ ...record, ...input, meta: record.meta }); const version = record.version + 1; const updated_at = now();
+      let assets = record.assets;
+      if (Object.hasOwn(input, 'append_asset_ids')) {
+        const ids = input.append_asset_ids;
+        if (!Array.isArray(ids) || !ids.length || ids.length > 20 || ids.some(id => !uuid(id))) fail(400, 'invalid_assets', 'Choose 1 to 20 uploaded original assets.');
+        const known = new Set(assets.map(asset => typeof asset === 'string' ? asset : asset.id));
+        assets = [...assets];
+        for (const assetID of new Set(ids)) {
+          const { path, ...asset } = this.asset(user, assetID);
+          if (!known.has(assetID)) assets.push(asset);
+        }
+      }
+      const value = this.validateRecord({ ...record, ...input, meta: record.meta, assets: input.append_asset_ids ? assets : (input.assets ?? assets) });
+      const version = record.version + 1; const updated_at = now();
       if (Object.hasOwn(input, 'text')) {
         const catalog = [...record.tags, ...value.tags];
         const previousInline = new Set(extractTags(record.text, record.tags));
@@ -350,7 +362,7 @@ export class Store {
         meta.transcript = { ...record.meta.transcript, text: value.text, edited: true };
       }
       if (Buffer.byteLength(json(meta)) > 1024 * 1024) fail(400, 'invalid_meta', 'Record metadata is invalid or too large.');
-      this.db.prepare('UPDATE records SET text=?,tags=?,meta=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(value.text, json(value.tags), json(meta), version, updated_at, id, user);
+      this.db.prepare('UPDATE records SET text=?,tags=?,meta=?,assets=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(value.text, json(value.tags), json(meta), json(assets), version, updated_at, id, user);
       const result = this.record(this.db.prepare('SELECT * FROM records WHERE id=?').get(id));
       this.indexTags(result);
       const snapshot = contentSnapshot(result);

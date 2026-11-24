@@ -67,7 +67,7 @@ export function commonEditDraftRecordID(store,key,workspaceKey) {
   if (!owner?.origin || !owner?.id || !workspaceKey) return null;
   let parts;try { parts=JSON.parse(key); } catch { return null; }
   if (!Array.isArray(parts) || parts.length!==5 || parts[0]!=='tormie-workspace-draft-v1' || parts[1]!==owner.origin || parts[2]!==owner.id.toLowerCase() || parts[4]!==workspaceKey || typeof parts[3]!=='string') return null;
-  const match=parts[3].match(/^account-record-edit:([a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})$/i);
+  const match=parts[3].match(/^account-record-edit:([a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})(?::media)?$/i);
   return match?.[1] || null;
 }
 export function assertDeletable(store,id,input,workspaceKey) {
@@ -76,7 +76,8 @@ export function assertDeletable(store,id,input,workspaceKey) {
   if (record.version !== input.expectedVersion) throw fail('This record changed. Review its current version before deleting.',409);
   if (record.pendingEdit || record.pendingOriginal !== undefined || ['pending','conflict','local-only'].includes(record.syncState) || (store.data.outbox || []).some(item=>item.recordId===id)) throw fail('Finish syncing or recovering this original before deleting it.',409);
   for (const [key,draft] of Object.entries(store.data.clientDrafts || {})) {
-    if (draft?.value!==null && draft?.value!==undefined && commonEditDraftRecordID(store,key,workspaceKey)===id) throw fail('Save or discard this record’s edit draft before deleting the original.',409);
+    const occupied = Array.isArray(draft?.value?.attachments) ? draft.value.attachments.length > 0 : draft?.value != null;
+    if (occupied && commonEditDraftRecordID(store,key,workspaceKey)===id) throw fail('Save or discard this record’s edit draft before deleting the original.',409);
   }
   if ((store.data.runs || []).some(run=>(run.recordId===id || (run.sources || []).some(source=>source.record_id===id)) && active.has(run.status))) throw fail('Finish the active work on this record before deleting it.',409);
   return record;

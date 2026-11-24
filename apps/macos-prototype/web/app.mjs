@@ -178,6 +178,7 @@ async function prepareReinstallDraft(){
  if(app.state?.account?.status==='signed_in'){
   await accountWorkspace().keepWritingDraft(text,envelope);
   await accountWorkspace().prepareBoundary();
+  await inlineEditor.prepareClose();
   const kept=await accountWorkspace().restoreWritingDraft();
   if(owner!==cardOwner()||kept?.text!==text)throw new Error('The writing draft could not be verified. Keep Tormie open and try again.');
   const deadline=Date.now()+6000;
@@ -415,7 +416,26 @@ const sidebarLayout=createSidebarLayout({getIdentity:cardOwner});
 const captureLayout=createCaptureLayout({getIdentity:cardOwner});
 const discussionLayout=createDiscussionLayout({getIdentity:cardOwner,onClose:closeDiscussion,isComposing:()=>composing});
 function closeDiscussion(){app.hideInspector=true;render();document.getElementById(app.discussionOpener)?.focus({preventScroll:true});}
-const inlineEditor=createInlineCardEditor({getIdentity:cardOwner,getRecord:findRecord,saveRecord:(id,payload)=>api('records/'+encodeURIComponent(id),payload,'PATCH'),storage:()=>app.state?.account?.status==='signed_in'?accountWorkspace().cardEdits:null,onChange:()=>render(),onSaved:state=>{if(state.records.some(item=>(findRecord(item.id)?.version||0)>item.version))render();else updateState(state);void api('state').then(updateState).catch(()=>{});void refreshView();toast('Edit saved.');},icon,escape:esc});
+const inlineEditor=createInlineCardEditor({
+  getIdentity:cardOwner,getRecord:findRecord,saveRecord:(id,payload)=>api('records/'+encodeURIComponent(id),payload,'PATCH'),
+  storage:()=>app.state?.account?.status==='signed_in'?accountWorkspace().cardEdits:null,
+  editMedia:()=>app.state?.account?.status==='signed_in'?accountWorkspace().editMedia:null,
+  onChange:()=>render(),
+  onSaved:state=>{
+    if(state.records){
+      if(state.records.some(item=>(findRecord(item.id)?.version||0)>item.version))render();else updateState(state);
+      void api('state').then(updateState).catch(()=>{});
+    }else{
+      const owner=cardOwner();
+      render();
+      void api('account/sync',{}).then(next=>{
+        if(owner!==cardOwner()||owner!==JSON.stringify([next.workspaceKey,next.account?.generation]))return;
+        updateState(next);void refreshView();
+      }).catch(()=>{});
+    }
+    void refreshView();toast('Edit saved.');
+  },icon,escape:esc
+});
 const unavailableSource=item=>!item||item.remoteDeleted||app.state?.records?.some(current=>current.id===item.id&&current.remoteDeleted);
 const cardMenu=createCardMenu({getIdentity:cardOwner,icon,unavailable:(action,item)=>unavailableSource(item)&&['ask','reference','discuss'].includes(action)?'The original is unavailable.':null,onAction:async(action,item,context)=>{
   try{await performCardAction(action,item,context);}catch(error){if(context.isCurrent())toast(error.message);}
@@ -1538,7 +1558,7 @@ document.addEventListener('click', async event => {
     if (action === 'account') {control.focus({preventScroll:true});if(app.state.account.status==='signed_in')await openAccountWorkspace('settings',{section:'account'});else openSettings();}
     if (action === 'review-sync') { const result = await api('records/review'); app.reviewMode = true; app.search = ''; app.searchResult = result.records; app.searchNext = null; app.modal = null; app.page = 'records'; render(); }
     if (action === 'sync-now') { const result = await api('account/sync', {}); updateState(result); }
-    if (action === 'sign-out' || action === 'show-sign-in') { await sharedWorkspaceHost?.prepareBoundary();authGeneration++; const result = await api('account/logout', {}); app.modal = null; await adoptWorkspace(result.account); }
+    if (action === 'sign-out' || action === 'show-sign-in') { await sharedWorkspaceHost?.prepareBoundary();await inlineEditor.prepareClose();authGeneration++; const result = await api('account/logout', {}); app.modal = null; await adoptWorkspace(result.account); }
     if (action === 'open-demo') { authGeneration++; const result = await api('account/demo', {}); await adoptWorkspace(result.account); }
     if (action === 'adopt-workspace') { const result = await api('account/status'); await adoptWorkspace(result.account); }
     if (action === 'oauth') await signInProvider(control.dataset.provider);

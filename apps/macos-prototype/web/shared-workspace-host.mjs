@@ -18,7 +18,15 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
   const drafts=new WorkspaceDrafts({getIdentity,adapter:draftAdapter});
   const saved=(receipt,item)=>{onSaved(receipt,item);void acknowledgeFirstRecord({request,drafts,getIdentity},receipt,item).catch(onError);void backgroundDelivery.flush().catch(onError);};
   const backgroundDelivery=WorkspaceDelivery({drafts,request,getIdentity,onChange:event=>{if(event.type==='saved')saved(event.receipt,event.item);}});
-  const inlineMedia=createInlineNoteMedia({getIdentity,drafts,request,delivery:backgroundDelivery,onChange:onMediaChange,onQueued,onError});
+  const readPastedImage = nativeRequest && (async reference => {
+    const {filename, mime, base64, error} = await nativeRequest('readPastedWeChatImage', {reference}) || {};
+    if (!base64 || !mime || !filename) throw Error(error || 'Could not paste this image. Copy it again, or attach the saved file.');
+    const decoded=atob(base64), bytes=new Uint8Array(decoded.length);
+    for(let index=0;index<decoded.length;index++)bytes[index]=decoded.charCodeAt(index);
+    return new File([bytes],filename,{type:mime});
+  });
+  const editMedia = {getIdentity,drafts,request,readPastedImage,canSave:()=>getState()?.account?.capabilities?.note_attachment_edits===true};
+  const inlineMedia=createInlineNoteMedia({getIdentity,drafts,request,readPastedImage,delivery:backgroundDelivery,onChange:onMediaChange,onQueued,onError});
   queueMicrotask(()=>{if(getIdentity())void backgroundDelivery.flush().catch(onError);});
   const sharing=createMacSharing({loadStats:options=>request("/records/share-stats",options),getIdentity:()=>getIdentity()||{origin:location.origin,accountId:getState()?.workspaceKey||'demo',generation:getState()?.account?.generation},nativeRequest});
   const external=async url=>{if(nativeRequest){const result=await nativeRequest('openExternal',{url});if(result?.error)throw new Error(result.error);}else window.open(url,'_blank','noopener,noreferrer');};
@@ -45,7 +53,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
   const liveCaptions=createLiveCaptionBridge({connect:createCaptionTransport({getIdentity,path:'/api/live-captions'})});
   const availableCaptions=()=>getState()?.account?.configuration?.voice?.live_captions===true?{...liveCaptions,enabled:true}:null;
   const deviceSettings=createMacDeviceSettings({getState,getIdentity,request:createMacDeviceRequest({getIdentity}),onState:onDeviceState,onReview:async(result,identity)=>{await desktop.close();if(stamp(identity)===stamp(getIdentity()))onDeviceReview(result);}});
-  const desktop=createDesktopWorkspace({hostNavigation:true,hasConversationDirectory,request,getIdentity,drafts,sharing,deviceSettings,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError,linkProvider,source:'macos',openExternal:external,
+  const desktop=createDesktopWorkspace({hostNavigation:true,hasConversationDirectory,request,getIdentity,drafts,sharing,deviceSettings,readPastedImage,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError,linkProvider,source:'macos',openExternal:external,
     getLocation:nativeRequest?async()=>{const result=await checkedNative('location',{});if(!Number.isFinite(result?.latitude)||!Number.isFinite(result?.longitude))throw new Error('Location could not be read. Your draft is kept.');return result;}:undefined,
     scheduleReminder:nativeRequest?payload=>checkedNative('scheduleReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id,recordID:payload.source.record_id,version:payload.source.version,at:payload.at,sound:payload.sound===true,requestPermission:payload.requestPermission===true}):undefined,
     cancelReminder:nativeRequest?payload=>checkedNative('cancelReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id}):undefined,
@@ -62,7 +70,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
   const editAction=(key,operation)=>{const identity=stamp(getIdentity());const pending=(editQueues.get(key)||Promise.resolve()).catch(()=>{}).then(()=>{if(!identity||identity!==stamp(getIdentity()))throw new Error('The account changed. Reopen this edit.');return operation();});editQueues.set(key,pending);return pending;};
   const cardEdits={read:key=>editAction(key,()=>drafts.read(key)),save:(key,value)=>editAction(key,()=>drafts.save(key,value)),remove:(key,options)=>editAction(key,()=>draftAdapter.remove(drafts.context(key).key,options))};
   return {
-    desktopHost(){return {source:'macos',getIdentity,request,readNotes:createMacNoteReader({getIdentity,request}),drafts,user:{email:getState()?.account?.email},capabilities:()=>getState()?.account?.capabilities||{},captureDraftKeys:['mac-inline-record'],receivingRules:true,captureSubmit:onCapture,
+    desktopHost(){return {source:'macos',getIdentity,request,readPastedImage,editMedia,readNotes:createMacNoteReader({getIdentity,request}),drafts,user:{email:getState()?.account?.email},capabilities:()=>getState()?.account?.capabilities||{},captureDraftKeys:['mac-inline-record'],receivingRules:true,captureSubmit:onCapture,
       localAgentShortcuts:()=>{
         const state=getState();
         return (state?.agents||[]).filter(agent=>agent.kind!=='tormie'&&agent.enabled&&localConnection(agent,state).connected)
@@ -83,7 +91,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
         cancelReminder:payload=>checkedNative('cancelReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id}),
         getLocation:async()=>{const result=await checkedNative('location',{});if(!Number.isFinite(result?.latitude)||!Number.isFinite(result?.longitude))throw Error('Location could not be read.');return result;},
       }:undefined};},
-    cardEdits,voiceDrafts:drafts,voiceRequest:request,inlineMedia,
+    cardEdits,voiceDrafts:drafts,voiceRequest:request,inlineMedia,editMedia,
     open:(kind,detail)=>desktop.open(kind,detail),
     reference:source=>desktop.reference(source),
     close:()=>desktop.close(),
