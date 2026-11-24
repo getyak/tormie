@@ -56,7 +56,18 @@
 .card-discussion-pane .desktop-workspace-heading {
   min-height: 46px;
   padding: 4px 12px;
-  background: #f7f8f4;
+  background: #fff;
+}
+.card-discussion-pane:has(.account-conversation-heading .conversation-back)>.desktop-workspace-heading { display: none; }
+.card-discussion-pane:has(.account-conversation-heading .conversation-back):has(.discussion-inspection:not(:empty)):not(:has([data-agent-inspector]))>.desktop-workspace-heading {
+  position: absolute;
+  inset: 0 0 auto auto;
+  z-index: 2;
+  display: flex;
+  min-height: 52px;
+  padding: 8px 12px;
+  background: transparent;
+  border: 0;
 }
 .card-discussion-pane [data-workspace-title] { display: none; }
 .card-discussion-pane .desktop-workspace-heading [data-workspace-close] {
@@ -142,7 +153,15 @@
 .card-discussion-pane .aw-roster strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-discussion-pane .aw-actions button,
 .card-discussion-pane .agent-workspace nav button { min-height: 36px; font-size: 13px; }
-.card-discussion-pane .agent-workspace nav { margin-block: 8px 0; }
+.card-discussion-pane .agent-workspace nav { gap: 3px; margin-block: 8px 0; }
+.card-discussion-pane .agent-workspace nav button {
+  border-color: transparent;
+  background: transparent;
+}
+.card-discussion-pane .agent-workspace nav button[aria-pressed=true] {
+  color: #2b5744;
+  background: #e7f0e9;
+}
 .card-discussion-pane .agent-workspace .aw-actions button { background: transparent; border-color: transparent; }
 .card-discussion-pane .agent-workspace .aw-actions button:hover { background: #e9eee7; }
 

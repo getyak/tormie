@@ -34,7 +34,21 @@ async function openAgent(page){
 for(const engine of [chromium,webkit]){
  test(`${engine.name()}: a note discussion keeps Notes selected and its editor mounted`,async t=>{
   const {page,capture}=await fixture(t,engine);await capture.fill('Synthetic note before card discussion');
-  await page.locator('[data-card-menu]').first().click();await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();
+  const card=page.locator('[data-record]').first();
+  const insight=card.getByRole('button',{name:'Discuss with AI',exact:true});
+  const share=card.getByRole('button',{name:'Share card',exact:true});
+  const opacity=locator=>locator.evaluate(node=>getComputedStyle(node).opacity);
+  assert.equal((await insight.innerText()).trim(),'');
+  assert.equal((await share.innerText()).trim(),'');
+  await page.mouse.move(0,0);
+  assert.deepEqual(await Promise.all([opacity(insight),opacity(share)]),['0','0']);
+  await card.hover();
+  assert.deepEqual(await Promise.all([opacity(insight),opacity(share)]),['1','1']);
+  await page.mouse.move(0,0);
+  await page.keyboard.press('Tab');
+  await insight.focus();
+  assert.deepEqual(await Promise.all([opacity(insight),opacity(share)]),['1','1']);
+  await page.keyboard.press('Enter');
   await page.getByRole('heading',{name:'Discuss note',exact:true}).waitFor();
   assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'page');
   assert.equal(await page.locator('.records-pane').isVisible(),true);
@@ -52,9 +66,13 @@ for(const engine of [chromium,webkit]){
   await message.fill(draft);
   await message.evaluate(node=>window.discussionInput=node);
   const evidence=process.env.TORMIE_UI_EVIDENCE_DIR;
-  if(evidence)await page.screenshot({path:join(evidence,engine.name()+'-discussion.png')});
+  const heading=pane.locator('.account-conversation-heading');
+  assert.equal(await heading.getByRole('button',{name:'Back to note',exact:true}).isVisible(),true);
+  assert.equal(await pane.locator('.desktop-workspace-heading').isVisible(),false);
   const source=pane.getByRole('button',{name:'View source',exact:true});
-  assert.match(await source.innerText(),/Synthetic note for a separate discussion.*v1/s);
+  assert.equal(await source.getAttribute('title'),'Synthetic note for a separate discussion · v1');
+  assert.equal(await pane.locator('.discussion-reply-availability').evaluate(node=>getComputedStyle(node).position),'absolute');
+  await pane.locator('.conversation-status.discussion-sr-only').getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
   await source.click();
   await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
   assert.equal(await message.isVisible(),false);
@@ -92,9 +110,10 @@ for(const engine of [chromium,webkit]){
    });
   });
   assert.equal(fits,true);
-  if(evidence)await page.screenshot({path:join(evidence,engine.name()+'-discussion-narrow.png')});
 
   app.store.createRecord(user.id,{text:'Synthetic second source'},randomUUID());
+  const actions=pane.getByLabel('More',{exact:true});
+  await actions.click();
   await pane.getByRole('button',{name:'Context',exact:true}).click();
   await pane.getByRole('button',{name:'Add notes',exact:true}).click();
   await pane.getByRole('checkbox',{name:'Synthetic second source',exact:true}).check();
@@ -102,6 +121,46 @@ for(const engine of [chromium,webkit]){
   await pane.getByText('Unsent reference',{exact:true}).waitFor();
   assert.equal(await message.evaluate(node=>node===document.activeElement),true);
   assert.equal(await message.inputValue(),draft);
+
+  const question='Could you find one idea worth keeping from these two notes?';
+  const reply='Keep the concrete observation. You can turn it into a short note and revisit it later.';
+  await message.fill(question);
+  await pane.getByRole('button',{name:'Send',exact:true}).click();
+  const outgoing=pane.locator('.message.user').filter({hasText:question});
+  await outgoing.waitFor();
+  await outgoing.getByText(/^(?:Note · v1|[1-9]\d* sources?)$/).waitFor();
+  const sentId=await outgoing.getAttribute('data-message-id');
+  const sent=app.store.db.prepare('SELECT conversation_id FROM messages WHERE id=?').get(sentId);
+  app.store.insertMessage(user.id,{conversation_id:sent.conversation_id,text:reply,agent_id:'tormie',agent_name:'Tormie'},'assistant');
+  await actions.click();
+  await heading.getByRole('button',{name:'Refresh',exact:true}).click();
+  const incoming=pane.locator('.message.assistant').filter({hasText:reply});
+  await incoming.waitFor();
+  const [fromAgent,fromUser]=await Promise.all([incoming.boundingBox(),outgoing.boundingBox()]);
+  assert.ok(fromAgent.x<fromUser.x,'Incoming and outgoing bubbles align to opposite edges');
+  await actions.click();
+  await pane.getByRole('button',{name:'New discussion',exact:true}).waitFor();
+  await actions.press('Escape');
+  assert.equal(await pane.getByRole('button',{name:'New discussion',exact:true}).isVisible(),false);
+  await message.fill('Let’s keep that. Can you make it shorter?');
+  if(evidence){
+   await page.screenshot({path:join(evidence,engine.name()+'-discussion-narrow.png')});
+   await page.setViewportSize({width:1150,height:740});
+   await page.screenshot({path:join(evidence,engine.name()+'-discussion.png')});
+  }
+  let releaseContext;
+  const contextGate=new Promise(resolve=>{releaseContext=resolve;});
+  await page.route('**/api/v1/conversations/card-context?*',async route=>{
+   await contextGate;
+   await route.continue();
+  },{times:1});
+  try{
+   await actions.click();
+   await pane.getByRole('button',{name:'New discussion',exact:true}).click();
+   const fallback=pane.locator('.desktop-workspace-heading').getByRole('button',{name:'Back to note',exact:true});
+   await fallback.waitFor();
+  }finally{releaseContext();}
+  await heading.getByRole('button',{name:'Back to note',exact:true}).waitFor();
  });
  test(`${engine.name()}: Agent, navigation and Escape agree on the current page and retain both drafts`,async t=>{
   const {page,capture}=await fixture(t,engine);await capture.fill('Synthetic original stays in Notes');
