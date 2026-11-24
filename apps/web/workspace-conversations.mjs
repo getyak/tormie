@@ -37,6 +37,8 @@ export function createConversationWorkspace(options) {
   const owner=workspaceIdentity(getIdentity()), ownerKey=identityKey(owner);
   const managed=options.capabilities?.conversation_context_management===true;
   const focused=options.capabilities?.focused_card_discussions===true;
+  const cardPane=options.cardPane===true;
+  let panelOpener=null,panelRequest=0;
   let serial=0,listSerial=0,chat=null,disposed=false,target=null,context=null,selection={},search='',filter='All',cursor=null,directoryTouched=false;
   const live=token=>!disposed && token===serial && identityKey(workspaceIdentity(getIdentity()))===ownerKey;
   const assertLive=token=>{if(!live(token))throw new Error('This conversation changed. Open it again.');};
@@ -53,7 +55,14 @@ export function createConversationWorkspace(options) {
   directoryWidth.addEventListener('change',resizeDirectory);
   function button(label,fn) {
     const node=element('button',label);node.type='button';
-    node.onclick=async()=>{const token=serial;try{assertLive(token);await fn();}catch(error){if(live(token))status.textContent=error.message;}};
+    node.onclick=async()=>{
+      const token=serial;
+      try{
+        assertLive(token);
+        if(cardPane&&tools.contains(node))node.focus({preventScroll:true});
+        await fn();
+      }catch(error){if(live(token))status.textContent=error.message;}
+    };
     return node;
   }
   async function call(path,opts={},token=serial) {
@@ -110,11 +119,43 @@ export function createConversationWorkspace(options) {
   shelf.ontoggle=()=>{if(shelf.open && managed)list().then(()=>{
     if(shelf.dataset.focusSearch){delete shelf.dataset.focusSearch;directory.querySelector('input[type=search]')?.focus();}
   }).catch(error=>{if(live(serial))status.textContent=error.message;});};
-  function showPanel(...nodes){panel.replaceChildren(button('Close details',()=>panel.replaceChildren()),...nodes);}
-  async function sourceView(ref,back) {
+  function closePanel({restore=true,toComposer=false}={}){
+    ++panelRequest;
+    panel.replaceChildren();
+    if(cardPane){
+      detail.inert=false;
+      const opener=panelOpener;
+      panelOpener=null;
+      if(restore){
+        const destination=toComposer?detail.querySelector('textarea[name=message]'):
+          opener?.isConnected?opener:detail.querySelector('.conversation-agent-avatar');
+        destination?.focus({preventScroll:true});
+      }
+    }
+  }
+  function showPanel(...nodes){
+    ++panelRequest;
+    const back=button('Close details',()=>closePanel());
+    if(!cardPane){panel.replaceChildren(back,...nodes);return;}
+    if(!panel.firstChild&&!panelOpener&&detail.contains(document.activeElement))panelOpener=document.activeElement;
+    back.innerHTML=icon('left',16);back.append('Back to discussion');
+    const header=element('header');header.append(back);
+    const body=element('div');body.className='discussion-inspection-body';body.append(...nodes);
+    panel.replaceChildren(header,body);
+    detail.inert=true;
+    back.focus({preventScroll:true});
+  }
+  panel.addEventListener('keydown',event=>{
+    if(!cardPane||event.key!=='Escape'||event.isComposing||event.keyCode===229)return;
+    event.preventDefault();event.stopPropagation();closePanel();
+  });
+  async function sourceView(ref,back,opener=document.activeElement) {
+    const ticket=++panelRequest;
     let old;
     try{old=snapshot(await call('/records/'+encodeURIComponent(ref.record_id)),ref.version);}
     catch(error){if(error.status!==404 && error.code!=='not_found')throw error;}
+    if(cardPane&&ticket!==panelRequest)return;
+    if(cardPane&&!panel.firstChild&&detail.contains(opener))panelOpener=opener;
     const layer=ref.coordinate||(old&&coordinate(old));
     showPanel(element('h3','Source · version '+ref.version),element('small',layer==='derived_transcript'?'Derived transcript':'Original text'),element('p',layerText(old,layer)??'This source layer is unavailable.'),...(back?[button('Back',back)]:[]));
   }
@@ -176,7 +217,7 @@ export function createConversationWorkspace(options) {
         await drafts.save(remembered,value);await open(value);
       }
       else if(target.conversationID || selection.topic)await editSelection([...(context?.sources||[]),...refs]);
-      else {for(const ref of refs)await chat.reference(ref,{identity:owner});panel.replaceChildren();}
+      else {for(const ref of refs)await chat.reference(ref,{identity:owner});closePanel({toComposer:true});}
     });form.append(start);
     form.addEventListener('keydown',event=>{if(event.key!=='Enter'||event.isComposing||event.keyCode===229||![name,query].includes(event.target))return;event.preventDefault();if(event.target===name)start.click();else void searchNotes().catch(error=>{if(live(token))status.textContent=error.message;});});
     shelf.open=false;showPanel(element('h3',topic?'New topic':'Select notes'),form);(topic?name:query).focus();if(!topic)await load();
@@ -203,7 +244,7 @@ export function createConversationWorkspace(options) {
         }
         const controller=chat;
         await controller.quote(message);
-        if(live(token))panel.replaceChildren();
+        if(live(token))closePanel({toComposer:true});
       };
       nodes.push(button('Quote in main conversation',()=>quote(true)));
       if(target?.conversationID && target.kind!=='daily')nodes.push(button('Quote in this discussion',()=>quote(false)));
@@ -253,7 +294,7 @@ export function createConversationWorkspace(options) {
     if(item.error?.code==='card_version_choice_required')return;
     if(!target?.conversationID && !(settings && target?.cardContext))throw new Error('The selected discussion is unavailable.');
     inspectContext();
-    panel.append(element('p',settings?'This draft uses the current assistant settings. Review its sources before restoring your message.':'Review these selected notes before restoring your message.'),button('Restore words and attachments',async()=>{await chat.recover(item);panel.replaceChildren();}));
+    (panel.querySelector('.discussion-inspection-body')||panel).append(element('p',settings?'This draft uses the current assistant settings. Review its sources before restoring your message.':'Review these selected notes before restoring your message.'),button('Restore words and attachments',async()=>{await chat.recover(item);closePanel({toComposer:true});}));
   }
   async function startUpdatedTopic(){
     const value={agentID:selection.agentID||'tormie',topic:{id:crypto.randomUUID(),title:target.title,sources:context.sources,space_version:context.latest_space_version}};
@@ -283,7 +324,7 @@ export function createConversationWorkspace(options) {
   }
   async function open(detailOptions={}) {
     const token=++serial;await chat?.prepareClose?.();if(!live(token))return;++listSerial;chat?.dispose();chat=null;target=null;context=null;
-    tools.replaceChildren();headerTools.replaceChildren();root.insertBefore(tools,status);panel.replaceChildren();detail.replaceChildren();directory.replaceChildren();shelf.open=false;shelf.hidden=!managed||!!options.hasConversationDirectory?.();status.textContent='';directoryTouched=false;
+    tools.replaceChildren();headerTools.replaceChildren();root.insertBefore(tools,status);closePanel({restore:false});detail.replaceChildren();directory.replaceChildren();shelf.open=false;shelf.hidden=cardPane||!managed||!!options.hasConversationDirectory?.();status.textContent='';directoryTouched=false;
     let value={...detailOptions};
     if(!Object.keys(value).length && managed)value=await drafts.read(remembered)||{daily:true};
     assertLive(token);selection=value;
@@ -379,7 +420,18 @@ export function createConversationWorkspace(options) {
         target.sourceUnavailable=true;tools.append(element('p','The discussion source is unavailable.'));
       }else{
         if(target.cardContext&&!target.cardContext.coordinate)target.cardContext.coordinate=coordinate(snap);
-        tools.append(button('View source',()=>sourceView(ref)));
+        const source=button('View source',()=>sourceView(ref));
+        if(cardPane){
+          source.className='discussion-source-link';
+          source.innerHTML=icon('file',18);
+          const preview=element('span',layerText(snap,ref.coordinate)?.trim()||'View source');
+          const version=element('small','v'+ref.version);
+          source.setAttribute('aria-label','View source');
+          source.title='View source · version '+ref.version;
+          source.append(preview,version,element('span'));
+          source.lastChild.innerHTML=icon('right',14);
+          tools.prepend(source);
+        }else tools.append(source);
         if(original.record.version!==ref.version)tools.append(element('span','Based on an earlier version'),button('Discuss latest',()=>open({card:{record_id:ref.record_id,version:original.record.version,coordinate:coordinate(original.record)},agentID})));
         try{
           const {work}=await call('/record-work?record_ids='+ref.record_id,{},token);
@@ -404,16 +456,16 @@ export function createConversationWorkspace(options) {
     }
     const composedHeader=managed&&options.composeConversationHeader===true;
     root.dataset.composedHeader=String(composedHeader);
-    chat=createAccountConversation({...options,root:detail,target,headerActions:composedHeader?headerTools:null,onBack:composedHeader?options.onBack:null,
+    chat=createAccountConversation({...options,root:detail,target,headerActions:composedHeader?headerTools:null,contextBar:cardPane?tools:null,onBack:composedHeader?options.onBack:null,
       getIdentity:()=>identityKey(workspaceIdentity(getIdentity()))===ownerKey?owner:null,
-      onOriginal:source=>sourceView(source),onInspect:inspectResult,onReviewContext:reviewChanged,onResolved:resolved});
+      onOriginal:(source,opener)=>sourceView(source,null,opener),onInspect:inspectResult,onReviewContext:reviewChanged,onResolved:resolved});
     // A daily conversation's nominal owner is not a request to replace this
     // device's retained next responder. Only an explicit Agent choice does that.
     const sharedDaily=options.capabilities?.shared_agent_conversation===true && !target.draftScope && !target.cardContext && !target.prepareTopic;
     await chat.open(sharedDaily?(value.agentID?{agentID:value.agentID}:{}):{agentID:conversation?.agent_id||agentID});
     assertLive(token);if(value.work)await workView(value.work);
     if(value.recoveryItem)showPanel(element('h3','Retained message'),
-      button('Restore words and attachments',async()=>{await chat.recover(value.recoveryItem);panel.replaceChildren();}));
+      button('Restore words and attachments',async()=>{await chat.recover(value.recoveryItem);closePanel({toComposer:true});}));
   }
   return {open,selectedAgent:()=>chat?.selectedAgent?.()||{id:selection.agentID||'tormie',name:'Tormie'},focusAgent:()=>chat?.focusAgent?.(),selectAgent:agent=>focused && (target?.conversationID || target?.cardContext) ?chat?.selectAgent?.(agent):context?.anchor?open({card:context.anchor,agentID:agent.id}):target?.kind==='topic'?open({agentID:agent.id,topic:{id:crypto.randomUUID(),title:target.title,sources:context?.sources||[]}}):chat?.selectAgent?.(agent),newTopic:()=>managed&&pickSources(true),prepareClose:()=>chat?.prepareClose?.(),async reference(...args){if(!chat)await open({daily:true});return chat?.reference(...args);},refresh:()=>chat?.refresh(),dispose(){disposed=true;serial++;directoryWidth.removeEventListener('change',resizeDirectory);chat?.dispose();root.replaceChildren();}};
 }
