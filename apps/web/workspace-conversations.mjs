@@ -38,7 +38,7 @@ export function createConversationWorkspace(options) {
   const managed=options.capabilities?.conversation_context_management===true;
   const focused=options.capabilities?.focused_card_discussions===true;
   const cardPane=options.cardPane===true;
-  let panelOpener=null,panelRequest=0;
+  let panelOpener=null,panelRequest=0,discussionSource=null;
   let serial=0,listSerial=0,chat=null,disposed=false,target=null,context=null,selection={},search='',filter='All',cursor=null,directoryTouched=false;
   const live=token=>!disposed && token===serial && identityKey(workspaceIdentity(getIdentity()))===ownerKey;
   const assertLive=token=>{if(!live(token))throw new Error('This conversation changed. Open it again.');};
@@ -126,6 +126,7 @@ export function createConversationWorkspace(options) {
   function closePanel({restore=true,toComposer=false}={}){
     ++panelRequest;
     panel.replaceChildren();
+    delete panel.dataset.resultOrigin;
     if(cardPane){
       detail.inert=false;
       const opener=panelOpener;
@@ -139,10 +140,11 @@ export function createConversationWorkspace(options) {
   }
   function showPanel(...nodes){
     ++panelRequest;
-    const back=button('Close details',()=>closePanel());
+    const fromNote=panel.dataset.resultOrigin==='notes';
+    const back=button('Close details',()=>fromNote?options.onClose():closePanel());
     if(!cardPane){panel.replaceChildren(back,...nodes);return;}
     if(!panel.firstChild&&!panelOpener&&detail.contains(document.activeElement))panelOpener=document.activeElement;
-    back.innerHTML=icon('left',16);back.append('Back to discussion');
+    back.innerHTML=icon('left',16);back.append(fromNote?'Back to note':'Back to discussion');
     const header=element('header');header.append(back);
     const body=element('div');body.className='discussion-inspection-body';body.append(...nodes);
     panel.replaceChildren(header,body);
@@ -151,7 +153,8 @@ export function createConversationWorkspace(options) {
   }
   panel.addEventListener('keydown',event=>{
     if(!cardPane||event.key!=='Escape'||event.isComposing||event.keyCode===229)return;
-    event.preventDefault();event.stopPropagation();closePanel();
+    event.preventDefault();event.stopPropagation();
+    if(panel.dataset.resultOrigin==='notes')void options.onClose();else closePanel();
   });
   async function sourceView(ref,back,opener=document.activeElement) {
     const ticket=++panelRequest;
@@ -226,19 +229,34 @@ export function createConversationWorkspace(options) {
     form.addEventListener('keydown',event=>{if(event.key!=='Enter'||event.isComposing||event.keyCode===229||![name,query].includes(event.target))return;event.preventDefault();if(event.target===name)start.click();else void searchNotes().catch(error=>{if(live(token))status.textContent=error.message;});});
     shelf.open=false;showPanel(element('h3',topic?'New topic':'Select notes'),form);(topic?name:query).focus();if(!topic)await load();
   }
-  async function inspectResult(message,{feedback=false}={}) {
+  function noteResultSource(version,preview){
+    const source=element('section');
+    source.className='note-result-source';
+    source.append(element('h4','Based on this note'),element('p',preview||'Saved note · version '+version));
+    return source;
+  }
+  async function inspectResult(message,{feedback=false,result}={}) {
     const cid=message.conversation_id || target?.conversationID;
-    const nodes=[element('h3','Reply'),element('p',message.text)];
-    const back=()=>inspectResult(message,{feedback});
+    const name=message.agent_name||result?.row.agent_name||(message.agent_id==='tormie'?'Tormie':'');
+    const nodes=[...(result?[result.source]:[]),element('h3',result&&name?'Reply from '+name:'Reply'),element('p',message.text)];
+    const responsePanel=panelRequest;
+    const back=()=>inspectResult(message,{feedback,result});
     for(const [label,refs] of [['Selected notes',message.sources],['Retrieved notes',message.history_sources]])if(refs?.length)nodes.push(element('h4',label),...refs.map(ref=>sourceButton(ref,back)));
     for(const ref of message.conversation_sources||[])nodes.push(button('Inspect conversation evidence',()=>onEvidence(ref)));
     if(message.memory_manifest?.length){
       const {items}=await call('/messages/'+message.id+'/memory');
+      if(result&&panelRequest!==responsePanel)return;
       nodes.push(element('h4','Memory used for this reply'));
       for(const item of items)nodes.push(element('p',item.text||'Historical wording unavailable.'));
       nodes.push(button('Review current Memory',()=>onNavigate('agent',{agentID:message.agent_id})));
     }
-    if(feedback && options.capabilities?.feedback_quotation===true){
+    if(result && (!feedback || options.capabilities?.feedback_quotation===true)){
+      const action=button('Continue in conversation',()=>onNavigate('conversation',{
+        ...(feedback?{daily:true}:{conversationID:cid}),quoteFromResult:message,
+      }));
+      action.title='Attach a quote to the conversation draft';
+      nodes.push(action,element('small','Adds a quote to your draft.'));
+    }else if(feedback && options.capabilities?.feedback_quotation===true){
       const quote=async daily=>{
         let token=serial;
         if(daily || !target?.conversationID){
@@ -270,25 +288,51 @@ export function createConversationWorkspace(options) {
     showPanel(element('h3','Conversation evidence'),element('p',wording),button('Open conversation',()=>choose({id:ref.conversation_id})),...(target?.conversationID?[button('Exclude conversation from context',()=>replaceSources(context.sources,[...new Set([...context.excluded_conversations,ref.conversation_id])]))]:[]));
   }
   async function workView(row){
-    const {run}=await call('/runs/'+row.run_id);
-    const nodes=[element('h3','Note feedback'),element('small','Version '+row.version+' · '+run.status)];
-    if(run.message_id){const {message}=await call('/messages/'+run.message_id+'/inspection');if(message.conversation_id===row.conversation_id)return inspectResult(message,{feedback:row.kind==='feedback'});}
-    nodes.push(element('p',run.error?.message||run.partial_text||row.text||''));
-    if(['pending','running','awaiting_approval','waiting_for_agent'].includes(run.status))nodes.push(button('Stop',async()=>{await write('/runs/'+run.id+'/cancel','POST',{});await open(selection);}));
-    if(row.kind==='feedback' && run.status==='failed' && run.error?.retryable){
-      const unsupported='This service cannot retry the saved source layers. Review the original before requesting new feedback.';
-      if(options.capabilities?.feedback_run_retry!==true)nodes.push(element('p',unsupported));
-      else nodes.push(button('Retry',async()=>{
-        const config=await call('/config');
-        if(config?.capabilities?.feedback_run_retry!==true)throw new Error(unsupported);
-        const result=await write('/records/'+row.record_id+'/feedback','POST',
-          {expected_version:row.version,retry_run_id:run.id},'feedback-retry:'+run.id);
-        const next=result.run;
-        if(!next?.id || next.kind!=='feedback')throw new Error('The service did not confirm the feedback attempt.');
-        await open({...selection,work:{...row,run_id:next.id,conversation_id:next.conversation_id,status:next.status}});
-      }));
+    const token=serial,fromNote=!!selection.noteResult;
+    const preview=selection.noteResult?.preview||
+      (discussionSource?.record_id===row.record_id&&discussionSource.version===row.version?discussionSource.preview:null);
+    const result=options.source==='web'&&cardPane?{row,source:noteResultSource(row.version,preview)}:null;
+    if(result){
+      panel.dataset.resultOrigin=fromNote?'notes':'discussion';
+      const loading=element('p','Loading reply…');loading.setAttribute('role','status');
+      showPanel(result.source,loading);
     }
-    showPanel(...nodes);
+    const requestedPanel=panelRequest;
+    if(result&&!preview)void call('/records/'+row.record_id,{},token).then(data=>{
+      if(!live(token)||!panel.contains(result.source))return;
+      const saved=snapshot(data,row.version),original=layerText(saved,row.coordinate);
+      if(original?.trim())result.source.querySelector('p').textContent=original.trim().slice(0,320);
+    }).catch(()=>{});
+    try{
+      const {run}=await call('/runs/'+row.run_id,{},token);
+      if(panelRequest!==requestedPanel)return;
+      const nodes=[...(result?[result.source]:[]),element('h3','Note feedback'),element('small','Version '+row.version+' · '+run.status)];
+      if(run.message_id){
+        const {message}=await call('/messages/'+run.message_id+'/inspection',{},token);
+        if(panelRequest!==requestedPanel)return;
+        if(message.conversation_id===row.conversation_id)return await inspectResult(message,{feedback:row.kind==='feedback',result});
+      }
+      nodes.push(element('p',run.error?.message||run.partial_text||row.text||(run.status==='complete'?'The reply text is unavailable.':'Reply in progress…')));
+      if(['pending','running','awaiting_approval','waiting_for_agent'].includes(run.status))nodes.push(button('Stop',async()=>{await write('/runs/'+run.id+'/cancel','POST',{});await open(selection);}));
+      if(row.kind==='feedback' && run.status==='failed' && run.error?.retryable){
+        const unsupported='This service cannot retry the saved source layers. Review the original before requesting new feedback.';
+        if(options.capabilities?.feedback_run_retry!==true)nodes.push(element('p',unsupported));
+        else nodes.push(button('Retry',async()=>{
+          const config=await call('/config');
+          if(config?.capabilities?.feedback_run_retry!==true)throw new Error(unsupported);
+          const result=await write('/records/'+row.record_id+'/feedback','POST',
+            {expected_version:row.version,retry_run_id:run.id},'feedback-retry:'+run.id);
+          const next=result.run;
+          if(!next?.id || next.kind!=='feedback')throw new Error('The service did not confirm the feedback attempt.');
+          await open({...selection,work:{...row,run_id:next.id,conversation_id:next.conversation_id,status:next.status}});
+        }));
+      }
+      showPanel(...nodes);
+    }catch(error){
+      if(!result)throw error;
+      if(!live(token)||panelRequest!==requestedPanel)return;
+      showPanel(result.source,element('p','The reply could not load.'),button('Retry',()=>workView(row)));
+    }
   }
   async function reviewChanged(item){
     const card=item.body.card_context;
@@ -352,11 +396,12 @@ export function createConversationWorkspace(options) {
     return !!media?.attachments?.length;
   }
   async function open(detailOptions={}) {
-    const token=++serial;await chat?.prepareClose?.();if(!live(token))return;++listSerial;chat?.dispose();chat=null;target=null;context=null;
+    const token=++serial;await chat?.prepareClose?.();if(!live(token))return;++listSerial;chat?.dispose();chat=null;target=null;context=null;discussionSource=null;
     tools.replaceChildren();headerTools.replaceChildren();root.insertBefore(tools,status);closePanel({restore:false});detail.replaceChildren();directory.replaceChildren();shelf.open=false;shelf.hidden=cardPane||!managed||!!options.hasConversationDirectory?.();status.textContent='';directoryTouched=false;
     let value={...detailOptions};
     if(!Object.keys(value).length && managed)value=await drafts.read(remembered)||{daily:true};
     assertLive(token);selection=value;
+    if(value.noteResult&&value.work&&cardPane){await workView(value.work);return;}
     let agentID=value.agentID||'tormie';
     let conversation,card=value.card,result;
     if(value.topic){
@@ -449,6 +494,8 @@ export function createConversationWorkspace(options) {
         target.sourceUnavailable=true;tools.append(element('p','The discussion source is unavailable.'));
       }else{
         if(target.cardContext&&!target.cardContext.coordinate)target.cardContext.coordinate=coordinate(snap);
+        const wording=layerText(snap,ref.coordinate);
+        discussionSource={...ref,preview:wording?.trim().slice(0,320)};
         const source=button('View source',()=>sourceView(ref));
         if(cardPane){
           source.className='discussion-source-link';
@@ -489,7 +536,9 @@ export function createConversationWorkspace(options) {
     // device's retained next responder. Only an explicit Agent choice does that.
     const sharedDaily=options.capabilities?.shared_agent_conversation===true && !target.draftScope && !target.cardContext && !target.prepareTopic;
     await chat.open(sharedDaily?(value.agentID?{agentID:value.agentID}:{}):{agentID:conversation?.agent_id||agentID});
-    assertLive(token);if(value.work)await workView(value.work);
+    assertLive(token);
+    if(value.quoteFromResult)await chat.quote(value.quoteFromResult);
+    if(value.work)await workView(value.work);
     if(value.recoveryItem)showPanel(element('h3','Retained message'),
       button('Restore words and attachments',async()=>{await chat.recover(value.recoveryItem);closePanel({toComposer:true});}));
   }

@@ -69,6 +69,15 @@
   background: transparent;
   border: 0;
 }
+.card-discussion-pane:has(.discussion-inspection[data-result-origin])>.desktop-workspace-heading { display:none; }
+.discussion-inspection .note-result-source {
+  padding:10px 12px;
+  margin-bottom:16px;
+  border-radius:8px;
+  background:#f1f5ef;
+}
+.discussion-inspection .note-result-source h4, .discussion-inspection .note-result-source p { margin:0; }
+.discussion-inspection .note-result-source p { margin-top:4px; }
 .card-discussion-pane [data-workspace-title] { display: none; }
 .card-discussion-pane .desktop-workspace-heading [data-workspace-close] {
   display: inline-flex;

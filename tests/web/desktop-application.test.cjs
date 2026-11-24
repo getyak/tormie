@@ -9,6 +9,56 @@ async function current(t,options={}){
  await fixture.context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[]}}));
  await fixture.page.reload();return fixture;
 }
+test('a desktop note reply opens with its source and returns directly to the same note',async t=>{
+ const {page,context,records,calls}=await current(t,{count:25});
+ const {randomUUID}=require('node:crypto');
+ const [runID,conversationID,messageID,dailyID]=Array.from({length:4},()=>randomUUID());
+ const record=records[7],tick='Synthetic result source, eighth note';
+ record.text=tick;
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,conversation_context_management:true,focused_card_discussions:true,shared_agent_conversation:true,feedback_quotation:true},
+ }}));
+ await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[{
+  record_id:record.id,run_id:runID,kind:'feedback',conversation_id:conversationID,agent_id:'tormie',agent_name:'Tormie',version:1,status:'complete',text:'Synthetic result preview',
+ }]}}));
+ let release,requested;
+ const pending=new Promise(resolve=>release=resolve),started=new Promise(resolve=>requested=resolve);
+ t.after(()=>release());
+ await context.route('**/api/v1/runs/'+runID,async route=>{
+  requested();await pending;await route.fulfill({json:{run:{id:runID,kind:'feedback',status:'complete',message_id:messageID}}}).catch(()=>{});
+ });
+ await context.route('**/api/v1/conversation',route=>route.fulfill({json:{conversation:{id:dailyID,is_primary:true}}}));
+ await context.route('**/api/v1/conversations/'+dailyID+'/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
+ await context.route('**/api/v1/conversations?*',route=>route.fulfill({json:{conversations:[],note_work:[]}}));
+ await context.route('**/api/v1/messages/'+messageID+'/inspection',route=>route.fulfill({json:{message:{
+  id:messageID,conversation_id:conversationID,agent_id:'tormie',agent_name:'Tormie',text:'Synthetic completed reply',sources:[],
+ }}}));
+ await page.reload();
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ const result=feed.locator('[data-desktop-work="'+runID+'"]');
+ await feed.locator('[data-record="'+record.id+'"]').scrollIntoViewIfNeeded();
+ await result.scrollIntoViewIfNeeded();
+ const scroll=await feed.evaluate(node=>node.scrollTop);
+ await result.click();
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ await pane.getByText('Loading reply…',{exact:true}).waitFor();
+ await started;
+ await pane.getByText(tick,{exact:true}).waitFor();
+ assert.equal(await pane.getByRole('button',{name:'Back to note',exact:true}).count(),1);
+ assert.equal(await pane.getByRole('button',{name:'Back to discussion',exact:true}).isVisible(),false);
+ release();
+ await pane.getByRole('heading',{name:'Reply from Tormie',exact:true}).waitFor();
+ await pane.getByText('Synthetic completed reply',{exact:true}).waitFor();
+ await pane.getByRole('button',{name:'Back to note',exact:true}).click();
+ await pane.waitFor({state:'hidden'});
+ assert.equal(await feed.evaluate(node=>node.scrollTop),scroll);
+ assert.equal(await result.evaluate(button=>document.activeElement===button),true);
+ await result.click();
+ await pane.getByRole('button',{name:'Continue in conversation',exact:true}).click();
+ await page.locator('.web-conversations-page .conversation-reply-context').getByText('Synthetic completed reply',{exact:true}).waitFor();
+ assert.equal(calls.filter(call=>call.method==='POST').length,0);
+});
+
 test('AI note previews show readable words without exposing citation syntax or live links',async t=>{
  const {page,context,records}=await current(t,{count:1}),id=records[0].id;
  await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[{record_id:id,run_id:'synthetic-preview',kind:'conversation',conversation_id:'synthetic-discussion',agent_id:'tormie',version:1,status:'complete',text:'**Next step:** walk.\n\nSee [morning note](#tormie-source/'+id+'/1/original_text). <img src="https://example.invalid/private" onerror="window.previewExecuted=true">'}]}}));
