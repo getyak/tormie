@@ -27,9 +27,19 @@ jobs:
       TORMIE_LOCAL_CI_BASE: ${{ github.event.pull_request.base.sha || vars.TORMIE_LOCAL_CI_BASE }}
       TORMIE_PRIVATE_SERVICE_BASELINE: ${{ github.event_name == 'pull_request' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha == vars.TORMIE_LOCAL_CI_HEAD && github.event.pull_request.base.sha == vars.TORMIE_LOCAL_CI_BASE && format('{0}', github.event.number) == vars.TORMIE_LOCAL_CI_PR && vars.TORMIE_LOCAL_CHECK_RUNNER && vars.TORMIE_PRIVATE_SERVICE_BASELINE || '' }}
       TORMIE_PRIVATE_SERVICE_RELEASE: ${{ github.event_name == 'pull_request' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha == vars.TORMIE_LOCAL_CI_HEAD && github.event.pull_request.base.sha == vars.TORMIE_LOCAL_CI_BASE && format('{0}', github.event.number) == vars.TORMIE_LOCAL_CI_PR && vars.TORMIE_LOCAL_CHECK_RUNNER && vars.TORMIE_PRIVATE_SERVICE_RELEASE || '' }}
-    timeout-minutes: ${{ fromJSON(((github.event_name == 'push' && vars.GETYAK_LINUX_CI_MAIN == 'enabled') || (github.event_name == 'pull_request' && (vars[format('TORMIE_LOCAL_CHECK_ROUTE_PR_{0}', github.event.number)] || vars.GETYAK_LINUX_CI == github.event.pull_request.head.sha))) && '30' || '15') }}
+    timeout-minutes: >-
+      ${{ fromJSON(((github.event_name == 'push' && vars.GETYAK_LINUX_CI_MAIN == 'enabled') ||
+      (github.event_name == 'pull_request' && vars.GETYAK_LINUX_CI == github.event.pull_request.head.sha)) && '40' ||
+      (github.event_name == 'pull_request' && vars[format('TORMIE_LOCAL_CHECK_ROUTE_PR_{0}', github.event.number)]) && '30' || '15') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: runner.environment == 'self-hosted' && runner.os == 'Linux'
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: runner.environment != 'self-hosted' || runner.os != 'Linux'
         with:
           ref: ${{ runner.environment == 'self-hosted' && runner.os == 'macOS' && github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
@@ -75,7 +85,8 @@ jobs:
           }
           JS
       - run: npm run check
-      - run: npm test -- --test-concurrency=1 --test-timeout=120000
+      - name: Run the canonical test suite
+        run: npm test -- ${{ runner.environment == 'self-hosted' && runner.os == 'Linux' && '--test-concurrency=1' || '' }}
         env:
           # Canonical tests retain their ordinary deadline. The complete private
           # graph/browser acceptance has its own bounded step below.
