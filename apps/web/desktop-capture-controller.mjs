@@ -30,6 +30,25 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
  mediaTools.className='capture-media-tools';
  mediaTools.setAttribute('role','group');
  mediaTools.setAttribute('aria-label','Media');
+ const more=web?document.createElement('details'):null;
+ const secondaryMedia=web?document.createElement('div'):null;
+ const formatting=web?document.createElement('div'):tools;
+ if(more){
+  more.className='capture-more-tools';
+  more.innerHTML='<summary>More tools</summary>';
+  const panel=document.createElement('div');
+  panel.className='capture-more-panel';
+  secondaryMedia.className='capture-secondary-media';
+  panel.append(formatting,secondaryMedia);
+  more.append(panel);
+  tools.append(mediaTools,more);
+  more.addEventListener('keydown',event=>{
+   if(!more.open||event.key!=='Escape'||event.isComposing)return;
+   event.preventDefault();event.stopPropagation();
+   more.open=false;more.querySelector('summary').focus({preventScroll:true});
+  });
+ }
+
  const picker=document.createElement('div');picker.className='mention-anchor';slot.after(picker);
  const queueRoot=document.createElement('details'),queueSummary=document.createElement('summary'),queueItems=document.createElement('div');queueRoot.className='desktop-pending-delivery';queueRoot.hidden=true;queueSummary.textContent='Pending saves on this device';queueRoot.append(queueSummary,queueItems);root.append(queueRoot);let queueSerial=0;
  const store=host.drafts.forIdentity?.(identity)||host.drafts;
@@ -138,7 +157,7 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
  function commitComposition(){if(!current()||!ready)return;const next=editor.read()??text;envelope=reconcileMentions(text,next,envelope);text=next;mentionQuery=null;updateTagCompletion(editor.selectionInfo());renderPicker();revision++;void persist();}
  slot.addEventListener('compositionstart',()=>{composing=true;updateSaveState();});
  slot.addEventListener('compositionend',()=>{composing=false;queueMicrotask(()=>{commitComposition();if(current())updateSaveState();});});
- const media=createCaptureMedia({getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,readPastedImage:host.readPastedImage,draftKey:key+':media',toolbar:{root:mediaTools,icon},deferTranscription:true,exportFile:host.exportFile,liveCaptions:typeof host.liveCaptions==='function'?host.liveCaptions():host.liveCaptions,onChange:(_items,state)=>{mediaState=state;attachmentCount=_items.length;updateSaveState();const signature=JSON.stringify(_items.map(item=>[item.id,item.transcriptionRequested===true,item.transcript?.text]));if(ready&&signature!==mediaSignature)revision++;mediaSignature=signature;},onError:error=>{announce(error.message);onError(error);}});
+ const media=createCaptureMedia({getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,readPastedImage:host.readPastedImage,draftKey:key+':media',toolbar:{root:mediaTools,secondaryRoot:secondaryMedia,recordingSetup:web,icon},deferTranscription:true,exportFile:host.exportFile,liveCaptions:typeof host.liveCaptions==='function'?host.liveCaptions():host.liveCaptions,onChange:(_items,state)=>{mediaState=state;attachmentCount=_items.length;updateSaveState();const signature=JSON.stringify(_items.map(item=>[item.id,item.transcriptionRequested===true,item.transcript?.text]));if(ready&&signature!==mediaSignature)revision++;mediaSignature=signature;},onError:error=>{announce(error.message);onError(error);}});
  media.mount(mediaRoot);const unbind=media.bindInput(slot);
  const delivery=WorkspaceDelivery({getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,onChange:event=>{
   if(!current())return;
@@ -167,9 +186,9 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
  }});
  async function refreshQueue(){const serial=++queueSerial;try{const items=(await delivery.list()).filter(item=>item.kind==='record');if(!current()||serial!==queueSerial)return;queueRoot.hidden=!items.length;queueSummary.textContent=items.length+' pending '+(items.length===1?'save':'saves')+' on this device';queueItems.replaceChildren();for(const item of items){const row=document.createElement('article'),title=document.createElement('strong'),words=document.createElement('p');title.textContent=item.status==='failed'?'Account delivery needs review':'Queued on this device';words.textContent=item.body.text.slice(0,300);row.append(title,words);if(item.error){const error=document.createElement('p');error.textContent=item.error.message;row.append(error);}const retry=document.createElement('button');retry.type='button';retry.textContent=web&&item.stage==='feedback'?'Retry reply request':'Retry unchanged save';retry.onclick=async()=>{if(!current())return;await delivery.retry(item.id);void delivery.flush().catch(error=>announce(error.message));};row.append(retry);if(item.body.text){const download=document.createElement('button');download.type='button';download.textContent='Download original text';download.onclick=()=>{if(current())host.exportFile({blob:new Blob([item.body.text],{type:'text/plain;charset=utf-8'}),filename:'tormie-retained-note.txt',isCurrent:current});};row.append(download);}for(const original of item.media||[]){if(!(original.blob instanceof Blob))continue;const download=document.createElement('button');download.type='button';download.textContent='Download '+original.filename;download.onclick=()=>{if(current())host.exportFile({blob:original.blob,filename:original.filename,isCurrent:current});};row.append(download);}queueItems.append(row);}}catch(error){if(current())announce(error.message);}}
  for(const [label,symbol,action] of [['Add a tag','hash',()=>editor.insert('tag')],['Bold','type',()=>editor.insert('bold')],['Add a list','records',()=>editor.insert('list')],['Markdown source','code',()=>{editor.toggleSource();if(sourceMode)mountEditor(text);}]]){
-  const button=document.createElement('button');button.type='button';button.className='icon-button';button.setAttribute('aria-label',label);button.title=label;button.innerHTML=icon(symbol,18);if(symbol==='code')button.dataset.source='';button.onclick=action;tools.append(button);
+  const button=document.createElement('button');button.type='button';button.className='icon-button';button.setAttribute('aria-label',label);button.title=label;button.innerHTML=icon(symbol,18);if(symbol==='code')button.dataset.source='';button.onclick=action;formatting.append(button);
  }
- tools.append(mediaTools);
+ if(!web)tools.append(mediaTools);
  function updateSaveState(){save.disabled=!ready||saving||recovering||composing||mediaState.recording||mediaState.pendingPermission||mediaState.pendingPaste||!(text.trim()||attachmentCount||submission);}
  function updateLabel(){updateSaveState();save.textContent=recipient==='rules'?'Save with rules':envelope.recipient_agent_ids.length>1?'Save & ask separately':envelope.recipient_agent_ids.length&&!web?'Save & ask':'Save';}
  function updateTagCompletion(info) {

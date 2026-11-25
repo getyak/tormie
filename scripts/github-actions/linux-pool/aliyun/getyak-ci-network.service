@@ -1,0 +1,11 @@
+[Unit]
+Description=Install the egress rules for the getyak Actions account
+After=network-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/getyak-ci/setup.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
