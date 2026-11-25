@@ -1,0 +1,11 @@
+FROM localhost/getyak-ci:noble-8e8df94085bf
+RUN sed -i -E 's@http://(archive|security)\.ubuntu\.com/ubuntu/?@https://mirrors.aliyun.com/ubuntu/@' /etc/apt/sources.list.d/ubuntu.sources \
+    && apt-get -o Acquire::https::CaInfo=/run/bootstrap-ca.pem -o APT::Update::Error-Mode=any update \
+    && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::https::CaInfo=/run/bootstrap-ca.pem install -y --no-install-recommends \
+    ca-certificates curl git jq libicu74 procps python3 ruby unzip xz-utils zstd \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --uid 1501 --create-home --shell /bin/bash runner \
+    && install -d -m 0700 -o runner -g runner /opt/gha-task
+COPY --chown=runner:runner runner.tar.gz run.sh job-guard.py pre-job.sh /opt/gha-task/
+RUN chmod 0700 /opt/gha-task/pre-job.sh
+USER runner
