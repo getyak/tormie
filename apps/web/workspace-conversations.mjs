@@ -313,7 +313,10 @@ export function createConversationWorkspace(options) {
         if(message.conversation_id===row.conversation_id)return await inspectResult(message,{feedback:row.kind==='feedback',result});
       }
       nodes.push(element('p',run.error?.message||run.partial_text||row.text||(run.status==='complete'?'The reply text is unavailable.':'Reply in progress…')));
-      if(['pending','running','awaiting_approval','waiting_for_agent'].includes(run.status))nodes.push(button('Stop',async()=>{await write('/runs/'+run.id+'/cancel','POST',{});await open(selection);}));
+      if(['pending','running','awaiting_approval','waiting_for_agent'].includes(run.status)){
+        if(result)nodes.push(button('Refresh reply',()=>workView(row)));
+        nodes.push(button('Stop',async()=>{await write('/runs/'+run.id+'/cancel','POST',{});await open(selection);}));
+      }
       if(row.kind==='feedback' && run.status==='failed' && run.error?.retryable){
         const unsupported='This service cannot retry the saved source layers. Review the original before requesting new feedback.';
         if(options.capabilities?.feedback_run_retry!==true)nodes.push(element('p',unsupported));
