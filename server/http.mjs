@@ -142,7 +142,7 @@ export function createApplication({ config = configuration(), store = null, fetc
   }
   const voiceJobs = new VoiceJobService({ store, recognize });
   const waveforms = new AudioWaveformService({ store, ffmpegPath: config.voice.ffmpeg_path, autoStart:startBackgroundWork });
-  const imagePreviews = new ImagePreviewService(store);
+  const imagePreviews = new ImagePreviewService(store, { heifConvertPath: config.heif_convert_path });
   const trashCleanup=new TrashCleanupService(store);
   try { if(startBackgroundWork){library.start(); trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start();} } catch (error) { remoteChat.close(); agentTools.close(); trashCleanup.close(); void voiceJobs.close(); void waveforms.close(); store.close(); releaseInstance(); throw error; }
   const originOf = request => {

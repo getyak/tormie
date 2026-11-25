@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -11,9 +12,9 @@ import { configuration } from '../../server/config.mjs';
 import { AccountPrivacy } from '../../server/privacy.mjs';
 import { sha } from '../../server/store.mjs';
 
-async function fixture(t) {
+async function fixture(t, configurationValues = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-image-previews-'));
-  const app = createApplication({ config: configuration({ TORMIE_DATA_DIR: directory }), startBackgroundWork: false });
+  const app = createApplication({ config: configuration({ ...configurationValues, TORMIE_DATA_DIR: directory }), startBackgroundWork: false });
   const server = createServer(app.handle);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}/api/v1`;
@@ -87,6 +88,45 @@ test('invalid images and sizes fail without leaking paths; transparent pixels an
   const response = await fetch(base + '/assets/' + transparent.id + '/preview', { headers: auth });
   const metadata = await sharp(Buffer.from(await response.arrayBuffer())).metadata();
   assert.equal(metadata.hasAlpha, true); assert.equal(metadata.width, 30);
+});
+
+let heicDecoder;
+try {
+  const path = process.env.TORMIE_HEIF_CONVERT_PATH || execFileSync('which', ['heif-convert'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  if (existsSync(path)) heicDecoder = path;
+} catch { /* The service supports HEIC via its configured local decoder. */ }
+
+test('a real HEIC original produces an owned WebP preview without changing the original', { skip: !heicDecoder }, async t => {
+  const { base, auth, peer, upload } = await fixture(t, { TORMIE_HEIF_CONVERT_PATH: heicDecoder });
+  const original = readFileSync(new URL('../web/fixtures/synthetic-photo.heic', import.meta.url));
+  const asset = await upload(original, 'image/heic');
+  const url = base + '/assets/' + asset.id;
+  const preview = await fetch(url + '/preview?size=480', { headers: auth });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers.get('content-type'), 'image/webp');
+  const metadata = await sharp(Buffer.from(await preview.arrayBuffer())).metadata();
+  assert.equal(metadata.width, 192);
+  assert.equal(metadata.height, 128);
+  const restored = await fetch(url, { headers: auth });
+  assert.deepEqual(Buffer.from(await restored.arrayBuffer()), original);
+  const forbidden = await fetch(url + '/preview', { headers: { Authorization: 'Bearer ' + peer.access_token } });
+  assert.equal(forbidden.status, 404);
+});
+
+test('a tiled portrait HEIC renders both halves of the composed primary image', { skip: !heicDecoder }, async t => {
+  const { base, auth, upload } = await fixture(t, { TORMIE_HEIF_CONVERT_PATH: heicDecoder });
+  const original = readFileSync(new URL('../web/fixtures/synthetic-portrait-grid.heic', import.meta.url));
+  const asset = await upload(original, 'image/heic');
+  const response = await fetch(base + '/assets/' + asset.id + '/preview?size=480', { headers: auth });
+  assert.equal(response.status, 200);
+  const { data, info } = await sharp(Buffer.from(await response.arrayBuffer())).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  assert.equal(info.width, 320);
+  assert.equal(info.height, 480);
+  const pixel = (x, y) => [...data.subarray((y * info.width + x) * 3, (y * info.width + x) * 3 + 3)];
+  const top = pixel(160, 100);
+  const bottom = pixel(160, 380);
+  assert.ok(top[0] > top[2] + 90, 'the upper half remains red');
+  assert.ok(bottom[2] > bottom[0] + 90, 'the lower half remains blue');
 });
 
 test('account erasure deletes preview bytes and cached previews never outlive an owned source', async t => {
