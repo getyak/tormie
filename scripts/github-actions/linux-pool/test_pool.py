@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from pool import Job, choose_job
+from pool import Job, choose_job, queued
 
 
 class QueueSelectionTests(unittest.TestCase):
@@ -49,6 +49,17 @@ class QueueSelectionTests(unittest.TestCase):
         self.assertIsNone(self.pick())
         self.run["head_branch"] = "main"
         self.assertEqual(self.pick().job, 9002)
+
+    def test_discovers_pending_run_with_a_queued_job(self):
+        root = "repos/getyak/tormie/actions/runs"
+        responses = {
+            f"{root}?status=queued&per_page=35": {"workflow_runs": []},
+            f"{root}?status=pending&per_page=35": {"workflow_runs": [self.run]},
+            f"{root}?status=in_progress&per_page=35": {"workflow_runs": []},
+            f"{root}/9001/attempts/2/jobs": {"jobs": [self.job]},
+        }
+        with patch("pool.api", side_effect=lambda path, **_: responses[path]):
+            self.assertEqual([job.job for job in queued("tormie")], [9002])
 
 
 class JobHookTests(unittest.TestCase):
