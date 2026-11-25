@@ -163,10 +163,12 @@ test('saved photo groups stay compact and open the selected photo in order',asyn
  assert.equal(failedPreviews,originalFailedCount,'feed refresh retains the fallback without retrying the broken preview');
  for(const width of [1440,380]){
   await page.setViewportSize({width,height:760});
-  const [first,second]=await Promise.all([pairTiles.nth(0).boundingBox(),pairTiles.nth(1).boundingBox()]);
+  const mode=width<700?'drawer':'desktop';
+  await page.locator('.shell[data-sidebar-mode="'+mode+'"]').waitFor({state:'attached'});
+  const [first,second]=await pairTiles.evaluateAll(tiles=>tiles.map(tile=>tile.getBoundingClientRect().toJSON()));
   assert.equal(first.y,second.y,'the portrait and landscape sit side by side');
   assert.equal(first.height,second.height);
-  assert.ok(first.height<170&&second.x+second.width<=width);
+  assert.ok(first.height<170&&second.right<=width,JSON.stringify({width,first,second}));
  }
  await page.setViewportSize({width:1440,height:900});
  const second=pairTiles.nth(1);
@@ -193,7 +195,7 @@ test('saved photo groups stay compact and open the selected photo in order',asyn
  await more.click();
  assert.equal(await viewer.locator('[data-photo-position]').innerText(),'6 of 8');
  await viewer.getByRole('button',{name:'Next photo',exact:true}).click();
- await viewer.getByText('Photo preview unavailable',{exact:true}).waitFor();
+ await viewer.getByText('Preview unavailable',{exact:true}).waitFor();
  assert.equal(await viewer.locator('[data-photo-position]').innerText(),'7 of 8');
  await viewer.getByRole('button',{name:'Next photo',exact:true}).click();
  await viewer.getByRole('img',{name:photos[7].filename,exact:true}).waitFor();
@@ -201,11 +203,79 @@ test('saved photo groups stay compact and open the selected photo in order',asyn
  await viewer.waitFor({state:'hidden'});
 
  const single=card(2).getByRole('img',{name:photos[0].filename,exact:true});
- await single.scrollIntoViewIfNeeded();
+ await card(2).locator('[data-note-photo]').scrollIntoViewIfNeeded();
  await single.evaluate(photo=>photo.decode());
  const box=await single.boundingBox();
  assert.ok(Math.abs(box.width/box.height-240/320)<0.01,'single photo retains its proportions');
 });
+test('unavailable desktop photo previews keep their tile and offer safe retry and verified originals',async t=>{
+ const {page,context,records,calls}=await current(t,{count:3});
+ const {randomUUID}=require('node:crypto'),sharp=require('sharp');
+ const heic=await readFile(require('node:path').join(__dirname,'fixtures/synthetic-photo.heic'));
+ const png=await sharp({create:{width:192,height:128,channels:3,background:'#769b7f'}}).png().toBuffer();
+ const jpeg=await sharp(png).jpeg().toBuffer();
+ const assets=['HEIC','PNG','JPEG','missing PNG'].map((name,index)=>({
+  id:randomUUID(),filename:'Synthetic '+name,mime_type:['image/heic','image/png','image/jpeg','image/png'][index],
+ }));
+ records[0].assets=assets.slice(0,2);
+ records[1].assets=[assets[2]];
+ records[2].assets=[assets[3]];
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,image_previews:true},
+ }}));
+ let available=false,derivedHEICReads=0,offline=true;
+ await context.route('**/api/v1/assets/**',route=>{
+  const parts=new URL(route.request().url()).pathname.split('/');
+  const index=assets.findIndex(asset=>asset.id===parts[4]);
+  const preview=parts[5]==='preview';
+  const method=route.request().method();
+  if(index===0&&preview){derivedHEICReads++;return available?route.fulfill({body:png,contentType:'image/png'}):route.fulfill({status:422});}
+  // Simulate a response Chrome and Safari both fail to decode. HEAD still
+  // verifies that the known valid source is available through the original URL.
+  if(index===0)return route.fulfill(method==='HEAD'
+   ?{headers:{'content-length':String(heic.length)}}
+   :{body:heic.subarray(0,48),contentType:'application/octet-stream'});
+  if(index===1&&offline)return route.abort('internetdisconnected');
+  if(index===3)return route.fulfill({status:404});
+  return route.fulfill({body:index===2?jpeg:png,contentType:index===2?'image/jpeg':'image/png'});
+ });
+ await page.reload();
+ const tile=asset=>page.locator('[data-record] [data-note-photo][data-asset="'+asset.id+'/0"]');
+ await tile(assets[0]).getByText('Preview unavailable',{exact:true}).waitFor();
+ await tile(assets[1]).getByText('Preview unavailable',{exact:true}).waitFor();
+ await tile(assets[2]).scrollIntoViewIfNeeded();
+ await tile(assets[2]).getByRole('img',{name:assets[2].filename,exact:true}).waitFor();
+ assert.ok(derivedHEICReads>0);
+ const before=await tile(assets[0]).boundingBox();
+ await tile(assets[0]).click();
+ const viewer=page.getByRole('dialog',{name:'Note photos'});
+ await viewer.getByRole('link',{name:'Download original',exact:true}).waitFor();
+ const retry=viewer.getByRole('button',{name:'Retry preview',exact:true});
+ await retry.waitFor();
+ available=true;
+ await retry.focus();
+ await retry.press('Enter');
+ const close=viewer.getByRole('button',{name:'Close photos',exact:true});
+ assert.equal(await close.evaluate(button=>document.activeElement===button),true);
+ await viewer.getByRole('img',{name:assets[0].filename,exact:true}).waitFor();
+ await viewer.getByRole('button',{name:'Close photos',exact:true}).click();
+ await viewer.waitFor({state:'hidden'});
+ await tile(assets[0]).getByRole('img',{name:assets[0].filename,exact:true}).waitFor();
+ const after=await tile(assets[0]).boundingBox();
+ assert.equal(before.height,after.height);
+ offline=false;
+ await tile(assets[1]).click();
+ await viewer.getByRole('img',{name:assets[1].filename,exact:true}).waitFor();
+ await viewer.getByRole('button',{name:'Close photos',exact:true}).click();
+ await viewer.waitFor({state:'hidden'});
+ await tile(assets[3]).scrollIntoViewIfNeeded();
+ await tile(assets[3]).getByText('Preview unavailable',{exact:true}).waitFor();
+ await tile(assets[3]).click();
+ await viewer.getByRole('button',{name:'Retry preview',exact:true}).waitFor();
+ assert.equal(await viewer.getByRole('link',{name:'Open original',exact:true}).isVisible(),false);
+ assert.equal(calls.filter(call=>['POST','PATCH','DELETE'].includes(call.method)).length,0);
+});
+
 test('attached photos stay compact while writing and remain visible while editing a saved card',async t=>{
  const {page,context,records}=await current(t,{count:1});
  const original=records[0];
