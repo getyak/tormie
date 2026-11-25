@@ -47,7 +47,8 @@ for(const engine of [chromium,webkit]){
   assert.equal(await f.page.locator('[data-inspect-agent]').filter({hasText:'Synthetic acceptance Agent'}).count(),1);
   assert.equal(await f.page.locator('[data-inspect-agent]').filter({hasText:'Codex'}).count(),2);
   await f.page.getByRole('button',{name:'Continue with Pi',exact:true}).click();
-  await f.page.locator('[data-workspace-kind=conversation]').waitFor();
+  const conversation=f.page.locator('[data-workspace-kind=conversation][aria-busy=false]');
+  await conversation.locator('.conversation-composer textarea').waitFor();
  });
 
  test(`${engine.name()}: both Conversations entrances preserve the Notes scope and active conversation draft`,async t=>{
@@ -69,9 +70,12 @@ for(const engine of [chromium,webkit]){
   await page.locator('[data-record-tag]').first().click();
   await page.getByRole('button',{name:'Clear tag filter'}).waitFor();
   await page.setViewportSize({width:1920,height:1072});
-  await feed.evaluate(node=>node.scrollTop=600);
-  const scroll=await feed.evaluate(node=>node.scrollTop);
-  assert.ok(scroll>300);
+  await feed.getByText('Synthetic navigation note 29',{exact:false}).waitFor();
+  const scroll=await feed.evaluate(node=>{
+   node.scrollTop=600;
+   return node.scrollTop;
+  });
+  assert.ok(scroll>300,'the loaded tag scope has a real reading position to restore');
   const writes=[];
   page.on('request',request=>{if(request.method()==='POST'&&/\/(conversations|messages)$/.test(new URL(request.url()).pathname))writes.push(request.url());});
 

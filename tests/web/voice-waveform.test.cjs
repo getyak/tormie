@@ -81,7 +81,10 @@ test('starting another real synthetic audio player pauses the previous card',asy
  });const buttons=page.getByRole('button',{name:'Play original audio',exact:true});await buttons.first().click();await page.waitForFunction(()=>!realPlayers[0].audio.paused);await page.locator('.voice-player').nth(1).getByRole('button',{name:'Play original audio',exact:true}).click();await page.waitForFunction(()=>realPlayers[0].audio.paused&&!realPlayers[1].audio.paused&&realPlayers[1].audio.currentTime>0);
 });
 test('main Web outbox keeps a frozen transcription admission after original acknowledgement and reload',async t=>{
- const {page,user}=await workspace(t,{count:0});const prepared=await page.evaluate(async user=>{
+ const {page,user}=await workspace(t,{count:0});
+ // This storage contract acknowledges the original explicitly. Keep the live delivery loop offline.
+ await page.context().setOffline(true);
+ const prepared=await page.evaluate(async user=>{
   const {Outbox}=await import('/outbox.mjs');const box=new Outbox(),id=crypto.randomUUID(),key=crypto.randomUUID(),body={id,text:'Synthetic caption',kind:'audio',assets:[{id:crypto.randomUUID(),mime_type:'audio/wav'}]};const queued=await box.enqueue(user.id,{id,key,kind:'record',body,askFeedback:true,transcriptionRequested:true,transcriptionAssetIDs:[body.assets[0].id]});await box.acknowledge(user.id,id,{version:7});const waiting=(await box.list(user.id))[0];let rejected=false;try{await box.enqueue(user.id,{id,key,kind:'record',body,askFeedback:true,transcriptionRequested:false});}catch{rejected=true;}return {id,key:queued.transcriptionKey,stage:waiting.stage,version:waiting.transcriptionVersion,rejected};
  },user);
  assert.equal(prepared.stage,'transcription');assert.equal(prepared.version,7);assert.equal(prepared.rejected,true);
