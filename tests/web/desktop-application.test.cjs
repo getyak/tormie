@@ -51,6 +51,88 @@ test('desktop save distinguishes same-name Agent tasks and preserves a note afte
  assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,1);
 });
 
+test('a desktop note reply opens with its source and returns directly to the same note',async t=>{
+ const {page,context,records,calls}=await current(t,{count:25});
+ const {randomUUID}=require('node:crypto');
+ const [runID,conversationID,messageID,dailyID,otherRunID]=Array.from({length:5},()=>randomUUID());
+ const record=records[7],tick='Synthetic result source, eighth note';
+ record.text=tick;
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,conversation_context_management:true,focused_card_discussions:true,shared_agent_conversation:true,feedback_quotation:true},
+ }}));
+ const work=[{
+  record_id:record.id,run_id:runID,kind:'feedback',conversation_id:conversationID,agent_id:'tormie',agent_name:'Tormie',version:1,status:'complete',text:'Synthetic result preview',
+ }];
+ work.push({...work[0],run_id:otherRunID,text:'Synthetic different result'});
+ await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work}}));
+ let release,requested,runStatus='running';
+ const pending=new Promise(resolve=>release=resolve),started=new Promise(resolve=>requested=resolve);
+ t.after(()=>release());
+ await context.route('**/api/v1/runs/'+runID,async route=>{
+  requested();await pending;
+  await route.fulfill({json:{run:{id:runID,kind:'feedback',status:runStatus,...(runStatus==='complete'?{message_id:messageID}:{})}}}).catch(()=>{});
+ });
+ await context.route('**/api/v1/conversation',route=>route.fulfill({json:{conversation:{id:dailyID,is_primary:true}}}));
+ await context.route('**/api/v1/conversations/'+dailyID+'/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
+ await context.route('**/api/v1/conversations?*',route=>route.fulfill({json:{conversations:[],note_work:[]}}));
+ await context.route('**/api/v1/messages/'+messageID+'/inspection',route=>route.fulfill({json:{message:{
+  id:messageID,conversation_id:conversationID,agent_id:'tormie',agent_name:'Tormie',text:'Synthetic completed reply',sources:[],
+ }}}));
+ await page.reload();
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ const result=feed.locator('[data-desktop-work="'+runID+'"]');
+ await feed.locator('[data-record="'+record.id+'"]').scrollIntoViewIfNeeded();
+ await result.scrollIntoViewIfNeeded();
+ const scroll=await feed.evaluate(node=>node.scrollTop);
+ await result.click();
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ await pane.getByText('Loading reply…',{exact:true}).waitFor();
+ await started;
+ await pane.getByText(tick,{exact:true}).waitFor();
+ assert.equal(await pane.getByRole('button',{name:'Back to note',exact:true}).count(),1);
+ assert.equal(await pane.getByRole('button',{name:'Back to discussion',exact:true}).isVisible(),false);
+ work.reverse();
+ await page.waitForFunction(id=>document.querySelector('[data-record="'+id+'"] [data-desktop-work]')?.textContent.includes('Synthetic different result'),record.id);
+ release();
+ const refresh=pane.getByRole('button',{name:'Refresh reply',exact:true});
+ await refresh.waitFor();
+ runStatus='complete';
+ await refresh.click();
+ await pane.getByRole('heading',{name:'Reply from Tormie',exact:true}).waitFor();
+ await pane.getByText('Synthetic completed reply',{exact:true}).waitFor();
+ await pane.getByRole('button',{name:'Back to note',exact:true}).click();
+ await pane.waitFor({state:'hidden'});
+ assert.equal(await feed.evaluate(node=>node.scrollTop),scroll);
+ assert.equal(await result.evaluate(button=>document.activeElement===button),true);
+ await result.click();
+ const draft=page.getByRole('textbox',{name:'New record',exact:true});
+ await draft.waitFor();
+ await page.evaluate(async()=>{
+  const {WorkspaceDrafts}=await import('/workspace-drafts.mjs'),save=WorkspaceDrafts.prototype.save;
+  WorkspaceDrafts.prototype.save=function(key,value){
+   if(window.failCaptureWrite&&key.startsWith('desktop-capture-v1:')&&!key.endsWith(':media'))return Promise.reject(Error('Synthetic capture write interrupted'));
+   return save.call(this,key,value);
+  };
+  window.failCaptureWrite=true;
+ });
+ await draft.fill('Synthetic Notes draft retained beside the result');
+ await page.getByText('This draft was not confirmed on this device. Keep the editor open.',{exact:true}).waitFor();
+ await pane.getByRole('button',{name:'Continue in conversation',exact:true}).click();
+ await page.locator('[data-desktop-status]').getByText('Synthetic capture write interrupted',{exact:true}).waitFor();
+ assert.equal(await pane.getByRole('button',{name:'Continue in conversation',exact:true}).isVisible(),true);
+ assert.equal(await draft.innerText(),'Synthetic Notes draft retained beside the result');
+ await page.evaluate(()=>{window.failCaptureWrite=false;});
+ await draft.fill('Synthetic durable Notes draft beside the result');
+ await pane.getByRole('button',{name:'Continue in conversation',exact:true}).click();
+ const quote=page.locator('.web-conversations-page .conversation-reply-context').getByText('Synthetic completed reply',{exact:true});
+ await quote.waitFor();
+ await page.locator('#sidebar-nav-records').click();
+ assert.equal(await draft.innerText(),'Synthetic durable Notes draft beside the result');
+ await page.locator('#sidebar-nav-conversation').click();
+ await quote.waitFor();
+ assert.equal(calls.filter(call=>call.method==='POST').length,0);
+});
+
 test('AI note previews show readable words without exposing citation syntax or live links',async t=>{
  const {page,context,records}=await current(t,{count:1}),id=records[0].id;
  await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[{record_id:id,run_id:'synthetic-preview',kind:'conversation',conversation_id:'synthetic-discussion',agent_id:'tormie',version:1,status:'complete',text:'**Next step:** walk.\n\nSee [morning note](#tormie-source/'+id+'/1/original_text). <img src="https://example.invalid/private" onerror="window.previewExecuted=true">'}]}}));
