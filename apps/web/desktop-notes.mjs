@@ -23,6 +23,12 @@ function workPreview(item){
 }
 
 const photoLimit=6;
+const heicPhoto=mime=>/^image\/hei[cf]$/i.test(mime||'');
+const photoStateLabel={loading:'Loading photo…',ready:'',failed:'Preview unavailable',unsupported:'Preview unavailable for this format'};
+function photoPreview(host,asset,original,size){
+ const supported=supportsImagePreview(asset.mime_type)||host.source==='web'&&heicPhoto(asset.mime_type);
+ return host.capabilities?.()?.image_previews&&supported?imagePreviewURL(original,size):null;
+}
 function notePhotos(note){
  const occurrences=new Map();
  return (note.assets||[]).filter(asset=>String(asset.mime_type||'').startsWith('image/')).map(asset=>{
@@ -32,7 +38,7 @@ function notePhotos(note){
  });
 }
 
-function createPhotoViewer({root,host,current,onInspect}){
+function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
  const dialog=document.createElement('dialog');
  dialog.className='desktop-photo-viewer';
  dialog.setAttribute('aria-label','Note photos');
@@ -47,28 +53,77 @@ function createPhotoViewer({root,host,current,onInspect}){
   <footer><button type="button" data-photo-inspect>Inspect original note</button></footer>`;
  const frame=dialog.querySelector('[data-photo-frame]'),name=dialog.querySelector('[data-photo-name]'),position=dialog.querySelector('[data-photo-position]');
  const previous=dialog.querySelector('[data-photo-prev]'),next=dialog.querySelector('[data-photo-next]'),close=dialog.querySelector('[data-photo-close]');
- let selection;
+ let selection,attempt;
  function render(){
+  attempt?.abort();
+  const request=attempt=new AbortController();
   const {photos,index}=selection,asset=photos[index].asset,filename=asset.filename||'Original image';
   name.textContent=filename;
   position.textContent=photos.length>1?`${index+1} of ${photos.length}`:'';
   previous.hidden=next.hidden=photos.length===1;
   const original=host.assetURL(asset);
-  const preview=host.capabilities?.()?.image_previews&&supportsImagePreview(asset.mime_type)?imagePreviewURL(original,1600):null;
+  const preview=photoPreview(host,asset,original,1600);
   const photo=document.createElement('img');
   photo.alt=filename;
+  photo.hidden=true;
+  const recovery=document.createElement('div');
+  recovery.className='desktop-photo-recovery';
   const status=document.createElement('span');
   status.setAttribute('role','status');
-  status.textContent='Loading photo…';
-  photo.hidden=true;
-  photo.onload=()=>{if(current()&&frame.contains(photo)){status.hidden=true;photo.hidden=false;}};
-  let usingPreview=!!preview;
-  photo.onerror=()=>{
-   if(!current()||!frame.contains(photo))return;
-   if(usingPreview){usingPreview=false;photo.src=original;return;}
-   status.textContent='Photo preview unavailable';
+  const retry=document.createElement('button');
+  retry.type='button';
+  retry.textContent='Retry preview';
+  retry.hidden=true;
+  retry.onclick=()=>{
+   if(!current()||!selection)return;
+   const hadFocus=document.activeElement===retry;
+   render();
+   if(hadFocus)close.focus({preventScroll:true});
   };
-  frame.replaceChildren(status,photo);
+  const open=document.createElement('a');
+  open.textContent=heicPhoto(asset.mime_type)?'Download original':'Open original';
+  open.hidden=true;
+  open.target='_blank';
+  open.rel='noopener noreferrer';
+  open.onclick=event=>{if(!current()||request.signal.aborted)event.preventDefault();};
+  recovery.append(status,retry,open);
+  const active=()=>current()&&!request.signal.aborted&&frame.contains(photo);
+  function setState(state){
+   frame.dataset.photoState=state;
+   status.textContent=photoStateLabel[state];
+   recovery.hidden=state==='ready';
+   photo.hidden=state!=='ready';
+  }
+  async function unavailable(){
+   if(!active())return;
+   setState('failed');
+   retry.hidden=false;
+   if(host.source!=='web')return;
+   try{
+    const response=await fetch(new URL(original,location.href),{
+     method:'HEAD',credentials:'same-origin',cache:'no-store',mode:'same-origin',redirect:'error',
+     signal:AbortSignal.any([request.signal,AbortSignal.timeout(5000)]),
+    });
+    if(!active()||!response.ok)return;
+    open.href=original;
+    open.hidden=false;
+    if(heicPhoto(asset.mime_type)&&globalThis.ImageDecoder?.isTypeSupported&&
+      !await ImageDecoder.isTypeSupported(asset.mime_type)&&active())setState('unsupported');
+   }catch{/* Keep recovery available if this original cannot currently be verified. */}
+  }
+  let usingPreview=!!preview;
+  photo.onload=()=>{
+   if(!active())return;
+   setState('ready');
+   if(selection.trigger?.dataset.asset===photos[index].key)onPreviewReady?.(selection.trigger);
+  };
+  photo.onerror=()=>{
+   if(!active())return;
+   if(usingPreview){usingPreview=false;photo.src=original;return;}
+   void unavailable();
+  };
+  frame.replaceChildren(recovery,photo);
+  setState('loading');
   photo.src=preview||original;
  }
  function step(delta){
@@ -101,6 +156,7 @@ function createPhotoViewer({root,host,current,onInspect}){
   if(dialog.open)return;
   const trigger=selection?.trigger;
   selection=null;
+  attempt?.abort();
   frame.replaceChildren();
   dialog.remove();
   if(current()&&trigger?.isConnected)trigger.focus({preventScroll:true});
@@ -133,7 +189,18 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
  const scroller=root.querySelector('[data-desktop-feed]'),list=root.querySelector('.records-list'),continuation=root.querySelector('[data-continuation]'),clear=root.querySelector('[data-clear-scope]'),scopeLabel=root.querySelector('[data-note-scope]');
  const search=searchRoot.querySelector('input'),searchClear=searchRoot.querySelector('[data-clear-search]');
  const storage=host.drafts.forIdentity?.(workspaceIdentity(host.getIdentity()))||host.drafts;
- const feed=new DesktopFeed({getIdentity:host.getIdentity,onChange:state=>{render();if(!state.loading)void refreshWork();},read:({query,tag,cursor,signal,identity})=>{const params=new URLSearchParams({limit:'50'});if(query)params.set('q',query);if(tag)params.set('tag',tag);if(cursor)params.set('cursor',cursor);return host.readNotes?host.readNotes({query,tag,cursor,signal,identity}):host.request('/records?'+params,{signal,identity});}});
+ const feed=new DesktopFeed({getIdentity:host.getIdentity,onChange:state=>{render();if(!state.loading)void refreshWork();},async read({query,tag,cursor,signal,identity}){
+  if(host.readNotes)return host.readNotes({query,tag,cursor,signal,identity});
+  const params=new URLSearchParams({limit:'50'});
+  if(query)params.set('q',query);
+  if(tag)params.set('tag',tag);
+  if(cursor)params.set('cursor',cursor);
+  const deadline=new AbortController();
+  const timer=setTimeout(()=>deadline.abort(),20_000);
+  try{return await host.request('/records?'+params,{signal:AbortSignal.any([signal,deadline.signal]),identity});}
+  catch(error){if(!signal.aborted&&deadline.signal.aborted)throw Error('Notes did not load in time.');throw error;}
+  finally{clearTimeout(timer);}
+ }});
  const retainedEdits=new Map(),recoveredRecords=new Map(),libraryReceipts=new Map();
  const record=id=>feed.snapshot().records.find(r=>r.id===id)||localRecords.get(id)||recoveredRecords.get(id);
  async function refreshWork(){if(!current()||workFlight)return;const ids=[...list.querySelectorAll('[data-record]')].filter(node=>node.getBoundingClientRect().bottom>=scroller.getBoundingClientRect().top-200&&node.getBoundingClientRect().top<=scroller.getBoundingClientRect().bottom+200).map(node=>node.dataset.record).slice(0,50);if(!ids.length)return;const serial=++workSerial;workFlight=true;try{const result=await (host.workForNotes?host.workForNotes(ids):host.request('/record-work?record_ids='+ids.join(',')));if(!current()||serial!==workSerial)return;work=[...work.filter(item=>!ids.includes(item.record_id)),...(result.work||[])];render();}catch{/* Work reads never block original reading. */}finally{workFlight=false;}}
@@ -175,7 +242,16 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
  const thumbnailRecovery=new Map();
  const retryThumbnails=()=>thumbnailRecovery.clear();
  window.addEventListener('online',retryThumbnails);
- const photoViewer=createPhotoViewer({root,host,current,onInspect:note=>onOriginal(source(note))});
+ const photoViewer=createPhotoViewer({root,host,current,onInspect:note=>onOriginal(source(note)),onPreviewReady:tile=>{
+  if(!tile?.isConnected||tile.dataset.photoState!=='failed')return;
+  const photo=tile.querySelector('img'),source=photo.dataset.photoSrc;
+  thumbnailRecovery.delete(source);
+  tile.dataset.photoState='loading';
+  tile.removeAttribute('aria-describedby');
+  photo.hidden=false;
+  photo.removeAttribute('src');
+  photo.src=source;
+ }});
  function readingMediaMarkup(note){
   const photos=notePhotos(note);
   if(!photos.length)return mediaMarkup(note);
@@ -183,16 +259,18 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
   const columns=visibleCount===1?1:visibleCount===2||visibleCount===4?2:3;
   const tiles=photos.slice(0,photoLimit).map(({asset,key},index)=>{
    const original=host.assetURL(asset),filename=asset.filename||'Original image';
-   const sized=host.capabilities?.()?.image_previews&&supportsImagePreview(asset.mime_type);
-   const preview=sized?imagePreviewURL(original,columns===1?960:480):null;
+   const preview=photoPreview(host,asset,original,columns===1?960:480);
    const source=preview||original,recovery=thumbnailRecovery.get(source);
-   const responsive=preview&&columns===1&&!recovery
+   const responsive=preview&&columns===1&&!recovery?.src
     ?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${esc(preview)} 960w" sizes="(max-width: 540px) 80vw, 460px"`:'';
    const remaining=index===visibleCount-1?photos.length-visibleCount:0;
    const label=remaining?`Open photo ${index+1} of ${photos.length}, ${remaining} more photos`
     :photos.length===1?`Open photo: ${filename}`:`Open photo ${index+1} of ${photos.length}: ${filename}`;
-   return `<button type="button" class="desktop-photo-tile" data-asset="${esc(key)}" data-note-photo aria-haspopup="dialog" aria-label="${esc(label)}">
-    <span class="desktop-photo-placeholder" aria-hidden="true">${icon('image',20)}</span>
+   const state=recovery?.unavailable?'failed':recovery?.ready?'ready':'loading',failureID='photo-unavailable-'+note.id+'-'+index;
+   return `<button type="button" class="desktop-photo-tile" data-asset="${esc(key)}" data-note-photo data-photo-state="${state}" aria-haspopup="dialog" aria-label="${esc(label)}" ${recovery?.unavailable?`aria-describedby="${failureID}"`:''}>
+    <span class="desktop-photo-placeholder">${icon('image',20)}<span class="desktop-photo-error" id="${failureID}">
+      <strong>Preview unavailable</strong><span class="desktop-photo-filename" title="${esc(filename)}">${esc(filename)}</span>
+    </span></span>
     <img loading="lazy" decoding="async" src="${esc(recovery?.src||source)}" ${responsive} data-photo-src="${esc(source)}" ${recovery?.unavailable?"hidden":""} ${preview?`data-original-src="${esc(original)}"`:''} alt="${esc(filename)}">
     ${remaining?`<span class="desktop-photo-more" aria-hidden="true">+${remaining}</span>`:''}
    </button>`;
@@ -214,7 +292,21 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
    photo.removeAttribute('srcset');
    photo.removeAttribute('sizes');
    photo.src=original;
-  }else photo.hidden=true;
+  }else{
+   photo.hidden=true;
+   const tile=photo.closest('[data-note-photo]');
+   tile.dataset.photoState='failed';
+   tile.setAttribute('aria-describedby',tile.querySelector('.desktop-photo-error').id);
+  }
+ },true);
+ list.addEventListener('load',event=>{
+  const photo=event.target,tile=photo.closest?.('[data-note-photo]');
+  if(!tile||!current())return;
+  const source=photo.dataset.photoSrc,previous=thumbnailRecovery.get(source);
+  if(thumbnailRecovery.size>=256&&!previous)thumbnailRecovery.delete(thumbnailRecovery.keys().next().value);
+  thumbnailRecovery.set(source,{...previous,ready:true,unavailable:false});
+  tile.dataset.photoState='ready';
+  tile.removeAttribute('aria-describedby');
  },true);
  list.addEventListener('click',event=>{
   const trigger=event.target.closest('[data-note-photo]');
@@ -222,7 +314,6 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
   const note=record(trigger.closest('[data-record]')?.dataset.record);
   if(note){
    event.stopPropagation();
-   thumbnailRecovery.delete(trigger.querySelector('img').dataset.photoSrc);
    photoViewer.open(note,trigger);
   }
  });
@@ -251,7 +342,7 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
   inline.beforeRender();const records=[...(!state.query&&!state.tag?[...localRecords.values()]:[]),...state.records].sort((a,b)=>Number(!!pins[b.id])-Number(!!pins[a.id]));
   const recoveries=new Map([...retainedEdits,...inline.recoveries().map(note=>[note.id,note])]);
   const recoveryMarkup=[...recoveries.values()].filter(note=>!records.some(r=>r.id===note.id)).map(note=>`<article class="record-card desktop-edit-recovery" data-edit-recovery="${esc(note.id)}"><p>Original outside this view or unavailable · edit kept.</p>${inline.isEditing(note.id)?inline.markup(note.id):'<pre>'+esc(note.text)+'</pre><button type="button" data-resume-edit="'+esc(note.id)+'">Resume edit</button>'}<button type="button" data-download-edit="${esc(note.id)}">Download edit</button></article>`).join('');
-  reconcileVoiceDOM(list,records.map(note=>desktopCard({id:note.id,label:'Note from '+desktopTimestamp(note.captured_at||note.created_at),classes:inline.isEditing(note.id)?'is-editing':'',timestamp:note.captured_at||note.created_at,stampLabel:desktopTimestamp(note.captured_at||note.created_at),stampTitle:'Version '+note.version,badges:(pins[note.id]?'<span class="record-pinned">Pinned</span>':'')+(note.pendingSync?'<span class="record-sync">Saved on this Mac · syncing</span>':'')+placeMarkup(note),actions:`${desktopInsightButton(note.id)}${desktopShareButton(note.id)}<button type="button" class="icon-button" data-desktop-menu="${esc(note.id)}" data-card-menu="${esc(note.id)}" aria-label="Note actions" title="Note actions">${icon('more',16)}</button>`,content:inline.isEditing(note.id)?inline.markup(note.id)+`<div class="record-media desktop-edit-originals" aria-label="Saved attachments">${mediaMarkup(note)}</div>`:`<div class="record-body note-markdown">${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${voiceRecordMarkup(note)}<div class="record-media">${readingMediaMarkup(note)}</div></div>${libraryMarkup(note)}${workMarkup(note)}`})).join('')||(!state.loading?'<p class="no-records">'+(state.query||state.tag?'No matching notes.':'A place for your first note.')+'</p>':''));
+  reconcileVoiceDOM(list,records.map(note=>desktopCard({id:note.id,label:'Note from '+desktopTimestamp(note.captured_at||note.created_at),classes:inline.isEditing(note.id)?'is-editing':'',timestamp:note.captured_at||note.created_at,stampLabel:desktopTimestamp(note.captured_at||note.created_at),stampTitle:'Version '+note.version,badges:(pins[note.id]?'<span class="record-pinned">Pinned</span>':'')+(note.pendingSync?'<span class="record-sync">Saved on this Mac · syncing</span>':'')+placeMarkup(note),actions:`${desktopInsightButton(note.id)}${desktopShareButton(note.id)}<button type="button" class="icon-button" data-desktop-menu="${esc(note.id)}" data-card-menu="${esc(note.id)}" aria-label="Note actions" title="Note actions">${icon('more',16)}</button>`,content:inline.isEditing(note.id)?inline.markup(note.id)+`<div class="record-media desktop-edit-originals" aria-label="Saved attachments">${mediaMarkup(note)}</div>`:`<div class="record-body note-markdown">${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${voiceRecordMarkup(note)}<div class="record-media">${readingMediaMarkup(note)}</div></div>${libraryMarkup(note)}${workMarkup(note)}`})).join('')||(!state.loading&&!state.error?'<p class="no-records">'+(state.query||state.tag?'No matching notes.':'A place for your first note.')+'</p>':''));
   if(recoveryMarkup)list.insertAdjacentHTML('beforeend',recoveryMarkup);
   voices.sync(list,state.records);inline.attach();
   const next=id?list.querySelector('[data-record="'+CSS.escape(id)+'"]'):null;if(next)scroller.scrollTop+=next.getBoundingClientRect().top-scroller.getBoundingClientRect().top-offset;else scroller.scrollTop=top;
@@ -280,5 +371,5 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
  root.addEventListener('dblclick',event=>{if(event.target.closest('button,a,input,textarea,code,pre,.voice-player'))return;const id=event.target.closest('[data-record]')?.dataset.record;if(id)inline.start(record(id));});
  root.addEventListener('compositionstart',()=>composing=true);root.addEventListener('compositionend',()=>{composing=false;if(pendingRender){pendingRender=false;render();}});
  const ready=(async()=>{pins=await storage.read('desktop-pins-v1')||host.initialPins||{};for(const key of await storage.keys('account-record-edit:')){if(key.endsWith(':media'))continue;const value=await storage.read(key);if(value&&typeof value.text==='string')retainedEdits.set(key.slice('account-record-edit:'.length),{...value,id:key.slice('account-record-edit:'.length)});}if(current())await feed.open();})().catch(onError);
- return {ready,selectTag,prepareClose:inline.prepareClose,refresh:()=>feed.refresh(),focusSearch,saved:(note,receipt)=>{if(note&&receipt?.organization){libraryReceipts.set(note.id,{version:note.version,organization:receipt.organization});if(libraryReceipts.size>50)libraryReceipts.delete(libraryReceipts.keys().next().value);}if(note&&receipt?.scope==='device'){localRecords.set(note.id,note);render();}return feed.refresh();},refreshWork,remove:id=>feed.remove(id),restored:()=>feed.refresh(),snapshot:()=>feed.snapshot(),dispose(){disposed=true;workSerial++;clearTimeout(searchTimer);window.removeEventListener('online',retryThumbnails);macSearch?.close(false);feed.dispose();voices.dispose?.();voices.reset?.();inline.reset();menu.dispose();searchRoot.replaceChildren();root.replaceChildren();}};
+ return {ready,selectTag,prepareClose:inline.prepareClose,refresh:options=>feed.refresh(options),focusSearch,saved:(note,receipt)=>{if(note&&receipt?.organization){libraryReceipts.set(note.id,{version:note.version,organization:receipt.organization});if(libraryReceipts.size>50)libraryReceipts.delete(libraryReceipts.keys().next().value);}if(note&&receipt?.scope==='device'){localRecords.set(note.id,note);render();}return feed.refresh();},refreshWork,remove:id=>feed.remove(id),restored:()=>feed.refresh(),snapshot:()=>feed.snapshot(),dispose(){disposed=true;workSerial++;clearTimeout(searchTimer);window.removeEventListener('online',retryThumbnails);macSearch?.close(false);feed.dispose();voices.dispose?.();voices.reset?.();inline.reset();menu.dispose();searchRoot.replaceChildren();root.replaceChildren();}};
 }

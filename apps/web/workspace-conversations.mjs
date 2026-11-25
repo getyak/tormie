@@ -401,8 +401,37 @@ export function createConversationWorkspace(options) {
   async function open(detailOptions={}) {
     const token=++serial;await chat?.prepareClose?.();if(!live(token))return;++listSerial;chat?.dispose();chat=null;target=null;context=null;discussionSource=null;
     tools.replaceChildren();headerTools.replaceChildren();root.insertBefore(tools,status);closePanel({restore:false});detail.replaceChildren();directory.replaceChildren();shelf.open=false;shelf.hidden=cardPane||!managed||!!options.hasConversationDirectory?.();status.textContent='';directoryTouched=false;
-    let value={...detailOptions};
-    if(!Object.keys(value).length && managed)value=await drafts.read(remembered)||{daily:true};
+    const {resumeRecent,...explicit}=detailOptions;
+    let value=explicit,rememberRecent=false;
+    if(managed&&!Object.keys(value).length){
+      const saved=await drafts.read(remembered);
+      assertLive(token);
+      if(saved||resumeRecent?.value)value=saved||resumeRecent.value;
+      else if(resumeRecent){
+        value={daily:true};
+        rememberRecent=true;
+        let recent;
+        try{recent=await call('/conversations?view=workspace&limit=1',{signal:AbortSignal.timeout(2500)},token);}
+        catch{assertLive(token);rememberRecent=false;}
+        const latest=recent?.conversations[0];
+        if(latest&&!latest.is_primary){
+          // Older releases could save a daily draft before remembering the
+          // selected conversation. Give that draft priority over remote activity.
+          const shared=options.capabilities?.shared_agent_conversation;
+          const dailyDraftKey=shared?recent.primary_conversation_id:'tormie';
+          const readDraft=key=>Promise.all([drafts.read('account-conversation:'+key),drafts.read('account-conversation-media:'+key)]);
+          let [draft,media]=dailyDraftKey?await readDraft(dailyDraftKey):[null,null];
+          assertLive(token);
+          if(shared&&draft===null&&media===null&&(!dailyDraftKey||!await drafts.read('account-conversation-upgrade:'+dailyDraftKey))){
+            assertLive(token);
+            [draft,media]=await readDraft('tormie');
+          }
+          assertLive(token);
+          if(!(draft?.text||draft?.references?.length||draft?.reply||media?.attachments?.length))
+            value={conversationID:latest.id,agentID:latest.agent_id};
+        }
+      }else value={daily:true};
+    }
     assertLive(token);selection=value;
     if(value.noteResult&&value.work&&cardPane){await workView(value.work);return;}
     let agentID=value.agentID||'tormie';
@@ -540,6 +569,7 @@ export function createConversationWorkspace(options) {
     const sharedDaily=options.capabilities?.shared_agent_conversation===true && !target.draftScope && !target.cardContext && !target.prepareTopic;
     await chat.open(sharedDaily?(value.agentID?{agentID:value.agentID}:{}):{agentID:conversation?.agent_id||agentID});
     assertLive(token);
+    if(rememberRecent)resumeRecent.value=value;
     if(value.quoteFromResult){
       await chat.quote(value.quoteFromResult);
       assertLive(token);
