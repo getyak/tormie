@@ -588,6 +588,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     });
   }
   const terminalReply=run=>['complete','failed','cancelled'].includes(run.status);
+  const retryConnectionMessage='Retry could not connect. Your message is saved.';
   const activeRunActions=new Set(),supersededRuns=new Set();
   function retireRun(id){
     if(!id)return;
@@ -596,6 +597,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   async function changeRun(run,action){
     if(!current()||run.conversation_id!==conversationID||activeRunActions.has(run.id))return;
     const owner=bound,token=epoch;
+    if(action==='retry'&&status===retryConnectionMessage)announce('');
     activeRunActions.add(run.id);renderPartials();
     try{
       const {run:next}=await call('/runs/'+run.id+'/'+action,{method:'POST',body:{}},owner,token);
@@ -624,14 +626,30 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     for(const run of runs.values()){
       if(run.conversation_id&&run.conversation_id!==conversationID)continue;
       const row=node('article',undefined,'message assistant partial-reply');row.dataset.runId=run.id;
-      const status={failed:'Reply did not finish · your message is saved',awaiting_approval:'Waiting for explicit tool approval',waiting_for_agent:'Waiting for the Agent',cancelled:'Reply cancelled'}[run.status]||'Reply in progress';
+      const retrying=activeRunActions.has(run.id)&&terminalReply(run);
+      const label={failed:'Reply interrupted. Your message is saved.',awaiting_approval:'Waiting for explicit tool approval',waiting_for_agent:'Waiting for the Agent',cancelled:'Reply cancelled'}[run.status]||'Reply in progress';
+      const status=retrying?'Retrying reply…':label;
       row.append(node('strong',authorOf({...run,role:'assistant'})+' · AI'),node('small',status));
       const body=node('div',undefined,'message-body');body.innerHTML=markdown(run.partial_text||'',{sources:sourcesFor(null,run)});
       row.append(body);renderSources(row,run.memory_sources,true);
       if(capability('conversation_run_retry')===true && (!terminalReply(run)||run.can_retry)){
         const action=terminalReply(run)?'retry':'cancel';
-        const control=button(action==='retry'?'Retry reply':'Stop reply',runAction(()=>changeRun(run,action)));
-        control.dataset.runAction=action;control.disabled=activeRunActions.has(run.id);row.append(control);
+        const control=button(action==='retry'?'Retry reply':'Stop reply',runAction(async()=>{
+          const owner=bound,token=epoch;
+          try{await changeRun(run,action);}
+          catch(error){
+            if(!current(owner,token))return;
+            if(action==='retry'&&error.status===0){
+              announce(retryConnectionMessage,true);
+              return;
+            }
+            throw error;
+          }
+        }));
+        control.dataset.runAction=action;
+        if(retrying)control.setAttribute('aria-disabled','true');
+        else control.disabled=activeRunActions.has(run.id);
+        row.append(control);
         if(focusedRun===run.id && focusedAction===action)nextFocus=control;
       }
       ui.partials.append(row);

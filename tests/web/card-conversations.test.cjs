@@ -175,10 +175,14 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
 
 // Each case gets the actual served workspace, a fresh synthetic owner and an
 // isolated persistent profile, so a prior owner's provisional keys cannot help it.
-async function reviewWorkspace(t,{legacy=false,desktop=false}={}) {
+async function reviewWorkspace(t,{legacy=false,desktop=false,provider=null}={}) {
  const [{createPreviewServer},{createApplication},{configuration}]=await Promise.all([import('../../scripts/serve.mjs'),import('../../server/http.mjs'),import('../../server/config.mjs')]);
  const dir=await mkdtemp(join(tmpdir(),'tormie-card-review-'));
- const app=createApplication({config:configuration({TORMIE_DATA_DIR:dir,TORMIE_AI_PROVIDER:'none'}),fetchImpl:()=>{throw Error('Unexpected provider call');}});
+ const config=configuration({TORMIE_DATA_DIR:dir,TORMIE_AI_PROVIDER:'none'});
+ const app=createApplication({
+  config:provider?{...config,ai:{enabled:true,key:'synthetic',model:'synthetic',base_url:'https://provider.invalid',timeout_ms:200,input_budget:24000}}:config,
+  fetchImpl:provider||(()=>{throw Error('Unexpected provider call');}),
+ });
  const server=createPreviewServer({application:app});let browser;
  t.after(async()=>{try{await browser?.close();}finally{server.closeAllConnections();await new Promise(r=>server.close(r));await app.close();await rm(dir,{recursive:true,force:true});}});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
@@ -414,6 +418,60 @@ test('previous service keeps an unsupported Reply draft and exact audio Retry ma
  await sent.locator('blockquote').waitFor();assert.equal(await sent.locator('blockquote').textContent(),daily.text);
  assert.deepEqual(writes,['/api/v1/messages']);
  assert.equal(f.writes[0].body.reply_to_message_id,daily.id);assert.equal(f.writes[0].body.text,'Keep the exact selection');
+});
+
+test('desktop reply recovery keeps one saved message after a provider timeout and an offline retry',async t=>{
+ let attempts=0,allowReply=false;
+ const provider=async(_url,{signal})=>{
+  attempts++;
+  if(!allowReply)return new Promise((_,reject)=>{if(signal.aborted)reject(signal.reason);else signal.addEventListener('abort',()=>reject(signal.reason),{once:true});});
+  return new Response(JSON.stringify({choices:[{message:{content:'Synthetic recovered reply'},finish_reason:'stop'}]}),{
+   headers:{'content-type':'application/json'},
+  });
+ };
+ const f=await reviewWorkspace(t,{desktop:true,provider});
+ const {page,app,owner}=f;
+ const viewport=page.locator('.web-conversations-page');
+ await page.locator('[data-desktop-menu="'+f.a.id+'"]').click();
+ await page.getByRole('menuitem',{name:'Reference in conversation',exact:true}).click();
+ await f.msg.fill('Synthetic message awaiting retry');
+ const ask=viewport.getByRole('checkbox',{name:'Ask Tormie to reply',exact:true});
+ await ask.check();
+ await viewport.getByRole('button',{name:'Send',exact:true}).click();
+ const original=viewport.locator('[data-account-messages]').getByText('Synthetic message awaiting retry',{exact:true});
+ await original.waitFor();
+ const interrupted=viewport.getByText('Reply interrupted. Your message is saved.',{exact:true});
+ await interrupted.waitFor();
+ const failedAttempts=attempts;
+ assert.ok(failedAttempts>=1);
+ await page.reload();
+ await page.locator('#sidebar-nav-conversation').click();
+ await original.waitFor();
+ const retry=viewport.getByRole('button',{name:'Retry reply',exact:true});
+ await retry.waitFor();
+ await page.context().setOffline(true);
+ await retry.focus();await retry.press('Space');
+ await viewport.getByText('Retry could not connect. Your message is saved.',{exact:true}).waitFor();
+ assert.equal(await retry.evaluate(node=>document.activeElement===node),true,'failed retry keeps keyboard focus');
+ await page.context().setOffline(false);
+ let release,requested,retryRequests=0;
+ const pending=new Promise(resolve=>release=resolve),started=new Promise(resolve=>requested=resolve);
+ t.after(()=>release());
+ await page.route('**/api/v1/runs/*/retry',async route=>{retryRequests++;requested();await pending;await route.continue().catch(()=>{});});
+ await retry.press('Space');
+ await started;
+ await viewport.getByText('Retrying reply…',{exact:true}).waitFor();
+ assert.equal(await viewport.getByText('Retry could not connect. Your message is saved.',{exact:true}).count(),0);
+ assert.equal(await retry.evaluate(node=>document.activeElement===node),true,'pending retry keeps keyboard focus');
+ assert.equal(await retry.getAttribute('aria-disabled'),'true');
+ await retry.press('Space');
+ allowReply=true;release();
+ await viewport.locator('[data-account-messages]').getByText('Synthetic recovered reply',{exact:true}).waitFor();
+ assert.equal(f.writes.length,1);
+ assert.equal(retryRequests,1);
+ assert.ok(attempts>failedAttempts);
+ assert.equal(app.store.db.prepare("SELECT count(*) n FROM messages WHERE user_id=? AND role='user'").get(owner).n,1);
+ assert.equal(await original.count(),1);
 });
 
 test('the desktop note menu attaches a draft to the primary conversation without opening a discussion',async t=>{

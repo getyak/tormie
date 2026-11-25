@@ -9,6 +9,130 @@ async function current(t,options={}){
  await fixture.context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[]}}));
  await fixture.page.reload();return fixture;
 }
+test('desktop save distinguishes same-name Agent tasks and preserves a note after reply failure',async t=>{
+ const {page,context,records,calls}=await current(t,{count:0});
+ const {randomUUID}=require('node:crypto'),agents=[randomUUID(),randomUUID()];
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,ai:true},
+ }}));
+ await context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:agents.map((id,index)=>({
+  id,name:'Synthetic same name',location:'cloud',status:'online',created_at:`2026-11-${index+1<10?'0':''}${index+1}T00:00:00Z`,
+ }))}}));
+ await page.reload();
+ const picker=page.getByRole('combobox',{name:'After saving',exact:true});
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ await picker.getByRole('option').nth(2).waitFor({state:'attached'});
+ const options=await picker.locator('option').allTextContents();
+ assert.equal(options[0],'Save only');
+ assert.notEqual(options[1],options[2]);
+ assert.match(options[1],/Brief reply · By Synthetic same name/);
+ await editor.fill('Synthetic save without AI');
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ await page.getByText('Saved to your account.',{exact:true}).waitFor();
+ assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,0);
+ await editor.fill('Synthetic save with reply');
+ await picker.selectOption(agents[1]);
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ await page.getByText('Reply did not finish.',{exact:true}).waitFor();
+ assert.equal(await page.getByText('Saved to your account.',{exact:true}).isVisible(),true);
+ const replies=calls.filter(call=>call.endpoint.endsWith('/feedback'));
+ assert.equal(replies.length,1);
+ assert.equal(replies[0].body.agent_id,agents[1]);
+ const saved=records.find(record=>record.text.startsWith('Synthetic save with reply'));
+ assert.ok(saved);
+ await page.getByRole('region',{name:'Saved notes'}).getByText('Synthetic save with reply',{exact:true}).waitFor();
+ assert.equal(await picker.inputValue(),'');
+ await picker.selectOption(agents[1]);
+ await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Attachment only.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,1,255])});
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ await page.getByRole('status').filter({hasText:'No reply requested. Add note text to ask for a reply.'}).waitFor();
+ assert.equal(await page.getByText('Saved to your account.',{exact:true}).isVisible(),true);
+ assert.equal(records.some(record=>!record.text&&record.assets?.length===1),true);
+ assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,1);
+});
+
+test('a desktop note reply opens with its source and returns directly to the same note',async t=>{
+ const {page,context,records,calls}=await current(t,{count:25});
+ const {randomUUID}=require('node:crypto');
+ const [runID,conversationID,messageID,dailyID,otherRunID]=Array.from({length:5},()=>randomUUID());
+ const record=records[7],tick='Synthetic result source, eighth note';
+ record.text=tick;
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,conversation_context_management:true,focused_card_discussions:true,shared_agent_conversation:true,feedback_quotation:true},
+ }}));
+ const work=[{
+  record_id:record.id,run_id:runID,kind:'feedback',conversation_id:conversationID,agent_id:'tormie',agent_name:'Tormie',version:1,status:'complete',text:'Synthetic result preview',
+ }];
+ work.push({...work[0],run_id:otherRunID,text:'Synthetic different result'});
+ await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work}}));
+ let release,requested,runStatus='running';
+ const pending=new Promise(resolve=>release=resolve),started=new Promise(resolve=>requested=resolve);
+ t.after(()=>release());
+ await context.route('**/api/v1/runs/'+runID,async route=>{
+  requested();await pending;
+  await route.fulfill({json:{run:{id:runID,kind:'feedback',status:runStatus,...(runStatus==='complete'?{message_id:messageID}:{})}}}).catch(()=>{});
+ });
+ await context.route('**/api/v1/conversation',route=>route.fulfill({json:{conversation:{id:dailyID,is_primary:true}}}));
+ await context.route('**/api/v1/conversations/'+dailyID+'/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
+ await context.route('**/api/v1/conversations?*',route=>route.fulfill({json:{conversations:[],note_work:[]}}));
+ await context.route('**/api/v1/messages/'+messageID+'/inspection',route=>route.fulfill({json:{message:{
+  id:messageID,conversation_id:conversationID,agent_id:'tormie',agent_name:'Tormie',text:'Synthetic completed reply',sources:[],
+ }}}));
+ await page.reload();
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ const result=feed.locator('[data-desktop-work="'+runID+'"]');
+ await feed.locator('[data-record="'+record.id+'"]').scrollIntoViewIfNeeded();
+ await result.scrollIntoViewIfNeeded();
+ const scroll=await feed.evaluate(node=>node.scrollTop);
+ await result.click();
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ await pane.getByText('Loading reply…',{exact:true}).waitFor();
+ await started;
+ await pane.getByText(tick,{exact:true}).waitFor();
+ assert.equal(await pane.getByRole('button',{name:'Back to note',exact:true}).count(),1);
+ assert.equal(await pane.getByRole('button',{name:'Back to discussion',exact:true}).isVisible(),false);
+ work.reverse();
+ await page.waitForFunction(id=>document.querySelector('[data-record="'+id+'"] [data-desktop-work]')?.textContent.includes('Synthetic different result'),record.id);
+ release();
+ const refresh=pane.getByRole('button',{name:'Refresh reply',exact:true});
+ await refresh.waitFor();
+ runStatus='complete';
+ await refresh.click();
+ await pane.getByRole('heading',{name:'Reply from Tormie',exact:true}).waitFor();
+ await pane.getByText('Synthetic completed reply',{exact:true}).waitFor();
+ await pane.getByRole('button',{name:'Back to note',exact:true}).click();
+ await pane.waitFor({state:'hidden'});
+ assert.equal(await feed.evaluate(node=>node.scrollTop),scroll);
+ assert.equal(await result.evaluate(button=>document.activeElement===button),true);
+ await result.click();
+ const draft=page.getByRole('textbox',{name:'New record',exact:true});
+ await draft.waitFor();
+ await page.evaluate(async()=>{
+  const {WorkspaceDrafts}=await import('/workspace-drafts.mjs'),save=WorkspaceDrafts.prototype.save;
+  WorkspaceDrafts.prototype.save=function(key,value){
+   if(window.failCaptureWrite&&key.startsWith('desktop-capture-v1:')&&!key.endsWith(':media'))return Promise.reject(Error('Synthetic capture write interrupted'));
+   return save.call(this,key,value);
+  };
+  window.failCaptureWrite=true;
+ });
+ await draft.fill('Synthetic Notes draft retained beside the result');
+ await page.getByText('This draft was not confirmed on this device. Keep the editor open.',{exact:true}).waitFor();
+ await pane.getByRole('button',{name:'Continue in conversation',exact:true}).click();
+ await page.locator('[data-desktop-status]').getByText('Synthetic capture write interrupted',{exact:true}).waitFor();
+ assert.equal(await pane.getByRole('button',{name:'Continue in conversation',exact:true}).isVisible(),true);
+ assert.equal(await draft.innerText(),'Synthetic Notes draft retained beside the result');
+ await page.evaluate(()=>{window.failCaptureWrite=false;});
+ await draft.fill('Synthetic durable Notes draft beside the result');
+ await pane.getByRole('button',{name:'Continue in conversation',exact:true}).click();
+ const quote=page.locator('.web-conversations-page .conversation-reply-context').getByText('Synthetic completed reply',{exact:true});
+ await quote.waitFor();
+ await page.locator('#sidebar-nav-records').click();
+ assert.equal(await draft.innerText(),'Synthetic durable Notes draft beside the result');
+ await page.locator('#sidebar-nav-conversation').click();
+ await quote.waitFor();
+ assert.equal(calls.filter(call=>call.method==='POST').length,0);
+});
+
 test('AI note previews show readable words without exposing citation syntax or live links',async t=>{
  const {page,context,records}=await current(t,{count:1}),id=records[0].id;
  await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[{record_id:id,run_id:'synthetic-preview',kind:'conversation',conversation_id:'synthetic-discussion',agent_id:'tormie',version:1,status:'complete',text:'**Next step:** walk.\n\nSee [morning note](#tormie-source/'+id+'/1/original_text). <img src="https://example.invalid/private" onerror="window.previewExecuted=true">'}]}}));
@@ -20,6 +144,102 @@ test('AI note previews show readable words without exposing citation syntax or l
  assert.equal(await page.evaluate(()=>window.previewExecuted),undefined);
  assert.equal((await page.locator('[data-record="'+id+'"] .record-body').innerText()).trim(),records[0].text);
 });
+test('desktop capture exposes writing and primary tools before secondary actions',async t=>{
+ const {page,records}=await current(t,{count:0,viewport:{width:1280,height:800}});
+ await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
+ const composer=page.locator('#captureForm');
+ const input=composer.getByRole('textbox',{name:'New record',exact:true});
+ const more=composer.getByText('More tools',{exact:true});
+ const save=composer.getByRole('button',{name:'Save',exact:true});
+ assert.equal(await input.getAttribute('aria-placeholder'),'What’s on your mind?');
+ assert.equal(await composer.getByRole('button',{name:'Attach file',exact:true}).isVisible(),true);
+ assert.equal(await composer.getByRole('button',{name:'Record audio',exact:true}).isVisible(),true);
+ assert.equal(await composer.getByRole('button',{name:'Markdown source',exact:true}).isVisible(),false);
+ await input.click();
+ await input.pressSequentially('First characters');
+ await more.click();
+ await composer.getByRole('button',{name:'Markdown source',exact:true}).waitFor();
+ await more.press('Escape');
+ assert.equal(await composer.getByRole('button',{name:'Markdown source',exact:true}).isVisible(),false);
+ assert.equal(await input.innerText(),'First characters');
+ await input.fill('   ');
+ assert.equal(await save.isDisabled(),true);
+ await input.fill('Synthetic authored note');
+ await save.click();
+ await page.getByText('Saved to your account.',{exact:true}).waitFor();
+ assert.deepEqual(records.map(record=>record.text.trimEnd()),['Synthetic authored note']);
+});
+
+test('live text is explained only after entering the desktop recording flow',async t=>{
+ const {page,context}=await current(t,{count:0});
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true},voice:{live_captions:true},
+ }}));
+ await page.reload();
+ const liveText=page.getByRole('checkbox',{name:'Live text (sends microphone audio)',exact:true});
+ const record=page.getByRole('button',{name:'Record audio',exact:true});
+ await record.waitFor();
+ assert.equal(await liveText.isVisible(),false);
+ await record.click();
+ await liveText.waitFor();
+ assert.equal(await liveText.isChecked(),false);
+ await page.getByRole('button',{name:'Close recording options',exact:true}).click();
+ assert.equal(await liveText.isVisible(),false);
+ assert.equal(await record.evaluate(button=>button===document.activeElement),true);
+ await page.evaluate(()=>{
+  navigator.mediaDevices.getUserMedia=()=>new Promise((_resolve,reject)=>{
+   window.rejectSyntheticMicrophoneRequest=()=>reject(new DOMException('Synthetic permission rejection','NotAllowedError'));
+  });
+ });
+ await record.press('Enter');
+ await page.getByRole('button',{name:'Start recording',exact:true}).press('Enter');
+ await page.waitForFunction(()=>typeof window.rejectSyntheticMicrophoneRequest==='function');
+ const cancel=page.getByRole('button',{name:'Cancel recording',exact:true});
+ assert.equal(await cancel.evaluate(button=>button===document.activeElement),true);
+ await cancel.press('Enter');
+ assert.equal(await record.evaluate(button=>button===document.activeElement),true);
+ await page.evaluate(()=>window.rejectSyntheticMicrophoneRequest());
+});
+
+test('desktop search exposes its full query and suppresses empty results during a pending read',async t=>{
+ const {page}=await current(t,{count:4,viewport:{width:1280,height:800}});
+ const search=page.getByRole('searchbox',{name:'Search your records'});
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ await feed.getByText('Synthetic imported note 1.',{exact:true}).waitFor();
+ const unfocused=(await search.boundingBox()).width;
+ await search.press('Control+k');
+ assert.ok((await search.boundingBox()).width>=unfocused+100);
+ const query='Synthetic missing note query with a long context 中文 Français';
+ let release,started;
+ const pending=new Promise(resolve=>release=resolve),requested=new Promise(resolve=>started=resolve);
+ t.after(()=>release());
+ await page.route('**/api/v1/records?*',async route=>{
+  if(new URL(route.request().url()).searchParams.get('q')===query){
+   started();await pending;
+  }
+  await route.fallback().catch(()=>{});
+ });
+ const debounce=await search.evaluate((input,text)=>{
+  input.value='  '+text+'  ';
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+  const results=document.querySelector('[data-desktop-feed]');
+  return {busy:results.getAttribute('aria-busy'),visibility:getComputedStyle(results.querySelector('.records-list')).visibility};
+ },query);
+ assert.deepEqual(debounce,{busy:'true',visibility:'hidden'});
+ assert.equal(await search.getAttribute('maxlength'),'500');
+ await requested;
+ assert.equal(await feed.getByText('No matching notes.',{exact:true}).isVisible(),false);
+ assert.equal(await feed.getByText('No notes match “'+query+'”.',{exact:true}).isVisible(),false);
+ await page.getByText('Searching notes…',{exact:true}).waitFor();
+ release();
+ await feed.getByRole('status').filter({hasText:'No notes match “'+query+'”.'}).waitFor();
+ assert.equal(await feed.getAttribute('aria-busy'),'false');
+ await search.press('Escape');
+ await feed.getByText('Synthetic imported note 1.',{exact:true}).waitFor();
+ assert.equal(await search.inputValue(),'');
+ assert.equal(await search.evaluate(input=>document.activeElement===input),true);
+});
+
 test('desktop note typography and keyboard targets hold up at both audit sizes',async t=>{
  const {page,context,records}=await current(t,{count:5,viewport:{width:1920,height:1072}});
  const {randomUUID}=require('node:crypto'),{join}=require('node:path');
@@ -77,16 +297,22 @@ test('desktop note typography and keyboard targets hold up at both audit sizes',
 
 test('Web enters the common persistent desktop application and reads beyond one page',async t=>{
  const {page}=await current(t);await page.locator('[data-desktop-application]').waitFor({timeout:5000});
- await page.locator('[data-capture-ready]').waitFor();const live=page.getByRole('textbox',{name:'New record',exact:true});await live.waitFor();await page.getByRole('button',{name:'Markdown source',exact:true}).click();const input=page.getByRole('textbox',{name:'New record Markdown source',exact:true});await input.fill('Synthetic retained original 中文  ');
+ await page.locator('[data-capture-ready]').waitFor();const live=page.getByRole('textbox',{name:'New record',exact:true});await live.waitFor();await captureSourceToggle(page);const input=page.getByRole('textbox',{name:'New record Markdown source',exact:true});await input.fill('Synthetic retained original 中文  ');
  await page.locator('[data-desktop-feed]').evaluate(node=>node.scrollTop=node.scrollHeight);
  await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] [data-record]').length>50);
  assert.equal(await input.inputValue(),'Synthetic retained original 中文  ');
  assert.equal(await page.locator('#olderPage').count(),0);assert.equal(await page.locator('[data-desktop-navigation]').count(),1);
 });
+async function captureSourceToggle(page){
+ const disclosure=page.locator('#captureForm .capture-more-tools');
+ if(!await disclosure.evaluate(details=>details.open))await disclosure.locator('summary').click();
+ await disclosure.getByRole('button',{name:'Markdown source',exact:true}).click();
+ await disclosure.locator('summary').click();
+}
 async function sourceInput(page){
  await page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();
  const raw=page.getByRole('textbox',{name:'New record Markdown source',exact:true});
- if(!await raw.isVisible()){await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();await page.getByRole('button',{name:'Markdown source',exact:true}).click();}
+ if(!await raw.isVisible()){await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();await captureSourceToggle(page);}
  return raw;
 }
 test('a compact Notes workspace keeps Save, media and search reachable without changing the draft',async t=>{
@@ -109,7 +335,7 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
   assert.ok(title.x+title.width<searchField.x&&searchField.x+searchField.width<draftTrigger.x,width+'px header actions follow the wordmark');
   assert.ok(searchField.y+searchField.height<composer.y&&draftTrigger.y+draftTrigger.height<composer.y,width+'px header actions sit above the composer');
   assert.ok(Math.abs(headerTools.x+headerTools.width-composer.x-composer.width)<1,width+'px header actions align with the composer');
-  const outside=await page.locator('.capture-footer :is(button,select)').evaluateAll(controls=>controls.filter(control=>{
+  const outside=await page.locator('.capture-footer :is(button,select)').evaluateAll(controls=>controls.filter(control=>control.getClientRects().length).filter(control=>{
    const box=control.getBoundingClientRect(),card=control.closest('.capture').getBoundingClientRect();
    return box.left<card.left||box.right>card.right||box.bottom>card.bottom||box.width<24||box.height<24;
   }).map(control=>control.getAttribute('aria-label')||control.textContent));
@@ -173,7 +399,7 @@ test('typing an existing tag ranks exact and nested spellings and keeps the sele
  ]);
  assert.equal(records[0].text,'See (#Home Projects/Tormie)  ');
  assert.deepEqual(records[0].tags,['#Home Projects/Tormie']);
- await page.getByRole('button',{name:'Markdown source',exact:true}).click();
+ await captureSourceToggle(page);
  const live=page.getByRole('textbox',{name:'New record',exact:true});
  await live.pressSequentially('Filed #tor');
  await suggestions.getByRole('button',{name:'#Tormie',exact:true}).waitFor();
@@ -218,10 +444,12 @@ test('saved photo groups stay compact and open the selected photo in order',asyn
  assert.equal(failedPreviews,originalFailedCount,'feed refresh retains the fallback without retrying the broken preview');
  for(const width of [1440,380]){
   await page.setViewportSize({width,height:760});
-  const [first,second]=await Promise.all([pairTiles.nth(0).boundingBox(),pairTiles.nth(1).boundingBox()]);
+  const mode=width<700?'drawer':'desktop';
+  await page.locator('.shell[data-sidebar-mode="'+mode+'"]').waitFor({state:'attached'});
+  const [first,second]=await pairTiles.evaluateAll(tiles=>tiles.map(tile=>tile.getBoundingClientRect().toJSON()));
   assert.equal(first.y,second.y,'the portrait and landscape sit side by side');
   assert.equal(first.height,second.height);
-  assert.ok(first.height<170&&second.x+second.width<=width);
+  assert.ok(first.height<170&&second.right<=width,JSON.stringify({width,first,second}));
  }
  await page.setViewportSize({width:1440,height:900});
  const second=pairTiles.nth(1);
@@ -248,7 +476,7 @@ test('saved photo groups stay compact and open the selected photo in order',asyn
  await more.click();
  assert.equal(await viewer.locator('[data-photo-position]').innerText(),'6 of 8');
  await viewer.getByRole('button',{name:'Next photo',exact:true}).click();
- await viewer.getByText('Photo preview unavailable',{exact:true}).waitFor();
+ await viewer.getByText('Preview unavailable',{exact:true}).waitFor();
  assert.equal(await viewer.locator('[data-photo-position]').innerText(),'7 of 8');
  await viewer.getByRole('button',{name:'Next photo',exact:true}).click();
  await viewer.getByRole('img',{name:photos[7].filename,exact:true}).waitFor();
@@ -256,11 +484,79 @@ test('saved photo groups stay compact and open the selected photo in order',asyn
  await viewer.waitFor({state:'hidden'});
 
  const single=card(2).getByRole('img',{name:photos[0].filename,exact:true});
- await single.scrollIntoViewIfNeeded();
+ await card(2).locator('[data-note-photo]').scrollIntoViewIfNeeded();
  await single.evaluate(photo=>photo.decode());
  const box=await single.boundingBox();
  assert.ok(Math.abs(box.width/box.height-240/320)<0.01,'single photo retains its proportions');
 });
+test('unavailable desktop photo previews keep their tile and offer safe retry and verified originals',async t=>{
+ const {page,context,records,calls}=await current(t,{count:3});
+ const {randomUUID}=require('node:crypto'),sharp=require('sharp');
+ const heic=await readFile(require('node:path').join(__dirname,'fixtures/synthetic-photo.heic'));
+ const png=await sharp({create:{width:192,height:128,channels:3,background:'#769b7f'}}).png().toBuffer();
+ const jpeg=await sharp(png).jpeg().toBuffer();
+ const assets=['HEIC','PNG','JPEG','missing PNG'].map((name,index)=>({
+  id:randomUUID(),filename:'Synthetic '+name,mime_type:['image/heic','image/png','image/jpeg','image/png'][index],
+ }));
+ records[0].assets=assets.slice(0,2);
+ records[1].assets=[assets[2]];
+ records[2].assets=[assets[3]];
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,image_previews:true},
+ }}));
+ let available=false,derivedHEICReads=0,offline=true;
+ await context.route('**/api/v1/assets/**',route=>{
+  const parts=new URL(route.request().url()).pathname.split('/');
+  const index=assets.findIndex(asset=>asset.id===parts[4]);
+  const preview=parts[5]==='preview';
+  const method=route.request().method();
+  if(index===0&&preview){derivedHEICReads++;return available?route.fulfill({body:png,contentType:'image/png'}):route.fulfill({status:422});}
+  // Simulate a response Chrome and Safari both fail to decode. HEAD still
+  // verifies that the known valid source is available through the original URL.
+  if(index===0)return route.fulfill(method==='HEAD'
+   ?{headers:{'content-length':String(heic.length)}}
+   :{body:heic.subarray(0,48),contentType:'application/octet-stream'});
+  if(index===1&&offline)return route.abort('internetdisconnected');
+  if(index===3)return route.fulfill({status:404});
+  return route.fulfill({body:index===2?jpeg:png,contentType:index===2?'image/jpeg':'image/png'});
+ });
+ await page.reload();
+ const tile=asset=>page.locator('[data-record] [data-note-photo][data-asset="'+asset.id+'/0"]');
+ await tile(assets[0]).getByText('Preview unavailable',{exact:true}).waitFor();
+ await tile(assets[1]).getByText('Preview unavailable',{exact:true}).waitFor();
+ await tile(assets[2]).scrollIntoViewIfNeeded();
+ await tile(assets[2]).getByRole('img',{name:assets[2].filename,exact:true}).waitFor();
+ assert.ok(derivedHEICReads>0);
+ const before=await tile(assets[0]).boundingBox();
+ await tile(assets[0]).click();
+ const viewer=page.getByRole('dialog',{name:'Note photos'});
+ await viewer.getByRole('link',{name:'Download original',exact:true}).waitFor();
+ const retry=viewer.getByRole('button',{name:'Retry preview',exact:true});
+ await retry.waitFor();
+ available=true;
+ await retry.focus();
+ await retry.press('Enter');
+ const close=viewer.getByRole('button',{name:'Close photos',exact:true});
+ assert.equal(await close.evaluate(button=>document.activeElement===button),true);
+ await viewer.getByRole('img',{name:assets[0].filename,exact:true}).waitFor();
+ await viewer.getByRole('button',{name:'Close photos',exact:true}).click();
+ await viewer.waitFor({state:'hidden'});
+ await tile(assets[0]).getByRole('img',{name:assets[0].filename,exact:true}).waitFor();
+ const after=await tile(assets[0]).boundingBox();
+ assert.equal(before.height,after.height);
+ offline=false;
+ await tile(assets[1]).click();
+ await viewer.getByRole('img',{name:assets[1].filename,exact:true}).waitFor();
+ await viewer.getByRole('button',{name:'Close photos',exact:true}).click();
+ await viewer.waitFor({state:'hidden'});
+ await tile(assets[3]).scrollIntoViewIfNeeded();
+ await tile(assets[3]).getByText('Preview unavailable',{exact:true}).waitFor();
+ await tile(assets[3]).click();
+ await viewer.getByRole('button',{name:'Retry preview',exact:true}).waitFor();
+ assert.equal(await viewer.getByRole('link',{name:'Open original',exact:true}).isVisible(),false);
+ assert.equal(calls.filter(call=>['POST','PATCH','DELETE'].includes(call.method)).length,0);
+});
+
 test('attached photos stay compact while writing and remain visible while editing a saved card',async t=>{
  const {page,context,records}=await current(t,{count:1});
  const original=records[0];
@@ -318,7 +614,7 @@ test('attached photos stay compact while writing and remain visible while editin
 });
 test('recording has an explicit finish and keeps Save disabled until the original is retained',async t=>{
  const {page,context}=await current(t,{count:0});await context.grantPermissions(['microphone']);const input=await sourceInput(page);await input.fill('Synthetic microphone caption');
- await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor({timeout:5000});
+ await page.getByRole('button',{name:'Record audio',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor({timeout:5000});
  assert.equal(await page.locator('[data-capture-save]').isDisabled(),true);
  await page.getByRole('button',{name:'Finish recording',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-capture-save]').disabled);
  assert.equal(await input.inputValue(),'Synthetic microphone caption');

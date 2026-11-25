@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,mkdir,writeFile,readFile,symlink,rm,stat} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {backupProductionSnapshot,pruneExpiredSnapshots} from '../../scripts/ops/backup-production.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {chmod,mkdtemp,mkdir,writeFile,readFile,symlink,rm,stat} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {backupProductionSnapshot,pruneExpiredSnapshots} from '../../scripts/ops/backup-production.mjs';
 import {Store} from '../../server/store.mjs';import {backupWorkspace} from '../../scripts/backup.mjs';
 test('production retention deletes only recognized expired complete snapshots, never live, recent, incomplete or linked paths',async()=>{
  const root=await mkdtemp(join(tmpdir(),'tormie-retention-synthetic-'));const now=Date.parse('2026-11-13T00:00:00Z'),day=86400000;
@@ -43,7 +43,12 @@ test('production retention recognizes expired private crash markers and preserve
   const at=now-age*day,name='snapshot-'+at,path=join(root,name);await mkdir(path);await writeFile(join(path,'tormie.sqlite'),'Synthetic interrupted private database.');
   const marker={format:'tormie-production-backup-staging-v1',private:true,snapshot:name,created_at:new Date(at).toISOString(),...patch};
   if(linked){const external=join(root,'external-marker.json');await writeFile(external,JSON.stringify(marker),{mode:0o600});await symlink(external,join(path,'staging.json'));}
-  else await writeFile(join(path,'staging.json'),JSON.stringify(marker),{mode:markerMode});
+  else {
+   const markerPath=join(path,'staging.json');
+   await writeFile(markerPath,JSON.stringify(marker),{mode:0o600});
+   // This fixture exercises the mode on disk independently of the runner's umask.
+   await chmod(markerPath,markerMode);
+  }
   if(manifest!==undefined)await writeFile(join(path,'manifest.json'),manifest);
   return path;
  }
