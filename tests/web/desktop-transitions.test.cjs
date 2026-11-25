@@ -121,12 +121,15 @@ for(const engine of [chromium,webkit]){
   await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic legacy daily draft');
  });
 
- test(`${engine.name()}: cold navigation keeps the opening screen until imported desktop styles load`,async t=>{
+ test(`${engine.name()}: cold navigation stays usable while imported desktop styles load`,async t=>{
   const held=gate(),release=gate();t.after(()=>release.release());
   const f=await fixture(t,engine,{before:async page=>page.route('**/desktop-application-base.css',async route=>{held.release();await release.promise;await route.continue();})});
   await held.promise;await paint(f.page);
   assert.equal(await f.page.locator('[data-desktop-application]').count(),0,'unstyled workspace must not be exposed');
-  assert.equal(await f.page.locator('#application.app-loading').isVisible(),true);
+  // If sign-in wins the capabilities race, the verified legacy editor stays
+  // available while the richer desktop surface finishes loading.
+  const usable=f.page.locator('#application.app-loading:visible, #workspace #captureInput:visible');
+  await usable.first().waitFor();
   release.release();await f.ready();assert.equal(await f.page.locator('.shell.desktop-surface').isVisible(),true);
  });
  test(`${engine.name()}: a failed imported stylesheet has a recoverable opening state`,async t=>{
