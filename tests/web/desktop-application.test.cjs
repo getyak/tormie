@@ -20,18 +20,81 @@ test('AI note previews show readable words without exposing citation syntax or l
  assert.equal(await page.evaluate(()=>window.previewExecuted),undefined);
  assert.equal((await page.locator('[data-record="'+id+'"] .record-body').innerText()).trim(),records[0].text);
 });
+test('desktop capture exposes writing and primary tools before secondary actions',async t=>{
+ const {page,records}=await current(t,{count:0,viewport:{width:1280,height:800}});
+ await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
+ const composer=page.locator('#captureForm');
+ const input=composer.getByRole('textbox',{name:'New record',exact:true});
+ const more=composer.getByText('More tools',{exact:true});
+ const save=composer.getByRole('button',{name:'Save',exact:true});
+ assert.equal(await input.getAttribute('aria-placeholder'),'What’s on your mind?');
+ assert.equal(await composer.getByRole('button',{name:'Attach file',exact:true}).isVisible(),true);
+ assert.equal(await composer.getByRole('button',{name:'Record audio',exact:true}).isVisible(),true);
+ assert.equal(await composer.getByRole('button',{name:'Markdown source',exact:true}).isVisible(),false);
+ await input.click();
+ await input.pressSequentially('First characters');
+ await more.click();
+ await composer.getByRole('button',{name:'Markdown source',exact:true}).waitFor();
+ await more.press('Escape');
+ assert.equal(await composer.getByRole('button',{name:'Markdown source',exact:true}).isVisible(),false);
+ assert.equal(await input.innerText(),'First characters');
+ await input.fill('   ');
+ assert.equal(await save.isDisabled(),true);
+ await input.fill('Synthetic authored note');
+ await save.click();
+ await page.getByText('Saved to your account.',{exact:true}).waitFor();
+ assert.deepEqual(records.map(record=>record.text.trimEnd()),['Synthetic authored note']);
+});
+
+test('live text is explained only after entering the desktop recording flow',async t=>{
+ const {page,context}=await current(t,{count:0});
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true},voice:{live_captions:true},
+ }}));
+ await page.reload();
+ const liveText=page.getByRole('checkbox',{name:'Live text (sends microphone audio)',exact:true});
+ const record=page.getByRole('button',{name:'Record audio',exact:true});
+ await record.waitFor();
+ assert.equal(await liveText.isVisible(),false);
+ await record.click();
+ await liveText.waitFor();
+ assert.equal(await liveText.isChecked(),false);
+ await page.getByRole('button',{name:'Close recording options',exact:true}).click();
+ assert.equal(await liveText.isVisible(),false);
+ assert.equal(await record.evaluate(button=>button===document.activeElement),true);
+ await page.evaluate(()=>{
+  navigator.mediaDevices.getUserMedia=()=>new Promise((_resolve,reject)=>{
+   window.rejectSyntheticMicrophoneRequest=()=>reject(new DOMException('Synthetic permission rejection','NotAllowedError'));
+  });
+ });
+ await record.press('Enter');
+ await page.getByRole('button',{name:'Start recording',exact:true}).press('Enter');
+ await page.waitForFunction(()=>typeof window.rejectSyntheticMicrophoneRequest==='function');
+ const cancel=page.getByRole('button',{name:'Cancel recording',exact:true});
+ assert.equal(await cancel.evaluate(button=>button===document.activeElement),true);
+ await cancel.press('Enter');
+ assert.equal(await record.evaluate(button=>button===document.activeElement),true);
+ await page.evaluate(()=>window.rejectSyntheticMicrophoneRequest());
+});
+
 test('Web enters the common persistent desktop application and reads beyond one page',async t=>{
  const {page}=await current(t);await page.locator('[data-desktop-application]').waitFor({timeout:5000});
- await page.locator('[data-capture-ready]').waitFor();const live=page.getByRole('textbox',{name:'New record',exact:true});await live.waitFor();await page.getByRole('button',{name:'Markdown source',exact:true}).click();const input=page.getByRole('textbox',{name:'New record Markdown source',exact:true});await input.fill('Synthetic retained original 中文  ');
+ await page.locator('[data-capture-ready]').waitFor();const live=page.getByRole('textbox',{name:'New record',exact:true});await live.waitFor();await captureSourceToggle(page);const input=page.getByRole('textbox',{name:'New record Markdown source',exact:true});await input.fill('Synthetic retained original 中文  ');
  await page.locator('[data-desktop-feed]').evaluate(node=>node.scrollTop=node.scrollHeight);
  await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] [data-record]').length>50);
  assert.equal(await input.inputValue(),'Synthetic retained original 中文  ');
  assert.equal(await page.locator('#olderPage').count(),0);assert.equal(await page.locator('[data-desktop-navigation]').count(),1);
 });
+async function captureSourceToggle(page){
+ const disclosure=page.locator('#captureForm .capture-more-tools');
+ if(!await disclosure.evaluate(details=>details.open))await disclosure.locator('summary').click();
+ await disclosure.getByRole('button',{name:'Markdown source',exact:true}).click();
+ await disclosure.locator('summary').click();
+}
 async function sourceInput(page){
  await page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();
  const raw=page.getByRole('textbox',{name:'New record Markdown source',exact:true});
- if(!await raw.isVisible()){await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();await page.getByRole('button',{name:'Markdown source',exact:true}).click();}
+ if(!await raw.isVisible()){await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();await captureSourceToggle(page);}
  return raw;
 }
 test('a compact Notes workspace keeps Save, media and search reachable without changing the draft',async t=>{
@@ -54,7 +117,7 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
   assert.ok(title.x+title.width<searchField.x&&searchField.x+searchField.width<draftTrigger.x,width+'px header actions follow the wordmark');
   assert.ok(searchField.y+searchField.height<composer.y&&draftTrigger.y+draftTrigger.height<composer.y,width+'px header actions sit above the composer');
   assert.ok(Math.abs(headerTools.x+headerTools.width-composer.x-composer.width)<1,width+'px header actions align with the composer');
-  const outside=await page.locator('.capture-footer :is(button,select)').evaluateAll(controls=>controls.filter(control=>{
+  const outside=await page.locator('.capture-footer :is(button,select)').evaluateAll(controls=>controls.filter(control=>control.getClientRects().length).filter(control=>{
    const box=control.getBoundingClientRect(),card=control.closest('.capture').getBoundingClientRect();
    return box.left<card.left||box.right>card.right||box.bottom>card.bottom||box.width<24||box.height<24;
   }).map(control=>control.getAttribute('aria-label')||control.textContent));
@@ -118,7 +181,7 @@ test('typing an existing tag ranks exact and nested spellings and keeps the sele
  ]);
  assert.equal(records[0].text,'See (#Home Projects/Tormie)  ');
  assert.deepEqual(records[0].tags,['#Home Projects/Tormie']);
- await page.getByRole('button',{name:'Markdown source',exact:true}).click();
+ await captureSourceToggle(page);
  const live=page.getByRole('textbox',{name:'New record',exact:true});
  await live.pressSequentially('Filed #tor');
  await suggestions.getByRole('button',{name:'#Tormie',exact:true}).waitFor();
@@ -333,7 +396,7 @@ test('attached photos stay compact while writing and remain visible while editin
 });
 test('recording has an explicit finish and keeps Save disabled until the original is retained',async t=>{
  const {page,context}=await current(t,{count:0});await context.grantPermissions(['microphone']);const input=await sourceInput(page);await input.fill('Synthetic microphone caption');
- await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor({timeout:5000});
+ await page.getByRole('button',{name:'Record audio',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor({timeout:5000});
  assert.equal(await page.locator('[data-capture-save]').isDisabled(),true);
  await page.getByRole('button',{name:'Finish recording',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-capture-save]').disabled);
  assert.equal(await input.inputValue(),'Synthetic microphone caption');

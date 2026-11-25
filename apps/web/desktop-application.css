@@ -492,6 +492,36 @@
   align-items:center;
   margin-inline-start:3px;
 }
+#application.common-desktop-root .capture-more-tools { position:relative; }
+#application.common-desktop-root .capture-more-tools summary {
+  display:flex;
+  align-items:center;
+  min-height:32px;
+  padding:0 7px;
+  border-radius:6px;
+  color:var(--secondary);
+  cursor:pointer;
+  font-size:12px;
+  list-style:none;
+}
+#application.common-desktop-root .capture-more-tools summary::-webkit-details-marker { display:none; }
+#application.common-desktop-root .capture-more-tools summary:hover,
+#application.common-desktop-root .capture-more-tools[open] summary { background:var(--desktop-hover); }
+#application.common-desktop-root .capture-more-panel {
+  position:absolute;
+  inset-block-start:100%;
+  inset-inline-start:0;
+  z-index:4;
+  display:flex;
+  width:max-content;
+  padding:5px;
+  border:1px solid var(--hairline);
+  border-radius:8px;
+  background:var(--paper);
+  box-shadow:var(--desktop-popover-shadow);
+}
+#application.common-desktop-root .capture-more-tools:not([open]) > .capture-more-panel { display:none; }
+#application.common-desktop-root .capture-more-panel > div { display:flex; }
 :is(#app,#application).common-desktop-root .capture-tools button {
   width:25px;
   height:30px;

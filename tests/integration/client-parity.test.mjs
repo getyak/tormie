@@ -141,7 +141,21 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     for(const width of [1440,820,390]){
       for(const page of [web,mac]){await page.setViewportSize({width,height:1000});await page.evaluate(()=>document.fonts.ready);await page.waitForTimeout(100);}
       const metrics=async page=>page.evaluate(id=>Object.fromEntries(['.topbar','.shell','.sidebar','.workspace','.records-pane','.feed-heading','.desktop-other-drafts > summary','.capture','.capture-editor','[data-record="'+id+'"]','[data-record="'+id+'"] .record-top','[data-record="'+id+'"] .record-body','[data-record="'+id+'"] .record-body p'].map(selector=>{const node=document.querySelector(selector),box=node.getBoundingClientRect(),style=getComputedStyle(node);return [selector,{rect:['x','y','width','height'].map(key=>Math.round(box[key]*100)/100),font:style.font,fontSize:style.fontSize,lineHeight:style.lineHeight,padding:style.padding,margin:style.margin,color:style.color,background:style.backgroundColor,border:style.borderRadius,borderWidth:style.borderWidth,whiteSpace:style.whiteSpace,display:style.display}];})),note.id);
-      const snapshots={web:await metrics(web),mac:await metrics(mac)};await writeFile(join(artifactRoot,'geometry-'+engineName+'-'+width+'.json'),JSON.stringify(snapshots,null,2));await Promise.all([web.screenshot({path:join(artifactRoot,'common-notes-'+engineName+'-'+width+'-web.png')}),mac.screenshot({path:join(artifactRoot,'common-notes-'+engineName+'-'+width+'-mac.png')})]);for(const selector of Object.keys(snapshots.web)){const left=snapshots.web[selector],right=snapshots.mac[selector];assert.deepEqual({...left,rect:undefined},{...right,rect:undefined},selector+' computed style');assert.ok(left.rect.every((value,index)=>Math.abs(value-right.rect[index])<=1),selector+' geometry differs by more than 1 CSS px: '+JSON.stringify([left.rect,right.rect]));}
+      const snapshots={web:await metrics(web),mac:await metrics(mac)};
+      await writeFile(join(artifactRoot,'geometry-'+engineName+'-'+width+'.json'),JSON.stringify(snapshots,null,2));
+      await Promise.all([web.screenshot({path:join(artifactRoot,'common-notes-'+engineName+'-'+width+'-web.png')}),mac.screenshot({path:join(artifactRoot,'common-notes-'+engineName+'-'+width+'-mac.png')})]);
+      const compact=width<700;
+      const savedHeight=snapshots.mac['.capture'].rect[3]-snapshots.web['.capture'].rect[3];
+      if(compact)assert.ok(savedHeight>0,'Web hides secondary tools to keep the compact composer shorter');
+      else assert.ok(Math.abs(savedHeight)<=1,'wide composers keep the same height');
+      for(const selector of Object.keys(snapshots.web)){
+        const left=snapshots.web[selector],right=snapshots.mac[selector];
+        assert.deepEqual({...left,rect:undefined},{...right,rect:undefined},selector+' computed style');
+        const webRect=[...left.rect];
+        if(compact&&selector==='.capture')webRect[3]+=savedHeight;
+        if(compact&&selector.startsWith('[data-record='))webRect[1]+=savedHeight;
+        assert.ok(webRect.every((value,index)=>Math.abs(value-right.rect[index])<=1),selector+' geometry differs by more than 1 CSS px: '+JSON.stringify([webRect,right.rect]));
+      }
     }
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
   });
@@ -231,7 +245,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   });
   if(!(await mac.locator('[data-action="nav"][data-page="conversation"]').count())){await mac.reload();await mac.locator('#sidebar-more-toggle').waitFor();}
   await step('closed Web tab recovery saves exact draft and original bytes through the actual service',async()=>{
-    const draft=await webContext.newPage();await draft.goto(origin);await draft.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();await draft.getByRole('button',{name:'Markdown source',exact:true}).click();await draft.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('  Synthetic recovered Web tab 中文  ');await draft.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'recovered-tab.bin',mimeType:'application/octet-stream',buffer:fileBytes});await draft.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();await draft.close();
+    const draft=await webContext.newPage();await draft.goto(origin);await draft.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();await draft.getByText('More tools',{exact:true}).click();await draft.getByRole('button',{name:'Markdown source',exact:true}).click();await draft.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('  Synthetic recovered Web tab 中文  ');await draft.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'recovered-tab.bin',mimeType:'application/octet-stream',buffer:fileBytes});await draft.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();await draft.close();
     const recovered=await webContext.newPage();try{await recovered.goto(origin);await recovered.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();await recovered.locator('.desktop-other-drafts > summary').click();await recovered.getByRole('button',{name:'Find other drafts',exact:true}).click();await recovered.getByRole('button',{name:'Recover this draft',exact:true}).click();await recovered.getByText('Recovered copy on this device · not sent. The earlier draft is kept.',{exact:true}).waitFor();await recovered.locator('[data-capture-save]').click();await recovered.getByText('Saved to your account.',{exact:true}).waitFor();const saved=await waitUntil(async()=>(await api('/records')).records.find(record=>record.text==='  Synthetic recovered Web tab 中文  '),Boolean,'recovered tab original');assert.equal(saved.assets.length,1);const bytes=await fetch(origin+'/api/v1/assets/'+saved.assets[0].id,{headers:{Authorization:'Bearer '+accounts[0].access_token,'X-Tormie-User-ID':accounts[0].user.id}});assert.deepEqual(Buffer.from(await bytes.arrayBuffer()),fileBytes);}finally{await recovered.close();}
   });
   await step('Web and Mac open the same organized film and exact original from Library',async()=>{
