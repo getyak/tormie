@@ -58,11 +58,18 @@ workflow. From the Mac controller, pass the PR number, run ID, attempt,
 job ID, head, base and merge SHA to `pilot.py`. It verifies the test result,
 removes the owned job container and verifies the runner registration is gone.
 
-The Tormie controller polls only for the current `main` check. Run it under
-a local login with GitHub and Tailscale access. It leaves PR admission to
-`pilot.py`, which binds approval to a specific revision. The Tormie workflow
-uses `GETYAK_LINUX_CI_MAIN=enabled` for main and a separate exact-head
-`GETYAK_LINUX_CI` value for a PR pilot.
+Run the Tormie controller under a local login with GitHub and Tailscale
+access. Keep `GETYAK_LINUX_CI_MAIN=enabled` for the current `main` check.
+Use `GETYAK_LINUX_CI=enabled` to route private, same-repository PR checks to
+disposable workers after the controller is installed. An exact head in
+`GETYAK_LINUX_CI` enables a one-PR trial.
+
+The controller verifies each queued PR against the current open PR and its
+merge commit. If the PR changes the check workflow, review the workflow and
+set `GETYAK_LINUX_PR_APPROVED_HEAD` to that exact head before the worker can
+start. Remove the approval after the run. A job already queued for a
+self-hosted label needs an available controller and does not change its label
+when a variable is changed. Push a new revision to supersede a stale PR run.
 
 Leafhour and Roamorrow continue to use the manual pilot for the selected
 jobs until their remaining job types have been verified.
