@@ -163,8 +163,8 @@ test('saved photo groups stay compact and open the selected photo in order',asyn
  assert.equal(failedPreviews,originalFailedCount,'feed refresh retains the fallback without retrying the broken preview');
  for(const width of [1440,380]){
   await page.setViewportSize({width,height:760});
-  await page.waitForFunction(value=>window.innerWidth===value,width);
-  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const mode=width<700?'drawer':'desktop';
+  await page.locator('.shell[data-sidebar-mode="'+mode+'"]').waitFor({state:'attached'});
   const [first,second]=await pairTiles.evaluateAll(tiles=>tiles.map(tile=>tile.getBoundingClientRect().toJSON()));
   assert.equal(first.y,second.y,'the portrait and landscape sit side by side');
   assert.equal(first.height,second.height);
