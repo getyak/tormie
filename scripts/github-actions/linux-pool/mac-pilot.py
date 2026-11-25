@@ -1,4 +1,4 @@
-"""Run one already queued Leafhour native-ios job on the managed Mac."""
+"""Run an exact Leafhour native-ios job on the managed Mac."""
 
 import argparse
 import hashlib
@@ -41,11 +41,33 @@ def approved_job(args, label):
             or repository["fork"]):
         raise RuntimeError("The original private Leafhour repository is required.")
     route = read("actions/variables/GETYAK_MAC_CI")
-    if route["value"] != args.head:
-        raise RuntimeError("GETYAK_MAC_CI must equal this reviewed PR's full head SHA.")
+    route_value = args.head if args.pr is not None else "enabled"
+    if route["value"] != route_value:
+        raise RuntimeError("The repository's native route does not match the selected job.")
     if read("git/ref/heads/main")["object"]["sha"] != args.base:
         raise RuntimeError("The live main ref differs from the reviewed base.")
 
+    run = read(f"actions/runs/{args.run}")
+    source = run.get("head_repository") or {}
+    if (run["id"] != args.run or run["run_attempt"] != args.attempt
+            or run["path"] != WORKFLOW or run["head_sha"] != args.head
+            or source.get("full_name") != REPOSITORY or source.get("private") is not True):
+        raise RuntimeError("The selected run does not match the reviewed source and attempt.")
+    if args.pr is None:
+        if (run["event"] != "push" or run["head_branch"] != "main"
+                or args.head != args.base or args.workflow_sha != args.head):
+            raise RuntimeError("The runner can only execute the current main push.")
+    else:
+        approve_pull_request(args, run)
+
+    job = read(f"actions/jobs/{args.job}")
+    if (job["id"] != args.job or job["run_id"] != args.run or job["run_attempt"] != args.attempt
+            or job["name"] != "native-ios" or job["head_sha"] != args.head
+            or job["status"] != "queued" or job["labels"] != [label] or job.get("runner_id")):
+        raise RuntimeError("The selected native job is not queued with exactly the expected label.")
+
+
+def approve_pull_request(args, run):
     pr = read(f"pulls/{args.pr}")
     merge = read(f"git/commits/{args.workflow_sha}")
     if (pr["state"] != "open" or pr["base"]["ref"] != "main"
@@ -55,20 +77,9 @@ def approved_job(args, label):
                    or pr[side]["sha"] != getattr(args, side) for side in ("head", "base"))):
         raise RuntimeError("The current PR and merge parents must match the reviewed SHAs.")
 
-    run = read(f"actions/runs/{args.run}")
-    source = run.get("head_repository") or {}
-    if (run["id"] != args.run or run["run_attempt"] != args.attempt
-            or run["event"] != "pull_request" or run["path"] != WORKFLOW
-            or run["head_sha"] != args.head or run["head_branch"] != pr["head"]["ref"]
-            or source.get("full_name") != REPOSITORY or source.get("private") is not True
+    if (run["event"] != "pull_request" or run["head_branch"] != pr["head"]["ref"]
             or args.pr not in {p["number"] for p in run["pull_requests"]}):
         raise RuntimeError("The workflow run must belong to the reviewed PR and attempt.")
-
-    job = read(f"actions/jobs/{args.job}")
-    if (job["id"] != args.job or job["run_id"] != args.run or job["run_attempt"] != args.attempt
-            or job["name"] != "native-ios" or job["head_sha"] != args.head
-            or job["status"] != "queued" or job["labels"] != [label] or job.get("runner_id")):
-        raise RuntimeError("The selected native job is not queued with exactly the expected label.")
 
 
 def host_context():
@@ -270,15 +281,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
         "Run inside dev-heavy-run run --project leafhour --kind ci --task GET-419-leafhour-native -- "
         "dev-external-run GET-419-leafhour-native -- python3 /path/to/mac-pilot.py ... . "
-        "Set an exact reviewed SHA route and queue the job separately."))
-    for name in ("pr", "run", "attempt", "job"):
+        "Set an exact reviewed SHA route for a PR or use the enabled route for the current main push."))
+    parser.add_argument("--pr", type=int, help="Reviewed PR number. Omit only for a current main push.")
+    for name in ("run", "attempt", "job"):
         parser.add_argument(f"--{name}", required=True, type=int)
     for name in ("head", "base", "workflow-sha"):
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--runner-archive", required=True, type=Path)
     parser.add_argument("--timeout", type=int, default=2850)
     args = parser.parse_args()
-    if (min(args.pr, args.run, args.attempt, args.job, args.timeout) < 1
+    if ((args.pr is not None and args.pr < 1)
+            or min(args.run, args.attempt, args.job, args.timeout) < 1
             or any(not re.fullmatch(r"[0-9a-f]{40}", sha)
                    for sha in (args.head, args.base, args.workflow_sha))):
         parser.error("Use positive IDs and full lowercase SHAs.")

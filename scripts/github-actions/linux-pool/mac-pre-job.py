@@ -1,4 +1,4 @@
-"""Admit only the one reviewed Leafhour PR merge job on the shared Mac."""
+"""Verify the selected Leafhour native job before checkout on the shared Mac."""
 
 import json
 import os
@@ -9,7 +9,8 @@ import sys
 def verify(policy, env, event):
     repository = "getyak/leafhour"
     workflow = ".github/workflows/ci.yml"
-    ref = f"refs/pull/{policy['pr']}/merge"
+    pr = policy["pr"]
+    ref = f"refs/pull/{pr}/merge" if pr is not None else "refs/heads/main"
     expected = {
         "GITHUB_REPOSITORY": repository,
         "GITHUB_WORKFLOW_REF": f"{repository}/{workflow}@{ref}",
@@ -19,15 +20,22 @@ def verify(policy, env, event):
         "GITHUB_RUN_ID": str(policy["run"]),
         "GITHUB_RUN_ATTEMPT": str(policy["attempt"]),
         "GITHUB_JOB": "native-ios",
-        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_EVENT_NAME": "pull_request" if pr is not None else "push",
     }
     if any(env.get(key) != value for key, value in expected.items()):
         raise ValueError("GitHub context differs from the approved native job.")
 
     repo = event["repository"]
+    if repo["full_name"] != repository or repo["private"] is not True or repo["fork"]:
+        raise ValueError("GitHub event must belong to the private Leafhour repository.")
+    if pr is None:
+        if (event["ref"] != ref or event["after"] != policy["head"]
+                or policy["head"] != policy["workflow_sha"] or policy["base"] != policy["head"]):
+            raise ValueError("GitHub push event differs from the approved main commit.")
+        return
+
     pull = event["pull_request"]
-    if (repo["full_name"] != repository or repo["private"] is not True or repo["fork"]
-            or event["number"] != policy["pr"] or pull["number"] != policy["pr"]
+    if (event["number"] != pr or pull["number"] != pr
             or pull["base"]["ref"] != "main"
             or pull["head"]["sha"] != policy["head"] or pull["base"]["sha"] != policy["base"]
             or any(pull[side]["repo"]["full_name"] != repository for side in ("head", "base"))):
