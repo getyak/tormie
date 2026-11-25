@@ -62,6 +62,19 @@ test('live text is explained only after entering the desktop recording flow',asy
  await page.getByRole('button',{name:'Close recording options',exact:true}).click();
  assert.equal(await liveText.isVisible(),false);
  assert.equal(await record.evaluate(button=>button===document.activeElement),true);
+ await page.evaluate(()=>{
+  navigator.mediaDevices.getUserMedia=()=>new Promise((_resolve,reject)=>{
+   window.rejectSyntheticMicrophoneRequest=()=>reject(new DOMException('Synthetic permission rejection','NotAllowedError'));
+  });
+ });
+ await record.press('Enter');
+ await page.getByRole('button',{name:'Start recording',exact:true}).press('Enter');
+ await page.waitForFunction(()=>typeof window.rejectSyntheticMicrophoneRequest==='function');
+ const cancel=page.getByRole('button',{name:'Cancel recording',exact:true});
+ assert.equal(await cancel.evaluate(button=>button===document.activeElement),true);
+ await cancel.press('Enter');
+ assert.equal(await record.evaluate(button=>button===document.activeElement),true);
+ await page.evaluate(()=>window.rejectSyntheticMicrophoneRequest());
 });
 
 test('Web enters the common persistent desktop application and reads beyond one page',async t=>{
