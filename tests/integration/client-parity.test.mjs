@@ -165,6 +165,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
         assert.ok(Math.abs(cardX-columnX)<=1&&Math.abs(cardWidth-columnWidth)<=1,host+' note follows the reading column');
         if(width===1440)assert.equal(columnWidth,limit);
       }
+      if(width===390)assert.ok(snapshots.web['.capture'].rect[3]<snapshots.mac['.capture'].rect[3],'the compact Web composer keeps more room for writing and reading');
       const webType=snapshots.web['[data-record="'+note.id+'"] .record-body'];
       assert.equal(webType.fontSize,'16px');
       assert.ok(Math.abs(parseFloat(webType.lineHeight)/16-1.68)<.01);
