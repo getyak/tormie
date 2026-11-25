@@ -6,10 +6,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 
 REPOS = {
@@ -31,6 +33,7 @@ LEAFHOUR_COPY_EVIDENCE = (
     ".reader-runtime/manifest.json", "docs/copy/copy-inventory.csv",
     "docs/copy/copy-candidates.csv",
 )
+LEAFHOUR_COPY_BASE = "43187d0ecaa63aa6575700677744c7cf4b3d099e"
 IGNORE_GUEST_PORTS = {"guestIP": "0.0.0.0", "guestIPMustBeZero": False,
                       "proto": "any", "ignore": True}
 
@@ -235,7 +238,47 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as output:
 
 
 
-def serve(job, pool, alias, base):
+def approved_leafhour_mirror(job, checkout):
+    if (job.repo != "leafhour" or job.event != "pull_request"
+            or job.workflow != ".github/workflows/ci.yml"
+            or job.label != f"getyak-linux-{job.run}-{job.attempt}-test"):
+        raise RuntimeError("The source mirror is only for the reviewed Leafhour Web job")
+    source, number, merge = checkout
+    if not number.isdecimal() or not re.fullmatch(r"[0-9a-f]{40}", merge):
+        raise RuntimeError("Provide a pull request number and a full merge SHA")
+    root = "repos/getyak/leafhour"
+    pr = api(f"{root}/pulls/{number}")
+    live = api(f"{root}/git/ref/heads/main")["object"]["sha"]
+    run = api(f"{root}/actions/runs/{job.run}/attempts/{job.attempt}")
+    if (pr["state"] != "open" or pr["base"]["ref"] != "main"
+            or pr["base"]["sha"] != live or pr["head"]["sha"] != job.head
+            or pr["merge_commit_sha"] != merge
+            or any(pr[side]["repo"]["full_name"] != "getyak/leafhour" for side in ("head", "base"))
+            or run["event"] != job.event or run["path"] != job.workflow
+            or run["head_sha"] != job.head or run["run_attempt"] != job.attempt
+            or not any(str(item["number"]) == number for item in run["pull_requests"])):
+        raise RuntimeError("The reviewed PR or its GitHub job changed")
+    parents = api(f"{root}/git/commits/{merge}")["parents"]
+    if [parent["sha"] for parent in parents] != [live, job.head]:
+        raise RuntimeError("The GitHub merge does not contain the exact reviewed parents")
+    return Path(source).resolve(strict=True), {"pr": int(number), "base": live, "workflow_sha": merge}
+
+
+def stage_leafhour_mirror(source, merge, shell, env, instance, artifact):
+    with tempfile.TemporaryDirectory(prefix="source-", dir=artifact) as temporary:
+        mirror = Path(temporary) / "source.git"
+        command("git", "init", "--bare", str(mirror), capture=True)
+        command("git", "-C", str(mirror), "fetch", "--depth=1", "--no-tags",
+                source.as_uri(), f"{merge}:refs/heads/ci", f"{LEAFHOUR_COPY_BASE}:refs/heads/copy-base",
+                timeout=300, capture=True)
+        command("git", "-C", str(mirror), "fsck", "--connectivity-only", timeout=120, capture=True)
+        command("limactl", "copy", "-r", str(mirror), f"{instance}:{GUEST_DIR}/source.git",
+                env=env, timeout=240)
+    command(*shell, "git", "-C", f"{GUEST_DIR}/source.git", "fsck", "--connectivity-only",
+            env=env, timeout=120)
+
+
+def serve(job, pool, alias, base, checkout=None):
     env = lima_env(pool, alias)
     private_store = Path.home() / ".local" / "bin" / "dev-private-store"
     command(sys.executable, str(private_store), "check", capture=True)
@@ -251,6 +294,7 @@ def serve(job, pool, alias, base):
     scripts = Path(__file__).resolve().parent
     log_dir = pool / "runs" / name
     log_dir.mkdir(mode=0o700, parents=True)
+    source, source_policy = approved_leafhour_mirror(job, checkout) if checkout else (None, {})
     try:
         command("limactl", "clone", "--yes", "--mount-none", "--set",
                 f".portForwards = {json.dumps([IGNORE_GUEST_PORTS])}", base, instance,
@@ -276,11 +320,13 @@ def serve(job, pool, alias, base):
             ''', env=env, timeout=120)
         command(*shell, "bash", "-ec",
                 f"sudo install -d -m 0700 -o \"$(id -u)\" -g \"$(id -g)\" {GUEST_DIR}", env=env)
+        if source is not None:
+            stage_leafhour_mirror(source, source_policy["workflow_sha"], shell, env, instance, log_dir)
         policy = log_dir / "policy.json"
         policy.write_text(json.dumps({
             "repository": f"getyak/{job.repo}", "run": job.run, "attempt": job.attempt,
             "slot": job.label.split("-", 4)[4], "head": job.head, "event": job.event,
-            "workflow": job.workflow,
+            "workflow": job.workflow, **source_policy,
         }))
         for file, target in (
             (package, "runner.tar.gz"), (scripts / "guest-runner.sh", "run.sh"),
@@ -300,12 +346,18 @@ def serve(job, pool, alias, base):
         if REPOS[job.repo][0] == "x64":
             command(*shell, "sudo", "chown", "-R", "1501:1501", GUEST_DIR, env=env)
             local_evidence = "-e GETYAK_LOCAL_EVIDENCE=1 " if preserve_copy else ""
+            local_source = (
+                "-e GIT_CONFIG_COUNT=2 -e GIT_CONFIG_KEY_0=url.file:///opt/gha-task/source.git.insteadOf "
+                "-e GIT_CONFIG_VALUE_0=https://github.com/getyak/leafhour "
+                "-e GIT_CONFIG_KEY_1=protocol.file.allow -e GIT_CONFIG_VALUE_1=always "
+            ) if source is not None else ""
             runner = (
                 "bash", "-ec",
                 'exec sudo docker run -i --rm --init --platform linux/amd64 --network host '
                 '--user 1501:1501 --group-add "$(stat -c %g /var/run/docker.sock)" '
                 '-v /var/run/docker.sock:/var/run/docker.sock '
-                f'{local_evidence}-v {GUEST_DIR}:{GUEST_DIR} {GUEST_IMAGE} setsid --fork --wait "$@"', "bash", *runner,
+                f'{local_evidence}{local_source}-v {GUEST_DIR}:{GUEST_DIR} {GUEST_IMAGE} setsid --fork --wait "$@"',
+                "bash", *runner,
             )
         else:
             runner = ("bash", "-ec", 'exec sudo -n /usr/bin/setpriv --reuid="$(id -u)" --regid=docker --init-groups -- "$@"', "bash",
@@ -365,11 +417,15 @@ def main():
     parser.add_argument("--repo", choices=REPOS)
     parser.add_argument("--watch", action="store_true")
     parser.add_argument("--job", help=argparse.SUPPRESS)
+    parser.add_argument("--reviewed-source", nargs=3, metavar=("CHECKOUT", "PR", "MERGE"),
+                        help="Stage exact source for an explicitly selected Leafhour Web job")
     args = parser.parse_args()
     os.umask(0o077)
     if args.job:
         job = Job(**json.loads(args.job))
-        return serve(job, args.pool, args.lima_alias, args.base)
+        return serve(job, args.pool, args.lima_alias, args.base, args.reviewed_source)
+    if args.reviewed_source:
+        parser.error("--reviewed-source requires an explicitly selected job")
     while True:
         try:
             repos = (args.repo,) if args.repo else REPOS
