@@ -440,11 +440,12 @@ async function boot() {
   bootNeedsRetry = false;
   if (application.classList.contains('app-loading')) {
     application.removeAttribute('role');
-    application.innerHTML = '<span role="status">Checking your sign-in…</span><p data-sign-in-slow role="status" hidden>This is taking longer than expected.</p><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie">Cancel</button>';
-    application.setAttribute('aria-busy', 'true');
+    application.innerHTML = '<span data-sign-in-status role="status">Checking your sign-in…</span><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie">Cancel</button>';
   }
-  const slow = $('#application [data-sign-in-slow]');
-  const slowTimer = setTimeout(() => { if (attempt.current() && slow?.isConnected) slow.hidden = false; }, 10000);
+  const status = $('#application [data-sign-in-status]');
+  const slowTimer = setTimeout(() => {
+    if (attempt.current() && status?.isConnected) status.textContent = 'This is taking longer than expected.';
+  }, 10000);
   const retry = $('#retryBoot'), cancel = $('#cancelBoot');
   if (retry) { retry.disabled = true; retry.textContent = 'Connecting…'; retry.parentElement.setAttribute('aria-busy', 'true'); }
   if (cancel) { cancel.hidden = false; cancel.onclick = () => attempt.stop('cancelled'); }

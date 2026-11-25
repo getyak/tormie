@@ -8,32 +8,29 @@
 <script>
 (() => {
   const screen = () => document.getElementById('startup-screen');
-  const show = (text, recover = false) => {
+  const show = (text, { retry = false, failed = false } = {}) => {
     const opening = screen();
     if (!opening) return;
     const status = opening.querySelector('[data-startup-status]');
     if (status.dataset.failed) return;
     status.textContent = text;
-    if (recover) {
-      status.dataset.failed = 'true';
-      opening.querySelector('[data-startup-retry]').hidden = false;
-    }
+    if (failed) status.dataset.failed = 'true';
+    if (retry) opening.querySelector('[data-startup-retry]').hidden = false;
   };
   setTimeout(() => show('This is taking longer than expected.'), 10000);
-  setTimeout(() => show('This is taking longer than expected.', true), 20000);
+  setTimeout(() => show('Tormie is still taking longer than expected. You can retry.', { retry: true }), 20000);
   document.addEventListener('error', event => {
     const target = event.target;
     if (target.id === 'startup-boot' || target.matches?.('link[data-opening-style]')) {
       target.dataset.startupFailed = 'true';
-      show('Tormie could not load. Try opening it again.', true);
+      show('Tormie could not load. Try opening it again.', { retry: true, failed: true });
     }
   }, true);
 })();
 </script><link rel="stylesheet" media="print" data-opening-style href="style.css"><link rel="stylesheet" media="print" data-opening-style href="shell.css"><title>Tormie · Records</title><link rel="stylesheet" media="print" data-opening-style href="brand-shell.css"><link rel="stylesheet" media="print" data-opening-style href="components.css"><link rel="stylesheet" media="print" data-opening-style href="finishing.css"><link rel="stylesheet" media="print" data-opening-style href="/design/tokens.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-layout.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-records.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-composer.css"><link rel="stylesheet" media="print" data-opening-style href="/companion.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-quiet.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-auth.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-demo.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-motion.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-feedback.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-cards.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-sharing.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-onboarding.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-record-work.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-chat.css"><link rel="stylesheet" media="print" data-opening-style href="/card-citations.css"></head>
-<body><main id="startup-screen" aria-label="Opening Tormie">
+<body><main id="startup-screen" aria-label="Tormie">
   <strong>Tormie</strong>
-  <p>Opening Tormie…</p>
-  <p data-startup-status role="status"></p>
+  <p data-startup-status role="status">Opening Tormie…</p>
   <a data-startup-retry href="" hidden>Retry</a>
   <noscript><p>Enable JavaScript to open Tormie.</p></noscript>
 </main>
