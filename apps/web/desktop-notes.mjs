@@ -294,6 +294,7 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
   scopeReturn=null;
   clearTimeout(searchTimer);
   if(search&&!web){search.value=prior?.query||'';searchClear.hidden=!search.value;}
+  if(web&&document.activeElement===clear)search?.focus({preventScroll:true});
   onTagScope(null);
   const query=search?.value;
   await feed.open({query});

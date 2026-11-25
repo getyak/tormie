@@ -91,7 +91,19 @@ function mountDesktopApplication({root,host}){
   libraryButton.classList.toggle('selected',librarySelected);
   libraryButton.setAttribute('aria-current',librarySelected?'page':'false');
   const markup=tags.markup(),holder=nav.querySelector('[data-desktop-tag-directory]');
-  if(!tagComposing&&markup!==tagMarkup){const input=holder.querySelector('#tag-query'),template=document.createElement('template');template.innerHTML=markup;const replacement=template.content.querySelector('#tag-query');const focused=input===document.activeElement,range=input?[input.selectionStart,input.selectionEnd]:null;if(input&&replacement&&input.value===replacement.value)replacement.replaceWith(input);holder.replaceChildren(template.content);if(focused&&input?.isConnected){input.focus({preventScroll:true});if(range)input.setSelectionRange(...range);}tagMarkup=markup;}
+  if(!tagComposing&&markup!==tagMarkup){
+   const active=document.activeElement,focusID=holder.contains(active)?active.id:'';
+   const input=holder.querySelector('#tag-query'),template=document.createElement('template');
+   template.innerHTML=markup;
+   const replacement=template.content.querySelector('#tag-query');
+   const range=input&&input===active?[input.selectionStart,input.selectionEnd]:null;
+   if(input&&replacement&&input.value===replacement.value)replacement.replaceWith(input);
+   holder.replaceChildren(template.content);
+   const restored=focusID?holder.querySelector('#'+CSS.escape(focusID)):null;
+   restored?.focus({preventScroll:true});
+   if(range&&restored===input)input.setSelectionRange(...range);
+   tagMarkup=markup;
+  }
   const next=shortcuts().map(agent=>{
    const caption=agent.local?'On this Mac':agent.location==='mac'?(agent.host_name||'Mac')+' · '+agent.status:'Your account';
    return `<button type="button" class="agent-nav" data-desktop-agent="${esc(agent.id)}" aria-label="${esc(agent.name)}"><span class="agent-nav-avatar" aria-hidden="true">${agentPortrait(agent)}</span><span class="agent-nav-copy"><span class="name">${esc(agent.name)}</span><span class="agent-nav-caption">${esc(caption)}</span></span></button>`;
