@@ -1,7 +1,10 @@
 """Serve Tormie CI with the Ubuntu x64 worker and a local GitHub login."""
 
 import argparse
+import os
+from pathlib import Path
 import signal
+import stat
 import subprocess
 import time
 
@@ -12,6 +15,7 @@ REPO = "tormie"
 REPOSITORY = "getyak/tormie"
 ROOT = f"repos/{REPOSITORY}"
 WORKFLOW = ".github/workflows/check.yml"
+APPROVAL = Path(__file__).with_name("approved-pr-head")
 
 
 def approve(job):
@@ -69,11 +73,13 @@ def approve_workflow(merge, base, head):
         return False
     if original and candidate["sha"] == original["sha"]:
         return True
-    for name in ("GETYAK_LINUX_PR_APPROVED_HEAD", "GETYAK_LINUX_CI"):
-        approval = api(f"{ROOT}/actions/variables/{name}", missing=True)
-        if approval and approval["value"] == head:
-            return True
-    return False
+    try:
+        info = APPROVAL.lstat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        return False
+    return APPROVAL.read_text().strip() == head
 
 
 def stop(_signal, _frame):

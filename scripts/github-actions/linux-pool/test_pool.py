@@ -1,6 +1,7 @@
 from pathlib import Path
 import runpy
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -165,15 +166,19 @@ class TormieControllerTests(unittest.TestCase):
         workflow = f"{root}/contents/.github/workflows/check.yml"
         responses = {f"{workflow}?ref=base": {"sha": "same"},
                      f"{workflow}?ref=merge": {"sha": "same"}}
-        fallback = f"{root}/actions/variables/GETYAK_LINUX_CI"
-        review = f"{root}/actions/variables/GETYAK_LINUX_PR_APPROVED_HEAD"
-        with patch.dict(approve.__globals__, {"api": lambda path, **_: responses.get(path)}):
-            self.assertTrue(approve("merge", "base", "head"))
-            responses[f"{workflow}?ref=merge"] = {"sha": "different"}
-            responses[fallback] = {"value": "enabled"}
-            self.assertFalse(approve("merge", "base", "head"))
-            responses[review] = {"value": "head"}
-            self.assertTrue(approve("merge", "base", "head"))
+        with tempfile.TemporaryDirectory() as temp:
+            approval = Path(temp) / "approved-pr-head"
+            with patch.dict(approve.__globals__, {"api": lambda path, **_: responses.get(path),
+                                                 "APPROVAL": approval}):
+                self.assertTrue(approve("merge", "base", "head"))
+                responses[f"{workflow}?ref=merge"] = {"sha": "different"}
+                self.assertFalse(approve("merge", "base", "head"))
+                approval.write_text("head\n")
+                approval.chmod(0o644)
+                self.assertFalse(approve("merge", "base", "head"))
+                approval.chmod(0o600)
+                self.assertTrue(approve("merge", "base", "head"))
+                self.assertFalse(approve("merge", "base", "other"))
 
 
 if __name__ == "__main__":

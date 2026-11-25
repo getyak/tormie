@@ -65,9 +65,10 @@ disposable workers after the controller is installed. An exact head in
 `GETYAK_LINUX_CI` enables a one-PR trial.
 
 The controller verifies each queued PR against the current open PR and its
-merge commit. If the PR changes the check workflow, review the workflow and
-set `GETYAK_LINUX_PR_APPROVED_HEAD` to that exact head before the worker can
-start. Remove the approval after the run. A job already queued for a
+merge commit. If the PR changes the check workflow, review it and write its
+exact head to the mode-0600 `approved-pr-head` file beside the installed
+controller. Repository variables only select the route. Remove the local
+approval after the run. A job already queued for a
 self-hosted label needs an available controller and does not change its label
 when a variable is changed. Push a new revision to supersede a stale PR run.
 
