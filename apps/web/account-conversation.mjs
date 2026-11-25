@@ -588,6 +588,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     });
   }
   const terminalReply=run=>['complete','failed','cancelled'].includes(run.status);
+  const retryConnectionMessage='Retry could not connect. Your message is saved.';
   const activeRunActions=new Set(),supersededRuns=new Set();
   function retireRun(id){
     if(!id)return;
@@ -596,6 +597,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   async function changeRun(run,action){
     if(!current()||run.conversation_id!==conversationID||activeRunActions.has(run.id))return;
     const owner=bound,token=epoch;
+    if(action==='retry'&&status===retryConnectionMessage)announce('');
     activeRunActions.add(run.id);renderPartials();
     try{
       const {run:next}=await call('/runs/'+run.id+'/'+action,{method:'POST',body:{}},owner,token);
@@ -633,16 +635,21 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       if(capability('conversation_run_retry')===true && (!terminalReply(run)||run.can_retry)){
         const action=terminalReply(run)?'retry':'cancel';
         const control=button(action==='retry'?'Retry reply':'Stop reply',runAction(async()=>{
+          const owner=bound,token=epoch;
           try{await changeRun(run,action);}
           catch(error){
-            if(action==='retry'&&error.status===0&&current()){
-              announce('Retry could not connect. Your message is saved.',true);
+            if(!current(owner,token))return;
+            if(action==='retry'&&error.status===0){
+              announce(retryConnectionMessage,true);
               return;
             }
             throw error;
           }
         }));
-        control.dataset.runAction=action;control.disabled=activeRunActions.has(run.id);row.append(control);
+        control.dataset.runAction=action;
+        if(retrying)control.setAttribute('aria-disabled','true');
+        else control.disabled=activeRunActions.has(run.id);
+        row.append(control);
         if(focusedRun===run.id && focusedAction===action)nextFocus=control;
       }
       ui.partials.append(row);
