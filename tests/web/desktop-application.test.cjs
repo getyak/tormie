@@ -240,6 +240,61 @@ test('desktop search exposes its full query and suppresses empty results during 
  assert.equal(await search.evaluate(input=>document.activeElement===input),true);
 });
 
+test('desktop note typography and keyboard targets hold up at both audit sizes',async t=>{
+ const {page,context,records}=await current(t,{count:5,viewport:{width:1920,height:1072}});
+ const {randomUUID}=require('node:crypto'),{join}=require('node:path');
+ records[0].text='长中文笔记可以自然换行。'.repeat(31)+' Mixed English and 中文, résumé and 2026.';
+ records[1].text='1. Synthetic numbered item one\n2. Includes a longer second item with 中文 text.\n3. Synthetic final item.';
+ records[2].assets=[{id:randomUUID(),filename:'Synthetic unavailable.png',mime_type:'image/png'}];
+ await context.route('**/api/v1/assets/'+records[2].assets[0].id+'*',route=>route.fulfill({status:404}));
+ await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[{
+  record_id:records[3].id,run_id:randomUUID(),kind:'feedback',agent_id:'tormie',version:1,status:'complete',text:'Synthetic reply excerpt',
+ }]}}));
+ await page.reload();
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ const cards=records.map(record=>feed.locator('[data-record="'+record.id+'"]'));
+ await cards[0].waitFor();
+ const samples=[];
+ for(const [width,height] of [[1920,1072],[1280,800]]){
+  await page.setViewportSize({width,height});
+  await feed.evaluate(node=>node.scrollTop=0);
+  const actions=cards[0].getByRole('button',{name:'Note actions',exact:true});
+  const metrics=await cards[0].evaluate(card=>{
+   const text=card.querySelector('.record-body p'),body=getComputedStyle(text),surface=getComputedStyle(card);
+   const luminance=color=>color.match(/\d+(?:\.\d+)?/g).slice(0,3).map(Number)
+    .map(channel=>channel/255).map(channel=>channel<=.04045?channel/12.92:((channel+.055)/1.055)**2.4)
+    .reduce((sum,channel,index)=>sum+channel*[.2126,.7152,.0722][index],0);
+   const contrast=(first,second)=>{const values=[luminance(first),luminance(second)].sort((a,b)=>b-a);return(values[0]+.05)/(values[1]+.05);};
+   return {font:parseFloat(body.fontSize),line:parseFloat(body.lineHeight)/parseFloat(body.fontSize),width:card.getBoundingClientRect().width,
+    bodyContrast:contrast(body.color,surface.backgroundColor),metaContrast:contrast(getComputedStyle(card.querySelector('time')).color,surface.backgroundColor),
+    textWidth:text.clientWidth,scrollWidth:text.scrollWidth};
+  });
+  await page.keyboard.press('Tab');
+  await actions.focus();
+  const focus=await actions.evaluate(button=>{const css=getComputedStyle(button);return {visible:button.matches(':focus-visible'),outline:css.outlineStyle,width:button.offsetWidth};});
+  const save=await page.locator('[data-capture-save]').boundingBox();
+  assert.ok(save.y>=0&&save.y+save.height<height);
+  assert.equal(await cards[1].locator('ol > li').count(),3);
+  const size=await cards[1].locator('ol > li').first().evaluate(item=>{
+   const css=getComputedStyle(item);return parseFloat(css.marginBlockEnd)/parseFloat(css.fontSize);
+  });
+  if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({
+   path:join(process.env.TORMIE_UI_EVIDENCE_DIR,(process.env.TORMIE_AUDIT_PHASE||'after')+'-'+width+'.png'),animations:'disabled',
+  });
+  samples.push({width,metrics,focus,listGap:size});
+ }
+ t.diagnostic(JSON.stringify(samples));
+ for(const {metrics,focus,listGap} of samples){
+  assert.ok(metrics.font>=15&&metrics.font<=16);
+  assert.ok(metrics.line>=1.6&&metrics.line<=1.75);
+  assert.ok(metrics.width>=680&&metrics.width<=760);
+  assert.ok(metrics.bodyContrast>=4.5&&metrics.metaContrast>=4.5);
+  assert.equal(metrics.textWidth,metrics.scrollWidth);
+  assert.ok(focus.visible&&focus.outline==='solid'&&focus.width>=32);
+  assert.ok(listGap>=.4&&listGap<=.6);
+ }
+});
+
 test('Web enters the common persistent desktop application and reads beyond one page',async t=>{
  const {page}=await current(t);await page.locator('[data-desktop-application]').waitFor({timeout:5000});
  await page.locator('[data-capture-ready]').waitFor();const live=page.getByRole('textbox',{name:'New record',exact:true});await live.waitFor();await captureSourceToggle(page);const input=page.getByRole('textbox',{name:'New record Markdown source',exact:true});await input.fill('Synthetic retained original 中文  ');

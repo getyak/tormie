@@ -136,7 +136,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     assert.equal(await common(web).locator('[data-record-text]').textContent(),edited);await common(web).getByRole('combobox',{name:'Saved version'}).selectOption('1');assert.equal(await common(web).locator('[data-record-text]').textContent(),exact);
     const full=await api('/records/'+note.id);assert.equal(full.record.version,2);assert.equal(full.versions.find(r=>r.version===1).text,exact);assert.equal(full.record.assets[0].id,note.assets[0].id);await web.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-original-v1-web.png')});await mac.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-edit-v2-mac.png')});
   });
-  await step('common Notes geometry, type and spacing match in wide and compact windows',async()=>{
+  await step('Notes hosts share their frame and keep their reading layouts within it',async()=>{
     for(const page of [web,mac]){await close(page);await page.locator('[data-desktop-route="notes"]').click();if(await page.locator('[data-clear-scope]').isVisible())await page.locator('[data-clear-scope]').click();await page.locator('[data-record="'+note.id+'"] .record-body').waitFor();await page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();}
     for(const width of [1440,820,390]){
       for(const page of [web,mac]){await page.setViewportSize({width,height:1000});await page.evaluate(()=>document.fonts.ready);await page.waitForTimeout(100);}
@@ -144,18 +144,31 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       const snapshots={web:await metrics(web),mac:await metrics(mac)};
       await writeFile(join(artifactRoot,'geometry-'+engineName+'-'+width+'.json'),JSON.stringify(snapshots,null,2));
       await Promise.all([web.screenshot({path:join(artifactRoot,'common-notes-'+engineName+'-'+width+'-web.png')}),mac.screenshot({path:join(artifactRoot,'common-notes-'+engineName+'-'+width+'-mac.png')})]);
-      const compact=width<700;
-      const savedHeight=snapshots.mac['.capture'].rect[3]-snapshots.web['.capture'].rect[3];
-      if(compact)assert.ok(savedHeight>0,'Web hides secondary tools to keep the compact composer shorter');
-      else assert.ok(Math.abs(savedHeight)<=1,'wide composers keep the same height');
+      const fixedFrame=new Set(['.topbar','.shell','.sidebar','.workspace','.records-pane']);
       for(const selector of Object.keys(snapshots.web)){
         const left=snapshots.web[selector],right=snapshots.mac[selector];
-        assert.deepEqual({...left,rect:undefined},{...right,rect:undefined},selector+' computed style');
-        const webRect=[...left.rect];
-        if(compact&&selector==='.capture')webRect[3]+=savedHeight;
-        if(compact&&selector.startsWith('[data-record='))webRect[1]+=savedHeight;
-        assert.ok(webRect.every((value,index)=>Math.abs(value-right.rect[index])<=1),selector+' geometry differs by more than 1 CSS px: '+JSON.stringify([webRect,right.rect]));
+        const styles=({rect,...rest})=>/\.record-body(?: p)?$/.test(selector)
+          ?{...rest,font:undefined,fontSize:undefined,lineHeight:undefined,margin:rest.margin.split(' ')
+            .map(value=>Math.round(parseFloat(value)/parseFloat(rest.fontSize)*100)/100)}
+          :rest;
+        assert.deepEqual(styles(left),styles(right),selector+' shared style');
+        if(fixedFrame.has(selector))assert.ok(left.rect.every((value,index)=>Math.abs(value-right.rect[index])<=1),selector+' shared frame');
       }
+      for(const [host,limit] of [['web',744],['mac',720]]){
+        const snapshot=snapshots[host];
+        const [paneX,,paneWidth]=snapshot['.records-pane'].rect;
+        const [columnX,,columnWidth]=snapshot['.feed-heading'].rect;
+        const [captureX,,captureWidth]=snapshot['.capture'].rect;
+        const [cardX,,cardWidth]=snapshot['[data-record="'+note.id+'"]'].rect;
+        assert.ok(columnX>=paneX&&columnX+columnWidth<=paneX+paneWidth&&columnWidth<=limit,host+' reading column fits');
+        assert.ok(Math.abs(captureX-columnX)<=1&&Math.abs(captureWidth-columnWidth)<=1,host+' capture follows the reading column');
+        assert.ok(Math.abs(cardX-columnX)<=1&&Math.abs(cardWidth-columnWidth)<=1,host+' note follows the reading column');
+        if(width===1440)assert.equal(columnWidth,limit);
+      }
+      if(width===390)assert.ok(snapshots.web['.capture'].rect[3]<snapshots.mac['.capture'].rect[3],'the compact Web composer keeps more room for writing and reading');
+      const webType=snapshots.web['[data-record="'+note.id+'"] .record-body'];
+      assert.equal(webType.fontSize,'16px');
+      assert.ok(Math.abs(parseFloat(webType.lineHeight)/16-1.68)<.01);
     }
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
   });
