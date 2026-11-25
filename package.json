@@ -15,7 +15,7 @@
     "predev": "npm run design && npm run build:chat",
     "dev": "node scripts/serve.mjs",
     "check": "node scripts/check.mjs",
-    "test": "node --test --test-concurrency=2 tests/tooling/*.test.mjs tests/web/*.test.cjs tests/web/*.test.mjs tests/server/*.test.mjs tests/importer.test.mjs tests/integration/agent*.test.mjs tests/integration/client-parity.test.mjs tests/integration/conversation-tools.test.mjs",
+    "test": "node scripts/test.mjs",
     "cli": "node packages/cli/index.mjs",
     "cli:install": "node scripts/install-cli.mjs",
     "mcp": "node packages/mcp/index.mjs",

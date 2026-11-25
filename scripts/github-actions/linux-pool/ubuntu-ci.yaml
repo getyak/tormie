@@ -1,0 +1,56 @@
+minimumLimaVersion: 2.3.0
+images:
+  - location: https://cloud-images.ubuntu.com/minimal/releases/noble/release/ubuntu-24.04-minimal-cloudimg-arm64.img
+    arch: aarch64
+    digest: sha256:3dc8370d923978d4b610fa7964d1b36ba040eefb43198809ca5bc8ac51777b18
+vmType: vz
+arch: aarch64
+cpus: 3
+memory: 3GiB
+disk: 22GiB
+mounts: []
+containerd:
+  system: false
+  user: false
+networkOpts:
+  hostLoopback: false
+propagateProxyEnv: false
+vmOpts:
+  vz:
+    rosetta:
+      enabled: true
+      binfmt: true
+ssh:
+  localPort: 0
+  loadDotSSHPubKeys: false
+  forwardAgent: false
+  forwardX11: false
+portForwards:
+  - guestIP: 0.0.0.0
+    guestIPMustBeZero: false
+    proto: any
+    ignore: true
+provision:
+  - mode: system
+    script: |
+      #!/bin/bash
+      set -euxo pipefail
+      test ! -f /var/lib/getyak-ci-provisioned || exit 0
+      export DEBIAN_FRONTEND=noninteractive
+      sed -i 's|http://|https://|g' /etc/apt/sources.list.d/ubuntu.sources
+      cat > /etc/apt/apt.conf.d/zz-getyak-ci-direct <<'APT'
+      Acquire::http::Proxy "DIRECT";
+      Acquire::https::Proxy "DIRECT";
+      APT
+      apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=3 update
+      apt-get -o Acquire::Retries=3 install -y --no-install-recommends         build-essential ca-certificates curl docker.io git golang-go jq         libicu74 libpq-dev pkg-config postgresql-16 python3-venv unzip xz-utils zstd
+      systemctl disable --now postgresql
+      systemctl enable --now docker
+      /usr/sbin/swapon --show | grep -q /swap-ci || {
+        fallocate -l 2G /swap-ci
+        chmod 600 /swap-ci
+        mkswap /swap-ci
+        swapon /swap-ci
+        echo '/swap-ci none swap sw 0 0' >> /etc/fstab
+      }
+      touch /var/lib/getyak-ci-provisioned

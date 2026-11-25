@@ -1,0 +1,7 @@
+FROM ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    build-essential ca-certificates curl docker.io git jq libicu74 libpq-dev \
+    pkg-config postgresql-16 procps python3-venv ruby unzip xz-utils zstd \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --uid 1501 --create-home --shell /bin/bash runner
+USER runner
