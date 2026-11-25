@@ -137,9 +137,15 @@ for(const engine of [chromium,webkit]){
   const question='Could you find one idea worth keeping from these two notes?';
   const reply='Keep the concrete observation. You can turn it into a short note and revisit it later.';
   await message.fill(question);
-  await pane.getByRole('button',{name:'Send',exact:true}).click();
+  const send=pane.getByRole('button',{name:'Send',exact:true}).and(page.locator('button:enabled'));
+  await send.waitFor();
+  await send.focus();
+  await send.press('Enter');
   const outgoing=pane.locator('.message.user').filter({hasText:question});
-  await outgoing.waitFor();
+  await outgoing.waitFor().catch(async error=>{
+   const status=await pane.locator('.conversation-status').textContent();
+   throw Error(error.message+'\nSynthetic delivery status: '+status);
+  });
   await outgoing.getByText(/^(?:Note · v1|[1-9]\d* sources?)$/).waitFor();
   const sentId=await outgoing.getAttribute('data-message-id');
   const sent=app.store.db.prepare('SELECT conversation_id FROM messages WHERE id=?').get(sentId);
@@ -228,7 +234,7 @@ test('switching from Notes to an Agent finishes recording before hiding its cont
  const {page,context,capture}=await fixture(t,chromium);await context.grantPermissions(['microphone']);await capture.fill('Synthetic recording caption');
  // Retention needs a real nonempty original, rather than incidental navigation latency.
  await page.evaluate(()=>{const Recorder=MediaRecorder;window.MediaRecorder=class extends Recorder{constructor(...args){super(...args);this.addEventListener('dataavailable',event=>{if(event.data?.size)window.syntheticVoiceHasData=true;});}};});
- await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByText('Recording voice · Finish keeps the original draft.',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Record audio',exact:true}).click();await page.getByText('Recording voice · Finish keeps the original draft.',{exact:true}).waitFor();
  await page.waitForFunction(()=>window.syntheticVoiceHasData===true);
  await openAgent(page);await page.locator('#sidebar-nav-records').click();await capture.waitFor();
  assert.equal(await page.getByRole('button',{name:'Finish recording',exact:true}).count(),0);
