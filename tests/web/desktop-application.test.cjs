@@ -38,13 +38,21 @@ test('desktop search exposes its full query and suppresses empty results during 
   }
   await route.fallback().catch(()=>{});
  });
- await search.fill(query);
+ const debounce=await search.evaluate((input,text)=>{
+  input.value='  '+text+'  ';
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+  const results=document.querySelector('[data-desktop-feed]');
+  return {busy:results.getAttribute('aria-busy'),visibility:getComputedStyle(results.querySelector('.records-list')).visibility};
+ },query);
+ assert.deepEqual(debounce,{busy:'true',visibility:'hidden'});
+ assert.equal(await search.getAttribute('maxlength'),'500');
  await requested;
  assert.equal(await feed.getByText('No matching notes.',{exact:true}).isVisible(),false);
  assert.equal(await feed.getByText('No notes match “'+query+'”.',{exact:true}).isVisible(),false);
- await page.getByText('Search results',{exact:true}).waitFor();
+ await page.getByText('Searching notes…',{exact:true}).waitFor();
  release();
- await feed.getByText('No notes match “'+query+'”.',{exact:true}).waitFor();
+ await feed.getByRole('status').filter({hasText:'No notes match “'+query+'”.'}).waitFor();
+ assert.equal(await feed.getAttribute('aria-busy'),'false');
  await search.press('Escape');
  await feed.getByText('Synthetic imported note 1.',{exact:true}).waitFor();
  assert.equal(await search.inputValue(),'');

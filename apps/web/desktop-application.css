@@ -575,7 +575,10 @@
   overflow-wrap:anywhere;
 }
 #application.common-desktop-root .desktop-search-context span { color:var(--desktop-muted); }
-#application.common-desktop-root [data-search-pending] .no-records { display:none; }
+#application.common-desktop-root [data-search-pending] :is(.records-list,[data-continuation]),
+#application.common-desktop-root .desktop-notes-content:has([data-search-pending]) [data-note-scope] {
+  visibility:hidden;
+}
 #application.common-desktop-root .no-records [data-empty-clear] {
   min-height:32px;
   padding:4px 10px;
