@@ -74,9 +74,14 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
   retry.type='button';
   retry.textContent='Retry preview';
   retry.hidden=true;
-  retry.onclick=()=>{if(current()&&selection)render();};
+  retry.onclick=()=>{
+   if(!current()||!selection)return;
+   const hadFocus=document.activeElement===retry;
+   render();
+   if(hadFocus)close.focus({preventScroll:true});
+  };
   const open=document.createElement('a');
-  open.textContent='Open original';
+  open.textContent=heicPhoto(asset.mime_type)?'Download original':'Open original';
   open.hidden=true;
   open.target='_blank';
   open.rel='noopener noreferrer';

@@ -247,11 +247,14 @@ test('unavailable desktop photo previews keep their tile and offer safe retry an
  const before=await tile(assets[0]).boundingBox();
  await tile(assets[0]).click();
  const viewer=page.getByRole('dialog',{name:'Note photos'});
- await viewer.getByRole('link',{name:'Open original',exact:true}).waitFor();
+ await viewer.getByRole('link',{name:'Download original',exact:true}).waitFor();
  const retry=viewer.getByRole('button',{name:'Retry preview',exact:true});
  await retry.waitFor();
  available=true;
- await retry.click();
+ await retry.focus();
+ await retry.press('Enter');
+ const close=viewer.getByRole('button',{name:'Close photos',exact:true});
+ assert.equal(await close.evaluate(button=>document.activeElement===button),true);
  await viewer.getByRole('img',{name:assets[0].filename,exact:true}).waitFor();
  await viewer.getByRole('button',{name:'Close photos',exact:true}).click();
  await viewer.waitFor({state:'hidden'});
