@@ -171,7 +171,7 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
  }};
 }
 
-export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onReference=onDiscuss,onOriginal=()=>{},onShare=()=>{},onLibrary=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onError=()=>{}}){
+export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onReference=onDiscuss,onOriginal=()=>{},onShare=()=>{},onLibrary=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onTagScope=()=>{},onError=()=>{}}){
  const owner=identityKey(workspaceIdentity(host.getIdentity())),identity=()=>identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,composing=false,pendingRender=false,pins={},searchTimer,scopeReturn=null,workSerial=0,workFlight=false,localRecords=new Map(),work=[];
  const current=()=>!disposed&&identity()===owner;
  const macSearch=host.noteSearch,web=host.source==='web';
@@ -356,10 +356,11 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
   const state=feed.snapshot(),anchor=[...list.querySelectorAll('[data-record]')].find(n=>n.getBoundingClientRect().bottom>scroller.getBoundingClientRect().top),offset=anchor?anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top:0,id=anchor?.dataset.record,top=scroller.scrollTop;
   for(const note of host.pendingRecords?.()||[])localRecords.set(note.id,note);for(const note of state.records)localRecords.delete(note.id);
   inline.beforeRender();const records=[...(!state.query&&!state.tag?[...localRecords.values()]:[]),...state.records].sort((a,b)=>Number(!!pins[b.id])-Number(!!pins[a.id]));
+  const emptyTag=web&&state.tag&&!state.query?'No notes are tagged '+state.tag+'.':null;
   const recoveries=new Map([...retainedEdits,...inline.recoveries().map(note=>[note.id,note])]);
   const emptyMarkup=state.loading||state.error?'':web&&state.query.trim()
    ?`<div class="no-records"><p role="status">No notes match “${esc(state.query.trim())}”.</p><p>Try another word or clear your search.</p><button type="button" data-empty-clear aria-label="Clear this search">Clear search</button></div>`
-   :'<p class="no-records">'+(state.tag||state.query?'No matching notes.':'A place for your first note.')+'</p>';
+   :'<p class="no-records">'+esc(emptyTag||(state.tag||state.query?'No matching notes.':'A place for your first note.'))+'</p>';
   const recoveryMarkup=[...recoveries.values()].filter(note=>!records.some(r=>r.id===note.id)).map(note=>`<article class="record-card desktop-edit-recovery" data-edit-recovery="${esc(note.id)}"><p>Original outside this view or unavailable · edit kept.</p>${inline.isEditing(note.id)?inline.markup(note.id):'<pre>'+esc(note.text)+'</pre><button type="button" data-resume-edit="'+esc(note.id)+'">Resume edit</button>'}<button type="button" data-download-edit="${esc(note.id)}">Download edit</button></article>`).join('');
   reconcileVoiceDOM(list,records.map(note=>desktopCard({id:note.id,label:'Note from '+desktopTimestamp(note.captured_at||note.created_at),classes:inline.isEditing(note.id)?'is-editing':'',timestamp:note.captured_at||note.created_at,stampLabel:desktopTimestamp(note.captured_at||note.created_at),stampTitle:'Version '+note.version,badges:(pins[note.id]?'<span class="record-pinned">Pinned</span>':'')+(note.pendingSync?'<span class="record-sync">Saved on this Mac · syncing</span>':'')+placeMarkup(note),actions:`${desktopInsightButton(note.id)}${desktopShareButton(note.id)}<button type="button" class="icon-button" data-desktop-menu="${esc(note.id)}" data-card-menu="${esc(note.id)}" aria-label="Note actions" title="Note actions">${icon('more',16)}</button>`,content:inline.isEditing(note.id)?inline.markup(note.id)+`<div class="record-media desktop-edit-originals" aria-label="Saved attachments">${mediaMarkup(note)}</div>`:`<div class="record-body note-markdown">${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${voiceRecordMarkup(note)}<div class="record-media">${readingMediaMarkup(note)}</div></div>${libraryMarkup(note)}${workMarkup(note)}`})).join('')||emptyMarkup);
   if(recoveryMarkup)list.insertAdjacentHTML('beforeend',recoveryMarkup);
@@ -367,7 +368,15 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
   const next=id?list.querySelector('[data-record="'+CSS.escape(id)+'"]'):null;if(next)scroller.scrollTop+=next.getBoundingClientRect().top-scroller.getBoundingClientRect().top-offset;else scroller.scrollTop=top;
   updateSearchContext(state);
   const clearEmpty=list.querySelector('[data-empty-clear]');if(clearEmpty)clearEmpty.onclick=clearSearch;
-  scopeLabel.textContent=[state.tag,state.cached?'On this Mac · cached notes only':''].filter(Boolean).join(' · ');clear.hidden=!state.tag;
+  let tagLabel=state.tag;
+  if(web&&state.tag){
+   tagLabel='Notes tagged '+state.tag;
+   if(Number.isSafeInteger(state.total)){
+    tagLabel+=' · '+state.total.toLocaleString()+(state.query?' matching':'')+(state.total===1?' note':' notes');
+   }
+  }
+  scopeLabel.textContent=[tagLabel,state.cached?'On this Mac · cached notes only':''].filter(Boolean).join(' · ');
+  clear.hidden=!state.tag;
   continuation.replaceChildren();if(state.loading)continuation.textContent='Loading notes…';else if(state.error){continuation.append(document.createTextNode(state.error+' '));const retry=document.createElement('button');retry.textContent='Try again';retry.onclick=()=>state.failedAppend?feed.next({retry:true}):feed.refresh();continuation.append(retry);}
  }
  function autoPage(){if(!current()||root.hidden)return;if(scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<Math.max(600,scroller.clientHeight))void feed.next();}
@@ -393,8 +402,25 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
   event.preventDefault();event.stopPropagation();clearSearch();
  });
  const focusSearch=(toggle=false)=>macSearch?macSearch.open({toggle,tag:feed.snapshot().tag,onReference,getTrigger:()=>searchRoot.querySelector('button')}):search.focus();
- const selectTag=async tag=>{if(!current())return;clearTimeout(searchTimer);if(!feed.snapshot().tag)scopeReturn={query:search?.value||'',top:scroller.scrollTop};await feed.open({tag,query:searchQuery()});scroller.scrollTop=0;};
- clear.onclick=async()=>{const prior=scopeReturn;scopeReturn=null;clearTimeout(searchTimer);if(search){search.value=prior?.query||'';searchClear.hidden=!search.value;}await feed.open({query:searchQuery()});scroller.scrollTop=prior?.top||0;};
+ const selectTag=async tag=>{
+  if(!current())return;
+  clearTimeout(searchTimer);
+  if(!feed.snapshot().tag)scopeReturn={query:searchQuery(),top:scroller.scrollTop};
+  onTagScope(tag);
+  await feed.open({tag,query:searchQuery()});
+  scroller.scrollTop=0;
+ };
+ clear.onclick=async()=>{
+  const prior=scopeReturn;
+  scopeReturn=null;
+  clearTimeout(searchTimer);
+  if(search&&!web){search.value=prior?.query||'';searchClear.hidden=!search.value;}
+  if(web&&document.activeElement===clear)search?.focus({preventScroll:true});
+  onTagScope(null);
+  const query=searchQuery();
+  await feed.open({query});
+  scroller.scrollTop=!web||query===prior?.query?prior?.top||0:0;
+ };
  const click=event=>{const button=event.target.closest('[data-desktop-work],[data-desktop-library-note],[data-desktop-share],[data-desktop-menu],[data-desktop-discuss],[data-desktop-original],[data-record-tag]');if(!button||!current())return;event.preventDefault();event.stopPropagation();if(button.dataset.desktopWork){const selected=work.find(item=>item.run_id===button.dataset.desktopWork);if(selected){const note=record(selected.record_id),ref=note?.version===selected.version?source(note):null;onWork(structuredClone(selected),ref&&(!selected.coordinate||selected.coordinate===ref.coordinate)?ref:null);}return;}if(button.dataset.recordTag){void selectTag(button.dataset.recordTag);return;}const note=record(button.dataset.desktopShare||button.dataset.desktopMenu||button.dataset.desktopDiscuss||button.dataset.desktopOriginal||button.dataset.desktopLibraryNote);if(!note)return;if(button.hasAttribute('data-desktop-share'))return onShare(note);if(button.hasAttribute('data-desktop-library-note'))return onLibrary(note);if(button.hasAttribute('data-desktop-menu'))menu.open({anchor:button,record:{...note,pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canDeleteFromAccount:host.capabilities()?.record_trash===true}});else if(button.hasAttribute('data-desktop-discuss'))onDiscuss(source(note));else onOriginal(source(note));};
  root.addEventListener('click',click);
  root.addEventListener('click',async event=>{const button=event.target.closest('[data-resume-edit],[data-download-edit]');if(!button||!current())return;const id=button.dataset.resumeEdit||button.dataset.downloadEdit,note=inline.recoveries().find(note=>note.id===id)||retainedEdits.get(id);if(!note)return;if(button.hasAttribute('data-download-edit'))return host.exportFile({blob:new Blob([note.text],{type:'text/plain;charset=utf-8'}),filename:'tormie-unsent-edit.txt',isCurrent:current});if(inline.isEditing(id))return inline.resume(id);try{const result=await host.request('/records/'+id);if(!current())return;if(result.record?.id===id)recoveredRecords.set(id,result.record);}catch{/* A missing original never discards or rebases the edit. */}if(current())void inline.start(recoveredRecords.get(id)||{id,text:'',version:note.expectedVersion||note.version||1});});
