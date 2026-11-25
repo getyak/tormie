@@ -34,7 +34,10 @@ runtime=/run/getyak-ci
     run --rm --pull=never --runtime=crun --cgroups=disabled --network none \
     --cap-drop=all --security-opt=no-new-privileges \
     --volume "$stage/Python:/opt/getyak-python:ro" "$image" bash -ec '
-        python=/opt/getyak-python/3.12.16/x64/bin/python
+        root=/opt/getyak-python/3.12.16/x64
+        # The setup-python action adds the installation lib directory.
+        export LD_LIBRARY_PATH="$root/lib"
+        python="$root/bin/python"
         "$python" -c "import ssl, venv, sys; assert sys.version_info[:3] == (3, 12, 16)"
         "$python" -m pip --version
     '
