@@ -279,10 +279,6 @@
   background:var(--desktop-hover);
   color:var(--desktop-ink);
 }
-#application.common-desktop-root .record-actions > button:focus-visible {
-  outline:2px solid var(--desktop-focus);
-  outline-offset:2px;
-}
 :is(#app,#application).common-desktop-root .record-work { margin-top:16px; padding:10px 0 2px 14px; border-left:2px solid #dce4d8; }
 :is(#app,#application).common-desktop-root .record-work > button {
   display:block;
