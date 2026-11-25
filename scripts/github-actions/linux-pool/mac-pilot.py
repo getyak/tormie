@@ -25,6 +25,9 @@ REPO = f"repos/{REPOSITORY}"
 WORKFLOW = ".github/workflows/ci.yml"
 MANAGED = Path("/Volumes/DataSSD/BuildArtifacts/managed")
 NATIVE_STEP = "Run native checks on the managed Primary iPhone"
+ANDROID_WORKFLOW = ".github/workflows/platform-typography.yml"
+ANDROID_JOB = "actual-android-api34"
+ANDROID_STEP = "Observe actual anonymous product typography in task-owned stock Chrome on the AVD"
 OUTPUTS = (
     "leafhour-core.log", "leafhour-ios.log", "leafhour-share.log",
     "leafhour-share.xcresult", "leafhour-narration.log", "leafhour-narration.xcresult",
@@ -35,12 +38,19 @@ def read(endpoint, allow_missing=False):
     return gh("api", f"{REPO}/{endpoint}", allow_missing=allow_missing)
 
 
+def job_contract(args):
+    if getattr(args, "android_sdk_artifact", None) is not None:
+        return ANDROID_WORKFLOW, ANDROID_JOB, ANDROID_STEP, "GETYAK_MAC_ANDROID_CI", ("typography-android",)
+    return WORKFLOW, "native-ios", NATIVE_STEP, "GETYAK_MAC_CI", OUTPUTS
+
+
 def approved_job(args, label):
     repository = gh("api", REPO)
     if (repository["full_name"] != REPOSITORY or repository["private"] is not True
             or repository["fork"]):
         raise RuntimeError("The original private Leafhour repository is required.")
-    route = read("actions/variables/GETYAK_MAC_CI")
+    workflow, slot, _, variable, _ = job_contract(args)
+    route = read(f"actions/variables/{variable}")
     route_value = args.head if args.pr is not None else "enabled"
     if route["value"] != route_value:
         raise RuntimeError("The repository's native route does not match the selected job.")
@@ -50,11 +60,11 @@ def approved_job(args, label):
     run = read(f"actions/runs/{args.run}")
     source = run.get("head_repository") or {}
     if (run["id"] != args.run or run["run_attempt"] != args.attempt
-            or run["path"] != WORKFLOW or run["head_sha"] != args.head
+            or run["path"] != workflow or run["head_sha"] != args.head
             or source.get("full_name") != REPOSITORY or source.get("private") is not True):
         raise RuntimeError("The selected run does not match the reviewed source and attempt.")
     if args.pr is None:
-        if (run["event"] != "push" or run["head_branch"] != "main"
+        if (slot != "native-ios" or run["event"] != "push" or run["head_branch"] != "main"
                 or args.head != args.base or args.workflow_sha != args.head):
             raise RuntimeError("The runner can only execute the current main push.")
     else:
@@ -62,7 +72,7 @@ def approved_job(args, label):
 
     job = read(f"actions/jobs/{args.job}")
     if (job["id"] != args.job or job["run_id"] != args.run or job["run_attempt"] != args.attempt
-            or job["name"] != "native-ios" or job["head_sha"] != args.head
+            or job["name"] != slot or job["head_sha"] != args.head
             or job["status"] != "queued" or job["labels"] != [label] or job.get("runner_id")):
         raise RuntimeError("The selected native job is not queued with exactly the expected label.")
 
@@ -133,9 +143,11 @@ def runner_environment(root, args, home, artifact):
     for name in ("tmp", "node", "npm"):
         (root / name).mkdir(mode=0o700)
     policy = root / "policy.json"
+    workflow, slot, _, _, outputs = job_contract(args)
     policy_fields = ("pr", "head", "base", "workflow_sha", "run", "attempt", "job")
     policy.write_text(json.dumps({
-        **{key: getattr(args, key) for key in policy_fields}, "outputs": OUTPUTS,
+        **{key: getattr(args, key) for key in policy_fields}, "outputs": outputs,
+        "workflow": workflow, "slot": slot,
     }))
     guard = root / "mac-pre-job.py"
     shutil.copyfile(Path(__file__).resolve().with_name(guard.name), guard)
@@ -147,7 +159,7 @@ def runner_environment(root, args, home, artifact):
         script.chmod(0o700)
     gitconfig = root / "gitconfig"
     gitconfig.touch(mode=0o600)
-    return {
+    env = {
         "PATH": f"{home / '.local/bin'}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         "HOME": str(home),
         "TMPDIR": str(root / "tmp") + "/",
@@ -159,6 +171,57 @@ def runner_environment(root, args, home, artifact):
         "ACTIONS_RUNNER_HOOK_JOB_STARTED": str(launch),
         "ACTIONS_RUNNER_HOOK_JOB_COMPLETED": str(complete),
     }
+    if slot == ANDROID_JOB:
+        sdk_root = args.android_sdk_artifact.resolve(strict=True)
+        registry = home / ".local/state/dev-storage-guard/artifacts.list"
+        if (sdk_root != args.android_sdk_artifact.absolute() or sdk_root.parent != MANAGED
+                or not sdk_root.name.startswith("ai-test-GET-419-android-mac-probe.")
+                or str(sdk_root) not in registry.read_text().splitlines()):
+            raise RuntimeError("The Android SDK must be in the verified task-owned artifact.")
+        sdk = sdk_root / "sdk"
+        if not (sdk / "emulator/emulator").is_file() or not (sdk / "platform-tools/adb").is_file():
+            raise RuntimeError("The approved Android SDK is incomplete.")
+        isolated_home = root / "home"
+        isolated_home.mkdir(mode=0o700)
+        env.update(HOME=str(isolated_home), ANDROID_HOME=str(sdk), ANDROID_SDK_ROOT=str(sdk),
+                   ADB_SERVER_SOCKET="tcp:127.0.0.1:15037", ANDROID_ADB_SERVER_PORT="15037",
+                   ADB_USB="0", ADB_MDNS_AUTO_CONNECT="0", ADB_LOCAL_TRANSPORT_MAX_PORT="5553")
+    return env
+
+
+def start_android_server(env, artifact):
+    binary = Path(env["ANDROID_HOME"]) / "platform-tools/adb"
+    endpoint = ("-iTCP:15037", "-sTCP:LISTEN")
+    lsof = ("/usr/sbin/lsof", "-nPt")
+    current = subprocess.run([*lsof, *endpoint], capture_output=True, text=True, timeout=5)
+    if current.returncode != 1 or current.stdout.strip() or current.stderr.strip():
+        raise RuntimeError("The task-owned ADB port must be free before registration.")
+    with (artifact / "android-adb.log").open("x") as log:
+        process = subprocess.Popen([
+            str(binary), "-L", "tcp:15037", "--one-device", "getyak-ci-no-usb",
+            "server", "nodaemon",
+        ], env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        for _ in range(40):
+            if process.poll() is not None:
+                break
+            owned = subprocess.run([*lsof, "-a", "-p", str(process.pid), *endpoint],
+                                   capture_output=True, text=True, timeout=5)
+            if owned.returncode == 0 and owned.stdout.split() == [str(process.pid)]:
+                sockets = subprocess.run([
+                    "/usr/sbin/lsof", "-nP", "-a", "-p", str(process.pid), *endpoint, "-Fn",
+                ], capture_output=True, text=True, check=True, timeout=5)
+                addresses = [line[1:] for line in sockets.stdout.splitlines() if line.startswith("n")]
+                if not addresses or any(address not in {"127.0.0.1:15037", "[::1]:15037"}
+                                        for address in addresses):
+                    raise RuntimeError("The task-owned ADB server must listen only on loopback.")
+                env["GETYAK_ANDROID_ADB_PID"] = str(process.pid)
+                return process
+            time.sleep(0.25)
+        raise RuntimeError("The task-owned Android ADB server did not bind its port.")
+    except BaseException:
+        stop_runner(process)
+        raise
 
 
 def remove_runner(name):
@@ -201,7 +264,7 @@ def wait_for_job(args, name, label, process):
                 if selected_runner != name or not job["runner_id"] or not job["steps"]:
                     raise RuntimeError("The selected job completed without this worker.")
                 if job["conclusion"] == "success" and not any(
-                        step["name"] == NATIVE_STEP and step["conclusion"] == "success"
+                        step["name"] == job_contract(args)[2] and step["conclusion"] == "success"
                         for step in job["steps"]):
                     raise RuntimeError("The job did not run the managed native check.")
                 return job
@@ -215,18 +278,19 @@ def wait_for_job(args, name, label, process):
     raise RuntimeError("Timed out waiting for the selected native job.")
 
 
-def preserve_evidence(runner, artifact):
+def preserve_evidence(runner, artifact, outputs):
     temporary = runner / "_work/_temp"
     evidence = artifact / "native-evidence"
     evidence.mkdir(mode=0o700, exist_ok=True)
-    for name in OUTPUTS:
+    for name in outputs:
         item = temporary / name
         if item.exists() and not item.is_symlink():
             item.rename(evidence / name)
 
 
 def execute(args, home, artifact):
-    label = f"getyak-mac-{args.run}-{args.attempt}-native-ios"
+    _, slot, _, _, outputs = job_contract(args)
+    label = f"getyak-mac-{args.run}-{args.attempt}-{slot}"
     approved_job(args, label)
     name = f"leafhour-native-{args.run}-{secrets.token_hex(4)}"
     print(f"Job {args.job}, run {args.run}/{args.attempt}, runner {name}", flush=True)
@@ -235,8 +299,11 @@ def execute(args, home, artifact):
         runner = install_runner(root, args.runner_archive)
         env = runner_environment(root, args, home, artifact)
         process = None
+        adb = None
         try:
             approved_job(args, label)
+            if slot == ANDROID_JOB:
+                adb = start_android_server(env, artifact)
             with (artifact / "mac-listener.log").open("x") as log:
                 token = gh("api", "--method", "POST", f"{REPO}/actions/runners/registration-token")["token"]
                 subprocess.run([
@@ -252,10 +319,12 @@ def execute(args, home, artifact):
                 job = wait_for_job(args, name, label, process)
             evidence = artifact / "native-evidence"
             if job["conclusion"] == "success":
-                for output in OUTPUTS:
+                for output in outputs:
                     path = evidence / output
                     if path.suffix == ".xcresult":
                         path /= "Info.plist"
+                    if slot == ANDROID_JOB:
+                        path /= "receipt.json"
                     if not path.is_file() or path.resolve() != path or not path.stat().st_size:
                         raise RuntimeError(f"The native success receipt is missing {output}.")
             receipt = {key: job[key] for key in
@@ -272,9 +341,12 @@ def execute(args, home, artifact):
                 stop_runner(process)
             finally:
                 try:
-                    preserve_evidence(runner, artifact)
+                    stop_runner(adb)
                 finally:
-                    remove_runner(name)
+                    try:
+                        preserve_evidence(runner, artifact, outputs)
+                    finally:
+                        remove_runner(name)
 
 
 def main():
@@ -288,9 +360,11 @@ def main():
     for name in ("head", "base", "workflow-sha"):
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--runner-archive", required=True, type=Path)
+    parser.add_argument("--android-sdk-artifact", type=Path)
     parser.add_argument("--timeout", type=int, default=2850)
     args = parser.parse_args()
     if ((args.pr is not None and args.pr < 1)
+            or (args.android_sdk_artifact is not None and args.pr is None)
             or min(args.run, args.attempt, args.job, args.timeout) < 1
             or any(not re.fullmatch(r"[0-9a-f]{40}", sha)
                    for sha in (args.head, args.base, args.workflow_sha))):

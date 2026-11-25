@@ -8,8 +8,14 @@ import sys
 
 def verify(policy, env, event):
     repository = "getyak/leafhour"
-    workflow = ".github/workflows/ci.yml"
+    workflow = policy.get("workflow", ".github/workflows/ci.yml")
+    slot = policy.get("slot", "native-ios")
     pr = policy["pr"]
+    if ((workflow, slot) not in {
+            (".github/workflows/ci.yml", "native-ios"),
+            (".github/workflows/platform-typography.yml", "actual-android-api34"),
+        } or (slot == "actual-android-api34" and pr is None)):
+        raise ValueError("The selected workflow is outside the managed Mac routes.")
     ref = f"refs/pull/{pr}/merge" if pr is not None else "refs/heads/main"
     expected = {
         "GITHUB_REPOSITORY": repository,
@@ -19,7 +25,7 @@ def verify(policy, env, event):
         "GITHUB_REF": ref,
         "GITHUB_RUN_ID": str(policy["run"]),
         "GITHUB_RUN_ATTEMPT": str(policy["attempt"]),
-        "GITHUB_JOB": "native-ios",
+        "GITHUB_JOB": slot,
         "GITHUB_EVENT_NAME": "pull_request" if pr is not None else "push",
     }
     if any(env.get(key) != value for key, value in expected.items()):
