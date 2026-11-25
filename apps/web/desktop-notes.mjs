@@ -177,11 +177,11 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
  const macSearch=host.noteSearch,web=host.source==='web';
  searchRoot.innerHTML=macSearch ? macSearch.button() : `
   <div class="desktop-search-field">
-   ${icon('search',16)}<input type="search" aria-label="Search your records" aria-keyshortcuts="Meta+K Control+K" placeholder="Search notes">
+   ${icon('search',16)}<input type="search" aria-label="Search your records" aria-keyshortcuts="Meta+K Control+K" ${web?'maxlength="500"':''} placeholder="Search notes">
    <button type="button" data-clear-search aria-label="Clear search" title="Clear search" hidden>${icon('close',14)}</button>
   </div>`;
  root.innerHTML=`<section class="desktop-notes-content">
-  ${web?'<div class="desktop-search-context" hidden><strong>Search results</strong><span></span></div>':''}
+  ${web?'<div class="desktop-search-context" hidden><strong role="status">Search results</strong><span></span></div>':''}
   <div class="desktop-note-scope"><span data-note-scope role="status"></span><button data-clear-scope type="button" hidden>Clear tag filter</button></div>
   <div data-desktop-feed id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0">
    <div class="records-list"></div><div data-continuation role="status"></div>
@@ -190,12 +190,19 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
  const scroller=root.querySelector('[data-desktop-feed]'),list=root.querySelector('.records-list'),continuation=root.querySelector('[data-continuation]'),clear=root.querySelector('[data-clear-scope]'),scopeLabel=root.querySelector('[data-note-scope]');
  const search=searchRoot.querySelector('input'),searchClear=searchRoot.querySelector('[data-clear-search]');
  const searchContext=root.querySelector('.desktop-search-context');
- function updateSearchContext(query){
-  if(!searchContext)return;
-  const value=search.value.trim();
+ const searchQuery=()=>web?search?.value.trim().slice(0,500):search?.value;
+ function updateSearchContext({query,loading,error,pages}){
+  if(!searchContext||!search)return;
+  const value=searchQuery(),pending=value!==query;
+  const searching=pending||!!value&&loading&&!pages;
+  const heading=searchContext.querySelector('strong');
+  const label=searching?'Searching notes…':error&&!pages?'Search unavailable':'Search results';
   searchContext.hidden=!value;
-  searchContext.querySelector('span').textContent=value;
-  scroller.toggleAttribute('data-search-pending',value!==query.trim());
+  if(heading.textContent!==label)heading.textContent=label;
+  const terms=searchContext.querySelector('span');
+  if(terms.textContent!==value)terms.textContent=value;
+  scroller.toggleAttribute('data-search-pending',pending);
+  scroller.setAttribute('aria-busy',String(searching));
  }
  const storage=host.drafts.forIdentity?.(workspaceIdentity(host.getIdentity()))||host.drafts;
  const feed=new DesktopFeed({getIdentity:host.getIdentity,onChange:state=>{render();if(!state.loading)void refreshWork();},async read({query,tag,cursor,signal,identity}){
@@ -352,14 +359,14 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
   const emptyTag=web&&state.tag&&!state.query?'No notes are tagged '+state.tag+'.':null;
   const recoveries=new Map([...retainedEdits,...inline.recoveries().map(note=>[note.id,note])]);
   const emptyMarkup=state.loading||state.error?'':web&&state.query.trim()
-   ?`<div class="no-records"><p>No notes match “${esc(state.query.trim())}”.</p><p>Try another word or clear your search.</p><button type="button" data-empty-clear aria-label="Clear this search">Clear search</button></div>`
+   ?`<div class="no-records"><p role="status">No notes match “${esc(state.query.trim())}”.</p><p>Try another word or clear your search.</p><button type="button" data-empty-clear aria-label="Clear this search">Clear search</button></div>`
    :'<p class="no-records">'+esc(emptyTag||(state.tag||state.query?'No matching notes.':'A place for your first note.'))+'</p>';
   const recoveryMarkup=[...recoveries.values()].filter(note=>!records.some(r=>r.id===note.id)).map(note=>`<article class="record-card desktop-edit-recovery" data-edit-recovery="${esc(note.id)}"><p>Original outside this view or unavailable · edit kept.</p>${inline.isEditing(note.id)?inline.markup(note.id):'<pre>'+esc(note.text)+'</pre><button type="button" data-resume-edit="'+esc(note.id)+'">Resume edit</button>'}<button type="button" data-download-edit="${esc(note.id)}">Download edit</button></article>`).join('');
   reconcileVoiceDOM(list,records.map(note=>desktopCard({id:note.id,label:'Note from '+desktopTimestamp(note.captured_at||note.created_at),classes:inline.isEditing(note.id)?'is-editing':'',timestamp:note.captured_at||note.created_at,stampLabel:desktopTimestamp(note.captured_at||note.created_at),stampTitle:'Version '+note.version,badges:(pins[note.id]?'<span class="record-pinned">Pinned</span>':'')+(note.pendingSync?'<span class="record-sync">Saved on this Mac · syncing</span>':'')+placeMarkup(note),actions:`${desktopInsightButton(note.id)}${desktopShareButton(note.id)}<button type="button" class="icon-button" data-desktop-menu="${esc(note.id)}" data-card-menu="${esc(note.id)}" aria-label="Note actions" title="Note actions">${icon('more',16)}</button>`,content:inline.isEditing(note.id)?inline.markup(note.id)+`<div class="record-media desktop-edit-originals" aria-label="Saved attachments">${mediaMarkup(note)}</div>`:`<div class="record-body note-markdown">${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${voiceRecordMarkup(note)}<div class="record-media">${readingMediaMarkup(note)}</div></div>${libraryMarkup(note)}${workMarkup(note)}`})).join('')||emptyMarkup);
   if(recoveryMarkup)list.insertAdjacentHTML('beforeend',recoveryMarkup);
   voices.sync(list,state.records);inline.attach();
   const next=id?list.querySelector('[data-record="'+CSS.escape(id)+'"]'):null;if(next)scroller.scrollTop+=next.getBoundingClientRect().top-scroller.getBoundingClientRect().top-offset;else scroller.scrollTop=top;
-  updateSearchContext(state.query);
+  updateSearchContext(state);
   const clearEmpty=list.querySelector('[data-empty-clear]');if(clearEmpty)clearEmpty.onclick=clearSearch;
   let tagLabel=state.tag;
   if(web&&state.tag){
@@ -377,8 +384,11 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
  if(macSearch) searchRoot.querySelector('button').onclick=()=>focusSearch(true);
  else search.oninput=event=>{
   clearTimeout(searchTimer);searchClear.hidden=!search.value;
-  updateSearchContext(feed.snapshot().query);
-  if(!event.isComposing)searchTimer=setTimeout(()=>void feed.open({query:search.value,tag:feed.snapshot().tag}),180);
+  updateSearchContext(feed.snapshot());
+  if(!event.isComposing)searchTimer=setTimeout(()=>{
+   const {query,tag}=feed.snapshot(),next=searchQuery();
+   if(!web||next!==query)void feed.open({query:next,tag});
+  },180);
  };
  if(search)search.oncompositionend=()=>search.oninput({isComposing:false});
  function clearSearch(){
@@ -395,9 +405,9 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
  const selectTag=async tag=>{
   if(!current())return;
   clearTimeout(searchTimer);
-  if(!feed.snapshot().tag)scopeReturn={query:search?.value||'',top:scroller.scrollTop};
+  if(!feed.snapshot().tag)scopeReturn={query:searchQuery(),top:scroller.scrollTop};
   onTagScope(tag);
-  await feed.open({tag,query:search?.value});
+  await feed.open({tag,query:searchQuery()});
   scroller.scrollTop=0;
  };
  clear.onclick=async()=>{
@@ -406,7 +416,7 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
   clearTimeout(searchTimer);
   if(search&&!web){search.value=prior?.query||'';searchClear.hidden=!search.value;}
   onTagScope(null);
-  const query=search?.value;
+  const query=searchQuery();
   await feed.open({query});
   scroller.scrollTop=!web||query===prior?.query?prior?.top||0:0;
  };
