@@ -186,6 +186,20 @@ def runner_environment(root, args, home, artifact):
         env.update(HOME=str(isolated_home), ANDROID_HOME=str(sdk), ANDROID_SDK_ROOT=str(sdk),
                    ADB_SERVER_SOCKET="tcp:127.0.0.1:15037", ANDROID_ADB_SERVER_PORT="15037",
                    ADB_USB="0", ADB_MDNS_AUTO_CONNECT="0", ADB_LOCAL_TRANSPORT_MAX_PORT="5553")
+        if args.android_checkout is not None:
+            source = args.android_checkout.resolve(strict=True)
+            mirror = root / "source.git"
+            git = ("/usr/bin/git",)
+            subprocess.run([*git, "init", "--bare", str(mirror)], env=env, check=True,
+                           stdout=subprocess.DEVNULL, timeout=30)
+            subprocess.run([*git, "-C", str(mirror), "fetch", "--depth=1", "--no-tags",
+                            source.as_uri(), f"{args.head}:refs/heads/approved"],
+                           env=env, check=True, timeout=180)
+            subprocess.run([*git, "-C", str(mirror), "fsck", "--connectivity-only"],
+                           env=env, check=True, timeout=100)
+            env.update(GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_0=f"url.{mirror.as_uri()}.insteadOf",
+                       GIT_CONFIG_VALUE_0=f"https://github.com/{REPOSITORY}",
+                       GIT_CONFIG_KEY_1="protocol.file.allow", GIT_CONFIG_VALUE_1="always")
     return env
 
 
@@ -361,10 +375,13 @@ def main():
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--runner-archive", required=True, type=Path)
     parser.add_argument("--android-sdk-artifact", type=Path)
+    parser.add_argument("--android-checkout", type=Path,
+                        help="Stage only the reviewed PR head from this local Git checkout.")
     parser.add_argument("--timeout", type=int, default=2850)
     args = parser.parse_args()
     if ((args.pr is not None and args.pr < 1)
             or (args.android_sdk_artifact is not None and args.pr is None)
+            or (args.android_checkout is not None and args.android_sdk_artifact is None)
             or min(args.run, args.attempt, args.job, args.timeout) < 1
             or any(not re.fullmatch(r"[0-9a-f]{40}", sha)
                    for sha in (args.head, args.base, args.workflow_sha))):
