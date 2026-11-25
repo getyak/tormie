@@ -9,6 +9,48 @@ async function current(t,options={}){
  await fixture.context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[]}}));
  await fixture.page.reload();return fixture;
 }
+test('desktop save distinguishes same-name Agent tasks and preserves a note after reply failure',async t=>{
+ const {page,context,records,calls}=await current(t,{count:0});
+ const {randomUUID}=require('node:crypto'),agents=[randomUUID(),randomUUID()];
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,ai:true},
+ }}));
+ await context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:agents.map((id,index)=>({
+  id,name:'Synthetic same name',location:'cloud',status:'online',created_at:`2026-11-${index+1<10?'0':''}${index+1}T00:00:00Z`,
+ }))}}));
+ await page.reload();
+ const picker=page.getByRole('combobox',{name:'After saving',exact:true});
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ await picker.getByRole('option').nth(2).waitFor({state:'attached'});
+ const options=await picker.locator('option').allTextContents();
+ assert.equal(options[0],'Save only');
+ assert.notEqual(options[1],options[2]);
+ assert.match(options[1],/Brief reply · By Synthetic same name/);
+ await editor.fill('Synthetic save without AI');
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ await page.getByText('Saved to your account.',{exact:true}).waitFor();
+ assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,0);
+ await editor.fill('Synthetic save with reply');
+ await picker.selectOption(agents[1]);
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ await page.getByText('Reply did not finish.',{exact:true}).waitFor();
+ assert.equal(await page.getByText('Saved to your account.',{exact:true}).isVisible(),true);
+ const replies=calls.filter(call=>call.endpoint.endsWith('/feedback'));
+ assert.equal(replies.length,1);
+ assert.equal(replies[0].body.agent_id,agents[1]);
+ const saved=records.find(record=>record.text.startsWith('Synthetic save with reply'));
+ assert.ok(saved);
+ await page.getByRole('region',{name:'Saved notes'}).getByText('Synthetic save with reply',{exact:true}).waitFor();
+ assert.equal(await picker.inputValue(),'');
+ await picker.selectOption(agents[1]);
+ await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Attachment only.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,1,255])});
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ await page.getByRole('status').filter({hasText:'No reply requested. Add note text to ask for a reply.'}).waitFor();
+ assert.equal(await page.getByText('Saved to your account.',{exact:true}).isVisible(),true);
+ assert.equal(records.some(record=>!record.text&&record.assets?.length===1),true);
+ assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,1);
+});
+
 test('AI note previews show readable words without exposing citation syntax or live links',async t=>{
  const {page,context,records}=await current(t,{count:1}),id=records[0].id;
  await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[{record_id:id,run_id:'synthetic-preview',kind:'conversation',conversation_id:'synthetic-discussion',agent_id:'tormie',version:1,status:'complete',text:'**Next step:** walk.\n\nSee [morning note](#tormie-source/'+id+'/1/original_text). <img src="https://example.invalid/private" onerror="window.previewExecuted=true">'}]}}));

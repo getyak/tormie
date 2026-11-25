@@ -541,6 +541,17 @@
   white-space:nowrap;
 }
 :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient > span { display:none; }
+#application.common-desktop-root .capture .desktop-capture-recipient > span { display:inline; }
+#application.common-desktop-root [data-capture-reply-status] {
+  margin:0;
+  color:var(--desktop-muted);
+  font-size:12px;
+  line-height:1.4;
+}
+#application.common-desktop-root [data-capture-reply-status]:not(:empty) { margin-top:3px; }
+@media (max-width:600px) {
+  #application.common-desktop-root .capture .desktop-capture-recipient > span { display:none; }
+}
 :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient:has(select:not([hidden]))::after {
   content:"";
   position:absolute;
