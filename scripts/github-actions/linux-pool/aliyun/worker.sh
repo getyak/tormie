@@ -118,6 +118,19 @@ for endpoint in sys.argv[1:]:
                          --volume "$browser_cache:/opt/getyak-browsers:ro"
                          --env PLAYWRIGHT_BROWSERS_PATH=/opt/getyak-browsers
                          --env TORMIE_LOCAL_CI_USE_INSTALLED_CHROMIUM=1)
+                # A controller may stage the approved shallow Git source for
+                # one exact label when HTTPS fetch from this worker is unstable.
+                source_mirror="/opt/getyak-ci/tormie-source/$3/source.git"
+                if [[ -d "$source_mirror" ]]; then
+                    [[ -f "$source_mirror/refs/heads/ci" && -f "$source_mirror/ci-system.conf" && ! -L "$source_mirror" ]]
+                    options+=(--volume "$source_mirror:/opt/getyak-source.git:ro"
+                              --env GIT_CONFIG_COUNT=2
+                              --env GIT_CONFIG_KEY_0=url.file:///opt/getyak-source.git.insteadOf
+                              --env GIT_CONFIG_VALUE_0=https://github.com/getyak/tormie
+                              --env GIT_CONFIG_KEY_1=protocol.file.allow
+                              --env GIT_CONFIG_VALUE_1=always
+                              --env GIT_CONFIG_SYSTEM=/opt/getyak-source.git/ci-system.conf)
+                fi
                 ;;
             *) exit 2 ;;
         esac
