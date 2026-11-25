@@ -112,11 +112,14 @@ export function createDesktopWorkspace(options) {
     dialog?.remove();dialog=null;content=null;controllerKey=null;owner='';
     options.onViewChange?.(null);await pending;
     const committed=token===generation&&!dialog&&closingOwner===fingerprint(getIdentity());
-    if(committed&&restoreFocus&&document.activeElement===document.body)(restore?.isConnected?restore:restoreID?document.getElementById(restoreID):null)?.focus({preventScroll:true});
+    if(committed&&restoreFocus&&document.activeElement===document.body){
+      const destination=typeof restore==='function'?restore():restore?.isConnected?restore:restoreID?document.getElementById(restoreID):null;
+      destination?.focus({preventScroll:true});
+    }
     return committed;
   }
 
-  async function open(next,{navigationOpener,...detail}={}) {
+  async function open(next,{resolveOpener,...detail}={}) {
     if(closed)return;
     const identity=getIdentity();if(!identity)throw new Error('Sign in to open your shared workspace.');
     const expected=fingerprint(identity);
@@ -136,9 +139,9 @@ export function createDesktopWorkspace(options) {
       if(token!==generation||expected!==fingerprint(getIdentity()))return;
     }
     await loadWorkspaceStyles();if(token!==generation||expected!==fingerprint(getIdentity()))return;
-    if(navigationOpener?.isConnected)opener=navigationOpener;
+    if(resolveOpener)opener=resolveOpener;
     if(!dialog){
-      if(!navigationOpener?.isConnected)opener=detail.card?document.querySelector('[data-card-menu="'+CSS.escape(detail.card.record_id)+'"]')||document.activeElement:document.activeElement;
+      if(!resolveOpener)opener=detail.card?document.querySelector('[data-card-menu="'+CSS.escape(detail.card.record_id)+'"]')||document.activeElement:document.activeElement;
       owner=expected;
       dialog=document.createElement('dialog');dialog.className='desktop-workspace-dialog';dialog.dataset.workspaceNavigation=options.hostNavigation?'host':'local';
       dialog.innerHTML='<header class="desktop-workspace-heading"><strong data-workspace-title>Tormie</strong><nav aria-label="Account workspace"></nav><button type="button" data-workspace-more hidden>More settings</button><button type="button" data-workspace-signout hidden>Sign out</button><button type="button" data-workspace-close aria-label="Close workspace">Close</button></header><main class="desktop-workspace-content"></main>';
@@ -187,7 +190,12 @@ export function createDesktopWorkspace(options) {
       onOriginal:source=>open('records',{source}).catch(showError),
       onReference:source=>reference(source,identity),
       onConversation:(agentID,agent)=>open('conversation',{agentID,agentName:agent?.name}).catch(showError),onAgentSpace:openInspector,onPreviousConversation:async agent=>{const conversation=await open('conversation');if(!conversation||conversation!==controller||expected!==fingerprint(getIdentity()))return;const current=generation;const opened=await openInspector({agentID:agent.id});if(opened&&current===generation&&conversation===controller)await previousConversation(agent);},
-      onNavigate:(page,detail)=>open(page==='chat'?'conversation':page,detail).catch(showError)};
+      onNavigate:(page,detail)=>{
+        const next=page==='chat'?'conversation':page;
+        return next==='conversation'&&detail?.quoteFromResult&&options.onContinueInConversation
+          ? options.onContinueInConversation(detail)
+          : open(next,detail).catch(showError);
+      }};
     if(!controller){
       let module,create;
       if(next==='capture'||next==='annotation'){module=await import('./capture-workspace.mjs');create=module.createCaptureWorkspace;}
