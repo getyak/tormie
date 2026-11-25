@@ -34,9 +34,11 @@ async function startWorkspace() {
 }
 
 function showStartupFailure() {
-  document.body.replaceChildren(startup);
-  startup.querySelector('[data-startup-status]').textContent = 'Tormie could not load. Try opening it again.';
-  startup.querySelector('[data-startup-status]').dataset.failed = 'true';
+  if (!startup.isConnected) document.body.replaceChildren(startup);
+  const status = startup.querySelector('[data-startup-status]');
+  if (status.dataset.failed) return;
+  status.textContent = 'Tormie could not load. Try opening it again.';
+  status.dataset.failed = 'true';
   startup.querySelector('[data-startup-retry]').hidden = false;
 }
 startWorkspace().catch(showStartupFailure);

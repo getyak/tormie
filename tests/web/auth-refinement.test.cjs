@@ -367,6 +367,7 @@ test('the HTML opening screen survives a held stylesheet and offers a safe retry
   assert.equal(await retry.isVisible(), false);
   await page.clock.fastForward(10_000);
   await retry.waitFor();
+  assert.equal(await page.locator('#startup-screen').getByRole('status').innerText(), 'Tormie is still taking longer than expected. You can retry.');
   await reload;
   await retry.click();
   release();
@@ -378,8 +379,9 @@ test('a failed bootstrap script leaves an actionable first screen', async t => {
   const { page } = await signIn(t);
   await page.route('**/boot.js', route => route.abort(), { times: 1 });
   await page.reload();
-  await page.getByText('Opening Tormie…', { exact: true }).waitFor();
-  await page.getByText('Tormie could not load. Try opening it again.', { exact: true }).waitFor();
+  const screen = page.locator('#startup-screen');
+  await screen.getByRole('status').filter({ hasText: /^Tormie could not load\. Try opening it again\.$/ }).waitFor();
+  assert.equal(await screen.getByText('Opening Tormie…', { exact: true }).count(), 0);
   await page.getByRole('link', { name: 'Retry', exact: true }).click();
   await page.locator('#authForm').waitFor();
 });
@@ -426,7 +428,11 @@ for (const endpoint of ['config', 'auth/session']) test(`held ${endpoint} boot i
   await page.reload({ waitUntil: 'domcontentloaded' });
   await requestStarted;
   assert.equal(await page.getByRole('button', { name: 'Cancel opening Tormie', exact: true }).isEnabled(), true);
-  await page.clock.fastForward(20_001);
+  await page.clock.fastForward(10_001);
+  const liveStatus = page.getByRole('status').filter({ hasText: 'This is taking longer than expected.' });
+  await liveStatus.waitFor();
+  assert.equal(await liveStatus.evaluate(node => !!node.closest('[aria-busy=true]')), false);
+  await page.clock.fastForward(10_000);
   await page.getByRole('button', { name: 'Try again', exact: true }).waitFor();
   assert.match(await page.getByRole('alert').textContent(), /not confirmed|did not respond/i);
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
