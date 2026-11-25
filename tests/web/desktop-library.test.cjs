@@ -48,8 +48,10 @@ test('Notes filters survive Library and each surface clears only its own search'
  await page.locator('#sidebar-nav-tags').click();
  const directory=page.getByRole('region',{name:'Tag directory'});
  await directory.getByRole('searchbox',{name:'Find a tag'}).fill('field');
- await directory.getByRole('button',{name:'#Field, 2 notes',exact:true}).click();
+ const fieldTag=directory.getByRole('button',{name:'#Field, 2 notes',exact:true});
+ await fieldTag.press('Enter');
  await page.getByText('Notes tagged #Field · 2 notes',{exact:true}).waitFor();
+ assert.equal(await fieldTag.evaluate(button=>button===document.activeElement),true);
  await noteSearch.fill('Synthetic first');
  await page.getByText('Notes tagged #Field · 1 matching note',{exact:true}).waitFor();
  await openLibrary(page);
@@ -64,7 +66,8 @@ test('Notes filters survive Library and each surface clears only its own search'
  assert.equal(await librarySearch.inputValue(),'');
  await page.locator('#sidebar-nav-records').click();
  await page.getByText('Notes tagged #Field · 1 matching note',{exact:true}).waitFor();
- await page.getByRole('button',{name:'Clear tag filter',exact:true}).click();
+ await page.getByRole('button',{name:'Clear tag filter',exact:true}).press('Enter');
+ assert.equal(await noteSearch.evaluate(input=>input===document.activeElement),true);
  assert.equal(await noteSearch.inputValue(),'Synthetic first');
  await notes.getByText('Synthetic first untagged observation',{exact:true}).waitFor();
  await directory.getByRole('button',{name:'#Field, 2 notes',exact:true}).click();
