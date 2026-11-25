@@ -47,7 +47,8 @@ for(const engine of [chromium,webkit]){
   assert.equal(await f.page.locator('[data-inspect-agent]').filter({hasText:'Synthetic acceptance Agent'}).count(),1);
   assert.equal(await f.page.locator('[data-inspect-agent]').filter({hasText:'Codex'}).count(),2);
   await f.page.getByRole('button',{name:'Continue with Pi',exact:true}).click();
-  await f.page.locator('[data-workspace-kind=conversation]').waitFor();
+  const conversation=f.page.locator('[data-workspace-kind=conversation][aria-busy=false]');
+  await conversation.locator('.conversation-composer textarea').waitFor();
  });
 
  test(`${engine.name()}: both Conversations entrances preserve the Notes scope and active conversation draft`,async t=>{
