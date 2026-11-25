@@ -47,15 +47,89 @@ for(const engine of [chromium,webkit]){
   assert.equal(await f.page.locator('[data-inspect-agent]').filter({hasText:'Synthetic acceptance Agent'}).count(),1);
   assert.equal(await f.page.locator('[data-inspect-agent]').filter({hasText:'Codex'}).count(),2);
   await f.page.getByRole('button',{name:'Continue with Pi',exact:true}).click();
-  await f.page.locator('[data-workspace-kind=conversation]').waitFor();
+  const conversation=f.page.locator('[data-workspace-kind=conversation][aria-busy=false]');
+  await conversation.locator('.conversation-composer textarea').waitFor();
  });
 
- test(`${engine.name()}: cold navigation keeps the opening screen until imported desktop styles load`,async t=>{
+ test(`${engine.name()}: both Conversations entrances preserve the Notes scope and active conversation draft`,async t=>{
+  const f=await fixture(t,engine);await f.ready();
+  const {page,app,user}=f;
+  for(let index=0;index<30;index++)app.store.createRecord(user.id,{text:`Synthetic navigation note ${index} #Navigation`},randomUUID());
+  const response=await page.request.post(f.origin+'/api/v1/conversations',{
+   data:{title:'Synthetic navigation topic',sources:[]},
+   headers:{'Idempotency-Key':randomUUID(),'X-Tormie-User-ID':user.id},
+  });
+  assert.equal(response.status(),201,await response.text());
+  const {conversation:topic}=await response.json();
+  app.store.createMessage(user.id,{conversation_id:topic.id,text:'Synthetic previous message'},randomUUID());
+  const sidebar=page.locator('#sidebar-nav-conversation');
+  const search=page.getByRole('searchbox',{name:'Search your records'});
+  const feed=page.getByRole('region',{name:'Saved notes'});
+  await search.fill('Synthetic navigation note');
+  await feed.getByText('Synthetic navigation note 29',{exact:false}).waitFor();
+  await page.locator('[data-record-tag]').first().click();
+  await page.getByRole('button',{name:'Clear tag filter'}).waitFor();
+  await page.setViewportSize({width:1920,height:1072});
+  await feed.getByText('Synthetic navigation note 29',{exact:false}).waitFor();
+  const scroll=await feed.evaluate(node=>{
+   node.scrollTop=600;
+   return node.scrollTop;
+  });
+  assert.ok(scroll>300,'the loaded tag scope has a real reading position to restore');
+  const writes=[];
+  page.on('request',request=>{if(request.method()==='POST'&&/\/(conversations|messages)$/.test(new URL(request.url()).pathname))writes.push(request.url());});
+
+  await sidebar.click();
+  const dialog=page.locator('.web-conversations-page[open]');
+  await dialog.waitFor();
+  assert.equal(await sidebar.getAttribute('aria-current'),'page');
+  await dialog.getByRole('heading',{name:topic.title,exact:true}).waitFor();
+  const draft=dialog.locator('.conversation-composer textarea');
+  await draft.fill('Synthetic unsent draft 中文');
+  await page.locator('#sidebar-nav-records').click();
+  await feed.waitFor();
+  assert.equal(await search.inputValue(),'Synthetic navigation note');
+  assert.equal(await page.getByRole('button',{name:'Clear tag filter'}).isVisible(),true);
+  assert.equal(await feed.evaluate(node=>node.scrollTop),scroll);
+  assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'page');
+  await page.locator('#sidebar-more-toggle').click();
+  await page.getByRole('menuitem',{name:'Conversations',exact:true}).click();
+  await dialog.getByRole('heading',{name:topic.title,exact:true}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic unsent draft 中文');
+  assert.equal(await sidebar.getAttribute('aria-current'),'page');
+  assert.deepEqual(writes,[]);
+ });
+
+ for(const draftFormat of ['current','legacy'])test(`${engine.name()}: new activity cannot displace a ${draftFormat} unsent daily draft`,async t=>{
+  const f=await fixture(t,engine);await f.ready();
+  const {page,app,user}=f;
+  const daily=app.store.primaryConversation(user.id);
+  await page.evaluate(async({userID,conversationID})=>{
+   const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+   const storage=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:userID,generation:1})});
+   await storage.save('account-conversation:'+conversationID,{text:'Synthetic legacy daily draft'});
+   await storage.close();
+  },{userID:user.id,conversationID:draftFormat==='legacy'?'tormie':daily.id});
+  const response=await page.request.post(f.origin+'/api/v1/conversations',{
+   data:{title:'Synthetic newer topic',sources:[]},
+   headers:{'Idempotency-Key':randomUUID(),'X-Tormie-User-ID':user.id},
+  });
+  assert.equal(response.status(),201,await response.text());
+  const {conversation}=await response.json();
+  app.store.createMessage(user.id,{conversation_id:conversation.id,text:'Synthetic remote activity'},randomUUID());
+  await agent(page);
+  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic legacy daily draft');
+ });
+
+ test(`${engine.name()}: cold navigation stays usable while imported desktop styles load`,async t=>{
   const held=gate(),release=gate();t.after(()=>release.release());
   const f=await fixture(t,engine,{before:async page=>page.route('**/desktop-application-base.css',async route=>{held.release();await release.promise;await route.continue();})});
   await held.promise;await paint(f.page);
   assert.equal(await f.page.locator('[data-desktop-application]').count(),0,'unstyled workspace must not be exposed');
-  assert.equal(await f.page.locator('#application.app-loading').isVisible(),true);
+  // If sign-in wins the capabilities race, the verified legacy editor stays
+  // available while the richer desktop surface finishes loading.
+  const usable=f.page.locator('#application.app-loading:visible, #workspace #captureInput:visible');
+  await usable.first().waitFor();
   release.release();await f.ready();assert.equal(await f.page.locator('.shell.desktop-surface').isVisible(),true);
  });
  test(`${engine.name()}: a failed imported stylesheet has a recoverable opening state`,async t=>{
@@ -88,10 +162,10 @@ for(const engine of [chromium,webkit]){
  });
  test(`${engine.name()}: reopening a conversation ignores the old directory failure`,async t=>{
   const held=gate(),release=gate();let first=true;t.after(()=>release.release());const f=await fixture(t,engine);await f.ready();
-  await f.page.route('**/api/v1/conversations?**',async route=>{if(!first){await route.continue();return;}first=false;held.release();await release.promise;await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:{code:'synthetic_stale_directory',message:'Synthetic superseded directory failed'}})});});
+  await f.page.route('**/api/v1/conversations?**',async route=>{if(!first||new URL(route.request().url()).searchParams.get('limit')!=='30'){await route.continue();return;}first=false;held.release();await release.promise;await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:{code:'synthetic_stale_directory',message:'Synthetic superseded directory failed'}})});});
   await f.page.locator('#sidebar-nav-conversation').click();await held.promise;await f.page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await f.page.locator('.conversation-composer textarea').evaluate(node=>window.previousComposer=node);
   await f.page.locator('#sidebar-nav-conversation').click();await f.page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')&&document.querySelector('.conversation-composer textarea')!==window.previousComposer);await f.page.getByRole('searchbox',{name:'Search conversations',exact:true}).waitFor();
-  const response=f.page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/conversations'&&r.status()===503);release.release();await (await response).finished();await paint(f.page);
+  const response=f.page.waitForResponse(r=>new URL(r.url()).searchParams.get('limit')==='30'&&r.status()===503);release.release();await (await response).finished();await paint(f.page);
   assert.equal(await f.page.locator('.discussion-workspace>[role=status]').textContent(),'');
  });
  test(`${engine.name()}: an obsolete Previous conversation cannot reopen Agents over Settings`,async t=>{

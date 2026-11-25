@@ -135,6 +135,7 @@ test('a real cookie replacement cannot send a stale tab’s queued original into
   await second.getByText('Synthetic account A original.', { exact: true }).waitFor();
   await f.cookieLogin(f.b); await second.reload();
   await second.getByText('Synthetic account B original.', { exact: true }).waitFor();
+  await f.page.locator('#captureForm .capture-more-tools summary').click();
   await f.page.getByRole('button',{name:'Markdown source',exact:true}).click();await f.page.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('Synthetic A-only queued original.');await f.page.locator('[data-capture-save]').click();
   await f.page.locator('#authForm').waitFor();
   assert.equal(f.app.store.listRecords(f.b.id, {}).total, 1);
