@@ -7,7 +7,7 @@
 .account-conversation button,.account-conversation a{overflow-wrap:anywhere}
 .account-conversation button{font:inherit;font-size:13px;line-height:1.5;border:1px solid transparent;background:transparent;color:var(--action,#375a4b);padding:7px 10px;border-radius:8px;cursor:pointer}
 .account-conversation button:hover{background:var(--action-surface,#eef3ef)}
-.account-conversation button:disabled{opacity:.5;cursor:default}
+.account-conversation button:disabled,.account-conversation [data-run-action][aria-disabled="true"]{opacity:.5;cursor:default}
 .account-conversation :focus-visible{outline:2px solid var(--action,#375a4b);outline-offset:2px}
 .account-conversation .solid-button{background:#375a4b;color:#fff;border-color:#375a4b;min-height:40px;padding:8px 20px}
 .conversation-selection{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px 12px;font-size:12px;color:#66736b}
