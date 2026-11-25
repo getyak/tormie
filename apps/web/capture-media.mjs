@@ -493,7 +493,8 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     root.append(list);
     // Keep keyboard focus on the same original action across progress updates.
     if (focused) {
-      const matching=[...root.querySelectorAll('[data-focus-key]')].find(node=>node.dataset.focusKey===focused);
+      const focusKey=focused==='start-recording'&&!idle?'cancel-recording':focused;
+      const matching=[...root.querySelectorAll('[data-focus-key]')].find(node=>node.dataset.focusKey===focusKey);
       const recordingEnded=toolStrip&&idle&&['finish-recording','cancel-recording'].includes(focused);
       (matching||(recordingEnded?buttons.find(node=>node.dataset.mediaAction===recordAction&&!node.disabled):null))?.focus({preventScroll:true});
     }
