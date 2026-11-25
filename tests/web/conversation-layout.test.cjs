@@ -137,9 +137,14 @@ for(const engine of [chromium,webkit]){
   const question='Could you find one idea worth keeping from these two notes?';
   const reply='Keep the concrete observation. You can turn it into a short note and revisit it later.';
   await message.fill(question);
-  await pane.getByRole('button',{name:'Send',exact:true}).click();
+  const send=pane.getByRole('button',{name:'Send',exact:true});
+  await send.focus();
+  await send.press('Enter');
   const outgoing=pane.locator('.message.user').filter({hasText:question});
-  await outgoing.waitFor();
+  await outgoing.waitFor().catch(async error=>{
+   const status=await pane.locator('.conversation-status').textContent();
+   throw Error(error.message+'\nSynthetic delivery status: '+status);
+  });
   await outgoing.getByText(/^(?:Note · v1|[1-9]\d* sources?)$/).waitFor();
   const sentId=await outgoing.getAttribute('data-message-id');
   const sent=app.store.db.prepare('SELECT conversation_id FROM messages WHERE id=?').get(sentId);
