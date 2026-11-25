@@ -600,8 +600,14 @@ test('editing the share copy updates the exported image without creating a note 
     };
   });
   const source = records[0].text;
+  // Finish the startup layout before hovering the row that owns the hidden action.
+  await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
   const trigger = page.locator('[data-desktop-share]');
   await page.locator('[data-record]').first().hover();
+  await page.waitForFunction(() => {
+    const button = document.querySelector('[data-desktop-share]');
+    return button && getComputedStyle(button).pointerEvents === 'auto';
+  });
   await trigger.click();
   const studio = page.locator('.share-studio'), editor = studio.getByRole('textbox', { name: 'Card text' });
   const share = studio.getByRole('button', { name: 'Share image', exact: true });

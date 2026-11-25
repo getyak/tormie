@@ -1,31 +1,44 @@
 'use strict';
-// Cache only the public application shell; authenticated API responses are never
-// intercepted. Offline identity and queued content require reauthentication.
+// Cache only the public application shell; authenticated responses stay on the network.
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
-// Synthetic records are available only through the deliberate demo entry point.
-async function startWorkspace() {
-  await import('./workspace-motion.mjs');
-if (new URLSearchParams(location.search).get('demo') === '1') {
-  document.body.classList.replace('booting', 'demo-ready');
-  const script = document.createElement('script');
-  script.src = './app.js';
-  document.body.append(script);
-} else {
-  document.body.replaceChildren();
-  document.body.className = 'connected-app';
-  import('./workspace.mjs').catch(() => {
-    const message = document.createElement('p');
-    message.className = 'boot-error';
-    message.textContent = 'Tormie could not open. Reload this page to try again.';
-    document.body.append(message);
-  });
+
+const startup = document.getElementById('startup-screen');
+async function loadOpeningStyles() {
+  const links = [...document.querySelectorAll('link[data-opening-style]')];
+  await Promise.all(links.map(link => new Promise((resolve, reject) => {
+    const failed = () => reject(new Error('Startup styles did not load.'));
+    if (link.dataset.startupFailed) failed();
+    else if (link.sheet) resolve();
+    else {
+      link.addEventListener('load', resolve, { once: true });
+      link.addEventListener('error', failed, { once: true });
+    }
+  })));
+  for (const link of links) link.media = 'all';
 }
 
+async function startWorkspace() {
+  await loadOpeningStyles();
+  if (new URLSearchParams(location.search).get('demo') === '1') {
+    await import('./workspace-motion.mjs');
+    const demo = document.getElementById('startup-demo');
+    document.body.replaceChildren(demo.content);
+    document.body.className = 'demo-ready';
+    const script = document.createElement('script');
+    script.src = './app.js';
+    script.onerror = showStartupFailure;
+    document.body.append(script);
+  } else {
+    await import('./workspace.mjs');
+  }
 }
-startWorkspace().catch(() => {
-  document.body.classList.remove('booting');
-  const message = document.createElement('p');
-  message.className = 'boot-error';
-  message.textContent = 'Tormie could not open. Reload this page to try again.';
-  document.body.replaceChildren(message);
-});
+
+function showStartupFailure() {
+  if (!startup.isConnected) document.body.replaceChildren(startup);
+  const status = startup.querySelector('[data-startup-status]');
+  if (status.dataset.failed) return;
+  status.textContent = 'Tormie could not load. Try opening it again.';
+  status.dataset.failed = 'true';
+  startup.querySelector('[data-startup-retry]').hidden = false;
+}
+startWorkspace().catch(showStartupFailure);

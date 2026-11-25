@@ -17,7 +17,7 @@ export class DesktopFeed{
   await this.load(false);
  }
  async next({retry=false}={}){if(this.state.loading||!this.state.hasMore||this.state.error&&!retry)return;await this.load(true);}
- async refresh(){if(this.state.loading||this.disposed||this.owner!==identityKey(this.getIdentity()))return;await this.load(false,true);}
+ async refresh({background=false}={}){if(this.state.loading||background&&this.state.error&&!this.state.pages||this.disposed||this.owner!==identityKey(this.getIdentity()))return;await this.load(false,true);}
  async load(append,refresh=false){
   if(!this.owner||this.disposed)return;
   const serial=++this.serial,owner=this.owner,identity=copy(this.getIdentity());this.abort?.abort();const abort=this.abort=new AbortController();
