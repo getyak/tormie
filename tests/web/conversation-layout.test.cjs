@@ -137,7 +137,8 @@ for(const engine of [chromium,webkit]){
   const question='Could you find one idea worth keeping from these two notes?';
   const reply='Keep the concrete observation. You can turn it into a short note and revisit it later.';
   await message.fill(question);
-  const send=pane.getByRole('button',{name:'Send',exact:true});
+  const send=pane.getByRole('button',{name:'Send',exact:true}).and(page.locator('button:enabled'));
+  await send.waitFor();
   await send.focus();
   await send.press('Enter');
   const outgoing=pane.locator('.message.user').filter({hasText:question});
