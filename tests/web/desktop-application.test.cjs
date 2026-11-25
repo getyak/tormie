@@ -42,6 +42,13 @@ test('desktop save distinguishes same-name Agent tasks and preserves a note afte
  assert.ok(saved);
  await page.getByRole('region',{name:'Saved notes'}).getByText('Synthetic save with reply',{exact:true}).waitFor();
  assert.equal(await picker.inputValue(),'');
+ await picker.selectOption(agents[1]);
+ await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Attachment only.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,1,255])});
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ await page.getByRole('status').filter({hasText:'No reply requested. Add note text to ask for a reply.'}).waitFor();
+ assert.equal(await page.getByText('Saved to your account.',{exact:true}).isVisible(),true);
+ assert.equal(records.some(record=>!record.text&&record.assets?.length===1),true);
+ assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,1);
 });
 
 test('AI note previews show readable words without exposing citation syntax or live links',async t=>{

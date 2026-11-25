@@ -18,13 +18,12 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
  let availableTags=[], selectedTags=[], pendingTags, tagsLoadedAt=0, tagQuery=null, tagIndex=0;
  let envelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};
  root.inert=true;
- root.innerHTML='<section id="captureForm" class="capture" aria-label="Capture a note"><div data-capture-editor></div><div data-capture-media></div><div class="capture-footer"><div class="capture-tools" role="group" aria-label="Note tools"></div><div class="desktop-capture-submit"><label class="desktop-capture-recipient"><span>After saving</span> <select aria-label="After saving"><option value="">Save only</option></select></label><button type="button" class="capture-save" data-capture-save disabled>Save</button></div></div><p data-capture-status role="status"></p><p data-capture-reply-status role="status" hidden></p></section>';
+ root.innerHTML='<section id="captureForm" class="capture" aria-label="Capture a note"><div data-capture-editor></div><div data-capture-media></div><div class="capture-footer"><div class="capture-tools" role="group" aria-label="Note tools"></div><div class="desktop-capture-submit"><label class="desktop-capture-recipient"><span>After saving</span> <select aria-label="After saving"><option value="">Save only</option></select></label><button type="button" class="capture-save" data-capture-save disabled>Save</button></div></div><p data-capture-status role="status"></p><p data-capture-reply-status role="status"></p></section>';
  const slot=root.querySelector('[data-capture-editor]'),mediaRoot=root.querySelector('[data-capture-media]'),tools=root.querySelector('.capture-tools'),select=root.querySelector('select'),save=root.querySelector('[data-capture-save]'),status=root.querySelector('[data-capture-status]');
  const replyStatus=root.querySelector('[data-capture-reply-status]');
  function announceReply(message,item){
   if(!web||!current()||item?.id!==latestSubmission)return;
   replyStatus.textContent=message;
-  replyStatus.hidden=!message;
  }
  const mediaTools=document.createElement('div');
  mediaTools.className='capture-media-tools';
@@ -147,7 +146,12 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
    const organization=event.receipt.organization;
    const label=organizationLabel(organization);
    announce(label?'Saved to your account. '+label:'Saved to your account.');onSaved(event.receipt.record,{organization});
-   if(event.item.askFeedback)announceReply('Reply in progress…',event.item);
+   if(event.item.askFeedback){
+    const message=event.item.stage==='transcription'?'A reply depends on transcription. Follow its progress on the saved note.':'Requesting a reply…';
+    announceReply(message,event.item);
+   }else if(!event.item.body.text.trim()&&event.item.feedbackAgents?.length){
+    announceReply('No reply requested. Add note text to ask for a reply.',event.item);
+   }
    if(event.item.body.meta?.desktop_discuss_agent)onDiscuss(event.receipt.record,event.item.body.meta.desktop_discuss_agent);
   }
   if(event.type==='failed'){
