@@ -14,7 +14,8 @@ export class SessionVault {
       child.stderr.on('data', () => {});
       child.stdin.on('error', () => {});
       child.on('error', () => { clearTimeout(timer); ended = true; reject(new Error('The secure session helper could not start.')); });
-      child.on('exit', code => {
+      // The helper can exit before Node has read the complete stdout reply.
+      child.on('close', code => {
         clearTimeout(timer); if (ended) return;
         if (code !== 0) { reject(new Error('The session could not be saved in the system Keychain.')); return; }
         try { const result = JSON.parse(output); result.ok ? resolve(result.value ?? null) : reject(new Error('The system Keychain could not complete this request.')); } catch { reject(new Error('The system Keychain returned an unreadable result.')); }
