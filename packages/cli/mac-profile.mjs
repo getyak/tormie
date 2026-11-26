@@ -1,24 +1,20 @@
 import {readFile,mkdir,open,unlink} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
-import {join,resolve,dirname} from 'node:path';
+import {join,dirname} from 'node:path';
 import {homedir} from 'node:os';
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
 import {createHash,randomUUID} from 'node:crypto';
 import {TormieClient,apiOrigin} from './client.mjs';
 import {CliError} from './catalog.mjs';
 import {KeychainVault,defaultVault} from './keychain.mjs';
+import {selectMacApp} from './installation.mjs';
 const scopes=['records:read','messages:read','space:read'];
-const exec=promisify(execFile),normal=value=>String(value??'').trim().toLowerCase();
+const normal=value=>String(value??'').trim().toLowerCase();
 const identity=(a,b)=>a?.id===b?.id&&normal(a?.email)&&normal(a.email)===normal(b?.email);
 const failure=(code,message,next,status=409)=>new CliError(code,message,next,status);
 const safe=value=>({connected:value?.state==='connected',stored:!!value,state:value?.state||'not_configured',...(value?{account:value.user,origin:value.origin,expires_at:value.expires_at,scopes:value.scopes||[]}:{} )});
-export async function readMacAccount(appPath=join(homedir(),'Applications/Tormie.app'),{baseUrl}={}){
- const app=resolve(appPath),resources=join(app,'Contents/Resources');
+export async function readMacAccount(appPath,{baseUrl}={}){
+ const app=await selectMacApp(appPath),resources=join(app,'Contents/Resources');
  try{
-  await exec('/usr/bin/codesign',['--verify','--deep','--strict',app],{timeout:15000,maxBuffer:8192});
-  const id=await exec('/usr/bin/plutil',['-extract','CFBundleIdentifier','raw','-o','-',join(app,'Contents/Info.plist')],{timeout:5000,maxBuffer:1024});
-  if(id.stdout.trim()!=='com.cubxxw.tormie.pi-prototype')throw Error();
   const packaged=JSON.parse(await readFile(join(resources,'runtime.json'),'utf8'));
   const preserved=await new KeychainVault().operation('app-settings');
   const runtime={...packaged,...preserved};
@@ -46,9 +42,14 @@ export class MacProfile {
  async appProof(path,options={}){
   const app=await this.readApp(path,options);
   if(apiOrigin(app.origin)!==app.origin||!app.token?.startsWith('tms_')||!identity(app.user,{id:app.user?.id,email:app.verifiedEmail})||!(Date.parse(app.expiresAt)>Date.now()))throw failure('workspace_mismatch','The saved Mac identity could not be verified.','Sign in to the intended Mac account first.');
+  if((options.baseUrl && apiOrigin(options.baseUrl)!==app.origin) ||
+     (options.expectedUserId && options.expectedUserId!==app.user.id) ||
+     (options.expectedEmail && normal(options.expectedEmail)!==normal(app.user.email))){
+   throw failure('workspace_mismatch','The requested account differs from the verified Mac account.','Check the expected account before connecting.');
+  }
   const client=new TormieClient({baseUrl:app.origin,token:app.token,expectedUserId:app.user.id});
   const current=await client.session();
-  if(!identity(app.user,current.user)||options.expectedUserId&&options.expectedUserId!==current.user.id||options.expectedEmail&&normal(options.expectedEmail)!==normal(current.user.email))throw failure('workspace_mismatch','The requested account differs from the verified Mac account.','Check the expected account before connecting.');
+  if(!identity(app.user,current.user))throw failure('workspace_mismatch','The requested account differs from the verified Mac account.','Check the expected account before connecting.');
   return {client,user:current.user,origin:app.origin,appPath:app.appPath||path};
  }
  async verify(profile){
@@ -95,7 +96,15 @@ export class MacProfile {
  });}
  async disconnect(){return this.locked(async()=>{
   const profile=await this.stored();if(!profile)return {local_cleared:true,revoked:true};
-  let revoked=false;try{const proof=await this.appProof(profile.app_path,{baseUrl:profile.origin,expectedUserId:profile.user.id,expectedEmail:profile.user.email});revoked=await this.revoke(proof,profile);}catch{/* Do not revoke through a different or unavailable account. */}
+  let revoked=false;
+  try {
+   const expected={baseUrl:profile.origin,expectedUserId:profile.user.id,expectedEmail:profile.user.email};
+   const proof=await this.appProof(profile.app_path,expected).catch(error=>{
+    if(profile.app_path && error.code==='mac_app_missing')return this.appProof(undefined,expected);
+    throw error;
+   });
+   revoked=await this.revoke(proof,profile);
+  } catch { /* Do not revoke through a different or unavailable account. */ }
   if(revoked)await this.vault.clear();else{const {token,...pending}=profile;await this.vault.save({...pending,state:'revocation_pending'});}
   return {local_cleared:true,revoked,...(!revoked?{next_action:'Server revocation is unconfirmed; retry auth disconnect with the same signed-in Mac account before reconnecting.'}:{})};
  });}

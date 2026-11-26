@@ -23,6 +23,8 @@ const types = {
   html: 'text/html; charset=utf-8',
   xml: 'application/rss+xml; charset=utf-8',
   zip: 'application/zip',
+  pkg: 'application/vnd.apple.installer+xml',
+  dmg: 'application/x-apple-diskimage',
 };
 
 createServer(async (request, response) => {
@@ -33,7 +35,7 @@ createServer(async (request, response) => {
   // Accept the same paths with or without a reverse proxy's mount prefix.
   const path = request.url.split('?')[0].replace(/^\/tormie-mac(?=\/|$)/, '');
   const name = path === '/' || path === '' ? 'index.html' : path.slice(1);
-  if (!/^(?:index\.html|appcast\.xml|Tormie-\d+(?:\.\d+){1,3}-\d+-arm64\.zip)$/.test(name)) {
+  if (!/^(?:index\.html|appcast\.xml|Tormie-\d+(?:\.\d+){1,3}-\d+-arm64\.(?:zip|pkg|dmg))$/.test(name)) {
     response.writeHead(404).end();
     return;
   }
@@ -46,10 +48,11 @@ createServer(async (request, response) => {
       return;
     }
     const type = name.split('.').at(-1);
+    const artifact = ['zip', 'pkg', 'dmg'].includes(type);
     const etag = `"${info.ino}-${info.size}-${info.mtimeMs}"`;
     const headers = {
       'Content-Type': types[type],
-      'Cache-Control': type === 'zip' ? 'private, max-age=31536000, immutable' : 'no-cache',
+      'Cache-Control': artifact ? 'private, max-age=31536000, immutable' : 'no-cache',
       'X-Content-Type-Options': 'nosniff',
       ETag: etag,
     };
@@ -57,14 +60,14 @@ createServer(async (request, response) => {
       response.writeHead(304, headers).end();
       return;
     }
-    const wantsRange = type === 'zip' && request.headers.range &&
+    const wantsRange = artifact && request.headers.range &&
       (!request.headers['if-range'] || request.headers['if-range'] === etag);
     const range = wantsRange ? selectRange(request.headers.range, info.size) : null;
     if (wantsRange && !range) {
       response.writeHead(416, { 'Content-Range': `bytes */${info.size}` }).end();
       return;
     }
-    if (type === 'zip') headers['Accept-Ranges'] = 'bytes';
+    if (artifact) headers['Accept-Ranges'] = 'bytes';
     if (range) headers['Content-Range'] = `bytes ${range.start}-${range.end}/${info.size}`;
     headers['Content-Length'] = range ? range.end - range.start + 1 : info.size;
     response.writeHead(range ? 206 : 200, headers);

@@ -162,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         windowRoot.submenu = windowMenu; main.addItem(windowRoot)
         let helpRoot=NSMenuItem();helpRoot.title="Help"
         help.addItem(withTitle:"Welcome to Tormie",action:#selector(replayWelcome),keyEquivalent:"")
+        help.addItem(withTitle:"Install Command Line Tool…",action:#selector(installTerminalCommand),keyEquivalent:"")
         help.addItem(withTitle:"Prepare for Reinstall…",action:#selector(prepareReinstall),keyEquivalent:"")
         helpRoot.submenu=help;main.addItem(helpRoot)
         NSApp.mainMenu = main; NSApp.windowsMenu = windowMenu

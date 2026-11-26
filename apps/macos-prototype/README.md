@@ -113,9 +113,23 @@ See [interaction and visual contract](DESIGN.md) and the official [Pi RPC refere
 
 ## Note questions and the bundled CLI
 
-The Mac app bundles `Contents/MacOS/tormie`, its Node runtime, native Keychain helper and portable `Resources/cli/skills/tormie-cli/SKILL.md`. It runs outside the repository without a shell-installed Node. A symlink from a directory on PATH may point to the bundled command. The normal source installer also rebuilds the native helper before linking commands.
+The Mac installer puts Tormie in `/Applications` and registers `/usr/local/bin/tormie`. The command runs with the app’s Node runtime and Keychain helper, including before the first launch or sign-in. Sparkle updates the app and CLI together.
+
+If an earlier preview is installed in `~/Applications`, quit that copy and open `/Applications/Tormie.app`. Use **Help → Install Command Line Tool…** to switch a user link pointing to the earlier signed app. The same menu installs the command in `~/.local/bin` for Finder and disk image installs. Add that directory to your shell’s PATH if needed. Run `/usr/local/bin/tormie doctor --json` to inspect a system install when another command takes precedence.
+
+If the package detects custom runtime settings in an older system app, quit Tormie and open the signed ZIP from the same release first. This transfers the old settings before replacement. If both Applications folders have a copy, move the user copy out of `~/Applications` so the ZIP handoff can update the system copy. Check that it opens the intended desk before retrying the package.
+
+Use **Help → Prepare for Reinstall…** to remove the app and its managed command while keeping the local desk. macOS asks for an administrator when removing a system installation. The CLI account link has its own lifetime. Run `tormie auth disconnect` before removal if you want to revoke it immediately.
+
+### Build a distribution release
+
+Run `python3 scripts/release/macos.py --app PATH/TO/Tormie.app --output RELEASE_DIR` on the signing Mac. The release contains a signed and stapled `.pkg`, the Sparkle `.zip`, and a receipt with each artifact’s digest and notarization ID. Stage both with `scripts/release/macos/prepare_appcast.py` and use the updated `serve_preview.mjs` to serve the installer. The download page uses the package, while the signed appcast points to the ZIP. A separately built `--image-only` release can be included with `--dmg-release`.
+
+The signing keychain must contain valid **Developer ID Application** and **Developer ID Installer** identities for the same Tormie team, each with its private key. Check the installer identity with `security find-identity -v -p basic`. The Apple Developer Account Holder can install an existing same-team signing identity or issue a new Developer ID Installer certificate from a CSR generated on the signing Mac. Import the resulting certificate into the keychain that owns the CSR’s private key. The release also needs the existing notary service credential. [Apple Developer ID certificates](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) · [Create a CSR](https://developer.apple.com/help/account/certificates/create-a-certificate-signing-request)
 
 ```sh
+tormie --version
+tormie doctor --json
 tormie help
 tormie auth connect --expected-email <intended-signed-in-account>
 tormie auth status

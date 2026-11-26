@@ -1,4 +1,4 @@
-import {mkdir,readdir,copyFile,symlink,writeFile,chmod,access,lstat,readlink} from 'node:fs/promises';
+import {mkdir,readdir,copyFile,symlink,writeFile,chmod,access,lstat,readlink,readFile,unlink} from 'node:fs/promises';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {join,resolve} from 'node:path';
 import {execFile} from 'node:child_process';
@@ -20,7 +20,8 @@ export async function packageMacCli(bundle,{compileVault=compileMacVault}={}){
  await compileVault(join(root,'packages/cli/TormieCliVault.swift'),join(destination,'packages/cli/TormieCliVault'));
  await mkdir(join(contents,'packages/knowledge'),{recursive:true});for(const file of ['retrieval-guidance.mjs','library-stats.mjs'])await copyFile(join(root,'packages/knowledge',file),join(contents,'packages/knowledge',file));
  await mkdir(join(contents,'MacOS'),{recursive:true});const entry=join(contents,'MacOS/tormie');
- await writeFile(entry,`#!/bin/sh
+ const script=join(destination,'tormie'),scriptTarget='../Resources/cli/tormie';
+ const launcher=`#!/bin/sh
 set -eu
 entry="$0"
 count=0
@@ -30,9 +31,22 @@ while [ -L "$entry" ]; do
  target="$(/usr/bin/readlink "$entry")"
  case "$target" in /*) entry="$target" ;; *) entry="$parent/$target" ;; esac
 done
-contents="$(CDPATH= cd "$(/usr/bin/dirname "$entry")/.." && pwd -P)"
+contents="$(CDPATH= cd "$(/usr/bin/dirname "$entry")/../.." && pwd -P)"
 exec "$contents/Resources/runtime/node" "$contents/Resources/cli/packages/cli/index.mjs" "$@"
-`);await chmod(entry,0o755);
+`;
+ await writeFile(script,launcher);await chmod(script,0o755);
+ try {
+  await symlink(scriptTarget,entry);
+ } catch(error) {
+  if(error.code!=='EEXIST')throw error;
+  const existing=await lstat(entry);
+  const alreadyLinked=existing.isSymbolicLink()&&await readlink(entry)===scriptTarget;
+  if(!alreadyLinked) {
+   if(!existing.isFile()||await readFile(entry,'utf8')!==launcher.replace('/../.."','/.."'))throw error;
+   // A previously generated development bundle can be rebuilt in place.
+   await unlink(entry);await symlink(scriptTarget,entry);
+  }
+ }
  return {entry,credentials:'not_configured',runtime:'bundled',source:'bundled CLI and shared knowledge contracts'};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)console.log(JSON.stringify(await packageMacCli(process.argv[2])));
