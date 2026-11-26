@@ -307,9 +307,12 @@ async function sendInsightDraft(thread){
  try{
   const result=await api('records/'+thread.recordId+'/invite',{agentId:recipient.id,expectedVersion:thread.recordVersion,text:submitted,receipt});
   if(owner!==cardOwner())return;
+  const writer=writerKey(thread.id,0);
+  await replyDraftWrites.get(writer)?.writing;
+  if(owner!==cardOwner())return;
   const draft=replyDrafts.get(draftKey(thread.id));
   const unchanged=!draft||draft.text===submitted&&JSON.stringify(draft.envelope)===JSON.stringify(envelope);
-  if(unchanged){replyDrafts.delete(draftKey(thread.id));if(native)await accountWorkspace().voiceDrafts.remove('mac-'+thread.id);}
+  if(unchanged){replyDrafts.delete(draftKey(thread.id));replyDraftWrites.delete(writer);if(native)await accountWorkspace().voiceDrafts.remove('mac-'+thread.id);}
   if(owner!==cardOwner())return;
   const viewing=app.insightDraft===thread&&!app.hideInspector;
   app.state=result.state;
@@ -419,25 +422,32 @@ const sidebarLayout=createSidebarLayout({getIdentity:cardOwner});
 const captureLayout=createCaptureLayout({getIdentity:cardOwner});
 const discussionLayout=createDiscussionLayout({getIdentity:cardOwner,onClose:closeDiscussion,isComposing:()=>composing});
 let closingLocalDiscussion=null;
-const localDiscussionIsClosing=()=>closingLocalDiscussion?.owner===cardOwner()&&
-  app.page==='records'&&closingLocalDiscussion.recordID===app.selectedRecord;
 function closeDiscussion(){
+  app.hideInspector=true;
+  render();
+  const opener=app.page==='conversations'
+    ? $('.directory-row[aria-current="true"]')||$('#directory-query')
+    : document.getElementById(app.discussionOpener);
+  if(opener?.getClientRects().length)opener.focus({preventScroll:true});
+  else captureEditor.focus();
+}
+function localDiscussionScope(){
+  const thread=currentThread();
+  return JSON.stringify([cardOwner(),app.page,app.selectedRecord,thread?.id,thread?.runtimeGeneration||0]);
+}
+const localDiscussionIsClosing=()=>closingLocalDiscussion?.pane.isConnected&&
+  closingLocalDiscussion.scope===localDiscussionScope();
+function closeDiscussionFromShortcut(pane){
   if(localDiscussionIsClosing())return;
-  const owner=cardOwner(),thread=currentThread(),recordID=app.selectedRecord;
+  const scope=localDiscussionScope(),thread=currentThread();
   const generation=thread?.runtimeGeneration||0;
   const draft=replyDraftWrites.get(writerKey(thread?.id,generation));
   const finish=()=>{
-    if(owner!==cardOwner()||app.page!=='records'||recordID!==app.selectedRecord||
-      thread?.id!==currentThread()?.id||generation!==(currentThread()?.runtimeGeneration||0))return;
-    app.hideInspector=true;
-    render();
-    const opener=document.getElementById(app.discussionOpener);
-    if(opener?.getClientRects().length)opener.focus({preventScroll:true});
-    else captureEditor.focus();
+    if(pane.isConnected&&scope===localDiscussionScope())closeDiscussion();
   };
   if(thread?.provisional&&draft?.pending&&!draft.writing)retainReply(thread,app.reply,app.replyEnvelope,generation);
   if(draft?.writing){
-    const closing={owner,recordID};
+    const closing={pane,scope};
     closingLocalDiscussion=closing;
     void draft.writing.then(()=>{
       if(!draft.pending&&!draft.conflict)finish();
@@ -464,7 +474,7 @@ if(native){
     if(!pane?.isConnected||!pane.getClientRects().length||pane.closest('[inert]')||app.modal)return;
     if(pane.matches(localDiscussion)){
       event.preventDefault();
-      if(!composing)closeDiscussion();
+      if(!composing)closeDiscussionFromShortcut(pane);
     }else if(pane.matches(accountDiscussion)&&!pane.dispatchEvent(new Event('tormie-close-discussion',{cancelable:true}))){
       event.preventDefault();
     }

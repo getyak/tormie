@@ -53,6 +53,21 @@ test('Mac Command-W keeps the AI pane visible when saving its draft fails',async
   assert.equal(await page.locator('.inspector').isVisible(),true);
 });
 
+test('Mac Command-W closes a discussion opened from the Conversations directory',async t=>{
+  const {page,state}=await fixture(t,webkit,{native:true});
+  state.threads[0].messages.unshift({role:'user',text:'Synthetic note discussion.',at:'2026-11-10T00:00:00Z'});
+  await page.evaluate(value=>window.emitSyntheticState(value),state);
+  await page.getByRole('button',{name:'More',exact:true}).click();
+  await page.getByRole('menuitem',{name:'Conversations',exact:true}).click();
+  const row=page.locator('.directory-row[data-id="earlier"]');
+  await row.click();
+  await page.locator('#reply').focus();
+  assert.equal(await commandW(page),true);
+  assert.equal(await page.locator('.inspector').count(),0);
+  assert.equal(await row.evaluate(node=>node===document.activeElement),true);
+  assert.equal(await commandW(page),false);
+});
+
 for(const engine of [chromium,webkit]){
   test(`${engine.name()}: notes and AI resize together, retain native draft through refresh, persist geometry`,async t=>{
     const {page,state,errors,mutations}=await fixture(t,engine);await open(page);
