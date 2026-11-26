@@ -52,18 +52,25 @@ export function mergeTags(metadata, inline) {
 
 export function tagCompletion(text, caret) {
   if (!Number.isInteger(caret) || caret < 0 || caret > text.length || !boundary(text[caret])) return null;
-  const match = text.slice(0, caret).match(/(?:^|\s|[([{])#([\p{L}\p{N}\p{M}_/-]{0,80})$/u);
+  const match = text.slice(0, caret).match(/#([\p{L}\p{N}\p{M}_/-]{0,80})$/u);
   if (!match) return null;
   const start = caret - match[1].length - 1;
+  if (!boundary(start ? text[start - 1] : undefined)) return null;
   const prefix = text.slice(0, start).match(/\S*$/u)[0];
   if (prefix.search(urlPattern) !== -1) return null;
   return { start, end: caret, query: match[1] };
 }
 
+export function recentTags(tags, limit = 6) {
+  return tags.filter(tag => typeof tag.last_used_at === 'string' && tag.last_used_at)
+    .sort((a, b) => b.last_used_at.localeCompare(a.last_used_at) || a.path.localeCompare(b.path))
+    .slice(0, limit);
+}
+
 export function rankTagCompletions(tags, query) {
   const fold = value => value.normalize('NFKC').toLowerCase();
   const needle = fold(query);
-  return tags.flatMap(tag => {
+  const matches = tags.flatMap(tag => {
     const path = tag?.path;
     if (typeof path !== 'string' || normalizeTag(path) !== path) return [];
     const name = fold(path.slice(1));
@@ -78,7 +85,10 @@ export function rankTagCompletions(tags, query) {
       else return [];
     }
     return [{ ...tag, rank }];
-  }).sort((a, b) => a.rank - b.rank || b.count - a.count || a.path.localeCompare(b.path)).slice(0, 6);
+  }).sort((a, b) => a.rank - b.rank || b.count - a.count || a.path.localeCompare(b.path));
+  if (needle) return matches.slice(0, 6);
+  const recent = recentTags(matches);
+  return recent.length ? recent : matches.slice(0, 6);
 }
 
 function oneTagEdit(a, b) {

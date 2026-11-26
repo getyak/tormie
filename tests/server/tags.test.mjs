@@ -106,12 +106,12 @@ test('tag catalog counts each record once per parent and never crosses owners or
   assert.equal(typeof store.listTags, 'function');
   const other = store.createUser('other-tags@example.invalid', 'synthetic-password');
   store.createRecord(user.id, { text: '#work/one #work/two' }, 'one');
-  store.createRecord(user.id, { text: '#work' }, 'two');
+  store.createRecord(user.id, { text: '#work', captured_at: '2026-11-26T01:00:00Z' }, 'two');
   const removed = store.createRecord(user.id, { text: '#gone' }, 'removed');
   store.db.prepare('UPDATE records SET deleted_at=? WHERE id=?').run(new Date().toISOString(), removed.id);
   store.createRecord(other.id, { text: '#secret' }, 'other');
   const catalog = store.listTags(user.id).tags;
-  assert.deepEqual(catalog.find(x => x.path === '#work'), { path: '#work', name: 'work', parent: null, count: 2, direct_count: 1, implicit: false });
+  assert.deepEqual(catalog.find(x => x.path === '#work'), { path: '#work', name: 'work', parent: null, count: 2, direct_count: 1, implicit: false, last_used_at: '2026-11-26T01:00:00.000Z' });
   assert.equal(catalog.find(x => x.path === '#work/one').parent, '#work');
   assert.ok(!catalog.some(x => x.path === '#gone' || x.path === '#secret'));
   assert.equal(store.listRecords(other.id, { tag: '#work' }).total, 0);

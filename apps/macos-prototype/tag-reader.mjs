@@ -54,7 +54,7 @@ export async function readTagCatalog(context) {
   }
   const ensure=guard(context),result=await context.account.signedInRequest('tags',{},context.epoch);ensure();
   if(!Array.isArray(result?.tags)||result.tags.some(tag=>!pathOK(tag.path)||!Number.isSafeInteger(tag.count)||tag.count<0))throw fail('The tag directory could not be read. Try again.');
-  return {tags:result.tags.map(tag=>({path:tag.path,name:tag.path.slice(tag.path.lastIndexOf('/')+1).replace(/^#/,''),parent:tag.path.includes('/')?tag.path.slice(0,tag.path.lastIndexOf('/')):null,count:tag.count}))};
+  return {tags:result.tags.map(tag=>({path:tag.path,name:tag.path.slice(tag.path.lastIndexOf('/')+1).replace(/^#/,''),parent:tag.path.includes('/')?tag.path.slice(0,tag.path.lastIndexOf('/')):null,count:tag.count,last_used_at:tag.last_used_at}))};
 }
 export async function readTagPage(context) {
   if(context.account.status==='demo')return examplePage(context);
