@@ -440,9 +440,12 @@ test('tag search starts with recent tags and Return confirms a new inline tag',a
  const recent=page.getByRole('group',{name:'Recent tags',exact:true});
  await recent.waitFor();
  assert.deepEqual(await recent.getByRole('button').allTextContents(),['#项目/计划','#Popular']);
- await page.getByRole('searchbox',{name:'Find a tag'}).fill('popular');
+ const search=page.getByRole('searchbox',{name:'Find a tag'});
+ await search.fill('popular');
  assert.equal(await recent.count(),0);
- await page.getByRole('searchbox',{name:'Find a tag'}).fill('');
+ await search.press('Enter');
+ await page.waitForFunction(()=>document.querySelector('[data-note-scope]')?.textContent.includes('Popular'));
+ await search.fill('');
  await recent.getByRole('button',{name:'#项目/计划',exact:true}).click();
  await page.waitForFunction(()=>document.querySelector('[data-note-scope]')?.textContent.includes('项目/计划'));
 });
