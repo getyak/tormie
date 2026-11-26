@@ -103,8 +103,11 @@ export function createDesktopWorkspace(options) {
   function disposeController(){const previous=controller;controller=null;historyAbort?.abort();historyAbort=null;inspector?.dispose();inspector=null;inspectorRoot=null;if(content)delete content.dataset.agentInspectorOpen;content?.replaceChildren();return previous?.dispose();}
   async function close(){
     const token=++generation,closingOwner=owner||fingerprint(getIdentity()),restore=opener,restoreID=opener?.id;
+    const closingDiscussion=source==='macos'&&dialog?.matches('.card-discussion-pane,.mac-conversation-detail')?dialog:null;
+    if(closingDiscussion)closingDiscussion.dataset.discussionClosing=String(token);
     try{await inspector?.prepareClose?.();await controller?.prepareClose?.();}
     catch(error){if(token===generation)showError(error);throw error;}
+    finally{if(closingDiscussion?.dataset.discussionClosing===String(token))delete closingDiscussion.dataset.discussionClosing;}
     if(token!==generation)return false;
     const restoreFocus = dialog?.contains(document.activeElement) || document.activeElement===document.body;
     const pending=disposeController();
@@ -113,7 +116,8 @@ export function createDesktopWorkspace(options) {
     options.onViewChange?.(null);await pending;
     const committed=token===generation&&!dialog&&closingOwner===fingerprint(getIdentity());
     if(committed&&restoreFocus&&document.activeElement===document.body){
-      const destination=typeof restore==='function'?restore():restore?.isConnected?restore:restoreID?document.getElementById(restoreID):null;
+      const destination=(typeof restore==='function'?restore():restore?.isConnected?restore:restoreID?document.getElementById(restoreID):null)
+        ||(closingDiscussion&&document.getElementById('sidebar-nav-records'));
       destination?.focus({preventScroll:true});
     }
     return committed;
@@ -149,6 +153,10 @@ export function createDesktopWorkspace(options) {
       const nav=dialog.querySelector('nav');
       for(const [value,label] of Object.entries(labels)){const button=document.createElement('button');button.type='button';button.dataset.workspacePage=value;button.textContent=label;button.addEventListener('click',()=>{if(value==='records' && options.onNotes)void close().then(committed=>committed&&options.onNotes()).catch(showError);else void open(value).catch(showError);});nav.append(button);}
       dialog.querySelector('[data-workspace-close]').addEventListener('click',()=>void close().catch(()=>{}));
+      if(source==='macos')dialog.addEventListener('tormie-close-discussion',event=>{
+        event.preventDefault();
+        if(!dialog.dataset.discussionClosing)void close().catch(()=>{});
+      });
       dialog.querySelector('[data-workspace-more]').addEventListener('click',async()=>{const committed=await close();if(committed)await onMoreSettings?.();});
       dialog.querySelector('[data-workspace-signout]').addEventListener('click',async()=>{const committed=await close();if(!committed)return;try{await onSignOut?.();}catch(error){await open('settings');showError(error);}});
       dialog.addEventListener('cancel',event=>{event.preventDefault();void close().catch(()=>{});});

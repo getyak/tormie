@@ -5,6 +5,54 @@ import {fixture} from './helpers/mac-surface.mjs';
 
 const open=page=>page.locator('#record-work-completed').click();
 const mode=page=>page.locator('.workspace').getAttribute('data-discussion-mode');
+const commandW=page=>page.evaluate(()=>!window.dispatchEvent(
+  new Event('tormie-command-w',{cancelable:true})
+));
+
+test('Mac Command-W closes only a selected AI pane and preserves its draft',async t=>{
+  const {page}=await fixture(t,webkit,{native:true});
+  const notes=page.getByRole('textbox',{name:'New record',exact:true});
+  const reply=page.locator('#reply');
+  const pane=page.locator('.inspector');
+  await open(page);
+  await reply.fill('Synthetic Command-W draft.');
+  await notes.focus();
+  assert.equal(await commandW(page),false);
+  assert.equal(await pane.isVisible(),true);
+  await reply.focus();
+  assert.equal(await commandW(page),true);
+  await pane.waitFor({state:'detached'});
+  assert.equal(await commandW(page),false);
+  await open(page);
+  assert.equal(await reply.inputValue(),'Synthetic Command-W draft.');
+  await pane.locator('.markdown p').first().click();
+  assert.equal(await commandW(page),true);
+  assert.equal(await pane.count(),0);
+});
+
+test('Mac Command-W keeps the AI pane visible when saving its draft fails',async t=>{
+  let release,started;
+  const waiting=new Promise(resolve=>{release=resolve;});
+  const began=new Promise(resolve=>{started=resolve;});
+  t.after(release);
+  const {page}=await fixture(t,webkit,{native:true,async saveReply(route){
+    started();
+    await waiting;
+    return route.fulfill({status:409,json:{error:'Synthetic draft save failed.'}});
+  }});
+  const reply=page.locator('#reply');
+  await open(page);
+  await reply.fill('Keep this synthetic draft open.');
+  await began;
+  assert.equal(await commandW(page),true);
+  await page.getByRole('textbox',{name:'New record',exact:true}).focus();
+  assert.equal(await commandW(page),true);
+  release();
+  await page.getByText('Synthetic draft save failed.',{exact:true}).waitFor();
+  assert.equal(await reply.inputValue(),'Keep this synthetic draft open.');
+  assert.equal(await page.locator('.inspector').isVisible(),true);
+});
+
 for(const engine of [chromium,webkit]){
   test(`${engine.name()}: notes and AI resize together, retain native draft through refresh, persist geometry`,async t=>{
     const {page,state,errors,mutations}=await fixture(t,engine);await open(page);

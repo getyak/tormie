@@ -50,10 +50,9 @@ const draftKey=(id,generation=0)=>JSON.stringify([id,generation]);
 const writerKey=(id,generation)=>JSON.stringify([cardOwner(),id,generation]);
 function retainReply(thread,text,envelope,generation){
  if(thread?.provisional){
-  const value={text,envelope:structuredClone(envelope)};
-  replyDrafts.set(draftKey(thread.id),value);
-  if(native&&app.state?.account?.status==='signed_in')void accountWorkspace().voiceDrafts.save('mac-'+thread.id,value).catch(error=>toast(error.message));
-  return;
+  replyDrafts.set(draftKey(thread.id),{text,envelope:structuredClone(envelope)});
+  if(app.state?.account?.status!=='signed_in')return;
+  generation=0;
  }
  if(!thread||!native)return;
  if(generation===undefined){
@@ -65,13 +64,16 @@ function retainReply(thread,text,envelope,generation){
  if(!entry){entry={revision:thread.replyDraft?.revision||0,pending:null,writing:false,conflict:false};replyDraftWrites.set(key,entry);}
  entry.pending={text,envelope:structuredClone(envelope)};
  if(entry.writing||entry.conflict)return;
- entry.writing=true;
- void (async()=>{
+ entry.writing=(async()=>{
   try{while(entry.pending&&owner===cardOwner()){
    const value=entry.pending;
-   const result=await api('threads/'+thread.id+'/draft',{...value,generation,expectedRevision:entry.revision});
-   entry.revision=result.revision;if(entry.pending===value)entry.pending=null;
-  }}catch(error){if(owner===cardOwner()){entry.conflict=true;toast(error.message);render();}}finally{entry.writing=false;}
+   if(thread.provisional)await accountWorkspace().voiceDrafts.save('mac-'+thread.id,value);
+   else{
+    const result=await api('threads/'+thread.id+'/draft',{...value,generation,expectedRevision:entry.revision});
+    entry.revision=result.revision;
+   }
+   if(entry.pending===value)entry.pending=null;
+  }}catch(error){if(owner===cardOwner()){entry.conflict=!thread.provisional;toast(error.message);render();}}finally{entry.writing=false;}
  })();
 }
 function previousReplyDraft(thread){
@@ -416,7 +418,58 @@ const tagNavigation=createTagNavigation({request:api,getOwner:cardOwner,getQuery
 const sidebarLayout=createSidebarLayout({getIdentity:cardOwner});
 const captureLayout=createCaptureLayout({getIdentity:cardOwner});
 const discussionLayout=createDiscussionLayout({getIdentity:cardOwner,onClose:closeDiscussion,isComposing:()=>composing});
-function closeDiscussion(){app.hideInspector=true;render();document.getElementById(app.discussionOpener)?.focus({preventScroll:true});}
+let closingLocalDiscussion=null;
+const localDiscussionIsClosing=()=>closingLocalDiscussion?.owner===cardOwner()&&
+  app.page==='records'&&closingLocalDiscussion.recordID===app.selectedRecord;
+function closeDiscussion(){
+  if(localDiscussionIsClosing())return;
+  const owner=cardOwner(),thread=currentThread(),recordID=app.selectedRecord;
+  const generation=thread?.runtimeGeneration||0;
+  const draft=replyDraftWrites.get(writerKey(thread?.id,generation));
+  const finish=()=>{
+    if(owner!==cardOwner()||app.page!=='records'||recordID!==app.selectedRecord||
+      thread?.id!==currentThread()?.id||generation!==(currentThread()?.runtimeGeneration||0))return;
+    app.hideInspector=true;
+    render();
+    const opener=document.getElementById(app.discussionOpener);
+    if(opener?.getClientRects().length)opener.focus({preventScroll:true});
+    else captureEditor.focus();
+  };
+  if(thread?.provisional&&draft?.pending&&!draft.writing)retainReply(thread,app.reply,app.replyEnvelope,generation);
+  if(draft?.writing){
+    const closing={owner,recordID};
+    closingLocalDiscussion=closing;
+    void draft.writing.then(()=>{
+      if(!draft.pending&&!draft.conflict)finish();
+    }).finally(()=>{if(closingLocalDiscussion===closing)closingLocalDiscussion=null;});
+  }else if(!draft?.pending&&!draft?.conflict)finish();
+}
+if(native){
+  const localDiscussion='.workspace > .inspector:not(.agent-chat)';
+  const accountDiscussion='dialog[open]:is(.card-discussion-pane,.mac-conversation-detail)';
+  let activeDiscussion=null;
+  const trackDiscussion=event=>{
+    activeDiscussion=event.target.closest?.(localDiscussion+','+accountDiscussion)??null;
+  };
+  document.addEventListener('focusin',trackDiscussion,true);
+  document.addEventListener('pointerdown',event=>{
+    if(event.button===0)trackDiscussion(event);
+  },true);
+  window.addEventListener('tormie-command-w',event=>{
+    if(localDiscussionIsClosing()||document.querySelector(accountDiscussion+'[data-discussion-closing]')){
+      event.preventDefault();
+      return;
+    }
+    const pane=activeDiscussion;
+    if(!pane?.isConnected||!pane.getClientRects().length||pane.closest('[inert]')||app.modal)return;
+    if(pane.matches(localDiscussion)){
+      event.preventDefault();
+      if(!composing)closeDiscussion();
+    }else if(pane.matches(accountDiscussion)&&!pane.dispatchEvent(new Event('tormie-close-discussion',{cancelable:true}))){
+      event.preventDefault();
+    }
+  });
+}
 const inlineEditor=createInlineCardEditor({
   getIdentity:cardOwner,getRecord:findRecord,saveRecord:(id,payload)=>api('records/'+encodeURIComponent(id),payload,'PATCH'),
   storage:()=>app.state?.account?.status==='signed_in'?accountWorkspace().cardEdits:null,
@@ -1529,7 +1582,7 @@ document.addEventListener('click', async event => {
       const row=accountWork.owner===cardOwner()&&accountWork.rows.get(control.dataset.id)?.find(w=>w.run_id===control.dataset.run);
       if(row)await openAccountWorkspace('conversation',workTarget(row));return;
     }
-    if(action==='discuss-card'||action==='card-insight'){const item=findRecord(control.dataset.id);if(item)await openCardInsight(item);return;}
+    if(action==='discuss-card'||action==='card-insight'){const item=findRecord(control.dataset.id);if(item){app.discussionOpener=control.id;await openCardInsight(item);}return;}
     if(action==='open-directory-row'){
      const {id,location,key}=control.dataset;if(key!==rowKey(app.state,location,id))return;
      if(location==='account'||location==='local'){await selectDirectoryRow(location,id);return;}

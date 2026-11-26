@@ -28,6 +28,11 @@ export async function fixture(t, engine = chromium, options = {}) {
     if(path==='/api/client-drafts'){const key=new URL(req.url()).searchParams.get('key');if(req.method()==='PUT'){drafts.set(key,req.postDataJSON().value);return route.fulfill({json:{saved:true}});}if(req.method()==='DELETE'){const options=req.postData()?req.postDataJSON():{};if(Object.hasOwn(options,'expectedKey')&&drafts.has(key)&&(drafts.get(key)?.key??null)!==options.expectedKey)return route.fulfill({json:{removed:false,changed:true}});drafts.delete(key);return route.fulfill({json:{removed:true}});}return route.fulfill({json:{value:drafts.get(key)||null}});}
     if(req.method()==='PATCH'&&/^\/api\/records\/[^/]+$/.test(path)){const payload=req.postDataJSON();writes.push({path,payload});if(options.edit)return options.edit({route,payload,state});const record=state.records.find(item=>path.endsWith('/'+item.id));if(!record||record.version!==payload.expectedVersion)return route.fulfill({status:409,json:{error:'This record changed. Review the current version before editing.'}});record.versions||=[];record.versions.push({version:record.version,text:record.text});record.text=payload.text;record.version++;state.recordsRevision='edited-'+record.version;return route.fulfill({json:state});}
     if(path==='/api/account/status')return route.fulfill({json:{account}});
+    if(/^\/api\/threads\/[^/]+\/draft$/.test(path)&&req.method()==='POST'){
+      const draft=req.postDataJSON();
+      if(options.saveReply)return options.saveReply(route,draft);
+      return route.fulfill({json:{revision:draft.expectedRevision+1}});
+    }
     if(path==='/api/state')return route.fulfill({json:state});
     if(path==='/api/records/note/card'){const selectedVersion=Number(new URL(req.url()).searchParams.get('version')),current=state.records.find(record=>record.id==='note'),snapshot=current.versions.find(record=>record.version===selectedVersion);return snapshot?route.fulfill({json:{record:{...current,...snapshot},latestVersion:current.version}}):route.fulfill({status:404,json:{error:'Synthetic version unavailable'}});}
     if(path==='/api/records/search'){

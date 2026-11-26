@@ -1,6 +1,6 @@
 # Command-W in Tormie for Mac
 
-This is a proposed interaction design.
+This interaction design was approved on November 26, 2026.
 
 Command-W should dismiss the surface the user is working in. From an active AI discussion, it returns to Notes. From the main workspace, it minimizes Tormie to the Dock so the user can pick up where they left off.
 
