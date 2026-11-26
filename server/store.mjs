@@ -205,19 +205,22 @@ export class Store {
     this.db.prepare('INSERT INTO record_tag_indexed VALUES(?,?,?,1) ON CONFLICT(record_id) DO UPDATE SET user_id=excluded.user_id,version=excluded.version,index_version=1').run(record.id, record.user_id, record.version);
   }
   listTags(user) {
-    const rows = this.db.prepare('SELECT t.record_id,t.tag FROM record_tags t JOIN records r ON r.id=t.record_id AND r.user_id=t.user_id WHERE t.user_id=? AND r.deleted_at IS NULL').all(user);
+    const rows = this.db.prepare('SELECT t.record_id,t.tag,r.captured_at FROM record_tags t JOIN records r ON r.id=t.record_id AND r.user_id=t.user_id WHERE t.user_id=? AND r.deleted_at IS NULL').all(user);
     const nodes = new Map();
-    for (const { record_id, tag } of rows) {
+    for (const { record_id, tag, captured_at } of rows) {
       const parts = tag.slice(1).split('/');
       for (let i = 1; i <= parts.length; i++) {
         const path = '#' + parts.slice(0, i).join('/');
         let node = nodes.get(path);
-        if (!node) { node = { path, name: parts[i - 1], parent: i > 1 ? '#' + parts.slice(0, i - 1).join('/') : null, records: new Set(), direct: new Set() }; nodes.set(path, node); }
+        if (!node) { node = { path, name: parts[i - 1], parent: i > 1 ? '#' + parts.slice(0, i - 1).join('/') : null, records: new Set(), direct: new Set(), lastUsed: null }; nodes.set(path, node); }
         node.records.add(record_id);
-        if (i === parts.length) node.direct.add(record_id);
+        if (i === parts.length) {
+          node.direct.add(record_id);
+          if (node.lastUsed === null || captured_at > node.lastUsed) node.lastUsed = captured_at;
+        }
       }
     }
-    const tags = [...nodes.values()].sort((a, b) => a.path.localeCompare(b.path)).map(node => ({ path: node.path, name: node.name, parent: node.parent, count: node.records.size, direct_count: node.direct.size, implicit: node.direct.size === 0 }));
+    const tags = [...nodes.values()].sort((a, b) => a.path.localeCompare(b.path)).map(node => ({ path: node.path, name: node.name, parent: node.parent, count: node.records.size, direct_count: node.direct.size, implicit: node.direct.size === 0, last_used_at: node.lastUsed }));
     return { tags, total: tags.length, server_time: now() };
   }
   validateRecord(input) {

@@ -1,3 +1,5 @@
+import {tagSpans} from './record-tags.mjs';
+
 const capturePlaceholder = 'What’s on your mind?';
 
 function hasListContent(node) {
@@ -56,8 +58,8 @@ function returnAtListEnd(root, vditor, event) {
 }
 
 // One editor per account epoch. Application renders move this node, not its document.
-export function createCaptureEditor({ owner, change, save, modeChanged, authored = () => {}, inputID = 'capture', accessibilityName = 'New record' }) {
-  let session;
+export function createCaptureEditor({ owner, change, save, modeChanged, authored = () => {}, inputID = 'capture', accessibilityName = 'New record', highlightTags = false }) {
+  let session, tagCatalog = [];
   const owned = current => session === current && current.key === owner()?.key && current.generation === owner()?.generation;
   const editable = current => current?.live?.vditor?.ir?.element;
   function read() {
@@ -87,9 +89,47 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
     input.toggleAttribute('data-writing-empty', input.childNodes.length === 1
       && line.nodeName === 'P' && line.childNodes.length === 1 && line.firstChild.nodeName === 'BR');
   }
+  function paintTags(current) {
+    if (!highlightTags || !globalThis.CSS?.highlights || !globalThis.Highlight) return;
+    const name = 'tormie-capture-tags', input = editable(current);
+    if (!input || current.source) {
+      CSS.highlights.delete(name);
+      return;
+    }
+    // CSS highlights paint text ranges without inserting markup into the
+    // editable document or changing Vditor's Markdown, caret or undo history.
+    const ranges = new Highlight();
+    const walker = document.createTreeWalker(input, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.previousSibling?.nodeType === Node.TEXT_NODE ||
+          node.parentElement.closest('code, a, .vditor-ir__marker, .vditor-ir__preview')) continue;
+      const nodes = [node];
+      while (nodes.at(-1).nextSibling?.nodeType === Node.TEXT_NODE) nodes.push(nodes.at(-1).nextSibling);
+      const text = nodes.map(part => part.data).join('').replace(/\u00a0/g, ' ');
+      const point = offset => {
+        for (const part of nodes) {
+          if (offset <= part.length) return [part, offset];
+          offset -= part.length;
+        }
+      };
+      for (const {start, end} of tagSpans(text, tagCatalog)) {
+        const range = document.createRange();
+        range.setStart(...point(start));
+        range.setEnd(...point(end));
+        ranges.add(range);
+      }
+    }
+    CSS.highlights.set(name, ranges);
+  }
+  function setTagCatalog(tags) {
+    tagCatalog = tags;
+    if (session && owned(session)) paintTags(session);
+  }
   function notify(current) {
     if (!owned(current) || !current.host.isConnected || current.updating) return;
     syncEmptyLine(current);
+    paintTags(current);
     const value = read(); current.value = value; change(value);
   }
   function selectionInfo() {
@@ -134,13 +174,14 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
       if (owned(current) && input.isConnected) syncEmptyLine(current);
     });
     current.lineObserver.observe(input, { childList: true });
-    current.updating = false; current.value = current.live.getValue(); change(current.value); modeChanged(false, true);
+    current.updating = false; current.value = current.live.getValue(); paintTags(current); change(current.value); modeChanged(false, true);
     if (hadFocus) input.focus({ preventScroll: true });
   }
   function dispose() {
     const previous = session; session = undefined;
     if (!previous) return;
     previous.lineObserver?.disconnect();
+    if (highlightTags) globalThis.CSS?.highlights?.delete('tormie-capture-tags');
     try { previous.live?.destroy(); } catch { /* Redaction must survive a third-party teardown failure. */ }
     previous.host.replaceChildren(); previous.host.remove();
   }
@@ -248,7 +289,7 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
     else current.raw.value = value;
     current.source = !current.source; current.raw.hidden = !current.source; current.surface.hidden = current.source;
     syncEmptyLine(current);
-    current.updating = false; current.value = read(); change(current.value); modeChanged(current.source, true); focus();
+    current.updating = false; current.value = read(); paintTags(current); change(current.value); modeChanged(current.source, true); focus();
   }
   function clear() {
     if (!session) return;
@@ -257,7 +298,7 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
       session.live.setValue('', true);
       syncEmptyLine(session);
     }
-    session.value = ''; session.updating = false;
+    session.value = ''; session.updating = false; paintTags(session);
   }
   function replaceMention(query, token, trigger = '@') {
     const current=session,info=selectionInfo();
@@ -325,5 +366,5 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
     else current.live.insertMD(text);
     notify(current); authoredInput(current,{inputType:'format'+kind});
   }
-  return { mount, beforeRender, read, focus, toggleSource, insert, insertText, clear, dispose, selectionInfo, replaceMention, replaceTag: (query, token) => replaceMention(query, token, '#'), contains: node => !!session?.host.contains(node) };
+  return { mount, beforeRender, read, focus, toggleSource, insert, insertText, clear, dispose, selectionInfo, setTagCatalog, replaceMention, replaceTag: (query, token) => replaceMention(query, token, '#'), contains: node => !!session?.host.contains(node) };
 }

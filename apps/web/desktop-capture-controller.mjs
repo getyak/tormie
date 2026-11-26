@@ -1,4 +1,4 @@
-import {extractTags, tagCompletion, rankTagCompletions} from './record-tags.mjs';
+import {extractTags, normalizeTag, tagCompletion, rankTagCompletions} from './record-tags.mjs';
 import {loadEditor} from './capture-workspace.mjs';
 import {createCaptureEditor} from './writing-editor.mjs';
 import {createCaptureMedia} from './capture-media.mjs';
@@ -152,8 +152,8 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
   writes.catch(error=>{if(current()){announce(afterSave?'Note saved on this device. Draft cleanup was not confirmed.':'This draft was not confirmed on this device. Keep the editor open.');onError(error);}});
   return writes;
  }
- const editor=createCaptureEditor({owner:()=>current()?{key:owner,generation:identity.generation}:null,inputID:'desktop-capture',accessibilityName:'New record',change:()=>{},authored:info=>{if(!current()||!ready||info?.isComposing)return;const next=editor.read()??text;envelope=reconcileMentions(text,next,envelope);text=next;mentionQuery=info?.collapsed?findMentionQuery(text,info.caret,info):null;mentionIndex=0; updateTagCompletion(info); renderPicker();updateLabel();revision++;void persist({coalesce:true});},save:()=>void submit(),modeChanged:(source,initialized)=>{sourceMode=source;if(initialized||!window.Vditor)root.dataset.editorReady='true';tools.querySelector('[data-source]')?.setAttribute('aria-pressed',String(source));}});
- const mountEditor=value=>{const anchor=document.createElement('div');slot.append(anchor);editor.mount(anchor,{key:owner,generation:identity.generation},value);};
+ const editor=createCaptureEditor({owner:()=>current()?{key:owner,generation:identity.generation}:null,inputID:'desktop-capture',accessibilityName:'New record',highlightTags:true,change:()=>{},authored:info=>{if(!current()||!ready||info?.isComposing)return;const next=editor.read()??text;envelope=reconcileMentions(text,next,envelope);text=next;mentionQuery=info?.collapsed?findMentionQuery(text,info.caret,info):null;mentionIndex=0; updateTagCompletion(info); renderPicker();updateLabel();revision++;void persist({coalesce:true});},save:()=>void submit(),modeChanged:(source,initialized)=>{sourceMode=source;if(initialized||!window.Vditor)root.dataset.editorReady='true';tools.querySelector('[data-source]')?.setAttribute('aria-pressed',String(source));}});
+ const mountEditor=value=>{const anchor=document.createElement('div');slot.append(anchor);editor.mount(anchor,{key:owner,generation:identity.generation},value);editor.setTagCatalog(selectedTags);};
  function commitComposition(){if(!current()||!ready)return;const next=editor.read()??text;envelope=reconcileMentions(text,next,envelope);text=next;mentionQuery=null;updateTagCompletion(editor.selectionInfo());renderPicker();revision++;void persist();}
  slot.addEventListener('compositionstart',()=>{composing=true;updateSaveState();});
  slot.addEventListener('compositionend',()=>{composing=false;queueMicrotask(()=>{commitComposition();if(current())updateSaveState();});});
@@ -202,20 +202,27 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
    renderPicker();
   }).catch(()=>{}).finally(()=>{pendingTags=null;});
  }
- const tagChoices=()=>tagQuery ? rankTagCompletions(availableTags,tagQuery.query) : [];
+ function tagChoices() {
+  if (!tagQuery) return [];
+  const matches=rankTagCompletions(availableTags,tagQuery.query);
+  const path=normalizeTag('#'+tagQuery.query);
+  if (!path || !/[\p{L}\p{N}]/u.test(tagQuery.query) || matches.some(tag=>tag.path===path)) return matches;
+  return [...matches.slice(0,5),{path,create:true}];
+ }
  function chooseTag(path) {
   if (!tagQuery || !tagChoices().some(tag=>tag.path===path)) return false;
   const completion=tagQuery;
-  const next=editor.replaceTag(completion,path+(completion.end===text.length?' ':''));
+  const next=editor.replaceTag(completion,path+(completion.end===text.length||text[completion.end]==='\n'?' ':''));
   if (next===null) return false;
   selectedTags=extractTags(next,[...selectedTags,path]).filter(tag=>tag===path || selectedTags.includes(tag));
+  editor.setTagCatalog(selectedTags);
   envelope=reconcileMentions(text,next,envelope);
-  text=next;tagQuery=null;renderPicker();updateLabel();revision++;
+  text=next;tagQuery=null;renderPicker();editor.focus();updateLabel();revision++;
   void persist({coalesce:true});
   return true;
  }
  function tagKeydown(event) {
-  if (!tagQuery || event.isComposing || composing || event.metaKey || event.ctrlKey || !editor.contains(event.target)) return false;
+  if (!tagQuery || event.isComposing || event.keyCode===229 || composing || event.metaKey || event.ctrlKey || !editor.contains(event.target)) return false;
   const selection=editor.selectionInfo();
   if(!selection?.collapsed || selection.caret!==tagQuery.end){
    tagQuery=null;renderPicker();return false;
@@ -236,7 +243,7 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
   if(!tags.length)return;
   const results=document.createElement('div');results.className='capture-tag-suggestions';results.setAttribute('role','group');results.setAttribute('aria-label','Suggested tags');
   for(const [index,tag] of tags.entries()){
-   const button=document.createElement('button');button.type='button';button.textContent=tag.path;button.dataset.selectCaptureTag=tag.path;
+   const button=document.createElement('button');button.type='button';button.textContent=tag.create?'Use '+tag.path:tag.path;button.dataset.selectCaptureTag=tag.path;
    button.classList.toggle('is-current',index===tagIndex);
    if(index===tagIndex)button.setAttribute('aria-current','true');
    results.append(button);
@@ -246,7 +253,7 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
  function choose(id){const agent=recipients.find(a=>a.id===id);if(!agent||!mentionQuery)return;const next=selectMention(text,mentionQuery,agent,envelope),value=editor.replaceMention(mentionQuery,next.replacement);if(value===null)return;envelope=reconcileMentions(next.text,value,next);text=value;envelope.dispatch_mode=envelope.recipient_agent_ids.length>1?'separate':'single';mentionQuery=null;recipient=envelope.recipient_agent_ids.length===1?envelope.recipient_agent_ids[0]:'';select.value=recipient;renderPicker();updateLabel();revision++;void persist();}
  picker.addEventListener('pointerdown',event=>{if(event.target.closest('[data-select-capture-tag]'))event.preventDefault();});
  picker.onclick=event=>{const tag=event.target.closest('[data-select-capture-tag]');if(tag){chooseTag(tag.dataset.selectCaptureTag);return;}const button=event.target.closest('[data-action="select-mention"]');if(button){event.preventDefault();event.stopPropagation();choose(button.dataset.id);}};
- root.addEventListener('keydown',event=>{if(tagKeydown(event))return;if(!mentionQuery||event.isComposing)return;const agents=choices();if(event.key==='Escape'){mentionQuery=null;renderPicker();event.preventDefault();event.stopPropagation();}else if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();event.stopPropagation();mentionIndex=(mentionIndex+(event.key==='ArrowDown'?1:agents.length-1))%Math.max(agents.length,1);renderPicker();}else if(event.key==='Enter'&&agents[mentionIndex]){event.preventDefault();event.stopPropagation();choose(agents[mentionIndex].id);}},true);
+ root.addEventListener('keydown',event=>{if(tagKeydown(event))return;if(!mentionQuery||event.isComposing||event.keyCode===229||composing)return;const agents=choices();if(event.key==='Escape'){mentionQuery=null;renderPicker();event.preventDefault();event.stopPropagation();}else if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();event.stopPropagation();mentionIndex=(mentionIndex+(event.key==='ArrowDown'?1:agents.length-1))%Math.max(agents.length,1);renderPicker();}else if(event.key==='Enter'&&agents[mentionIndex]){event.preventDefault();event.stopPropagation();choose(agents[mentionIndex].id);}},true);
  select.onchange=()=>{recipient=select.value;envelope={recipient_agent_ids:select.value&&select.value!=='rules'?[select.value]:[],mentions:[],dispatch_mode:select.value&&select.value!=='rules'?'single':'none'};mentionQuery=null;renderPicker();revision++;updateLabel();void persist();};
  root.addEventListener('focusout',event=>{
   if(event.relatedTarget && root.contains(event.relatedTarget))return;
@@ -266,7 +273,7 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
    if(host.captureSubmit&&!frozen.media.length){localReceipt=await host.captureSubmit(frozen);if(!current())return;if(!localReceipt?.record?.id||localReceipt.record.text!==frozen.body.text)throw Error('The original save was not confirmed. Retry this unchanged save.');}
    else {await delivery.enqueueRecord(frozen);queued=true;}
    if(!current())return;
-   if(revision===frozen.targetRevision&&text===frozen.body.text){text='';selectedTags=[];editor.clear();recipient='';select.value='';envelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};mentionQuery=null;tagQuery=null;renderPicker();updateLabel();}
+   if(revision===frozen.targetRevision&&text===frozen.body.text){text='';selectedTags=[];editor.setTagCatalog(selectedTags);editor.clear();recipient='';select.value='';envelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};mentionQuery=null;tagQuery=null;renderPicker();updateLabel();}
    if(frozen.media.length){await media.removeMany(frozen.media.map(original=>original.id));if(!current())return;}
    submission=null;const checkpoint=persist({afterSave:true});
    const localLabel=organizationLabel(localReceipt?.organization);

@@ -407,6 +407,45 @@ test('typing an existing tag ranks exact and nested spellings and keeps the sele
  assert.match(await live.innerText(),/Filed #Tormie/);
 });
 
+test('tag search starts with recent tags and Return confirms a new inline tag',async t=>{
+ const {page,context,records}=await current(t,{count:0});
+ await context.route('**/api/v1/tags',route=>route.fulfill({json:{tags:[
+  {path:'#Popular',name:'Popular',count:100,last_used_at:'2026-10-01T00:00:00.000Z'},
+  {path:'#项目/计划',name:'计划',count:1,last_used_at:'2026-11-25T00:00:00.000Z'}
+ ]}}));
+ const live=page.getByRole('textbox',{name:'New record',exact:true});
+ await live.fill('Plan () tomorrow');
+ await live.locator('p').evaluate(node=>getSelection().collapse(node.firstChild,6));
+ await live.pressSequentially('#');
+ const suggestions=page.getByRole('group',{name:'Suggested tags',exact:true});
+ await suggestions.getByRole('button',{name:'#项目/计划',exact:true}).waitFor();
+ assert.equal(await suggestions.locator('[aria-current]').textContent(),'#项目/计划');
+ await live.pressSequentially('新标签');
+ assert.equal(await live.evaluate(node=>node.dispatchEvent(new KeyboardEvent('keydown',{
+  key:'Enter',keyCode:229,isComposing:true,bubbles:true,cancelable:true
+ }))),true,'IME confirmation is left to the input method');
+ await live.press('Enter');
+ assert.equal(await live.locator('p').count(),1);
+ assert.equal((await live.innerText()).trim(),'Plan (#新标签) tomorrow');
+ assert.deepEqual(await live.evaluate(node=>Array.from(CSS.highlights.get('tormie-capture-tags')||[],range=>range.toString())),['#新标签']);
+ await live.locator('p').evaluate(node=>{const range=document.createRange();range.selectNodeContents(node);range.collapse(false);getSelection().removeAllRanges();getSelection().addRange(range);});
+ await live.press('Enter');
+ await live.pressSequentially('Next line');
+ assert.equal(await live.locator('p').count(),2);
+ await page.locator('[data-capture-save]').click();
+ await page.getByText('Saved to your account.',{exact:true}).waitFor();
+ assert.deepEqual(records[0].tags,['#新标签']);
+ await page.locator('#sidebar-nav-tags').click();
+ const recent=page.getByRole('group',{name:'Recent tags',exact:true});
+ await recent.waitFor();
+ assert.deepEqual(await recent.getByRole('button').allTextContents(),['#项目/计划','#Popular']);
+ await page.getByRole('searchbox',{name:'Find a tag'}).fill('popular');
+ assert.equal(await recent.count(),0);
+ await page.getByRole('searchbox',{name:'Find a tag'}).fill('');
+ await recent.getByRole('button',{name:'#项目/计划',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('[data-note-scope]')?.textContent.includes('项目/计划'));
+});
+
 test('saved photo groups stay compact and open the selected photo in order',async t=>{
  const {page,context,records}=await current(t,{count:3});
  const {randomUUID}=require('node:crypto'),sharp=require('sharp');

@@ -973,3 +973,13 @@
   background:var(--accent-light);
   color:var(--accent);
 }
+
+::highlight(tormie-capture-tags) {
+  background-color:#e2ece0;
+  color:#365b46;
+}
+:is(#app,#application).common-desktop-root .record-tag {
+  background:#e2ece0;
+  color:#365b46;
+  border-radius:3px;
+}
