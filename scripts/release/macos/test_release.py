@@ -1,10 +1,114 @@
-import importlib.util,json,tempfile,unittest
+import base64,importlib.util,json,os,plistlib,subprocess,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 from types import SimpleNamespace
+from zipfile import ZipFile
 spec=importlib.util.spec_from_file_location('mac_release',Path(__file__).resolve().parents[1]/'macos.py')
 release=importlib.util.module_from_spec(spec);spec.loader.exec_module(release)
+stage_spec=importlib.util.spec_from_file_location('stage_preview',Path(__file__).with_name('prepare_appcast.py'))
+stage=importlib.util.module_from_spec(stage_spec);stage_spec.loader.exec_module(stage)
 class ReleaseTests(unittest.TestCase):
+ def test_download_defaults_to_pkg_while_appcast_uses_zip(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp);output=root/'publish'
+   version,build='0.2.99','19'
+   archive=root/f'Tormie-{version}-{build}-arm64.zip'
+   installer=archive.with_suffix('.pkg')
+   public=base64.b64encode(bytes(range(32))).decode()
+   feed='https://preview.example.test/tormie/appcast.xml'
+   info={'CFBundleIdentifier':release.BUNDLE_ID,'CFBundleVersion':build,
+         'CFBundleShortVersionString':version,'LSMinimumSystemVersion':'14.0',**release.update_info(feed,public)}
+   with ZipFile(archive,'w') as zipped:
+    zipped.writestr('Tormie.app/Contents/Info.plist',plistlib.dumps(info))
+   receipt={'appVersion':version,'build':build,'architecture':'arm64','archive':archive.name,
+            'sha256':release.file_sha256(archive),'notaryID':'app-receipt','developerID':True,'notarized':True,'stapled':True}
+   receipt_path=root/'RELEASE.json'
+   receipt_path.write_text(json.dumps(receipt))
+   with self.assertRaisesRegex(ValueError,'installer'):
+    stage.prepare(root,root,'fixture','Test release',output)
+   installer.write_bytes(b'fixture package')
+   receipt.update(installer=installer.name,installerSHA256=release.file_sha256(installer),installerNotaryID='pkg-receipt')
+   receipt_path.write_text(json.dumps(receipt))
+   def fake_sparkle(args,**_):
+    if Path(args[0]).name=='generate_appcast':
+     (Path(args[-1])/'appcast.xml').write_text(
+      f'<rss xmlns:s="{stage.SPARKLE[1:-1]}"><channel><item><enclosure '
+      f'url="https://preview.example.test/tormie/{archive.name}" length="{archive.stat().st_size}" s:edSignature="fixture"/>'
+      '</item></channel></rss>')
+   with patch.object(stage,'release_config',return_value=release), \
+        patch.object(release,'verify_installer'), patch.object(release,'verify_archive_app',return_value=root/'Tormie.app'), \
+        patch.object(release,'verify_installer_payload') as verify_payload, \
+        patch.object(stage.subprocess,'check_output',return_value=public), patch.object(stage.subprocess,'run',side_effect=fake_sparkle):
+    stage.prepare(root,root,'fixture','Test release',output)
+   self.assertIn(f'href="{installer.name}" download',(output/'index.html').read_text())
+   self.assertIn(archive.name,(output/'appcast.xml').read_text())
+   self.assertEqual((output/installer.name).read_bytes(),installer.read_bytes())
+   self.assertEqual(verify_payload.call_count,1)
+
+ def test_installer_signing_identity_must_be_the_release_teams_installer_key(self):
+  with patch.object(release,'output',return_value=(
+   '  1) ' + 'B'*40 + ' "Developer ID Application: Fixture (6RG2F8YY59)"\n'
+   '  2) ' + 'C'*40 + ' "Developer ID Installer: Other Team (AAAAAAAAAA)"\n'
+   '  3) ' + 'D'*40 + ' "Developer ID Installer: Fixture (6RG2F8YY59)"\n'
+  )):
+   self.assertEqual(release.installer_signing_identity(),'Developer ID Installer: Fixture (6RG2F8YY59)')
+  with patch.object(release,'output',return_value=''):
+   with self.assertRaisesRegex(RuntimeError,'Developer ID Installer'):
+    release.installer_signing_identity()
+
+ def test_package_install_upgrade_and_uninstall_manage_only_their_own_paths(self):
+  lifecycle=Path(__file__).with_name('pkg-lifecycle.sh')
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp)
+   app=root/'Applications/Tormie.app'
+   command=root/'usr/local/bin/tormie'
+   data=root/'Users/fixture/Library/Application Support/Tormie'
+   command.parent.mkdir(parents=True);data.mkdir(parents=True)
+   (data/'original').write_text('keep this')
+   runtime=root/'incoming.json'
+   runtime.write_text('{"service":"https://example.test"}')
+   def apply(action,build='10'):
+    return subprocess.run(['/bin/sh','-c',
+     '. "$1"; is_tormie_app() { test -f "$1/trusted-build"; }; '
+     'app_build() { cat "$1/trusted-build"; }; '
+     'check_runtime_migration() { cmp -s "$app/Contents/Resources/runtime.json" "$1"; }; '
+     '"$2" "$3" "$4" "$5"',
+     'fixture',str(lifecycle),action,tmp,build,str(runtime)],capture_output=True,text=True)
+   self.assertEqual(apply('pkg_preinstall').returncode,0)
+   app.mkdir(parents=True)
+   (app/'trusted-build').write_text('10')
+   old_runtime=app/'Contents/Resources/runtime.json'
+   old_runtime.parent.mkdir(parents=True)
+   old_runtime.write_text('{"data":"a different workspace"}')
+   self.assertNotEqual(apply('pkg_preinstall').returncode,0)
+   old_runtime.write_bytes(runtime.read_bytes())
+   command.write_text('existing command')
+   self.assertNotEqual(apply('pkg_preinstall').returncode,0)
+   self.assertEqual(command.read_text(),'existing command')
+   command.unlink()
+   self.assertNotEqual(apply('pkg_preinstall','9').returncode,0)
+   self.assertEqual(apply('pkg_preinstall').returncode,0)
+   cli=app/'Contents/MacOS/tormie'
+   cli.parent.mkdir(parents=True)
+   cli.write_text('#!/bin/sh\necho 10\n');cli.chmod(0o755)
+   self.assertEqual(apply('pkg_postinstall').returncode,0)
+   self.assertEqual(os.readlink(command),'/Applications/Tormie.app/Contents/MacOS/tormie')
+   number=command.lstat().st_ino
+   (app/'trusted-build').write_text('11')
+   self.assertEqual(apply('pkg_preinstall','11').returncode,0)
+   self.assertEqual(apply('pkg_postinstall','11').returncode,0)
+   self.assertEqual(command.lstat().st_ino,number)
+   command.unlink();command.symlink_to('/unrelated/tormie')
+   self.assertEqual(apply('pkg_uninstall').returncode,0)
+   self.assertFalse(app.exists())
+   self.assertEqual(os.readlink(command),'/unrelated/tormie')
+   self.assertEqual((data/'original').read_text(),'keep this')
+   app.mkdir()
+   (app/'trusted-build').write_text('11')
+   command.unlink();command.symlink_to('/Applications/Tormie.app/Contents/MacOS/tormie')
+   self.assertEqual(apply('pkg_uninstall').returncode,0)
+   self.assertFalse(command.is_symlink())
+
  def test_updater_requires_an_https_feed_and_exact_ed25519_public_key(self):
   import base64
   public=base64.b64encode(bytes(range(32))).decode()

@@ -8,13 +8,16 @@ import { runHarness } from './harness.mjs';
 import { workspaceStatus } from './workspace.mjs';
 import { runKnowledgeCli, parseKnowledgeArgs } from './knowledge.mjs';
 import { MacProfile } from './mac-profile.mjs';
-import { CliError, errorResult } from './catalog.mjs';
+import { CliError, errorResult, help } from './catalog.mjs';
+import { cliDoctor, cliVersion } from './installation.mjs';
 
+const display = Symbol('display');
 const HELP = `Tormie CLI — local and remote account-scoped API client
 
 Set TORMIE_API_URL and TORMIE_TOKEN in the process environment.
 Global options: --base-url ORIGIN and --token-stdin (never a token argument).
 Writes: --idempotency-key KEY (1–200 visible ASCII characters, no whitespace).
+--version | doctor [--json]
 auth login --email ADDRESS [--password-stdin] [--token-stdout]
 auth session | auth logout
 auth connect [--app PATH] [--base-url ORIGIN] [--expected-email ADDRESS]
@@ -61,6 +64,19 @@ export function parseArgs(args) {
 function required(flags, name) { if (!flags[name]) throw new Error(`Provide --${name}.`); return flags[name]; }
 function integer(value, fallback) { const n = value === undefined ? fallback : Number(value); if (!Number.isInteger(n) || n < 1 || n > 100) throw new Error('Page and batch limits must be 1–100.'); return n; }
 export async function runCli(args, { client, stdin = process.stdin, profile = new MacProfile() } = {}) {
+  if (args[0] === '--version') {
+    if (args.length !== 1) throw new CliError('invalid_arguments', 'Use tormie --version.');
+    const { version, build } = await cliVersion();
+    return { [display]: version ? `tormie ${version} (${build ?? 'source'})\n` : 'tormie (version unavailable)\n' };
+  }
+  if (args[0] === 'doctor' || args[0] === '--json' && args[1] === 'doctor') {
+    const { words, flags } = parseKnowledgeArgs(args);
+    if (words.length !== 1 || Object.keys(flags).some(key => key !== 'json' && key !== 'help')) {
+      throw new CliError('invalid_arguments', 'Use tormie doctor [--json].');
+    }
+    if (flags.help) return { help: help('doctor') };
+    return cliDoctor();
+  }
   let authIndex=0;while(args[authIndex]?.startsWith('--')){const option=args[authIndex].slice(2);authIndex+=option.includes('=')||['help','json'].includes(option)?1:2;}
   const parsed = args[authIndex]==='auth'&&['connect','status','disconnect'].includes(args[authIndex+1])?parseKnowledgeArgs(args):{words:[],flags:{}};
   if(parsed.words[0]==='auth'&&['connect','status','disconnect'].includes(parsed.words[1])&&!parsed.flags.help){
@@ -133,7 +149,7 @@ export async function runCli(args, { client, stdin = process.stdin, profile = ne
 if (process.argv[1] && existsSync(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     const result = await runCli(process.argv.slice(2));
-    process.stdout.write(result.secret !== undefined ? result.secret : result.help ?? JSON.stringify(result) + '\n');
+    process.stdout.write(result.secret !== undefined ? result.secret : result[display] ?? result.help ?? JSON.stringify(result) + '\n');
   } catch (error) {
     // Known messages contain no note bodies, paths from ZIPs or credentials.
     process.stderr.write(JSON.stringify(errorResult(error)) + '\n');
