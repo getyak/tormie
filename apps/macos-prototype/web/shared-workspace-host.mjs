@@ -25,7 +25,8 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
     for(let index=0;index<decoded.length;index++)bytes[index]=decoded.charCodeAt(index);
     return new File([bytes],filename,{type:mime});
   });
-  const editMedia = {getIdentity,drafts,request,readPastedImage,canSave:()=>getState()?.account?.capabilities?.note_attachment_edits===true};
+  const editMedia = {getIdentity,drafts,request,readPastedImage,canSave:()=>getState()?.account?.capabilities?.note_attachment_edits===true,
+    canRemoveImages:()=>getState()?.account?.capabilities?.note_image_removal===true};
   const inlineMedia=createInlineNoteMedia({getIdentity,drafts,request,readPastedImage,delivery:backgroundDelivery,onChange:onMediaChange,onQueued,onError});
   queueMicrotask(()=>{if(getIdentity())void backgroundDelivery.flush().catch(onError);});
   const sharing=createMacSharing({loadStats:options=>request("/records/share-stats",options),getIdentity:()=>getIdentity()||{origin:location.origin,accountId:getState()?.workspaceKey||'demo',generation:getState()?.account?.generation},nativeRequest});

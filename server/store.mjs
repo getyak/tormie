@@ -326,6 +326,21 @@ export class Store {
       const { record } = this.getRecord(user, id);
       if (input.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before saving.');
       let assets = record.assets;
+      const removesImages = Object.hasOwn(input, 'remove_image_asset_ids');
+      if (removesImages) {
+        const ids = input.remove_image_asset_ids;
+        if (!Array.isArray(ids) || !ids.length || ids.length > 100 || ids.some(id => !uuid(id)) || Object.hasOwn(input, 'assets')) {
+          fail(400, 'invalid_assets', 'Choose saved images to remove from this note.');
+        }
+        const byID = new Map(assets.map(asset => [typeof asset === 'string' ? asset : asset.id, asset]));
+        const removed = new Set(ids);
+        for (const assetID of removed) {
+          const asset = byID.get(assetID);
+          const mime = typeof asset === 'string' ? this.asset(user, asset).mime_type : asset?.mime_type;
+          if (!mime?.startsWith('image/')) fail(400, 'invalid_assets', 'Choose saved images to remove from this note.');
+        }
+        assets = assets.filter(asset => !removed.has(typeof asset === 'string' ? asset : asset.id));
+      }
       if (Object.hasOwn(input, 'append_asset_ids')) {
         const ids = input.append_asset_ids;
         if (!Array.isArray(ids) || !ids.length || ids.length > 20 || ids.some(id => !uuid(id))) fail(400, 'invalid_assets', 'Choose 1 to 20 uploaded original assets.');
@@ -336,7 +351,7 @@ export class Store {
           if (!known.has(assetID)) assets.push(asset);
         }
       }
-      const value = this.validateRecord({ ...record, ...input, meta: record.meta, assets: input.append_asset_ids ? assets : (input.assets ?? assets) });
+      const value = this.validateRecord({ ...record, ...input, meta: record.meta, assets: removesImages || input.append_asset_ids ? assets : (input.assets ?? assets) });
       const version = record.version + 1; const updated_at = now();
       if (Object.hasOwn(input, 'text')) {
         const catalog = [...record.tags, ...value.tags];
@@ -349,6 +364,10 @@ export class Store {
         if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
       }
       const meta = { ...value.meta, text_sha256: sha(value.text), parent_version: record.version };
+      if (removesImages && input.remove_image_asset_ids.includes(meta.viewing_copy?.source_asset_id)
+        && !assets.some(asset => (typeof asset === 'string' ? asset : asset.id) === meta.viewing_copy.source_asset_id)) {
+        delete meta.viewing_copy;
+      }
       const bodyDerived = record.meta.text_layer === 'derived_transcript'
         || (!record.meta.text_layer && record.meta.source === 'ios' && record.meta.transcript?.derived === true);
       if (Object.hasOwn(input, 'transcript_text')) {

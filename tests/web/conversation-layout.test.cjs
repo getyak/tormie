@@ -7,7 +7,7 @@ const {tmpdir}=require('node:os');
 const {randomUUID}=require('node:crypto');
 const {chromium,webkit}=require('playwright');
 
-async function fixture(t,engine){
+async function fixture(t,engine,{enableAI=false}={}){
  const [{createApplication},{configuration},{createPreviewServer,closePreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
  const directory=await mkdtemp(join(tmpdir(),'conversation-layout-'));
  const app=createApplication({config:configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'})});
@@ -20,6 +20,11 @@ async function fixture(t,engine){
  const profile=await mkdtemp(join(tmpdir(),'conversation-profile-'));
  const context=await engine.launchPersistentContext(profile,{headless:true,viewport:{width:1318,height:900},serviceWorkers:'block',...(engine===chromium?{args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream']}:{})});
  await context.addCookies([{name:'tormie_session',value:app.store.issueSession(user.id).token,url:origin}]);
+ if(enableAI)await context.route('**/api/v1/config',async route=>{
+  const response=await route.fetch(),config=await response.json();
+  config.capabilities.ai=true;
+  await route.fulfill({response,json:config});
+ });
  const page=await context.newPage(),errors=[];page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(e.message));
  t.after(async()=>{await context.close();await closePreviewServer(server,app);await rm(directory,{recursive:true,force:true});await rm(profile,{recursive:true,force:true});assert.deepEqual(errors,[]);});
  await page.goto(origin);await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor().catch(async error=>{throw Error(error.message+'\nSynthetic page: '+await page.locator('body').innerText());});
@@ -200,7 +205,7 @@ for(const engine of [chromium,webkit]){
   assert.equal(await capture.innerText(),'Synthetic original stays in Notes');
  });
  test(`${engine.name()}: full conversations align with the host and keep search, header and Send usable across widths`,async t=>{
-  const {page}=await fixture(t,engine);await page.route('**/api/v1/config',async route=>{const response=await route.fetch(),config=await response.json();config.capabilities.ai=true;await route.fulfill({response,json:config});});await page.reload();await page.locator('[data-capture-ready]').waitFor();await openAgent(page);
+  const {page}=await fixture(t,engine,{enableAI:true});await openAgent(page);
   const frame=await page.locator('.card-main-frame').boundingBox(),dialog=await page.locator('.web-conversations-page').boundingBox();
   assert.ok(Math.abs(dialog.y-frame.y)<=1,'conversation starts below the host titlebar');
   assert.ok(dialog.y+dialog.height<=900+1,'conversation fits the viewport');
