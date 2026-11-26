@@ -27,7 +27,7 @@ async function withTimeout(signal,operation) {
 const errorStatus = error => error.status || 0;
 
 export function macSearchButton() {
-  return `<button type="button" class="mac-search-button" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K" data-mac-note-search>${icon('search',15)}<span>Search notes</span><kbd aria-hidden="true">⌘ K</kbd></button>`;
+  return `<button type="button" class="mac-search-button" aria-expanded="false" aria-controls="mac-note-search-panel" aria-keyshortcuts="Meta+K Control+K" data-mac-note-search>${icon('search',15)}<span>Search notes</span><kbd aria-hidden="true">⌘ K</kbd></button>`;
 }
 
 function element(tag,text) {
@@ -62,29 +62,38 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
     clearTimeout(old.timer);
     old.request?.abort();
     old.lifetime.abort();
-    old.dialog.close();
-    old.dialog.remove();
-    if (restoreFocus && getOwner()===old.owner) old.getTrigger()?.focus({preventScroll:true});
+    const trigger = old.getTrigger();
+    trigger?.setAttribute('aria-expanded','false');
+    old.panel.remove();
+    if (restoreFocus && getOwner()===old.owner) {
+      const target = old.returnFocus?.isConnected && old.returnFocus.getClientRects().length ? old.returnFocus : trigger;
+      target?.focus({preventScroll:true});
+    }
   }
 
-  function open({account,tag,getTrigger,onReference}) {
+  function open({account,tag,getTrigger,onReference,toggle = false,returnFocus = document.activeElement}) {
     if (session?.owner===getOwner() && session.account===account) {
-      session.input.focus();
+      if (toggle) close(!returnFocus || session.panel.contains(returnFocus));
+      else session.focus();
       return;
     }
     close(false);
-    const dialog = document.createElement('dialog');
-    dialog.className = 'mac-note-search';
-    dialog.setAttribute('aria-label','Search notes');
-    dialog.innerHTML = `
+    const slot = document.getElementById('mac-note-search-slot');
+    if (!slot) return;
+    const panel = document.createElement('section');
+    panel.id = 'mac-note-search-panel';
+    panel.className = 'mac-note-search';
+    panel.setAttribute('aria-label','Search notes');
+    panel.innerHTML = `
       <section data-search-shell>
         <header class="mac-search-bar">
           ${icon('search',18)}
-          <input type="search" aria-label="Search words, tags, or transcripts" placeholder="Search words, tags, or transcripts" autofocus>
+          <input type="search" aria-label="Search words, tags, or transcripts" placeholder="Search notes">
           <button type="button" data-search-clear aria-label="Clear search" hidden>${icon('close',15)}</button>
+          <button type="button" data-search-filters aria-expanded="false" aria-controls="mac-search-filters">Filters</button>
           <button type="button" data-search-close aria-label="Close search">Esc</button>
         </header>
-        <div class="mac-search-filters">
+        <div class="mac-search-filters" id="mac-search-filters" hidden>
           <label><span>Type</span><select aria-label="Note type"><option value="">Any type</option><option value="text">Text</option><option value="photo">Photos</option><option value="audio">Voice</option><option value="video">Video</option></select></label>
           <label><span>Date</span><select aria-label="Capture date"><option value="">Any time</option><option value="7">Past 7 days</option><option value="30">Past 30 days</option></select></label>
           <label><span>Tag</span><input aria-label="Tag filter" placeholder="#tag" maxlength="200"></label>
@@ -94,22 +103,24 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
         <footer class="mac-search-status" role="status" aria-live="polite"></footer>
       </section>
       <section class="mac-search-reader" aria-label="Note" hidden></section>`;
-    const shell = dialog.querySelector('[data-search-shell]');
-    const input = dialog.querySelector('input[type=search]');
-    const [kind,date] = dialog.querySelectorAll('select');
-    const tagField = dialog.querySelector('[aria-label="Tag filter"]');
-    const results = dialog.querySelector('.mac-search-results');
-    const status = dialog.querySelector('.mac-search-status');
-    const reader = dialog.querySelector('.mac-search-reader');
-    const clear = dialog.querySelector('[data-search-clear]');
-    const reset = dialog.querySelector('[data-search-reset]');
+    const shell = panel.querySelector('[data-search-shell]');
+    const input = panel.querySelector('input[type=search]');
+    const [kind,date] = panel.querySelectorAll('select');
+    const tagField = panel.querySelector('[aria-label="Tag filter"]');
+    const results = panel.querySelector('.mac-search-results');
+    const status = panel.querySelector('.mac-search-status');
+    const reader = panel.querySelector('.mac-search-reader');
+    const clear = panel.querySelector('[data-search-clear]');
+    const reset = panel.querySelector('[data-search-reset]');
+    const filters = panel.querySelector('#mac-search-filters');
+    const filterToggle = panel.querySelector('[data-search-filters]');
     const lifetime = new AbortController();
     const owner = getOwner();
     const historyStore = storageFor(account);
     const historyKey = account ? 'mac-account-search-v1' : 'mac-device-search-v1';
-    const current = {owner,account,dialog,input,getTrigger,lifetime};
+    const current = {owner,account,panel,getTrigger,lifetime,returnFocus,focus:()=>reading ? showResults() : input.focus({preventScroll:true})};
     session = current;
-    let history = initialHistory(), reading = false, readerRequest;
+    let history = initialHistory(), reading = false, readerRequest, resultsTop = 0;
     let historyVersion = 0;
     let storedHistory = history;
     const historyReady = historyWrites.then(async()=>{
@@ -169,10 +180,12 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
 
     function render() {
       if (!live()) return;
-      const top = results.scrollTop;
+      const top = panel.scrollTop;
       const focused = results.contains(document.activeElement);
       clear.hidden = !input.value;
       reset.hidden = !kind.value && !date.value && !tagField.value.trim();
+      filterToggle.dataset.active = String(!reset.hidden);
+      filterToggle.textContent = reset.hidden ? 'Filters' : 'Filters active';
       const next = document.createDocumentFragment();
       let message = '';
       status.replaceChildren();
@@ -213,7 +226,8 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
         results.replaceChildren(next);
         ([...results.querySelectorAll('button')].find(item=>item.textContent===label) || input).focus({preventScroll:true});
       } else results.replaceChildren(next);
-      results.scrollTop = top;
+      results.hidden = !results.childElementCount;
+      panel.scrollTop = top;
     }
 
     async function load(where,position = null) {
@@ -267,7 +281,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
       localCount = 60;
       deviceOnly = failed = busy = remoteReady = false;
       source = account?'remote':'local';
-      results.scrollTop = 0;
+      if (!reading) panel.scrollTop = 0;
       const tagText = tagField.value.startsWith('#') ? tagField.value : tagField.value.trim();
       const normalized = normalizeTag(tagText);
       filter = tagText && !normalized ? null : {
@@ -297,6 +311,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
       reader.hidden = true;
       reader.replaceChildren();
       shell.hidden = false;
+      panel.scrollTop = resultsTop;
       input.focus({preventScroll:true});
     }
 
@@ -354,6 +369,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
 
     async function openNote(note,where) {
       saveQuery();
+      if (!reading) resultsTop = panel.scrollTop;
       reading = true;
       shell.hidden = true;
       reader.hidden = false;
@@ -414,33 +430,37 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
     }
 
     tagField.value = tag || '';
+    filterToggle.onclick = ()=>{
+      filters.hidden = !filters.hidden;
+      filterToggle.setAttribute('aria-expanded',String(!filters.hidden));
+    };
     clear.onclick = ()=>{input.value='';input.focus();start();};
     reset.onclick = ()=>{kind.value=date.value=tagField.value='';input.focus();start(true);};
-    dialog.querySelector('[data-search-close]').onclick = ()=>close();
+    panel.querySelector('[data-search-close]').onclick = ()=>close();
     input.oninput = event=>{if(!event.isComposing) start();};
     input.oncompositionend = ()=>start();
     kind.onchange = date.onchange = ()=>start(true);
     tagField.oninput = event=>{if(!event.isComposing) start();};
     tagField.oncompositionend = ()=>start();
-    dialog.oncancel = event=>{event.preventDefault();if (reading) showResults();else close();};
-    dialog.onkeydown = event=>{
+    panel.onkeydown = event=>{
       if (event.isComposing || event.keyCode===229) return;
-      event.stopPropagation();
       if (event.key==='Escape') {
+        event.stopPropagation();
         event.preventDefault();
         if (reading) showResults();
         else close();
         return;
       }
       if (event.key==='Enter' && (event.target===input || event.target===tagField)) {
+        event.stopPropagation();
         event.preventDefault();
         saveQuery();
         start(true);
       }
     };
-    document.body.append(dialog);
-    dialog.showModal();
-    input.focus();
+    slot.append(panel);
+    getTrigger()?.setAttribute('aria-expanded','true');
+    input.focus({preventScroll:true});
     let cacheRevision = getCacheRevision();
     current.reconcile = ()=>{
       const revision = getCacheRevision();
@@ -452,5 +472,11 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
     void loadHistory();
   }
 
-  return {open,close,reconcile(){if (session && session.owner!==getOwner()) close(false);else session?.reconcile();}};
+  return {open,close,reconcile(){if (!session) return;
+    const trigger = session.getTrigger();
+    if (session.owner!==getOwner() || !session.panel.isConnected || !trigger?.getClientRects().length) close(false);
+    else {
+      trigger.setAttribute('aria-expanded','true');
+      session.reconcile();
+    }}};
 }

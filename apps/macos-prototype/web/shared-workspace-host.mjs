@@ -11,7 +11,7 @@ import { createMacSharing } from './sharing.mjs';
 import { createInlineNoteMedia } from '/inline-note-media.mjs';
 
 const stamp=value=>value?JSON.stringify([value.origin,value.userId,value.generation,value.workspaceKey]):'';
-export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDirectory,onCapture,onLocalWork,onSaved=()=>{},onQueued=()=>{},onMediaChange=()=>{},onSignOut,onMoreSettings,onBrowseTags,onDeviceState=()=>{},onDeviceReview=()=>{},onError=()=>{}}) {
+export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDirectory,getCardMount,onCapture,onLocalWork,onSaved=()=>{},onQueued=()=>{},onMediaChange=()=>{},onSignOut,onMoreSettings,onBrowseTags,onDeviceState=()=>{},onDeviceReview=()=>{},onError=()=>{}}) {
   const getIdentity=()=>{const account=getState()?.account;return account?.status==='signed_in'&&account.userId?{origin:account.origin,userId:account.userId,generation:account.generation,workspaceKey:account.workspaceKey}:null;};
   const request=createMacRequest({getIdentity});
   const draftAdapter=createMacDraftAdapter({getIdentity});
@@ -54,7 +54,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
   const liveCaptions=createLiveCaptionBridge({connect:createCaptionTransport({getIdentity,path:'/api/live-captions'})});
   const availableCaptions=()=>getState()?.account?.configuration?.voice?.live_captions===true?{...liveCaptions,enabled:true}:null;
   const deviceSettings=createMacDeviceSettings({getState,getIdentity,request:createMacDeviceRequest({getIdentity}),onState:onDeviceState,onReview:async(result,identity)=>{await desktop.close();if(stamp(identity)===stamp(getIdentity()))onDeviceReview(result);}});
-  const desktop=createDesktopWorkspace({hostNavigation:true,hasConversationDirectory,request,getIdentity,drafts,sharing,deviceSettings,readPastedImage,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError,linkProvider,source:'macos',openExternal:external,
+  const desktop=createDesktopWorkspace({hostNavigation:true,hasConversationDirectory,getCardMount,request,getIdentity,drafts,sharing,deviceSettings,readPastedImage,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError,linkProvider,source:'macos',openExternal:external,
     getLocation:nativeRequest?async()=>{const result=await checkedNative('location',{});if(!Number.isFinite(result?.latitude)||!Number.isFinite(result?.longitude))throw new Error('Location could not be read. Your draft is kept.');return result;}:undefined,
     scheduleReminder:nativeRequest?payload=>checkedNative('scheduleReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id,recordID:payload.source.record_id,version:payload.source.version,at:payload.at,sound:payload.sound===true,requestPermission:payload.requestPermission===true}):undefined,
     cancelReminder:nativeRequest?payload=>checkedNative('cancelReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id}):undefined,

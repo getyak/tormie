@@ -52,8 +52,19 @@ for(const engine of [chromium,webkit]){
   await page.getByRole('heading',{name:'Discuss note',exact:true}).waitFor();
   assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'page');
   assert.equal(await page.locator('.records-pane').isVisible(),true);
-  await page.getByRole('button',{name:'Back to note',exact:true}).click();await capture.waitFor();
+  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+  const notes=page.locator('.records-pane');
+  let noteBounds=await notes.boundingBox(),paneBounds=await pane.boundingBox();
+  assert.ok(noteBounds.x+noteBounds.width<=paneBounds.x+1);
+  await page.setViewportSize({width:650,height:700});
+  await page.locator('.card-discussion-pane[data-card-discussion-layout=stacked]').waitFor();
+  noteBounds=await notes.boundingBox();paneBounds=await pane.boundingBox();
+  assert.ok(noteBounds.y+noteBounds.height<=paneBounds.y+1);
   assert.equal(await capture.innerText(),'Synthetic note before card discussion');
+  await capture.fill('Synthetic note edited with discussion visible');
+  assert.equal(await pane.isVisible(),true);
+  await page.getByRole('button',{name:'Back to note',exact:true}).click();await capture.waitFor();
+  assert.equal(await capture.innerText(),'Synthetic note edited with discussion visible');
  });
  test(`${engine.name()}: a note discussion gives source and Agent views the whole pane and restores the draft`,async t=>{
   const {page,app,user}=await fixture(t,engine);
@@ -86,8 +97,9 @@ for(const engine of [chromium,webkit]){
   const inspector=pane.getByRole('complementary',{name:'Agent space',exact:true});
   await inspector.getByRole('heading',{name:'Agent space',exact:true}).waitFor();
   assert.equal(await message.isVisible(),false);
-  for(const width of [1150,390]){
+  for(const [width,layout] of [[1150,'split'],[390,'stacked']]){
    await page.setViewportSize({width,height:740});
+   await pane.and(page.locator('[data-card-discussion-layout="'+layout+'"]')).waitFor();
    const [frame,view]=await Promise.all([pane.boundingBox(),inspector.boundingBox()]);
    assert.ok(Math.abs(view.width-frame.width)<=1);
    assert.ok(Math.abs(view.x-frame.x)<=1);
@@ -125,9 +137,15 @@ for(const engine of [chromium,webkit]){
   const question='Could you find one idea worth keeping from these two notes?';
   const reply='Keep the concrete observation. You can turn it into a short note and revisit it later.';
   await message.fill(question);
-  await pane.getByRole('button',{name:'Send',exact:true}).click();
+  const send=pane.getByRole('button',{name:'Send',exact:true}).and(page.locator('button:enabled'));
+  await send.waitFor();
+  await send.focus();
+  await send.press('Enter');
   const outgoing=pane.locator('.message.user').filter({hasText:question});
-  await outgoing.waitFor();
+  await outgoing.waitFor().catch(async error=>{
+   const status=await pane.locator('.conversation-status').textContent();
+   throw Error(error.message+'\nSynthetic delivery status: '+status);
+  });
   await outgoing.getByText(/^(?:Note · v1|[1-9]\d* sources?)$/).waitFor();
   const sentId=await outgoing.getAttribute('data-message-id');
   const sent=app.store.db.prepare('SELECT conversation_id FROM messages WHERE id=?').get(sentId);
@@ -216,7 +234,7 @@ test('switching from Notes to an Agent finishes recording before hiding its cont
  const {page,context,capture}=await fixture(t,chromium);await context.grantPermissions(['microphone']);await capture.fill('Synthetic recording caption');
  // Retention needs a real nonempty original, rather than incidental navigation latency.
  await page.evaluate(()=>{const Recorder=MediaRecorder;window.MediaRecorder=class extends Recorder{constructor(...args){super(...args);this.addEventListener('dataavailable',event=>{if(event.data?.size)window.syntheticVoiceHasData=true;});}};});
- await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByText('Recording voice · Finish keeps the original draft.',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Record audio',exact:true}).click();await page.getByText('Recording voice · Finish keeps the original draft.',{exact:true}).waitFor();
  await page.waitForFunction(()=>window.syntheticVoiceHasData===true);
  await openAgent(page);await page.locator('#sidebar-nav-records').click();await capture.waitFor();
  assert.equal(await page.getByRole('button',{name:'Finish recording',exact:true}).count(),0);

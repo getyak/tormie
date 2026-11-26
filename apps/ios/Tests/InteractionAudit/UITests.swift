@@ -2845,6 +2845,7 @@ import XCTest
     let photoReady = NSPredicate(format: "enabled == true AND label == %@", "Share image")
     XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: photoReady, object: export)], timeout: 8), .completed)
     snapshot("share-photo-recovered")
+    verifySocialShareDestinations()
     app.terminate()
     // Re-block the same endpoint after the app has persisted its preview.
     control("share-photo", ["reopen": id])
@@ -2855,6 +2856,28 @@ import XCTest
     snapshot("share-previously-loaded-photo")
   }
 
+
+  private func verifySocialShareDestinations() {
+    let destination = app.buttons["share-card-destination"]
+    let primary = app.buttons["share-card-export"]
+    XCTAssertTrue(destination.waitForExistence(timeout: 5))
+    for (platform, actionPrefix) in [("小红书", "Save"), ("WeChat", "Share"), ("Threads", "Share"), ("即刻", "Save")] {
+      destination.tap()
+      let choice = app.buttons[platform]
+      XCTAssertTrue(choice.waitForExistence(timeout: 5), platform)
+      choice.tap()
+      let expected = NSPredicate(format: "label BEGINSWITH %@", actionPrefix)
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: expected, object: primary)], timeout: 8), .completed)
+      XCTAssertTrue(app.navigationBars["Share"].exists)
+      if platform == "WeChat" {
+        app.buttons["Copy as Quote"].tap()
+        XCTAssertTrue(app.staticTexts["Quote copied. Paste it into your WeChat chat."].waitForExistence(timeout: 5))
+        snapshot("wechat-quote")
+      }
+    }
+    destination.tap()
+    app.buttons["Any App"].tap()
+  }
 
   func test52SavedPhotoStaysVisibleDuringEditAndPlaceIsOptionalInShare() {
     let id = UUID().uuidString.lowercased()

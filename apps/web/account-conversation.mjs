@@ -54,6 +54,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   const citationRuns = new Map();
   const requests = new Set(), urls = new Set(), deliveryURLs = new Set(), runTimers = new Map(), runs = new Map();
   const ui = {};
+  const messageMenuEvents = new AbortController();
   const chatKeyboard = createChatKeyboard({ onSend: () => runAction(send)(), canSend: () => !!ui.send && !ui.send.disabled });
   let unbindCaptureInput;
   let agentName = 'Tormie';
@@ -307,6 +308,18 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     ui.list = node('div',undefined,'conversation-messages'); ui.list.dataset.accountMessages = '';
     ui.partials = node('div',undefined,'conversation-partials'); ui.partials.setAttribute('aria-live','polite');
     ui.tools=node('section',undefined,'conversation-tools');ui.tools.setAttribute('aria-label','Connected service activity');ui.scroller.append(ui.paging,ui.list,ui.partials,ui.tools);
+    const updateMessageMenu = () => {
+      const menu = ui.list.querySelector('.conversation-message-menu[open]');
+      if(menu)positionMessageMenu(menu);
+    };
+    ui.scroller.addEventListener('scroll',updateMessageMenu);
+    const menuResize = new ResizeObserver(updateMessageMenu);
+    menuResize.observe(ui.scroller);
+    messageMenuEvents.signal.addEventListener('abort',()=>menuResize.disconnect(),{once:true});
+    document.addEventListener('pointerdown',event=>{
+      const menu = ui.list.querySelector('.conversation-message-menu[open]');
+      if(menu&&!menu.contains(event.target))menu.open=false;
+    },{signal:messageMenuEvents.signal});
     ui.delivery = node('section',undefined,'conversation-delivery'); ui.delivery.setAttribute('aria-label','Pending delivery');
     ui.recovery = node('section',undefined,'conversation-draft-recovery');ui.recovery.hidden=true;
     ui.form = node('form',undefined,'conversation-composer');
@@ -409,8 +422,20 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     else container.append(originalDownload(blob,asset.filename||'original'));
   }
   function positionMessageMenu(menu) {
-    const panel=menu.querySelector('.share-message-actions');
-    menu.dataset.menuBelow=String(menu.getBoundingClientRect().top-ui.scroller.getBoundingClientRect().top<panel.getBoundingClientRect().height+8);
+    const panel=menu.querySelector('.conversation-message-actions');
+    const trigger=menu.getBoundingClientRect(), viewport=ui.scroller.getBoundingClientRect();
+    const margin=6, gap=4;
+    if(trigger.bottom<=viewport.top||trigger.top>=viewport.bottom){menu.open=false;return;}
+    const left=viewport.left+margin, right=viewport.left+ui.scroller.clientWidth-margin;
+    const above=Math.max(0,trigger.top-viewport.top-margin-gap);
+    const below=Math.max(0,viewport.bottom-trigger.bottom-margin-gap);
+    panel.style.maxWidth=Math.max(0,right-left)+'px';
+    panel.style.maxHeight=Math.max(above,below)+'px';
+    const {width,height}=panel.getBoundingClientRect();
+    const openBelow=height<=below||below>=above;
+    menu.dataset.menuBelow=String(openBelow);
+    panel.style.maxHeight=(openBelow?below:above)+'px';
+    panel.style.left=(Math.max(left,Math.min(trigger.right,right)-width)-trigger.left)+'px';
   }
   function renderMessages() {
     const scroller=ui.scroller,atBottom=scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<64;
@@ -429,19 +454,57 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       if(retained?.signature===signature){retained.row.querySelector('input[type="checkbox"]').checked=selected.has(message.id);ordered.push(retained.row);continue;}
       const row=node('article',undefined,'message '+(message.role==='assistant'?'assistant':'user'));row.dataset.messageId=message.id;
       const byline=node('div',undefined,'conversation-byline');byline.append(node('strong',authorOf(message)+(message.role==='assistant'?' · AI':''),'author'));
-      const menu=node('details',undefined,'conversation-message-menu'),more=node('summary','•••');more.setAttribute('aria-label','Message actions for '+authorOf(message));menu.append(more);byline.append(menu);
-      menu.addEventListener('toggle',()=>{if(menu.open){for(const other of ui.list.querySelectorAll('.conversation-message-menu[open]'))if(other!==menu)other.open=false;positionMessageMenu(menu);}});
-      menu.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();menu.open=false;more.focus();}});
-      const check=node('input');check.type='checkbox';check.checked=selected.has(message.id);check.setAttribute('aria-label','Select message by '+authorOf(message));check.onchange=()=>{if(!current())return;if(check.checked)selected.add(message.id);else selected.delete(message.id);renderSelection();};
+      const menu=node('details',undefined,'conversation-message-menu'),more=node('summary');more.innerHTML=icon('more',15);more.setAttribute('aria-label','Message actions for '+authorOf(message));menu.append(more);byline.append(menu);
+      const closeMenu=()=>{menu.open=false;more.focus({preventScroll:true});};
+      menu.addEventListener('keydown',event=>{if(event.key==='Escape'&&menu.open){event.preventDefault();event.stopPropagation();closeMenu();}});
+      const check=node('input');check.type='checkbox';check.checked=selected.has(message.id);check.setAttribute('aria-label','Select message by '+authorOf(message));check.onchange=()=>{if(!current())return;if(check.checked)selected.add(message.id);else selected.delete(message.id);closeMenu();renderSelection();};
       const body=node('div',undefined,'message-body');body.innerHTML=markdown(textOf(message),{preserveLineBreaks:message.role!=='assistant',sources:trustedSources});
       row.append(byline);if(message.reply_to?.quote)row.append(node('blockquote',message.reply_to.quote));row.append(body);renderSources(row,message.sources||message.references);renderSources(row,message.memory_sources,true);
       if(message.status==='failed')row.append(node('p','The reply did not finish. Your message was saved.','inline-error'));
       const reactions=node('div',undefined,'conversation-reactions');for(const reaction of message.reactions||[])reactions.append(node('span',(reaction.actor==='user'?'You':'Tormie')+' reacted '+reaction.emoji));row.append(reactions);
-      const actions=node('div',undefined,'share-message-actions');
-      const selectLabel=node('label');selectLabel.append(check,document.createTextNode('Select message'));actions.append(selectLabel);
-      if(onInspect && message.role==='assistant')actions.append(button('Read result',runAction(()=>onInspect(message))));
-      actions.append(button('Reply',runAction(async()=>{if(!current()||sending)return;const fresh=messages.find(item=>item.id===message.id);const quote=replyExcerpt(textOf(fresh)||'Attached original');if(!UUID.test(message.id)||!quote)return;composer.reply={messageID:message.id,quote,author:authorOf(fresh)};composer.prepared=null;await saveDraft();if(current()){menu.open=false;renderContexts();ui.input.focus();}})),button('Copy',runAction(()=>copyMessages([message]))),button('Share',runAction(()=>shareMessages([message]))));
-      if(capability('message_reactions')!==false){const palette=node('div',undefined,'conversation-reaction-palette');palette.hidden=true;palette.setAttribute('aria-label','Choose a reaction');actions.append(button('React',()=>{if(current()){palette.hidden=!palette.hidden;positionMessageMenu(menu);}}));for(const emoji of EMOJI){const pick=button(emoji,runAction(()=>react(message.id,emoji)));pick.setAttribute('aria-label','React '+emoji);palette.append(pick);}palette.append(button('Remove reaction',runAction(()=>react(message.id,null))));actions.append(palette);}
+      const actions=node('div',undefined,'conversation-message-actions');
+      const palette=node('div',undefined,'conversation-reaction-palette');palette.hidden=true;palette.setAttribute('aria-label','Choose a reaction');
+      const menuButton=(label,symbol,action)=>{
+        const control=button('',action,'conversation-message-action');
+        control.innerHTML=icon(symbol,16);control.append(label);return control;
+      };
+      const perform=action=>runAction(()=>{closeMenu();return action();});
+      if(onInspect&&message.role==='assistant')actions.append(menuButton('Read result','book',perform(()=>onInspect(message))));
+      actions.append(
+        menuButton('Reply','reply',perform(async()=>{
+          if(!current()||sending)return;
+          const fresh=messages.find(item=>item.id===message.id);
+          const quote=replyExcerpt(textOf(fresh)||'Attached original');
+          if(!UUID.test(message.id)||!quote)return;
+          composer.reply={messageID:message.id,quote,author:authorOf(fresh)};composer.prepared=null;
+          await saveDraft();if(current()){renderContexts();ui.input.focus();}
+        })),
+        menuButton('Copy','copy',perform(()=>copyMessages([message]))),
+        menuButton('Share','share',perform(()=>shareMessages([message])))
+      );
+      const reactButton=menuButton('React','smile',()=>{
+        if(!current())return;
+        palette.hidden=!palette.hidden;
+        reactButton.setAttribute('aria-expanded',String(!palette.hidden));
+        positionMessageMenu(menu);
+      });
+      if(capability('message_reactions')!==false){
+        reactButton.setAttribute('aria-expanded','false');
+        for(const emoji of EMOJI){const pick=button(emoji,perform(()=>react(message.id,emoji)));pick.setAttribute('aria-label','React '+emoji);palette.append(pick);}
+        palette.append(button('Remove reaction',perform(()=>react(message.id,null))));
+        actions.append(reactButton,palette);
+      }
+      const selectLabel=node('label',undefined,'conversation-message-action');
+      selectLabel.append(check,document.createTextNode('Select message'));actions.append(node('hr'),selectLabel);
+      more.onclick=event=>{
+        event.preventDefault();
+        if(menu.open){menu.open=false;return;}
+        for(const other of ui.list.querySelectorAll('.conversation-message-menu[open]'))other.open=false;
+        palette.hidden=true;reactButton.setAttribute('aria-expanded','false');
+        menu.open=true;
+        actions.scrollTop=0;
+        positionMessageMenu(menu);
+      };
       menu.append(actions);ordered.push(row);messageRows.set(message.id,{signature,row});
     }
     // Leave unchanged rows attached: moving an audio element interrupts playback.
@@ -525,6 +588,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     });
   }
   const terminalReply=run=>['complete','failed','cancelled'].includes(run.status);
+  const retryConnectionMessage='Retry could not connect. Your message is saved.';
   const activeRunActions=new Set(),supersededRuns=new Set();
   function retireRun(id){
     if(!id)return;
@@ -533,6 +597,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   async function changeRun(run,action){
     if(!current()||run.conversation_id!==conversationID||activeRunActions.has(run.id))return;
     const owner=bound,token=epoch;
+    if(action==='retry'&&status===retryConnectionMessage)announce('');
     activeRunActions.add(run.id);renderPartials();
     try{
       const {run:next}=await call('/runs/'+run.id+'/'+action,{method:'POST',body:{}},owner,token);
@@ -561,14 +626,30 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     for(const run of runs.values()){
       if(run.conversation_id&&run.conversation_id!==conversationID)continue;
       const row=node('article',undefined,'message assistant partial-reply');row.dataset.runId=run.id;
-      const status={failed:'Reply did not finish · your message is saved',awaiting_approval:'Waiting for explicit tool approval',waiting_for_agent:'Waiting for the Agent',cancelled:'Reply cancelled'}[run.status]||'Reply in progress';
+      const retrying=activeRunActions.has(run.id)&&terminalReply(run);
+      const label={failed:'Reply interrupted. Your message is saved.',awaiting_approval:'Waiting for explicit tool approval',waiting_for_agent:'Waiting for the Agent',cancelled:'Reply cancelled'}[run.status]||'Reply in progress';
+      const status=retrying?'Retrying reply…':label;
       row.append(node('strong',authorOf({...run,role:'assistant'})+' · AI'),node('small',status));
       const body=node('div',undefined,'message-body');body.innerHTML=markdown(run.partial_text||'',{sources:sourcesFor(null,run)});
       row.append(body);renderSources(row,run.memory_sources,true);
       if(capability('conversation_run_retry')===true && (!terminalReply(run)||run.can_retry)){
         const action=terminalReply(run)?'retry':'cancel';
-        const control=button(action==='retry'?'Retry reply':'Stop reply',runAction(()=>changeRun(run,action)));
-        control.dataset.runAction=action;control.disabled=activeRunActions.has(run.id);row.append(control);
+        const control=button(action==='retry'?'Retry reply':'Stop reply',runAction(async()=>{
+          const owner=bound,token=epoch;
+          try{await changeRun(run,action);}
+          catch(error){
+            if(!current(owner,token))return;
+            if(action==='retry'&&error.status===0){
+              announce(retryConnectionMessage,true);
+              return;
+            }
+            throw error;
+          }
+        }));
+        control.dataset.runAction=action;
+        if(retrying)control.setAttribute('aria-disabled','true');
+        else control.disabled=activeRunActions.has(run.id);
+        row.append(control);
         if(focusedRun===run.id && focusedAction===action)nextFocus=control;
       }
       ui.partials.append(row);
@@ -722,7 +803,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     // Inspect only the visible latest page; never retry sends or disturb history.
     if(opened&&conversationID&&current()&&!cursor&&!loading&&!sending&&!document.hidden&&root.isConnected&&root.getClientRects().length&&Date.now()-lastPeerCheck>=1500){lastPeerCheck=Date.now();void loadMessages(null,{quiet:true});}
   },400);
-  function dispose(){if(disposed)return;disposed=true;epoch++;chatKeyboard.reset();clearInterval(monitor);clearWork();citations.dispose();unbindCaptureInput?.();capture.dispose();delivery.dispose();root.replaceChildren();}
+  function dispose(){if(disposed)return;disposed=true;epoch++;messageMenuEvents.abort();chatKeyboard.reset();clearInterval(monitor);clearWork();citations.dispose();unbindCaptureInput?.();capture.dispose();delivery.dispose();root.replaceChildren();}
   mount();bound=workspaceIdentity(getIdentity());
   async function recover(item){
     if(!current() || !item?.deliveryBody || item.owner.userId!==bound.userId || item.owner.origin!==bound.origin)throw problem('delivery_owner','Reopen this message in its original account.');

@@ -30,9 +30,16 @@ struct ShareCardPayload {
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               properties[kCGImagePropertyPixelWidth] as? Int == 1080,
               let height = properties[kCGImagePropertyPixelHeight] as? Int,
-              (1080...12_000).contains(height), height.isMultiple(of: 2),
+              (720...12_000).contains(height), height.isMultiple(of: 2),
               CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else { return nil }
         data = bytes; self.filename = filename
+    }
+
+    func copy(to pasteboard: NSPasteboard) -> Bool {
+        let item = NSPasteboardItem()
+        guard item.setData(data, forType: .png) else { return false }
+        pasteboard.clearContents()
+        return pasteboard.writeObjects([item])
     }
 }
 

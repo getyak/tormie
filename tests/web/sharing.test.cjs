@@ -26,7 +26,7 @@ test('the default studio offers a composed card and a direct share path without 
   if(process.env.TORMIE_SHARE_EVIDENCE) {
     await mkdir(process.env.TORMIE_SHARE_EVIDENCE,{recursive:true});
     await page.screenshot({path:join(process.env.TORMIE_SHARE_EVIDENCE,'default-studio.png')});
-    for(const style of ['paper','editorial','terracotta','midnight']) {
+    for(const style of ['paper','editorial','terracotta','midnight','journal']) {
       await studio.locator(`[data-style="${style}"]`).click();
       await page.waitForFunction(()=>!document.querySelector('[data-share]').disabled);
       await page.screenshot({path:join(process.env.TORMIE_SHARE_EVIDENCE,`default-${style}.png`)});
@@ -600,8 +600,14 @@ test('editing the share copy updates the exported image without creating a note 
     };
   });
   const source = records[0].text;
+  // Finish the startup layout before hovering the row that owns the hidden action.
+  await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
   const trigger = page.locator('[data-desktop-share]');
   await page.locator('[data-record]').first().hover();
+  await page.waitForFunction(() => {
+    const button = document.querySelector('[data-desktop-share]');
+    return button && getComputedStyle(button).pointerEvents === 'auto';
+  });
   await trigger.click();
   const studio = page.locator('.share-studio'), editor = studio.getByRole('textbox', { name: 'Card text' });
   const share = studio.getByRole('button', { name: 'Share image', exact: true });

@@ -37,6 +37,13 @@ export function createDesktopWorkspace(options) {
   let dialog=null,content=null,controller=null,controllerKey=null,generation=0,closed=false,monitor=null,owner='',opener=null,frameObserver=null;
   let inspector=null,inspectorRoot=null,historyAbort=null;
   const narrow=matchMedia('(max-width:760px)');
+  function alignFrame(frame) {
+    if(!dialog)return;
+    const bounds=frame.getBoundingClientRect();
+    dialog.style.setProperty('--workspace-start',bounds.left+'px');
+    dialog.style.setProperty('--workspace-top',Math.max(0,bounds.top)+'px');
+    dialog.dataset.cardDiscussionLayout=frame.clientWidth>=680?'split':'stacked';
+  }
   function inspectorLayout(){if(!content)return;const main=content.querySelector('.workspace-conversation-panel');if(main){main.inert=!!inspector&&(narrow.matches||dialog?.classList.contains('card-discussion-pane'));if(main.inert)main.setAttribute('aria-hidden','true');else main.removeAttribute('aria-hidden');}}
   narrow.addEventListener('change',inspectorLayout);
   async function closeInspector({restore=true}={}){const previous=inspector;if(!previous)return;await previous.prepareClose?.();historyAbort?.abort();historyAbort=null;inspector=null;previous.dispose();inspectorRoot?.remove();inspectorRoot=null;if(content)delete content.dataset.agentInspectorOpen;inspectorLayout();if(restore)controller?.focusAgent?.();}
@@ -99,16 +106,20 @@ export function createDesktopWorkspace(options) {
     try{await inspector?.prepareClose?.();await controller?.prepareClose?.();}
     catch(error){if(token===generation)showError(error);throw error;}
     if(token!==generation)return false;
+    const restoreFocus = dialog?.contains(document.activeElement) || document.activeElement===document.body;
     const pending=disposeController();
     clearInterval(monitor);monitor=null;frameObserver?.disconnect();frameObserver=null;
     dialog?.remove();dialog=null;content=null;controllerKey=null;owner='';
     options.onViewChange?.(null);await pending;
     const committed=token===generation&&!dialog&&closingOwner===fingerprint(getIdentity());
-    if(committed)(restore?.isConnected?restore:restoreID?document.getElementById(restoreID):null)?.focus({preventScroll:true});
+    if(committed&&restoreFocus&&document.activeElement===document.body){
+      const destination=typeof restore==='function'?restore():restore?.isConnected?restore:restoreID?document.getElementById(restoreID):null;
+      destination?.focus({preventScroll:true});
+    }
     return committed;
   }
 
-  async function open(next,detail={}) {
+  async function open(next,{resolveOpener,...detail}={}) {
     if(closed)return;
     const identity=getIdentity();if(!identity)throw new Error('Sign in to open your shared workspace.');
     const expected=fingerprint(identity);
@@ -128,8 +139,10 @@ export function createDesktopWorkspace(options) {
       if(token!==generation||expected!==fingerprint(getIdentity()))return;
     }
     await loadWorkspaceStyles();if(token!==generation||expected!==fingerprint(getIdentity()))return;
+    if(resolveOpener)opener=resolveOpener;
     if(!dialog){
-      opener=detail.card?document.querySelector('[data-card-menu="'+CSS.escape(detail.card.record_id)+'"]')||document.activeElement:document.activeElement;owner=expected;
+      if(!resolveOpener)opener=detail.card?document.querySelector('[data-card-menu="'+CSS.escape(detail.card.record_id)+'"]')||document.activeElement:document.activeElement;
+      owner=expected;
       dialog=document.createElement('dialog');dialog.className='desktop-workspace-dialog';dialog.dataset.workspaceNavigation=options.hostNavigation?'host':'local';
       dialog.innerHTML='<header class="desktop-workspace-heading"><strong data-workspace-title>Tormie</strong><nav aria-label="Account workspace"></nav><button type="button" data-workspace-more hidden>More settings</button><button type="button" data-workspace-signout hidden>Sign out</button><button type="button" data-workspace-close aria-label="Close workspace">Close</button></header><main class="desktop-workspace-content"></main>';
       content=dialog.querySelector('main');
@@ -139,9 +152,13 @@ export function createDesktopWorkspace(options) {
       dialog.querySelector('[data-workspace-more]').addEventListener('click',async()=>{const committed=await close();if(committed)await onMoreSettings?.();});
       dialog.querySelector('[data-workspace-signout]').addEventListener('click',async()=>{const committed=await close();if(!committed)return;try{await onSignOut?.();}catch(error){await open('settings');showError(error);}});
       dialog.addEventListener('cancel',event=>{event.preventDefault();void close().catch(()=>{});});
-      document.body.append(dialog);dialog.show();
-      const frame=(source==='web'||options.presentation==='desktop') && document.querySelector('.card-main-frame');
-      if(frame){const align=()=>{if(!dialog)return;const bounds=frame.getBoundingClientRect();dialog.style.setProperty('--workspace-start',bounds.left+'px');dialog.style.setProperty('--workspace-top',Math.max(0,bounds.top)+'px');};frameObserver=new ResizeObserver(align);frameObserver.observe(frame);align();}
+      const frame=options.getCardMount?.()?.parentElement ||
+        ((source==='web'||options.presentation==='desktop') && document.querySelector('.card-main-frame'));
+      if(frame){
+        frameObserver=new ResizeObserver(()=>alignFrame(frame));
+        frameObserver.observe(frame);
+        alignFrame(frame);
+      }
       dialog.addEventListener('keydown',event=>{if(event.key==='Escape' && !event.isComposing && event.keyCode!==229 && !event.defaultPrevented && !dialog.matches(':modal')){event.preventDefault();void close().catch(()=>{});}});
       monitor=setInterval(()=>{if(owner!==fingerprint(getIdentity()))void close().catch(()=>{});},100);
     }
@@ -151,8 +168,14 @@ export function createDesktopWorkspace(options) {
     dialog.querySelector('[data-workspace-close]').hidden=!!workspacePage&&options.hostNavigation!==true;
     const macDetail=next==='conversation'&&!side&&options.hasConversationDirectory?.()&&innerWidth>=1000;
     dialog.classList.toggle('mac-conversation-detail',!!macDetail);
-    const outside=macDetail || side || workspacePage && (options.hostNavigation===true||innerWidth>=700);
-    if(outside && dialog.matches(':modal')){dialog.close();dialog.show();}else if(!outside && !dialog.matches(':modal')){dialog.close();dialog.showModal();}
+    const nonmodal=Boolean(macDetail || side || workspacePage && (options.hostNavigation===true||innerWidth>=700));
+    const mount = (side && options.getCardMount?.()) || document.body;
+    if(mount!==document.body)alignFrame(mount.parentElement);
+    if(!dialog.open || dialog.parentElement!==mount || nonmodal===dialog.matches(':modal')){
+      dialog.close();
+      if(dialog.parentElement!==mount)mount.append(dialog);
+      if(nonmodal)dialog.show();else dialog.showModal();
+    }
     const back=dialog.querySelector('[data-workspace-close]');
     if(side){back.innerHTML=icon('left',16);back.append('Back to note');}else back.textContent='Close';
     back.setAttribute('aria-label',side?'Back to note':'Close workspace');
@@ -167,7 +190,12 @@ export function createDesktopWorkspace(options) {
       onOriginal:source=>open('records',{source}).catch(showError),
       onReference:source=>reference(source,identity),
       onConversation:(agentID,agent)=>open('conversation',{agentID,agentName:agent?.name}).catch(showError),onAgentSpace:openInspector,onPreviousConversation:async agent=>{const conversation=await open('conversation');if(!conversation||conversation!==controller||expected!==fingerprint(getIdentity()))return;const current=generation;const opened=await openInspector({agentID:agent.id});if(opened&&current===generation&&conversation===controller)await previousConversation(agent);},
-      onNavigate:(page,detail)=>open(page==='chat'?'conversation':page,detail).catch(showError)};
+      onNavigate:(page,detail)=>{
+        const next=page==='chat'?'conversation':page;
+        return next==='conversation'&&detail?.quoteFromResult&&options.onContinueInConversation
+          ? options.onContinueInConversation(detail)
+          : open(next,detail).catch(showError);
+      }};
     if(!controller){
       let module,create;
       if(next==='capture'||next==='annotation'){module=await import('./capture-workspace.mjs');create=module.createCaptureWorkspace;}

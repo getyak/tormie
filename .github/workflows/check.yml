@@ -14,34 +14,79 @@ jobs:
     # metadata keeps the normal hosted job; it never skips the check.
     runs-on: >-
       ${{ fromJSON(github.event_name == 'pull_request' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository &&
-      (fromJSON(vars.TORMIE_LOCAL_CHECK_ROUTES || '{}')[format('{0}:{1}:{2}', github.event.number, github.event.pull_request.head.sha, github.event.pull_request.base.sha)] ||
-      (github.event.pull_request.head.sha == vars.TORMIE_LOCAL_CI_HEAD && github.event.pull_request.base.sha == vars.TORMIE_LOCAL_CI_BASE && format('{0}', github.event.number) == vars.TORMIE_LOCAL_CI_PR && vars.TORMIE_LOCAL_CHECK_RUNNER)) || '["ubuntu-latest"]') }}
+      (fromJSON(vars[format('TORMIE_LOCAL_CHECK_ROUTE_PR_{0}', github.event.number)] || '{}')[format('{0}:{1}:{2}', github.event.number, github.event.pull_request.head.sha, github.event.pull_request.base.sha)] ||
+      fromJSON(vars.TORMIE_LOCAL_CHECK_ROUTES || '{}')[format('{0}:{1}:{2}', github.event.number, github.event.pull_request.head.sha, github.event.pull_request.base.sha)] ||
+      (github.event.pull_request.head.sha == vars.TORMIE_LOCAL_CI_HEAD && github.event.pull_request.base.sha == vars.TORMIE_LOCAL_CI_BASE && format('{0}', github.event.number) == vars.TORMIE_LOCAL_CI_PR && vars.TORMIE_LOCAL_CHECK_RUNNER)) ||
+      (github.repository == 'getyak/tormie' && github.event.repository.private &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.GETYAK_LINUX_CI_MAIN == 'enabled') ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+        vars.GETYAK_LINUX_CI == github.event.pull_request.head.sha)) &&
+       format('["getyak-linux-{0}-{1}-check"]', github.run_id, github.run_attempt)) || '["ubuntu-latest"]') }}
     env:
       TORMIE_LOCAL_CI_HEAD: ${{ github.event.pull_request.head.sha || vars.TORMIE_LOCAL_CI_HEAD }}
       TORMIE_LOCAL_CI_BASE: ${{ github.event.pull_request.base.sha || vars.TORMIE_LOCAL_CI_BASE }}
       TORMIE_PRIVATE_SERVICE_BASELINE: ${{ github.event_name == 'pull_request' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha == vars.TORMIE_LOCAL_CI_HEAD && github.event.pull_request.base.sha == vars.TORMIE_LOCAL_CI_BASE && format('{0}', github.event.number) == vars.TORMIE_LOCAL_CI_PR && vars.TORMIE_LOCAL_CHECK_RUNNER && vars.TORMIE_PRIVATE_SERVICE_BASELINE || '' }}
       TORMIE_PRIVATE_SERVICE_RELEASE: ${{ github.event_name == 'pull_request' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha == vars.TORMIE_LOCAL_CI_HEAD && github.event.pull_request.base.sha == vars.TORMIE_LOCAL_CI_BASE && format('{0}', github.event.number) == vars.TORMIE_LOCAL_CI_PR && vars.TORMIE_LOCAL_CHECK_RUNNER && vars.TORMIE_PRIVATE_SERVICE_RELEASE || '' }}
-    timeout-minutes: 15
+    timeout-minutes: >-
+      ${{ fromJSON(((github.event_name == 'push' && vars.GETYAK_LINUX_CI_MAIN == 'enabled') ||
+      (github.event_name == 'pull_request' && vars.GETYAK_LINUX_CI == github.event.pull_request.head.sha)) && '40' ||
+      (github.event_name == 'pull_request' && vars[format('TORMIE_LOCAL_CHECK_ROUTE_PR_{0}', github.event.number)]) && '30' || '15') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: runner.environment == 'self-hosted' && runner.os == 'Linux'
         with:
-          ref: ${{ runner.environment == 'self-hosted' && github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: runner.environment != 'self-hosted' || runner.os != 'Linux'
+        with:
+          ref: ${{ runner.environment == 'self-hosted' && runner.os == 'macOS' && github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
       - name: Verify temporary runner checkout
-        if: runner.environment == 'self-hosted'
+        if: runner.environment == 'self-hosted' && runner.os == 'macOS'
         run: |
           test "$(git rev-parse HEAD)" = "$TORMIE_LOCAL_CI_HEAD"
           git merge-base --is-ancestor "$TORMIE_LOCAL_CI_BASE" HEAD
+      - name: Verify Linux runner checkout
+        if: runner.environment == 'self-hosted' && runner.os == 'Linux'
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      - name: Prepare FFmpeg for voice integration tests
+        run: |
+          if ! command -v ffmpeg >/dev/null && [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get -o Acquire::Retries=3 update
+            sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
+      - name: Prepare Chromium and WebKit
+        run: |
+          if [ "${TORMIE_LOCAL_CI_USE_INSTALLED_CHROMIUM:-}" != 1 ]; then
+            npx playwright install --with-deps chromium webkit
+            exit
+          fi
+          node --input-type=module <<'JS'
+          import { chromium, webkit } from 'playwright';
+          for (const engine of [chromium, webkit]) {
+            const browser = await engine.launch();
+            try {
+              const page = await browser.newPage();
+              await page.setContent('<button>Browser ready</button>');
+              await page.getByRole('button').click({ timeout: 5000 });
+            } finally {
+              await browser.close();
+            }
+          }
+          JS
       - run: npm run check
-      - run: npm test -- --test-concurrency=1 --test-timeout=120000
+      - name: Run the canonical test suite
+        run: npm test -- ${{ runner.environment == 'self-hosted' && runner.os == 'Linux' && '--test-concurrency=1' || '' }}
         env:
           # Canonical tests retain their ordinary deadline. The complete private
           # graph/browser acceptance has its own bounded step below.
@@ -50,6 +95,10 @@ jobs:
       - name: Verify exact private resident source
         if: env.TORMIE_PRIVATE_SERVICE_RELEASE != '' && env.TORMIE_PRIVATE_SERVICE_BASELINE != ''
         run: node --test --test-concurrency=1 --test-timeout=600000 tests/tooling/private-service-overlay.test.mjs
-      - run: python3 scripts/ci/test_runner_guard.py
+      - name: Test the temporary runner policy and operator
+        run: |
+          python3 scripts/ci/test_runner_guard.py
+          python3 scripts/github-actions/test_temporary_check.py
+          python3 scripts/github-actions/linux-pool/test_pool.py
       - run: python3 scripts/ci/test_native_summary.py
       - run: python3 scripts/release/test_ios_signing.py

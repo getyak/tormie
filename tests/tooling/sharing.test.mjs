@@ -88,6 +88,27 @@ test('Chinese punctuation wraps with its sentence and exact originals survive pa
   assert.ok(lines.every(line => Array.from(line.text).length <= 10));
 });
 
+test('note cards keep a numbered item with its body and preserve the original text', () => {
+  const text = '1.查看地图\r\n2. 记录天气\r\n3.\r\n   沿着山间的小路步行看到很多不同颜色的花和树\r\n\r\n4.';
+  const document = module.noteDocument(text);
+  const measure = value => Array.from(value).length * 48;
+  const pages = module.layoutCards(document, { style: 'paper', format: 'square', textSize: 72 }, measure);
+  const lines = pages.flatMap(page => page.lines);
+  assert.equal(module.documentText(document), text);
+  assert.equal(lines.map(line => line.raw).join(''), text);
+  assert.deepEqual(lines.slice(0, 2).map(line => line.text), ['1. 查看地图', '2. 记录天气']);
+  assert.match(lines[2].text, /^3\. 沿着/u);
+  assert.equal(lines[3].indent, measure('3. '));
+  assert.equal(lines.at(-1).text, '4.');
+  for (const page of pages) {
+    for (const line of page.lines) assert.ok(measure(line.text) + (line.indent || 0) <= page.geometry.contentWidth);
+  }
+
+  const separate = '版本 1.23\n1.23 米\n2.\n\n独立段落\n';
+  const separateLines = module.layoutCards(module.noteDocument(separate), { style: 'paper' }, measure)[0].lines;
+  assert.deepEqual(separateLines.map(line => line.text), separate.split('\n'));
+});
+
 test('selected record photos retain order and aspect ratios without source URLs or filenames', () => {
   const doc = module.noteDocument('照片旁的一句话。', { assets: [
     { id: 'one', mime_type: 'image/png', filename: 'PRIVATE', url: 'https://private.invalid' },
@@ -145,4 +166,22 @@ test('every theme reserves all enabled colophon rows without losing original pag
   assert.equal(module.shareDisplayName('  Synthetic\nwriter  '),'Synthetic writer');
   assert.equal(module.shareDisplayName('👩🏽‍🚀'.repeat(50)),'👩🏽‍🚀'.repeat(40));
   assert.equal(module.shareJourney({total:0,first_captured_at:null,as_of:'invalid'},{showsNotes:true,showsDays:true}),'0 NOTES');
+});
+
+test('Margin uses a paper edge and compact bilingual layout without changing the note', async () => {
+  const { renderCard } = await import('../../apps/web/share-studio.mjs');
+  const source = '雨停以后。\n\nThe street was quiet.\n\n灯亮了。';
+  const document = module.noteDocument(source);
+  const options = { style: 'journal', showsSignature: false };
+  const pages = module.layoutCards(document, options, text => [...text].length * 32);
+  const [page] = pages;
+  assert.equal(pages.length, 1);
+  assert.equal(page.lines.map(line => line.raw).join(''), source);
+  assert.equal(page.geometry.left, 112);
+  assert.equal(page.geometry.contentWidth, 856);
+  assert.equal(page.geometry.height, 720);
+  const fills = [];
+  const canvas = { getContext: () => ({ fillRect: (...rect) => fills.push(rect), fillText() {} }) };
+  renderCard(canvas, document, options, pages, 0);
+  assert.deepEqual(fills, [[0, 0, 1080, 720], [0, 0, 1080, 8]]);
 });
