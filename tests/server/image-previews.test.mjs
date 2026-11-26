@@ -28,7 +28,7 @@ async function fixture(t, configurationValues = {}) {
   const peer = await register('image-peer@example.invalid');
   const auth = { Authorization: 'Bearer ' + owner.access_token, 'X-Tormie-User-ID': owner.user.id };
   const upload = async (bytes, type = 'image/png') => {
-    const response = await fetch(base + '/assets', { method: 'POST', headers: { ...auth, 'Content-Type': type, 'X-Filename': 'synthetic.png', 'Idempotency-Key': randomUUID() }, body: bytes });
+    const response = await fetch(base + '/assets', { method: 'POST', headers: { ...auth, 'Content-Type': type, 'X-Filename': 'synthetic.png', 'Idempotency-Key': randomUUID() }, body: new Uint8Array(bytes) });
     assert.equal(response.status, 201); return (await response.json()).asset;
   };
   const original = await sharp(randomBytes(1200 * 800 * 3), { raw: { width: 1200, height: 800, channels: 3 } }).png().toBuffer();
