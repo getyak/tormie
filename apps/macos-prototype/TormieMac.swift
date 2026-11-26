@@ -91,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     })
     var regularFrame: NSRect?
     var lastWindowState = ""
+    private var resolvingCommandW = false
     var isCompact: Bool { window != nil && window.frame.width <= 600 && window.frame.height <= 480 }
 
 
@@ -157,6 +158,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         windowMenu.addItem(withTitle: "Medium window", action: #selector(mediumWindow), keyEquivalent: "2")
         windowMenu.addItem(withTitle: "Keep on top", action: #selector(toggleOnTop), keyEquivalent: "P")
         windowMenu.addItem(.separator())
+        let closeOrMinimize = windowMenu.addItem(withTitle: "Close or Minimize", action: #selector(handleCommandW(_:)), keyEquivalent: "w")
+        closeOrMinimize.target = self
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windowRoot.submenu = windowMenu; main.addItem(windowRoot)
@@ -166,6 +169,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         help.addItem(withTitle:"Prepare for Reinstall…",action:#selector(prepareReinstall),keyEquivalent:"")
         helpRoot.submenu=help;main.addItem(helpRoot)
         NSApp.mainMenu = main; NSApp.windowsMenu = windowMenu
+    }
+
+    @objc private func handleCommandW(_ sender: Any?) {
+        if let event = NSApp.currentEvent, event.type == .keyDown, event.isARepeat { return }
+        guard let target = NSApp.keyWindow else { return }
+        guard target === window else {
+            target.performClose(sender)
+            return
+        }
+        guard !resolvingCommandW else { return }
+        guard webView.url != nil else {
+            target.performMiniaturize(sender)
+            return
+        }
+        resolvingCommandW = true
+        webView.evaluateJavaScript("window.dispatchEvent(new Event('tormie-command-w', { cancelable: true }))") { [weak self, weak target] result, _ in
+            guard let self else { return }
+            self.resolvingCommandW = false
+            guard result as? Bool == true, let target, NSApp.isActive, target.isKeyWindow else { return }
+            target.performMiniaturize(nil)
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard let window, window.isMiniaturized,
+              !sender.windows.contains(where: { $0.isVisible && !$0.isMiniaturized }) else { return true }
+        window.deminiaturize(nil)
+        window.makeKeyAndOrderFront(nil)
+        return false
     }
 
     @objc func replayWelcome() { window.makeKeyAndOrderFront(nil); webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-replay-welcome'))") }
