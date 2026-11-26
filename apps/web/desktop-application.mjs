@@ -204,7 +204,19 @@ function mountDesktopApplication({root,host}){
  root.addEventListener('compositionstart',event=>{if(event.target.id==='tag-query')tagComposing=true;},{signal:events.signal});
  root.addEventListener('compositionend',event=>{if(event.target.id==='tag-query'){tagComposing=false;tags.setFilter(event.target.value);renderNavigation();}},{signal:events.signal});
  async function focusSearch(){if(notesPane.hidden)await navigate('notes');if(current()&&!notesPane.hidden)notes.focusSearch();}
- root.addEventListener('keydown',event=>{if(!event.isComposing&&(event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){event.preventDefault();event.stopPropagation();void focusSearch().catch(report);}},{signal:events.signal});
+ root.addEventListener('keydown',event=>{
+  if(event.isComposing||event.keyCode===229)return;
+  if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){
+   event.preventDefault();event.stopPropagation();void focusSearch().catch(report);return;
+  }
+  if(event.key!=='Enter'||event.metaKey||event.ctrlKey||event.altKey||event.shiftKey||tagComposing||event.target.id!=='tag-query')return;
+  const filter=event.target.value.trim().toLocaleLowerCase();
+  const directory=event.target.closest('.tag-directory');
+  const choices=Array.from(directory.querySelectorAll(filter?'.tag-list .tag-path':'.tag-recent button'));
+  const match=choices.find(button=>button.dataset.tag.toLocaleLowerCase()===(filter.startsWith('#')?filter:'#'+filter))||choices[0];
+  if(!match)return;
+  event.preventDefault();event.stopPropagation();match.click();
+ },{signal:events.signal});
  async function refreshAgents(){const serial=++readSerial;try{let result;try{result=await host.request('/conversation-agents');}catch(error){if(![404,405].includes(error.status))throw error;result=await host.request('/agents');}if(!current()||serial!==readSerial)return;agents=result.agents||[];capture.setAgents(host.captureAgents?.(agents)||agents.filter(agent=>agent.location!=='mac').map(agent=>({...agent,enabled:host.capabilities()?.ai!==false,kind:agent.id==='tormie'?'tormie':'account'})));renderNavigation();}catch(error){if(!current()||serial!==readSerial)return;agents=agents.filter(agent=>agent.location!=='mac');renderNavigation();report(error);}}
  function dispose(){if(disposed)return;disposed=true;events.abort();clearTimeout(hostTimer);clearInterval(poll);clearInterval(agentPoll);clearInterval(monitor);window.removeEventListener('online',resume);readSerial++;tags.reset();capture.dispose();notes.dispose();library.dispose();trash.dispose?.();layout.dispose();workspace.retire();if(root.querySelector('.shell')===shell){root.replaceChildren();root.className=previousClass;root.removeAttribute('data-desktop-application');}}
  const resume=()=>{if(current()){void notes.refresh();void refreshAgents();void capture.flush();void host.onResume?.().catch(report);}};
