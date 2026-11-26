@@ -941,6 +941,34 @@
   height:72px;
   object-fit:contain;
 }
+.desktop-edit-image {
+  position:relative;
+  justify-self:start;
+  max-width:100%;
+}
+:is(#app,#application).common-desktop-root .desktop-edit-originals .desktop-edit-image img {
+  width:auto;
+  height:auto;
+  max-width:min(100px, 100%);
+  max-height:72px;
+}
+.desktop-edit-image .desktop-remove-image {
+  position:absolute;
+  top:4px;
+  right:4px;
+  display:grid;
+  place-items:center;
+  width:26px;
+  height:26px;
+  padding:0;
+  border-radius:50%;
+  background:#26322ce6;
+  color:white;
+  font-size:18px;
+  line-height:1;
+}
+.desktop-edit-image .desktop-remove-image:hover,
+.desktop-edit-image .desktop-remove-image:focus-visible { background:#111a15; }
 :is(#app,#application).common-desktop-root .desktop-record-place {
   display:inline-flex;
   align-items:center;

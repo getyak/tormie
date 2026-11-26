@@ -49,7 +49,10 @@ async function mediaRoutes(f) {
       const body = request.postDataJSON(); delivered.push({ body, headers });
       const record = f.state.records.find(note => note.id === 'note');
       record.text = body.text ?? record.text; record.version++;
-      record.assets = [...(record.assets || []), ...body.append_asset_ids.map(id => shared.get(id).asset)];
+      record.assets = [
+        ...(record.assets || []).filter(asset => !body.remove_image_asset_ids?.includes(asset.id)),
+        ...(body.append_asset_ids || []).map(id => shared.get(id).asset)
+      ];
       f.state.recordsRevision = 'synthetic-inline-edit-saved';
       return route.fulfill({ json: { record } });
     }
@@ -254,5 +257,67 @@ test('webkit: restored attachment-only edit preserves newer synced words', async
   assert.deepEqual(routes.delivered[0].body, { expected_version: 3, append_asset_ids: [...routes.shared.keys()] });
   assert.equal(f.state.records[0].text, 'Newer words from the other device.');
   assert.equal(f.state.records[0].version, 4);
+  assert.deepEqual(f.errors, []);
+});
+
+test('webkit: remove one saved photo, cancel, then restore and save a removal-only draft', async t => {
+  const f = await fixture(t, webkit, { signedIn: true, timeout: 12000, desktop: true,
+    capabilities: { note_attachment_edits: true, note_image_removal: true } });
+  const routes = await mediaRoutes(f);
+  const record = f.state.records[0];
+  const first = { id: '20000000-0000-4000-8000-000000000021', filename: 'First photo.png', mime_type: 'image/png' };
+  const second = { id: '20000000-0000-4000-8000-000000000022', filename: 'Second photo.png', mime_type: 'image/png' };
+  record.assets = [first, second];
+  const photoBytes = await f.page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 120;
+    canvas.height = 160;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#d6e8df';
+    context.fillRect(0, 0, 120, 160);
+    context.fillStyle = '#46604e';
+    context.font = '15px sans-serif';
+    context.fillText('Synthetic photo', 6, 80);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await f.page.route('**/api/account/assets/**', route => route.fulfill({
+    contentType: 'image/png', body: Buffer.from(photoBytes, 'base64')
+  }));
+  await f.page.reload();
+  const card = f.page.locator('[data-record="note"]');
+  const remove = card.getByRole('button', { name: 'Remove First photo.png', exact: true });
+  const photos = card.locator('.record-media img');
+  await photos.last().waitFor({ state: 'attached' });
+  assert.equal(await photos.count(), 2);
+  assert.equal(await remove.count(), 0);
+  await card.getByText(record.text, { exact: true }).dblclick();
+  await remove.waitFor();
+  await photos.first().evaluate(image => image.decode());
+  if (output) {
+    await mkdir(output, { recursive: true });
+    await card.screenshot({ path: join(output, 'saved-photo-removal-webkit.png') });
+  }
+  await remove.click();
+  assert.deepEqual(await photos.evaluateAll(images => images.map(image => image.alt)), [second.filename]);
+  assert.equal(routes.delivered.length, 0);
+  await card.getByRole('button', { name: 'Cancel editing' }).click();
+  await card.locator('[data-inline-editor]').waitFor({ state: 'detached' });
+  assert.equal(await photos.count(), 2);
+
+  await card.getByText(record.text, { exact: true }).dblclick();
+  const retained = f.page.waitForResponse(response => response.request().method() === 'PUT' &&
+    decodeURIComponent(response.url()).includes('account-record-edit:note'));
+  await remove.click();
+  await retained;
+  await f.page.reload();
+  await card.getByText(record.text, { exact: true }).dblclick();
+  await card.getByRole('button', { name: 'Save edit', exact: true }).click();
+  await card.locator('[data-inline-editor]').waitFor({ state: 'detached' });
+  assert.deepEqual(routes.delivered.map(({ body }) => body), [
+    { expected_version: 2, remove_image_asset_ids: [first.id] }
+  ]);
+  assert.deepEqual(record.assets, [second]);
+  assert.deepEqual(await photos.evaluateAll(images => images.map(image => image.alt)), [second.filename]);
+  assert.equal(routes.shared.size, 0);
   assert.deepEqual(f.errors, []);
 });
