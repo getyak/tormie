@@ -4,6 +4,13 @@ export MACOSX_DEPLOYMENT_TARGET=14.0
 source_root="$(cd "$(dirname "$0")" && pwd)"
 bundle_path="${1:-$source_root/../../outputs/Tormie Pi Prototype.app}"
 node_path="$(command -v node)"
+uninstall_sources="$(mktemp -dt tormie-uninstaller)"
+trap 'rm -rf "$uninstall_sources"' EXIT
+{
+  printf 'let systemPackageLifecycle = #"""\n'
+  cat "$source_root/../../scripts/release/macos/pkg-lifecycle.sh"
+  printf '"""#\n'
+} > "$uninstall_sources/SystemPackageLifecycle.swift"
 # An explicit command permits an account-only verification bundle when the optional local Harness is unavailable.
 pi_path=""
 mkdir -p "$bundle_path/Contents/MacOS" "$bundle_path/Contents/Resources/prototype"
@@ -26,7 +33,7 @@ elif [[ -e "$bundle_path/Contents/Frameworks/Sparkle.framework" ]]; then
 fi
 swiftc -swift-version 5 -O ${sparkle_flags[@]+"${sparkle_flags[@]}"} -framework Cocoa -framework WebKit -framework AuthenticationServices -framework CoreLocation -framework UserNotifications "$source_root/MacLifecycleActions.swift" "$source_root/MacUpdates.swift" "$source_root/InstallationLifecycle.swift" "$source_root/TormieMac.swift" "$source_root/ShareCardExport.swift" "$source_root/NativeWorkspaceServices.swift" "$source_root/RecordWindows.swift" -o "$bundle_path/Contents/MacOS/TormiePiPrototype"
 swiftc -swift-version 5 -O -framework Security "$source_root/SessionVault.swift" -o "$bundle_path/Contents/Resources/TormieSessionVault"
-swiftc -swift-version 5 -O -parse-as-library -framework Cocoa "$source_root/UninstallHelper.swift" -o "$bundle_path/Contents/Resources/TormieUninstall"
+swiftc -swift-version 5 -O -parse-as-library -framework Cocoa "$source_root/UninstallHelper.swift" "$uninstall_sources/SystemPackageLifecycle.swift" -o "$bundle_path/Contents/Resources/TormieUninstall"
 cp "$source_root/"*.mjs "$source_root/pi-guard.ts" "$bundle_path/Contents/Resources/prototype/"
 "$node_path" "$source_root/package-shared-capabilities.mjs" "$bundle_path/Contents/packages/capabilities"
 cp -R "$source_root/web" "$source_root/skills" "$bundle_path/Contents/Resources/prototype/"

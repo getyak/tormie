@@ -27,6 +27,32 @@ For repeatable writes, pass `--idempotency-key KEY` and reuse the exact same
 input/key after a lost response. CLI writes retain their earlier optional-key
 behavior; the MCP interface requires callers to provide the key.
 
+## Install with Tormie for Mac
+
+The Mac package installs the app and adds `/usr/local/bin/tormie` to make
+its bundled CLI available from a standard terminal. The app supplies the
+runtime. Check the version and your shell's executable lookup before signing in.
+
+```sh
+tormie --version
+tormie doctor --json
+```
+
+`--version` prints the Mac app version and build. A source checkout displays
+its package version and identifies itself as a source install. Doctor reports
+the local App and CLI paths, the first executable `tormie` on PATH, and that
+entry's resolved target. If an older command takes priority, invoke
+`/usr/local/bin/tormie doctor --json` to inspect the new installation directly.
+Both commands run offline without reading account credentials.
+
+Open the app and sign in before running
+`tormie auth connect --expected-email ADDRESS`. The bundled CLI uses the
+verified app it belongs to. A source CLI looks for a verified app in
+`/Applications` and `~/Applications`. Use `auth connect --app PATH` to select
+the intended copy explicitly when both are installed. For an ad-hoc developer
+build, use that build's bundled CLI and specify its path explicitly.
+The connection issues a separate, expiring read-only credential for the CLI.
+
 ## Connections and tool reviews
 
 Connection discovery is separate from record reading. `connections catalog`
