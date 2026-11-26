@@ -169,7 +169,12 @@ test('removing a saved image is versioned and preserves other attachments and or
   const { app, base, original, asset, owner, auth, upload, get } = await fixture(t);
   const file = await upload(Buffer.from('synthetic file'), 'text/plain');
   const other = await upload(Buffer.from('synthetic replacement'));
-  const previous = app.store.createRecord(owner.user.id, { text: 'Original caption', assets: [asset.id, file.id] }, 'photo-note');
+  const viewingCopy = await upload(await sharp(original).resize(120).jpeg().toBuffer(), 'image/jpeg');
+  const previous = app.store.createRecord(owner.user.id, {
+    text: 'Original caption',
+    assets: [asset.id, file.id],
+    meta: { viewing_copy: { asset_id: viewingCopy.id, source_asset_id: asset.id, derived: true } },
+  }, 'photo-note');
   const edit = (input, key, headers = auth) => fetch(base + '/records/' + previous.id, {
     method: 'PATCH', headers: { ...headers, 'Content-Type': 'application/json', 'Idempotency-Key': key },
     body: JSON.stringify({ expected_version: 1, ...input })

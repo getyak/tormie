@@ -591,7 +591,9 @@ export function createApplication({ config = configuration(), store = null, fetc
           UNION SELECT DISTINCT CASE WHEN a.type='text' THEN a.value ELSE json_extract(a.value,'$.id') END
           FROM records r, json_each(r.assets) a WHERE r.user_id=?
           UNION SELECT json_extract(meta,'$.viewing_copy.asset_id')
-          FROM records WHERE user_id=? AND json_extract(meta,'$.viewing_copy.derived')=1`).iterate(user,user,user);
+          FROM records WHERE user_id=? AND json_extract(meta,'$.viewing_copy.derived')=1
+          UNION SELECT json_extract(snapshot,'$.meta.viewing_copy.asset_id')
+          FROM revisions WHERE user_id=? AND json_extract(snapshot,'$.meta.viewing_copy.derived')=1`).iterate(user,user,user,user);
         for (const { id } of rows) referenced.add(id);
       }
       const cursor = url.searchParams.get('cursor') || ''; if (cursor) validateID(cursor);
