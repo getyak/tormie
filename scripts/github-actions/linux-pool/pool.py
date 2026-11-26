@@ -87,7 +87,7 @@ def choose_job(repo, run, jobs, workflows):
 def queued(repo):
     root = f"repos/getyak/{repo}"
     workflows = REPOS[repo][1]
-    for status in ("queued", "in_progress"):
+    for status in ("queued", "pending", "in_progress"):
         response = api(f"{root}/actions/runs?status={status}&per_page=35")
         for run in response["workflow_runs"]:
             if run["path"] not in {f".github/workflows/{file}" for file in workflows}:

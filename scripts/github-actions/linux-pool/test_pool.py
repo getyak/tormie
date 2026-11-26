@@ -1,10 +1,11 @@
 from pathlib import Path
 import runpy
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
-from pool import Job, choose_job
+from pool import Job, choose_job, queued
 
 
 class QueueSelectionTests(unittest.TestCase):
@@ -48,6 +49,17 @@ class QueueSelectionTests(unittest.TestCase):
         self.assertIsNone(self.pick())
         self.run["head_branch"] = "main"
         self.assertEqual(self.pick().job, 9002)
+
+    def test_discovers_pending_run_with_a_queued_job(self):
+        root = "repos/getyak/tormie/actions/runs"
+        responses = {
+            f"{root}?status=queued&per_page=35": {"workflow_runs": []},
+            f"{root}?status=pending&per_page=35": {"workflow_runs": [self.run]},
+            f"{root}?status=in_progress&per_page=35": {"workflow_runs": []},
+            f"{root}/9001/attempts/2/jobs": {"jobs": [self.job]},
+        }
+        with patch("pool.api", side_effect=lambda path, **_: responses[path]):
+            self.assertEqual([job.job for job in queued("tormie")], [9002])
 
 
 class JobHookTests(unittest.TestCase):
@@ -128,9 +140,56 @@ class TormieControllerTests(unittest.TestCase):
         with patch.dict(approve.__globals__, {"api": lambda _: {"object": {"sha": job.head}}}):
             self.assertEqual(approve(job)["workflow_sha"], job.head)
 
-    def test_pull_requests_are_never_approved_by_the_controller(self):
+    def test_approve_only_current_private_pull_request_and_exact_merge(self):
+        repository = {"full_name": "getyak/tormie", "private": True}
+        job = self.job()
+        head = {"repo": repository, "sha": job.head}
+        base = {"repo": repository, "sha": "b" * 40, "ref": "main"}
+        recorded = {"number": 15, "head": head, "base": base}
+        pr = {**recorded, "state": "open", "merge_commit_sha": "c" * 40}
+        run = {"event": "pull_request", "path": job.workflow, "head_sha": job.head,
+               "run_attempt": job.attempt, "head_repository": repository,
+               "pull_requests": [recorded]}
+        commit = {"parents": [{"sha": base["sha"]}, {"sha": job.head}]}
+        root = "repos/getyak/tormie"
+        responses = {f"{root}/actions/runs/100/attempts/2": run,
+                     f"{root}/pulls/15": pr, f"{root}/git/commits/{'c' * 40}": commit}
         approve = self.namespace["approve"]
-        self.assertIsNone(approve(self.job()))
+        with patch.dict(approve.__globals__, {"api": responses.__getitem__,
+                                             "approve_workflow": lambda *_: True}):
+            policy = approve(job)
+            self.assertEqual(policy["pr"], 15)
+            self.assertEqual(policy["workflow_sha"], "c" * 40)
+            self.assertEqual(policy["base"], "b" * 40)
+            for obj, key, value in (
+                (run, "run_attempt", 1), (run, "pull_requests", []),
+                (run, "head_repository", {"full_name": "fork/tormie", "private": True}),
+                (pr, "state", "closed"), (pr, "head", {"repo": repository, "sha": "d" * 40}),
+                (pr, "base", {**base, "ref": "other"}),
+                (commit, "parents", [{"sha": base["sha"]}, {"sha": "d" * 40}]),
+            ):
+                with self.subTest(key=key), patch.dict(obj, {key: value}):
+                    self.assertIsNone(approve(job))
+
+    def test_changed_workflow_requires_approved_head(self):
+        approve = self.namespace["approve_workflow"]
+        root = "repos/getyak/tormie"
+        workflow = f"{root}/contents/.github/workflows/check.yml"
+        responses = {f"{workflow}?ref=base": {"sha": "same"},
+                     f"{workflow}?ref=merge": {"sha": "same"}}
+        with tempfile.TemporaryDirectory() as temp:
+            approval = Path(temp) / "approved-pr-head"
+            with patch.dict(approve.__globals__, {"api": lambda path, **_: responses.get(path),
+                                                 "APPROVAL": approval}):
+                self.assertTrue(approve("merge", "base", "head"))
+                responses[f"{workflow}?ref=merge"] = {"sha": "different"}
+                self.assertFalse(approve("merge", "base", "head"))
+                approval.write_text("head\n")
+                approval.chmod(0o644)
+                self.assertFalse(approve("merge", "base", "head"))
+                approval.chmod(0o600)
+                self.assertTrue(approve("merge", "base", "head"))
+                self.assertFalse(approve("merge", "base", "other"))
 
 
 if __name__ == "__main__":
