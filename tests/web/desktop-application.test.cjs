@@ -428,6 +428,7 @@ test('tag search starts with recent tags and Return confirms a new inline tag',a
  assert.equal(await live.locator('p').count(),1);
  assert.equal((await live.innerText()).trim(),'Plan (#新标签) tomorrow');
  assert.deepEqual(await live.evaluate(node=>Array.from(CSS.highlights.get('tormie-capture-tags')||[],range=>range.toString())),['#新标签']);
+ assert.equal(await suggestions.count(),0,'confirming an inline tag closes its suggestions');
  await live.locator('p').evaluate(node=>{const range=document.createRange();range.selectNodeContents(node);range.collapse(false);getSelection().removeAllRanges();getSelection().addRange(range);});
  await live.press('Enter');
  await live.pressSequentially('Next line');

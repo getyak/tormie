@@ -210,7 +210,7 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
         queueMicrotask(() => { if (owned(current)) syncEmptyLine(current); });
       }, true);
       host.addEventListener('input',event=>{
-        if(event.target===raw)return;
+        if(event.target===raw||current.updating)return;
         Promise.resolve().then(()=>{if(owned(current)){notify(current);authoredInput(current,event);}});
       });
       host.addEventListener('keydown', event => {
@@ -339,7 +339,14 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
     const range=document.createRange();range.setStart(node,offset-length);range.setEnd(node,end);selection.removeAllRanges();selection.addRange(range);
     // Markdown insertion trims a terminal space and would join the next word to
     // the mention. Native text insertion retains both whitespace and undo.
-    if(!document.execCommand('insertText',false,token))return null;
+    // The controller owns the state change for a confirmed tag. The native
+    // input event must not open another suggestion for the same inline token.
+    current.updating = trigger === '#';
+    try {
+      if (!document.execCommand('insertText', false, token)) return null;
+    } finally {
+      current.updating = false;
+    }
     notify(current);return read();
   }
   function insertText(value) {
