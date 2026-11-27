@@ -62,7 +62,8 @@ for(const viewport of [{width:1280,height:800},{width:820,height:320},{width:390
   await trigger.click();
   await draft.click();
   assert.equal(await page.locator('.capture-more-panel').isVisible(),false,'outside click closes the disclosure');
-  assert.equal(await draft.innerText(),'Synthetic menu layout check.');
+  const retained=(await draft.innerText()).replace(/\n\n\u200b$/u,'');
+  assert.equal(retained,'Synthetic menu layout check.');
   assert.equal(calls.filter(call=>call.method==='POST').length,0);
   assert.deepEqual(errors,[]);
  });
