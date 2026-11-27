@@ -34,7 +34,7 @@ export function loadWorkspaceStyles(files=cssFiles,attribute='workspaceStyle') {
 /** A common account workspace; Mac-only local execution remains in its host. */
 export function createDesktopWorkspace(options) {
   const {request,getIdentity,drafts,sharing,onSaved,onQueued,onSignOut,onMoreSettings,onBrowseTags,linkProvider,scheduleReminder,cancelReminder,openExternal,getLocation,liveCaptions,source,deviceSettings}=options;
-  let dialog=null,content=null,controller=null,controllerKey=null,generation=0,closed=false,monitor=null,owner='',opener=null,frameObserver=null;
+  let dialog=null,content=null,controller=null,controllerKey=null,generation=0,closed=false,monitor=null,owner='',opener=null,restoreView=null,frameObserver=null;
   let inspector=null,inspectorRoot=null,historyAbort=null;
   const narrow=matchMedia('(max-width:760px)');
   function alignFrame(frame) {
@@ -103,6 +103,7 @@ export function createDesktopWorkspace(options) {
   function disposeController(){const previous=controller;controller=null;historyAbort?.abort();historyAbort=null;inspector?.dispose();inspector=null;inspectorRoot=null;if(content)delete content.dataset.agentInspectorOpen;content?.replaceChildren();return previous?.dispose();}
   async function close(){
     const token=++generation,closingOwner=owner||fingerprint(getIdentity()),restore=opener,restoreID=opener?.id;
+    const returnToView=restoreView;
     const closingDiscussion=source==='macos'&&dialog?.matches('.card-discussion-pane,.mac-conversation-detail')?dialog:null;
     if(closingDiscussion)closingDiscussion.dataset.discussionClosing=String(token);
     try{await inspector?.prepareClose?.();await controller?.prepareClose?.();}
@@ -112,9 +113,10 @@ export function createDesktopWorkspace(options) {
     const restoreFocus = dialog?.contains(document.activeElement) || document.activeElement===document.body;
     const pending=disposeController();
     clearInterval(monitor);monitor=null;frameObserver?.disconnect();frameObserver=null;
-    dialog?.remove();dialog=null;content=null;controllerKey=null;owner='';
+    dialog?.remove();dialog=null;content=null;controllerKey=null;owner='';restoreView=null;
     options.onViewChange?.(null);await pending;
     const committed=token===generation&&!dialog&&closingOwner===fingerprint(getIdentity());
+    if(committed)returnToView?.();
     if(committed&&restoreFocus&&document.activeElement===document.body){
       const destination=(typeof restore==='function'?restore():restore?.isConnected?restore:restoreID?document.getElementById(restoreID):null)
         ||(closingDiscussion&&document.getElementById('sidebar-nav-records'));
@@ -123,7 +125,7 @@ export function createDesktopWorkspace(options) {
     return committed;
   }
 
-  async function open(next,{resolveOpener,...detail}={}) {
+  async function open(next,{resolveOpener,restoreOnClose,...detail}={}) {
     if(closed)return;
     const identity=getIdentity();if(!identity)throw new Error('Sign in to open your shared workspace.');
     const expected=fingerprint(identity);
@@ -144,6 +146,7 @@ export function createDesktopWorkspace(options) {
     }
     await loadWorkspaceStyles();if(token!==generation||expected!==fingerprint(getIdentity()))return;
     if(resolveOpener)opener=resolveOpener;
+    restoreView=restoreOnClose;
     if(!dialog){
       if(!resolveOpener)opener=detail.card?document.querySelector('[data-card-menu="'+CSS.escape(detail.card.record_id)+'"]')||document.activeElement:document.activeElement;
       owner=expected;
@@ -237,5 +240,5 @@ export function createDesktopWorkspace(options) {
     return destination;
   }
   function showError(error){if(content){let p=content.querySelector(':scope > [data-workspace-error]');if(!p){p=document.createElement('p');p.role='alert';p.dataset.workspaceError='';content.append(p);}p.textContent=error.message;}}
-  return {open,close,reference,retire(){closed=true;generation++;clearInterval(monitor);monitor=null;frameObserver?.disconnect();frameObserver=null;dialog?.close();dialog?.remove();disposeController();dialog=null;content=null;controllerKey=null;owner='';reminders.dispose();narrow.removeEventListener('change',inspectorLayout);},dispose(){closed=true;narrow.removeEventListener('change',inspectorLayout);reminders.dispose();return close();},async refresh(){await reminders.refresh();return controller?.refresh();}};
+  return {open,close,reference,retire(){closed=true;generation++;clearInterval(monitor);monitor=null;frameObserver?.disconnect();frameObserver=null;dialog?.close();dialog?.remove();disposeController();dialog=null;content=null;controllerKey=null;owner='';restoreView=null;reminders.dispose();narrow.removeEventListener('change',inspectorLayout);},dispose(){closed=true;narrow.removeEventListener('change',inspectorLayout);reminders.dispose();return close();},async refresh(){await reminders.refresh();return controller?.refresh();}};
 }

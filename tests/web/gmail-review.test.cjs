@@ -58,15 +58,22 @@ test('shared connection settings bind exact tools independently to Tormie and Pi
  await page.reload();await page.locator('#recordList').waitFor();
  await page.getByRole('button',{name:'Open account',exact:true}).click();await page.getByRole('button',{name:'Tormie’s connections',exact:true}).click();
  const agent=page.getByLabel('Account tools for');await agent.waitFor();
+ async function savePermissions(agentID){
+  const [response]=await Promise.all([
+   page.waitForResponse(value=>value.request().method()==='PUT'&&new URL(value.url()).pathname===`/api/v1/agents/${agentID}/connections/${connection}/policy`),
+   page.getByRole('button',{name:'Save permissions',exact:true}).click(),
+  ]);
+  assert.equal(response.ok(),true);
+ }
  await page.getByText('Advanced tools and permissions',{exact:true}).click();
  assert.equal(await page.getByLabel('Grant gmail_read_thread').isChecked(),false);
  await page.getByLabel('Grant gmail_read_thread').check();await page.getByLabel('Enable Synthetic Gmail in Chat').check();
- await page.getByRole('button',{name:'Save permissions',exact:true}).click();
+ await savePermissions('tormie');
  await agent.selectOption(pi);await page.getByText('Advanced tools and permissions',{exact:true}).click();
  assert.equal(await page.getByLabel('Grant gmail_read_thread').isChecked(),false);
  await page.getByLabel('Grant gmail_send_message').check();await page.getByLabel('Enable Synthetic Gmail in Chat').check();
  assert.equal(await page.getByLabel('Allow gmail_send_message without asking').count(),0);
- await page.getByRole('button',{name:'Save permissions',exact:true}).click();
+ await savePermissions(pi);
  assert.deepEqual(writes.map(x=>({agent:x.agent,tools:x.body?.tools})),[{agent:'tormie',tools:['gmail_read_thread']},{agent:pi,tools:['gmail_send_message']}]);
  assert.ok(writes.every(x=>x.body.expected_generation===1));
 });

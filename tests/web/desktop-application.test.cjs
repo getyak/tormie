@@ -100,6 +100,7 @@ test('a desktop note reply opens with its source and returns directly to the sam
  await refresh.click();
  await pane.getByRole('heading',{name:'Reply from Tormie',exact:true}).waitFor();
  await pane.getByText('Synthetic completed reply',{exact:true}).waitFor();
+ await feed.evaluate(node=>{node.scrollTop=0;});
  await pane.getByRole('button',{name:'Back to note',exact:true}).click();
  await pane.waitFor({state:'hidden'});
  assert.equal(await feed.evaluate(node=>node.scrollTop),scroll);
