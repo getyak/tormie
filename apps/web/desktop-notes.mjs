@@ -176,7 +176,7 @@ export function createDesktopNotes({root,searchRoot,getDraftRoot=()=>null,host,o
  const current=()=>!disposed&&identity()===owner;
  searchRoot.innerHTML=`
   <div class="desktop-search-field">
-   ${icon('search',16)}<input type="search" aria-label="Search your records" aria-keyshortcuts="Meta+K Control+K" maxlength="500" placeholder="Search notes">
+   ${icon('search',16)}<input type="search" aria-label="Search Notes" aria-keyshortcuts="Meta+K Control+K" maxlength="500" placeholder="⌘K" title="Search Notes (⌘K)">
    <button type="button" data-clear-search aria-label="Clear search" title="Clear search" hidden>${icon('close',14)}</button>
   </div>`;
  root.innerHTML=`<section class="desktop-notes-content">
@@ -200,6 +200,7 @@ export function createDesktopNotes({root,searchRoot,getDraftRoot=()=>null,host,o
  </section>`;
  const scroller=root.querySelector('[data-desktop-feed]'),list=root.querySelector('.records-list'),continuation=root.querySelector('[data-continuation]'),clear=root.querySelector('[data-clear-scope]'),scopeLabel=root.querySelector('[data-note-scope]');
  const search=searchRoot.querySelector('input'),searchClear=searchRoot.querySelector('[data-clear-search]');
+ searchRoot.querySelector('.desktop-search-field').onclick=event=>{if(!event.target.closest('button'))search.focus({preventScroll:true});};
  const searchContext=root.querySelector('.desktop-search-context');
  const dateFilter=root.querySelector('.desktop-date-filter'),dateForm=dateFilter.querySelector('form');
  const dateError=dateForm.querySelector('[data-date-error]'),dateSummary=dateFilter.querySelector('summary');

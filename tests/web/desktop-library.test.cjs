@@ -44,7 +44,7 @@ test('Notes filters survive Library and each surface clears only its own search'
   await context.route('**/api/v1/library/search',route=>route.fulfill({json:{entities:[],entries:[],next_cursor:null}}));
  });
  const notes=page.getByRole('region',{name:'Saved notes'});
- const noteSearch=page.getByRole('searchbox',{name:'Search your records'});
+ const noteSearch=page.getByRole('searchbox',{name:'Search Notes'});
  await page.locator('#sidebar-nav-tags').click();
  const directory=page.getByRole('region',{name:'Tag directory'});
  await directory.getByRole('searchbox',{name:'Find a tag'}).fill('field');

@@ -27,7 +27,7 @@ async function withTimeout(signal,operation) {
 const errorStatus = error => error.status || 0;
 
 export function macSearchButton() {
-  return `<button type="button" class="mac-search-button" aria-expanded="false" aria-controls="mac-note-search-panel" aria-keyshortcuts="Meta+K Control+K" data-mac-note-search>${icon('search',15)}<span>Search notes</span><kbd aria-hidden="true">⌘ K</kbd></button>`;
+  return `<button type="button" class="mac-search-button" aria-label="Search Notes" title="Search Notes (⌘K)" aria-expanded="false" aria-controls="mac-note-search-panel" aria-keyshortcuts="Meta+K Control+K" data-mac-note-search>${icon('search',15)}<kbd aria-hidden="true">⌘K</kbd></button>`;
 }
 
 function element(tag,text) {

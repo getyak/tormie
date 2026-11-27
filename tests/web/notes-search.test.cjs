@@ -37,7 +37,7 @@ for (const width of [1440, 390]) {
     await page.reload();
     const editor = page.getByRole('textbox', { name: 'New record', exact: true });
     const feed = page.getByRole('region', { name: 'Saved notes' });
-    const find = page.getByRole('searchbox', { name: 'Search your records' });
+    const find = page.getByRole('searchbox', { name: 'Search Notes' });
     const cards = feed.locator('[data-record]');
     await cards.nth(3).waitFor();
     await editor.fill('Synthetic draft still being written.');
@@ -73,6 +73,9 @@ for (const width of [1440, 390]) {
     }
     if (process.env.TORMIE_SEARCH_SCREENSHOTS) await page.screenshot({ path: join(process.env.TORMIE_SEARCH_SCREENSHOTS, `notes-ask-ai-${width}.png`) });
     await prompt.fill('Synthetic existing chat draft.');
+    await prompt.press('Meta+k');
+    assert.equal(await find.evaluate(node => node === document.activeElement), false, 'Notes must not steal the Ask AI shortcut');
+    assert.equal(await prompt.inputValue(), 'Synthetic existing chat draft.');
     await prompt.press('Escape');
     await assistant.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: 'Ask AI', exact: true }).click();
