@@ -92,9 +92,12 @@ for (const width of [600, 390]) {
     await trigger.press('ArrowDown');
     await panel.waitFor();
     assert.equal(await panel.getByRole('button',{name:'All notes',exact:true}).evaluate(node=>node===document.activeElement),true);
-    assert.match(await panel.innerText(),/Newest first · Pinned notes first/);
+    assert.equal(await panel.getByRole('combobox',{name:'Note order'}).inputValue(),'newest');
+    assert.match(await panel.innerText(),/Pinned notes first/);
     const box=await panel.boundingBox();
     assert.ok(box.x>=0&&box.x+box.width<=width&&box.y>=0&&box.y+box.height<=500);
+    await page.keyboard.press('Tab');
+    assert.equal(await panel.getByRole('combobox',{name:'Note order'}).evaluate(node=>node===document.activeElement),true);
     await page.keyboard.press('Tab');
     assert.equal(await panel.getByLabel('From',{exact:true}).evaluate(node=>node===document.activeElement),true);
     await page.keyboard.press('Escape');
@@ -169,8 +172,24 @@ for(const width of [1440,390])test(`chronological selection reads complete pages
  await page.keyboard.press('Meta+k');const search=page.getByRole('searchbox',{name:'Search your records'});await search.fill('Synthetic');await page.waitForTimeout(250);await search.press('Escape');
  await page.waitForFunction(()=>document.querySelector('input[type=search]')?.value==='');
  assert.match(await page.locator('[data-note-filter-status]').textContent(),/Oldest first/);assert.match(await page.locator('[data-note-filter-status]').textContent(),/2026-10-30/);
- assert.equal(await editor.evaluate(node=>node===window.orderEditor),true);assert.equal(await editor.inputValue(),'Synthetic order draft');assert.equal(await search.evaluate(node=>node===document.activeElement),true);
+ assert.equal(await editor.evaluate(node=>node===window.orderEditor),true);assert.equal(await editor.evaluate(node=>node.value??node.textContent),'Synthetic order draft');assert.equal(await search.evaluate(node=>node===document.activeElement),true);
  await title.click();await panel.getByRole('button',{name:'All notes',exact:true}).click();await page.waitForTimeout(200);assert.equal(reads.at(-1).sort,'oldest');assert.equal(reads.at(-1).captured_from,undefined);
  await title.click();await panel.getByRole('combobox',{name:'Note order'}).selectOption('newest');await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,records[0].id);
  await loadAll();assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(n=>n.dataset.record)),records.map(n=>n.id));
+});
+
+test('oldest pending capture opens a same-device receipt without clearing scope',async t=>{
+ const {page}=await workspace(t,{count:1});
+ await page.evaluate(async()=>{
+  const {createDesktopNotes}=await import('/desktop-notes.mjs');
+  const wrapper=document.createElement('section');wrapper.id='pending-order-harness';wrapper.innerHTML='<div data-heading></div><div data-search></div><div data-notes></div>';document.body.append(wrapper);
+  const identity={origin:location.origin,userId:'10000000-0000-4000-8000-000000000099',generation:1,workspaceKey:'synthetic-pending'};
+  const host={source:'web',getIdentity:()=>identity,capabilities:()=>({}),drafts:{read:async()=>null,save:async()=>{},keys:async()=>[]},request:async()=>({work:[]}),readNotes:async scope=>({records:[{id:'early',version:1,text:'Synthetic early note',captured_at:'2026-01-01T00:00:00Z',tags:[],assets:[]}],sort_scope:scope.sort,capture_scope:{from:scope.from||null,before:scope.before||null},next_cursor:'more'})};
+  window.pendingOrderNotes=createDesktopNotes({root:wrapper.querySelector('[data-notes]'),titleRoot:wrapper.querySelector('[data-heading]'),searchRoot:wrapper.querySelector('[data-search]'),host,onError:error=>{throw error;}});await window.pendingOrderNotes.ready;
+ });
+ const area=page.locator('#pending-order-harness');await area.getByRole('button',{name:'Tormie, filter notes',exact:true}).click();await area.getByRole('combobox',{name:'Note order'}).selectOption('oldest');
+ await page.evaluate(()=>window.pendingOrderNotes.saved({id:'pending',version:1,text:'Synthetic device original',captured_at:'2026-12-01T00:00:00Z',pendingSync:true,assets:[]},{scope:'device',capture:true}));
+ await area.getByRole('button',{name:'View note',exact:true}).click();const receipt=area.getByRole('dialog',{name:'Saved on this device'});await receipt.getByText('Synthetic device original',{exact:true}).waitFor();
+ assert.match(await area.locator('[data-note-filter-status]').textContent(),/Oldest first/);await receipt.getByRole('button',{name:'Close',exact:true}).click();assert.equal(await area.getByRole('button',{name:'View note',exact:true}).isVisible(),true);
+ await page.evaluate(()=>{window.pendingOrderNotes.dispose();document.getElementById('pending-order-harness').remove();});
 });

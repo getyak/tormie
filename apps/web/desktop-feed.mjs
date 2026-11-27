@@ -22,7 +22,7 @@ function applyRecord(state,record,insert){
  }else if(existing){
   state.records=mergeDesktopRecords(state.records,state.records.map(note=>note.id===record.id?record:note));
  }else if(insert&&!state.query&&!state.tag&&!state.from&&!state.before){
-  if(state.sort==='oldest'&&state.hasMore&&compareRecordOrder(record,state.records.at(-1),state.sort)>0)return;
+  if(state.sort==='oldest'&&(!state.pages||state.hasMore&&compareRecordOrder(record,state.records.at(-1),state.sort)>0))return;
   const index=state.records.findIndex(note=>!capturedAt(note)||!capturedAt(record)||compareRecordOrder(record,note,state.sort)<0);
   if(index===-1)state.records=[...state.records,record];
   else state.records=[...state.records.slice(0,index),record,...state.records.slice(index)];
@@ -131,6 +131,10 @@ export class DesktopFeed{
    }
    const old=this.state.records;
    this.state.records=mergeDesktopRecords(old,append?[...old,...incoming]:incoming);
+   // Reconcile saves against the newly verified page boundary, including terminal pages.
+   this.state.cursor=cursor;
+   this.state.hasMore=!!cursor;
+   this.state.pages=append?this.state.pages+1:pages;
    for(const [id,write] of writes){
     if(write)applyRecord(this.state,write.record,write.insert);
     else this.state.records=this.state.records.filter(note=>note.id!==id);
@@ -146,9 +150,6 @@ export class DesktopFeed{
      }
     }
    }
-   this.state.cursor=cursor;
-   this.state.hasMore=!!cursor;
-   this.state.pages=append?this.state.pages+1:pages;
    this.state.total=result.total??null;
    this.state.cached=cached;
    this.state.error='';

@@ -587,7 +587,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   inline.beforeRender();
   const local=new Map([...localRecords,...outboxRecords]);
   for(const saved of state.records)local.delete(saved.id);
-  const pending=state.sort==='oldest'&&state.hasMore||state.query||state.tag||state.from||state.before?[]:[...local.values()].sort((a,b)=>compareRecordOrder(a,b,state.sort));
+  const pending=state.sort==='oldest'&&(!state.pages||state.hasMore)||state.query||state.tag||state.from||state.before?[]:[...local.values()].sort((a,b)=>compareRecordOrder(a,b,state.sort));
   const records=[...pending,...state.records].sort((a,b)=>
    (state.sort==='newest'?Number(b.id===newNoteID)-Number(a.id===newNoteID):0)||Number(!!pins[b.id])-Number(!!pins[a.id])||compareRecordOrder(a,b,state.sort));
 
@@ -706,8 +706,18 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  viewNewNote.onclick=async()=>{
   const id=viewNewNoteID,note=id&&(record(id)||(newCapture?.id===id?newCapture:null));
   if(!note||!current())return;
-  viewNewNoteID=null;
   const card=list.querySelector('[data-record="'+CSS.escape(id)+'"]');
+  if(note.pendingSync&&noteSort==='oldest'&&!card){
+   const dialog=document.createElement('dialog');dialog.className='desktop-related desktop-pending-receipt';dialog.setAttribute('aria-label','Saved on this device');
+   const title=document.createElement('h2');title.textContent='Saved on this device';
+   const detail=document.createElement('p');detail.textContent='This original is waiting to sync. Your Notes filters and order are kept.';
+   const text=document.createElement('pre');text.textContent=note.text;
+   const close=document.createElement('button');close.type='button';close.textContent='Close';close.onclick=()=>dialog.close();
+   dialog.append(title,detail,text);
+   if(note.assets?.length){const attachments=document.createElement('p');attachments.textContent=note.assets.length+' original attachment'+(note.assets.length===1?'':'s')+' saved with this note.';dialog.append(attachments);}
+   dialog.append(close);dialog.addEventListener('close',()=>{dialog.remove();if(current())viewNewNote.focus({preventScroll:true});});root.append(dialog);dialog.showModal();return;
+  }
+  viewNewNoteID=null;
   if(card){card.scrollIntoView({block:'nearest'});card.focus({preventScroll:true});render();return;}
   if(!note.pendingSync){onOriginal(source(note));render();return;}
   clearTimeout(searchTimer);
@@ -775,7 +785,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    recoveredRecords.delete(id);feed.remove(id);
   },restored:()=>feed.refresh(),snapshot:()=>feed.snapshot(),
   dispose(){
-   closeFilters();filterEvents.abort();heading.replaceChildren();
+   closeFilters();filterEvents.abort();heading.replaceChildren();root.querySelector('.desktop-pending-receipt')?.remove();
    disposed=true;workSerial++;clearTimeout(searchTimer);clearTimeout(loadingTimer);
    document.removeEventListener('click',draftClick);document.removeEventListener('toggle',draftToggle,true);
    retireDraftLookup();

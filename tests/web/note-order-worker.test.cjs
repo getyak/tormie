@@ -1,0 +1,32 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {readFile}=require('node:fs/promises');
+const {createServer}=require('node:http');
+const {chromium}=require('playwright');
+
+test('an installed shell worker upgrades its manifest and retains the order module offline',async t=>{
+ const {createPreviewServer}=await import('../../scripts/serve.mjs');
+ const preview=createPreviewServer();
+ const worker=await readFile(new URL('../../apps/web/sw.js','file://'+__filename),'utf8');
+ const manifest=JSON.parse(await readFile(new URL('../../apps/web/desktop-assets.json','file://'+__filename),'utf8'));
+ let upgraded=false;
+ const server=createServer((req,res)=>{
+  if(req.url==='/worker-harness'){res.writeHead(200,{'content-type':'text/html'});res.end('<!doctype html><title>Synthetic worker upgrade</title>');return;}
+  if(req.url==='/sw.js'){res.writeHead(200,{'content-type':'text/javascript','cache-control':'no-store'});res.end(upgraded?worker:worker.replace('20261127-note-order','20261125-startup-recovery'));return;}
+  if(req.url==='/desktop-assets.json'){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(upgraded?manifest:manifest.filter(name=>name!=='record-order.mjs')));return;}
+  preview.emit('request',req,res);
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin='http://127.0.0.1:'+server.address().port;
+ const browser=await chromium.launch({headless:true});const context=await browser.newContext();const page=await context.newPage();
+ t.after(async()=>{await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));});
+ await page.goto(origin+'/worker-harness');
+ await page.evaluate(async()=>{await navigator.serviceWorker.register('/sw.js',{scope:'/'});await navigator.serviceWorker.ready;});
+ await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
+ assert.equal(await page.evaluate(async()=>!!await caches.match('/record-order.mjs')),false);
+ upgraded=true;await page.evaluate(async()=>{await (await navigator.serviceWorker.getRegistration()).update();});
+ await page.waitForFunction(async()=>!!await caches.match('/record-order.mjs'),null,{timeout:30000});
+ await context.setOffline(true);
+ const body=await page.evaluate(async()=>{const response=await fetch('/record-order.mjs');return {ok:response.ok,text:await response.text()};});
+ assert.equal(body.ok,true);assert.match(body.text,/export function compareRecordOrder/);
+});

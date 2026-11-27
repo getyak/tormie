@@ -1067,3 +1067,5 @@
 }
 
 .desktop-save-context:has([data-note-saved-status][hidden]):has([data-view-new-note][hidden]) { display:none; }
+
+.desktop-pending-receipt pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; }

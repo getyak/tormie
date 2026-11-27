@@ -200,3 +200,24 @@ test('Mac oldest title order survives date, Command-K query clear and cancel',as
  await menu.getByRole('button',{name:'All notes',exact:true}).click();assert.match(await page.locator('[data-note-filter-status]').innerText(),/Oldest first/);
  await title.click();await menu.getByRole('combobox',{name:'Note order'}).selectOption('newest');await page.waitForFunction(()=>document.querySelector('#saved-notes [data-record]')?.dataset.record==='note');assert.deepEqual(errors,[]);
 });
+
+for(const verified of [true,false])test(`Mac oldest fallback requires verified full-cache pages (${verified})`,async t=>{
+ let fail=false,localReads=0;
+ const all=Array.from({length:200},(_,i)=>({id:'ordered-'+String(i+1).padStart(3,'0'),version:1,text:'Synthetic order '+String(i+1).padStart(3,'0'),createdAt:new Date(Date.UTC(2026,0,1)+i*60000).toISOString()}));
+ const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,searchPage:({route,params})=>fail?route.fulfill({status:503,json:{error:'Synthetic offline'}}):route.fulfill({json:{records:all.slice(0,60),sort_scope:params.get('sort')||'newest',next_cursor:'synthetic-next'}})});
+ state.records=[...all].reverse().slice(0,80);await page.evaluate(value=>window.emitSyntheticState(value),state);
+ await page.route('**/api/records/search?*',async route=>{
+  const p=new URL(route.request().url()).searchParams,offset=Number(p.get('offset')||0);localReads++;
+  if(localReads===1)await new Promise(resolve=>setTimeout(resolve,350));
+  return route.fulfill({json:{records:all.slice(offset,offset+60),revision:state.recordsRevision,next_offset:offset+60<200?offset+60:null,...(verified?{sort_scope:'oldest'}:{})}});
+ });
+ const title=page.getByRole('button',{name:'Tormie, filter notes',exact:true});await title.click();await page.getByRole('combobox',{name:'Note order'}).selectOption('oldest');fail=true;
+ await page.keyboard.press('Meta+k');const panel=page.getByRole('region',{name:'Search notes',exact:true});
+ if(!verified){await panel.getByRole('button',{name:'Retry search',exact:true}).waitFor();assert.equal(await panel.locator('.mac-search-hit').count(),0);}
+ else{
+  await panel.getByText('Showing notes cached on this Mac.',{exact:true}).waitFor();
+  for(let i=0;i<3&&await panel.locator('.mac-search-hit').count()<120;i++){await panel.getByRole('button',{name:'More results',exact:true}).click();await page.waitForTimeout(100);}
+  assert.equal(await panel.locator('.mac-search-hit').count(),120);assert.deepEqual(await panel.locator('.mac-search-hit strong').allTextContents(),all.slice(0,120).map(note=>note.text));
+ }
+ assert.deepEqual(errors,[]);
+});

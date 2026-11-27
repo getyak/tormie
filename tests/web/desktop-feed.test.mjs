@@ -176,3 +176,18 @@ test('oldest refresh reaches the previous tail after an earlier insertion',async
  const feed=new DesktopFeed({getIdentity:()=>owner,read:async({cursor})=>({sort_scope:'oldest',records:cursor?[make(3),make(4)]:changed?[make(1),make(2)]:[make(2),make(3)],next_cursor:cursor?null:'tail'})});
  await feed.open({sort:'oldest'});changed=true;await feed.refresh();assert.deepEqual(feed.snapshot().records.map(n=>n.id),['1','2','3','4']);
 });
+
+test('oldest initial read never replays a concurrent save beyond the incoming page boundary',async()=>{
+ const gate=deferred(),early={...note('early'),captured_at:'2026-01-01T00:00:00Z'},late={...note('late'),captured_at:'2026-12-01T00:00:00Z'};
+ const feed=new DesktopFeed({getIdentity:()=>owner,read:()=>gate.promise});const reading=feed.open({sort:'oldest'});
+ feed.replace(late,{insert:true});assert.deepEqual(feed.snapshot().records,[]);
+ gate.resolve({sort_scope:'oldest',records:[early],next_cursor:'middle'});await reading;
+ assert.deepEqual(feed.snapshot().records.map(n=>n.id),['early']);assert.equal(feed.snapshot().hasMore,true);
+});
+test('oldest refresh replays a concurrent save when its incoming page is terminal',async()=>{
+ const gate=deferred(),early={...note('early'),captured_at:'2026-01-01T00:00:00Z'},late={...note('late'),captured_at:'2026-12-01T00:00:00Z'};let held=false;
+ const feed=new DesktopFeed({getIdentity:()=>owner,read:()=>held?gate.promise:Promise.resolve({sort_scope:'oldest',records:[early],next_cursor:'middle'})});
+ await feed.open({sort:'oldest'});held=true;const reading=feed.refresh();feed.replace(late,{insert:true});
+ gate.resolve({sort_scope:'oldest',records:[early],next_cursor:null});await reading;
+ assert.deepEqual(feed.snapshot().records.map(n=>n.id),['early','late']);assert.equal(feed.snapshot().hasMore,false);
+});

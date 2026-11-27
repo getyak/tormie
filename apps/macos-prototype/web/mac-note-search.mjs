@@ -310,13 +310,15 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
         query:searchQuery(input.value),kind:kind.value,tag:normalized || '',cutoff:dateCutoff(Number(date.value)),...range,
       };
       if (!idle() && filter) {
-        cached = searchRecords(getCached().filter(note=>!note.remoteDeleted || pending(note)),filter);
+        // A snapshot contains only the recent tail, so it cannot preview oldest pagination.
+        cached = range.sort==='oldest'?[]:searchRecords(getCached().filter(note=>!note.remoteDeleted || pending(note)),filter);
         busy = true;
         if (source==='local') void load(source);
         else {
           const signal = current.request.signal;
           void withTimeout(signal,requestSignal=>localPage(filter,null,requestSignal)).then(page=>{
             if (!live() || signal.aborted || remoteReady || deviceOnly) return;
+            if(!hasSortScope(page,filter.sort))return;
             cached = searchRecords(page.records,filter);
             render();
           }).catch(()=>{});
