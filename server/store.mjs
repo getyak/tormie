@@ -318,8 +318,10 @@ export class Store {
       const path = normalizeTag(tag);
       if (!path) fail(400, 'invalid_tag', 'Use a complete tag path.');
       tagScope = path;
-      where.push("EXISTS(SELECT 1 FROM record_tags t WHERE t.record_id=records.id AND t.user_id=records.user_id AND (t.tag=? COLLATE BINARY OR substr(t.tag,1,length(?)+1)=?||'/' COLLATE BINARY))");
-      args.push(path, path, path);
+      // Compute owned matching IDs once. A correlated EXISTS can choose the
+      // owner/path index and rescan every account tag for each original.
+      where.push("id IN (SELECT t.record_id FROM record_tags t WHERE t.user_id=? AND (t.tag=? COLLATE BINARY OR substr(t.tag,1,length(?)+1)=?||'/' COLLATE BINARY))");
+      args.push(user, path, path, path);
     }
     if (q) { where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR json_extract(meta,'$.transcript.text') LIKE ? ESCAPE '\\')"); const match = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'; args.push(match, match, match); }
     const total = this.db.prepare(`SELECT count(*) AS n FROM records WHERE ${where.join(' AND ')}`).get(...args).n;
