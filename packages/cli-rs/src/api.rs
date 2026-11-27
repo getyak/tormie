@@ -436,6 +436,10 @@ impl Api {
         self.write(Method::POST, path, Some(body), key)
     }
 
+    pub fn patch(&self, path: &str, body: &Value, key: &str) -> Result<Value, Failure> {
+        self.write(Method::PATCH, path, Some(body), Some(key))
+    }
+
     pub fn delete(
         &self,
         path: &str,

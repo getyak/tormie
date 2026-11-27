@@ -1,3 +1,5 @@
+mod commands;
+mod control;
 mod service;
 mod view;
 
@@ -122,6 +124,7 @@ impl Drop for TerminalInput {
 #[derive(Default)]
 struct App {
     snapshot: Option<Snapshot>,
+    controls: control::Controls,
     draft: Draft,
     deferred_draft: Option<Draft>,
     transcript: view::Transcript,
@@ -146,6 +149,7 @@ enum SendState {
 struct Submission {
     key: Uuid,
     text: String,
+    original_draft: Option<String>,
 }
 
 impl App {
@@ -195,7 +199,16 @@ impl App {
                             .chars()
                             .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
                             .collect();
-                        self.insert(&text);
+                        match &mut self.controls.panel {
+                            Some(control::Panel::Sessions(picker)) if !text.contains('\n') => {
+                                if picker.query.len() + text.len() < 256 {
+                                    picker.query.push_str(&text);
+                                    picker.selected = 0;
+                                }
+                            }
+                            Some(_) => {}
+                            None => self.insert(&text),
+                        }
                     }
                     _ => {}
                 },
@@ -245,7 +258,9 @@ impl App {
                     } else {
                         let next = std::mem::take(&mut self.draft);
                         self.deferred_draft = (!next.is_empty()).then_some(next);
-                        self.draft.0.insert_str(submission.text);
+                        self.draft
+                            .0
+                            .insert_str(submission.original_draft.unwrap_or(submission.text));
                     }
                 }
                 self.transcript.invalidate_tail();
@@ -267,6 +282,30 @@ impl App {
                 self.notice = Some(format!("{} Press F5 to refresh.", error_notice(&error)));
                 self.read_busy = false;
             }
+            Update::Listed(rows) => {
+                self.controls.busy = false;
+                self.notice = None;
+                if let Some(control::Panel::Sessions(picker)) = &mut self.controls.panel {
+                    picker.rows = Some(rows);
+                    picker.selected = 0;
+                }
+            }
+            Update::Switched(snapshot) => self.switched(snapshot),
+            Update::CommandDone(snapshot) => {
+                self.controls.busy = false;
+                self.notice = None;
+                self.receive(Update::State(snapshot))?;
+            }
+            Update::CommandFailed(error) => {
+                if error.http_status == 401 {
+                    return Err(error);
+                }
+                self.controls.busy = false;
+                if matches!(self.controls.panel, Some(control::Panel::Sessions(_))) {
+                    self.controls.panel = None;
+                }
+                self.notice = Some(error_notice(&error));
+            }
             Update::OpenFailed(error) => return Err(error),
         }
         Ok(())
@@ -275,16 +314,73 @@ impl App {
     fn key(&mut self, key: KeyEvent, requests: &Sender<Request>) -> Result<bool, Failure> {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         if control && matches!(key.code, KeyCode::Char('c' | 'd')) {
+            if self.controls.panel.take().is_some() {
+                return Ok(false);
+            }
             return Ok(true);
         }
+        if self.controls.panel.is_some() {
+            self.panel_key(key, requests)?;
+            return Ok(false);
+        }
+        if control && key.code == KeyCode::Char('p') && key.kind == KeyEventKind::Press {
+            self.open_picker(requests)?;
+            return Ok(false);
+        }
+        let suggestions = self.command_suggestions();
+        if !suggestions.is_empty() {
+            match key.code {
+                KeyCode::Up => {
+                    self.controls.palette_selection =
+                        self.controls.palette_selection.saturating_sub(1);
+                    return Ok(false);
+                }
+                KeyCode::Down => {
+                    self.controls.palette_selection =
+                        (self.controls.palette_selection + 1).min(suggestions.len() - 1);
+                    return Ok(false);
+                }
+                KeyCode::Tab if key.kind == KeyEventKind::Press => {
+                    let spec =
+                        suggestions[self.controls.palette_selection.min(suggestions.len() - 1)];
+                    self.draft = Draft::default();
+                    self.insert(&format!(
+                        "/{}{}",
+                        spec.name,
+                        if spec.arguments.starts_with('<') {
+                            " "
+                        } else {
+                            ""
+                        }
+                    ));
+                    return Ok(false);
+                }
+                KeyCode::Esc => {
+                    self.controls.palette_hidden = true;
+                    return Ok(false);
+                }
+                _ => {}
+            }
+        }
         match key.code {
+            KeyCode::Esc
+                if key.kind == KeyEventKind::Press
+                    && self.draft.is_empty()
+                    && self.active_run() =>
+            {
+                self.stop_run(requests)?;
+            }
             KeyCode::F(5) => {
-                if key.kind == KeyEventKind::Press && self.snapshot.is_some() && !self.read_busy {
+                if key.kind == KeyEventKind::Press
+                    && self.snapshot.is_some()
+                    && !self.read_busy
+                    && !self.controls.busy
+                {
                     self.enqueue_read(Request::Refresh, requests)?;
                 }
             }
             KeyCode::F(6) => {
-                if key.kind == KeyEventKind::Press {
+                if key.kind == KeyEventKind::Press && !self.controls.busy {
                     self.retry_or_swap(requests)?;
                 }
             }
@@ -292,6 +388,7 @@ impl App {
                 if self.visible_top == 0
                     && self.snapshot.as_ref().is_some_and(|state| state.older)
                     && !self.read_busy
+                    && !self.controls.busy
                 {
                     self.enqueue_read(Request::Older, requests)?;
                 }
@@ -304,12 +401,14 @@ impl App {
             KeyCode::End if control => self.scroll = None,
             KeyCode::Enter if key.modifiers.is_empty() => {
                 if key.kind == KeyEventKind::Press {
-                    self.submit(requests)?;
+                    return self.submit(requests);
                 }
             }
             KeyCode::Char('j') if control => self.insert("\n"),
             KeyCode::Char('z') if control => {
-                self.draft.0.undo();
+                if self.draft.0.undo() {
+                    self.draft_changed();
+                }
             }
             KeyCode::Enter
                 if key
@@ -323,9 +422,12 @@ impl App {
                 .modifiers
                 .intersects(KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META) =>
             {
-                if self.draft.0.input(key) && self.draft.len() > MAX_DRAFT_BYTES {
-                    self.draft.0.undo();
-                    self.notice = Some("The draft exceeds the 64 KiB message limit.".into());
+                if self.draft.0.input(key) {
+                    if self.draft.len() > MAX_DRAFT_BYTES {
+                        self.draft.0.undo();
+                        self.notice = Some("The draft exceeds the 64 KiB message limit.".into());
+                    }
+                    self.draft_changed();
                 }
             }
             _ => {}
@@ -344,23 +446,51 @@ impl App {
         Ok(())
     }
 
-    fn submit(&mut self, requests: &Sender<Request>) -> Result<(), Failure> {
-        if self.snapshot.is_none() || !matches!(self.send, SendState::Ready) || self.active_run() {
-            return Ok(());
-        }
-        let text = self.draft.0.lines().join("\n");
-        if text.trim().is_empty() {
-            return Ok(());
+    fn submit(&mut self, requests: &Sender<Request>) -> Result<bool, Failure> {
+        let original = self.draft.0.lines().join("\n");
+        let text = match commands::parse(&original) {
+            commands::Input::Command(spec, argument) => {
+                return self.handle_command(spec, argument, requests);
+            }
+            commands::Input::Unknown => {
+                self.notice = Some(
+                    "Unknown chat command. Use /help, or add another / to send it as text.".into(),
+                );
+                return Ok(false);
+            }
+            commands::Input::Message(text) => text,
+        };
+        if self.snapshot.is_none()
+            || self.controls.busy
+            || !matches!(self.send, SendState::Ready)
+            || self.active_run()
+            || text.trim().is_empty()
+        {
+            return Ok(false);
         }
         self.enqueue_send(
             Submission {
                 key: Uuid::new_v4(),
-                text,
+                original_draft: (text != original).then(|| original.clone()),
+                text: text.into_owned(),
             },
             requests,
         )?;
         self.draft = self.deferred_draft.take().unwrap_or_default();
-        Ok(())
+        self.draft_changed();
+        Ok(false)
+    }
+
+    fn command_suggestions(&self) -> Vec<&'static commands::Spec> {
+        if self.controls.palette_hidden || self.draft.0.lines().len() != 1 {
+            return Vec::new();
+        }
+        commands::suggestions(&self.draft.0.lines()[0])
+    }
+
+    fn draft_changed(&mut self) {
+        self.controls.palette_selection = 0;
+        self.controls.palette_hidden = false;
     }
 
     fn retry_or_swap(&mut self, requests: &Sender<Request>) -> Result<(), Failure> {
@@ -398,7 +528,9 @@ impl App {
             self.notice = Some("The draft exceeds the 64 KiB message limit.".into());
             return;
         }
-        self.draft.0.insert_str(text);
+        if self.draft.0.insert_str(text) {
+            self.draft_changed();
+        }
     }
 }
 
@@ -567,5 +699,64 @@ mod tests {
         .unwrap();
         assert!(received.try_recv().is_err());
         assert_eq!(app.draft.0.lines(), ["draft"]);
+    }
+
+    #[test]
+    fn local_commands_never_submit_as_agent_messages() {
+        let (requests, received) = mpsc::channel();
+        let mut app = App {
+            snapshot: Some(Snapshot::default()),
+            ..App::default()
+        };
+        for command in ["/help", "/status", "/hotkeys", "/typo", "/exit"] {
+            app.draft = Draft::default();
+            app.insert(command);
+            assert_eq!(app.submit(&requests).unwrap(), command == "/exit");
+            assert!(received.try_recv().is_err(), "{command}");
+        }
+        app.draft = Draft::default();
+        app.insert("//exit");
+        assert!(!app.submit(&requests).unwrap());
+        assert!(
+            matches!(received.try_recv().unwrap(), Request::Send { text, .. } if text == "/exit")
+        );
+        app.receive(Update::SendFailed(Failure::input("Rejected.")))
+            .unwrap();
+        assert_eq!(app.draft.0.lines(), ["//exit"]);
+        assert!(!app.submit(&requests).unwrap());
+        assert!(
+            matches!(received.try_recv().unwrap(), Request::Send { text, .. } if text == "/exit")
+        );
+    }
+
+    #[test]
+    fn switching_saved_conversations_restores_each_draft() {
+        let conversation = |id| Snapshot {
+            conversation: Some(service::Conversation { id, title: None }),
+            ..Snapshot::default()
+        };
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let mut app = App {
+            snapshot: Some(conversation(first)),
+            ..App::default()
+        };
+        app.insert("first private draft");
+        app.switched(conversation(second));
+        assert!(app.draft.is_empty());
+        app.insert("second private draft");
+        app.switched(conversation(first));
+        assert_eq!(app.draft.0.lines(), ["first private draft"]);
+        app.switched(conversation(second));
+        assert_eq!(app.draft.0.lines(), ["second private draft"]);
+        app.switched(Snapshot::default());
+        app.insert("Typed while opening a saved conversation");
+        app.switched(conversation(second));
+        assert_eq!(app.draft.0.lines(), ["second private draft"]);
+        app.switched(Snapshot::default());
+        assert_eq!(
+            app.draft.0.lines(),
+            ["Typed while opening a saved conversation"]
+        );
     }
 }

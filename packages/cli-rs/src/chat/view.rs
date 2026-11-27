@@ -1,11 +1,11 @@
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout};
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, Clear, Paragraph};
 
 use super::service::{Message, Run, Snapshot};
-use super::{App, SendState};
+use super::{App, SendState, commands, control::Panel};
 
 impl App {
     pub(super) fn render(&mut self, frame: &mut Frame<'_>) {
@@ -31,6 +31,7 @@ impl App {
             .and_then(|state| state.conversation.as_ref());
         let title = conversation
             .and_then(|conversation| conversation.title.as_deref())
+            .or_else(|| self.snapshot.as_ref()?.new_title.as_deref())
             .unwrap_or(if conversation.is_some() {
                 "Conversation"
             } else {
@@ -74,6 +75,7 @@ impl App {
             .collect();
         frame.render_widget(Paragraph::new(visible), history);
         frame.render_widget(&self.draft.0, composer);
+        self.render_controls(frame, history);
 
         let status = self.notice.clone().unwrap_or_else(|| {
             let status = self.run_status();
@@ -85,10 +87,123 @@ impl App {
         frame.render_widget(
             Paragraph::new(vec![
                 Line::raw(clean_inline(&status)),
-                Line::styled("Enter send  ·  Ctrl+J newline  ·  Ctrl+Z undo  ·  PgUp/PgDn history  ·  F5 refresh  ·  Ctrl+C exit", muted()),
+                Line::styled(
+                    "/ commands  ·  Ctrl+P conversations  ·  Enter send  ·  Ctrl+J newline",
+                    muted(),
+                ),
             ]),
             footer,
         );
+    }
+
+    fn render_controls(&self, frame: &mut Frame<'_>, history: Rect) {
+        let Some(panel) = &self.controls.panel else {
+            let suggestions = self.command_suggestions();
+            if suggestions.is_empty() || history.height < 3 {
+                return;
+            }
+            let height = history.height.min(7).min(suggestions.len() as u16 + 2);
+            let size = usize::from(height - 2);
+            let selected = self.controls.palette_selection.min(suggestions.len() - 1);
+            let start = selected.saturating_sub(size - 1);
+            let rows: Vec<_> = suggestions
+                .iter()
+                .enumerate()
+                .skip(start)
+                .take(size)
+                .map(|(index, spec)| command_line(spec, index == selected))
+                .collect();
+            let popup = Rect::new(
+                history.x,
+                history.bottom() - height,
+                history.width.min(83),
+                height,
+            );
+            render_panel(frame, popup, " Commands · ↑↓ move · Tab complete ", rows);
+            return;
+        };
+
+        let (title, rows) = match panel {
+            Panel::Help(offset) => (
+                " Commands · ↑↓ scroll · Esc close ",
+                commands::COMMANDS
+                    .iter()
+                    .skip(*offset)
+                    .map(|spec| command_line(spec, false))
+                    .collect(),
+            ),
+            Panel::Hotkeys => (
+                " Shortcuts · Esc close ",
+                [
+                    "Enter sends. Ctrl+J or Shift+Enter inserts a line break.",
+                    "/ shows commands. ↑↓ selects. Tab completes.",
+                    "Ctrl+P opens conversations. Esc closes a panel.",
+                    "PgUp/PgDn scroll history. Ctrl+End jumps to the latest.",
+                    "Esc with an empty draft stops the active run.",
+                    "F5 refreshes. F6 retries an unconfirmed send or switches held drafts.",
+                    "Ctrl+Z undoes an edit. Ctrl+C or Ctrl+D closes chat.",
+                    "// sends a leading slash as message text.",
+                ]
+                .into_iter()
+                .map(Line::raw)
+                .collect(),
+            ),
+            Panel::Status => {
+                let mut rows = vec![Line::raw(self.run_status())];
+                if let Some(state) = &self.snapshot {
+                    if let Some(account) = &state.account {
+                        rows.push(Line::raw(format!("Workspace  {}", clean_inline(account))));
+                    }
+                    if let Some(conversation) = &state.conversation {
+                        rows.push(Line::raw(format!("Conversation  {}", conversation.id)));
+                    }
+                    rows.push(Line::raw(format!(
+                        "Messages loaded  {}",
+                        state.messages.len()
+                    )));
+                    if let Some(run) = &state.run {
+                        rows.push(Line::raw(format!(
+                            "Run  {}  ·  {}",
+                            run.id,
+                            clean_inline(&run.status)
+                        )));
+                    }
+                }
+                (" Status · Esc close ", rows)
+            }
+            Panel::Sessions(picker) => {
+                let mut rows = vec![Line::styled(
+                    format!("Find  {}", clean_inline(&picker.query)),
+                    title_style(),
+                )];
+                let size = usize::from(history.height.saturating_sub(3));
+                let start = picker.selected.saturating_sub(size.saturating_sub(1));
+                for (index, row) in picker.matches().enumerate().skip(start).take(size) {
+                    let name = clean_inline(row.title.as_deref().unwrap_or("Conversation"));
+                    let current = if Some(row.id) == self.conversation_id() {
+                        " · current"
+                    } else {
+                        ""
+                    };
+                    rows.push(Line::styled(
+                        format!("{name}{current}  ·  {}", row.id),
+                        selection_style(index == picker.selected),
+                    ));
+                }
+                if rows.len() == 1 {
+                    rows.push(Line::styled(
+                        if picker.rows.is_none() {
+                            "Loading conversations…"
+                        } else {
+                            "No matching conversations."
+                        },
+                        muted(),
+                    ));
+                }
+                (" Recent conversations · Enter open · Esc close ", rows)
+            }
+        };
+        render_panel(frame, history, title, rows);
     }
 
     fn run_status(&self) -> String {
@@ -117,6 +232,30 @@ impl App {
             None if self.snapshot.is_none() => "Connecting…".into(),
             None => "Ready".into(),
         }
+    }
+}
+
+fn render_panel(frame: &mut Frame<'_>, area: Rect, title: &'static str, rows: Vec<Line<'_>>) {
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(rows).block(Block::bordered().title(title).border_style(title_style())),
+        area,
+    );
+}
+
+fn command_line(spec: &commands::Spec, selected: bool) -> Line<'static> {
+    let usage = format!("/{} {}", spec.name, spec.arguments);
+    Line::styled(
+        format!("{:18}{}", usage.trim_end(), spec.description),
+        selection_style(selected),
+    )
+}
+
+fn selection_style(selected: bool) -> Style {
+    if selected {
+        title_style().add_modifier(Modifier::REVERSED)
+    } else {
+        Style::default()
     }
 }
 

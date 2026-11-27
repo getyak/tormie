@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{SendError, Sender};
 
 use serde::{Deserialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::api::{Api, Connection};
@@ -24,6 +24,16 @@ pub(super) enum Request {
     Send { text: String, key: Uuid },
     Refresh,
     Older,
+    List,
+    Switch(Target),
+    Rename(String),
+    Cancel(Uuid),
+}
+
+pub(super) enum Target {
+    Main,
+    Saved(Uuid),
+    Fresh(Option<String>),
 }
 
 pub(super) enum Update {
@@ -32,6 +42,10 @@ pub(super) enum Update {
     Run(Run),
     SendFailed(Failure),
     ReadFailed(Failure),
+    Listed(Vec<Conversation>),
+    Switched(Snapshot),
+    CommandDone(Snapshot),
+    CommandFailed(Failure),
     OpenFailed(Failure),
 }
 
@@ -39,6 +53,7 @@ pub(super) enum Update {
 pub(super) struct Snapshot {
     pub account: Option<String>,
     pub conversation: Option<Conversation>,
+    pub new_title: Option<String>,
     pub messages: Vec<Message>,
     pub run: Option<Run>,
     pub older: bool,
@@ -86,6 +101,11 @@ impl Run {
 #[derive(Deserialize)]
 struct ConversationResponse {
     conversation: Conversation,
+}
+
+#[derive(Deserialize)]
+struct Directory {
+    conversations: Vec<Conversation>,
 }
 
 #[derive(Deserialize)]
@@ -169,6 +189,27 @@ pub(super) fn serve(
                 };
                 read_update(&chat, &updates, result)
             }
+            Ok(Request::List) => command_update(&updates, chat.list().map(Update::Listed)),
+            Ok(Request::Switch(target)) => {
+                let result = chat
+                    .switch(target)
+                    .map(|()| Update::Switched(chat.state.clone()));
+                interval = FIRST_POLL;
+                next_poll = Instant::now() + interval;
+                command_update(&updates, result)
+            }
+            Ok(Request::Rename(title)) => {
+                let result = chat
+                    .rename(title)
+                    .map(|()| Update::CommandDone(chat.state.clone()));
+                command_update(&updates, result)
+            }
+            Ok(Request::Cancel(id)) => match chat.cancel(id) {
+                Ok(()) => updates
+                    .send(Update::CommandDone(chat.state.clone()))
+                    .and_then(|()| reconcile_finished(&mut chat, &updates)),
+                Err(error) => updates.send(Update::CommandFailed(error)),
+            },
             Err(RecvTimeoutError::Timeout) => match chat.poll() {
                 Ok(changed) => {
                     let run = chat.state.run.as_ref().expect("polling requires a run");
@@ -190,6 +231,13 @@ pub(super) fn serve(
             return;
         }
     }
+}
+
+fn command_update(
+    updates: &Sender<Update>,
+    result: Result<Update, Failure>,
+) -> Result<(), SendError<Update>> {
+    updates.send(result.unwrap_or_else(Update::CommandFailed))
 }
 
 fn poll_interval(run: &Run, changed: bool, last: Duration) -> Duration {
@@ -288,7 +336,11 @@ impl ChatService {
             ));
         }
         if self.state.conversation.is_none() {
-            let result = create_conversation(&self.api, None, &self.new_key.to_string())?;
+            let result = create_conversation(
+                &self.api,
+                self.state.new_title.as_deref(),
+                &self.new_key.to_string(),
+            )?;
             self.state.conversation = Some(decode::<ConversationResponse>(result)?.conversation);
         }
         let id = self
@@ -304,16 +356,110 @@ impl ChatService {
         Ok(())
     }
 
+    fn list(&self) -> Result<Vec<Conversation>, Failure> {
+        let directory = if self.api.has_scope("records:read") {
+            self.api
+                .get("/conversations", &[("view", "workspace"), ("limit", "100")])
+        } else {
+            self.api.get("/conversations", &[])
+        };
+        let mut directory: Directory = decode(directory?)?;
+        directory.conversations.truncate(100);
+        Ok(directory.conversations)
+    }
+
+    fn switch(&mut self, target: Target) -> Result<(), Failure> {
+        if self.state.run.as_ref().is_some_and(Run::active) {
+            return Err(Failure::input(
+                "Wait for this reply or use /stop before switching.",
+            ));
+        }
+        let (conversation, new_title) = match target {
+            Target::Main => (
+                Some(
+                    decode::<ConversationResponse>(self.api.get("/conversation", &[])?)?
+                        .conversation,
+                ),
+                None,
+            ),
+            Target::Saved(id) => (Some(Conversation { id, title: None }), None),
+            Target::Fresh(title) => (None, title),
+        };
+        // Load and authorize the target before replacing the current transcript.
+        let page = conversation
+            .as_ref()
+            .map(|conversation| {
+                message_page(&self.api, conversation.id, PAGE_SIZE, None)
+                    .and_then(decode::<MessagePage>)
+            })
+            .transpose()?;
+        self.state = Snapshot {
+            account: self.state.account.clone(),
+            conversation,
+            new_title,
+            ..Snapshot::default()
+        };
+        self.next_cursor = None;
+        self.new_key = Uuid::new_v4();
+        self.poll_paused = false;
+        if let Some(page) = page {
+            self.apply_page(page, false);
+        }
+        Ok(())
+    }
+
+    fn rename(&mut self, title: String) -> Result<(), Failure> {
+        if let Some(conversation) = &self.state.conversation {
+            let response = self.api.patch(
+                &format!("/conversations/{}", conversation.id),
+                &json!({ "title": title }),
+                &Uuid::new_v4().to_string(),
+            )?;
+            self.state.conversation = Some(decode::<ConversationResponse>(response)?.conversation);
+        } else {
+            self.state.new_title = Some(title);
+        }
+        Ok(())
+    }
+
+    fn cancel(&mut self, id: Uuid) -> Result<(), Failure> {
+        if !self
+            .state
+            .run
+            .as_ref()
+            .is_some_and(|run| run.id == id && run.active())
+        {
+            return Err(Failure::input(
+                "That run has already finished. No cancellation was sent.",
+            ));
+        }
+        let response = self
+            .api
+            .post(&format!("/runs/{id}/cancel"), &json!({}), None)?;
+        let run = decode::<RunResponse>(response)?.run;
+        if run.id != id {
+            return Err(Failure::input(
+                "Tormie returned a different run. Use /refresh to check its status.",
+            ));
+        }
+        self.state.run = Some(run);
+        Ok(())
+    }
+
     fn refresh(&mut self, cursor: Option<&str>) -> Result<(), Failure> {
         let Some(conversation) = self.state.conversation.as_ref() else {
             return Ok(());
         };
         let page: MessagePage =
             decode(message_page(&self.api, conversation.id, PAGE_SIZE, cursor)?)?;
-        if let Some(title) = page.conversation {
-            self.state.conversation = Some(title);
+        self.apply_page(page, cursor.is_some());
+        Ok(())
+    }
+
+    fn apply_page(&mut self, page: MessagePage, older: bool) {
+        if let Some(conversation) = page.conversation {
+            self.state.conversation = Some(conversation);
         }
-        let older = cursor.is_some();
         if older || self.state.messages.len() <= PAGE_SIZE as usize {
             self.next_cursor = page.next_cursor;
         }
@@ -326,7 +472,6 @@ impl ChatService {
                 .find(Run::active)
                 .or(self.state.run.take());
         }
-        Ok(())
     }
 
     fn poll(&mut self) -> Result<bool, Failure> {
