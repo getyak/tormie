@@ -606,6 +606,13 @@ export function createDesktopNotes({root,searchRoot,getDraftRoot=()=>null,host,o
  }
  function autoPage(){if(!current()||root.hidden)return;if(scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<Math.max(600,scroller.clientHeight))void feed.next();}
  scroller.addEventListener('scroll',()=>{autoPage();void refreshWork();},{passive:true});
+ scroller.addEventListener('keydown',event=>{
+  if(event.target!==scroller||event.defaultPrevented||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||!current())return;
+  if(event.key!=='PageDown'&&event.key!=='PageUp')return;
+  event.preventDefault();
+  const page=Math.max(1,scroller.clientHeight-32);
+  scroller.scrollTop+=event.key==='PageDown'?page:-page;
+ });
  function openFilters(tag=feed.snapshot().tag){
   const query=searchQuery(),previous=feed.snapshot();
   if(query&&!previous.query)searchOrigin=desktopScopeKey(previous);
