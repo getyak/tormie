@@ -82,8 +82,8 @@ function mountDesktopApplication({root,host}){
   libraryRoot.hidden=page!=='library'||!!workspacePage;
   notesPane.hidden=page!=='notes'||!!workspacePage;
   pageRoot.hidden=page!=='trash'||!!workspacePage;
-  if(notesPane.hidden){if(!notesWereHidden)notes.closeDrafts();}
-  else if(notesWereHidden)refreshVisibleNotes();
+  if(notesPane.hidden&&!notesWereHidden)notes.closeDrafts();
+  else if(!notesPane.hidden&&notesWereHidden)refreshVisibleNotes();
  }
  function renderNavigation(){
   if(!current())return;

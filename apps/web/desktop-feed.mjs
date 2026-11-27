@@ -62,7 +62,7 @@ export class DesktopFeed{
  current(serial,owner){
   return !this.disposed&&serial===this.serial&&owner===this.owner&&owner===identityKey(this.getIdentity());
  }
- async open(filters={}){
+ async open(filters={}, {retainScope}={}){
   this.abort?.abort();
   this.serial++;
   const owner=identityKey(this.getIdentity());
@@ -71,7 +71,7 @@ export class DesktopFeed{
    const key=desktopScopeKey(this.state);
    this.scopes.delete(key);
    this.scopes.set(key,{...this.state,loading:false,requestKind:null});
-   if(this.scopes.size>6)this.scopes.delete(this.scopes.keys().next().value);
+   if(this.scopes.size>6)this.scopes.delete([...this.scopes.keys()].find(key=>key!==retainScope));
   }
   this.owner=owner;
   const initial=empty(filters),key=desktopScopeKey(initial);

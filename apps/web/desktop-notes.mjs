@@ -256,7 +256,7 @@ export function createDesktopNotes({root,searchRoot,getDraftRoot=()=>null,host,o
  let outboxRecords=new Map(),newNoteID=null,viewNewNoteID=null,newCapture=null;
  const saveStatus=root.querySelector('[data-note-saved-status]');
  const viewNewNote=root.querySelector('[data-view-new-note]');
- let renderedScope=null,loadingTimer,showInitialLoading=false;
+ let renderedScope=null,searchOrigin=null,loadingTimer,showInitialLoading=false;
  const edits=()=>new Map([...retainedEdits,...inline.retained().map(edit=>[edit.id,edit])]);
  function forgetEdit(id){
   retainedEdits.delete(id);
@@ -538,7 +538,7 @@ export function createDesktopNotes({root,searchRoot,getDraftRoot=()=>null,host,o
    saveStatus.hidden=true;saveStatus.textContent='';
    positions.delete(renderedScope);
    positions.set(renderedScope,position);
-   if(positions.size>7)positions.delete(positions.keys().next().value);
+   if(positions.size>7)positions.delete([...positions.keys()].find(key=>key!==searchOrigin));
   }
   const restore=changed?(positions.get(scope)||{top:0}):position;
   const showAtTop=!changed&&position.top<10&&isUnfilteredDesktopScope(state)&&newNoteID&&list.firstElementChild?.dataset.record!==newNoteID;
@@ -595,7 +595,11 @@ export function createDesktopNotes({root,searchRoot,getDraftRoot=()=>null,host,o
  function autoPage(){if(!current()||root.hidden)return;if(scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<Math.max(600,scroller.clientHeight))void feed.next();}
  scroller.addEventListener('scroll',()=>{autoPage();void refreshWork();},{passive:true});
  function openFilters(tag=feed.snapshot().tag){
-  return feed.open({query:searchQuery(),tag,...captureRange()});
+  const query=searchQuery(),previous=feed.snapshot();
+  if(query&&!previous.query)searchOrigin=desktopScopeKey(previous);
+  const opening=feed.open({query,tag,...captureRange()},{retainScope:searchOrigin});
+  if(!query)searchOrigin=null;
+  return opening;
  }
  search.oninput=event=>{
   clearTimeout(searchTimer);searchClear.hidden=!search.value;
@@ -673,7 +677,7 @@ export function createDesktopNotes({root,searchRoot,getDraftRoot=()=>null,host,o
   search.value='';searchClear.hidden=true;
   dates={start:'',end:''};updateDates();
   onTagScope(null);
-  const opening=feed.open();
+  const opening=openFilters('');
   list.querySelector('[data-record="'+CSS.escape(id)+'"]')?.scrollIntoView({block:'nearest'});
   await opening;
  };
