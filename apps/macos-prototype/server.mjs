@@ -720,8 +720,20 @@ async function route(method, path, input, query, context) {
   }
   if (method === 'GET' && path === '/api/records/page') {
     const offset = Math.max(0, Number(query.get('offset')) || 0); const text = (query.get('q') || '').toLowerCase();
-    const tag=query.get('tag');const list = orderedRecords(store).filter(record => record.text.toLowerCase().includes(text)&&(!tag||cachedRecordHasTag(record,tag)));
-    return { revision: store.recordsRevision, records: list.slice(offset, offset + 60), nextOffset: offset + 60 < list.length ? offset + 60 : null, total: list.length };
+    const tag=query.get('tag'),range={from:query.get('captured_from'),before:query.get('captured_before')};
+    for(const [name,bound] of Object.entries(range)){
+      if(bound===null)continue;
+      if(!/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/i.test(bound)||!Number.isFinite(Date.parse(bound)))
+        throw Object.assign(new Error('Use absolute ISO timestamps for the capture range.'),{status:400});
+      range[name]=new Date(bound).toISOString();
+    }
+    if(range.from&&range.before&&range.from>=range.before)throw Object.assign(new Error('Choose a positive capture range.'),{status:400});
+    const list=orderedRecords(store).filter(record=>{
+      const captured=Date.parse(recordDate(record));
+      return (!range.from||captured>=Date.parse(range.from))&&(!range.before||captured<Date.parse(range.before))&&record.text.toLowerCase().includes(text)&&(!tag||cachedRecordHasTag(record,tag));
+    });
+    return { revision: store.recordsRevision, records: list.slice(offset, offset + 60), nextOffset: offset + 60 < list.length ? offset + 60 : null, total: list.length,
+      ...(range.from||range.before?{capture_scope:range}:{}) };
   }
   if (method === 'POST' && path === '/api/records/view') {
     const limit = value => Math.max(0, Math.min(10000, Number(value) || 0));

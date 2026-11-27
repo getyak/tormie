@@ -172,3 +172,28 @@ test('attachment sources expose only the cited revision’s owned media and igno
  assert.throws(()=>store.validateSources(user.id,[{record_id:text.id,purpose:'attachment'}]),/attachment/i);
  assert.throws(()=>store.validateSources(user.id,[{record_id:record.id,purpose:'execute'}]),/purpose/i);
 });
+
+
+test('capture-date bounds intersect literal text and tag filters before pagination',t=>{
+ const {store,user}=fixture(t);
+ const make=(captured_at,text='Synthetic literal date',tags=['#Trips/China'])=>store.createRecord(user.id,{captured_at,text,tags},crypto.randomUUID());
+ make('2026-10-29T15:59:59Z');const first=make('2026-10-29T16:00:00Z');
+ const last=make('2026-10-30T08:00:00Z');make('2026-10-30T16:00:00Z');
+ make('2026-10-30T09:00:00Z','Other synthetic text');make('2026-10-30T10:00:00Z','Synthetic literal date',['#Work']);
+ const other=store.createUser('other-date@example.invalid','synthetic-password');
+ store.createRecord(other.id,{captured_at:'2026-10-30T11:00:00Z',text:'Synthetic literal date',tags:['#Trips/China']},crypto.randomUUID());
+ const range={captured_from:'2026-10-30T00:00:00+08:00',captured_before:'2026-10-31T00:00:00+08:00',q:'Synthetic literal',tag:'#Trips',limit:1};
+ const one=store.listRecords(user.id,range),two=store.listRecords(user.id,{...range,cursor:one.next_cursor});
+ assert.equal(one.total,2);assert.deepEqual(one.records.map(note=>note.id),[last.id]);
+ assert.deepEqual(two.records.map(note=>note.id),[first.id]);assert.equal(two.next_cursor,null);
+ assert.deepEqual(one.capture_scope,{from:'2026-10-29T16:00:00.000Z',before:'2026-10-30T16:00:00.000Z'});
+ assert.equal(store.listRecords(user.id).capture_scope,undefined);
+ assert.equal(store.listRecords(user.id,{captured_before:range.captured_before}).total,5);
+ assert.equal(store.listRecords(user.id,{captured_from:range.captured_from}).total,5);
+});
+
+test('capture-date bounds reject ambiguous, invalid and non-positive intervals',t=>{
+ const {store,user}=fixture(t);
+ for(const range of [{captured_from:'not-a-date'},{captured_before:'2026-10-30'},{captured_from:''},{captured_from:'2026-10-30T00:00:00'},{captured_from:'2026-10-31T00:00:00Z',captured_before:'2026-10-30T00:00:00Z'}])
+  assert.throws(()=>store.listRecords(user.id,range),error=>error.status===400&&error.code==='invalid_record_date');
+});

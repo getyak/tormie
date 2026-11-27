@@ -34,6 +34,11 @@ test('real helper card endpoints preserve exact sources, pin all paging, safe sh
  const request=async(path,method='GET',body,owner=account,headers={})=>{const response=await fetch(ready.url+path,{method,headers:{cookie,Origin:ready.url,'Content-Type':'application/json','X-Tormie-Prototype':'1','X-Tormie-Workspace':owner.workspaceKey,'X-Tormie-Epoch':String(owner.generation),...headers},...(body?{body:JSON.stringify(body)}:{})});return {status:response.status,value:await response.json()};};
  const pin=await request('/api/records/'+last.id+'/pin','PUT',{pinned:true,expectedVersion:1});assert.equal(pin.status,200);assert.equal(pin.value.state.records[0].id,last.id);assert.equal(pin.value.pinned,true);
  const page=await request('/api/records/page');assert.equal(page.value.records[0].id,last.id);assert.equal(page.value.records[0].pinned,true);
+ const dateBefore=new Date(Date.parse(first.createdAt)+1000).toISOString();
+ const dated=await request('/api/records/page?'+new URLSearchParams({captured_from:first.createdAt,captured_before:dateBefore,q:'Synthetic card',tag:'#books'}));
+ assert.equal(dated.status,200);assert.deepEqual(dated.value.records.map(note=>note.id),[first.id]);
+ assert.deepEqual(dated.value.capture_scope,{from:first.createdAt,before:dateBefore});
+ assert.equal((await request('/api/records/page?captured_from=invalid')).status,400);
  const tagged=await request('/api/records/page?tag='+encodeURIComponent('#Travel Notes'));
  assert.equal(tagged.status,200);
  assert.deepEqual(tagged.value.records.map(note=>note.id),[last.id]);
