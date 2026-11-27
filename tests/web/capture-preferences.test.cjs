@@ -45,7 +45,7 @@ test('selected @Agent replaces a configured default for one note and Save only r
  await page.locator('[data-action="select-mention"][data-id="other"]').click();await page.locator('[data-capture-save]').click();
  await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent.includes('Saved to your account.'));
  let replies=calls.filter(call=>call.endpoint.endsWith('/feedback'));assert.equal(replies.length,1);assert.equal(replies[0].body.agent_id,'other');
- await editor.fill('Synthetic save without a reply ');await editor.press('End');await editor.press('@');await page.locator('[data-action="save-only"]').click();await page.locator('[data-capture-save]').click();
+ await editor.fill('Synthetic save without a reply ');await editor.press('End');await editor.press('@');await page.locator('[data-action="save-only"]').press('Enter');await page.locator('[data-capture-save]').click();
  await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent.includes('Saved to your account.'));
  assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,1);
 });
