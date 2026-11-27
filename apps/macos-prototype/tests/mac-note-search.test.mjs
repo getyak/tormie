@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {webkit} from 'playwright';
 import {fixture} from './helpers/mac-surface.mjs';
+import {compareRecordOrder} from '../../web/record-order.mjs';
+import {noteFilterTerms,foldCardText} from '../../web/note-filter-terms.mjs';
 
 test('Mac Notes opens search from its header and keeps the query while reading a transcript match', async t=>{
   const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true});
@@ -212,73 +214,98 @@ test('Mac account title dates and inline keywords intersect through verified cac
  assert.deepEqual(errors,[]);
 });
 
-test('Mac oldest title order survives date, Command-K query clear and cancel',async t=>{
- const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,
-  searchPage:({route,params,state})=>{
-   const sort=params.get('sort')||'newest',from=params.get('captured_from'),before=params.get('captured_before'),q=(params.get('q')||'').toLowerCase();
-   const records=state.records.filter(note=>note.text.toLowerCase().includes(q)&&(!from||Date.parse(note.createdAt)>=Date.parse(from))&&(!before||Date.parse(note.createdAt)<Date.parse(before))).sort((a,b)=>(sort==='oldest'?1:-1)*(a.createdAt.localeCompare(b.createdAt)||(a.id<b.id?-1:1)));
-   return route.fulfill({json:{records,sort_scope:sort,tag_scope:null,capture_scope:{from,before},next_cursor:null}});
-  }});
+// Shared account Notes use the inline feed; the earlier tests above retain
+// coverage of the separate legacy/local archive search panel.
+const stamp=note=>note.captured_at||note.capturedAt||note.createdAt;
+function accountPage(records,params,{cached=false,confirmed=true,revision='initial',limit=60}={}){
+ const sort=params.get('sort')||'newest',q=params.get('q')||'',tag=params.get('tag'),from=params.get('captured_from'),before=params.get('captured_before');
+ const terms=noteFilterTerms(q);
+ const found=records.filter(note=>(!tag||(note.tags||[]).some(value=>value===tag||value.startsWith(tag+'/')))&&
+  (!from||Date.parse(stamp(note))>=Date.parse(from))&&(!before||Date.parse(stamp(note))<Date.parse(before))&&
+  terms.every(term=>[note.text,note.meta?.transcript?.text,...(note.tags||[])].some(value=>foldCardText(value||'').includes(term))));
+ found.sort((a,b)=>compareRecordOrder(a,b,sort));
+ let offset=Number(params.get('offset')||0);
+ if(!cached&&params.get('cursor')){const cursor=JSON.parse(params.get('cursor'));assert.equal(cursor.sort,sort,'an order switch must retire its cursor');offset=cursor.offset;}
+ const next=offset+limit<found.length?offset+limit:null;
+ return {records:found.slice(offset,offset+limit),total:found.length,tag_scope:tag||null,capture_scope:{from,before},...(confirmed?{sort_scope:sort}:{}),
+  ...(cached?{revision,nextOffset:next}:{next_cursor:next===null?null:JSON.stringify({sort,offset:next})})};
+}
+const noteIDs=page=>page.locator('#saved-notes [data-record]').evaluateAll(nodes=>nodes.map(node=>node.dataset.record));
+async function waitFirst(page,id){await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,id);}
+async function loadNotes(page,count){
+ for(let tries=0;tries<8;tries++){
+  const before=await page.locator('#saved-notes [data-record]').count();if(before>=count)return;
+  await page.locator('[data-desktop-feed]').evaluate(node=>node.scrollTop=node.scrollHeight);
+  await page.waitForFunction(before=>document.querySelectorAll('#saved-notes [data-record]').length>before,before);
+ }
+ assert.fail('the verified feed did not reach the requested page depth');
+}
+async function chooseOrder(page,sort){
+ const response=page.waitForResponse(reply=>{const u=new URL(reply.url());return u.pathname==='/api/shared/records'&&u.searchParams.get('sort')===sort;});
+ await page.getByRole('button',{name:'Tormie, filter notes',exact:true}).click();await page.getByRole('combobox',{name:'Note order'}).selectOption(sort);await response;
+}
+
+test('Mac inline oldest order survives dates, Command-K, query clear and Escape',async t=>{
+ const {page,state,errors,mutations}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,
+  searchPage:({route,params,state})=>route.fulfill({json:accountPage(state.records,params)})});
  await page.setViewportSize({width:600,height:500});
  const editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill('Synthetic retained order draft');await editor.evaluate(node=>window.orderDraft=node);
- const title=page.getByRole('button',{name:'Tormie, filter notes',exact:true}),menu=page.getByRole('dialog',{name:'Filter notes',exact:true});
- await title.click();await menu.getByRole('combobox',{name:'Note order'}).selectOption('oldest');
- await page.waitForFunction(()=>document.querySelector('#saved-notes [data-record]')?.dataset.record==='ordinary');
+ const title=page.getByRole('button',{name:'Tormie, filter notes',exact:true}),menu=page.getByRole('dialog',{name:'Filter notes',exact:true}),input=page.getByRole('searchbox',{name:'Search your records',exact:true});
+ await chooseOrder(page,'oldest');await waitFirst(page,'ordinary');
  await title.click();await menu.getByLabel('From',{exact:true}).fill('2026-11-10');await menu.getByLabel('Through',{exact:true}).fill('2026-11-10');await menu.getByRole('button',{name:'Apply',exact:true}).click();
- await page.keyboard.press('Meta+k');const panel=page.getByRole('region',{name:'Search notes',exact:true}),input=panel.getByRole('searchbox');
- await panel.locator('.mac-search-hit').nth(1).waitFor();assert.match(await panel.locator('.mac-search-hit').first().textContent(),/ordinary/);
- await input.fill('synthetic');await page.waitForTimeout(250);await panel.getByRole('button',{name:'Clear search',exact:true}).click();assert.equal(await input.inputValue(),'');
- await panel.getByText(/Notes dates.*Oldest first/).waitFor();await input.press('Escape');assert.equal(await title.evaluate(node=>node===document.activeElement),true);
+ await page.keyboard.press('Meta+k');assert.equal(await input.evaluate(node=>node===document.activeElement),true);assert.equal(await page.getByRole('region',{name:'Search notes',exact:true}).count(),0);
+ const readFor=q=>page.waitForResponse(reply=>{const u=new URL(reply.url());return u.pathname==='/api/shared/records'&&(u.searchParams.get('q')||'')===q&&u.searchParams.get('sort')==='oldest'&&u.searchParams.has('captured_from');});
+ let read=readFor('synthetic');await input.fill('synthetic');await input.press('Enter');await read;await waitFirst(page,'ordinary');
+ read=readFor('');await page.getByRole('button',{name:'Clear search',exact:true}).click();await read;assert.equal(await input.inputValue(),'');assert.equal(await input.evaluate(node=>node===document.activeElement),true);
+ read=readFor('synthetic');await input.fill('synthetic');await input.press('Enter');await read;
+ read=readFor('');await input.press('Escape');await read;assert.equal(await input.inputValue(),'');assert.equal(await input.evaluate(node=>node===document.activeElement),true);
  assert.match(await page.locator('[data-note-filter-status]').innerText(),/2026-11-10.*Oldest first/);assert.equal(await editor.evaluate(node=>node===window.orderDraft),true);assert.equal(await editor.innerText(),'Synthetic retained order draft');
  await title.click();const box=await menu.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=600&&box.y>=0&&box.y+box.height<=500);
- if(process.env.TORMIE_FILTER_SCREENSHOTS)await page.screenshot({path:process.env.TORMIE_FILTER_SCREENSHOTS+'/mac-order-menu-600.png'});
+ if(process.env.TORMIE_FILTER_SCREENSHOTS)await page.screenshot({path:process.env.TORMIE_FILTER_SCREENSHOTS+'/mac-inline-order-menu-600.png'});
  await menu.getByRole('button',{name:'All notes',exact:true}).click();assert.match(await page.locator('[data-note-filter-status]').innerText(),/Oldest first/);
- await title.click();await menu.getByRole('combobox',{name:'Note order'}).selectOption('newest');await page.waitForFunction(()=>document.querySelector('#saved-notes [data-record]')?.dataset.record==='note');assert.deepEqual(errors,[]);
+ await chooseOrder(page,'newest');await waitFirst(page,'note');assert.equal(mutations.some(path=>path.endsWith('/messages')),false);assert.deepEqual(errors,[]);
 });
 
-for(const verified of [true,false])test(`Mac oldest fallback requires verified full-cache pages (${verified})`,async t=>{
- let fail=false,localReads=0;
+for(const verified of [true,false])test(`Mac inline fallback verifies order and pages the full cache (${verified})`,async t=>{
  const all=Array.from({length:200},(_,i)=>({id:'ordered-'+String(i+1).padStart(3,'0'),version:1,text:'Synthetic order '+String(i+1).padStart(3,'0'),createdAt:new Date(Date.UTC(2026,0,1)+i*60000).toISOString()}));
- const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,searchPage:({route,params})=>fail?route.fulfill({status:503,json:{error:'Synthetic offline'}}):route.fulfill({json:{records:all.slice(0,60),sort_scope:params.get('sort')||'newest',next_cursor:'synthetic-next'}})});
+ const localReads=[];
+ const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,searchPage:({route,params})=>params.get('sort')==='oldest'?route.fulfill({status:503,json:{error:'Synthetic offline'}}):route.fulfill({json:accountPage(all,params)})});
  state.records=[...all].reverse().slice(0,80);await page.evaluate(value=>window.emitSyntheticState(value),state);
- await page.route('**/api/records/search?*',async route=>{
-  const p=new URL(route.request().url()).searchParams,offset=Number(p.get('offset')||0);localReads++;
-  if(localReads===1)await new Promise(resolve=>setTimeout(resolve,350));
-  return route.fulfill({json:{records:all.slice(offset,offset+60),revision:state.recordsRevision,next_offset:offset+60<200?offset+60:null,...(verified?{sort_scope:'oldest'}:{})}});
- });
- const title=page.getByRole('button',{name:'Tormie, filter notes',exact:true});await title.click();await page.getByRole('combobox',{name:'Note order'}).selectOption('oldest');fail=true;
- await page.keyboard.press('Meta+k');const panel=page.getByRole('region',{name:'Search notes',exact:true});
- if(!verified){await panel.getByRole('button',{name:'Retry search',exact:true}).waitFor();assert.equal(await panel.locator('.mac-search-hit').count(),0);}
+ await page.route('**/api/records/page?*',route=>{const p=new URL(route.request().url()).searchParams;localReads.push(Object.fromEntries(p));assert.equal(p.get('match'),'keywords');assert.equal(p.get('sort'),'oldest');return route.fulfill({json:accountPage(all,p,{cached:true,confirmed:verified,revision:state.recordsRevision})});});
+ await chooseOrder(page,'oldest');
+ if(!verified){await page.getByText('This service did not apply the selected note order.',{exact:false}).waitFor();assert.deepEqual(await noteIDs(page),[]);}
  else{
-  await panel.getByText('Showing notes cached on this Mac.',{exact:true}).waitFor();
-  for(let i=0;i<3&&await panel.locator('.mac-search-hit').count()<120;i++){await panel.getByRole('button',{name:'More results',exact:true}).click();await page.waitForTimeout(100);}
-  assert.equal(await panel.locator('.mac-search-hit').count(),120);assert.deepEqual(await panel.locator('.mac-search-hit strong').allTextContents(),all.slice(0,120).map(note=>note.text));
+  await page.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await waitFirst(page,all[0].id);await loadNotes(page,200);
+  assert.deepEqual(await noteIDs(page),all.map(note=>note.id));assert.deepEqual(localReads.map(read=>Number(read.offset)),[0,60,120,180]);
  }
  assert.deepEqual(errors,[]);
 });
 
-for(const terminal of [true,false])test(`oldest account boundary retains pending candidates only when included (${terminal})`,async t=>{
- const remote={id:'remote-early',version:1,text:'Synthetic early account note',captured_at:'2026-01-01T00:00:00Z'};
+for(const terminal of [true,false])test(`Mac inline oldest feed shows pending originals only after its terminal page (${terminal})`,async t=>{
+ const early={id:'remote-early',version:1,text:'Synthetic early account note',captured_at:'2026-01-01T00:00:00Z'};
  const pending={id:'pending-late',version:0,text:'Synthetic pending device note',createdAt:'2026-12-01T00:00:00Z',pendingSync:true,syncState:'pending'};
- const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,searchPage:({route,params})=>route.fulfill({json:{records:[remote],sort_scope:params.get('sort')||'newest',next_cursor:terminal?null:'after-early'}})});
- state.records=[pending,...state.records];await page.evaluate(value=>window.emitSyntheticState(value),state);
- await page.route('**/api/records/search?*',async route=>{await new Promise(resolve=>setTimeout(resolve,400));return route.fulfill({json:{records:[remote],sort_scope:'oldest',revision:state.recordsRevision,next_offset:null}});});
- await page.getByRole('button',{name:'Tormie, filter notes',exact:true}).click();await page.getByRole('combobox',{name:'Note order'}).selectOption('oldest');await page.keyboard.press('Meta+k');
- const panel=page.getByRole('region',{name:'Search notes',exact:true});await panel.getByRole('button',{name:/Synthetic early account note/}).waitFor();await page.waitForTimeout(500);
- assert.equal(await panel.getByRole('button',{name:/Synthetic pending device note/}).count(),terminal?1:0);assert.deepEqual(errors,[]);
+ const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,searchPage:({route,params})=>route.fulfill({json:{...accountPage([early],params),next_cursor:params.get('sort')==='oldest'&&!terminal?'after-early':null}})});
+ state.records=[pending,...state.records];await page.evaluate(value=>window.emitSyntheticState(value),state);await chooseOrder(page,'oldest');await waitFirst(page,early.id);
+ assert.equal(await page.locator('#saved-notes [data-record="pending-late"]').count(),terminal?1:0);
+ if(terminal)assert.deepEqual(await noteIDs(page),[early.id,pending.id]);else assert.deepEqual(await noteIDs(page),[early.id]);
+ assert.deepEqual(errors,[]);
 });
 
-test('oldest pending photo waits through sparse account pages until a verified boundary',async t=>{
- let sparse=false,reads=0;
- const early={id:'early-photo',version:1,text:'Synthetic early photo',captured_at:'2026-01-01T00:00:00Z',kind:'image',assets:[{mime_type:'image/png'}]};
- const pending={id:'pending-photo',version:0,text:'Synthetic pending photo',createdAt:'2026-12-01T00:00:00Z',kind:'image',assets:[{mimeType:'image/png'}],pendingSync:true};
- const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,searchPage:({route,params})=>{
-  const position=sparse?++reads:0,records=position&&position<=3?[{id:'text-'+position,version:1,text:'Synthetic text page',captured_at:'2026-01-01T00:00:00Z'}]:[early];
-  return route.fulfill({json:{records,sort_scope:params.get('sort')||'newest',next_cursor:position&&position<=3?'page-'+position:null}});
- }});
- state.records=[pending,...state.records];await page.evaluate(value=>window.emitSyntheticState(value),state);
- await page.getByRole('button',{name:'Tormie, filter notes',exact:true}).click();await page.getByRole('combobox',{name:'Note order'}).selectOption('oldest');await page.keyboard.press('Meta+k');
- const panel=page.getByRole('region',{name:'Search notes',exact:true});await panel.getByRole('button',{name:/Synthetic early photo/}).waitFor();await panel.getByRole('button',{name:'Filters',exact:true}).click();sparse=true;
- await panel.getByRole('combobox',{name:'Note type'}).selectOption('photo');await panel.getByRole('button',{name:'More results',exact:true}).waitFor();assert.equal(reads,3);assert.equal(await panel.locator('.mac-search-hit').count(),0);
- await panel.getByRole('button',{name:'More results',exact:true}).click();await panel.getByRole('button',{name:/Synthetic pending photo/}).waitFor();assert.match(await panel.locator('.mac-search-hit').first().textContent(),/Synthetic early photo/);assert.deepEqual(errors,[]);
+test('Mac shared keywords, tag and dates retain a contiguous order through remote and cache pages',async t=>{
+ let offline=false;const reads=[];
+ const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,searchPage:({route,params,state})=>{reads.push({source:'remote',...Object.fromEntries(params)});return offline?route.fulfill({status:503,json:{error:'Synthetic offline'}}):route.fulfill({json:accountPage(state.records,params,{limit:17})});}});
+ const {inside,from,before}=await page.evaluate(()=>({inside:new Date(2026,10,10,12).valueOf(),from:new Date(2026,10,10).toISOString(),before:new Date(2026,10,11).toISOString()}));
+ const matching=Array.from({length:73},(_,i)=>({id:'scope-'+String(i).padStart(3,'0'),version:1,text:'Synthetic coast original',tags:['#Trips/child'],meta:{transcript:{text:'review'}},createdAt:new Date(inside+Math.floor(i/4)*60000).toISOString()}));
+ state.records=[...matching,{...matching[0],id:'near',meta:{}},{...matching[0],id:'wrong-tag',tags:['#Work']},{...matching[0],id:'before',createdAt:new Date(Date.parse(from)-1).toISOString()},{...matching[0],id:'exclusive-end',createdAt:before}];
+ await page.route('**/api/records/page?*',route=>{const p=new URL(route.request().url()).searchParams;reads.push({source:'device',...Object.fromEntries(p)});return route.fulfill({json:accountPage(state.records,p,{cached:true,revision:state.recordsRevision})});});
+ await page.evaluate(value=>window.emitSyntheticState(value),state);await chooseOrder(page,'oldest');
+ const input=page.getByRole('searchbox',{name:'Search your records',exact:true}),editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill('Synthetic retained intersection draft');
+ const query=page.waitForResponse(r=>new URL(r.url()).searchParams.get('q')==='coast review');await input.fill('coast review');await input.press('Enter');await query;
+ await page.locator('#saved-notes [data-record-tag]').first().click();
+ const title=page.getByRole('button',{name:'Tormie, filter notes',exact:true}),menu=page.getByRole('dialog',{name:'Filter notes',exact:true});await title.click();await menu.getByLabel('From',{exact:true}).fill('2026-11-10');await menu.getByLabel('Through',{exact:true}).fill('2026-11-10');await menu.getByRole('button',{name:'Apply',exact:true}).click();
+ await waitFirst(page,matching[0].id);await loadNotes(page,73);assert.deepEqual(await noteIDs(page),matching.map(note=>note.id));
+ const scoped=reads.at(-1);assert.equal(scoped.q,'coast review');assert.equal(scoped.match,'keywords');assert.equal(scoped.tag,'#Trips/child');assert.equal(scoped.captured_from,from);assert.equal(scoped.captured_before,before);assert.equal(scoped.sort,'oldest');
+ offline=true;await chooseOrder(page,'newest');await page.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await waitFirst(page,matching.at(-1).id);await loadNotes(page,73);assert.deepEqual(await noteIDs(page),[...matching].reverse().map(note=>note.id));
+ assert.ok(reads.some(read=>read.source==='device'&&Number(read.offset)===60&&read.sort==='newest'&&read.q==='coast review'&&read.tag==='#Trips/child'&&read.captured_from===from&&read.captured_before===before));
+ assert.equal(await input.inputValue(),'coast review');assert.equal(await editor.innerText(),'Synthetic retained intersection draft');assert.deepEqual(errors,[]);
 });
