@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DesktopFeed} from '../../apps/web/desktop-feed.mjs';
+import {DesktopFeed,desktopScopeKey} from '../../apps/web/desktop-feed.mjs';
 
 const owner={origin:'https://example.test',userId:'10000000-0000-4000-8000-000000000001',generation:1};
 const note=(id,version=1)=>({id,text:'Synthetic '+id,version,kind:'text'});
@@ -73,6 +73,20 @@ test('background refresh leaves the retry and records of a failed continuation i
  assert.equal(feed.snapshot().records[0].id, 'first');
 });
 
+test('clearing a long keyword search restores the loaded tag and date scope', async () => {
+ const filters={tag:'#Trip',from:'2026-11-01T00:00:00.000Z',before:'2026-12-01T00:00:00.000Z'};
+ const retainScope=desktopScopeKey({...filters,query:''});
+ const feed=new DesktopFeed({getIdentity:()=>owner,read:async({query,tag,from,before,cursor})=>({
+  records:[note(query||(cursor?'earlier':'head'))],
+  next_cursor:query||cursor?null:'earlier',tag_scope:tag,capture_scope:{from,before},
+ })});
+ await feed.open(filters);
+ await feed.next();
+ for(let index=0;index<8;index++)await feed.open({...filters,query:'search '+index},{retainScope});
+ await feed.open(filters,{retainScope});
+ assert.deepEqual(feed.snapshot().records.map(record=>record.id),['head','earlier']);
+});
+
 test('a list response in flight at save time cannot remove its newly confirmed card', async () => {
  const pending=deferred();
  let delayed=false;
@@ -129,4 +143,32 @@ test('a Mac cache fallback preserves a capture already confirmed by the account'
  offline=false;
  await feed.refresh({background:true});
  assert.deepEqual(feed.snapshot().records.map(record=>record.id),['old']);
+});
+
+test('capture-date scopes retain independent pages and reject late results from another date', async () => {
+ const late=deferred();let hold=false;
+ const feed=new DesktopFeed({getIdentity:()=>owner,read:async scope=>{
+  if(hold&&scope.from==='2026-10-01T00:00:00.000Z')return late.promise;
+  return {records:[{...note(scope.from),captured_at:scope.from}],capture_scope:{from:scope.from||null,before:scope.before||null}};
+ }});
+ const first={from:'2026-10-01T00:00:00.000Z',before:'2026-10-02T00:00:00.000Z'};
+ const second={from:'2026-10-02T00:00:00.000Z',before:'2026-10-03T00:00:00.000Z'};
+ await feed.open(first);await feed.open(second);hold=true;
+ const returning=feed.open(first);
+ assert.equal(feed.snapshot().records[0].id,first.from);
+ await feed.open(second);
+ late.resolve({records:[note('retired')],capture_scope:first});await returning;
+ assert.equal(feed.snapshot().records[0].id,second.from);
+ feed.replace({...note('outside'),captured_at:first.from},{insert:true});
+ assert.deepEqual(feed.snapshot().records.map(record=>record.id),[second.from]);
+});
+
+test('capture-date reads require scope confirmation on every page', async () => {
+ const from='2026-10-01T00:00:00.000Z',before='2026-10-02T00:00:00.000Z';
+ const feed=new DesktopFeed({getIdentity:()=>owner,read:async({cursor})=>cursor
+  ?{records:[note('unverified')],next_cursor:null}
+  :{records:[note('verified')],capture_scope:{from,before},next_cursor:'next'}});
+ await feed.open({from,before});await feed.next();
+ assert.deepEqual(feed.snapshot().records.map(record=>record.id),['verified']);
+ assert.match(feed.snapshot().error,/capture date range/);
 });

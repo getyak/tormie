@@ -338,6 +338,8 @@ function macNoteSearch() {
       async localPage(filter,cursor,signal) {
         const params = new URLSearchParams({q:filter.query,tag:filter.tag,kind:filter.kind});
         if (filter.cutoff!==null) params.set('cutoff',String(filter.cutoff));
+        if(filter.from)params.set('captured_from',filter.from);
+        if(filter.before)params.set('captured_before',filter.before);
         if (cursor) {
           const {offset,revision} = JSON.parse(cursor);
           params.set('offset',String(offset));
@@ -349,6 +351,8 @@ function macNoteSearch() {
       },
       async remotePage(filter,cursor,signal) {
         const params = new URLSearchParams({q:filter.query,tag:filter.tag,limit:'60'});
+        if(filter.from)params.set('captured_from',filter.from);
+        if(filter.before)params.set('captured_before',filter.before);
         if (cursor) params.set('cursor',cursor);
         return accountWorkspace().voiceRequest('/records?'+params,{signal});
       },
@@ -956,7 +960,7 @@ function cardResultMarkup(receipt,runId) {
   const seen=new Set(),refs=evidence.filter(item=>{const key=item?.ref?.record_id+':'+item?.ref?.version+':'+(item?.ref?.coordinate||item?.coordinate||'original_text');if(!item?.ref?.record_id||!Number.isInteger(item.ref.version)||seen.has(key))return false;seen.add(key);return true;}).slice(0,30);
   const coverage=Array.isArray(result.terms)?'<p>'+esc(result.terms.length)+' literal terms · '+esc(result.coverage?.analyzed_refs??0)+(result.coverage?.analyzed_refs===1?' card analyzed':' cards analyzed')+(result.coverage?.omitted_terms?' · '+esc(result.coverage.omitted_terms)+' terms omitted':'')+'</p>':Number.isInteger(result.coverage?.included)?'<p>'+esc(result.coverage.included)+' included · '+esc(result.coverage.omitted??0)+' omitted</p>':Array.isArray(result.items)?'<p>'+esc(result.items.length)+' candidates shown'+(result.next_cursor?' · more available':'')+'</p>':'';
   const terms=Array.isArray(result.terms)?'<p class="cap-literal-terms">'+result.terms.slice(0,20).map(item=>esc(item.term)).join(' · ')+'</p>':'';
-  const mode=result.semantic_available===false?'<p>Literal search · semantic index unavailable</p>':'';
+  const mode=result.query_info?.fallback_reason?'<p>Keyword results for this query</p>':'';
   const groups=(result.groups||[]).slice(0,10).map(group=>'<p><strong>'+esc(group.title)+'</strong> · Inferred group'+(group.rationale?'<br>'+esc(group.rationale):'')+'</p>').join('');
   const save=refs.length&&receipt.id&&['tormie_context_build','tormie_groups_preview'].includes(receipt.name)?'<button class="text-button" data-action="review-topic" data-run-id="'+esc(runId)+'" data-receipt-id="'+esc(receipt.id)+'">Save topic…</button>':'';
   return '<div class="cap-result">'+mode+coverage+terms+groups+refs.map(item=>'<button class="cap-source-link" data-action="research-source" data-id="'+esc(item.ref.record_id)+'" data-version="'+item.ref.version+'" data-source-hash="'+esc(item.ref.source_hash||'')+'" data-coordinate="'+esc(item.ref.coordinate||item.coordinate||'original_text')+'">'+(item.ref.coordinate==='derived_transcript'||item.coordinate==='derived_transcript'?'Transcript':'Original')+' · version '+item.ref.version+(item.preview?'<br>'+esc(item.preview):'')+'</button>').join('')+(result.text_truncated?'<p>Excerpt only · open the original to read more.</p>':'')+save+'<details><summary>Result details</summary><pre>'+esc(JSON.stringify(result,null,2).slice(0,12000))+'</pre></details></div>';
@@ -1071,7 +1075,7 @@ function render() {
   if(app.state?.account?.status==='signed_in'&&app.state.account.capabilities?.desktop_application&&!localDesktop){
     const owner=cardOwner();
     if(commonDesktopOwner!==owner){commonDesktop?.dispose();commonDesktop=null;commonDesktopOwner=owner;}
-    if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),noteSearch:{button:macSearchButton,open:options=>macNoteSearch().open({...options,account:true}),close:focus=>noteSearch?.close(focus)},onError:error=>toast(error.message),
+    if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),onError:error=>toast(error.message),
       onLocalWorkspace:({agentID}={})=>{
         if(agentID&&!agent(agentID))throw new Error('This Agent is unavailable on this Mac.');
         localDesktop=true;commonDesktop?.dispose();commonDesktop=null;

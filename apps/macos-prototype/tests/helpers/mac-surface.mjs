@@ -40,7 +40,7 @@ export async function fixture(t, engine = chromium, options = {}) {
       const id=params.get('id');
       if(id){const record=state.records.find(note=>note.id===id);return route.fulfill(record?{json:{record}}:{status:404,json:{error:'No note'}});}
       const {searchRecords}=await import('../../../web/mac-note-search-model.mjs');
-      return route.fulfill({json:{revision:state.recordsRevision,records:searchRecords(state.records,{query:params.get('q'),tag:params.get('tag'),kind:params.get('kind'),cutoff:params.has('cutoff')?Number(params.get('cutoff')):null}),next_offset:null}});
+      return route.fulfill({json:{revision:state.recordsRevision,records:searchRecords(state.records,{query:params.get('q'),tag:params.get('tag'),kind:params.get('kind'),cutoff:params.has('cutoff')?Number(params.get('cutoff')):null,from:params.get('captured_from')||'',before:params.get('captured_before')||''}),next_offset:null}});
     }
     if(path==='/api/shared/conversation-agents')return route.fulfill({json:{agents:[]}});
     if(path==='/api/shared/tags')return route.fulfill({json:{tags:[]}});
@@ -54,7 +54,12 @@ export async function fixture(t, engine = chromium, options = {}) {
       const record=state.records.find(note=>path.endsWith('/'+note.id));
       return route.fulfill(record?{json:{record}}:{status:404,json:{error:'No note'}});
     }
-    if(path==='/api/records/page'){const query=new URL(req.url()).searchParams.get('q')||'';return route.fulfill({json:{revision:state.recordsRevision,records:state.records.filter(note=>note.text.toLowerCase().includes(query.toLowerCase())),nextOffset:null}});}
+    if(path==='/api/records/page'){
+      const params=new URL(req.url()).searchParams,query=params.get('q')||'',from=params.get('captured_from'),before=params.get('captured_before');
+      const records=state.records.filter(note=>note.text.toLowerCase().includes(query.toLowerCase())&&
+        (!from||Date.parse(note.createdAt)>=Date.parse(from))&&(!before||Date.parse(note.createdAt)<Date.parse(before)));
+      return route.fulfill({json:{revision:state.recordsRevision,records,nextOffset:null,capture_scope:{from,before}}});
+    }
     if(path==='/api/events')return route.fulfill({contentType:'text/event-stream',body:': synthetic\n\n'});
     if(path==='/api/records/view'){const input=req.postDataJSON(),found=input.review?state.records.filter(note=>note.syncState==='conflict'||note.pendingEdit?.status==='conflict'):state.records,limit=input.review?Math.max(60,input.searchLimit||0):found.length;return route.fulfill({json:{revision:state.recordsRevision,records:found.slice(0,limit),earlier:[],nextOffset:limit<found.length?limit:null}});}
     let file;
