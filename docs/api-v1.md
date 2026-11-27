@@ -214,6 +214,8 @@ All messages are retained. Context compilation supplies system rules, a bounded 
 
 `POST /tokens`: `{ "name": "...", "scopes": ["records:read", "records:write", "messages:read", "messages:write", "agent:run"], "expires_in_days": 30 }` -> `{ "token": "shown-once", "id": "uuid", "scopes": [], "expires_at": "ISO" }`. Tokens are hashed at rest. `GET /tokens` lists metadata only; `DELETE /tokens/:id` revokes. Narrow scopes default to read only. Administrative/session/token-management operations are not available through MCP tokens.
 
+`/config.capabilities.cli_knowledge_read` advertises dedicated CLI Beta grants. Issue one from an interactive session with `scopes: ["knowledge:read"]` and the expected owner UUID in `X-Tormie-User-ID`. This scope must be the token's sole scope. It permits `GET /auth/session`, `GET /config`, and the `tormie_notes_search` and `tormie_notes_read` operations on `POST /card-tools/call`. The two reads require the same owner UUID, the exact shared card schema, and a live bearer token. The server applies Library source exclusions and supplies exact text-layer references and continuations. This grant omits attachment metadata and denies binary access, general record reads, writes, model dispatch and other tools.
+
 ## Conversation originals and photo understanding (October 31 continuation)
 
 This additive implementation is deployed on the owner-private service. `/config.capabilities.chat_media` identifies support for enriched exact-version sources; `vision` identifies the configured DeepSeek Flash image adapter. Existing clients and legacy sources remain readable. Native distribution is recorded separately in [the release record](testflight.md).

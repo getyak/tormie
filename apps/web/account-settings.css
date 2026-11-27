@@ -141,3 +141,9 @@
 @media(forced-colors:active) {.account-settings .as-switch {appearance:auto;-webkit-appearance:auto;}.account-settings .as-switch::before {display:none;}}
 
 .account-settings .ad-refresh,.account-settings .ad-signout,.account-settings #ad-signout-others,.account-settings .ad-confirm-action {box-shadow:none;}
+.account-settings .as-developer-form,.account-settings .as-developer-notice {display:grid;gap:12px;margin-top:20px;padding:16px;border:1px solid var(--as-line);border-radius:10px;background:var(--as-field);}
+.account-settings .as-developer-form>button,.account-settings .as-developer-notice>button {justify-self:start;}
+.account-settings .as-developer-form .as-note,.account-settings .as-developer-notice .as-note {margin:0;}
+.account-settings .as-developer-heading {display:flex;align-items:center;justify-content:space-between;gap:16px;}
+.account-settings .as-developer-heading h3 {margin:0;font-size:1rem;font-weight:550;}
+.account-settings [data-developer-token] {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;}

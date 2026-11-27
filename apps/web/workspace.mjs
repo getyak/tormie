@@ -245,6 +245,16 @@ function sharedSignInMarkup(emailAvailable) {
   const choices = shared.providers.map(provider => `<button type="button" class="provider-button" data-provider="${provider}" data-shared-provider aria-describedby="sharedSignInScope">Continue with ${provider === 'google' ? 'Google' : 'Apple'}</button>`).join('');
   return `<section class="auth-alternatives${emailAvailable ? '' : ' auth-provider-only'}" aria-label="Shared workspace sign-in"><p class="auth-alternative-label">Your shared workspace</p><div class="provider-group">${choices || `<a class="provider-button" href="${esc(shared.origin)}/" aria-describedby="sharedSignInScope">Open shared workspace</a>`}</div><p id="sharedSignInScope" class="auth-shared-scope">Opens your shared workspace.${emailAvailable ? ' Email sign-in above stays local.' : ''}</p></section>`;
 }
+const developerContinuation='tormie.web.developer-continuation';
+function wantsDeveloperSettings() {return new URLSearchParams(location.search).get('settings')==='developer';}
+function restoreDeveloperContinuation() {
+  try {
+    const started=Number(sessionStorage.getItem(developerContinuation));
+    sessionStorage.removeItem(developerContinuation);
+    if(!started||Date.now()-started<0||Date.now()-started>15*60*1000||wantsDeveloperSettings())return;
+    const url=new URL(location.href);url.searchParams.set('settings','developer');history.replaceState(null,'',url);
+  } catch {}
+}
 function bindProviders(root = document, link = false) {
   root.querySelectorAll('[data-provider]').forEach(button => button.onclick = () => {
     const shared = button.hasAttribute('data-shared-provider') ? sharedSignInDetails() : null;
@@ -254,6 +264,8 @@ function bindProviders(root = document, link = false) {
       if (!state.user) return;
       url.searchParams.set('link', 'true');
       url.searchParams.set('owner', state.user.id);
+    } else if (url.origin===location.origin&&wantsDeveloperSettings()) {
+      try {sessionStorage.setItem(developerContinuation,String(Date.now()));}catch{}
     }
     location.assign(url.href);
   });
@@ -436,6 +448,7 @@ function authGate(message = '', unavailable = false) {
   };
 }
 async function boot() {
+  restoreDeveloperContinuation();
   const attempt = beginAuthAttempt(), application = $('#application');
   bootNeedsRetry = false;
   if (application.classList.contains('app-loading')) {
@@ -578,6 +591,7 @@ async function openSession(result) {
   startPolling();
   void flushOutbox();
   void attachWorkspaceCapabilities(epoch).catch(error => { if (currentCapabilities(session)) notice(error.message); });
+  if(wantsDeveloperSettings()){await openCommonWorkspace('settings',{section:'developer'});return;}
   const entry=new URL(location.href),id=entry.searchParams.get('record'),cited=Number(entry.searchParams.get('version'));
   if(id&&/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id)&&Number.isSafeInteger(cited)&&cited>0){
     entry.searchParams.delete('record');entry.searchParams.delete('version');history.replaceState(null,'',entry);
@@ -1636,6 +1650,13 @@ function account(options={}) {
   $('#accountDetails').insertAdjacentHTML('beforebegin', `<button id="accountOutbox" class="quiet-button">Device outbox</button><button id="recoverUploads" class="quiet-button">Recover unsaved uploads</button><details><summary>${identities.some(identity => identity.provider === 'email') ? 'Update email password' : 'Add email password'}</summary><form id="passwordForm"><p class="muted">Changes the password for this account. Your account ID and records stay the same.</p><label for="newPassword">New password</label><input id="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="256" required><button type="submit" id="savePassword" class="solid-button">Save password</button><p id="passwordStatus" role="status"></p></form></details>`);
   $('#accountDetails').insertAdjacentHTML('beforebegin', '<button id="productFeedbackButton" type="button" class="quiet-button">Send feedback</button>');
   $('#productFeedbackButton').onclick = () => openProductFeedback({ owner: state.user.id, dialog, request });
+  if (state.config.capabilities?.cli_knowledge_read === true) {
+    $('#accountDetails').insertAdjacentHTML('beforebegin', '<button type="button" id="accountDeveloper" class="quiet-button">Developer access</button>');
+    $('#accountDeveloper').onclick = () => {
+      $('#accountDialog').close();
+      void openCommonWorkspace('settings', {section: 'developer'});
+    };
+  }
   if (onboardingGuide) {
     $('#accountOutbox').insertAdjacentHTML('beforebegin', '<button type="button" id="restartGuide" class="quiet-button">Open getting started guide</button>');
     $('#restartGuide').onclick = async () => { const opened = await onboardingGuide.restart(); if (opened && state.user && $('#accountDialog').open) $('#accountDialog').close(); else if ($('#accountError')) { $('#accountError').hidden = false; $('#accountError').textContent = 'The guide did not reopen. Try again to use the latest account progress.'; } };

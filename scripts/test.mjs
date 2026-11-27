@@ -9,6 +9,7 @@ const testFiles = [
   'tests/integration/agent*.test.mjs',
   'tests/integration/client-parity.test.mjs',
   'tests/integration/conversation-tools.test.mjs',
+  'tests/integration/public-cli.test.mjs',
 ];
 
 // Node parses test runner options before the first file argument.
