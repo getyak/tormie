@@ -55,9 +55,15 @@ for (const engine of [chromium, webkit]) {
       assert.equal(metrics.noteShift, 0);
       assert.equal(metrics.textScrollWidth, metrics.textWidth);
       assert.deepEqual(metrics.blockScrolls, [true, true]);
-      await feed.evaluate(scroller => { scroller.scrollTop = 0; });
+      await feed.evaluate(scroller => {
+        scroller.scrollTop = 0;
+        // Exercise keyboard paging even if WebKit does not perform its default scroll.
+        scroller.addEventListener('keydown', event => event.preventDefault(), { once: true });
+      });
       await feed.press('PageDown');
       await page.waitForFunction(() => document.querySelector('#saved-notes').scrollTop > 0);
+      await feed.press('PageUp');
+      await page.waitForFunction(() => document.querySelector('#saved-notes').scrollTop === 0);
     }
   });
 }
