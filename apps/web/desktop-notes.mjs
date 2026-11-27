@@ -183,7 +183,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  root.innerHTML=`<section class="desktop-notes-content">
   ${web?'<div class="desktop-search-context" hidden><strong role="status">Search results</strong><span></span></div>':''}
   <p class="desktop-note-cache" data-note-cache role="status" hidden>On this Mac · cached notes only</p>
-  <div class="desktop-note-scope desktop-save-context"><span data-note-saved-status role="status" hidden></span><button data-view-new-note class="text-button" type="button" hidden>View note</button></div>
+  <div class="desktop-note-scope desktop-save-context" hidden><span data-note-saved-status role="status" hidden></span><button data-view-new-note class="text-button" type="button" hidden>View note</button></div>
   <div data-desktop-feed id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0">
    <div class="records-list"></div><div data-continuation role="status"></div>
   </div>
@@ -294,6 +294,8 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  let outboxRecords=new Map(),newNoteID=null,viewNewNoteID=null,newCapture=null;
  const saveStatus=root.querySelector('[data-note-saved-status]');
  const viewNewNote=root.querySelector('[data-view-new-note]');
+ const saveContext=root.querySelector('.desktop-save-context');
+ const syncSaveContext=()=>{saveContext.hidden=saveStatus.hidden&&viewNewNote.hidden;};
  let renderedScope=null,loadingTimer,showInitialLoading=false;
  const edits=()=>new Map([...retainedEdits,...inline.retained().map(edit=>[edit.id,edit])]);
  function forgetEdit(id){
@@ -322,6 +324,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   feed.replace(saved);
   saveStatus.hidden=!leaving;
   saveStatus.textContent=leaving?'Edit saved. This note moved outside the current tag.':'';
+  syncSaveContext();
   void feed.refresh({background:true,afterCurrent:true});
  }
  const voices=createVoiceRecords({request:host.request,getIdentity:host.getIdentity,capabilities:host.capabilities,drafts:host.drafts,loadAudio:host.assetURL,onRecord:saved=>feed.replace(saved)});
@@ -616,6 +619,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   positionFilters();
   clear.hidden=!state.tag;
   viewNewNote.hidden=!viewNewNoteID;
+  syncSaveContext();
   if(changed||state.requestKind!=='initial'){
    clearTimeout(loadingTimer);loadingTimer=null;showInitialLoading=false;
   }
