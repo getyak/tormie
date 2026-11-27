@@ -10,6 +10,7 @@ import {identityKey,workspaceIdentity} from './workspace-drafts.mjs';
 import {createDesktopLibrary,libraryRoute} from './desktop-library.mjs';
 import {workTarget} from './workspace-conversations.mjs';
 import {agentPortrait,agentShortcuts} from './agent-identity.mjs';
+import {openingScreen} from './opening-screen.mjs';
 
 const desktopStyles=['desktop-application.css','desktop-card-menu.css','desktop-inline.css','voice-player.css','record-trash.css','desktop-library.css'];
 export function loadDesktopStyles(){return Promise.all([loadWorkspaceStyles(),loadWorkspaceStyles(desktopStyles,'desktopAsset')]);}
@@ -19,13 +20,19 @@ export function createDesktopApplication(options){
  const {root,host}=options,bound=identityKey(workspaceIdentity(host.getIdentity()));
  let app=null,disposed=false,recoveryCount,displayed,resolveReady,rejectReady;
  const ready=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});void ready.catch(()=>{});
- const opening=document.createElement('p');opening.setAttribute('role','status');opening.textContent='Opening workspace…';
+ const branded=host.source==='web';
+ const opening=document.createElement(branded?'div':'p');
+ if(branded)opening.innerHTML=openingScreen('Opening workspace…');
+ else{opening.setAttribute('role','status');opening.textContent='Opening workspace…';}
  const current=()=>!disposed&&bound===identityKey(workspaceIdentity(host.getIdentity()));
  function start(){
   displayed=opening;root.replaceChildren(opening);
   void loadDesktopStyles().then(async()=>{if(!current()){resolveReady();return;}app=mountDesktopApplication(options);if(recoveryCount!==undefined)app.setRecoveryCount(recoveryCount);await app.ready;resolveReady();}).catch(error=>{
    if(!current()){resolveReady();return;}if(app){rejectReady(error);host.onError?.(error);return;}
-   const note=document.createElement('p'),retry=document.createElement('button');note.setAttribute('role','alert');note.textContent='The workspace could not open. Try again.';retry.type='button';retry.textContent='Try again';retry.onclick=()=>{if(current())start();};displayed=note;root.replaceChildren(note,retry);host.onError?.(error);
+   const note=document.createElement(branded?'div':'p');let retry;
+   if(branded){note.innerHTML=openingScreen('The workspace could not open. Try again.','<button type="button" class="solid-button">Try again</button>',{failed:true});retry=note.querySelector('button');}
+   else{note.setAttribute('role','alert');note.textContent='The workspace could not open. Try again.';retry=document.createElement('button');retry.type='button';retry.textContent='Try again';}
+   retry.onclick=()=>{if(current())start();};displayed=note;root.replaceChildren(...(branded?[note]:[note,retry]));host.onError?.(error);
   });
  }
  start();

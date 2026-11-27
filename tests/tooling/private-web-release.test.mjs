@@ -20,3 +20,30 @@ test('private Web staging includes the cursive face and its license as fixed pub
     assert.equal(receipt.assets['design/fonts/' + name], createHash('sha256').update(bytes).digest('hex'));
   }
 });
+
+for (const variant of ['legacy', 'current', 'unknown']) test(`opening artwork staging handles the ${variant} resident MIME table safely`, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'tormie-opening-overlay-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const resident = join(root, 'resident'), payload = join(root, 'payload'), destination = join(root, 'candidate');
+  await mkdir(join(resident, 'scripts'), { recursive: true });
+  await mkdir(join(payload, 'design/assets/tormie'), { recursive: true });
+  const mime = variant === 'unknown' ? '' : "const mime = { png: 'image/png'," + (variant === 'current' ? " webp: 'image/webp'," : '') + ' };\n';
+  const source = "routes.set('/', routes.get('/index.html'));\n" + mime;
+  await writeFile(join(resident, 'scripts/serve.mjs'), source);
+  const image = await readFile(new URL('../../design/assets/tormie/opening.webp', import.meta.url));
+  await writeFile(join(payload, 'design/assets/tormie/opening.webp'), image);
+  const options = { resident, payload, destination, expectedServeHash: createHash('sha256').update(source).digest('hex') };
+  if (variant === 'unknown') {
+    await assert.rejects(() => preparePrivateWebRelease(options), /static MIME anchor changed/);
+    await assert.rejects(() => readFile(join(destination, 'scripts/serve.mjs')), { code: 'ENOENT' });
+  } else {
+    const receipt = await preparePrivateWebRelease(options);
+    const candidate = await readFile(join(destination, 'scripts/serve.mjs'), 'utf8');
+    assert.equal(receipt.backendPreserved, true);
+    assert.equal(receipt.candidateServeHash, createHash('sha256').update(candidate).digest('hex'));
+    assert.equal(candidate.match(/webp: 'image\/webp'/g).length, 1);
+    assert.ok(candidate.includes('/design/assets/tormie/opening.webp'));
+    assert.deepEqual(await readFile(join(destination, 'design/assets/tormie/opening.webp')), image);
+  }
+  assert.equal(await readFile(join(resident, 'scripts/serve.mjs'), 'utf8'), source);
+});
