@@ -126,10 +126,15 @@ for(const engine of [chromium,webkit]){
   const f=await fixture(t,engine,{before:async page=>page.route('**/desktop-application-base.css',async route=>{held.release();await release.promise;await route.continue();})});
   await held.promise;await paint(f.page);
   assert.equal(await f.page.locator('[data-desktop-application]').count(),0,'unstyled workspace must not be exposed');
-  // If sign-in wins the capabilities race, the verified legacy editor stays
-  // available while the richer desktop surface finishes loading.
-  const usable=f.page.locator('#application.app-loading:visible, #workspace #captureInput:visible');
-  await usable.first().waitFor();
+  // Inspect the painted opening while the stylesheet is still held.
+  const opening=await f.page.evaluate(()=>{
+   const status=document.querySelector('#application [role="status"]');
+   if(!status)return null;
+   const {width,height}=status.getBoundingClientRect();
+   const {display,visibility}=getComputedStyle(status);
+   return width>0&&height>0&&display!=='none'&&visibility==='visible'?status.textContent.trim():null;
+  });
+  assert.equal(opening,'Opening workspace…');
   release.release();await f.ready();assert.equal(await f.page.locator('.shell.desktop-surface').isVisible(),true);
  });
  test(`${engine.name()}: a failed imported stylesheet has a recoverable opening state`,async t=>{
