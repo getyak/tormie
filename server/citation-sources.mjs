@@ -27,6 +27,7 @@ function inspectedReferences(name, result) {
     ? reference({...item.ref,coordinate:item.ref?.coordinate ?? item.coordinate}) : null;
   if (name === 'tormie_notes_read') return (Array.isArray(data.items) ? data.items : [data])
     .filter(item=>object(item) && typeof item.text === 'string').map(exact).filter(Boolean);
+  if (name === 'tormie_notes_compare_versions') return array(data.sources).map(reference).filter(Boolean);
   if (name === 'tormie_context_build') return array(data.evidence)
     .filter(item=>object(item) && typeof (item.text ?? item.preview) === 'string').map(exact).filter(Boolean);
   if (name === 'tormie_library_recall') return array(data.evidence).map(item=>reference(item.source)).filter(Boolean);
@@ -41,7 +42,7 @@ export function projectCitationSources({sources = [],input,remotePayload,remoteC
   if (!object(input)) return undefined;
   // context_sources is a permission/dependency manifest, which also contains
   // search candidates. Only the separate inspected history manifest is proof.
-  const explicit=[...array(input.sources),...array(input.citation_context_sources)].map(reference).filter(Boolean);
+  const explicit=[...array(input.sources),...array(input.citation_context_sources),...array(input.tool_state?.memory_sources).filter(source=>source?.quote)].map(reference).filter(Boolean);
   const known=input.note_grounding === true || input.remote_chat === true || Array.isArray(input.citation_context_sources) || explicit.length > 0;
   if (!known) return undefined;
   const inspected=[...explicit];

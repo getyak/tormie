@@ -58,6 +58,7 @@ enum CredentialPolicy {
     Read,
     Scoped,
     Write,
+    Chat,
 }
 
 impl Connection {
@@ -71,6 +72,10 @@ impl Connection {
 
     pub fn connect_for_write(self) -> Result<Api, Failure> {
         self.connect_with_policy(CredentialPolicy::Write)
+    }
+
+    pub fn connect_for_chat(self) -> Result<Api, Failure> {
+        self.connect_with_policy(CredentialPolicy::Chat)
     }
 
     fn connect_with_policy(self, policy: CredentialPolicy) -> Result<Api, Failure> {
@@ -117,17 +122,31 @@ impl Connection {
     ) -> Result<Api, Failure> {
         let require_scoped_token = matches!(policy, CredentialPolicy::Scoped);
         let write = matches!(policy, CredentialPolicy::Write);
+        let login_hint = if matches!(policy, CredentialPolicy::Chat) && cfg!(target_os = "macos") {
+            "Run tormie auth connect --access chat with the same signed-in Mac app account, or supply an approved chat token."
+        } else {
+            login_action(write)
+        };
         let saved = if explicit_token.is_none() {
-            match auth::saved_credentials()? {
+            let general = match auth::saved_credentials()? {
                 Some(credential) => Some(credential),
                 None => crate::mac_account::credentials()?,
+            };
+            if matches!(policy, CredentialPolicy::Chat)
+                && !general.as_ref().is_some_and(has_chat_scopes)
+            {
+                crate::mac_account::chat_credentials()?
+                    .filter(|chat| same_credential_workspace(general.as_ref(), chat))
+                    .or(general)
+            } else {
+                general
             }
         } else {
             None
         };
         let token = explicit_token
             .or_else(|| saved.as_ref().map(|profile| profile.token.clone()))
-            .ok_or_else(|| Failure::operational("login_required", 401, login_action(write)))?;
+            .ok_or_else(|| Failure::operational("login_required", 401, login_hint))?;
         let origin = explicit_setting(self.origin, "TORMIE_API_URL")?
             .or_else(|| saved.as_ref().map(|profile| profile.origin.clone()))
             .unwrap_or_else(|| DEFAULT_LOCAL_ORIGIN.into());
@@ -142,7 +161,7 @@ impl Connection {
         let email = explicit_setting(self.expected_email, "TORMIE_EXPECTED_EMAIL")?
             .map(|email| canonical_email(&email));
         if account.is_none()
-            && (!matches!(policy, CredentialPolicy::Read)
+            && (!matches!(policy, CredentialPolicy::Read | CredentialPolicy::Chat)
                 || email.as_deref().is_none_or(str::is_empty))
         {
             return Err(Failure::input(
@@ -170,11 +189,7 @@ impl Connection {
                 )
             })?;
             if expiry <= DateTime::<Utc>::from(SystemTime::now()) {
-                return Err(Failure::operational(
-                    "credential_expired",
-                    401,
-                    login_action(write),
-                ));
+                return Err(Failure::operational("credential_expired", 401, login_hint));
             }
             Some(expiry)
         } else {
@@ -201,7 +216,7 @@ impl Connection {
         };
         let response = api.get("/auth/session", &[]).map_err(|error| {
             if api.saved_profile && error.http_status == 401 {
-                Failure::operational("credential_revoked", 401, login_action(write))
+                Failure::operational("credential_revoked", 401, login_hint)
             } else {
                 error
             }
@@ -210,7 +225,7 @@ impl Connection {
         api.session = response;
         let user = session.user.ok_or_else(|| {
             if api.saved_profile {
-                Failure::operational("credential_revoked", 401, login_action(write))
+                Failure::operational("credential_revoked", 401, login_hint)
             } else {
                 Failure::operational(
                     "unauthenticated",
@@ -289,6 +304,23 @@ impl Connection {
         }
         Ok(api)
     }
+}
+
+fn has_chat_scopes(profile: &auth::SavedCredentials) -> bool {
+    crate::mac_account::CHAT_SCOPES
+        .iter()
+        .all(|scope| profile.scopes.iter().any(|granted| granted == scope))
+}
+
+fn same_credential_workspace(
+    selected: Option<&auth::SavedCredentials>,
+    chat: &auth::SavedCredentials,
+) -> bool {
+    selected.is_none_or(|selected| {
+        selected.origin == chat.origin
+            && selected.user_id == chat.user_id
+            && canonical_email(&selected.email) == canonical_email(&chat.email)
+    })
 }
 
 pub(crate) fn explicit_setting(
@@ -370,6 +402,10 @@ impl Api {
             .is_some_and(|granted| granted.iter().any(|value| value == scope))
     }
 
+    pub fn uses_interactive_session(&self) -> bool {
+        self.scopes.is_none()
+    }
+
     pub fn emit_notice(&self) {
         if let Some(notice) = &self.notice {
             let _ = writeln!(std::io::stderr().lock(), "{notice}");
@@ -401,7 +437,20 @@ impl Api {
     }
 
     pub fn post(&self, path: &str, body: &Value, key: Option<&str>) -> Result<Value, Failure> {
-        self.write(Method::POST, path, Some(body), key)
+        self.write(Method::POST, path, Some(body), key, None)
+    }
+
+    pub fn post_agent_message(
+        &self,
+        body: &Value,
+        key: &str,
+        tools: Option<&str>,
+    ) -> Result<Value, Failure> {
+        self.write(Method::POST, "/agent/run", Some(body), Some(key), tools)
+    }
+
+    pub fn patch(&self, path: &str, body: &Value, key: &str) -> Result<Value, Failure> {
+        self.write(Method::PATCH, path, Some(body), Some(key), None)
     }
 
     pub fn delete(
@@ -410,7 +459,7 @@ impl Api {
         body: Option<&Value>,
         key: Option<&str>,
     ) -> Result<Value, Failure> {
-        self.write(Method::DELETE, path, body, key)
+        self.write(Method::DELETE, path, body, key, None)
     }
 
     pub fn download(&self, path: &str) -> Result<Response, Failure> {
@@ -449,12 +498,16 @@ impl Api {
         path: &str,
         body: Option<&Value>,
         key: Option<&str>,
+        chat_tools: Option<&str>,
     ) -> Result<Value, Failure> {
         let key = key
             .map(str::to_owned)
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         crate::batch::key(&key)?;
         let mut request = self.request(method, path)?.header("Idempotency-Key", key);
+        if let Some(mode) = chat_tools {
+            request = request.header("X-Tormie-Chat-Tools", mode);
+        }
         if let Some(body) = body {
             request = request.json(body);
         }
@@ -581,6 +634,49 @@ fn successful(response: Response) -> Result<Response, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_grant_cannot_change_the_selected_account_or_service() {
+        let user_id = Uuid::new_v4();
+        let profile =
+            |origin: &str, user_id, email: &str, scopes: &[&str]| auth::SavedCredentials {
+                origin: origin.into(),
+                user_id,
+                email: email.into(),
+                token: String::new(),
+                expires_at: String::new(),
+                scopes: scopes.iter().map(|scope| (*scope).into()).collect(),
+            };
+        let read = profile(
+            "https://api.tormie.com",
+            user_id,
+            "user@example.invalid",
+            &["messages:read"],
+        );
+        let chat = profile(
+            "https://api.tormie.com",
+            user_id,
+            "USER@example.invalid",
+            crate::mac_account::CHAT_SCOPES,
+        );
+        assert!(!has_chat_scopes(&read));
+        assert!(has_chat_scopes(&chat));
+        assert!(same_credential_workspace(Some(&read), &chat));
+        let wrong_account = profile(
+            "https://api.tormie.com",
+            Uuid::new_v4(),
+            &chat.email,
+            crate::mac_account::CHAT_SCOPES,
+        );
+        let wrong_service = profile(
+            "https://example.invalid",
+            user_id,
+            &chat.email,
+            crate::mac_account::CHAT_SCOPES,
+        );
+        assert!(!same_credential_workspace(Some(&read), &wrong_account));
+        assert!(!same_credential_workspace(Some(&read), &wrong_service));
+    }
 
     #[test]
     fn approved_email_matches_server_unicode_canonicalization() {

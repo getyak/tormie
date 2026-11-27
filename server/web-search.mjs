@@ -31,7 +31,7 @@ function publicAddress(address) {
 
 // Only the official API is contacted locally. DeepSeek owns target DNS and
 // redirect enforcement; its API does not attest a final URL or target status.
-function publicURL(value) {
+export function publicURL(value) {
   try {
     if (typeof value !== 'string' || !value || value.length > 2048 || /[\s\x00-\x1f\x7f\\]/u.test(value)) throw Error();
     const url = new URL(value), host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();

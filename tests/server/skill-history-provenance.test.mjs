@@ -16,3 +16,30 @@ test('actual service Skill-derived answer and its admitted derivative suffix can
 test('actual Agent switch cannot inherit Skill-derived text and authorized same-Agent quotes become unavailable after revocation',async t=>{const f=await fixture(t),original=await f.run();assert.equal(original.status,'complete');const context={agent_id:'tormie',capability_manifest:f.app.capabilities.resolve(f.user,'tormie'),...f.app.agents.contexts.state(f.user,f.conversation.id)};assert.equal(f.app.conversationTools.evidence.reply(f.user,f.conversation.id,original.message_id,undefined,context).evidence.state,'eligible');const other=f.app.agents.create(f.user,{name:'Synthetic other responder'},'other');f.app.capabilities.saveAgent(f.user,other.id,{expected_revision:0,mode:'none'});const switched=await f.run({agent:other.id,mode:'switch'});assert.equal(switched.status,'complete',JSON.stringify(switched.error));assert.doesNotMatch(JSON.stringify(f.bodies.find(b=>b.phase==='switch').body),/SYNTHETIC_PRIVATE_SKILL_TEXT/);assert.throws(()=>f.app.conversationTools.evidence.reply(f.user,f.conversation.id,original.message_id,undefined,{agent_id:other.id,capability_manifest:f.app.capabilities.resolve(f.user,other.id)}),{code:'reply_unavailable'});f.app.capabilities.saveAgent(f.user,'tormie',{expected_revision:1,mode:'custom',setup:empty()});assert.throws(()=>f.app.conversationTools.evidence.reply(f.user,f.conversation.id,original.message_id,undefined,{agent_id:'tormie',capability_manifest:f.app.capabilities.resolve(f.user,'tormie')}),{code:'reply_unavailable'});});
 
 test('pre-provenance Skill turns and derivative records remain withheld after revocation and quoted user references keep their dependency',async t=>{const f=await fixture(t),original=await f.run(),recipient={agent_id:'tormie',capability_manifest:f.app.capabilities.resolve(f.user,'tormie')},reply=f.app.conversationTools.evidence.reply(f.user,f.conversation.id,original.message_id,undefined,recipient),quoted=f.app.store.insertMessage(f.user,{text:'A synthetic referenced follow-up.',conversation_id:f.conversation.id,sources:[]},'user',reply);const suffix=await f.run({mode:'suffix'});assert.equal(suffix.status,'complete');for(const id of [original.id,suffix.id]){const row=f.app.runs.owned(f.user,id),input=JSON.parse(row.input);delete input.capability_evidence;delete input.capability_provenance_version;f.app.store.db.prepare('UPDATE runs SET input=? WHERE id=?').run(JSON.stringify(input),id);}f.app.capabilities.saveAgent(f.user,'tormie',{expected_revision:1,mode:'custom',setup:empty()});const after=await f.run({mode:'legacy-after'});assert.equal(after.status,'complete',JSON.stringify(after.error));assert.doesNotMatch(JSON.stringify(f.bodies.find(b=>b.phase==='legacy-after').body),/SYNTHETIC_PRIVATE_SKILL_TEXT|SYNTHETIC_DERIVATIVE_SUFFIX|A synthetic referenced follow-up/);const current={agent_id:'tormie',capability_manifest:f.app.capabilities.resolve(f.user,'tormie')};assert.equal(f.app.conversationTools.evidence.inspect(f.user,f.app.conversationTools.evidence.message(f.user,quoted.id),undefined,current).state,'ineligible');});
+test('Skill instruction and resource schemas load progressively in the account Run',async t=>{
+ const f=await fixture(t);
+ f.app.runs.config.ai.tool_namespaces=true;
+ const calls=[
+  ['load_tool_namespace',{namespace:'skills'}],
+  ['tormie_skills_list',{}],
+  ['tormie_skill_read',{id:f.skill.id,version:1,hash:f.skill.hash}],
+  ['tormie_skill_read',{id:f.skill.id,version:1,hash:f.skill.hash,path:'references/private.txt'}]
+ ];
+ const inputs=[];
+ f.app.runs.fetch=async(_url,{body})=>{
+  inputs.push(JSON.parse(body));
+  const call=calls[inputs.length-1];
+  const message=call?{tool_calls:[{id:randomUUID(),type:'function',function:{name:call[0],arguments:JSON.stringify(call[1])}}]}:
+   {content:'A grounded synthetic answer using the chosen Skill.'};
+  return Response.json({choices:[{message,finish_reason:call?'tool_calls':'stop'}]});
+ };
+ const result=await f.run();
+ assert.equal(result.status,'complete',JSON.stringify(result.error));
+ const schemaNames=input=>input.tools.map(tool=>tool.function.name);
+ assert.ok(!schemaNames(inputs[0]).some(name=>name.startsWith('tormie_skill')));
+ assert.ok(schemaNames(inputs[1]).includes('tormie_skills_list'));
+ assert.ok(!schemaNames(inputs[1]).includes('tormie_skill_read'));
+ assert.ok(schemaNames(inputs[2]).includes('tormie_skill_read'));
+ assert.doesNotMatch(JSON.stringify(inputs.slice(0,4)),/SYNTHETIC_PRIVATE_SKILL_TEXT/);
+ assert.match(JSON.stringify(inputs[4]),/SYNTHETIC_PRIVATE_SKILL_TEXT/);
+});

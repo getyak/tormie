@@ -99,10 +99,27 @@ export class ConversationEvidence {
   if(evidence.state!=='eligible')fail(409,'reply_unavailable','The selected reply or its evidence is unavailable. Review the original message.');
   return {target_id:id,evidence};
  }
+ cardHandoff(user,destination,id,scopes,context){
+  const message=this.message(user,id);
+  if(!message || message.role!=='assistant' ||
+    (!this.store.conversation(user,destination).is_primary && !this.agents.isSharedConversation(user,destination)))
+   fail(409,'reply_unavailable','Choose a saved card reply to continue in Main.');
+  const anchor=this.store.db.prepare("SELECT record_id,version,coordinate FROM conversation_contexts WHERE user_id=? AND conversation_id=? AND kind='card'").get(user,message.conversation_id);
+  if(!anchor)fail(409,'reply_unavailable','Choose a saved card reply to continue in Main.');
+  const reference=messageReference(message);
+  const evidence=this.inspect(user,message,scopes,context);
+  if(evidence.state==='scope_required')fail(403,'scope_denied','This reply requires access to its evidence.');
+  let source;
+  try{[source]=this.store.validateSources(user,[anchor]);}catch{fail(409,'reply_unavailable','The card source is unavailable.');}
+  if(evidence.state!=='eligible'||!contextAllows(context,[source],[reference]))
+   fail(409,'reply_unavailable','The selected card reply or its evidence is unavailable.');
+  return {message,source,target_id:id,evidence:{...evidence,card_handoff:true,recipient_agent_id:context?.agent_id||'tormie',
+   sources:compactSources([...evidence.sources,source]),history:unique([...evidence.history,reference])}};
+ }
  capabilityManifest(run){return run.capability_manifest||run.remote_tool_grant?.capability_manifest;}
  directCapabilityUse(user,run){
   if(run.capability_evidence?.skills?.length||run.capability_evidence?.tools?.length)return true;
-  if(run.tool_state?.turns?.some(turn=>turn.tool_calls?.some(call=>['tormie_skill_read','tormie_skills_list','search_tools'].includes(call.function?.name))))return true;
+  if(run.tool_state?.turns?.some(turn=>turn.tool_calls?.some(call=>['tormie_skill_read','tormie_skills_list','search_tools','tormie_reference_links_list','load_tool_namespace'].includes(call.function?.name))))return true;
   const manifest=this.capabilityManifest(run);
   if(run.tool_state?.requests?.some(req=>req.status==='complete'&&req.connection_id!==LIBRARY_CONNECTION_ID&&(manifest||req.connection_id!=='tormie_conversations'&&!(req.connection_id==='tormie_cards'&&Array.isArray(run.card_record_sources)))))return true;
   if(run.remote_task_id&&this.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='remote_agent_tool_calls'").get()){

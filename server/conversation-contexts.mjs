@@ -93,6 +93,14 @@ export class ConversationContexts {
   const anchor=anchorOf(this.source(user,{...anchorOf(ref||{}),source_hash:ref?.source_hash}));
   const space=this.spaces.get(user,agent);
   const explicit=this.checkSpaceChoice(user,agent,ref,space);
+  if(kind==='card' && ref.reuse_across_agents===true){
+   const candidates=this.db.prepare(`SELECT conversation_id,is_preferred FROM conversation_contexts
+    WHERE user_id=? AND kind='card' AND record_id=? AND version=? AND coordinate=?
+    AND archived_at IS NULL AND (is_preferred=1 OR is_default=1)
+    ORDER BY is_preferred DESC,rowid LIMIT 2`).all(user,anchor.record_id,anchor.version,anchor.coordinate);
+   if(candidates[0]?.is_preferred || candidates.length===1)
+    return {anchor,space,conversation:this.get(user,candidates[0].conversation_id)};
+  }
   const key=[user,agent,kind,anchor.record_id,anchor.version,anchor.coordinate];
   const where='user_id=? AND agent_id=? AND kind=? AND record_id=? AND version=? AND coordinate=?';
   const id=this.db.prepare('SELECT conversation_id FROM conversation_contexts WHERE '+where+
@@ -105,12 +113,12 @@ export class ConversationContexts {
    .get(user,conversation.id);
   return count ? {conversation,anchor:conversation.anchor,message_count:count} : null;
  }
- alternateCard(user,agent,anchor) {
+ alternateCard(user,agent,anchor,shared=false) {
   const row=this.db.prepare(`SELECT x.conversation_id FROM conversation_contexts x
-    WHERE x.user_id=? AND x.agent_id=? AND x.kind='card' AND x.record_id=? AND x.version<>?
+    WHERE x.user_id=? AND (? OR x.agent_id=?) AND x.kind='card' AND x.record_id=? AND x.version<>?
     AND x.archived_at IS NULL
     AND EXISTS(SELECT 1 FROM messages m WHERE m.user_id=x.user_id AND m.conversation_id=x.conversation_id)
-    ORDER BY x.is_default DESC,x.version DESC,x.rowid ASC LIMIT 1`).get(user,agent,anchor.record_id,anchor.version);
+    ORDER BY x.is_preferred DESC,x.is_default DESC,x.version DESC,x.rowid ASC LIMIT 1`).get(user,shared?1:0,agent,anchor.record_id,anchor.version);
   return row?this.discussion(user,this.get(user,row.conversation_id)):null;
  }
  card(user,agent,ref,kind='card',title='Card discussion',sources=[]) {
@@ -119,21 +127,24 @@ export class ConversationContexts {
  resolveCard(user,agent,ref,kind='card',title='Card discussion',sources=[]) {
   const {anchor,space,conversation:matched}=this.lookupCard(user,agent,ref,kind);
   const conversation=matched?.archived_at && (ref.require_version_choice || ref.force_new_conversation) ? null : matched;
+  const movesPreference=kind==='card' && Object.hasOwn(ref,'space_version') && !ref.force_new_conversation &&
+   this.db.prepare(`SELECT 1 FROM conversation_contexts WHERE user_id=? AND agent_id=? AND kind='card'
+    AND record_id=? AND version=? AND coordinate=? AND is_preferred=1`).get(user,agent,anchor.record_id,anchor.version,anchor.coordinate);
   if(kind==='card'){
-   for(const flag of ['force_new_conversation','require_version_choice']){
+   for(const flag of ['force_new_conversation','require_version_choice','reuse_across_agents']){
     if(Object.hasOwn(ref,flag)&&typeof ref[flag]!=='boolean')
      fail(400,'invalid_card_context','Choose whether to start a separate discussion.');
    }
    const canonical=ref.force_new_conversation && this.lookupCard(user,agent,anchor,kind).conversation;
    if(ref.force_new_conversation && (conversation || (canonical && !canonical.archived_at)))
     return {conversation:this.create(user,agent,kind,title,anchor,this.selected(user,sources,anchor,true),space,true),discussion_resolution:'created'};
-   if(ref.require_version_choice && !ref.force_new_conversation && !conversation && this.alternateCard(user,agent,anchor))
+   if(ref.require_version_choice && !ref.force_new_conversation && !conversation && this.alternateCard(user,agent,anchor,ref.reuse_across_agents===true))
     fail(409,'card_version_choice_required','Choose whether to pin this note version in the existing discussion or start a separate discussion.');
   }
   // Keep archived transcripts addressable by ID while freeing their reuse slot.
   if(matched?.archived_at && !conversation)this.db.prepare('UPDATE conversation_contexts SET configuration_hash=NULL,is_default=0 WHERE user_id=? AND conversation_id=?')
    .run(user,matched.id);
-  if(Object.hasOwn(ref,'space_version')){
+  if(Object.hasOwn(ref,'space_version') && (!conversation || conversation.agent_id===agent)){
    this.db.prepare("UPDATE conversation_contexts SET is_default=0 WHERE user_id=? AND agent_id=? AND kind=? AND record_id=? AND version=? AND coordinate=? AND is_default=1")
     .run(user,agent,kind,anchor.record_id,anchor.version,anchor.coordinate);
    if(conversation)this.db.prepare('UPDATE conversation_contexts SET is_default=1 WHERE user_id=? AND conversation_id=?').run(user,conversation.id);
@@ -147,10 +158,21 @@ export class ConversationContexts {
     if(state.revision!==1 || JSON.stringify(ordered(state.sources))!==JSON.stringify(ordered(expected)))
      fail(409,'card_context_changed','Another device started this discussion with a different context. Review its selected notes before sending.');
    }
+   if(kind==='card' && (ref.reuse_across_agents===true || movesPreference) && !ref.force_new_conversation)
+    this.preferCard(user,conversation.id);
    return {conversation,discussion_resolution:'reused'};
   }
   const selected=kind==='card'?this.selected(user,sources,anchor,true):null;
-  return {conversation:this.create(user,agent,kind,kind==='feedback'?'Note feedback':title,anchor,selected,kind==='card'?space:null),discussion_resolution:'created'};
+  const created=this.create(user,agent,kind,kind==='feedback'?'Note feedback':title,anchor,selected,kind==='card'?space:null);
+  if(kind==='card' && (ref.reuse_across_agents===true || movesPreference) && !ref.force_new_conversation)
+   this.preferCard(user,created.id);
+  return {conversation:created,discussion_resolution:'created'};
+ }
+ preferCard(user,id) {
+  const {record_id,version,coordinate}=this.get(user,id).anchor;
+  this.db.prepare(`UPDATE conversation_contexts SET is_preferred=0 WHERE user_id=? AND kind='card'
+   AND record_id=? AND version=? AND coordinate=? AND is_preferred=1 AND conversation_id<>?`).run(user,record_id,version,coordinate,id);
+  this.db.prepare('UPDATE conversation_contexts SET is_preferred=1 WHERE user_id=? AND conversation_id=?').run(user,id);
  }
  selected(user,refs,anchor,firstSend=false) {
   if(!Array.isArray(refs)||refs.length>20)fail(400,'invalid_sources','Choose at most twenty source versions.');
@@ -255,7 +277,7 @@ export class ConversationContexts {
    fail(400,'invalid_conversation','Choose a short title or archive state.');
   if(input.archived && value.is_primary) fail(409,'primary_conversation','The daily conversation stays available.');
   this.db.prepare('INSERT OR IGNORE INTO conversation_contexts(conversation_id,user_id,agent_id,kind) VALUES(?,?,?,?)').run(id,user,value.agent_id,value.kind);
-  if(Object.hasOwn(input,'archived')) this.db.prepare('UPDATE conversation_contexts SET archived_at=? WHERE conversation_id=? AND user_id=?').run(input.archived?(value.archived_at||now()):null,id,user);
+  if(Object.hasOwn(input,'archived')) this.db.prepare('UPDATE conversation_contexts SET archived_at=?,is_preferred=CASE WHEN ? THEN 0 ELSE is_preferred END WHERE conversation_id=? AND user_id=?').run(input.archived?(value.archived_at||now()):null,input.archived?1:0,id,user);
   this.db.prepare('UPDATE conversations SET title=?,updated_at=? WHERE id=? AND user_id=?').run(input.title?.trim()||value.title,now(),id,user);
   const result=this.get(user,id);this.store.event(user,'conversation',id,result);return result;
  }
