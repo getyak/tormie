@@ -338,6 +338,8 @@ function macNoteSearch() {
       async localPage(filter,cursor,signal) {
         const params = new URLSearchParams({q:filter.query,tag:filter.tag,kind:filter.kind});
         if (filter.cutoff!==null) params.set('cutoff',String(filter.cutoff));
+        if(filter.from)params.set('captured_from',filter.from);
+        if(filter.before)params.set('captured_before',filter.before);
         if (cursor) {
           const {offset,revision} = JSON.parse(cursor);
           params.set('offset',String(offset));
@@ -349,6 +351,8 @@ function macNoteSearch() {
       },
       async remotePage(filter,cursor,signal) {
         const params = new URLSearchParams({q:filter.query,tag:filter.tag,limit:'60'});
+        if(filter.from)params.set('captured_from',filter.from);
+        if(filter.before)params.set('captured_before',filter.before);
         if (cursor) params.set('cursor',cursor);
         return accountWorkspace().voiceRequest('/records?'+params,{signal});
       },

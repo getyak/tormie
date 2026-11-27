@@ -325,16 +325,17 @@ export class Store {
       where.push("id IN (SELECT t.record_id FROM record_tags t WHERE t.user_id=? AND (t.tag=? COLLATE BINARY OR substr(t.tag,1,length(?)+1)=?||'/' COLLATE BINARY))");
       args.push(user, path, path, path);
     }
-    const captureBounds = { captured_from, captured_before };
-    for (const [name, bound] of Object.entries(captureBounds)) {
-      if (bound === undefined) continue;
-      if (typeof bound !== 'string' || !/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/i.test(bound) || !Number.isFinite(Date.parse(bound)))
-        fail(400, 'invalid_record_date', 'Use absolute ISO timestamps for the capture range.');
-      captureBounds[name] = new Date(bound).toISOString();
-      where.push(name === 'captured_from' ? 'captured_at >= ?' : 'captured_at < ?');
-      args.push(captureBounds[name]);
+    const captureBounds={captured_from,captured_before};
+    for(const [name,bound] of Object.entries(captureBounds)){
+      if(bound===undefined)continue;
+      const parts=typeof bound==='string'&&/^(\d{4})-(\d\d)-(\d\d)T.*(?:Z|[+-]\d\d:\d\d)$/i.exec(bound),calendar=new Date(0);
+      if(parts)calendar.setUTCFullYear(Number(parts[1]),Number(parts[2]),0);
+      if(!parts||Number(parts[2])<1||Number(parts[2])>12||Number(parts[3])<1||Number(parts[3])>calendar.getUTCDate()||!Number.isFinite(Date.parse(bound)))
+        fail(400,'invalid_record_date','Use valid absolute ISO timestamps for the capture range.');
+      captureBounds[name]=new Date(bound).toISOString();
+      where.push(name==='captured_from'?'captured_at >= ?':'captured_at < ?');args.push(captureBounds[name]);
     }
-    if (captureBounds.captured_from >= captureBounds.captured_before) fail(400, 'invalid_record_date', 'Choose a positive capture range.');
+    if(captureBounds.captured_from>=captureBounds.captured_before)fail(400,'invalid_record_date','Choose a positive capture range.');
     if (q && match === 'keywords') {
       const filter = noteFeedTextFilter(this, user, q);
       where.push(...filter.where);

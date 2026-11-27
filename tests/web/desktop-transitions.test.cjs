@@ -68,7 +68,10 @@ for(const engine of [chromium,webkit]){
   await search.fill('Synthetic navigation note');
   await feed.getByText('Synthetic navigation note 29',{exact:false}).waitFor();
   await page.locator('[data-record-tag]').first().click();
-  await page.getByRole('button',{name:'Clear tag filter'}).waitFor();
+  const scope=page.locator('[data-note-filter-status]');
+  await scope.waitFor();
+  const activeTag=await scope.innerText();
+  assert.match(activeTag,/^#/);
   await page.setViewportSize({width:1920,height:1072});
   await feed.getByText('Synthetic navigation note 29',{exact:false}).waitFor();
   const scroll=await feed.evaluate(node=>{
@@ -89,7 +92,8 @@ for(const engine of [chromium,webkit]){
   await page.locator('#sidebar-nav-records').click();
   await feed.waitFor();
   assert.equal(await search.inputValue(),'Synthetic navigation note');
-  assert.equal(await page.getByRole('button',{name:'Clear tag filter'}).isVisible(),true);
+  assert.equal(await scope.isVisible(),true);
+  assert.equal(await scope.innerText(),activeTag);
   assert.equal(await feed.evaluate(node=>node.scrollTop),scroll);
   assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'page');
   await page.locator('#sidebar-more-toggle').click();
@@ -126,10 +130,15 @@ for(const engine of [chromium,webkit]){
   const f=await fixture(t,engine,{before:async page=>page.route('**/desktop-application-base.css',async route=>{held.release();await release.promise;await route.continue();})});
   await held.promise;await paint(f.page);
   assert.equal(await f.page.locator('[data-desktop-application]').count(),0,'unstyled workspace must not be exposed');
-  // If sign-in wins the capabilities race, the verified legacy editor stays
-  // available while the richer desktop surface finishes loading.
-  const usable=f.page.locator('#application.app-loading:visible, #workspace #captureInput:visible');
-  await usable.first().waitFor();
+  // Inspect the painted opening while the stylesheet is still held.
+  const opening=await f.page.evaluate(()=>{
+   const status=document.querySelector('#application [role="status"]');
+   if(!status)return null;
+   const {width,height}=status.getBoundingClientRect();
+   const {display,visibility}=getComputedStyle(status);
+   return width>0&&height>0&&display!=='none'&&visibility==='visible'?status.textContent.trim():null;
+  });
+  assert.equal(opening,'Opening workspace…');
   release.release();await f.ready();assert.equal(await f.page.locator('.shell.desktop-surface').isVisible(),true);
  });
  test(`${engine.name()}: a failed imported stylesheet has a recoverable opening state`,async t=>{
