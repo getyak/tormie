@@ -2,10 +2,11 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {workspace}=require('./helpers/workspace.cjs');
 const path=require('node:path');
+const helperAgentID='20000000-0000-4000-8000-000000000047';
 async function current(t){
  const f=await workspace(t,{count:0});
  await f.context.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,ai:true}}}));
- await f.context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:[{id:'tormie',name:'Tormie',location:'cloud',status:'online'},{id:'other',name:'Synthetic helper',location:'cloud',status:'online'}]}}));
+ await f.context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:[{id:'tormie',name:'Tormie',location:'cloud',status:'online'},{id:helperAgentID,name:'Synthetic helper',location:'cloud',status:'online'}]}}));
  await f.context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[]}}));
  await f.page.reload();await f.page.getByRole('textbox',{name:'New record',exact:true}).waitFor();return f;
 }
@@ -42,11 +43,16 @@ test('selected @Agent replaces a configured default for one note and Save only r
  const {page,calls}=await current(t);await configure(page,'tormie');
  const editor=page.getByRole('textbox',{name:'New record',exact:true});
  await editor.fill('Synthetic override ');await editor.press('End');await editor.press('@');
- await page.locator('[data-action="select-mention"][data-id="other"]').click();const replied=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/feedback'));await page.locator('[data-capture-save]').click();await replied;
+ await page.locator('[data-action="select-mention"][data-id="'+helperAgentID+'"]').click();
+ const replied=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/feedback'));
+ await page.locator('[data-capture-save]').click();await replied;
  await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent.includes('Saved to your account.'));
- let replies=calls.filter(call=>call.endpoint.endsWith('/feedback'));assert.equal(replies.length,1);assert.equal(replies[0].body.agent_id,'other');
- await editor.fill('Synthetic save without a reply ');await editor.press('End');await editor.press('@');await page.locator('[data-action="save-only"]').press('Enter');await page.locator('[data-capture-save]').click();
+ const replies=calls.filter(call=>call.endpoint.endsWith('/feedback'));assert.equal(replies.length,1);assert.equal(replies[0].body.agent_id,helperAgentID);
+ await editor.fill('Synthetic save without a reply ');await editor.press('End');await editor.press('@');await page.locator('[data-action="save-only"]').press('Enter');
+ const saved=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/records'&&response.request().method()==='POST');
+ await page.locator('[data-capture-save]').click();assert.equal((await saved).ok(),true);
  await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent.includes('Saved to your account.'));
+ await page.locator('.desktop-pending-delivery').waitFor({state:'hidden'});
  assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,1);
 });
 
@@ -59,11 +65,14 @@ test('a restored explicit legacy Save only draft is not changed by an AI default
 });
 
 test('a missing configured recipient stays explicit and cannot silently become Save only',async t=>{
- const {page,context,records}=await current(t);await configure(page,'other');
+ const {page,context,records}=await current(t);await configure(page,helperAgentID);
  await context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:[]}}));await page.reload();
  await page.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic note waiting for its recipient');await page.locator('[data-capture-save]').click();
- await page.getByText('An Agent recipient is unavailable in this workspace.',{exact:true}).waitFor();assert.equal(records.length,0);
- const picker=await settings(page);assert.equal(await picker.inputValue(),'other');assert.equal(await picker.locator('option:checked').isDisabled(),true);
+ await page.getByRole('region',{name:'Capture a note',exact:true}).getByText('An Agent recipient is unavailable in this workspace.',{exact:true}).waitFor();
+ assert.equal(records.length,0);
+ const picker=await settings(page);
+ await picker.locator(`option[value="${helperAgentID}"][disabled]`).waitFor({state:'attached'});
+ assert.equal(await picker.inputValue(),helperAgentID);
 });
 
 
