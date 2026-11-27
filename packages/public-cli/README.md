@@ -17,7 +17,11 @@ Pipe a selected search result's `read_args` as JSON into `tormie read --input-st
 
 ## Chat with Tormie Agent
 
-Open the terminal UI with `tormie chat` or `tormie tui`. It uses your workspace's Tormie Agent and stores turns in the shared conversation. Your account needs AI processing consent and a grant with `agent:run`, `messages:read` and `messages:write`. Conversations containing protected sources can require additional read scopes. Use `tormie agent status` to check the current grant.
+Open the terminal UI with `tormie chat` or `tormie tui`. It uses your workspace's Tormie Agent and stores turns in the shared conversation. Your account needs AI processing consent and a grant with `agent:run`, `messages:read` and `messages:write`. Conversations containing protected sources can require additional read scopes.
+
+On macOS, run `tormie auth connect --access chat` while signed into the same workspace in the verified Tormie app. The terminal stores a separate chat grant in Keychain. This grant also reads records and Space references so the terminal can open conversations containing them. Use `tormie auth status --access chat` to inspect it and `tormie auth disconnect --access chat` to revoke it. An explicit `TORMIE_TOKEN` takes priority over the saved grant.
+
+If the Mac app session is unavailable, supply an interactive session from your credential manager on stdin to `tormie auth connect --access chat --token-stdin`, with the intended service and workspace pinned. This stores only the separate chat grant.
 
 ```sh
 tormie chat                              # Open the primary conversation

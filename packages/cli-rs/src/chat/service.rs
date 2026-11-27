@@ -187,10 +187,28 @@ fn read_update(
 
 impl ChatService {
     fn open(connection: Connection, args: ChatArgs) -> Result<Self, Failure> {
-        let api = connection.connect(false)?;
-        api.check_scope("messages:read")?;
-        api.check_scope("messages:write")?;
-        api.check_scope("agent:run")?;
+        let api = connection.connect_for_chat()?;
+        let missing: Vec<_> = crate::mac_account::CHAT_SCOPES
+            .iter()
+            .copied()
+            .filter(|scope| !api.has_scope(scope))
+            .collect();
+        if !missing.is_empty() {
+            let mut error = Failure::operational(
+                "scope_denied",
+                403,
+                if cfg!(target_os = "macos") {
+                    "Run tormie auth connect --access chat with the same signed-in Mac app account, or supply an approved chat token. Explicit TORMIE_TOKEN takes priority."
+                } else {
+                    "Supply an approved token that can read and write messages and run Tormie Agent."
+                },
+            );
+            error.message = format!(
+                "Tormie chat is missing permission for {}.",
+                missing.join(", ")
+            );
+            return Err(error);
+        }
         let conversation = if let Some(id) = args.conversation_id {
             Some(Conversation { id, title: None })
         } else if args.new {
