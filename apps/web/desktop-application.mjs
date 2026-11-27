@@ -60,10 +60,11 @@ function mountDesktopApplication({root,host}){
  const layout=createSidebarLayout({getIdentity:()=>owner,defaultWidth:252});layout.attach(shell);
  const trash=createRecordTrash({request:host.request,getOwner:host.getIdentity,onDeleted:id=>notes.remove(id),onRestored:()=>notes.restored(),onError:report});
  const notesHost={...host,trash};
- const notes=createDesktopNotes({root:root.querySelector('[data-desktop-notes]'),titleRoot:root.querySelector('[data-desktop-note-heading]'),searchRoot:root.querySelector('.desktop-notes-search'),getDraftRoot:()=>root.querySelector('[data-inline-edit-drafts]'),host:notesHost,onDiscuss:source=>void open('conversation',{card:source}),onReference:source=>workspace.reference(source),onOriginal:source=>void open('records',{source}),onShare:record=>host.shareNote(record),onLibrary:record=>void navigate('library',{record}).catch(report),onAnnotate:source=>void open('annotation',{source}),onReminder:source=>void open('records',{source,reminder:true}),onWork:async(work,note)=>{if(work.scope==='local'){await capture.prepareClose();if(current())await host.inspectLocalWork?.(work);}else {
+ const notes=createDesktopNotes({root:root.querySelector('[data-desktop-notes]'),titleRoot:root.querySelector('[data-desktop-note-heading]'),searchRoot:root.querySelector('.desktop-notes-search'),getDraftRoot:()=>root.querySelector('[data-inline-edit-drafts]'),host:notesHost,onDiscuss:source=>void open('conversation',{card:source}),onAskAI:query=>void open('conversation',{askNotes:query}),onReference:source=>workspace.reference(source),onOriginal:source=>void open('records',{source}),onShare:record=>host.shareNote(record),onLibrary:record=>void navigate('library',{record}).catch(report),onAnnotate:source=>void open('annotation',{source}),onReminder:source=>void open('records',{source,reminder:true}),onWork:async(work,note)=>{if(work.scope==='local'){await capture.prepareClose();if(current())await host.inspectLocalWork?.(work);}else {
   const destination=workTarget(work);
   if(host.source==='web'){
    destination.noteResult={preview:note?.quote?.trim().slice(0,320)||null};
+   destination.restoreOnClose=notes.rememberReadingPosition();
    destination.resolveOpener=()=>{
     const card=notesPane.querySelector('[data-record="'+CSS.escape(work.record_id)+'"]');
     return card?.querySelector('[data-desktop-work="'+CSS.escape(work.run_id)+'"]')||
@@ -84,7 +85,7 @@ function mountDesktopApplication({root,host}){
   libraryRoot.hidden=page!=='library'||!!workspacePage;
   notesPane.hidden=page!=='notes'||!!workspacePage;
   pageRoot.hidden=page!=='trash'||!!workspacePage;
-  if(notesPane.hidden){notes.closeFilters();host.noteSearch?.close(false);if(!notesWereHidden)notes.closeDrafts();}
+  if(notesPane.hidden){notes.closeFilters();if(!notesWereHidden)notes.closeDrafts();}
   else if(notesWereHidden)refreshVisibleNotes();
  }
  function renderNavigation(){
@@ -130,7 +131,7 @@ function mountDesktopApplication({root,host}){
   }).join('');
   if(next!==contactMarkup){const focused=document.activeElement?.dataset.desktopAgent;contacts.innerHTML=next;contactMarkup=next;if(focused)contacts.querySelector('[data-desktop-agent="'+CSS.escape(focused)+'"]')?.focus({preventScroll:true});}
  }
- async function open(kind,detail={}){if(kind==='library')return navigate(kind,detail);closeMore();const serial=++navigationSerial;if(!current())return;try{if(kind==='agent'||kind==='conversation'&&!detail.card)await capture.prepareClose();if(!current()||serial!==navigationSerial)return;await workspace.open(kind,detail);if(current()&&serial===navigationSerial)layout.dismiss();}catch(error){if(current()&&serial===navigationSerial)report(error);}}
+ async function open(kind,detail={}){if(kind==='library')return navigate(kind,detail);closeMore();const serial=++navigationSerial;if(!current())return;try{if(kind==='agent'||kind==='conversation'&&!detail.card&&!detail.askNotes)await capture.prepareClose();if(!current()||serial!==navigationSerial)return;await workspace.open(kind,detail);if(current()&&serial===navigationSerial)layout.dismiss();}catch(error){if(current()&&serial===navigationSerial)report(error);}}
  async function navigate(next,detail={}){
   if(next==='library'&&!libraryAvailable())return;
   closeMore();

@@ -11,6 +11,7 @@
   "browser-desktop-entry.mjs",
   "record-text-layer.mjs",
   "mac-note-search-model.mjs",
+  "note-filter-terms.mjs",
   "desktop-mentions.mjs",
   "agent-identity.mjs",
   "desktop-mentions.css",
