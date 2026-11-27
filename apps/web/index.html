@@ -1,9 +1,20 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#ffffff"><link rel="icon" type="image/png" href="/design/assets/tormie/app-icon.png"><style>
-#startup-screen { box-sizing:border-box; max-width:420px; margin:12vh auto 0; padding:24px; color:#26352d; font:16px/1.5 system-ui,sans-serif; }
-#startup-screen strong { display:block; margin-bottom:12px; font-size:22px; }
-#startup-screen a { display:inline-flex; align-items:center; min-height:44px; color:#375a4b; }
-#startup-screen [hidden] { display:none; }
+/* Critical opening styles stay in the document so a slow stylesheet cannot
+   leave the first screen blank. The account check reuses this same surface. */
+body { margin:0; }
+body:has(> .tormie-opening), body:has(> #application .tormie-opening) { height:auto; min-height:100dvh; overflow:auto; }
+.tormie-opening { box-sizing:border-box; width:min(420px, 100%); margin:clamp(32px, 12vh, 120px) auto 24px; padding:24px; color:#252a28; font:16px/1.5 system-ui,sans-serif; text-align:center; overflow-wrap:anywhere; }
+.tormie-opening .opening-companion { display:block; width:144px; max-width:100%; height:auto; aspect-ratio:1; margin:0 auto 20px; object-fit:contain; }
+.tormie-opening .opening-title { margin:0 0 8px; font-size:24px; line-height:1.3; font-weight:650; letter-spacing:-.4px; }
+.tormie-opening .opening-status { margin:0; color:#66736b; }
+.tormie-opening .opening-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:16px; }
+.tormie-opening a, .tormie-opening button { display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:8px 16px; box-sizing:border-box; color:#375a4b; font:inherit; }
+.tormie-opening .solid-button { color:#fff; background:#375a4b; }
+.tormie-opening :focus-visible { outline:2px solid #4e6d5b; outline-offset:3px; border-radius:6px; }
+.tormie-opening [hidden] { display:none; }
+#application.app-loading { padding:0; }
+#application .tormie-opening .auth-cancel { margin:0; }
 </style>
 <script>
 (() => {
@@ -28,10 +39,11 @@
   }, true);
 })();
 </script><link rel="stylesheet" media="print" data-opening-style href="style.css"><link rel="stylesheet" media="print" data-opening-style href="shell.css"><title>Tormie · Records</title><link rel="stylesheet" media="print" data-opening-style href="brand-shell.css"><link rel="stylesheet" media="print" data-opening-style href="components.css"><link rel="stylesheet" media="print" data-opening-style href="finishing.css"><link rel="stylesheet" media="print" data-opening-style href="/design/tokens.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-layout.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-records.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-composer.css"><link rel="stylesheet" media="print" data-opening-style href="/companion.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-quiet.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-auth.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-demo.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-motion.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-feedback.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-cards.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-sharing.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-onboarding.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-record-work.css"><link rel="stylesheet" media="print" data-opening-style href="/design/workspace-chat.css"><link rel="stylesheet" media="print" data-opening-style href="/card-citations.css"></head>
-<body><main id="startup-screen" aria-label="Tormie">
-  <strong>Tormie</strong>
-  <p data-startup-status role="status">Opening Tormie…</p>
-  <a data-startup-retry href="" hidden>Retry</a>
+<body><main id="startup-screen" class="tormie-opening" aria-labelledby="startup-title">
+  <img class="opening-companion" src="/design/assets/tormie/opening.webp" width="144" height="144" alt="" aria-hidden="true" fetchpriority="high">
+  <h1 id="startup-title" class="opening-title">Tormie</h1>
+  <p class="opening-status" data-startup-status role="status">Opening Tormie…</p>
+  <div class="opening-actions"><a data-startup-retry href="" hidden>Retry</a></div>
   <noscript><p>Enable JavaScript to open Tormie.</p></noscript>
 </main>
 <template id="startup-demo"><svg class="symbols" xmlns="http://www.w3.org/2000/svg"><defs>
