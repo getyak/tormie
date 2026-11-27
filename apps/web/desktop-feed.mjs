@@ -1,5 +1,5 @@
 const identityKey = value => value ? JSON.stringify([value.origin,value.userId,value.generation,value.workspaceKey]) : '';
-const scopeKey = (query,tag) => JSON.stringify([query,tag]);
+const scopeKey = (query,tag,from='',before='') => JSON.stringify([query,tag,from,before]);
 const knownOutsideTag = (state,record) => !!state.tag&&Array.isArray(record.tags)&&
  !record.tags.some(tag=>tag===state.tag||tag.startsWith(state.tag+'/'));
 
@@ -9,22 +9,30 @@ function newerThan(left,right){
  return !!first&&!!second&&(first>second||first===second&&left.id>right.id);
 }
 
+export function hasCaptureScope(result,{from,before}){
+ return !(from||before)||(result.capture_scope?.from===(from||null)&&result.capture_scope?.before===(before||null));
+}
+const outsideDates=(state,record)=>{
+ const stamp=Date.parse(capturedAt(record));
+ return !!(state.from&&stamp<Date.parse(state.from)||state.before&&stamp>=Date.parse(state.before));
+};
+
 function applyRecord(state,record,insert){
  const existing=state.records.find(note=>note.id===record.id);
  if(existing&&existing.version>record.version)return;
- if(knownOutsideTag(state,record)){
+ if(knownOutsideTag(state,record)||outsideDates(state,record)){
   state.records=state.records.filter(note=>note.id!==record.id);
  }else if(existing){
   state.records=mergeDesktopRecords(state.records,state.records.map(note=>note.id===record.id?record:note));
- }else if(insert&&!state.query&&!state.tag){
+ }else if(insert&&!state.query&&!state.tag&&!state.from&&!state.before){
   const index=state.records.findIndex(note=>!capturedAt(note)||!capturedAt(record)||newerThan(record,note));
   if(index===-1)state.records=[...state.records,record];
   else state.records=[...state.records.slice(0,index),record,...state.records.slice(index)];
 
  }
 }
-const empty = (query='',tag='') => ({
- records:[], query, tag, cursor:null, hasMore:false, total:null, loading:false,
+const empty = (query='',tag='',from='',before='') => ({
+ records:[], query, tag, from, before, cursor:null, hasMore:false, total:null, loading:false,
  requestKind:null, error:'', failedAppend:false, pages:0, cached:false, attemptedAt:null,
 });
 
@@ -53,20 +61,20 @@ export class DesktopFeed{
  current(serial,owner){
   return !this.disposed&&serial===this.serial&&owner===this.owner&&owner===identityKey(this.getIdentity());
  }
- async open({query='',tag=''}={}){
+ async open({query='',tag='',from='',before=''}={}){
   this.abort?.abort();
   this.serial++;
   const owner=identityKey(this.getIdentity());
   if(owner!==this.owner){this.scopes.clear();this.confirmedCaptures.clear();this.refreshQueued=false;}
   else if(this.state.pages){
-   const key=scopeKey(this.state.query,this.state.tag);
+   const key=scopeKey(this.state.query,this.state.tag,this.state.from,this.state.before);
    this.scopes.delete(key);
    this.scopes.set(key,{...this.state,loading:false,requestKind:null});
    if(this.scopes.size>6)this.scopes.delete(this.scopes.keys().next().value);
   }
   this.owner=owner;
-  this.state=this.scopes.get(scopeKey(query,tag))||empty(query,tag);
-  this.scopes.delete(scopeKey(query,tag));
+  this.state=this.scopes.get(scopeKey(query,tag,from,before))||empty(query,tag,from,before);
+  this.scopes.delete(scopeKey(query,tag,from,before));
   await this.load(this.state.pages?'refresh':'initial',{quiet:!!this.state.pages});
  }
  async next({retry=false}={}){
@@ -95,10 +103,11 @@ export class DesktopFeed{
   this.state.requestKind=kind;
   if(!quiet){this.state.error='';this.state.failedAppend=false;}
   this.emit();
-  const scope={query:this.state.query,tag:this.state.tag,cursor:append?this.state.cursor:null,signal:abort.signal,identity};
+  const scope={query:this.state.query,tag:this.state.tag,from:this.state.from,before:this.state.before,cursor:append?this.state.cursor:null,signal:abort.signal,identity};
   const read=async cursor=>{
    const result=await this.read({...scope,cursor});
    if(scope.tag&&result.tag_scope!==scope.tag)throw Error('The service did not confirm this tag scope.');
+   if(!hasCaptureScope(result,scope))throw Error('This service did not apply the capture date range.');
    return result;
   };
   try{
@@ -127,7 +136,7 @@ export class DesktopFeed{
     if(write)applyRecord(this.state,write.record,write.insert);
     else this.state.records=this.state.records.filter(note=>note.id!==id);
    }
-   if(!scope.query&&!scope.tag){
+   if(!scope.query&&!scope.tag&&!scope.from&&!scope.before){
     const returned=new Set(incoming.map(record=>record.id));
     for(const [id,record] of this.confirmedCaptures){
      if(cached){

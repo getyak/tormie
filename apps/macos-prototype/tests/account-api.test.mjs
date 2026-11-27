@@ -108,3 +108,11 @@ test('image detail previews cross the native account bridge as bounded owned bin
  for(const path of ['/assets/'+id+'/preview?size=1','/assets/'+id+'/preview?size=480&size=960','/assets/'+id+'/preview?owner='+id,'/assets/'+id+'/preview?q=private'])await assert.rejects(handleAccountAPI({...f,path,method:'GET'}));
  assert.equal(f.calls.length,3);
 });
+
+
+test('only record reads admit capture-date scope through the account bridge',async()=>{
+ const f=fixture();
+ await handleAccountAPI({...f,path:'/records?captured_from=2026-10-30T00%3A00%3A00Z&captured_before=2026-10-31T00%3A00%3A00Z',method:'GET'});
+ assert.match(f.calls[0].path,/captured_from=/);
+ for(const path of ['/messages?captured_from=2026-10-30T00%3A00%3A00Z','/records?match=keywords','/records?captured_from=a&captured_from=b'])await assert.rejects(handleAccountAPI({...f,path,method:'GET'}));
+});
