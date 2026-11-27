@@ -13,7 +13,7 @@ test('an installed shell worker upgrades its manifest and retains the order modu
  let upgraded=false;
  const server=createServer((req,res)=>{
   if(req.url==='/worker-harness'){res.writeHead(200,{'content-type':'text/html'});res.end('<!doctype html><title>Synthetic worker upgrade</title>');return;}
-  if(req.url==='/sw.js'){res.writeHead(200,{'content-type':'text/javascript','cache-control':'no-store'});res.end(upgraded?worker:worker.replace('20261127-note-order','20261125-startup-recovery'));return;}
+  if(req.url==='/sw.js'){res.writeHead(200,{'content-type':'text/javascript','cache-control':'no-store'});res.end(upgraded?worker:worker.replace('20261127-note-order','20261127-friendly-opening'));return;}
   if(req.url==='/desktop-assets.json'){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(upgraded?manifest:manifest.filter(name=>name!=='record-order.mjs')));return;}
   preview.emit('request',req,res);
  });
@@ -30,4 +30,5 @@ test('an installed shell worker upgrades its manifest and retains the order modu
  await context.setOffline(true);
  const body=await page.evaluate(async()=>{const response=await fetch('/record-order.mjs');return {ok:response.ok,text:await response.text()};});
  assert.equal(body.ok,true);assert.match(body.text,/export function compareRecordOrder/);
+ for(const asset of ['/opening-screen.mjs','/capture-preferences.mjs','/design/assets/tormie/opening.webp'])assert.equal(await page.evaluate(async path=>(await fetch(path)).ok,asset),true,asset+' must survive the offline upgrade');
 });

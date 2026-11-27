@@ -499,6 +499,9 @@
   gap:4px 8px;
   margin-top:5px;
 }
+@media (max-width:600px) {
+  #application.common-desktop-root .capture-footer { margin-top:3px; }
+}
 :is(#app,#application).common-desktop-root .desktop-capture-submit {
   display:flex;
   align-items:center;
