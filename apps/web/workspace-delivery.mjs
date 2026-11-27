@@ -26,10 +26,12 @@ function checkConversationReceipt(item, result, owner) {
       (run?.conversation_id && run.conversation_id !== cid) ||
       (body.agent_id && [message?.agent_id,run?.agent_id].some(agent=>agent && agent!==body.agent_id)) ||
       (conversation && (conversation.id !== cid || conversation.user_id && conversation.user_id !== owner.userId ||
-        body.card_context && conversation.agent_id && body.agent_id && conversation.agent_id !== body.agent_id)))
+        body.card_context && !body.card_context.reuse_across_agents && conversation.agent_id && body.agent_id && conversation.agent_id !== body.agent_id)))
     throw fail('delivery_ack','The service did not confirm the selected conversation.');
   if(body.reply_to_message_id && message.reply_to_message_id!==body.reply_to_message_id)
     throw fail('delivery_ack','The service did not confirm the selected reply. Your original delivery is kept.');
+  if(body.card_handoff && message.card_handoff!==true)
+    throw fail('delivery_ack','The service did not confirm the card reply in Main. Your original delivery is kept.');
   const card=body.card_context;
   if (!card) return;
   const sources=conversation ? [conversation.anchor] : message.sources || [];
@@ -113,7 +115,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
   async function enqueue(kind, input = {}) {
     const bound = identity(); ensure(bound);
     const given = input.body || input;
-    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','conversation_id','card_context','context_revision','agent_id','request_ai','allow_reaction','analyze_images'];
+    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','card_handoff','conversation_id','card_context','context_revision','agent_id','request_ai','allow_reaction','analyze_images'];
     const body = Object.fromEntries(allowed.filter(name => given[name] !== undefined).map(name => [name, copy(given[name])]));
     body.id = given.id || input.id || uuid(); body.text ??= '';
     if (!UUID.test(body.id) || typeof body.text !== 'string') throw fail('delivery_input', 'This save needs original text and a valid identity.');
@@ -123,6 +125,8 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       if(!UUID.test(body.reply_to_message_id))throw fail('delivery_reply','Choose an existing message to reply to.');
       if(!supportsTypedReplies())throw fail('typed_reply_unsupported','This service cannot save the selected reply. Your draft is kept.');
     }
+    if(body.card_handoff!==undefined && (body.card_handoff!==true || !body.reply_to_message_id || body.card_context))
+      throw fail('delivery_reply','Choose a saved card reply and the account Main conversation.');
     if(kind === 'message' && (body.sources || []).length + (input.media || []).length > 20) throw fail('delivery_source_limit','Use at most 20 references and original attachments in one message. Your draft is retained.');
     const originals = await mediaValues(input.media || []); ensure(bound);
     if (!body.text.trim() && !originals.length && !(body.assets || []).length && !(body.sources || []).length) throw fail('delivery_empty', 'Add words or an original file.');
@@ -185,6 +189,8 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       // its draft. Check before uploading any originals or sending the words.
       const config=await call(bound,controller,'/config',{});
       if(config?.capabilities?.typed_replies!==true)throw fail('typed_reply_unsupported','This service cannot confirm the selected reply. Your original delivery is kept.');
+      if(item.body.card_handoff && config.capabilities.card_handoff!==true)
+        throw fail('typed_reply_unsupported','This service cannot continue from a card reply in Main. Your original delivery is kept.');
     }
     for (const original of item.media) {
       if (!original.asset) {

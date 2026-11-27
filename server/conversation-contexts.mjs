@@ -127,6 +127,9 @@ export class ConversationContexts {
  resolveCard(user,agent,ref,kind='card',title='Card discussion',sources=[]) {
   const {anchor,space,conversation:matched}=this.lookupCard(user,agent,ref,kind);
   const conversation=matched?.archived_at && (ref.require_version_choice || ref.force_new_conversation) ? null : matched;
+  const movesPreference=kind==='card' && Object.hasOwn(ref,'space_version') && !ref.force_new_conversation &&
+   this.db.prepare(`SELECT 1 FROM conversation_contexts WHERE user_id=? AND agent_id=? AND kind='card'
+    AND record_id=? AND version=? AND coordinate=? AND is_preferred=1`).get(user,agent,anchor.record_id,anchor.version,anchor.coordinate);
   if(kind==='card'){
    for(const flag of ['force_new_conversation','require_version_choice','reuse_across_agents']){
     if(Object.hasOwn(ref,flag)&&typeof ref[flag]!=='boolean')
@@ -155,17 +158,20 @@ export class ConversationContexts {
     if(state.revision!==1 || JSON.stringify(ordered(state.sources))!==JSON.stringify(ordered(expected)))
      fail(409,'card_context_changed','Another device started this discussion with a different context. Review its selected notes before sending.');
    }
-   if(kind==='card' && ref.reuse_across_agents===true && !ref.force_new_conversation)
+   if(kind==='card' && (ref.reuse_across_agents===true || movesPreference) && !ref.force_new_conversation)
     this.preferCard(user,conversation.id);
    return {conversation,discussion_resolution:'reused'};
   }
   const selected=kind==='card'?this.selected(user,sources,anchor,true):null;
   const created=this.create(user,agent,kind,kind==='feedback'?'Note feedback':title,anchor,selected,kind==='card'?space:null);
-  if(kind==='card' && ref.reuse_across_agents===true && !ref.force_new_conversation)
+  if(kind==='card' && (ref.reuse_across_agents===true || movesPreference) && !ref.force_new_conversation)
    this.preferCard(user,created.id);
   return {conversation:created,discussion_resolution:'created'};
  }
  preferCard(user,id) {
+  const {record_id,version,coordinate}=this.get(user,id).anchor;
+  this.db.prepare(`UPDATE conversation_contexts SET is_preferred=0 WHERE user_id=? AND kind='card'
+   AND record_id=? AND version=? AND coordinate=? AND is_preferred=1 AND conversation_id<>?`).run(user,record_id,version,coordinate,id);
   this.db.prepare('UPDATE conversation_contexts SET is_preferred=1 WHERE user_id=? AND conversation_id=?').run(user,id);
  }
  selected(user,refs,anchor,firstSend=false) {

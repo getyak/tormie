@@ -9,9 +9,11 @@ import {randomUUID} from 'node:crypto';
 import {createApplication} from '../../server/http.mjs';
 import {configuration} from '../../server/config.mjs';
 
-async function fixture(t){
+async function fixture(t,{fetchImpl}={}){
  const dir=mkdtempSync(join(tmpdir(),'tormie-context-'));
- const app=createApplication({config:configuration({TORMIE_DATA_DIR:dir})});
+ const config=configuration({TORMIE_DATA_DIR:dir});
+ if(fetchImpl)Object.assign(config.ai,{enabled:true,key:'synthetic',base_url:'https://model.invalid',model:'synthetic'});
+ const app=createApplication({config,fetchImpl});
  const server=createServer(app.handle);await new Promise(r=>server.listen(0,'127.0.0.1',r));
  t.after(async()=>{await new Promise(r=>server.close(r));await app.close();rmSync(dir,{recursive:true,force:true});});
  const owner=app.store.createUser('owner@example.invalid','synthetic-password').id;
@@ -276,7 +278,7 @@ test('typed reply keeps selected legacy feedback separate from authored words an
  const result=await request('/messages','POST',body);assert.equal(result.status,201);
  const compile=id=>{const row=runs.owned(owner,id);return runs.context(row,JSON.parse(row.input)).messages;};
  const compiled=compile(result.run.id);
- assert.ok(compiled.some(m=>m.role==='system'&&m.content.includes(old.text)&&m.content.includes(source.text)));
+ assert.ok(compiled.some(m=>m.role==='user'&&m.content.includes(old.text)&&m.content.includes(source.text)));
  assert.ok(compiled.some(m=>m.role==='user'&&m.content===body.text));
  const page=await request('/messages?conversation_id='+old.conversation_id);
  const saved=page.messages.find(m=>m.id===result.message.id);
@@ -285,7 +287,7 @@ test('typed reply keeps selected legacy feedback separate from authored words an
  assert.equal((await request('/messages','POST',{...body,request_ai:false},narrow)).status,403);
  const plain=await request('/messages','POST',{text:'Standalone synthetic message',request_ai:false});
  const ordinary=await request('/messages','POST',{text:'Reply to ordinary words',reply_to_message_id:plain.message.id});
- assert.equal(ordinary.status,201);assert.ok(compile(ordinary.run.id).some(m=>m.role==='system'&&m.content.includes(plain.message.text)));
+ assert.equal(ordinary.status,201);assert.ok(compile(ordinary.run.id).some(m=>m.role==='user'&&m.content.includes(plain.message.text)));
  assert.equal((await request('/messages','POST',{...body,reply_to_message_id:randomUUID()})).status,409);
  await request('/records/'+source.id,'DELETE',{expected_version:1});
  assert.throws(()=>compile(result.run.id),e=>e.code==='source_unavailable');
@@ -342,7 +344,7 @@ test('a 40 KB ordinary reply target uses the visible grapheme excerpt and preser
  const result=await request('/messages','POST',{text:'A short follow-up',reply_to_message_id:message.id});
  assert.equal(result.status,201);
  const row=app.runs.owned(owner,result.run.id),compiled=app.runs.context(row,JSON.parse(row.input));
- const quote=compiled.messages.find(m=>m.role==='system' && m.content.startsWith('Referenced message'));
+ const quote=compiled.messages.find(m=>m.role==='user' && m.content.startsWith('Referenced message'));
  const target=JSON.parse(quote.content.split('\n')[1]);
  assert.equal(target.message_id,message.id);assert.equal(target.text,prefix+'…');
  assert.ok(compiled.messages.some(m=>m.role==='user'&&m.content==='A short follow-up'));
@@ -491,4 +493,84 @@ test('shared card routing keeps one exact discussion when an owned responder cha
  assert.notEqual(separate.conversation.id,fromDefault.conversation.id);
  assert.equal((await send(agent.id,'Continue shared')).conversation.id,fromDefault.conversation.id);
  assert.equal(app.store.listMessages(owner,{conversation_id:fromDefault.conversation.id}).messages.length,3);
+});
+
+test('using updated settings moves an owned preferred card discussion',async t=>{
+ const {app,owner,request}=await fixture(t);
+ const record=app.store.createRecord(owner,{text:'Synthetic card settings'},'shared-card-settings');
+ const ref={record_id:record.id,version:1,coordinate:'original_text'};
+ const send=card_context=>request('/messages','POST',{text:'Discuss the note.',card_context,request_ai:false});
+ const first=await send({...ref,reuse_across_agents:true});
+ const current=app.agents.readSpace(owner);
+ const updated=app.agents.writeSpace(owner,{...current,expected_version:current.version,prompt:'Updated instructions'},'update-card-settings');
+ const newer=await send({...ref,space_version:updated.version});
+ assert.equal(newer.status,201);
+ assert.notEqual(newer.conversation.id,first.conversation.id);
+ const lookup=await request('/conversations/card-context?'+new URLSearchParams({...ref,reuse_across_agents:true}));
+ assert.equal(lookup.conversation.id,newer.conversation.id);
+});
+
+test('Main can explicitly continue from one owned card answer and excludes it after its source is deleted',async t=>{
+ const {app,owner,peer,request}=await fixture(t);
+ const note=app.store.createRecord(owner,{text:'Synthetic original card evidence.'},'handoff-note');
+ const card=await request('/messages','POST',{text:'Investigate this card.',card_context:{record_id:note.id,version:1}});
+ const other=app.store.insertMessage(owner,{text:'SYNTHETIC_UNSELECTED_CARD_TURN',conversation_id:card.conversation.id},'user');
+ assert.ok(other.id);
+ app.store.db.prepare("UPDATE runs SET status='running',lease=? WHERE id=?").run(randomUUID(),card.run.id);
+ const original=app.runs.owned(owner,card.run.id),input=JSON.parse(original.input);
+ app.runs.context(original,input);
+ app.runs.complete(original,input,'One synthetic card finding.',{});
+ const target=app.runs.get(owner,original.id).message_id;
+ const primary=app.store.primaryConversation(owner).id;
+ const requestBody={text:'Continue from this finding.',reply_to_message_id:target,card_handoff:true};
+ assert.equal((await request('/messages','POST',{text:requestBody.text,reply_to_message_id:target})).status,409);
+ assert.equal((await request('/messages','POST',{...requestBody,request_ai:false},app.store.issueSession(peer).token)).status,409);
+ const handoff=await request('/messages','POST',{...requestBody,conversation_id:primary});
+ assert.equal(handoff.status,201,JSON.stringify(handoff));
+ assert.equal(handoff.conversation.id,primary);
+ assert.equal(handoff.message.reply_to.quote,'One synthetic card finding.');
+ const row=app.runs.owned(owner,handoff.run.id),saved=JSON.parse(row.input);
+ const context=app.runs.context(row,saved);
+ assert.match(JSON.stringify(context.messages),/One synthetic card finding/);
+ assert.doesNotMatch(JSON.stringify(context.messages),/SYNTHETIC_UNSELECTED_CARD_TURN/);
+ assert.ok(saved.conversation_sources.some(ref=>ref.message_id===target&&ref.conversation_id===card.conversation.id));
+ assert.ok(saved.context_sources.some(source=>source.record_id===note.id&&source.version===1));
+ assert.doesNotThrow(()=>app.runs.sources(row,saved));
+ app.store.deleteRecord(owner,note.id,{expected_version:1},'remove-handoff-source');
+ assert.throws(()=>app.runs.context(row,saved),{code:'source_unavailable'});
+ assert.equal((await request('/messages?conversation_id='+primary)).messages[0].reply_to,undefined);
+ assert.equal((await request('/messages','POST',requestBody)).status,409);
+});
+
+test('the account Run delivers a Main answer based on an explicit card handoff',async t=>{
+ const outgoing=[];
+ const {app,owner,request}=await fixture(t,{fetchImpl:async(url,options)=>{
+  assert.equal(url,'https://model.invalid/chat/completions');
+  const body=JSON.parse(options.body);
+  outgoing.push(body);
+  const content=outgoing.length===1?'Synthetic card finding.':'Synthetic Main result.';
+  return new Response(JSON.stringify({choices:[{message:{content},finish_reason:'stop'}]}));
+ }});
+ const wait=async run=>{
+  for(let i=0;i<200;i++){
+   const status=(await request('/runs/'+run.id)).run;
+   if(['complete','failed'].includes(status.status))return status;
+   await new Promise(resolve=>setTimeout(resolve,5));
+  }
+  assert.fail('Synthetic run did not finish.');
+ };
+ const main=app.agents.sharedConversation(owner).id;
+ const note=app.store.createRecord(owner,{text:'SYNTHETIC_EXACT_HANDOFF_EVIDENCE'},'handoff-eval-note');
+ const card=await request('/messages','POST',{text:'Analyze this note.',card_context:{record_id:note.id,version:1}});
+ const target=await wait(card.run);
+ assert.equal(target.status,'complete',JSON.stringify(target.error));
+ const sent=await request('/messages','POST',{text:'Follow up on this finding.',conversation_id:main,reply_to_message_id:target.message_id,card_handoff:true});
+ assert.equal(sent.status,201,JSON.stringify(sent));
+ const result=await wait(sent.run);
+ assert.equal(result.status,'complete',JSON.stringify(result.error));
+ assert.equal(outgoing.length,2);
+ assert.match(JSON.stringify(outgoing[1].messages),/Synthetic card finding/);
+ assert.match(JSON.stringify(outgoing[1].messages),/SYNTHETIC_EXACT_HANDOFF_EVIDENCE/);
+ assert.equal(result.partial_text,'Synthetic Main result.');
+ assert.equal(result.grounding.state,'verified_sources');
 });

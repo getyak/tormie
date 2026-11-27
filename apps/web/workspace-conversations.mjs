@@ -256,6 +256,10 @@ export function createConversationWorkspace(options) {
       }));
       action.title='Attach a quote to the conversation draft';
       nodes.push(action,element('small','Adds a quote to your draft.'));
+      if(!feedback && cid===target?.conversationID && target?.kind==='card' && options.capabilities?.card_handoff===true)
+        nodes.push(button('Continue in Main',()=>onNavigate('conversation',{daily:true,quoteFromResult:message,cardHandoff:true})));
+      if(!feedback && cid===target?.conversationID && context?.anchor && options.capabilities?.scheduled_note_watch===true)
+        nodes.push(button('Watch this note',()=>onNavigate('agent',{tab:'tasks',taskSource:context.anchor})));
     }else if(feedback && options.capabilities?.feedback_quotation===true){
       const quote=async daily=>{
         let token=serial;
@@ -573,7 +577,7 @@ export function createConversationWorkspace(options) {
     assertLive(token);
     if(rememberRecent)resumeRecent.value=value;
     if(value.quoteFromResult){
-      await chat.quote(value.quoteFromResult);
+      await chat.quote(value.quoteFromResult,{cardHandoff:value.cardHandoff===true});
       assertLive(token);
       await drafts.save(remembered,value.daily?{daily:true}:{conversationID:target.conversationID,agentID});
       assertLive(token);

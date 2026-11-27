@@ -15,6 +15,7 @@ import { Fault, fail, validateID } from './store.mjs';
 import { recordTextLayer } from './record-text.mjs';
 import { connectionManagementNames } from '../packages/capabilities/connection-management.mjs';
 import { LIBRARY_CONNECTION_ID } from '../packages/knowledge/library-tools.mjs';
+import {runDshReadOnly} from './dsh-runtime.mjs';
 
 const now = () => new Date().toISOString();
 const usedLibrary = input => input.tool_state?.requests?.some(request => request.connection_id === LIBRARY_CONNECTION_ID && request.status === 'complete');
@@ -50,7 +51,7 @@ function abortable(promise, signal) {
 }
 
 export class RunService {
-  constructor({ store, config, fetchImpl = fetch, spaces = null, agents = null, onboarding = null, connections = null, cardTools = null, agentTools = null, webTools = null, conversationTools = null, capabilities = null, tracing = createAiTracing() }) {
+  constructor({ store, config, fetchImpl = fetch, spaces = null, agents = null, onboarding = null, connections = null, cardTools = null, agentTools = null, webTools = null, conversationTools = null, capabilities = null, tracing = createAiTracing(), dshEval = null }) {
     this.store = store;
     this.agents = agents || new AgentModule(store,spaces);
     this.spaces = this.agents.spaces;
@@ -65,6 +66,7 @@ export class RunService {
     if(capabilities)this.conversationTools.evidence.capabilities=capabilities;
     this.fetch = fetchImpl;
     this.tracing = tracing;
+    this.dshEval = dshEval;
     this.active = new Map();
     this.closed = false;
     this.scheduled = false;
@@ -80,7 +82,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_automatic = false, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, conversation_id, message_id, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     let responder=this.agents.resolve(user,agent_id);
@@ -97,6 +99,7 @@ export class RunService {
       input = {task_id, task_title, task_prompt, context_sequence:Number(latest), sources:this.store.validateSources(user,sources)};
       if(kind==='scheduled' && Number.isSafeInteger(task_version))
         Object.assign(input,{task_version,task_automatic:task_automatic===true});
+      if(kind==='scheduled' && task_watch_id)input.task_watch_id=validateID(task_watch_id);
     } else if (kind === 'feedback') {
       const { record } = this.store.getRecord(user, record_id);
       const primary = recordTextLayer(record);
@@ -133,10 +136,11 @@ export class RunService {
     if(kind==='conversation' && conversation.is_primary)input.daily_feedback_filter=true;
     if(reply_to_message_id){
       const quoted=this.conversationTools.evidence.message(user,validateID(reply_to_message_id));
-      if(quoted?.conversation_id!==conversation.id && !this.agents.contexts.hiddenFeedback(user,reply_to_message_id))
+      const handoff=this.store.db.prepare("SELECT 1 FROM message_replies WHERE user_id=? AND message_id=? AND target_id=? AND json_extract(evidence,'$.card_handoff')=1").get(user,message_id,reply_to_message_id);
+      if(quoted?.conversation_id!==conversation.id && !handoff && !this.agents.contexts.hiddenFeedback(user,reply_to_message_id))
         fail(409,'reply_unavailable','Select a message in this conversation or a saved note feedback result.');
       input.reply_to_message_id=reply_to_message_id;
-      input.reply_kind=this.store.db.prepare('SELECT 1 FROM attributed_feedback WHERE user_id=? AND conversation_id=? AND message_id=?')
+      input.reply_kind=handoff?'card_handoff':this.store.db.prepare('SELECT 1 FROM attributed_feedback WHERE user_id=? AND conversation_id=? AND message_id=?')
         .get(user,quoted.conversation_id,reply_to_message_id)?'feedback':'message';
     }
     input.agent_id = agent_id;
@@ -316,10 +320,18 @@ export class RunService {
       input.space_sources_authorized===true && Number.isInteger(input.space_version) &&
       input.capability_manifest?.mode!=='none';
   }
+  dshEvaluation(row) {
+    return this.dshEval?.user===row.user_id && this.dshEval?.conversation===row.conversation_id ? this.dshEval : null;
+  }
   sources(row,input) {
-    if(row.kind==='scheduled' && input.task_version!==undefined && ['pending','running'].includes(row.status)){
-      const task=this.store.db.prepare('SELECT version,enabled,body FROM agent_tasks WHERE user_id=? AND id=?').get(row.user_id,input.task_id);
-      if(!task || task.version!==input.task_version || JSON.parse(task.body).archived || input.task_automatic && !task.enabled)
+    if(row.kind==='scheduled' && ['pending','running'].includes(row.status) &&
+       this.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_tasks'").get()){
+      const task=this.store.db.prepare(`SELECT t.version,t.enabled,t.body,o.slot FROM agent_tasks t
+        LEFT JOIN agent_task_occurrences o ON o.task_id=t.id AND o.user_id=t.user_id AND o.run_id=?
+        WHERE t.user_id=? AND t.id=?`).get(row.id,row.user_id,input.task_id);
+      const automatic=input.task_automatic ?? (task?.slot && !task.slot.startsWith('manual:'));
+      const changed=input.task_version!==undefined && task?.version!==input.task_version;
+      if(changed || task && (JSON.parse(task.body).archived || automatic && !task.enabled))
         throw failure('scheduled_task_changed','This scheduled task was paused or changed before completion.');
     }
     if(input.capability_manifest)this.capabilities?.assertCurrent(row.user_id,input.agent_id,input.capability_manifest);
@@ -335,7 +347,8 @@ export class RunService {
       this.conversationTools.evidence.validateCapabilitySources(row.user_id,input.capability_evidence?.sources||[],undefined,input);
       if(input.conversation_sources?.length){
         const frozen=input.conversation_tool_grant;
-        for(const name of new Set(input.conversation_sources.map(ref=>ref.admission_tool_name||ref.tool_name)))this.conversationTools.toolPolicy(row.user_id,input.agent_id,name,frozen);
+        for(const name of new Set(input.conversation_sources.map(ref=>ref.admission_tool_name||ref.tool_name).filter(Boolean)))
+          this.conversationTools.toolPolicy(row.user_id,input.agent_id,name,frozen);
       }
       if(!this.validReferences(row.user_id,[...(input.conversation_record_sources||[]),...(input.card_record_sources||[])]))throw new Error('History sources changed.');
       if (!this.conversationTools.evidence.libraryEvidenceAvailable(row.user_id,libraryRequests(input),input)) throw new Error('Library evidence changed.');
@@ -491,18 +504,23 @@ export class RunService {
         return true;
       }).map(value => this.store.message(value));
       if(input.reply_to_message_id){
+        let handoff;
+        if(input.reply_kind==='card_handoff'){
+          try{handoff=this.conversationTools.evidence.cardHandoff(row.user_id,row.conversation_id,input.reply_to_message_id,undefined,input);}
+          catch(error){if(!(error instanceof Fault))throw error;throw failure('source_unavailable','The selected card reply is unavailable.');}
+        }
         // Pin an explicitly referenced reply even when it fell outside the recent page.
-        const quoted=this.store.db.prepare(scope.sql+'SELECT * FROM eligible WHERE id=?').get(...scope.args,input.reply_to_message_id) ||
+        const quoted=handoff?.message || this.store.db.prepare(scope.sql+'SELECT * FROM eligible WHERE id=?').get(...scope.args,input.reply_to_message_id) ||
           (input.reply_kind==='feedback'?this.agents.contexts.hiddenFeedback(row.user_id,input.reply_to_message_id):null);
-        const evidenceState=quoted&&this.eligibleHistory(row,input,quoted);
+        const evidenceState=handoff?.evidence || (quoted&&this.eligibleHistory(row,input,quoted));
         if(!evidenceState)
           throw failure('source_unavailable','The selected feedback source is unavailable.');
         feedbackEvidence=evidenceState;
         history=history.filter(item=>item.id!==quoted.id);
         const evidence=this.agents.contexts.messageEvidence(row.user_id,quoted.id);
-        const feedback=input.reply_kind!=='message';
-        const verified=feedback?this.store.validateSources(row.user_id,evidence.run_sources):[];
-        if((feedback && !verified.length) || verified.some((ref,i)=>ref.source_hash!==evidence.run_sources[i].source_hash))
+        const feedback=input.reply_kind==='feedback';
+        const verified=handoff?[handoff.source]:feedback?this.store.validateSources(row.user_id,evidence.run_sources):[];
+        if(feedback && (!verified.length || verified.some((ref,i)=>ref.source_hash!==evidence.run_sources[i].source_hash)))
           throw failure('source_unavailable','The selected feedback source is unavailable.');
 
         const legacy=feedback&&quoted.conversation_id===row.conversation_id;
@@ -527,7 +545,8 @@ export class RunService {
     const budget=Math.min(this.config.ai.input_budget||36000,row.kind==='feedback'?8000:Infinity)-reservedInput;
     const mode=row.kind==='feedback'?'feedback':input.conversation_mode??
       (row.kind==='conversation'?(input.context_anchor?'card':this.store.conversation(row.user_id,row.conversation_id).is_primary?'main':'conversation'):row.kind);
-    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', noteGrounded:input.note_grounding === true, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections });
+    const toolDiscovery=this.dshEvaluation(row)?'direct':this.config.ai.tool_namespaces?'namespaces':'search';
+    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', noteGrounded:input.note_grounding === true, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery });
     const admittedReactions = new Set(compiled.reaction_message_ids);
     const reactionDependencies=reactionTargets.filter(m=>admittedReactions.has(m.id)).map(m=>this.eligibleHistory(row,input,m));
     for(const entry of summary.dependencies||[])candidates.set(entry.id,entry);
@@ -637,6 +656,10 @@ export class RunService {
       const budget = this.config.ai.input_budget || 36000;
       const toolRuntime = input.tools_authorized === true && row.kind === 'conversation' && this.connections
         ? new RunTools(this, row, input) : null;
+      const dsh=this.dshEvaluation(row);
+      if(dsh && (!toolRuntime || input.analyze_images || input.allow_reaction))
+        throw failure('dsh_scope','The DSH evaluation profile supports tool-enabled text conversations.');
+      const dshTools=dsh ? toolRuntime.prepareDshReads() : null;
       // Keep the current message and exact selected versions while fitting older
       // history around the request's tool schemas and saved interaction turns.
       const reservedInput = toolRuntime?.contextReserve() ?? 0;
@@ -662,7 +685,25 @@ export class RunService {
       if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw failure('provider_configuration', 'The model endpoint configuration is invalid.');
       timer = setTimeout(() => controller.abort('timeout'), this.config.ai.timeout_ms || 45000);
       let text;
-      if (toolRuntime) {
+      if(dsh) {
+        toolRuntime.checkBudget(context,metrics);
+        const authorize=()=>{
+          controller.signal.throwIfAborted();
+          if(!this.current(row))throw failure('aborted','The run was interrupted.');
+          this.store.privacy?.requireRun(row.user_id,input);
+          toolRuntime.authorize();
+          toolRuntime.validateEvidence();
+        };
+        metrics.execution_engine='dsh';
+        const result=await runDshReadOnly({runtime:dsh.runtime,context:context.messages,model:this.config.ai.model,
+          tools:dshTools,invoke:(name,args)=>toolRuntime.invokeDshRead(name,args,controller.signal),
+          authorize,dispatch:dsh.dispatch,signal:controller.signal,inputBudget:budget,maxTokens:metrics.output_token_limit});
+        authorize();
+        text=result.text;
+        if(Buffer.byteLength(text)>MAX_OUTPUT_BYTES)throw failure('provider_output_limit','The reply exceeded the supported output size.');
+        metrics.provider_requests=result.requests;
+        metrics.tool_calls=toolRuntime.state.requests.length;
+      } else if (toolRuntime) {
         if (toolTurn) context.messages[0].content += reactionToolInstruction;
         toolRuntime.checkBudget(context,metrics,toolTurn ? [reactionTool] : []);
         await toolRuntime.resume(controller.signal);
@@ -799,7 +840,7 @@ export class RunService {
       else if (controller.signal.aborted) return;
       else if (error instanceof RunFailure) safe = error;
       else if (error instanceof ReactionToolError) safe = failure(error.code,error.message);
-      else if (error instanceof Fault && (error.status>=400&&error.status<500 || ['context_too_large', 'context_budget', 'tools_unavailable', 'conversation_evidence_changed'].includes(error.code) || error.code.startsWith('tool_'))) safe = failure(error.code, error.message);
+      else if (error instanceof Fault && (error.status>=400&&error.status<500 || ['context_too_large', 'context_budget', 'tools_unavailable', 'conversation_evidence_changed'].includes(error.code) || error.code.startsWith('tool_') || error.code.startsWith('dsh_'))) safe = failure(error.code, error.message);
       else safe = failure('provider_unavailable', 'The model provider could not complete the reply.', true);
       metrics.duration_ms = Date.now() - began;
       this.failed(row, safe, metrics);

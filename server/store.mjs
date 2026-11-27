@@ -497,8 +497,8 @@ export class Store {
     const message = { ...row, sources: typeof row.sources === 'string' ? parsed(row.sources) : row.sources,
       reaction_version:Math.max(0,...actions.map(action=>action.revision)), reactions:actions.filter(action=>action.emoji !== null), reaction_actions:actions };
     if (row.role !== 'assistant') {
-      const reply=this.db.prepare("SELECT target_id,json_extract(evidence,'$.requiresSpace') requires_space FROM message_replies WHERE user_id=? AND message_id=?").get(row.user_id,row.id);
-      if(reply){message.reply_to_message_id=reply.target_id;if(reply.requires_space)message.context_requires_space=true;}
+      const reply=this.db.prepare("SELECT target_id,json_extract(evidence,'$.requiresSpace') requires_space,json_extract(evidence,'$.card_handoff') card_handoff FROM message_replies WHERE user_id=? AND message_id=?").get(row.user_id,row.id);
+      if(reply){message.reply_to_message_id=reply.target_id;if(reply.requires_space)message.context_requires_space=true;if(reply.card_handoff)message.card_handoff=true;}
       return message;
     }
     const author=this.db.prepare('SELECT agent_id,name FROM message_agent_authors WHERE message_id=? AND user_id=?').get(row.id,row.user_id);

@@ -23,6 +23,7 @@ function requestInputBytes(messages, tools) {
 const MAX_TURNS = 12;
 const MAX_CALLS = 8;
 const MAX_TOOLS = 8;
+const dshReadNames = new Set(['tormie_notes_search','tormie_notes_read','tormie_notes_compare_versions']);
 const libraryRecall = libraryToolDefinitions.find(tool => tool.name === 'tormie_library_recall');
 const libraryParameters = z.toJSONSchema(libraryRecallInput);
 delete libraryParameters.$schema;
@@ -39,6 +40,8 @@ const toolNamespaces = {
   web: {family:'web', query:'web search fetch'},
   agents: {family:'agents', query:'agent list delegate task status cancel'},
   memory: {family:'memory', query:'memory'},
+  references: {family:'metadata',query:'saved reference links'},
+  skills: {family:'metadata',query:'selected portable skills'},
   connections: {family:'connected', query:''}
 };
 const loadToolNamespace = {
@@ -184,18 +187,26 @@ export class RunTools {
     s.traceToolChanges(this.row, before, this.state.requests);
   }
   definitions() {
+    if(this.dshReads)return this.dshReads.map(tool=>({type:'function',function:{name:tool.name,description:tool.description,parameters:tool.inputSchema}}));
     if(this.input.capability_manifest?.mode==='none')return [];
     const workspaceTools = this.service.library?.settings(this.row.user_id).agent_read_enabled ? [libraryRecallTool] : [];
     const loadedMemory = this.state.memory_namespace_loaded && this.service.deferMemory(this.input) ? [memorySearch] : [];
-    return [...workspaceTools, searchTool, ...(this.service.config.ai.tool_namespaces ? [loadToolNamespace] : []), ...loadedMemory, ...this.referenceLinkDefinitions(), ...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]), ...(this.input.capability_manifest?.skills.length?skillTools:[]), ...this.state.tools.map(tool => ({ type: 'function', function: { name: tool.function_name, description: tool.description, parameters: tool.inputSchema } }))];
+    return [...workspaceTools, searchTool, ...(this.service.config.ai.tool_namespaces ? [loadToolNamespace] : []), ...loadedMemory, ...this.referenceLinkDefinitions(), ...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]), ...this.skillDefinitions(), ...this.state.tools.map(tool => ({ type: 'function', function: { name: tool.function_name, description: tool.description, parameters: tool.inputSchema } }))];
   }
   referenceLinks() {
     return this.input.capability_manifest?.links ?? [];
   }
   referenceLinkDefinitions() {
-    if (!this.referenceLinks().length) return [];
-    const canFetch = this.state.reference_link_ids?.length && this.service.webTools?.available;
+    if (!this.referenceLinks().length || !this.metadataLoaded('references')) return [];
+    const canFetch = this.state.reference_link_handles?.length && this.service.webTools?.available;
     return canFetch ? [listReferenceLinks, fetchReferenceLink] : [listReferenceLinks];
+  }
+  metadataLoaded(name) {
+    return !this.service.config.ai.tool_namespaces || this.state.metadata_namespaces?.includes(name);
+  }
+  skillDefinitions() {
+    if(!this.input.capability_manifest?.skills.length || !this.metadataLoaded('skills'))return [];
+    return !this.service.config.ai.tool_namespaces || this.state.listed_skills ? skillTools : skillTools.slice(0,1);
   }
   validateEvidence() {
     if(this.input.capability_manifest)this.service.capabilities?.assertCurrent(this.row.user_id,this.input.agent_id,this.input.capability_manifest);
@@ -217,6 +228,36 @@ export class RunTools {
   }
   contextReserve() {
     return requestInputBytes(this.state.turns, this.definitions());
+  }
+  prepareDshReads() {
+    this.authorize();
+    const {service,row,input,state}=this;
+    const agent=input.agent_id || 'tormie';
+    if(state.turns.length || state.requests.length || input.capability_manifest?.mode==='none')
+      fail(409,'dsh_scope','DSH evaluation requires a fresh tool-enabled conversation turn.');
+    const tools=service.cardTools?.searchTools(row.user_id,agent,'tormie cards',CARD_TOOL_NAMES.length,input.card_tool_grant)||[];
+    this.dshReads=tools.filter(tool=>{
+      if(!dshReadNames.has(tool.name))return false;
+      if(input.capability_manifest && !input.capability_manifest.connections.some(connection=>
+        connection.id==='tormie-cards' && connection.status==='connected' &&
+        connection.tools.some(entry=>entry.name===tool.name&&entry.schemaHash===tool.schema_hash)))return false;
+      const policy=this.policy({...tool,tool:tool.name});
+      return policy.auto_approved && !policy.requires_confirmation;
+    });
+    state.tools=this.dshReads;
+    return this.dshReads;
+  }
+  async invokeDshRead(name,args,signal) {
+    const tool=this.dshReads?.find(entry=>entry.name===name);
+    if(!tool)fail(403,'tool_not_loaded','The DSH turn lacks this read tool.');
+    const policy=this.policy({...tool,tool:name});
+    if(!policy.auto_approved||policy.requires_confirmation)fail(409,'tool_permission_changed','Automatic card access changed.');
+    const id=randomUUID();
+    await this.accept([{id,type:'function',function:{name,arguments:JSON.stringify(args)}}],'',signal);
+    signal.throwIfAborted();
+    const request=this.state.requests.find(entry=>entry.call_id===id);
+    if(!request || !['complete','failed'].includes(request.status))fail(409,'tool_run_interrupted','The card result is unavailable.');
+    return request.result ?? {error:{message:request.error}};
   }
   // Count text, tool schemas, turn envelopes and images before every provider call.
   // Inline image bytes have a separate wire ceiling; each image reserves 1024 tokens.
@@ -275,25 +316,39 @@ export class RunTools {
       const found = (space?.memory || []).filter(item => contextAllows(this.input,item.sources) &&
         (item.title + '\n' + item.text).normalize('NFKC').toLowerCase().includes(query)).slice(0,args.limit ?? 3);
       const manifest = found.map(item => ({agent_id:this.input.agent_id,item_id:item.id,revision:memoryRevision(item)}));
-      const sources = compactSources(found.flatMap(item => item.sources || []));
+      const sourcePreviews = item => (item.sources || []).map(source => ({
+        ...compactSources([source])[0],quote:[...(source.quote || '')].slice(0,240).join('')
+      }));
+      const sources = unique(found.flatMap(sourcePreviews));
       this.state.memory_manifest = unique([...(this.state.memory_manifest || []), ...manifest]);
-      this.state.memory_sources = compactSources([...(this.state.memory_sources || []), ...sources]);
+      this.state.memory_sources = unique([...(this.state.memory_sources || []), ...sources]);
       this.input.memory_manifest = unique([...(this.input.memory_manifest || []), ...manifest]);
       this.input.memory_sources = unique([...(this.input.memory_sources || []), ...sources]);
       this.input.space_references = this.service.references(this.input.memory_sources);
-      const items = found.map(item => ({id:item.id,title:item.title,text:[...item.text].slice(0,360).join(''),sources:compactSources(item.sources || [])}));
+      const items = found.map(item => ({id:item.id,title:item.title,text:[...item.text].slice(0,360).join(''),sources:sourcePreviews(item)}));
       this.state.turns.push(assistantToolTurn(calls,text), {role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,items})});
       this.checkBudget(); this.persist(); return true;
     }
     if (name === listReferenceLinks.function.name) {
+      if (!this.metadataLoaded('references')) fail(403,'tool_not_loaded','Load the references namespace before listing links.');
       if (!this.referenceLinks().length) fail(403, 'reference_links_unavailable', 'No reference links are selected.');
       if (Object.keys(args).some(key => key !== 'query') ||
           (args.query !== undefined && (typeof args.query !== 'string' || args.query.length > 120)))
         fail(400, 'invalid_reference_link_query', 'Search with a short reference label.');
       const query = args.query?.trim().toLowerCase() ?? '';
-      const matches = this.referenceLinks().filter(link => link.label.toLowerCase().includes(query));
-      const references = matches.slice(0, 8).map(({id, label}) => ({id, label}));
-      this.state.reference_link_ids = unique([...(this.state.reference_link_ids || []), ...references.map(ref => ref.id)]);
+      const matches = this.referenceLinks().map(({id, label}, index) => ({
+        id,
+        label: /https?:\/\/|www\./iu.test(label) ? `Saved reference ${index + 1}` : label
+      })).filter(link => link.label.toLowerCase().includes(query));
+      const handles = this.state.reference_link_handles ??= [];
+      const references = matches.slice(0, 8).map(({id, label}) => {
+        let entry = handles.find(item => item.link_id === id);
+        if (!entry) {
+          entry = {handle:randomUUID(),link_id:id};
+          handles.push(entry);
+        }
+        return {id:entry.handle,label};
+      });
       const result = {untrusted:true, references, more_available:matches.length > references.length};
       this.state.turns.push(assistantToolTurn(calls,text), {role:'tool',tool_call_id:call.id,content:JSON.stringify(result)});
       this.checkBudget(); this.persist(); return true;
@@ -324,10 +379,12 @@ export class RunTools {
       this.checkBudget();this.persist();return true;
     }
     if(['tormie_skills_list','tormie_skill_read'].includes(name)) {
+      if(!this.skillDefinitions().some(tool=>tool.function.name===name))fail(403,'tool_not_loaded','Load the skills namespace and list selected Skills before reading one.');
       if(!this.service.capabilities||!this.input.capability_manifest?.skills.length)fail(403,'skill_not_selected','No portable Skill is selected.');
       if(this.state.turns.length>=MAX_TURNS*2)fail(413,'tool_loop_limit','The Skill read limit was reached.');
       const result=name==='tormie_skills_list'?{skills:this.input.capability_manifest.skills.map(({id,version,hash,name,description,requires,resources,ready,missing})=>({id,version,hash,name,description,requires,resources,ready,missing}))}:this.service.capabilities.readSkill(this.row.user_id,this.input.agent_id,args,{manifest:this.input.capability_manifest});
       this.authorize();
+      if(name==='tormie_skills_list')this.state.listed_skills=true;
       mergeCapabilityEvidence(this.input,{skills:name==='tormie_skills_list'?this.input.capability_manifest.skills.map(({id,version,hash})=>({id,version,hash})):[{id:result.id,version:result.version,hash:result.hash}]});
       this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,result})});
       this.checkBudget();this.persist();return true;
@@ -344,6 +401,15 @@ export class RunTools {
           (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > max)))
         fail(502, 'tool_arguments', 'Choose an available tool namespace or a short search query and a valid limit.');
       const limit = args.limit || max;
+      if(namespace?.family==='metadata'){
+        const available=args.namespace==='references'?this.referenceLinks().length:this.input.capability_manifest?.skills.length;
+        if(available)this.state.metadata_namespaces=unique([...(this.state.metadata_namespaces||[]),args.namespace]);
+        const definitions=args.namespace==='references'?this.referenceLinkDefinitions():this.skillDefinitions();
+        const tools=definitions.slice(0,limit).map(({function:{name,description}})=>({name,description}));
+        this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,
+          content:JSON.stringify({discovery_only:true,namespace:args.namespace,tools})});
+        this.checkBudget();this.persist();return true;
+      }
       if (namespace?.family === 'memory') {
         const available = this.service.deferMemory(this.input);
         if (available) this.state.memory_namespace_loaded = true;
@@ -386,9 +452,11 @@ export class RunTools {
     let tool = this.state.tools.find(item => item.function_name === name);
     let referenceLinkID;
     if (name === fetchReferenceLink.function.name) {
+      if (!this.metadataLoaded('references'))fail(403,'tool_not_loaded','Load the references namespace before using links.');
       if (Object.keys(args).length !== 1 || typeof args.id !== 'string')
         fail(400, 'invalid_reference_link_id', 'Choose a listed reference link ID.');
-      const link = this.referenceLinks().find(item => item.id === args.id && this.state.reference_link_ids?.includes(item.id));
+      const selected = this.state.reference_link_handles?.find(item => item.handle === args.id);
+      const link = selected && this.referenceLinks().find(item => item.id === selected.link_id);
       if (!link) fail(403, 'reference_link_not_listed', 'Choose a reference listed for this Agent in this run.');
       const web = this.service.webTools?.toolPolicy(this.row.user_id, this.input.agent_id, 'web_fetch');
       if (!web?.enabled) fail(503, 'web_unavailable', 'Web retrieval is not configured for this service.');

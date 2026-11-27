@@ -8,6 +8,8 @@ function formatter(timezone) {
 }
 const local=(format,date)=>Object.fromEntries(format.formatToParts(date).map(x=>[x.type,x.value]));
 const slotOf=parts=>`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+const sourceKey=source=>`${source.record_id}:${source.version}:${source.coordinate}:${source.source_hash}`;
+const sourceKeys=sources=>(sources||[]).map(sourceKey).sort().join('|');
 export function nextOccurrence(task,after,lastSlot=null) {
   const format=formatter(task.timezone);const began=Date.parse(after);
   if(!Number.isFinite(began)) fail(400,'invalid_schedule','Choose a valid schedule time.');
@@ -56,14 +58,28 @@ export class AgentTaskService {
       const enabled=!!existing&&input.enabled===true;
       const prior=existing?JSON.parse(existing.body):null;
       let sources=prior?.sources;
-      if(Object.hasOwn(input,'sources')) {
-       if(!Array.isArray(input.sources) || input.sources.length>20 ||
-          input.sources.some(ref=>!ref || !Number.isSafeInteger(ref.version) || ref.version<1))
+      const selected=Object.hasOwn(input,'sources')?input.sources:enabled?sources:undefined;
+      if(selected!==undefined) {
+       if(!Array.isArray(selected) || selected.length>20 ||
+          selected.some(ref=>!ref || !Number.isSafeInteger(ref.version) || ref.version<1 ||
+            (ref.coordinate!==undefined && !['original_text','derived_transcript'].includes(ref.coordinate))))
         fail(400,'invalid_scheduled_sources','Select at most twenty exact note versions.');
-       const refs=input.sources.map(({record_id,version,coordinate})=>({record_id,version,coordinate,quote:''}));
-       sources=this.store.validateSources(user,refs).map(({record_id,version,coordinate,source_hash})=>({record_id,version,coordinate,source_hash}));
+       const sameSelection=sources?.length===selected.length && selected.every((ref,index)=>
+        ref.record_id===sources[index].record_id && ref.version===sources[index].version &&
+        (ref.coordinate===undefined || ref.coordinate===sources[index].coordinate));
+       if(enabled || !sameSelection) {
+        const refs=selected.map(({record_id,version,coordinate})=>({record_id,version,coordinate,quote:''}));
+        sources=this.store.validateSources(user,refs).map(({record_id,version,coordinate,source_hash})=>({record_id,version,coordinate,source_hash}));
+       }
       }
-      const task={...(sources?.length?{sources}:{}),id,agent_id:input.agent_id||'tormie',title,prompt:input.prompt,timezone:input.timezone,hour:input.hour,minute:input.minute,weekdays:[...new Set(weekdays)].sort(),created_at:existing?JSON.parse(existing.body).created_at:at};
+      const sourceMode=Object.hasOwn(input,'source_mode')?input.source_mode:prior?.source_mode??'exact';
+      if(!['exact','watch'].includes(sourceMode) || sourceMode==='watch' && !sources?.length)
+        fail(400,'invalid_scheduled_sources','A note watch needs at least one selected note version.');
+      const sameWatch=prior?.source_mode==='watch' && sourceKeys(prior.sources)===sourceKeys(sources);
+      const watchID=sourceMode==='watch' ? (sameWatch && prior.watch_id || randomUUID()) : null;
+      const task={...(sources?.length?{sources}:{}),...(watchID?{source_mode:sourceMode,watch_id:watchID}:{}),
+        id,agent_id:input.agent_id||'tormie',title,prompt:input.prompt,timezone:input.timezone,
+        hour:input.hour,minute:input.minute,weekdays:[...new Set(weekdays)].sort(),created_at:prior?.created_at??at};
       const next=enabled?nextOccurrence(task,at,existing.last_slot):null;
       this.store.db.prepare('INSERT INTO agent_tasks VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,version=excluded.version,enabled=excluded.enabled,next_run_at=excluded.next_run_at,updated_at=excluded.updated_at').run(id,user,JSON.stringify(task),(existing?.version||0)+1,enabled?1:0,next?.at||null,existing?.last_slot||null,at);
       return this.get(user,id);
@@ -80,19 +96,30 @@ export class AgentTaskService {
   }
   insertRun(user,task,slot,at,{version=task.version,automatic=false}={}) {
     if(task.archived)fail(409,'scheduled_task_changed','This scheduled task was archived.');
-    const sources=task.sources||[];
+    let sources=task.sources||[];
     if(sources.length){
       try{
         const checked=this.store.validateSources(user,sources);
         if(checked.some((source,index)=>source.source_hash!==sources[index].source_hash))
           fail(409,'scheduled_source_unavailable','A selected source changed.');
+        if(task.source_mode==='watch') {
+          const refs=sources.map(({record_id,coordinate})=>({record_id,coordinate,version:this.store.getRecord(user,record_id).record.version}));
+          sources=this.store.validateSources(user,refs);
+          if(automatic){
+            const latest=this.store.db.prepare(`SELECT r.input FROM agent_task_occurrences o JOIN runs r ON r.id=o.run_id
+              WHERE o.task_id=? AND o.user_id=? AND r.status='complete' AND json_extract(r.input,'$.task_watch_id')=?
+              ORDER BY o.created_at DESC,o.rowid DESC LIMIT 1`).get(task.id,user,task.watch_id);
+            const baseline=latest?JSON.parse(latest.input).sources:task.sources;
+            if(sourceKeys(sources)===sourceKeys(baseline))return null;
+          }
+        }
       }catch(error){
         if(!(error instanceof Fault))throw error;
         fail(409,'scheduled_source_unavailable','A scheduled source is unavailable. Review its selected versions.');
       }
     }
     const run=this.runs.insert(user,{kind:'scheduled',task_id:task.id,task_title:task.title,task_prompt:task.prompt,
-      task_version:version,task_automatic:automatic,sources,agent_id:task.agent_id||'tormie',include_space:true,space_sources_authorized:!sources.length});
+      task_version:version,task_watch_id:task.watch_id,task_automatic:automatic,sources,agent_id:task.agent_id||'tormie',include_space:true,space_sources_authorized:!sources.length});
     this.store.db.prepare('INSERT INTO agent_task_occurrences VALUES(?,?,?,?,?)').run(task.id,user,slot,run.id,at);
     return run;
   }
@@ -127,7 +154,7 @@ export class AgentTaskService {
       const already=this.store.db.prepare('SELECT 1 FROM agent_task_occurrences WHERE task_id=? AND slot=?').get(task.id,slot);
       const active=this.store.db.prepare("SELECT 1 FROM agent_task_occurrences o JOIN runs r ON r.id=o.run_id WHERE o.task_id=? AND r.status IN ('pending','running')").get(task.id);
       if(!already&&!active&&Date.parse(at)-Date.parse(current.next_run_at)<=300000) {
-        try {this.insertRun(row.user_id,task,slot,at,{version:current.version,automatic:true});dispatched=true;}
+        try {if(this.insertRun(row.user_id,task,slot,at,{version:current.version,automatic:true}))dispatched=true;}
         catch(error) {if(!(error instanceof Fault)||!['ai_consent_required','scheduled_source_unavailable'].includes(error.code))throw error;this.skipRun(row.user_id,task,slot,at,error);}
       }
       const next=nextOccurrence(task,at,slot);

@@ -38,6 +38,7 @@ for(const revoke of [false,true]) test(revoke
  const runs=new RunService({store,config,fetchImpl,connections:{searchTools:async()=>[]}});
  t.after(async()=>{await runs.close();store.close();rmSync(directory,{recursive:true,force:true});});
  runs.agents.writeSpace(user,{expected_version:0,profile:{name:'Tormie'},memory:[memory,other]},'save-memory');
+ runs.agents.sharedConversation(user);
  const message=store.createMessage(user,{text:'Recall my travel preference.'},'memory-message');
  const run=runs.insert(user,{kind:'conversation',message_id:message.id,include_space:true,space_sources_authorized:true,tools_authorized:true,tool_session_hash:sha(session.token)});
  runs.start();
@@ -54,4 +55,8 @@ for(const revoke of [false,true]) test(revoke
  assert.doesNotMatch(JSON.stringify(inputs[2]),/SYNTHETIC_UNRELATED_MEMORY/);
  assert.deepEqual(final.memory_manifest.map(item=>item.item_id),[memory.id]);
  if(revoke){assert.equal(final.error.code,'source_unavailable');assert.equal(final.message_id,null);}
+ else {
+  assert.equal(final.grounding.state,'verified_sources');
+  assert.equal(final.partial_text,'Synthetic evidence-based answer.');
+ }
 });

@@ -45,14 +45,19 @@ test('real web adapters require two reviewed actions and preserve public sources
  assert.equal(complete.tool_requests[0].result.sources[0].published_at,'2026-11-11T00:00:00Z');assert.match(complete.partial_text,/https:\/\/example.com\/public-source/);
 });
 
-for (const revoke of [false,true]) test(revoke
-  ? 'withdrawing a saved link invalidates an already displayed fetch review'
-  : 'saved reference links are discovered by ID and fetched only after exact review', async t => {
+for (const scenario of ['fetch','revoke','discovery','masked','namespaced']) test({
+  fetch:'saved reference links are discovered by ID and fetched only after exact review',
+  revoke:'withdrawing a saved link invalidates an already displayed fetch review',
+  discovery:'withdrawing a saved link excludes a reply based on its private label',
+  masked:'reference discovery masks URLs in labels and caller-supplied IDs',
+  namespaced:'a reference namespace first loads the list, then loads exact URL review after listing'
+}[scenario], async t => {
  const directory=mkdtempSync(join(tmpdir(),'tormie-link-runtime-'));
  const store=new Store(directory);
  const user=store.createUser('reference-runtime@example.invalid','synthetic-password');
  const session=store.issueSession(user.id);
  const link={id:randomUUID(),label:'Synthetic handbook',url:'https://example.com/reference-only-path'};
+ if(scenario==='masked')Object.assign(link,{id:link.url,label:'Handbook '+link.url});
  const pages=[];
  let modelCalls=0;
  const modelInputs=[];
@@ -65,18 +70,32 @@ for (const revoke of [false,true]) test(revoke
   modelCalls++;
   modelInputs.push(input);
   const turns=input.messages.filter(item=>item.role==='tool').map(item=>JSON.parse(item.content));
-  if(modelCalls===1){
+  const namespaced=scenario==='namespaced';
+  if(namespaced && modelCalls===1){
+   assert.ok(!input.tools.some(tool=>tool.function.name.startsWith('tormie_reference_link')));
+   return reply(call('load_tool_namespace',{namespace:'references'}));
+  }
+  const round=modelCalls-Number(namespaced);
+  if(round===1){
+   assert.ok(input.tools.some(tool=>tool.function.name==='tormie_reference_links_list'));
+   assert.ok(!input.tools.some(tool=>tool.function.name==='tormie_reference_link_fetch'));
    return reply(call('tormie_reference_links_list',{}));
   }
-  if(modelCalls===2){
-   assert.deepEqual(turns[0].references,[{id:link.id,label:link.label}]);
+  if(round===2){
+   assert.ok(input.tools.some(tool=>tool.function.name==='tormie_reference_link_fetch'));
+   const references=turns.at(-1).references;
+   const [reference]=references;
+   assert.equal(references.length,1);
+   assert.notEqual(reference.id,link.id);
+   assert.equal(reference.label,scenario==='masked'?'Saved reference 1':link.label);
    assert.doesNotMatch(JSON.stringify(input),/reference-only-path/);
-   return reply(call('tormie_reference_link_fetch',{id:link.id}));
+   if(scenario==='discovery')return reply({content:link.label});
+   return reply(call('tormie_reference_link_fetch',{id:reference.id}));
   }
   assert.equal(turns.at(-1).result.kind,'web_fetch');
   return reply({content:'Page evidence.'});
  };
- const config={ai:{enabled:true,base_url:'https://model.invalid',key:'synthetic-model',model:'synthetic',concurrency:1,timeout_ms:5000,input_budget:18000},web_search:{enabled:true,key:'synthetic-web',timeout_ms:5000}};
+ const config={ai:{enabled:true,base_url:'https://model.invalid',key:'synthetic-model',model:'synthetic',concurrency:1,timeout_ms:5000,input_budget:18000,tool_namespaces:scenario==='namespaced'},web_search:{enabled:true,key:'synthetic-web',timeout_ms:5000}};
  const webTools=new WebSearchTools({config,fetchImpl});
  const agents=new AgentModule(store);
  const cardTools=new CardToolRoutes({store,agents});
@@ -89,7 +108,21 @@ for (const revoke of [false,true]) test(revoke
  const message=store.createMessage(user.id,{text:'Read the handbook I saved.'},randomUUID());
  const run=runs.insert(user.id,{kind:'conversation',message_id:message.id,tools_authorized:true,tool_session_hash:sha(session.token)});
  runs.start();
-
+ if(scenario==='discovery'){
+  const complete=await until(()=>{
+   const latest=runs.get(user.id,run.id);
+   if(latest.status==='failed')throw Error(JSON.stringify(latest.error));
+   return latest.status==='complete'&&latest;
+  });
+  const result=conversationTools.evidence.message(user.id,complete.message_id);
+  conversationTools.evidence.capabilities=capabilities;
+  const inspect=()=>conversationTools.evidence.inspect(user.id,result,undefined,{agent_id:'tormie'}).state;
+  assert.equal(inspect(),'eligible');
+  capabilities.saveAgent(user.id,'tormie',{expected_revision:1,mode:'none'});
+  assert.equal(inspect(),'ineligible');
+  assert.equal(pages.length,0);
+  return;
+ }
  const pending=await until(()=>{
   const current=runs.get(user.id,run.id);
   if(current.status==='failed')throw Error(JSON.stringify(current.error));
@@ -97,11 +130,11 @@ for (const revoke of [false,true]) test(revoke
  });
  assert.deepEqual(pages,[]);
  assert.doesNotMatch(JSON.stringify(modelInputs[0]),/reference-only-path|Synthetic handbook/);
- assert.ok(modelInputs[0].tools.some(tool=>tool.function.name==='tormie_reference_links_list'));
+ assert.equal(modelInputs[0].tools.some(tool=>tool.function.name==='tormie_reference_links_list'),scenario!=='namespaced');
  const [request]=pending.tool_requests;
  assert.equal(request.tool,'web_fetch');
  assert.deepEqual(request.arguments,{url:link.url});
- if(revoke){
+ if(scenario==='revoke'){
   capabilities.saveAgent(user.id,'tormie',{expected_revision:1,mode:'none'});
   assert.throws(()=>runs.decideTool(user.id,run.id,request.id,true,'approve-reference',sha(session.token)),
    {code:'capability_permission_changed'});
