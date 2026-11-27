@@ -3,7 +3,8 @@ import { fail, sha, validateID } from './store.mjs';
 import { normalizeTag } from './tags.mjs';
 import { recordTextLayer } from './record-text.mjs';
 import {evaluateNotes} from './note-eval.mjs';
-import { prepareCardQuery, matchCardLayer, cardExcerpt } from './card-search.mjs';
+import { prepareCardQuery, matchCardLayer, cardExcerpt, conceptQuery, matchConceptLayer, rankCardMatch, noteFilterTerms } from './card-search.mjs';
+import { flushNoteIndex, noteIndexMatch } from './note-index.mjs';
 import { cardMetadata, omitCardDetails } from './card-evidence.mjs';
 
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
@@ -90,9 +91,10 @@ function dateBoundary(value, formatter, requireDate = false) {
   if (requireDate && localDate(low) !== value) fail(400, 'invalid_card_date', 'That calendar date does not exist in this timezone.');
   return new Date(low).toISOString();
 }
-function queryWords(value) {
+function queryWords(value, { allowQuestion = false } = {}) {
   boundedText(value, 'Query', 500);
   const words = [...new Set(fold(value).trim().split(/\s+/u).filter(Boolean))];
+  if (words.length > 20 && allowQuestion) return [fold(value).trim()];
   if (words.length > 20) fail(400, 'invalid_card_arguments', 'Use at most 20 literal query terms.');
   return words;
 }
@@ -107,6 +109,7 @@ function requireFits(result, budget) {
 }
 
 export class CardTools {
+  searchCache = new Map();
   constructor(store) {
     this.store = store;
     store.db.function('tormie_card_fold', { deterministic: true }, fold);
@@ -144,8 +147,8 @@ export class CardTools {
     budget = integer(budget, 4000, 512, 32768);
     let result;
     switch (name) {
-      case 'tormie_notes_search': result = this.search(user, args, scope, budget); break;
-      case 'tormie_notes_on_date': result = this.onDate(user, args, scope, budget); break;
+      case 'tormie_notes_search': result = this.search(user, args, scope, budget, excludedSources); break;
+      case 'tormie_notes_on_date': result = this.onDate(user, args, scope, budget, excludedSources); break;
       case 'tormie_notes_read': result = this.read(user, args, scope, budget); break;
       case 'tormie_notes_compare_versions': result = this.compareVersions(user, args, scope, budget); break;
       case 'tormie_notes_terms': result = this.terms(user, args, scope, budget); break;
@@ -217,11 +220,15 @@ export class CardTools {
     this.resolveMany(user,refs,scope);
     return requireFits({derived:true,result:result.result,coverage:result.coverage,sources:refs},budget);
   }
-  eligible(user, scope) {
+  eligible(user, scope, hidden = []) {
     const parameters = [user, user];
     let selected = 'v.version=r.version';
     if (scope.kind === 'selected') {
       selected = scope.refs.length ? '(' + scope.refs.map(value => { parameters.push(value.record_id, value.version); return '(v.record_id=? AND v.version=?)'; }).join(' OR ') + ')' : '0';
+    }
+    for (const ref of hidden) {
+      selected += ' AND NOT (v.record_id=? AND v.version=?)';
+      parameters.push(ref.record_id, ref.version);
     }
     // Every selectable field comes from the frozen revision, never the current
     // text/tags of a selected historical card.
@@ -234,65 +241,111 @@ export class CardTools {
   query(user, args, scope, budget, extra = {}) {
     const mode = args.mode ?? (extra.seedRefs ? 'literal' : 'auto');
     if (!['auto', 'literal', 'fuzzy', 'semantic', 'hybrid'].includes(mode)) fail(400, 'invalid_card_arguments', 'Unknown search mode.');
-    const literalFallback = ['semantic', 'hybrid'].includes(mode);
-    const effectiveMode = literalFallback ? 'literal' : mode;
     const rawQuery = extra.words?.join(' ') ?? args.query ?? args.q ?? '';
-    const literalWords = extra.words ?? queryWords(rawQuery), plan = extra.words ? { literal: extra.words, terms: extra.words, fuzzy: ['auto', 'fuzzy'].includes(effectiveMode), segmented: ['auto', 'fuzzy'].includes(effectiveMode) } : prepareCardQuery(rawQuery, effectiveMode);
+    const hybrid = mode === 'hybrid' || mode === 'semantic';
+    const concept = hybrid && !extra.words ? conceptQuery(rawQuery) : null;
+    const effectiveMode = mode === 'semantic' && !concept ? 'literal' : mode;
+    const literalWords = extra.words ?? queryWords(rawQuery, { allowQuestion: hybrid });
+    const plan = extra.words
+      ? { literal: extra.words, terms: extra.words, fuzzy: ['auto', 'fuzzy'].includes(mode), segmented: ['auto', 'fuzzy'].includes(mode) }
+      : prepareCardQuery(rawQuery, hybrid ? 'auto' : effectiveMode);
+    if (hybrid) {
+      plan.literal = literalWords;
+      plan.fuzzy = false;
+      plan.segmented = effectiveMode !== 'literal';
+      plan.terms = noteFilterTerms(rawQuery);
+    }
     if (plan.segmented && plan.terms.length > 40) fail(400, 'invalid_card_arguments', 'Use at most 40 segmented query terms.');
     const filters = normalizeFilters(args.filters), limit = integer(args.limit, 12, 1, 20);
     const sort = args.sort ?? (extra.seedRefs || !literalWords.length ? 'captured_desc' : 'relevance');
     if (!['relevance', 'captured_desc', 'captured_asc'].includes(sort)) fail(400, 'invalid_card_arguments', 'Unknown card sort order.');
-    const eligible = this.eligible(user, scope), where = [], parameters = [...eligible.parameters];
+    const hidden = referenceList(extra.excludedSources ?? [], { empty: true, max: 100 });
+    const eligible = this.eligible(user, scope, hidden), where = [], parameters = [...eligible.parameters];
     for (const field of fields) if (filters[field]) for (const bound of ['gte', 'lt']) if (filters[field][bound]) { where.push(`${field}${bound === 'gte' ? '>=' : '<'}?`); parameters.push(filters[field][bound]); }
     for (const tag of filters.tags || []) { where.push("EXISTS(SELECT 1 FROM json_each(tags) t WHERE tormie_card_tag(t.value)=? COLLATE BINARY OR substr(tormie_card_tag(t.value),1,length(?)+1)=?||'/' COLLATE BINARY)"); parameters.push(tag, tag, tag); }
     if (filters.kinds?.length) { where.push(`kind IN (${filters.kinds.map(() => '?').join(',')})`); parameters.push(...filters.kinds); }
     const dataRevision = this.store.db.prepare("SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=? AND entity='record'").get(user).revision;
-    const signature = fingerprint({ user, scope, mode, sort, words: literalWords, filters, dataRevision, related: extra.seedRefs ?? null });
+    const signature = fingerprint({ user, scope, mode, sort, query: fold(rawQuery).trim(), words: literalWords, filters, hidden, dataRevision, related: extra.seedRefs ?? null });
     let after;
     if (args.cursor != null) {
       try { if (typeof args.cursor !== 'string' || args.cursor.length > 1200) throw new Error(); after = JSON.parse(Buffer.from(args.cursor, 'base64url').toString()); } catch { fail(400, 'invalid_card_cursor', 'The card cursor is invalid.'); }
       if (!plain(after) || after.s !== signature || typeof after.i !== 'string' || !Number.isInteger(after.v) || !Number.isInteger(after.r) || typeof after.t !== 'string') fail(409, 'invalid_card_cursor', 'This cursor belongs to another query, scope or data revision.');
     }
     const seedIDs = new Set(extra.seedRefs?.map(ref => ref.record_id)), seedTexts = new Set(extra.seedTexts);
-    const excluded = { self: 0, duplicates: 0 }, candidates = [];
-    let filteredCount = 0;
-    // Iterate only owned, authorized, undeleted frozen revisions. Never fetch a
-    // corpus-wide fuzzy vocabulary or load all original bodies into memory.
-    const sql = `WITH eligible AS (${eligible.sql}) SELECT * FROM eligible${where.length ? ' WHERE ' + where.join(' AND ') : ''}`;
-    for (const row of this.store.db.prepare(sql).iterate(...parameters)) {
-      filteredCount++;
-      const tags = JSON.parse(row.tags || '[]');
-      let match = matchCardLayer(row.text, tags, plan, extra.any === true), coordinate = row.coordinate, text = row.text;
-      const transcript = row.transcript_text === null ? null : matchCardLayer(row.transcript_text, tags, plan, extra.any === true);
-      if (transcript && (!match || transcript.score > match.score || (transcript.score === match.score && transcript.matches.some(hit => hit.field === 'text') && !match.matches.some(hit => hit.field === 'text')))) { match = transcript; coordinate = 'derived_transcript'; text = row.transcript_text; }
-      if (!match) continue;
-      if (extra.seedRefs && seedIDs.has(row.id)) { excluded.self++; continue; }
-      if (extra.seedRefs && seedTexts.has(text)) { excluded.duplicates++; continue; }
-      candidates.push({ id: row.id, version: row.version, hash: row.hash, captured_at: row.captured_at, coordinate, score: match.score, match, ...(extra.seedRefs ? { text_hash: sha(text) } : {}) });
-    }
+    const excluded = { self: 0, duplicates: 0 };
+    const relaxed = effectiveMode === 'hybrid' && !concept && plan.terms.length >= 2 &&
+      (/[?？]/u.test(rawQuery) || plan.terms.length >= 5);
+    const partialPlan = { literal: plan.terms, segmented: false };
+    const matchLayer = (text, tags) => {
+      const lexical = effectiveMode === 'semantic' ? null : matchCardLayer(text, tags, plan, extra.any === true);
+      const expanded = lexical ? null : matchConceptLayer(text, tags, concept);
+      const partial = !lexical && !expanded && relaxed ? matchCardLayer(text, tags, partialPlan, true) : null;
+      const acceptable = partial?.matches.length >= 2 && partial.matches.length >= Math.ceil(plan.terms.length / 2);
+      return rankCardMatch(lexical || expanded || (acceptable ? { ...partial, kind: 'partial', score: 1600 + partial.matches.length * 100 } : null), plan, text);
+    };
+    const lexicalBranches = effectiveMode === 'semantic' ? [] : [plan.literal, ...(plan.segmented ? [plan.terms] : [])];
+    // A concept branch is an OR of candidate aliases. Exact matching of all
+    // concept/entity groups runs against an individual frozen layer below.
+    if (relaxed) lexicalBranches.push(...plan.terms.map(term => [term]));
+    if (concept) lexicalBranches.push(...concept.groups[0].map(alias => [alias]));
+    const useIndex = scope.kind === 'library' && !extra.any &&
+      (!plan.fuzzy || !plan.terms.some(term => /^[a-z][a-z0-9_-]{3,63}$/u.test(term)));
+    const indexMatch = useIndex ? noteIndexMatch(user, lexicalBranches) : null;
+    const base = `WITH eligible AS (${eligible.sql}) SELECT * FROM eligible`;
+    const condition = where.length ? ' WHERE ' + where.join(' AND ') : '';
+    const filteredCount = this.store.db.prepare(`SELECT count(*) AS count FROM (${base}${condition})`).get(...parameters).count;
     const compare = (a, b) => (sort === 'relevance' ? b.score - a.score : 0) || (sort === 'captured_asc' ? a.captured_at.localeCompare(b.captured_at) : b.captured_at.localeCompare(a.captured_at)) || b.id.localeCompare(a.id) || b.version - a.version;
-    candidates.sort(compare);
+    // Rank coordinates only. Cache current-library results briefly and key them
+    // by the existing record/exclusion change sequence and complete grant.
+    const cache = this.searchCache;
+    const cached = !extra.seedRefs && scope.kind === 'library' && cache.get(signature);
+    let candidates = cached?.until > Date.now() ? cached.candidates : null;
+    if (!candidates) {
+      candidates = [];
+      if (indexMatch) flushNoteIndex(this.store, user);
+      const sql = base + condition + (indexMatch ? (condition ? ' AND' : ' WHERE') +
+        ' (id IN (SELECT record_id FROM note_fulltext WHERE note_fulltext MATCH ? AND user_id=?)' +
+        ' OR id IN (SELECT record_id FROM note_fulltext_pending WHERE user_id=?))' : '');
+      for (const row of this.store.db.prepare(sql).iterate(...parameters, ...(indexMatch ? [indexMatch, user, user] : []))) {
+        const tags = JSON.parse(row.tags || '[]');
+        let match = matchLayer(row.text, tags), coordinate = row.coordinate, text = row.text;
+        const transcript = row.transcript_text === null ? null : matchLayer(row.transcript_text, tags);
+        if (transcript && (!match || transcript.score > match.score || (transcript.score === match.score && transcript.matches.some(hit => hit.field === 'text') && !match.matches.some(hit => hit.field === 'text')))) {
+          match = transcript; coordinate = 'derived_transcript'; text = row.transcript_text;
+        }
+        if (!match) continue;
+        if (extra.seedRefs && seedIDs.has(row.id)) { excluded.self++; continue; }
+        if (extra.seedRefs && seedTexts.has(text)) { excluded.duplicates++; continue; }
+        candidates.push({ id: row.id, version: row.version, hash: row.hash, captured_at: row.captured_at, coordinate, score: match.score, ...(extra.seedRefs ? { text_hash: sha(text) } : {}) });
+      }
+      candidates.sort(compare);
+      if (!extra.seedRefs && scope.kind === 'library' && candidates.length <= 1000) {
+        if (cache.size >= 32) cache.delete(cache.keys().next().value);
+        cache.set(signature, { until: Date.now() + 8000, candidates });
+      }
+    }
     const duplicates = new Set();
     const rows = extra.seedRefs ? candidates.filter(row => { if (duplicates.has(row.text_hash)) { excluded.duplicates++; return false; } duplicates.add(row.text_hash); return true; }) : candidates;
     const position = after ? rows.findIndex(row => row.id === after.i && row.version === after.v && row.score === after.r && row.captured_at === after.t) : -1;
     if (after && position < 0) fail(409, 'invalid_card_cursor', 'The cursor position is unavailable. Restart this search.');
     const remaining = rows.slice(position + 1), eligibleCount = this.store.db.prepare(`SELECT count(*) AS count FROM (${eligible.sql})`).get(...eligible.parameters).count;
-    const result = { items: [], next_cursor: null, effective_mode: effectiveMode, semantic_available: false,
-      query_info: { terms: (plan.segmented ? plan.terms : plan.literal).slice(0, 20).map(term => points(term).slice(0, 80).join('')), ...((plan.segmented ? plan.terms : plan.literal).some(term => points(term).length > 80) ? { terms_truncated: true } : {}), sort, ...(literalFallback ? { fallback_reason: 'semantic_unavailable' } : {}) },
-      coverage: { eligible_revisions: eligibleCount, filtered_revisions: filteredCount, matched_revisions: rows.length, indexed_revisions: 0, exhaustive: false },
+    const result = { items: [], next_cursor: null, effective_mode: effectiveMode, semantic_available: hybrid, ...(hybrid ? { semantic_method: 'local_concepts' } : {}),
+      query_info: { terms: (plan.segmented ? plan.terms : plan.literal).slice(0, 20).map(term => points(term).slice(0, 80).join('')), ...((plan.segmented ? plan.terms : plan.literal).some(term => points(term).length > 80) ? { terms_truncated: true } : {}), sort, ...(effectiveMode === 'literal' && mode === 'semantic' ? { fallback_reason: 'no_supported_concept' } : {}) },
+      coverage: { eligible_revisions: eligibleCount, filtered_revisions: filteredCount, matched_revisions: rows.length, indexed_revisions: indexMatch ? filteredCount : 0, exhaustive: false },
       ...(extra.seedRefs ? { excluded, relationships_inferred: false } : {}), ...(extra.resolved_bounds ? { resolved_bounds: extra.resolved_bounds } : {}) };
     const cursorFor = row => Buffer.from(JSON.stringify({ s: signature, t: row.captured_at, i: row.id, v: row.version, r: row.score })).toString('base64url');
     for (const row of remaining.slice(0, limit)) {
       const resolved = this.resolve(user, { record_id: row.id, version: row.version, source_hash: row.hash, coordinate: row.coordinate }, scope);
-      const item = { ...this.preview(resolved, [], 280), ...cardExcerpt(resolved.text, row.match.matches),
-        matched_terms: row.match.matches.map(match => match.query), match_kind: row.match.kind,
-        match_details: row.match.matches.slice(0, 6), matches_truncated: row.match.matches.length > 6,
+      const match = matchLayer(resolved.text, resolved.record.tags ?? []);
+      const item = { ...this.preview(resolved, [], 280), ...cardExcerpt(resolved.text, match.matches),
+        matched_terms: match.matches.map(match => match.query), match_kind: match.kind,
+        match_details: match.matches.slice(0, 6), matches_truncated: match.matches.length > 6,
         relevance_score: row.score, metadata: cardMetadata(resolved.record, filters.timezone, scope.includeAttachments) };
       item.read_args = { ...resolved.ref, offset: item.range_codepoints[0], length: Math.max(1200, item.range_codepoints[1] - item.range_codepoints[0]) };
       result.items.push(item);
       result.next_cursor = remaining.length > result.items.length ? cursorFor(row) : null;
       while (bytes(result) > budget && omitCardDetails(item)) { /* Omit optional context before exact evidence. */ }
-      while (bytes(result) > budget && points(item.preview).length > 32) Object.assign(item, cardExcerpt(resolved.text, row.match.matches, Math.max(32, Math.floor(points(item.preview).length * 0.7))));
+      while (bytes(result) > budget && points(item.preview).length > 32) Object.assign(item, cardExcerpt(resolved.text, match.matches, Math.max(32, Math.floor(points(item.preview).length * 0.7))));
       if (bytes(result) > budget) { result.items.pop(); break; }
     }
     const last = remaining[result.items.length - 1];
@@ -301,8 +354,10 @@ export class CardTools {
     if (remaining.length && !last) fail(413, 'card_budget_too_small', 'A card reference and paging cursor do not fit this budget.');
     return requireFits(result, budget);
   }
-  search(user, args, scope, budget) { return this.query(user, args, scope, budget); }
-  onDate(user, args, scope, budget) {
+  search(user, args, scope, budget, excludedSources) {
+    return this.query(user, args, scope, budget, { excludedSources });
+  }
+  onDate(user, args, scope, budget, excludedSources) {
     const timezone = args.timezone ?? args.filters?.timezone ?? 'UTC', formatter = timezoneFormatter(timezone);
     const start = calendarDate(args.date ?? args.start_date), end = calendarDate(args.end_date ?? args.date ?? args.start_date);
     if (end < start) fail(400, 'invalid_card_date', 'The end date precedes the start date.');
@@ -311,7 +366,7 @@ export class CardTools {
     const resolved_bounds = { field, timezone, gte: dateBoundary(start, formatter, true), lt: dateBoundary(nextDate(end), formatter) };
     const filters = normalizeFilters(args.filters);
     if (filters[field] && (filters[field].gte !== resolved_bounds.gte || filters[field].lt !== resolved_bounds.lt)) fail(400, 'invalid_card_filter', 'Calendar dates and absolute bounds conflict.');
-    return this.query(user, { ...args, filters: { ...filters, [field]: { gte: resolved_bounds.gte, lt: resolved_bounds.lt }, timezone } }, scope, budget, { resolved_bounds });
+    return this.query(user, { ...args, filters: { ...filters, [field]: { gte: resolved_bounds.gte, lt: resolved_bounds.lt }, timezone } }, scope, budget, { resolved_bounds, excludedSources });
   }
   preview(resolved, words = [], length = 180) {
     const chars = points(resolved.text);

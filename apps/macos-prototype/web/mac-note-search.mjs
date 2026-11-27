@@ -71,13 +71,15 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
     }
   }
 
-  function open({account,tag,getTrigger,onReference,toggle = false,returnFocus = document.activeElement}) {
+  function open({account,tag,captureRange={},getTrigger,onReference,toggle = false,returnFocus = document.activeElement}) {
     if (session?.owner===getOwner() && session.account===account) {
+      session.setCaptureRange(captureRange);
       if (toggle) close(!returnFocus || session.panel.contains(returnFocus));
       else session.focus();
       return;
     }
     close(false);
+    let range={from:captureRange.from||'',before:captureRange.before||''};
     const slot = document.getElementById('mac-note-search-slot');
     if (!slot) return;
     const panel = document.createElement('section');
@@ -93,6 +95,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
           <button type="button" data-search-filters aria-expanded="false" aria-controls="mac-search-filters">Filters</button>
           <button type="button" data-search-close aria-label="Close search">Esc</button>
         </header>
+        <p class="helper" data-notes-date-scope hidden></p>
         <div class="mac-search-filters" id="mac-search-filters" hidden>
           <label><span>Type</span><select aria-label="Note type"><option value="">Any type</option><option value="text">Text</option><option value="photo">Photos</option><option value="audio">Voice</option><option value="video">Video</option></select></label>
           <label><span>Date</span><select aria-label="Capture date"><option value="">Any time</option><option value="7">Past 7 days</option><option value="30">Past 30 days</option></select></label>
@@ -115,10 +118,24 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
     const filters = panel.querySelector('#mac-search-filters');
     const filterToggle = panel.querySelector('[data-search-filters]');
     const lifetime = new AbortController();
+    const scopeLabel=panel.querySelector('[data-notes-date-scope]');
+    function updateDateScope(){
+      const active=!!(range.from||range.before);
+      scopeLabel.hidden=!active;
+      const dateLabel=value=>new Date(value).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'});
+      scopeLabel.textContent=active?'Notes dates · '+[range.from?'From '+dateLabel(range.from):'',range.before?'Through '+dateLabel(Date.parse(range.before)-1):''].filter(Boolean).join(' · '):'';
+      date.options[0].textContent=active?'Within Notes dates':'Any time';
+      reset.textContent=active?'Clear search filters':'Clear filters';
+    }
     const owner = getOwner();
     const historyStore = storageFor(account);
     const historyKey = account ? 'mac-account-search-v1' : 'mac-device-search-v1';
     const current = {owner,account,panel,getTrigger,lifetime,returnFocus,focus:()=>reading ? showResults() : input.focus({preventScroll:true})};
+    current.setCaptureRange=value=>{
+      const next={from:value?.from||'',before:value?.before||''};
+      if(next.from===range.from&&next.before===range.before)return;
+      range=next;updateDateScope();start(true);
+    };
     session = current;
     let history = initialHistory(), reading = false, readerRequest, resultsTop = 0;
     let historyVersion = 0;
@@ -134,7 +151,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
     let cursor = null, seen = new Set(), source, busy = false, failed = false, deviceOnly = false, remoteReady = false;
     let localCount = 60;
     const live = () => session===current && owner===getOwner() && !lifetime.signal.aborted;
-    const idle = () => !input.value.trim() && !kind.value && !date.value && !tagField.value.trim();
+    const idle = () => !input.value.trim() && !kind.value && !date.value && !tagField.value.trim() && !range.from && !range.before;
 
     function saveHistory(update) {
       const version = ++historyVersion;
@@ -184,8 +201,9 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
       const focused = results.contains(document.activeElement);
       clear.hidden = !input.value;
       reset.hidden = !kind.value && !date.value && !tagField.value.trim();
-      filterToggle.dataset.active = String(!reset.hidden);
-      filterToggle.textContent = reset.hidden ? 'Filters' : 'Filters active';
+      const filtersActive=!reset.hidden||!!(range.from||range.before);
+      filterToggle.dataset.active = String(filtersActive);
+      filterToggle.textContent = filtersActive?'Filters active':'Filters';
       const next = document.createDocumentFragment();
       let message = '';
       status.replaceChildren();
@@ -243,6 +261,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
         for (let count=0; count<3; count++) {
           const page = await withTimeout(signal,requestSignal=>(where==='remote'?remotePage:localPage)(filter,position,requestSignal));
           if (!stillActive()) return;
+          if(where==='remote'&&(filter.from||filter.before)&&(page.capture_scope?.from!==(filter.from||null)||page.capture_scope?.before!==(filter.before||null)))throw Object.assign(new Error('Capture date scope was not confirmed.'),{status:503});
           if (where==='remote' && filter.tag && page.tag_scope!==filter.tag) throw Object.assign(new Error('Search tag scope changed.'),{status:409});
           const next = page.next_cursor || null;
           if (next && seen.has(next)) throw new Error('Search cursor was repeated.');
@@ -285,7 +304,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
       const tagText = tagField.value.startsWith('#') ? tagField.value : tagField.value.trim();
       const normalized = normalizeTag(tagText);
       filter = tagText && !normalized ? null : {
-        query:searchQuery(input.value),kind:kind.value,tag:normalized || '',cutoff:dateCutoff(Number(date.value)),
+        query:searchQuery(input.value),kind:kind.value,tag:normalized || '',cutoff:dateCutoff(Number(date.value)),...range,
       };
       if (!idle() && filter) {
         cached = searchRecords(getCached().filter(note=>!note.remoteDeleted || pending(note)),filter);
@@ -295,7 +314,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
           const signal = current.request.signal;
           void withTimeout(signal,requestSignal=>localPage(filter,null,requestSignal)).then(page=>{
             if (!live() || signal.aborted || remoteReady || deviceOnly) return;
-            cached = page.records;
+            cached = searchRecords(page.records,filter);
             render();
           }).catch(()=>{});
           if (immediate) void load(source);
@@ -429,6 +448,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
       }));
     }
 
+    updateDateScope();
     tagField.value = tag || '';
     filterToggle.onclick = ()=>{
       filters.hidden = !filters.hidden;
@@ -472,7 +492,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
     void loadHistory();
   }
 
-  return {open,close,reconcile(){if (!session) return;
+  return {open,close,setCaptureRange(value){if(session?.owner===getOwner())session.setCaptureRange(value);},reconcile(){if (!session) return;
     const trigger = session.getTrigger();
     if (session.owner!==getOwner() || !session.panel.isConnected || !trigger?.getClientRects().length) close(false);
     else {

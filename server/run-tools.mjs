@@ -31,6 +31,9 @@ function requestInputBytes(messages, tools) {
 const MAX_TURNS = 12;
 const MAX_CALLS = 8;
 const MAX_TOOLS = 8;
+const MIN_PARALLEL_RESULT_BYTES = 900;
+export const MAX_PARALLEL_NOTE_READS = 3;
+const parallelNoteTools = new Set(['tormie_notes_search', 'tormie_notes_on_date']);
 const dshReadNames = new Set(['tormie_notes_search','tormie_notes_read','tormie_notes_compare_versions']);
 const libraryRecall = libraryToolDefinitions.find(tool => tool.name === 'tormie_library_recall');
 const libraryParameters = z.toJSONSchema(libraryRecallInput);
@@ -297,7 +300,7 @@ export class RunTools {
     if (inputBytes > budget) fail(413, 'context_too_large', 'Tool definitions and results exceed the context budget. Start a shorter request or use fewer sources.');
     Object.assign(metrics, { context_input_bytes: inputBytes, context_token_upper_bound: inputBytes, tool_turns: this.state.model_turns, tool_calls: this.state.requests.length,
       ...(this.compactedContextMessages?{compacted_context_messages:this.compactedContextMessages}:{}) });
-    return {messages,...(tools.length?{tools,tool_choice:'auto',parallel_tool_calls:false}:{})};
+    return {messages,...(tools.length?{tools,tool_choice:'auto',parallel_tool_calls:this.allowsParallelNoteReads() && budget - inputBytes >= 5000 && this.state.tools.some(tool => tool.connection_id === CARD_CONNECTION_ID && parallelNoteTools.has(tool.name))}:{})};
   }
   requestContext(context, metrics) {
     this.authorize();
@@ -311,7 +314,61 @@ export class RunTools {
   }
   maxTurns(){return this.service.config.ai.tool_max_rounds ?? (this.input.terminal_read_tools?24:MAX_TURNS);}
   maxCalls(){return this.service.config.ai.tool_max_calls ?? (this.input.terminal_read_tools?16:MAX_CALLS);}
+
+  allowsParallelNoteReads() {
+    return !this.input.terminal_read_tools && !this.service.dshEvaluation(this.row);
+  }
+
+  parallelResultBudget(calls, text) {
+    const available = this.service.inputBudget(this.input) -
+      requestInputBytes([...this.context.messages, ...this.state.turns, assistantToolTurn(calls,text)],
+        [...this.definitions(), ...(this.extraTools || [])]);
+    // Returned payloads are escaped inside a second JSON envelope.
+    return Math.min(3000, Math.floor((available / calls.length - 400) / 2));
+  }
+
+  canParallelSearch(calls, text) {
+    if (!this.allowsParallelNoteReads() || calls.length < 2 || calls.length > MAX_PARALLEL_NOTE_READS) return false;
+    const aliases = new Set(this.state.tools.filter(tool => tool.connection_id === CARD_CONNECTION_ID &&
+      parallelNoteTools.has(tool.name)).map(tool => tool.function_name));
+    return calls.every(call => aliases.has(call?.function?.name)) &&
+      this.parallelResultBudget(calls,text) >= MIN_PARALLEL_RESULT_BYTES;
+  }
+
+  async acceptParallelSearch(calls, text, signal) {
+    this.authorize();
+    this.validateEvidence();
+    if (!this.canParallelSearch(calls,text)) fail(502, 'tool_parallel_unsupported', 'Parallel execution is available for granted note searches.');
+    if (this.state.requests.length + calls.length > this.maxCalls()) fail(413, 'tool_call_limit', 'This run reached its connected-tool limit.');
+    const used = new Set(this.state.turns.flatMap(turn => (turn.tool_calls || []).map(call => call.id)));
+    const requests = calls.map(call => {
+      if (call.type !== 'function' || typeof call.id !== 'string' || !call.id || call.id.length > 200 || used.has(call.id))
+        fail(502, 'tool_protocol', 'The requested tool call is invalid.');
+      used.add(call.id);
+      const tool = this.state.tools.find(item => item.function_name === call.function.name);
+      const args = argsObject(call.function.arguments);
+      const request = { id:randomUUID(), call_id:call.id, connection_id:tool.connection_id, service:tool.service,
+        tool:tool.name, arguments:args, generation:tool.generation, schema_hash:tool.schema_hash, status:'approved', automatic:true };
+      const policy = this.policy(request);
+      if (!policy.auto_approved || policy.requires_confirmation)
+        fail(502, 'tool_parallel_unsupported', 'A reviewed tool must run on its own.');
+      return request;
+    });
+    const turn = assistantToolTurn(calls,text);
+    const resultBudget = this.parallelResultBudget(calls,text);
+    for (const request of requests) request.result_budget = resultBudget;
+    this.state.turns.push(turn);
+    this.state.requests.push(...requests);
+    this.checkBudget();
+    this.persist();
+    const settled = await Promise.allSettled(requests.map(request => this.dispatch(request, signal)));
+    const failed = settled.find(result => result.status === 'rejected');
+    if (failed) throw failed.reason;
+    return true;
+  }
+
   async accept(calls, text, signal) {
+    if (calls?.length > 1) return this.acceptParallelSearch(calls,text,signal);
     const name = calls?.[0]?.function?.name;
     const operation = name === 'search_tools' || name === loadToolNamespace.function.name ? 'discovery'
       : name === libraryRecall.name ? 'library'
@@ -552,7 +609,7 @@ export class RunTools {
         : adapter
         ? adapter.invokeTool({ ...invocation, runId: this.row.id, approved: request.automatic !== true })
         : firstParty
-        ? this.service.cardTools.invokeTool({ ...invocation, frozen: this.input.card_tool_grant, runId: this.row.id, approved: request.status === 'dispatching' && request.automatic !== true })
+        ? this.service.cardTools.invokeTool({ ...invocation, frozen: this.input.card_tool_grant, runId: this.row.id, resultBudget: request.result_budget, approved: request.status === 'dispatching' && request.automatic !== true })
         : this.service.connections.invokeTool(invocation),signal);
       if (signal.aborted || !this.service.current(this.row)) return;
       this.authorize(); this.policy(request);

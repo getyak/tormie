@@ -575,6 +575,13 @@ export function createConversationWorkspace(options) {
     const sharedDaily=options.capabilities?.shared_agent_conversation===true && !target.draftScope && !target.cardContext && !target.prepareTopic;
     await chat.open(sharedDaily?(value.agentID?{agentID:value.agentID}:{}):{agentID:conversation?.agent_id||agentID});
     assertLive(token);
+    if(value.askNotes&&!chat.putSearchInDraft(value.askNotes)){
+      const use=button('Use search as question',()=>{
+        if(chat.putSearchInDraft(value.askNotes))use.remove();
+        else status.textContent='Clear the current draft before using this search.';
+      });
+      tools.append(use);
+    }
     if(rememberRecent)resumeRecent.value=value;
     if(value.quoteFromResult){
       await chat.quote(value.quoteFromResult,{cardHandoff:value.cardHandoff===true});

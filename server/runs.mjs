@@ -10,7 +10,7 @@ import { AgentModule } from './agents.mjs';
 import {selectedImageParts} from './vision.mjs';
 import { randomUUID } from 'node:crypto';
 import { compileContext } from './context.mjs';
-import { RunTools, publicToolRequests, decideRunTool, reconcileToolDispatch, reconcileOrphanToolRuns, activeRunToolActor } from './run-tools.mjs';
+import { MAX_PARALLEL_NOTE_READS, RunTools, publicToolRequests, decideRunTool, reconcileToolDispatch, reconcileOrphanToolRuns, activeRunToolActor } from './run-tools.mjs';
 import { Fault, fail, validateID } from './store.mjs';
 import { recordTextLayer } from './record-text.mjs';
 import { connectionManagementNames } from '../packages/capabilities/connection-management.mjs';
@@ -560,7 +560,7 @@ export class RunService {
     const mode=row.kind==='feedback'?'feedback':input.conversation_mode??
       (row.kind==='conversation'?(input.context_anchor?'card':this.store.conversation(row.user_id,row.conversation_id).is_primary?'main':'conversation'):row.kind);
     const toolDiscovery=this.dshEvaluation(row)?'direct':this.config.ai.tool_namespaces?'namespaces':'search';
-    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery });
+    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery });
     const admittedReactions = new Set(compiled.reaction_message_ids);
     const reactionDependencies=reactionTargets.filter(m=>admittedReactions.has(m.id)).map(m=>this.eligibleHistory(row,input,m));
     for(const entry of summary.dependencies||[])candidates.set(entry.id,entry);
@@ -726,6 +726,7 @@ export class RunService {
         while(true) {
           const toolContext = toolRuntime.requestContext(context,metrics);
           if (input.reaction_action) toolContext.tool_choice = 'none';
+          if (metrics.parallel_tool_corrections) toolContext.parallel_tool_calls = false;
           const requestBody = json({ model: this.config.ai.model, ...toolContext, stream: true, stream_options: { include_usage: true }, max_tokens: metrics.output_token_limit });
           if(Buffer.byteLength(requestBody)>48*1024*1024) throw failure('vision_request_limit','Selected photos exceed the model request limit.');
           this.store.privacy?.requireRun(row.user_id,input);
@@ -750,9 +751,9 @@ export class RunService {
           let calls;
           const usage = {};
           try {
-            if ((response.headers.get('content-type') || '').includes('text/event-stream')) calls = await this.readSse(response, controller.signal, append, usage, true);
+            if ((response.headers.get('content-type') || '').includes('text/event-stream')) calls = await this.readSse(response, controller.signal, append, usage, true, toolContext.parallel_tool_calls);
             else calls = await this.readJson(response, controller.signal, append, usage, true);
-            if (calls?.length > 1) throw failure('tool_parallel_unsupported', 'Only one reviewed tool call can run at a time.');
+            if (calls?.length > 1 && (!toolContext.parallel_tool_calls || !toolRuntime.canParallelSearch(calls,text))) throw failure('tool_parallel_unsupported', 'Only granted note searches can run together.');
           } catch (error) {
             // No call in this rejected turn has reached admission or dispatch.
             // Retry once within the same deadline and persisted turn budget.
@@ -911,7 +912,7 @@ export class RunService {
       return body + decoder.decode();
     } finally { reader.cancel().catch(() => {}); }
   }
-  async readSse(response, signal, append, metrics, toolsAllowed = false) {
+  async readSse(response, signal, append, metrics, toolsAllowed = false, parallelSearch = false) {
     if (!response.body) throw failure('provider_protocol', 'The model response could not be read safely.');
     const reader = response.body.getReader(); const decoder = new TextDecoder('utf-8', { fatal: true });
     let pending = ''; let data = []; let bytes = 0; let stopped = false; let done = false; const calls = []; let finishedTools = false; let reasoning = '';
@@ -934,8 +935,11 @@ export class RunService {
       if(choice.delta?.tool_calls){
         if(stopped || !Array.isArray(choice.delta.tool_calls)) throw failure('provider_protocol','The tool stream is invalid.');
         for(const chunk of choice.delta.tool_calls){
-          if(chunk.index!==0) throw failure('tool_parallel_unsupported','Only one reviewed tool call can run at a time.');
-          const call=calls[0] ||= {id:'',type:'function',function:{name:'',arguments:''}};
+          const index = chunk.index;
+          if (!Number.isInteger(index) || index < 0 || index >= (parallelSearch ? MAX_PARALLEL_NOTE_READS : 1))
+            throw failure('tool_parallel_unsupported','Only bounded note searches can run together.');
+          if (index > calls.length) throw failure('provider_protocol','The tool stream skipped a call index.');
+          const call=calls[index] ||= {id:'',type:'function',function:{name:'',arguments:''}};
           for(const [key,value] of Object.entries(chunk.function || {})){ if(!['name','arguments'].includes(key)||typeof value!=='string')throw failure('provider_protocol','The tool stream is invalid.');call.function[key]+=value; }
           if(chunk.id){if(typeof chunk.id!=='string')throw failure('provider_protocol','The tool stream is invalid.');call.id+=chunk.id;}
           if(chunk.type && chunk.type!=='function')throw failure('provider_protocol','The tool stream is invalid.');
