@@ -18,13 +18,14 @@ test('an installed shell worker upgrades its manifest and retains the order modu
   preview.emit('request',req,res);
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin='http://127.0.0.1:'+server.address().port;
+ t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));});
  const browser=await chromium.launch({headless:true});const context=await browser.newContext();const page=await context.newPage();
- t.after(async()=>{await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));});
+ t.after(async()=>{await browser.close();});
  await page.goto(origin+'/worker-harness');
  await page.evaluate(async()=>{await navigator.serviceWorker.register('/sw.js',{scope:'/'});await navigator.serviceWorker.ready;});
  await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
  assert.equal(await page.evaluate(async()=>!!await caches.match('/record-order.mjs')),false);
- upgraded=true;await page.evaluate(async()=>{await (await navigator.serviceWorker.getRegistration()).update();});
+ upgraded=true;await page.evaluate(async()=>{const controlling=new Promise(resolve=>navigator.serviceWorker.addEventListener('controllerchange',resolve,{once:true}));await (await navigator.serviceWorker.getRegistration()).update();await controlling;});
  await page.waitForFunction(async()=>!!await caches.match('/record-order.mjs'),null,{timeout:30000});
  await context.setOffline(true);
  const body=await page.evaluate(async()=>{const response=await fetch('/record-order.mjs');return {ok:response.ok,text:await response.text()};});

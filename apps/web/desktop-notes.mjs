@@ -710,11 +710,12 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   if(note.pendingSync&&noteSort==='oldest'&&!card){
    const dialog=document.createElement('dialog');dialog.className='desktop-related desktop-pending-receipt';dialog.setAttribute('aria-label','Saved on this device');
    const title=document.createElement('h2');title.textContent='Saved on this device';
-   const detail=document.createElement('p');detail.textContent='This original is waiting to sync. Your Notes filters and order are kept.';
+   const detail=document.createElement('p');detail.textContent=(note.pendingFailure?'This original is saved here. Sync needs another attempt.':'This original is waiting to sync.')+' Your Notes filters and order are kept.';
    const text=document.createElement('pre');text.textContent=note.text;
    const close=document.createElement('button');close.type='button';close.textContent='Close';close.onclick=()=>dialog.close();
    dialog.append(title,detail,text);
-   if(note.assets?.length){const attachments=document.createElement('p');attachments.textContent=note.assets.length+' original attachment'+(note.assets.length===1?'':'s')+' saved with this note.';dialog.append(attachments);}
+   const attachmentCount=note.pendingAttachments||note.assets?.length||0;
+   if(attachmentCount){const attachments=document.createElement('p');attachments.textContent=attachmentCount+' original attachment'+(attachmentCount===1?'':'s')+' saved with this note.';dialog.append(attachments);}
    dialog.append(close);dialog.addEventListener('close',()=>{dialog.remove();if(current())viewNewNote.focus({preventScroll:true});});root.append(dialog);dialog.showModal();return;
   }
   viewNewNoteID=null;

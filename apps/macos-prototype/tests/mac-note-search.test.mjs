@@ -221,3 +221,14 @@ for(const verified of [true,false])test(`Mac oldest fallback requires verified f
  }
  assert.deepEqual(errors,[]);
 });
+
+for(const terminal of [true,false])test(`oldest account boundary retains pending candidates only when included (${terminal})`,async t=>{
+ const remote={id:'remote-early',version:1,text:'Synthetic early account note',captured_at:'2026-01-01T00:00:00Z'};
+ const pending={id:'pending-late',version:0,text:'Synthetic pending device note',createdAt:'2026-12-01T00:00:00Z',pendingSync:true,syncState:'pending'};
+ const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,searchPage:({route,params})=>route.fulfill({json:{records:[remote],sort_scope:params.get('sort')||'newest',next_cursor:terminal?null:'after-early'}})});
+ state.records=[pending,...state.records];await page.evaluate(value=>window.emitSyntheticState(value),state);
+ await page.route('**/api/records/search?*',async route=>{await new Promise(resolve=>setTimeout(resolve,400));return route.fulfill({json:{records:[remote],sort_scope:'oldest',revision:state.recordsRevision,next_offset:null}});});
+ await page.getByRole('button',{name:'Tormie, filter notes',exact:true}).click();await page.getByRole('combobox',{name:'Note order'}).selectOption('oldest');await page.keyboard.press('Meta+k');
+ const panel=page.getByRole('region',{name:'Search notes',exact:true});await panel.getByRole('button',{name:/Synthetic early account note/}).waitFor();await page.waitForTimeout(500);
+ assert.equal(await panel.getByRole('button',{name:/Synthetic pending device note/}).count(),terminal?1:0);assert.deepEqual(errors,[]);
+});

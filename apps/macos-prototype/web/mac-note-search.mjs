@@ -148,7 +148,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
       storedHistory = {queries:historyItems(value.queries),opened:historyItems(value.opened)};
       if (live() && !historyVersion) {history=storedHistory;render();}
     });
-    let filter, cached = [], loaded = new Map(), recentNotes = new Map();
+    let filter, cached = [], pendingCandidates=[], loaded = new Map(), recentNotes = new Map();
     let cursor = null, seen = new Set(), source, busy = false, failed = false, deviceOnly = false, remoteReady = false;
     let localCount = 60;
     const live = () => session===current && owner===getOwner() && !lifetime.signal.aborted;
@@ -185,7 +185,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
 
     function mergedRows() {
       const combined = new Map(loaded);
-      for (const note of cached) {
+      for (const note of [...cached,...(remoteReady?pendingCandidates:[])]) {
         if (remoteReady && !pending(note)) continue;
         const previous = combined.get(note.id)?.note;
         if (!previous || pending(note) || previous.version<note.version) {
@@ -300,6 +300,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
       seen = new Set();
       loaded = new Map();
       cached = [];
+      pendingCandidates=[];
       localCount = 60;
       deviceOnly = failed = busy = remoteReady = false;
       source = account?'remote':'local';
@@ -311,7 +312,9 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
       };
       if (!idle() && filter) {
         // A snapshot contains only the recent tail, so it cannot preview oldest pagination.
-        cached = range.sort==='oldest'?[]:searchRecords(getCached().filter(note=>!note.remoteDeleted || pending(note)),filter);
+        const snapshot=getCached().filter(note=>!note.remoteDeleted || pending(note));
+        cached = range.sort==='oldest'?[]:searchRecords(snapshot,filter);
+        pendingCandidates=range.sort==='oldest'?searchRecords(snapshot.filter(pending),filter):[];
         busy = true;
         if (source==='local') void load(source);
         else {

@@ -191,5 +191,7 @@ test('oldest pending capture opens a same-device receipt without clearing scope'
  await page.evaluate(()=>window.pendingOrderNotes.saved({id:'pending',version:1,text:'Synthetic device original',captured_at:'2026-12-01T00:00:00Z',pendingSync:true,assets:[]},{scope:'device',capture:true}));
  await area.getByRole('button',{name:'View note',exact:true}).click();const receipt=area.getByRole('dialog',{name:'Saved on this device'});await receipt.getByText('Synthetic device original',{exact:true}).waitFor();
  assert.match(await area.locator('[data-note-filter-status]').textContent(),/Oldest first/);await receipt.getByRole('button',{name:'Close',exact:true}).click();assert.equal(await area.getByRole('button',{name:'View note',exact:true}).isVisible(),true);
+ await page.evaluate(()=>window.pendingOrderNotes.saved({id:'pending-attachment',version:0,text:'',captured_at:'2026-12-01T00:00:00Z',pendingSync:true,pendingAttachments:2,pendingFailure:true,assets:[]},{scope:'device',capture:true}));
+ await area.getByRole('button',{name:'View note',exact:true}).click();await receipt.getByText('2 original attachments saved with this note.',{exact:true}).waitFor();await receipt.getByText(/Sync needs another attempt/).waitFor();await receipt.getByRole('button',{name:'Close',exact:true}).click();
  await page.evaluate(()=>{window.pendingOrderNotes.dispose();document.getElementById('pending-order-harness').remove();});
 });
