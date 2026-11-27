@@ -1,4 +1,5 @@
 import {createRecordTrash} from './record-trash.mjs';
+import {openingScreen} from './opening-screen.mjs';
 import {workTarget} from './workspace-conversations.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
 import { recordingMimeType } from './capture-media.mjs';
@@ -182,7 +183,8 @@ async function clearTagFilter() {
 }
 
 document.body.className = 'connected-app';
-document.body.innerHTML = `<div id="application" class="app-loading" role="status">Opening Tormie…</div><div id="liveNotice" class="toast" role="status" hidden></div><dialog id="accountDialog" aria-labelledby="dialogTitle"><div class="dialog-heading"><h2 id="dialogTitle"></h2><button type="button" id="closeDialog" class="quiet-button" aria-label="Close dialog">Close</button></div><div id="dialogBody"></div></dialog>`;
+// Keep the HTML first paint, session check and recovery visually continuous.
+document.body.innerHTML = `<div id="application" class="app-loading">${openingScreen('Opening Tormie…')}</div><div id="liveNotice" class="toast" role="status" hidden></div><dialog id="accountDialog" aria-labelledby="dialogTitle"><div class="dialog-heading"><h2 id="dialogTitle"></h2><button type="button" id="closeDialog" class="quiet-button" aria-label="Close dialog">Close</button></div><div id="dialogBody"></div></dialog>`;
 $('#closeDialog').onclick = () => { dialogRevision++; motion.closeDialog($('#accountDialog')); };
 $('#accountDialog').addEventListener('close', () => { if ($('#accountDialog').open) return; dialogRevision++; dialogURLs.forEach(URL.revokeObjectURL); dialogURLs = []; });
 
@@ -453,7 +455,7 @@ async function boot() {
   bootNeedsRetry = false;
   if (application.classList.contains('app-loading')) {
     application.removeAttribute('role');
-    application.innerHTML = '<span data-sign-in-status role="status">Checking your sign-in…</span><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie">Cancel</button>';
+    application.innerHTML = openingScreen('Checking your sign-in…', '<button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie">Cancel</button>');
   }
   const status = $('#application [data-sign-in-status]');
   const slowTimer = setTimeout(() => {
@@ -549,7 +551,7 @@ function bootRecovery(message) {
   const application = $('#application');
   application.className = 'app-loading';
   application.removeAttribute('aria-busy');
-  application.innerHTML = `<main><p role="alert">${esc(message)}</p><button id="retryBoot" class="solid-button" type="button">Try again</button><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie" hidden>Cancel</button></main>`;
+  application.innerHTML = openingScreen(message, '<button id="retryBoot" class="solid-button" type="button">Try again</button><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie" hidden>Cancel</button>', { failed: true });
   $('#retryBoot').onclick = boot;
 }
 async function openSession(result) {
