@@ -1,27 +1,28 @@
 import {compareRecordOrder,hasSortScope} from './record-order.mjs';
 const identityKey = value => value ? JSON.stringify([value.origin,value.userId,value.generation,value.workspaceKey]) : '';
-const scopeKey = (query,tag,from='',before='',sort='newest') => JSON.stringify([query,tag,from,before,sort]);
+export const desktopScopeKey = ({query,tag,from,before,sort='newest'}) => JSON.stringify([query,tag,from,before,sort]);
+export const isUnfilteredDesktopScope = ({query,tag,from,before}) => !query&&!tag&&!from&&!before;
 const knownOutsideTag = (state,record) => !!state.tag&&Array.isArray(record.tags)&&
  !record.tags.some(tag=>tag===state.tag||tag.startsWith(state.tag+'/'));
 
 const capturedAt = record => record?.captured_at||record?.created_at||'';
-
+function knownOutsideCaptureRange({from,before},record){
+ if(!from&&!before)return false;
+ const captured=Date.parse(capturedAt(record));
+ return !!((from&&captured<Date.parse(from))||(before&&captured>=Date.parse(before)));
+}
 export function hasCaptureScope(result,{from,before}){
  return !(from||before)||(result.capture_scope?.from===(from||null)&&result.capture_scope?.before===(before||null));
 }
-const outsideDates=(state,record)=>{
- const stamp=Date.parse(capturedAt(record));
- return !!(state.from&&stamp<Date.parse(state.from)||state.before&&stamp>=Date.parse(state.before));
-};
 
 function applyRecord(state,record,insert){
  const existing=state.records.find(note=>note.id===record.id);
  if(existing&&existing.version>record.version)return;
- if(knownOutsideTag(state,record)||outsideDates(state,record)){
+ if(knownOutsideTag(state,record)||knownOutsideCaptureRange(state,record)){
   state.records=state.records.filter(note=>note.id!==record.id);
  }else if(existing){
   state.records=mergeDesktopRecords(state.records,state.records.map(note=>note.id===record.id?record:note));
- }else if(insert&&!state.query&&!state.tag&&!state.from&&!state.before){
+ }else if(insert&&isUnfilteredDesktopScope(state)){
   if(state.sort==='oldest'&&(!state.pages||state.hasMore&&compareRecordOrder(record,state.records.at(-1),state.sort)>0))return;
   const index=state.records.findIndex(note=>!capturedAt(note)||!capturedAt(record)||compareRecordOrder(record,note,state.sort)<0);
   if(index===-1)state.records=[...state.records,record];
@@ -29,7 +30,7 @@ function applyRecord(state,record,insert){
 
  }
 }
-const empty = (query='',tag='',from='',before='',sort='newest') => ({
+const empty = ({query='',tag='',from='',before='',sort='newest'}={}) => ({
  records:[], query, tag, from, before, sort, cursor:null, hasMore:false, total:null, loading:false,
  requestKind:null, error:'', failedAppend:false, pages:0, cached:false, attemptedAt:null,
 });
@@ -59,20 +60,21 @@ export class DesktopFeed{
  current(serial,owner){
   return !this.disposed&&serial===this.serial&&owner===this.owner&&owner===identityKey(this.getIdentity());
  }
- async open({query='',tag='',from='',before='',sort='newest'}={}){
+ async open(filters={}, {retainScope}={}){
   this.abort?.abort();
   this.serial++;
   const owner=identityKey(this.getIdentity());
   if(owner!==this.owner){this.scopes.clear();this.confirmedCaptures.clear();this.refreshQueued=false;}
   else if(this.state.pages){
-   const key=scopeKey(this.state.query,this.state.tag,this.state.from,this.state.before,this.state.sort);
+   const key=desktopScopeKey(this.state);
    this.scopes.delete(key);
    this.scopes.set(key,{...this.state,loading:false,requestKind:null});
-   if(this.scopes.size>6)this.scopes.delete(this.scopes.keys().next().value);
+   if(this.scopes.size>6)this.scopes.delete([...this.scopes.keys()].find(key=>key!==retainScope));
   }
   this.owner=owner;
-  this.state=this.scopes.get(scopeKey(query,tag,from,before,sort))||empty(query,tag,from,before,sort);
-  this.scopes.delete(scopeKey(query,tag,from,before,sort));
+  const initial=empty(filters),key=desktopScopeKey(initial);
+  this.state=this.scopes.get(key)||initial;
+  this.scopes.delete(key);
   await this.load(this.state.pages?'refresh':'initial',{quiet:!!this.state.pages});
  }
  async next({retry=false}={}){
@@ -101,7 +103,8 @@ export class DesktopFeed{
   this.state.requestKind=kind;
   if(!quiet){this.state.error='';this.state.failedAppend=false;}
   this.emit();
-  const scope={query:this.state.query,tag:this.state.tag,from:this.state.from,before:this.state.before,sort:this.state.sort,cursor:append?this.state.cursor:null,signal:abort.signal,identity};
+  const {query,tag,from,before,sort}=this.state;
+  const scope={query,tag,sort,...(from?{from}:{}),...(before?{before}:{}),cursor:append?this.state.cursor:null,signal:abort.signal,identity};
   const read=async cursor=>{
    const result=await this.read({...scope,cursor});
    if(scope.tag&&result.tag_scope!==scope.tag)throw Error('The service did not confirm this tag scope.');
@@ -139,7 +142,7 @@ export class DesktopFeed{
     if(write)applyRecord(this.state,write.record,write.insert);
     else this.state.records=this.state.records.filter(note=>note.id!==id);
    }
-   if(!scope.query&&!scope.tag&&!scope.from&&!scope.before){
+   if(isUnfilteredDesktopScope(scope)){
     const returned=new Set(incoming.map(record=>record.id));
     for(const [id,record] of this.confirmedCaptures){
      if(cached){

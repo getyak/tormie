@@ -23,7 +23,7 @@ export function createMacDeviceRequest({getIdentity}) {
 // The native cache remains a host-owned, explicitly labelled read fallback.
 export function createMacNoteReader({getIdentity,request}) {
  return async ({query='',tag='',from='',before='',sort='newest',cursor=null,signal,identity=getIdentity()})=>{
-  const params=new URLSearchParams({q:query,limit:'50',sort});if(tag)params.set('tag',tag);if(cursor)params.set('cursor',cursor);
+  const params=new URLSearchParams({limit:'50',sort});if(query){params.set('q',query);params.set('match','keywords');}if(tag)params.set('tag',tag);if(cursor)params.set('cursor',cursor);
   if(from)params.set('captured_from',from);
   if(before)params.set('captured_before',before);
   if(!cursor?.startsWith('device:')){
@@ -37,7 +37,7 @@ export function createMacNoteReader({getIdentity,request}) {
   }
   let offset=0,revision;
   if(cursor){let scope;try{scope=JSON.parse(decodeURIComponent(cursor.slice(7)));}catch{throw changed();}if(scope.query!==query||scope.tag!==tag||scope.from!==from||scope.before!==before||(scope.sort||'newest')!==sort||!Number.isSafeInteger(scope.offset))throw changed();({offset,revision}=scope);}
-  const local=new URLSearchParams({offset:String(offset),q:query,sort});if(tag)local.set('tag',tag);
+  const local=new URLSearchParams({offset:String(offset),q:query,match:'keywords',sort});if(tag)local.set('tag',tag);
   if(from)local.set('captured_from',from);
   if(before)local.set('captured_before',before);
   const result=await hostRequest('/api/records/page?'+local,{identity,getIdentity,signal});if(revision!==undefined&&revision!==result.revision)throw Object.assign(new Error('Cached notes changed. Refresh before continuing.'),{status:409});

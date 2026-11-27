@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DesktopFeed} from '../../apps/web/desktop-feed.mjs';
+import {DesktopFeed,desktopScopeKey} from '../../apps/web/desktop-feed.mjs';
 
 const owner={origin:'https://example.test',userId:'10000000-0000-4000-8000-000000000001',generation:1};
 const note=(id,version=1)=>({id,text:'Synthetic '+id,version,kind:'text'});
@@ -71,6 +71,20 @@ test('background refresh leaves the retry and records of a failed continuation i
  assert.equal(feed.snapshot().failedAppend, true);
  assert.equal(feed.snapshot().error, 'Older page unavailable');
  assert.equal(feed.snapshot().records[0].id, 'first');
+});
+
+test('clearing a long keyword search restores the loaded tag and date scope', async () => {
+ const filters={tag:'#Trip',from:'2026-11-01T00:00:00.000Z',before:'2026-12-01T00:00:00.000Z'};
+ const retainScope=desktopScopeKey({...filters,query:''});
+ const feed=new DesktopFeed({getIdentity:()=>owner,read:async({query,tag,from,before,cursor})=>({
+  records:[note(query||(cursor?'earlier':'head'))],
+  next_cursor:query||cursor?null:'earlier',tag_scope:tag,capture_scope:{from,before},
+ })});
+ await feed.open(filters);
+ await feed.next();
+ for(let index=0;index<8;index++)await feed.open({...filters,query:'search '+index},{retainScope});
+ await feed.open(filters,{retainScope});
+ assert.deepEqual(feed.snapshot().records.map(record=>record.id),['head','earlier']);
 });
 
 test('a list response in flight at save time cannot remove its newly confirmed card', async () => {

@@ -83,8 +83,16 @@ test('a desktop note reply opens with its source and returns directly to the sam
  const result=feed.locator('[data-desktop-work="'+runID+'"]');
  await feed.locator('[data-record="'+record.id+'"]').scrollIntoViewIfNeeded();
  await result.scrollIntoViewIfNeeded();
- const scroll=await feed.evaluate(node=>node.scrollTop);
+ await feed.evaluate(node=>{
+  node.addEventListener('click',()=>{
+   const top=node.getBoundingClientRect().top;
+   const anchor=[...node.querySelectorAll('[data-record]')].find(card=>card.getBoundingClientRect().bottom>top);
+   node.replyReadingPosition={id:anchor.dataset.record,offset:anchor.getBoundingClientRect().top-top,scrollTop:node.scrollTop};
+  },{capture:true,once:true});
+ });
  await result.click();
+ const openingPosition=await feed.evaluate(node=>node.replyReadingPosition);
+ assert.ok(openingPosition.scrollTop>0);
  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
  await pane.getByText('Loading reply…',{exact:true}).waitFor();
  await started;
@@ -100,9 +108,14 @@ test('a desktop note reply opens with its source and returns directly to the sam
  await refresh.click();
  await pane.getByRole('heading',{name:'Reply from Tormie',exact:true}).waitFor();
  await pane.getByText('Synthetic completed reply',{exact:true}).waitFor();
+ await feed.evaluate(node=>{node.scrollTop=0;});
  await pane.getByRole('button',{name:'Back to note',exact:true}).click();
  await pane.waitFor({state:'hidden'});
- assert.equal(await feed.evaluate(node=>node.scrollTop),scroll);
+ await page.waitForFunction(({id,offset})=>{
+  const node=document.querySelector('#saved-notes');
+  const anchor=node?.querySelector('[data-record="'+CSS.escape(id)+'"]');
+  return anchor&&Math.abs(anchor.getBoundingClientRect().top-node.getBoundingClientRect().top-offset)<=1;
+ },openingPosition);
  assert.equal(await result.evaluate(button=>document.activeElement===button),true);
  await result.click();
  const draft=page.getByRole('textbox',{name:'New record',exact:true});
@@ -898,4 +911,42 @@ test('AI previews handle truncated citations, table cell boundaries and bounded 
  const cut=page.locator('[data-desktop-work="cut"] p');await cut.waitFor();assert.equal(await cut.innerText(),'Before saved note…');
  assert.equal(await page.locator('[data-desktop-work="table"] p').innerText(),'First Second walk then rest');
  const local=await page.locator('[data-desktop-work="local"] p').innerText();assert.ok(local.length<=401&&local.endsWith('…'));
+});
+
+test('double-clicking rendered code edits the exact note while capture and explicit save stay independent',async t=>{
+ const {page,records,calls}=await current(t,{count:1});
+ const note=records[0],original='Synthetic paragraph with `inline code`.\n\n```text\nSynthetic code block\n```';
+ note.text=original;
+ await page.reload();
+ const capture=await sourceInput(page);
+ await capture.fill('Synthetic separate capture draft');
+ const card=page.locator('[data-record="'+note.id+'"]');
+ for(const selector of ['p code','pre code']){
+  await card.locator(selector).click();
+  assert.equal(await card.getByRole('textbox',{name:'Edit note',exact:true}).count(),0);
+  await card.locator(selector).dblclick();
+  const edit=card.getByRole('textbox',{name:'Edit note',exact:true});
+  await edit.waitFor();
+  assert.equal(await edit.inputValue(),original);
+  await edit.fill(original+'\nSynthetic cancelled edit');
+  await edit.press('Escape');
+  await card.locator(selector).waitFor();
+  assert.equal(note.text,original);
+  assert.equal(note.version,1);
+ }
+ // The shared route owns this gesture inside the Mac host as well. Its legacy
+ // document handler must not create a second, invisible local editor.
+ await page.evaluate(()=>{window.unhandledNoteDoubleClicks=0;document.addEventListener('dblclick',()=>window.unhandledNoteDoubleClicks++);});
+ await card.locator('pre code').dblclick();
+ const edit=card.getByRole('textbox',{name:'Edit note',exact:true});
+ await edit.waitFor();
+ assert.equal(await page.evaluate(()=>window.unhandledNoteDoubleClicks),0);
+ const changed=original+'\nSynthetic saved edit 中文';
+ await edit.fill(changed);
+ await edit.press('Meta+Enter');
+ await card.locator('.record-body').waitFor();
+ assert.equal(note.text,changed);
+ assert.equal(note.version,2);
+ assert.equal(calls.filter(call=>call.method==='PATCH'&&call.endpoint==='/records/'+note.id).length,1);
+ assert.equal(await capture.inputValue(),'Synthetic separate capture draft');
 });

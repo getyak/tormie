@@ -53,7 +53,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const {compareRecordOrder}=await import(existsSync(join(here,'web/record-order.mjs'))?'./web/record-order.mjs':'../web/record-order.mjs');
 const searchModelPath = existsSync(join(here,'web/mac-note-search-model.mjs'))
   ? './web/mac-note-search-model.mjs' : '../web/mac-note-search-model.mjs';
-const {recordDate,searchQuery,searchRecords} = await import(searchModelPath);
+const {recordDate,searchQuery,searchRecords,foldCardText,noteFilterTerms} = await import(searchModelPath);
 function recordSort(query){const sort=query.get('sort')??'newest';if(!['newest','oldest'].includes(sort))throw error('Choose newest or oldest record order.');return sort;}
 
 function recordCaptureRange(query){
@@ -738,14 +738,19 @@ async function route(method, path, input, query, context) {
   }
   if (method === 'GET' && path === '/api/records/page') {
     const offset = Math.max(0, Number(query.get('offset')) || 0); const text = (query.get('q') || '').toLowerCase();
-    const tag=query.get('tag'),range=recordCaptureRange(query),sort=recordSort(query);
+    const tag=query.get('tag'),{from,before}=recordCaptureRange(query),sort=recordSort(query);
+    const terms=query.get('match')==='keywords'?noteFilterTerms((query.get('q')||'').slice(0,500)):null;
     const list=orderedRecords(store).filter(record=>{
       const captured=Date.parse(recordDate(record));
-      return (!range.from||captured>=Date.parse(range.from))&&(!range.before||captured<Date.parse(range.before))&&record.text.toLowerCase().includes(text)&&(!tag||cachedRecordHasTag(record,tag));
+      if(from&&!(captured>=Date.parse(from))||before&&!(captured<Date.parse(before)))return false;
+      if(tag&&!cachedRecordHasTag(record,tag))return false;
+      if(!terms)return record.text.toLowerCase().includes(text);
+      const fields=[record.text,record.meta?.transcript?.text,...(record.tags||[])].map(value=>foldCardText(value??''));
+      return terms.every(term=>fields.some(field=>field.includes(term)));
     });
-    if(sort==='oldest')list.sort((a,b)=>Number(b.pinned)-Number(a.pinned)||compareRecordOrder(a,b,sort));
+    if(sort==='oldest')list.sort((a,b)=>Number(Boolean(b.pinned))-Number(Boolean(a.pinned))||compareRecordOrder(a,b,sort));
     return { sort_scope:sort, revision: store.recordsRevision, records: list.slice(offset, offset + 60), nextOffset: offset + 60 < list.length ? offset + 60 : null, total: list.length,
-      ...(range.from||range.before?{capture_scope:range}:{}) };
+      ...(from||before?{capture_scope:{from,before}}:{}) };
   }
   if (method === 'POST' && path === '/api/records/view') {
     const limit = value => Math.max(0, Math.min(10000, Number(value) || 0));

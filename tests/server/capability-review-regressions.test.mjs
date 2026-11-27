@@ -29,3 +29,60 @@ test('selected stats exclude Trash through the saved policy without reading a re
 test('missing legacy schemas remain omitted string-map entries and cannot gain a rediscovered tool after an unrelated edit',async t=>{const f=fixture(t);f.store.db.prepare('UPDATE agent_connections SET tools=? WHERE id=?').run('[]',a);f.store.db.prepare('INSERT INTO connection_grants(connection_id,user_id,agent_id,enabled,tools,auto_approved_tools,revision,legacy_full) VALUES(?,?,?,1,?,?,0,0)').run(a,f.user,'tormie',JSON.stringify(['search']),'[]');const legacy=f.library.getAgent(f.user,'tormie').setup.connections.find(c=>c.id===a);assert.deepEqual(legacy.schemaHashes,{});assert.deepEqual(legacy.tools,['search']);await f.mutate('cards');f.store.db.prepare('UPDATE agent_connections SET tools=?,generation=generation+1 WHERE id=?').run(JSON.stringify([tool('number')]),a);assert.equal(f.connections.toolPolicy(f.user,'tormie',a,'search').enabled,false);assert.deepEqual(f.library.getAgent(f.user,'tormie').setup.connections.find(c=>c.id===a).schemaHashes,{});});
 
 test('legacy stored schema objects retain their exact hash before the first unified setup review',async t=>{const f=fixture(t);f.store.db.prepare('INSERT INTO connection_grants(connection_id,user_id,agent_id,enabled,tools,auto_approved_tools,revision,legacy_full) VALUES(?,?,?,1,?,?,0,0)').run(a,f.user,'tormie',JSON.stringify([tool('string')]),'[]');const oldHash=f.library.getAgent(f.user,'tormie').setup.connections.find(c=>c.id===a).schemaHashes.search;f.store.db.prepare('UPDATE agent_connections SET tools=?,generation=generation+1 WHERE id=?').run(JSON.stringify([tool('number')]),a);assert.equal(f.connections.toolPolicy(f.user,'tormie',a,'search').enabled,false);await f.mutate('cards');assert.equal(f.library.getAgent(f.user,'tormie').setup.connections.find(c=>c.id===a).schemaHashes.search,oldHash);assert.equal(f.connections.toolPolicy(f.user,'tormie',a,'search').enabled,false);});
+
+test('previously reviewed first-party searches survive a documentation-only schema update', t => {
+ const f=fixture(t);
+ const current=f.reviewed({...empty(),connections:[{id:'tormie-cards',tools:['tormie_notes_search'],scope:'library'}]});
+ f.library.saveWorkspace(f.user,{expected_revision:0,setup:current});
+ f.library.saveAgent(f.user,'tormie',{mode:'workspace',expected_revision:0,expected_workspace_revision:1});
+ const previous=structuredClone(current);
+ previous.connections[0].schemaHashes.tormie_notes_search='24ed892cfff10d603d974f283403b9728f9a1a97540776cf43293c4511ce274c';
+ f.store.db.prepare('UPDATE workspace_capability_setup SET setup=? WHERE user_id=?').run(JSON.stringify(previous),f.user);
+ assert.equal(f.library.getAgent(f.user,'tormie').manifest.connections[0].tools[0].name,'tormie_notes_search');
+ assert.deepEqual(f.library.getWorkspace(f.user).setup.connections[0].schemaHashes,current.connections[0].schemaHashes);
+ previous.connections[0].schemaHashes.tormie_notes_search='a'.repeat(64);
+ f.store.db.prepare('UPDATE workspace_capability_setup SET setup=? WHERE user_id=?').run(JSON.stringify(previous),f.user);
+ assert.deepEqual(f.library.getAgent(f.user,'tormie').manifest.connections[0].tools,[]);
+});
+
+for (const stream of [false,true]) test('granted parallel note searches share a model round and bound evidence ('+(stream?'SSE':'JSON')+')',async t=>{
+ const {RunService}=await import('../../server/runs.mjs');
+ const f=fixture(t),terms=['alpha','bravo','charlie'],bodies=[];
+ for(const term of terms)for(let index=0;index<12;index++)
+  f.store.createRecord(f.user,{text:`Synthetic ${term} ${index} `+' with bounded evidence and original context.'.repeat(40)},term+index);
+ f.cards.save(f.user,'tormie',{expected_generation:0,enabled:true,tools:['tormie_notes_search'],scope:{kind:'library'}},'enable-notes-search');
+ let active=0,release;
+ const gate=new Promise(resolve=>release=resolve),invoke=f.cards.invokeTool.bind(f.cards);
+ f.cards.invokeTool=async input=>{
+  active++;
+  if(active===3)release();
+  await Promise.race([gate,new Promise(resolve=>setTimeout(resolve,500))]);
+  return invoke(input);
+ };
+ const call=(name,args,id)=>({id,type:'function',function:{name,arguments:JSON.stringify(args)}});
+ const service=new RunService({store:f.store,agents:f.agents,connections:f.connections,cardTools:f.cards,conversationTools:f.history,capabilities:f.library,
+  config:{ai:{enabled:true,key:'synthetic',base_url:'https://synthetic.invalid',model:'synthetic',input_budget:24000,output_tokens:128,timeout_ms:6000}},
+  fetchImpl:async(_url,options)=>{
+   const body=JSON.parse(options.body);bodies.push(body);
+   const n=body.messages.filter(m=>m.role==='tool').length;
+   const calls=n===0?[call('search_tools',{query:'tormie_notes_search'},'discovery')]:n===1?terms.map(term=>call('tormie_notes_search',{query:term,mode:'hybrid'},term)):null;
+   if(!stream||!calls)return Response.json({choices:[{finish_reason:calls?'tool_calls':'stop',message:calls?{tool_calls:calls}:{content:'I found separate notes for the three subjects.'}}]});
+   const chunk=(choice)=>'data: '+JSON.stringify({choices:[choice]})+'\n\n';
+   return new Response(chunk({delta:{tool_calls:calls.map((item,index)=>({...item,index}))}})+
+    chunk({delta:{},finish_reason:'tool_calls'})+'data: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}});
+  }});
+ try {
+  const message=f.store.createMessage(f.user,{text:'Compare independent subjects. '+'Background '.repeat(300)},'parallel-message');
+  const run=service.insert(f.user,{kind:'conversation',message_id:message.id,tools_authorized:true,tool_session_hash:f.store.authenticate(f.store.issueSession(f.user).token).hash});
+  f.store.db.prepare("UPDATE runs SET status='running',lease='parallel-search' WHERE id=?").run(run.id);
+  await service.execute(service.owned(f.user,run.id),new AbortController());
+  const done=service.get(f.user,run.id);
+  assert.equal(done.status,'complete',JSON.stringify(done.error));
+  assert.equal(bodies.length,3);
+  assert.equal(bodies[1].parallel_tool_calls,true);
+  assert.equal(active,3);
+  assert.equal(done.tool_requests.length,3);
+  assert.ok(done.tool_requests.every(request=>request.status==='complete'&&request.result.items.length&&Buffer.byteLength(JSON.stringify(request.result))<=3000));
+  assert.deepEqual(bodies[2].messages.filter(m=>m.role==='tool').slice(1).map(m=>m.tool_call_id).sort(),[...terms].sort());
+ }finally{await service.close();}
+});
