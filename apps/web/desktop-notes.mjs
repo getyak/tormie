@@ -607,7 +607,15 @@ export function createDesktopNotes({root,searchRoot,getDraftRoot=()=>null,host,o
   if(button&&current())inline.removeSavedImage(button.closest('[data-record]').dataset.record,button.dataset.removeSavedImage);
  });
  root.addEventListener('click',handleDraftAction);
- root.addEventListener('dblclick',event=>{if(event.target.closest('button,a,input,textarea,code,pre,.voice-player'))return;const id=event.target.closest('[data-record]')?.dataset.record;if(id&&record(id)?.version>0){recoveryOpen=null;inline.start(record(id));}});
+ root.addEventListener('dblclick',event=>{
+  if(!current()||event.target.closest('button,a,input,textarea,[contenteditable],audio,video,.voice-player'))return;
+  const id=event.target.closest('[data-record]')?.dataset.record,note=id&&record(id);
+  if(!note||!(note.version>0))return;
+  // Rendered code is note text. Keep this accepted gesture in the shared
+  // editor rather than bubbling into the Mac host's legacy local editor.
+  event.preventDefault();event.stopPropagation();
+  recoveryOpen=null;void inline.start(note);
+ });
  root.addEventListener('compositionstart',()=>composing=true);root.addEventListener('compositionend',()=>{composing=false;if(pendingRender){pendingRender=false;render();}});
  viewNewNote.onclick=async()=>{
   const id=viewNewNoteID,note=id&&(record(id)||(newCapture?.id===id?newCapture:null));
