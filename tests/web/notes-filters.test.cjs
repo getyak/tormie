@@ -30,7 +30,7 @@ for(const width of [1440,390])test(`title date, tag and keyword search scopes in
  const trigger=page.getByRole('button',{name:'Tormie, filter notes',exact:true});
  const panel=page.getByRole('dialog',{name:'Filter notes',exact:true});
  const editor=page.getByRole('textbox',{name:'New record',exact:true});
- const search=page.getByRole('searchbox',{name:'Search your records'});
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
  const cards=page.locator('#saved-notes [data-record]');
  await editor.fill('Synthetic retained draft.');await editor.evaluate(node=>window.keptFilterEditor=node);
  await search.fill('travel');await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===3);
@@ -108,7 +108,7 @@ for (const width of [600, 390]) {
     assert.equal(await trigger.evaluate(node=>node===document.activeElement),true);
     await trigger.press('Space');
     await panel.waitFor();
-    const search=page.getByRole('searchbox',{name:'Search your records'});
+    const search=page.getByRole('searchbox',{name:'Search Notes'});
     await search.focus();
     await panel.waitFor({state:'hidden'});
     await trigger.click();

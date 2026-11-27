@@ -1809,7 +1809,14 @@ document.addEventListener('keydown', event => {
     if(event.key==='Enter'&&!event.repeat&&!event.shiftKey&&!event.altKey&&!event.metaKey&&!event.ctrlKey&&candidates[app.mentionIndex]){event.preventDefault();chooseMention(candidates[app.mentionIndex].id,app.mentionQuery.composer);return;}
   }
   if(event.target.id==='reply'&&replyKeyboard.keyDown(event))return;
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); const focusSearch=()=>{if(commonDesktop){void commonDesktop.focusSearch().catch(error=>toast(error.message));return;}if(app.page!=='records'){app.page='records';render();}if(usesHeaderSearch())openLocalSearch();else $('#search')?.focus();}; if(app.quickNote) void changeWindow('expand').then(focusSearch); else focusSearch(); return; }
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    // The account desktop owns its Notes shortcut, including refusals in Ask AI.
+    if(commonDesktop||event.repeat||event.altKey||event.shiftKey||event.metaKey&&event.ctrlKey||app.page!=='records'||app.modal||event.target.closest('dialog,[role=dialog],[role=menu],#reply,.discussion-pane'))return;
+    event.preventDefault();
+    const focusSearch=()=>{if(usesHeaderSearch())openLocalSearch();else $('#search')?.focus();};
+    if(app.quickNote)void changeWindow('expand').then(focusSearch);else focusSearch();
+    return;
+  }
   if(event.key==='Escape'&&!app.modal){const menu=document.querySelector('.discussion-actions[open]');if(menu){event.preventDefault();menu.open=false;menu.querySelector('summary')?.focus();return;}}
   if (event.key === 'Escape' && app.modal) { event.preventDefault(); closeModal(); return; }
   if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
