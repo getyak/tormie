@@ -37,20 +37,61 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
  const more=web?document.createElement('details'):null;
  const secondaryMedia=web?document.createElement('div'):null;
  const formatting=web?document.createElement('div'):tools;
+ const moreEvents=new AbortController();
+ let moreObserver;
  if(more){
   more.className='capture-more-tools';
   more.innerHTML='<summary>More tools</summary>';
   const panel=document.createElement('div');
   panel.className='capture-more-panel';
+  panel.popover='manual';
   secondaryMedia.className='capture-secondary-media';
   panel.append(formatting,secondaryMedia);
   more.append(panel);
   tools.append(mediaTools,more);
-  more.addEventListener('keydown',event=>{
-   if(!more.open||event.key!=='Escape'||event.isComposing)return;
-   event.preventDefault();event.stopPropagation();
-   more.open=false;more.querySelector('summary').focus({preventScroll:true});
+  const summary=more.querySelector('summary');
+  // The pinned capture dock scrolls and clips its contents. The top layer
+  // escapes that clip while retaining the disclosure's DOM and tab order.
+  function positionTools(){
+   if(!panel.matches(':popover-open'))return;
+   const view=window.visualViewport,margin=8,gap=4;
+   const left=(view?.offsetLeft||0)+margin,top=(view?.offsetTop||0)+margin;
+   const right=left+(view?.width||innerWidth)-margin*2,bottom=top+(view?.height||innerHeight)-margin*2;
+   panel.style.maxWidth=Math.max(0,right-left)+'px';
+   panel.style.maxHeight=Math.max(0,bottom-top)+'px';
+   const anchor=summary.getBoundingClientRect(),box=panel.getBoundingClientRect();
+   const below=anchor.bottom+gap;
+   panel.style.left=Math.max(left,Math.min(anchor.left,right-box.width))+'px';
+   panel.style.top=Math.max(top,Math.min(below+box.height<=bottom?below:anchor.top-gap-box.height,bottom-box.height))+'px';
+  }
+  function syncTools(){
+   if(disposed||!more.isConnected)return;
+   if(more.open){
+    if(!panel.matches(':popover-open'))panel.showPopover();
+    positionTools();
+   }else if(panel.matches(':popover-open'))panel.hidePopover();
+  }
+  summary.addEventListener('click',event=>{
+   event.preventDefault();more.open=!more.open;syncTools();
   });
+  more.addEventListener('toggle',syncTools);
+  document.addEventListener('pointerdown',event=>{
+   if(more.open&&!more.contains(event.target)){more.open=false;syncTools();}
+  },{signal:moreEvents.signal});
+  document.addEventListener('keydown',event=>{
+   if(event.defaultPrevented||!more.open||event.key!=='Escape'||event.isComposing||document.querySelector('dialog[open]'))return;
+   event.preventDefault();event.stopPropagation();
+   more.open=false;syncTools();summary.focus({preventScroll:true});
+  },{signal:moreEvents.signal});
+  panel.addEventListener('beforetoggle',event=>{
+   if(event.newState==='closed')more.open=false;
+  });
+  window.addEventListener('resize',positionTools,{signal:moreEvents.signal});
+  document.addEventListener('scroll',positionTools,{capture:true,signal:moreEvents.signal});
+  window.visualViewport?.addEventListener('resize',positionTools,{signal:moreEvents.signal});
+  window.visualViewport?.addEventListener('scroll',positionTools,{signal:moreEvents.signal});
+  moreObserver=new ResizeObserver(positionTools);
+  moreObserver.observe(panel);moreObserver.observe(summary);
  }
 
  const picker=document.createElement('div');picker.className='mention-anchor';slot.after(picker);
@@ -338,5 +379,5 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
  return {setAgents,ready:initialization,focus:()=>editor.focus(),flush:()=>delivery.flush().catch(error=>announce(error.message)),
   canRestart:updateReady,prepareForRestart,
   async prepareClose(){await initialization;if(mediaState.recording||mediaState.pendingPermission)await media.stopRecording();await media.settle();await writes;},
-  dispose(){disposed=true;unsubscribePreference();if(!capturePreferences)preferences.dispose();recoveryEvents.abort();recoveryRoot.remove();unbind();delivery.dispose();media.dispose();editor.dispose();root.replaceChildren();}};
+  dispose(){disposed=true;moreEvents.abort();moreObserver?.disconnect();unsubscribePreference();if(!capturePreferences)preferences.dispose();recoveryEvents.abort();recoveryRoot.remove();unbind();delivery.dispose();media.dispose();editor.dispose();root.replaceChildren();}};
 }

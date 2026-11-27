@@ -906,3 +906,41 @@ test('AI previews handle truncated citations, table cell boundaries and bounded 
  assert.equal(await page.locator('[data-desktop-work="table"] p').innerText(),'First Second walk then rest');
  const local=await page.locator('[data-desktop-work="local"] p').innerText();assert.ok(local.length<=401&&local.endsWith('…'));
 });
+
+test('double-clicking rendered code edits the exact note while capture and explicit save stay independent',async t=>{
+ const {page,records,calls}=await current(t,{count:1});
+ const note=records[0],original='Synthetic paragraph with `inline code`.\n\n```text\nSynthetic code block\n```';
+ note.text=original;
+ await page.reload();
+ const capture=await sourceInput(page);
+ await capture.fill('Synthetic separate capture draft');
+ const card=page.locator('[data-record="'+note.id+'"]');
+ for(const selector of ['p code','pre code']){
+  await card.locator(selector).click();
+  assert.equal(await card.getByRole('textbox',{name:'Edit note',exact:true}).count(),0);
+  await card.locator(selector).dblclick();
+  const edit=card.getByRole('textbox',{name:'Edit note',exact:true});
+  await edit.waitFor();
+  assert.equal(await edit.inputValue(),original);
+  await edit.fill(original+'\nSynthetic cancelled edit');
+  await edit.press('Escape');
+  await card.locator(selector).waitFor();
+  assert.equal(note.text,original);
+  assert.equal(note.version,1);
+ }
+ // The shared route owns this gesture inside the Mac host as well. Its legacy
+ // document handler must not create a second, invisible local editor.
+ await page.evaluate(()=>{window.unhandledNoteDoubleClicks=0;document.addEventListener('dblclick',()=>window.unhandledNoteDoubleClicks++);});
+ await card.locator('pre code').dblclick();
+ const edit=card.getByRole('textbox',{name:'Edit note',exact:true});
+ await edit.waitFor();
+ assert.equal(await page.evaluate(()=>window.unhandledNoteDoubleClicks),0);
+ const changed=original+'\nSynthetic saved edit 中文';
+ await edit.fill(changed);
+ await edit.press('Meta+Enter');
+ await card.locator('.record-body').waitFor();
+ assert.equal(note.text,changed);
+ assert.equal(note.version,2);
+ assert.equal(calls.filter(call=>call.method==='PATCH'&&call.endpoint==='/records/'+note.id).length,1);
+ assert.equal(await capture.inputValue(),'Synthetic separate capture draft');
+});
