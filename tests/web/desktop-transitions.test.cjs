@@ -63,7 +63,7 @@ for(const engine of [chromium,webkit]){
   const {conversation:topic}=await response.json();
   app.store.createMessage(user.id,{conversation_id:topic.id,text:'Synthetic previous message'},randomUUID());
   const sidebar=page.locator('#sidebar-nav-conversation');
-  const search=page.getByRole('searchbox',{name:'Search your records'});
+  const search=page.getByRole('searchbox',{name:'Search Notes'});
   const feed=page.getByRole('region',{name:'Saved notes'});
   await search.fill('Synthetic navigation note');
   await feed.getByText('Synthetic navigation note 29',{exact:false}).waitFor();
@@ -89,6 +89,12 @@ for(const engine of [chromium,webkit]){
   await dialog.getByRole('heading',{name:topic.title,exact:true}).waitFor();
   const draft=dialog.locator('.conversation-composer textarea');
   await draft.fill('Synthetic unsent draft 中文');
+  await draft.press('Meta+k');
+  const finder=dialog.getByRole('searchbox',{name:'Search conversations',exact:true});
+  assert.equal(await finder.evaluate(node=>node===document.activeElement),true);
+  assert.equal(await draft.inputValue(),'Synthetic unsent draft 中文');
+  const underlyingSearch=page.locator('.desktop-search-field input[aria-label="Search Notes"]');
+  assert.equal(await underlyingSearch.evaluate(node=>node===document.activeElement),false);
   await page.locator('#sidebar-nav-records').click();
   await feed.waitFor();
   assert.equal(await search.inputValue(),'Synthetic navigation note');
@@ -102,6 +108,23 @@ for(const engine of [chromium,webkit]){
   await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic unsent draft 中文');
   assert.equal(await sidebar.getAttribute('aria-current'),'page');
   assert.deepEqual(writes,[]);
+ });
+
+ test(`${engine.name()}: Notes shortcut leaves the existing note discussion draft focused`,async t=>{
+  const f=await fixture(t,engine);await f.ready();const {page}=f;
+  const capture=page.getByRole('textbox',{name:'New record',exact:true});
+  await capture.fill('Synthetic retained Notes draft.');
+  const card=page.locator('[data-record]').first();await card.hover();
+  await card.getByRole('button',{name:'Note actions',exact:true}).click();
+  await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();
+  const discussion=page.getByRole('dialog',{name:'Note discussion',exact:true});
+  const draft=discussion.locator('.conversation-composer textarea');await draft.waitFor();
+  await draft.fill('Synthetic unsent discussion draft.');await draft.press('Meta+k');
+  assert.equal(await draft.evaluate(node=>node===document.activeElement),true);
+  assert.equal(await draft.inputValue(),'Synthetic unsent discussion draft.');
+  assert.equal(await page.getByRole('searchbox',{name:'Search Notes',exact:true}).evaluate(node=>node===document.activeElement),false);
+  await discussion.getByRole('button',{name:'Back to note',exact:true}).click();
+  assert.equal(await capture.evaluate(node=>node.value??node.textContent),'Synthetic retained Notes draft.');
  });
 
  for(const draftFormat of ['current','legacy'])test(`${engine.name()}: new activity cannot displace a ${draftFormat} unsent daily draft`,async t=>{
