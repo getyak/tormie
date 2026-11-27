@@ -26,29 +26,18 @@ jobs:
       - run: npm ci
       - if: runner.os == 'Linux'
         run: npm run check
-      - name: Verify release tag and pack
+      - name: Verify release tag
         shell: bash
         run: |
           version="$(node -p 'require("./packages/public-cli/package.json").version')"
           if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "cli-v$version" ]]; then
             exit 1
           fi
-          mkdir "$RUNNER_TEMP/cli-package"
-          node scripts/pack-public-cli.mjs "$RUNNER_TEMP/cli-package" > "$RUNNER_TEMP/cli-package/pack.json"
-          cd "$RUNNER_TEMP/cli-package"
-          shasum -a 256 ./*.tgz > SHA256SUMS
       - name: Verify clean installation, exact reads and revocation
         shell: bash
-        run: |
-          prefix="$RUNNER_TEMP/cli-install"
-          npm install --global --prefix "$prefix" --ignore-scripts "$RUNNER_TEMP"/cli-package/*.tgz
-          export PATH="$prefix/bin:$PATH"
-          tormie --version
-          tormie doctor --json
-          TORMIE_TEST_PACKED_CLI_DIR="$prefix/lib/node_modules/@getyak/tormie" \
-            node --test tests/server/cli-knowledge-grant.test.mjs tests/integration/public-cli.test.mjs
+        run: bash scripts/verify-public-cli-candidate.sh "$RUNNER_TEMP/cli-candidate"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: tormie-cli-candidate-${{ matrix.os }}
-          path: ${{ runner.temp }}/cli-package
+          path: ${{ runner.temp }}/cli-candidate/package
           if-no-files-found: error
