@@ -176,7 +176,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  const current=()=>!disposed&&identity()===owner;
  searchRoot.innerHTML=`
   <div class="desktop-search-field">
-   ${icon('search',16)}<input type="search" aria-label="Search your records" aria-keyshortcuts="Meta+K Control+K" maxlength="500" placeholder="Search notes">
+   ${icon('search',16)}<input type="search" aria-label="Search Notes" aria-keyshortcuts="Meta+K Control+K" maxlength="500" placeholder="⌘K" title="Search Notes (⌘K)">
    <button type="button" data-clear-search aria-label="Clear search" title="Clear search" hidden>${icon('close',14)}</button>
   </div>`;
  root.innerHTML=`<section class="desktop-notes-content">

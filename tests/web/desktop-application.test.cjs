@@ -223,7 +223,7 @@ test('live text is explained only after entering the desktop recording flow',asy
 
 test('desktop search exposes its full query and suppresses empty results during a pending read',async t=>{
  const {page}=await current(t,{count:4,viewport:{width:1280,height:800}});
- const search=page.getByRole('searchbox',{name:'Search your records'});
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
  const feed=page.getByRole('region',{name:'Saved notes'});
  await feed.getByText('Synthetic imported note 1.',{exact:true}).waitFor();
  const unfocused=(await search.boundingBox()).width;
@@ -262,7 +262,7 @@ test('desktop search exposes its full query and suppresses empty results during 
 
 test('returning from search restores the previous Notes reading position before revalidation',async t=>{
  const {page}=await current(t,{count:80});
- const search=page.getByRole('searchbox',{name:'Search your records'});
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
  const feed=page.getByRole('region',{name:'Saved notes'});
  await feed.locator('[data-record]').first().waitFor();
  const position=await feed.evaluate(node=>{node.scrollTop=750;return node.scrollTop;});
@@ -366,7 +366,7 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
  assert.equal(await save.isDisabled(),true);
  await draft.fill('Draft kept across resizing and search');
  assert.equal(await save.isEnabled(),true);
- const search=page.getByRole('searchbox',{name:'Search your records'});
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
  const drafts=page.locator('.desktop-other-drafts > summary');
  for(const width of [320,390,820,1440]){
   await page.setViewportSize({width,height:640});
@@ -398,7 +398,7 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
  assert.equal(await find.isVisible(),false);
  assert.equal(await drafts.evaluate(node=>node===document.activeElement),true);
  await page.keyboard.press('Control+k');
- await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search your records');
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
  await search.fill('note 2');
  await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] .record').length===1);
  await page.getByRole('button',{name:'Clear search',exact:true}).click();
