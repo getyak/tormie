@@ -34,6 +34,13 @@ test('real helper card endpoints preserve exact sources, pin all paging, safe sh
  const request=async(path,method='GET',body,owner=account,headers={})=>{const response=await fetch(ready.url+path,{method,headers:{cookie,Origin:ready.url,'Content-Type':'application/json','X-Tormie-Prototype':'1','X-Tormie-Workspace':owner.workspaceKey,'X-Tormie-Epoch':String(owner.generation),...headers},...(body?{body:JSON.stringify(body)}:{})});return {status:response.status,value:await response.json()};};
  const pin=await request('/api/records/'+last.id+'/pin','PUT',{pinned:true,expectedVersion:1});assert.equal(pin.status,200);assert.equal(pin.value.state.records[0].id,last.id);assert.equal(pin.value.pinned,true);
  const page=await request('/api/records/page');assert.equal(page.value.records[0].id,last.id);assert.equal(page.value.records[0].pinned,true);
+
+ const expectedOldest=[last,...local.data.records.slice(0,-1).reverse()];
+ const oldest=[];for(const offset of [0,60,120]){const result=await request('/api/records/page?'+new URLSearchParams({sort:'oldest',offset:String(offset)}));assert.equal(result.value.sort_scope,'oldest');assert.equal(result.value.total,145);oldest.push(...result.value.records);}
+ assert.deepEqual(oldest.map(note=>note.id),expectedOldest.map(note=>note.id));
+ const searchOldest=[];for(const offset of [0,60,120]){const result=await request('/api/records/search?'+new URLSearchParams({q:'Synthetic card',sort:'oldest',offset:String(offset),revision:String(page.value.revision)}));assert.equal(result.status,200);assert.equal(result.value.sort_scope,'oldest');searchOldest.push(...result.value.records);}
+ assert.deepEqual(searchOldest.map(note=>note.id),[...local.data.records].reverse().map(note=>note.id));
+ assert.equal((await request('/api/records/page?sort=sideways')).status,400);
  const dateBefore=new Date(Date.parse(first.createdAt)+1000).toISOString();
  const dated=await request('/api/records/page?'+new URLSearchParams({captured_from:first.createdAt,captured_before:dateBefore,q:'Synthetic card',tag:'#books'}));
  assert.equal(dated.status,200);assert.deepEqual(dated.value.records.map(note=>note.id),[first.id]);

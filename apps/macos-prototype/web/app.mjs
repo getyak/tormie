@@ -336,21 +336,22 @@ function macNoteSearch() {
       getCached:()=>app.state?.records || [],
       getCacheRevision:()=>app.state?.recordsRevision,
       async localPage(filter,cursor,signal) {
-        const params = new URLSearchParams({q:filter.query,tag:filter.tag,kind:filter.kind});
+        const params = new URLSearchParams({q:filter.query,tag:filter.tag,kind:filter.kind,sort:filter.sort||'newest'});
         if (filter.cutoff!==null) params.set('cutoff',String(filter.cutoff));
         if(filter.from)params.set('captured_from',filter.from);
         if(filter.before)params.set('captured_before',filter.before);
         if (cursor) {
-          const {offset,revision} = JSON.parse(cursor);
+          const {offset,revision,sort='newest'} = JSON.parse(cursor);
+          if(sort!==(filter.sort||'newest'))throw Object.assign(new Error('Search order changed.'),{status:409});
           params.set('offset',String(offset));
           params.set('revision',String(revision));
         }
         const page = await api('records/search?'+params,undefined,'GET',{signal});
         return {...page,next_cursor:page.next_offset===null?null:
-          JSON.stringify({offset:page.next_offset,revision:page.revision})};
+          JSON.stringify({offset:page.next_offset,revision:page.revision,sort:filter.sort||'newest'})};
       },
       async remotePage(filter,cursor,signal) {
-        const params = new URLSearchParams({q:filter.query,tag:filter.tag,limit:'60'});
+        const params = new URLSearchParams({q:filter.query,tag:filter.tag,limit:'60',sort:filter.sort||'newest'});
         if(filter.from)params.set('captured_from',filter.from);
         if(filter.before)params.set('captured_before',filter.before);
         if (cursor) params.set('cursor',cursor);

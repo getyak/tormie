@@ -27,3 +27,13 @@ test('Mac date reads verify remote scope and bind fallback cursors to dates',asy
  assert.equal(new URL(remotePath,'http://localhost').searchParams.has('match'),false);
  await assert.rejects(read({from:'2026-10-29T00:00:00.000Z',before,cursor:result.next_cursor}),error=>error.status===409);
 });
+
+test('Mac oldest reads require order confirmation and bind device cursors to order',async t=>{
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1,workspaceKey:'synthetic-order'};
+ const original=globalThis.fetch;t.after(()=>globalThis.fetch=original);let remotePath;const localCalls=[];
+ globalThis.fetch=async path=>{localCalls.push(path);assert.equal(new URL(path,'http://local').searchParams.get('sort'),'oldest');return Response.json({records:[{id:'first'}],sort_scope:'oldest',revision:1,nextOffset:60,total:61});};
+ const read=createMacNoteReader({getIdentity:()=>identity,request:async path=>{remotePath=path;return {records:[{id:'unverified'}]};}});
+ const first=await read({sort:'oldest'});assert.equal(first.cached,true);assert.equal(first.sort_scope,'oldest');assert.equal(new URL(remotePath,'http://local').searchParams.get('sort'),'oldest');
+ await read({sort:'oldest',cursor:first.next_cursor});assert.equal(localCalls.length,2);
+ await assert.rejects(read({cursor:first.next_cursor}),{status:409});
+});
