@@ -50,7 +50,8 @@ for (const width of [1440, 390]) {
     const first = feed.locator('[data-record="' + records[0].id + '"]');
     await first.locator('[data-record-tag]').click();
     await page.waitForFunction(() => document.querySelectorAll('#saved-notes [data-record]').length === 2);
-    await page.getByText('Capture date', { exact: true }).click();
+    const title = page.getByRole('button', { name: 'Tormie, filter notes', exact: true });
+    await title.click();
     const dates = page.locator('.desktop-date-panel');
     await dates.getByLabel('From').fill('2026-10-30');
     await dates.getByLabel('Through').fill('2026-10-30');
@@ -83,8 +84,11 @@ for (const width of [1440, 390]) {
     await find.press('Escape');
     assert.equal(await find.inputValue(), '');
     assert.equal(await editor.evaluate(node => node.value ?? node.textContent), 'Synthetic draft still being written.');
-    await page.getByRole('button', { name: 'Clear tag filter' }).click();
-    await page.locator('.desktop-date-filter > summary').click();
+    await title.click();
+    await dates.getByRole('button', { name: 'Clear tag filter', exact: true }).click();
+    await dates.waitFor({ state: 'hidden' });
+    assert.equal(await title.evaluate(node => node === document.activeElement), true);
+    await title.click();
     await dates.getByRole('button', { name: 'Clear dates' }).click();
     await cards.nth(3).waitFor();
     if (process.env.TORMIE_SEARCH_SCREENSHOTS) await page.screenshot({ path: join(process.env.TORMIE_SEARCH_SCREENSHOTS, `notes-restored-${width}.png`) });

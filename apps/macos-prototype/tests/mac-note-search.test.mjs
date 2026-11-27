@@ -48,7 +48,7 @@ test('Mac account Notes filter the feed and verify dates across cloud and device
   await feed.getByText(/cloud/).waitFor();
   assert.equal(await feed.getByText(/cached/).count(),0);
   cloudMode='older';
-  await page.getByText('Capture date',{exact:true}).click();
+  await page.getByRole('button',{name:'Tormie, filter notes',exact:true}).click();
   await page.locator('.desktop-date-panel').getByLabel('From').fill('2026-11-10');
   await page.locator('.desktop-date-panel').getByRole('button',{name:'Apply'}).click();
   await feed.getByText(/cached/).waitFor();
@@ -155,15 +155,24 @@ test('Short Mac window leaves the editor usable with AI and search results open'
 });
 
 
-test('account title dates filter the feed through verified cache and retain the Mac search entrance',async t=>{
+test('Mac account title dates and inline keywords intersect through verified cache',async t=>{
  let older=false;
  const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,
   searchPage:({route,params,state})=>route.fulfill({json:{records:state.records,tag_scope:null,next_cursor:null,...(!older?{capture_scope:{from:params.get('captured_from'),before:params.get('captured_before')}}:{})}})});
- state.records[1].createdAt='2026-11-09T00:00:00Z';
+ const {from,before,inside,outside}=await page.evaluate(()=>({
+  from:new Date(2026,10,10).toISOString(),before:new Date(2026,10,11).toISOString(),
+  inside:new Date(2026,10,10,12).toISOString(),outside:new Date(2026,10,9,12).toISOString(),
+ }));
+ state.records[0].capturedAt=inside;state.records[0].createdAt=outside;
+ state.records[1].createdAt=outside;
  await page.evaluate(value=>window.emitSyntheticState(value),state);
  await page.route('**/api/records/page?**',route=>{
-  const p=new URL(route.request().url()).searchParams,from=p.get('captured_from'),before=p.get('captured_before');
-  return route.fulfill({json:{revision:state.recordsRevision,records:state.records.filter(note=>(!from||Date.parse(note.createdAt)>=Date.parse(from))&&(!before||Date.parse(note.createdAt)<Date.parse(before))),nextOffset:null,capture_scope:{from,before}}});
+  const p=new URL(route.request().url()).searchParams,query=p.get('q')||'',from=p.get('captured_from'),before=p.get('captured_before');
+  const records=state.records.filter(note=>{
+   const captured=note.capturedAt||note.createdAt;
+   return (!from||captured>=from)&&(!before||captured<before)&&note.text.toLowerCase().includes(query.toLowerCase());
+  });
+  return route.fulfill({json:{revision:state.recordsRevision,records,nextOffset:null,capture_scope:{from,before}}});
  });
  const capture=page.getByRole('textbox',{name:'New record',exact:true});await capture.fill('Synthetic retained Mac date draft.');
  await capture.evaluate(node=>window.keptDateCapture=node);
@@ -178,15 +187,23 @@ test('account title dates filter the feed through verified cache and retain the 
  const box=await menu.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=600&&box.y>=0&&box.y+box.height<=500);
  if(process.env.TORMIE_FILTER_SCREENSHOTS)await page.screenshot({path:process.env.TORMIE_FILTER_SCREENSHOTS+'/mac-date-menu-600.png'});
  await page.keyboard.press('Escape');
- await page.locator('.feed-heading').getByRole('button',{name:'Search notes',exact:true}).waitFor();
- await page.keyboard.press('Meta+k');const panel=page.getByRole('region',{name:'Search notes',exact:true});await panel.waitFor();
- const input=panel.getByRole('searchbox');await input.fill('Synthetic');
- await panel.locator('.mac-search-hit').first().waitFor();
- assert.equal(await panel.locator('.mac-search-hit').count(),1);
- await panel.getByText(/^Notes dates/).waitFor();
- await panel.getByRole('button',{name:'Clear search',exact:true}).click();
- assert.equal(await input.inputValue(),'');await input.press('Escape');
  assert.equal(await trigger.evaluate(node=>node===document.activeElement),true);
+ const input=page.getByRole('searchbox',{name:'Search your records',exact:true});
+ await page.keyboard.press('Meta+k');
+ assert.equal(await input.evaluate(node=>node===document.activeElement),true);
+ const cacheResponse=query=>page.waitForResponse(response=>{
+  const {pathname,searchParams}=new URL(response.url());
+  return pathname==='/api/records/page'&&(searchParams.get('q')||'')===query&&(!query||searchParams.get('match')==='keywords')&&
+   searchParams.get('captured_from')===from&&searchParams.get('captured_before')===before;
+ });
+ let scoped=cacheResponse('current');await input.fill('current');await input.press('Enter');await scoped;
+ await page.getByRole('button',{name:'Ask AI',exact:true}).waitFor();
+ assert.equal(await page.locator('#saved-notes [data-record]').count(),1);
+ scoped=cacheResponse('');await page.getByRole('button',{name:'Clear search',exact:true}).click();await scoped;
+ assert.equal(await input.inputValue(),'');
+ scoped=cacheResponse('current');await input.fill('current');await input.press('Enter');await scoped;
+ scoped=cacheResponse('');await input.press('Escape');await scoped;
+ assert.equal(await input.inputValue(),'');
  assert.match(await page.locator('[data-note-filter-status]').innerText(),/2026-11-10/);
  assert.equal(await page.locator('#saved-notes [data-record]').count(),1);
  await trigger.click();await menu.getByRole('button',{name:'Clear dates',exact:true}).click();

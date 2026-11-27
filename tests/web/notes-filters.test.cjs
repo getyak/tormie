@@ -14,17 +14,19 @@ async function notes(t,{width=1440,height=860}={}){
  await context.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,record_tags:true,ai:false}}}));
  await context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:[]}}));
  await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[]}}));
+ const reads=[];
  await context.route('**/api/v1/records?*',route=>{
   const p=new URL(route.request().url()).searchParams,tag=p.get('tag'),from=p.get('captured_from'),before=p.get('captured_before'),query=(p.get('q')||'').toLowerCase();
+  reads.push(Object.fromEntries(p));
   const found=records.filter(note=>(!query||note.text.toLowerCase().includes(query))&&(!tag||note.tags.some(value=>value===tag||value.startsWith(tag+'/')))&&(!from||note.captured_at>=from)&&(!before||note.captured_at<before));
   return route.fulfill({json:{records:found,total:found.length,tag_scope:tag,capture_scope:{from,before},next_cursor:null}});
  });
  await page.reload();await page.locator('#saved-notes [data-record]').nth(3).waitFor();
- return fixture;
+ return {...fixture,reads};
 }
 
-for(const width of [1440,390])test(`title date, tag and literal search scopes intersect at ${width}px`,async t=>{
- const {page,records,calls}=await notes(t,{width});
+for(const width of [1440,390])test(`title date, tag and keyword search scopes intersect at ${width}px`,async t=>{
+ const {page,records,calls,reads}=await notes(t,{width});
  const trigger=page.getByRole('button',{name:'Tormie, filter notes',exact:true});
  const panel=page.getByRole('dialog',{name:'Filter notes',exact:true});
  const editor=page.getByRole('textbox',{name:'New record',exact:true});
@@ -60,7 +62,8 @@ for(const width of [1440,390])test(`title date, tag and literal search scopes in
  assert.equal(await search.inputValue(),'travel');
  await search.press('Escape');await cards.nth(3).waitFor();
  assert.equal(await editor.evaluate(node=>node.value??node.textContent),'Synthetic retained draft.');
- assert.equal(calls.some(call=>call.query.match==='keywords'||call.endpoint==='/messages'&&call.method==='POST'),false);
+ assert.ok(reads.some(call=>call.q==='travel'&&call.match==='keywords'&&call.tag===records[0].tags[0]&&call.captured_from&&call.captured_before));
+ assert.equal(calls.some(call=>call.endpoint==='/messages'&&call.method==='POST'),false);
 });
 
 for (const width of [600, 390]) {
