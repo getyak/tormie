@@ -4,12 +4,25 @@ use serde_json::{Value, json};
 
 use crate::{api::Connection, auth::SavedCredentials, error::Failure};
 
-pub(crate) fn credentials() -> Result<Option<SavedCredentials>, Failure> {
-    platform::credentials()
+pub(crate) const CHAT_SCOPES: &[&str] = &["messages:read", "messages:write", "agent:run"];
+
+#[derive(Clone, Copy, Default, clap::ValueEnum)]
+pub(crate) enum Access {
+    #[default]
+    Read,
+    Chat,
 }
 
-pub(crate) fn status(connection: Connection) -> Result<Value, Failure> {
-    platform::status(connection)
+pub(crate) fn credentials() -> Result<Option<SavedCredentials>, Failure> {
+    platform::credentials(Access::Read)
+}
+
+pub(crate) fn chat_credentials() -> Result<Option<SavedCredentials>, Failure> {
+    platform::credentials(Access::Chat)
+}
+
+pub(crate) fn status(connection: Connection, access: Access) -> Result<Value, Failure> {
+    platform::status(connection, access)
 }
 
 pub(crate) use platform::{connect, disconnect};
@@ -18,15 +31,15 @@ pub(crate) use platform::{connect, disconnect};
 mod platform {
     use super::*;
 
-    pub(super) fn credentials() -> Result<Option<SavedCredentials>, Failure> {
+    pub(super) fn credentials(_: Access) -> Result<Option<SavedCredentials>, Failure> {
         Ok(None)
     }
 
-    pub(super) fn status(_: Connection) -> Result<Value, Failure> {
+    pub(super) fn status(_: Connection, _: Access) -> Result<Value, Failure> {
         Ok(json!({"status":"signed_out","state":"not_configured","connected":false,"stored":false}))
     }
 
-    pub(crate) fn connect(_: Connection, _: Option<&Path>) -> Result<Value, Failure> {
+    pub(crate) fn connect(_: Connection, _: Option<&Path>, _: Access) -> Result<Value, Failure> {
         Err(Failure::operational(
             "mac_account_unavailable",
             503,
@@ -34,7 +47,7 @@ mod platform {
         ))
     }
 
-    pub(crate) fn disconnect(_: Connection) -> Result<Value, Failure> {
+    pub(crate) fn disconnect(_: Connection, _: Access) -> Result<Value, Failure> {
         Ok(json!({"local_cleared":true,"revoked":true}))
     }
 }
@@ -62,7 +75,39 @@ mod platform {
 
     const PROFILE: &str = "com.cubxxw.tormie.cli.profile.v1";
     const APP_ID: &str = "com.cubxxw.tormie.pi-prototype";
-    const SCOPES: &[&str] = &["records:read", "messages:read", "space:read"];
+    const READ_SCOPES: &[&str] = &["records:read", "messages:read", "space:read"];
+    const CHAT_LINK_SCOPES: &[&str] = &[
+        "records:read",
+        "messages:read",
+        "space:read",
+        "messages:write",
+        "agent:run",
+    ];
+
+    impl Access {
+        fn scopes(self) -> &'static [&'static str] {
+            match self {
+                Self::Read => READ_SCOPES,
+                Self::Chat => CHAT_LINK_SCOPES,
+            }
+        }
+
+        fn service(self) -> &'static str {
+            match self {
+                Self::Read => PROFILE,
+                Self::Chat => "com.cubxxw.tormie.cli.chat.v1",
+            }
+        }
+
+        fn disconnect_hint(self) -> &'static str {
+            match self {
+                Self::Read => "Run tormie auth disconnect with the same verified Mac account.",
+                Self::Chat => {
+                    "Run tormie auth disconnect --access chat with the same verified Mac account."
+                }
+            }
+        }
+    }
 
     #[derive(Clone, Deserialize, Serialize)]
     struct User {
@@ -93,7 +138,7 @@ mod platform {
         )
     }
 
-    fn profile_service() -> Result<String, Failure> {
+    fn profile_service(access: Access) -> Result<String, Failure> {
         match env::var("TORMIE_NATIVE_PROFILE") {
             Ok(name)
                 if !name.is_empty()
@@ -102,9 +147,9 @@ mod platform {
                         .bytes()
                         .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') =>
             {
-                Ok(format!("{PROFILE}.{name}"))
+                Ok(format!("{}.{name}", access.service()))
             }
-            Err(env::VarError::NotPresent) => Ok(PROFILE.into()),
+            Err(env::VarError::NotPresent) => Ok(access.service().into()),
             _ => Err(Failure::input(
                 "TORMIE_NATIVE_PROFILE must contain 1–32 ASCII letters, digits or hyphens.",
             )),
@@ -142,20 +187,21 @@ mod platform {
         }
     }
 
-    fn save(profile: &Profile) -> Result<(), Failure> {
+    fn save(profile: &Profile, access: Access) -> Result<(), Failure> {
         let data = serde_json::to_vec(profile).map_err(|_| keychain_error())?;
-        set_generic_password(&profile_service()?, "current", &data).map_err(|_| keychain_error())
+        set_generic_password(&profile_service(access)?, "current", &data)
+            .map_err(|_| keychain_error())
     }
 
-    fn clear() -> Result<(), Failure> {
-        match delete_generic_password(&profile_service()?, "current") {
+    fn clear(access: Access) -> Result<(), Failure> {
+        match delete_generic_password(&profile_service(access)?, "current") {
             Ok(()) => Ok(()),
             Err(error) if error.code() == -25300 => Ok(()),
             Err(_) => Err(keychain_error()),
         }
     }
 
-    fn guard() -> Result<File, Failure> {
+    fn guard(access: Access) -> Result<File, Failure> {
         let home = env::home_dir().ok_or_else(keychain_error)?;
         let path = home.join("Library/Application Support/Tormie Native CLI");
         fs::DirBuilder::new()
@@ -169,7 +215,7 @@ mod platform {
             .create(true)
             .truncate(false)
             .mode(0o600)
-            .open(path.join(format!("{}.lock", profile_service()?)))
+            .open(path.join(format!("{}.lock", profile_service(access)?)))
             .map_err(|_| keychain_error())?;
         file.try_lock().map_err(|_| {
             Failure::operational(
@@ -181,19 +227,20 @@ mod platform {
         Ok(file)
     }
 
-    fn profile_credential(profile: Profile) -> Result<SavedCredentials, Failure> {
+    fn profile_credential(profile: Profile, access: Access) -> Result<SavedCredentials, Failure> {
         let valid = profile.format == 1
             && profile.state == "connected"
             && !profile.user.id.is_nil()
-            && profile.scopes.len() == SCOPES.len()
-            && SCOPES
+            && profile.scopes.len() == access.scopes().len()
+            && access
+                .scopes()
                 .iter()
                 .all(|scope| profile.scopes.iter().any(|item| item == scope));
         if !valid {
             return Err(Failure::operational(
                 "profile_pending",
                 409,
-                "Run auth disconnect to reconcile the saved Mac grant before reconnecting.",
+                access.disconnect_hint(),
             ));
         }
         let token = profile
@@ -211,15 +258,15 @@ mod platform {
         })
     }
 
-    pub(super) fn credentials() -> Result<Option<SavedCredentials>, Failure> {
-        get_vault(&profile_service()?)?
-            .map(profile_credential)
+    pub(super) fn credentials(access: Access) -> Result<Option<SavedCredentials>, Failure> {
+        get_vault(&profile_service(access)?)?
+            .map(|profile| profile_credential(profile, access))
             .transpose()
     }
 
-    pub(super) fn status(connection: Connection) -> Result<Value, Failure> {
+    pub(super) fn status(connection: Connection, access: Access) -> Result<Value, Failure> {
         reject_explicit_token(&connection)?;
-        let Some(profile) = get_vault::<Profile>(&profile_service()?)? else {
+        let Some(profile) = get_vault::<Profile>(&profile_service(access)?)? else {
             return Ok(
                 json!({"status":"signed_out","state":"not_configured","connected":false,"stored":false}),
             );
@@ -230,7 +277,7 @@ mod platform {
         if profile.state != "connected" {
             return Ok(status);
         }
-        let credential = profile_credential(profile)?;
+        let credential = profile_credential(profile, access)?;
         if !live(&credential.expires_at) {
             status["state"] = json!("expired");
             return Ok(status);
@@ -242,7 +289,7 @@ mod platform {
             token_stdin: false,
         };
         match verifier.connect_token(true, Some(credential.token)) {
-            Ok(api) if matches_read_scopes(&api) => {
+            Ok(api) if matches_scopes(&api, access) => {
                 status["status"] = json!("signed_in");
                 status["state"] = json!("verified");
                 status["connected"] = json!(true);
@@ -263,22 +310,64 @@ mod platform {
         Ok(status)
     }
 
-    fn matches_read_scopes(api: &Api) -> bool {
-        SCOPES.iter().all(|scope| api.has_scope(scope))
+    fn matches_scopes(api: &Api, access: Access) -> bool {
+        let scopes = access.scopes();
+        scopes.iter().all(|scope| api.has_scope(scope))
             && api.session()["token"]["scopes"]
                 .as_array()
-                .is_some_and(|scopes| scopes.len() == SCOPES.len())
+                .is_some_and(|actual| actual.len() == scopes.len())
     }
 
-    pub(crate) fn connect(connection: Connection, app: Option<&Path>) -> Result<Value, Failure> {
-        reject_explicit_token(&connection)?;
-        let _guard = guard()?;
-        let (api, user, path) = app_session(connection, app)?;
-        if let Some(previous) = get_vault::<Profile>(&profile_service()?)? {
+    pub(crate) fn connect(
+        connection: Connection,
+        app: Option<&Path>,
+        access: Access,
+    ) -> Result<Value, Failure> {
+        let _guard = guard(access)?;
+        let previous = get_vault::<Profile>(&profile_service(access)?)?;
+        let general = if matches!(access, Access::Chat) {
+            match crate::auth::saved_credentials()? {
+                Some(credential) => Some(credential),
+                None => credentials(Access::Read)?,
+            }
+        } else {
+            None
+        };
+        let (api, user, path) = if matches!(access, Access::Chat) && connection.token_stdin {
+            if app.is_some() {
+                return Err(Failure::input(
+                    "Choose the signed Mac app or a session on stdin.",
+                ));
+            }
+            let (origin, user_id) = explicit_session_selection(&connection)?;
+            if general
+                .as_ref()
+                .is_some_and(|value| value.origin != origin || value.user_id != user_id)
+                || previous
+                    .as_ref()
+                    .is_some_and(|value| value.origin != origin || value.user.id != user_id)
+            {
+                return Err(workspace_error());
+            }
+            let (api, user) = interactive_session(connection)?;
+            (api, user, None)
+        } else {
+            reject_explicit_token(&connection)?;
+            let (api, user, path) = app_session(connection, app)?;
+            (api, user, Some(path))
+        };
+        if general.is_some_and(|credential| {
+            credential.origin != api.origin()
+                || credential.user_id != user.id
+                || canonical_email(&credential.email) != canonical_email(&user.email)
+        }) {
+            return Err(workspace_error());
+        }
+        if let Some(previous) = previous {
             if previous.origin != api.origin() || !same_account(&previous.user, &user) {
                 return Err(workspace_error());
             }
-            let credential = profile_credential(previous)?;
+            let credential = profile_credential(previous, access)?;
             let verifier = Connection {
                 origin: Some(credential.origin.clone()),
                 expected_user: Some(credential.user_id.to_string()),
@@ -286,19 +375,20 @@ mod platform {
                 token_stdin: false,
             };
             match verifier.connect_token(true, Some(credential.token)) {
-                Ok(current) if matches_read_scopes(&current) => {
+                Ok(current) if matches_scopes(&current, access) => {
                     return Ok(receipt(
                         credential.origin.as_str(),
                         &user,
                         &credential.expires_at,
                         true,
+                        access,
                     ));
                 }
                 Ok(_) => {
                     return Err(Failure::operational(
                         "profile_scopes_changed",
                         403,
-                        "Disconnect the linked grant and explicitly connect it again.",
+                        access.disconnect_hint(),
                     ));
                 }
                 Err(error) if error.http_status == 401 => {}
@@ -310,23 +400,35 @@ mod platform {
             state: "issuing".into(),
             origin: api.origin().into(),
             user,
-            app_path: Some(path),
-            marker: format!("Tormie CLI {}", Uuid::new_v4()),
-            scopes: SCOPES.iter().map(|scope| (*scope).into()).collect(),
+            app_path: path,
+            marker: format!(
+                "{} {}",
+                if matches!(access, Access::Chat) {
+                    "Tormie CLI Chat"
+                } else {
+                    "Tormie CLI"
+                },
+                Uuid::new_v4()
+            ),
+            scopes: access
+                .scopes()
+                .iter()
+                .map(|scope| (*scope).into())
+                .collect(),
             token: None,
             token_id: None,
             expires_at: None,
         };
-        save(&profile)?;
+        save(&profile, access)?;
         let grant = match api.post(
             "/tokens",
-            &json!({"name":profile.marker,"scopes":SCOPES,"expires_in_days":30}),
+            &json!({"name":profile.marker,"scopes":access.scopes(),"expires_in_days":30}),
             None,
         ) {
             Ok(grant) => grant,
             Err(error) => {
                 if (400..500).contains(&error.http_status) && !error.retryable {
-                    clear()?;
+                    clear(access)?;
                 }
                 return Err(error);
             }
@@ -350,36 +452,58 @@ mod platform {
             token_stdin: false,
         };
         let current = verifier.connect_token(true, Some(token.into()))?;
-        if !matches_read_scopes(&current) {
+        if !matches_scopes(&current, access) {
             let _ = revoke_session(&profile.origin, profile.user.id, token);
             return Err(Failure::operational(
                 "profile_scopes_changed",
                 403,
-                "Reconcile the issued grant with auth disconnect.",
+                access.disconnect_hint(),
             ));
         }
         profile.state = "connected".into();
         profile.token = Some(token.into());
         profile.token_id = Some(id.into());
         profile.expires_at = Some(expiry.into());
-        save(&profile)?;
-        Ok(receipt(&profile.origin, &profile.user, expiry, false))
+        save(&profile, access)?;
+        Ok(receipt(
+            &profile.origin,
+            &profile.user,
+            expiry,
+            false,
+            access,
+        ))
     }
 
-    pub(crate) fn disconnect(connection: Connection) -> Result<Value, Failure> {
-        reject_explicit_token(&connection)?;
-        let _guard = guard()?;
-        let Some(mut profile) = get_vault::<Profile>(&profile_service()?)? else {
+    pub(crate) fn disconnect(connection: Connection, access: Access) -> Result<Value, Failure> {
+        let supplied_session = matches!(access, Access::Chat) && connection.token_stdin;
+        if !supplied_session {
+            reject_explicit_token(&connection)?;
+        }
+        let _guard = guard(access)?;
+        let Some(mut profile) = get_vault::<Profile>(&profile_service(access)?)? else {
             return Ok(json!({"local_cleared":true,"revoked":true}));
         };
-        validate_profile_selection(connection, &profile)?;
+        let supplied_api = if supplied_session {
+            let (origin, user_id) = explicit_session_selection(&connection)?;
+            if origin != profile.origin || user_id != profile.user.id {
+                return Err(workspace_error());
+            }
+            let (api, user) = interactive_session(connection)?;
+            if api.origin() != profile.origin || !same_account(&user, &profile.user) {
+                return Err(workspace_error());
+            }
+            Some(api)
+        } else {
+            validate_profile_selection(connection, &profile)?;
+            None
+        };
         if let Some(token) = profile
             .token
             .as_deref()
             .filter(|token| valid_token(token, "tmk_"))
             && revoke_session(&profile.origin, profile.user.id, token).is_ok()
         {
-            clear()?;
+            clear(access)?;
             return Ok(json!({"local_cleared":true,"revoked":true}));
         }
         let proof = Connection {
@@ -388,7 +512,12 @@ mod platform {
             expected_email: Some(profile.user.email.clone()),
             token_stdin: false,
         };
-        if let Ok((api, _, _)) = app_session(proof, profile.app_path.as_deref())
+        let owner_api = supplied_api.or_else(|| {
+            app_session(proof, profile.app_path.as_deref())
+                .ok()
+                .map(|(api, _, _)| api)
+        });
+        if let Some(api) = owner_api
             && let Ok(inventory) = api.get("/tokens", &[])
             && let Some(tokens) = inventory["tokens"].as_array()
         {
@@ -402,7 +531,7 @@ mod platform {
                 })
                 .collect::<Vec<_>>();
             if matches.is_empty() && profile.token_id.is_some() {
-                clear()?;
+                clear(access)?;
                 return Ok(json!({"local_cleared":true,"revoked":true}));
             }
             if let [row] = matches.as_slice()
@@ -410,17 +539,15 @@ mod platform {
             {
                 profile.token_id = Some(id.into());
                 if api.delete(&format!("/tokens/{id}"), None, None).is_ok() {
-                    clear()?;
+                    clear(access)?;
                     return Ok(json!({"local_cleared":true,"revoked":true}));
                 }
             }
         }
         profile.token = None;
         profile.state = "revocation_pending".into();
-        save(&profile)?;
-        Ok(
-            json!({"local_cleared":true,"revoked":false,"next_action":"Retry auth disconnect with the same verified Mac account."}),
-        )
+        save(&profile, access)?;
+        Ok(json!({"local_cleared":true,"revoked":false,"next_action":access.disconnect_hint()}))
     }
 
     fn validate_profile_selection(
@@ -452,9 +579,9 @@ mod platform {
         Ok(())
     }
 
-    fn receipt(origin: &str, user: &User, expires_at: &str, reused: bool) -> Value {
+    fn receipt(origin: &str, user: &User, expires_at: &str, reused: bool, access: Access) -> Value {
         json!({"connected":true,"stored":true,"state":"connected","account":user,
-            "origin":origin,"expires_at":expires_at,"scopes":SCOPES,"reused":reused})
+            "origin":origin,"expires_at":expires_at,"scopes":access.scopes(),"reused":reused})
     }
 
     fn valid_token_id(id: &str) -> bool {
@@ -470,6 +597,35 @@ mod platform {
         left.id == right.id
             && !left.email.trim().is_empty()
             && canonical_email(&left.email) == canonical_email(&right.email)
+    }
+
+    fn interactive_session(connection: Connection) -> Result<(Api, User), Failure> {
+        let api = connection.connect(false)?;
+        if !api.session()["token"].is_null() {
+            return Err(Failure::operational(
+                "session_required",
+                403,
+                "Use an interactive account session to authorize a separate chat grant.",
+            ));
+        }
+        let user = User::deserialize(&api.session()["user"]).map_err(|_| workspace_error())?;
+        Ok((api, user))
+    }
+
+    fn explicit_session_selection(connection: &Connection) -> Result<(String, Uuid), Failure> {
+        let origin =
+            explicit_setting(connection.origin.clone(), "TORMIE_API_URL")?.ok_or_else(|| {
+                Failure::input(
+                    "Pin the service with --base-url before supplying an interactive session.",
+                )
+            })?;
+        let user_id =
+            explicit_setting(connection.expected_user.clone(), "TORMIE_EXPECTED_USER_ID")?
+                .and_then(|value| Uuid::parse_str(&value).ok())
+                .ok_or_else(|| {
+                    Failure::input("Pin the intended workspace UUID with --expected-user-id.")
+                })?;
+        Ok((api_origin(&origin)?.origin().ascii_serialization(), user_id))
     }
 
     fn app_session(
