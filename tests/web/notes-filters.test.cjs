@@ -113,7 +113,7 @@ for (const width of [600, 390]) {
     await page.keyboard.press('Escape');
     await panel.waitFor({state:'hidden'});
     await trigger.click();
-    await editor.click();
+    await page.mouse.click(width-4,496);
     await panel.waitFor({state:'hidden'});
     await trigger.click();
     await cards.first().getByRole('button',{name:'Note actions',exact:true}).click();
