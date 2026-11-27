@@ -52,7 +52,7 @@ for (const width of [1440, 390]) {
     await page.waitForFunction(() => document.querySelectorAll('#saved-notes [data-record]').length === 2);
     const title = page.getByRole('button', { name: 'Tormie, filter notes', exact: true });
     await title.click();
-    const dates = page.locator('.desktop-date-panel');
+    const dates = page.getByRole('dialog', { name: 'Filter notes', exact: true });
     await dates.getByLabel('From').fill('2026-10-30');
     await dates.getByLabel('Through').fill('2026-10-30');
     await dates.getByRole('button', { name: 'Apply' }).click();
