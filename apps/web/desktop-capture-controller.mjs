@@ -1,3 +1,4 @@
+import {createCapturePreferences} from './capture-preferences.mjs';
 import {extractTags, normalizeTag, tagCompletion, rankTagCompletions} from './record-tags.mjs';
 import {loadEditor} from './capture-workspace.mjs';
 import {createCaptureEditor} from './writing-editor.mjs';
@@ -9,17 +10,19 @@ import {organizationLabel} from './library-status.mjs';
 import {findMentionQuery,selectMention,reconcileMentions,validateMentionEnvelope,mentionPickerMarkup} from './desktop-mentions.mjs';
 
 /** Persistent authoring surface: neither routing nor a feed update remounts it. */
-export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},onPending=()=>{},onDiscuss=()=>{},onError=()=>{}}){
+export function createDesktopCapture({root,draftRoot=root,host,capturePreferences,onSaved=()=>{},onPending=()=>{},onDiscuss=()=>{},onError=()=>{}}){
  const identity=workspaceIdentity(host.getIdentity()),owner=identityKey(identity),key='desktop-capture-v1:'+(host.composerID||'main');
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
  let disposed=false,text='',revision=0,writes=Promise.resolve(),writeToken=0,submission=null,saving=false,recovering=false,ready=false,recipients=[],mediaState={},sourceMode=true,mentionQuery=null,mentionIndex=0,composing=false,recipient='',mediaSignature='[]',attachmentCount=0;
  const web=host.source==='web';
+ const preferences=capturePreferences||createCapturePreferences({drafts:host.drafts,getIdentity:host.getIdentity,receivingRules:!!host.receivingRules,web});
+ let routingOverride=false;
  let latestSubmission;
  let availableTags=[], selectedTags=[], pendingTags, tagsLoadedAt=0, tagQuery=null, tagIndex=0;
  let envelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};
  root.inert=true;
- root.innerHTML='<section id="captureForm" class="capture" aria-label="Capture a note"><div data-capture-editor></div><div data-capture-media></div><div class="capture-footer"><div class="capture-tools" role="group" aria-label="Note tools"></div><div class="desktop-capture-submit"><label class="desktop-capture-recipient"><span>After saving</span> <select aria-label="After saving"><option value="">Save only</option></select></label><button type="button" class="capture-save" data-capture-save disabled>Save</button></div></div><p data-capture-status role="status"></p><p data-capture-reply-status role="status"></p></section>';
- const slot=root.querySelector('[data-capture-editor]'),mediaRoot=root.querySelector('[data-capture-media]'),tools=root.querySelector('.capture-tools'),select=root.querySelector('select'),save=root.querySelector('[data-capture-save]'),status=root.querySelector('[data-capture-status]');
+ root.innerHTML='<section id="captureForm" class="capture" aria-label="Capture a note"><div data-capture-editor></div><div data-capture-media></div><div class="capture-footer"><div class="capture-tools" role="group" aria-label="Note tools"></div><div class="desktop-capture-submit"><button type="button" class="capture-save" data-capture-save disabled>Save</button></div></div><p data-capture-status role="status"></p><p data-capture-reply-status role="status"></p></section>';
+ const slot=root.querySelector('[data-capture-editor]'),mediaRoot=root.querySelector('[data-capture-media]'),tools=root.querySelector('.capture-tools'),save=root.querySelector('[data-capture-save]'),status=root.querySelector('[data-capture-status]');
  const replyStatus=root.querySelector('[data-capture-reply-status]');
  replyStatus.hidden=!web;
  function announceReply(message,item){
@@ -123,6 +126,8 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
       revision++;
       envelope=value?.envelope||{recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};
       recipient=value?.recipient||'';
+      routingOverride=value?.routingOverride??!!(value&&('recipient' in value||value.envelope));
+      if(!routingOverride)applyDefault();
       submission=value?.submission||null;
       await store.save(key+':media',originals||{version:1,attachments:[]});
       await persist();
@@ -148,7 +153,7 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
  };
  function announce(value){if(current())status.textContent=value;}
  function persist({coalesce=false,afterSave=false}={}){
-  const token=++writeToken,value={text,revision,envelope,recipient,selectedTags,updatedAt:new Date().toISOString(),submission,key:crypto.randomUUID()};
+  const token=++writeToken,value={text,revision,envelope,recipient,routingOverride,selectedTags,updatedAt:new Date().toISOString(),submission,key:crypto.randomUUID()};
   writes=writes.catch(()=>{}).then(()=>coalesce&&token!==writeToken?undefined:store.save(key,value));
   writes.catch(error=>{if(current()){announce(afterSave?'Note saved on this device. Draft cleanup was not confirmed.':'This draft was not confirmed on this device. Keep the editor open.');onError(error);}});
   return writes;
@@ -201,6 +206,14 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
  if(!web)tools.append(mediaTools);
  function updateSaveState(){save.disabled=!ready||saving||recovering||composing||mediaState.recording||mediaState.pendingPermission||mediaState.pendingPaste||!(text.trim()||attachmentCount||submission);}
  function updateLabel(){updateSaveState();save.textContent=recipient==='rules'?'Save with rules':envelope.recipient_agent_ids.length>1?'Save & ask separately':envelope.recipient_agent_ids.length&&!web?'Save & ask':'Save';}
+ function applyDefault(){
+  recipient=preferences.read();
+  envelope={recipient_agent_ids:recipient&&recipient!=='rules'?[recipient]:[],mentions:[],dispatch_mode:recipient&&recipient!=='rules'?'single':'none'};
+ }
+ const unsubscribePreference=preferences.subscribe(()=>{
+  if(!current()||!ready||routingOverride||submission||saving)return;
+  applyDefault();updateLabel();revision++;void persist();
+ });
  function updateTagCompletion(info) {
   tagQuery = info?.collapsed ? tagCompletion(text, info.caret) : null;
   tagIndex = 0;
@@ -260,11 +273,10 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
   }
   picker.append(results);
  }
- function choose(id){const agent=recipients.find(a=>a.id===id);if(!agent||!mentionQuery)return;const next=selectMention(text,mentionQuery,agent,envelope),value=editor.replaceMention(mentionQuery,next.replacement);if(value===null)return;envelope=reconcileMentions(next.text,value,next);text=value;envelope.dispatch_mode=envelope.recipient_agent_ids.length>1?'separate':'single';mentionQuery=null;recipient=envelope.recipient_agent_ids.length===1?envelope.recipient_agent_ids[0]:'';select.value=recipient;renderPicker();updateLabel();revision++;void persist();}
+ function choose(id){const agent=recipients.find(a=>a.id===id);if(!agent||!mentionQuery)return;const next=selectMention(text,mentionQuery,agent,routingOverride?envelope:{recipient_agent_ids:[],mentions:[],dispatch_mode:'none'}),value=editor.replaceMention(mentionQuery,next.replacement);if(value===null)return;envelope=reconcileMentions(next.text,value,next);text=value;envelope.dispatch_mode=envelope.recipient_agent_ids.length>1?'separate':'single';mentionQuery=null;recipient=envelope.recipient_agent_ids.length===1?envelope.recipient_agent_ids[0]:'';routingOverride=true;renderPicker();updateLabel();revision++;void persist();}
  picker.addEventListener('pointerdown',event=>{if(event.target.closest('[data-select-capture-tag]'))event.preventDefault();});
- picker.onclick=event=>{const tag=event.target.closest('[data-select-capture-tag]');if(tag){chooseTag(tag.dataset.selectCaptureTag);return;}const button=event.target.closest('[data-action="select-mention"]');if(button){event.preventDefault();event.stopPropagation();choose(button.dataset.id);}};
+ picker.onclick=event=>{if(event.target.closest('[data-action="save-only"]')){event.preventDefault();event.stopPropagation();routingOverride=true;recipient='';envelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};mentionQuery=null;renderPicker();updateLabel();revision++;void persist();editor.focus();return;}const tag=event.target.closest('[data-select-capture-tag]');if(tag){chooseTag(tag.dataset.selectCaptureTag);return;}const button=event.target.closest('[data-action="select-mention"]');if(button){event.preventDefault();event.stopPropagation();choose(button.dataset.id);}};
  root.addEventListener('keydown',event=>{if(tagKeydown(event))return;if(!mentionQuery||event.isComposing||event.keyCode===229||composing)return;const agents=choices();if(event.key==='Escape'){mentionQuery=null;renderPicker();event.preventDefault();event.stopPropagation();}else if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();event.stopPropagation();mentionIndex=(mentionIndex+(event.key==='ArrowDown'?1:agents.length-1))%Math.max(agents.length,1);renderPicker();}else if(event.key==='Enter'&&agents[mentionIndex]){event.preventDefault();event.stopPropagation();choose(agents[mentionIndex].id);}},true);
- select.onchange=()=>{recipient=select.value;envelope={recipient_agent_ids:select.value&&select.value!=='rules'?[select.value]:[],mentions:[],dispatch_mode:select.value&&select.value!=='rules'?'single':'none'};mentionQuery=null;renderPicker();revision++;updateLabel();void persist();};
  root.addEventListener('focusout',event=>{
   if(event.relatedTarget && root.contains(event.relatedTarget))return;
   tagQuery=null;renderPicker();
@@ -283,7 +295,7 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
    if(host.captureSubmit&&!frozen.media.length){localReceipt=await host.captureSubmit(frozen);if(!current())return;if(!localReceipt?.record?.id||localReceipt.record.text!==frozen.body.text)throw Error('The original save was not confirmed. Retry this unchanged save.');}
    else {await delivery.enqueueRecord(frozen);queued=true;}
    if(!current())return;
-   if(revision===frozen.targetRevision&&text===frozen.body.text){text='';selectedTags=[];editor.setTagCatalog(selectedTags);editor.clear();recipient='';select.value='';envelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};mentionQuery=null;tagQuery=null;renderPicker();updateLabel();}
+   if(revision===frozen.targetRevision&&text===frozen.body.text){text='';selectedTags=[];editor.setTagCatalog(selectedTags);editor.clear();routingOverride=false;applyDefault();mentionQuery=null;tagQuery=null;renderPicker();updateLabel();}
    if(frozen.media.length){await media.removeMany(frozen.media.map(original=>original.id));if(!current())return;}
    submission=null;const checkpoint=persist({afterSave:true});
    const localLabel=organizationLabel(localReceipt?.organization);
@@ -293,28 +305,16 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
   }catch(error){if(current()){announce(queued?'Note saved on this device. Draft cleanup was not confirmed.':error.message||'Save was not confirmed. Your original is kept.');onError(error);}}
   finally{if(current()){saving=false;updateSaveState();}}
  }
- function setAgents(agents){
-  if(!current())return;recipients=agents;
-  const nameCounts=new Map();
-  for(const agent of agents)nameCounts.set(agent.name,(nameCounts.get(agent.name)||0)+1);
-  const options=agents.map(agent=>{
-   const origin=nameCounts.get(agent.name)>1
-    ? agent.id==='tormie'?' (Built-in)':` (${agent.host_name||agent.created_at?.slice(0,10)||'Account Agent'} · ${agent.id.slice(-6)})`
-    : '';
-   const label=web?'Brief reply · By '+agent.name+origin:'Brief reply from '+agent.name;
-   return Object.assign(new Option(label,agent.id),{disabled:agent.enabled===false});
-  });
-  select.replaceChildren(new Option('Save only',''),...(host.receivingRules?[new Option('Receiving rules on this Mac','rules')]:[]),...options);
-  if(recipient&&!Array.from(select.options).some(option=>option.value===recipient))select.add(Object.assign(new Option('Selected Agent unavailable',recipient),{disabled:true}));select.value=recipient;updateLabel();
- }
+ function setAgents(agents){if(!current())return;recipients=agents;preferences.setAgents(agents);updateLabel();}
  const initialization=(async()=>{
+  await preferences.ready;
   let saved=await store.read(key);
   if(!saved)for(const legacy of host.captureDraftKeys||[]){const previous=await store.read(legacy);if(previous?.text){saved={...previous,revision:0};break;}}
   if(!current())return;
   await loadEditor();if(!current())return;
   text=saved?.text||'';selectedTags=Array.isArray(saved?.selectedTags)?saved.selectedTags:[];revision=saved?.revision||0;submission=saved?.submission||null;envelope=saved?.envelope||envelope;
   mountEditor(text);await media.restore();if(!current())return;
-  ready=true;root.inert=false;recoveryRoot.inert=false;root.dataset.captureReady='true';recipient=saved?.recipient||'';setAgents(recipients);
+  ready=true;root.inert=false;recoveryRoot.inert=false;root.dataset.captureReady='true';recipient=saved?.recipient||'';routingOverride=saved?.routingOverride??!!(saved&&('recipient' in saved||saved.envelope));if(!routingOverride)applyDefault();setAgents(recipients);
   if(submission)announce('An unfinished save is kept. Save retries the same original.');
   void delivery.flush().catch(error=>announce(error.message));
   void refreshQueue();
@@ -331,5 +331,5 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
  return {setAgents,ready:initialization,focus:()=>editor.focus(),flush:()=>delivery.flush().catch(error=>announce(error.message)),
   canRestart:updateReady,prepareForRestart,
   async prepareClose(){await initialization;if(mediaState.recording||mediaState.pendingPermission)await media.stopRecording();await media.settle();await writes;},
-  dispose(){disposed=true;recoveryEvents.abort();recoveryRoot.remove();unbind();delivery.dispose();media.dispose();editor.dispose();root.replaceChildren();}};
+  dispose(){disposed=true;unsubscribePreference();if(!capturePreferences)preferences.dispose();recoveryEvents.abort();recoveryRoot.remove();unbind();delivery.dispose();media.dispose();editor.dispose();root.replaceChildren();}};
 }
