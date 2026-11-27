@@ -93,7 +93,8 @@ for(const engine of [chromium,webkit]){
   const finder=dialog.getByRole('searchbox',{name:'Search conversations',exact:true});
   assert.equal(await finder.evaluate(node=>node===document.activeElement),true);
   assert.equal(await draft.inputValue(),'Synthetic unsent draft 中文');
-  assert.equal(await search.evaluate(node=>node===document.activeElement),false);
+  const underlyingSearch=page.locator('.desktop-search-field input[aria-label="Search Notes"]');
+  assert.equal(await underlyingSearch.evaluate(node=>node===document.activeElement),false);
   await page.locator('#sidebar-nav-records').click();
   await feed.waitFor();
   assert.equal(await search.inputValue(),'Synthetic navigation note');
