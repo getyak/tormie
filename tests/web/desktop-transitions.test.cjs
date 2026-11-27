@@ -63,7 +63,7 @@ for(const engine of [chromium,webkit]){
   const {conversation:topic}=await response.json();
   app.store.createMessage(user.id,{conversation_id:topic.id,text:'Synthetic previous message'},randomUUID());
   const sidebar=page.locator('#sidebar-nav-conversation');
-  const search=page.getByRole('searchbox',{name:'Search Notes'});
+  const search=page.getByRole('searchbox',{name:'Search Notes',exact:true,includeHidden:true});
   const feed=page.getByRole('region',{name:'Saved notes'});
   await search.fill('Synthetic navigation note');
   await feed.getByText('Synthetic navigation note 29',{exact:false}).waitFor();

@@ -578,6 +578,7 @@
 #application.common-desktop-root [data-capture-reply-status]:not(:empty) { margin-top:3px; }
 @media (max-width:600px) {
   #application.common-desktop-root .capture .desktop-capture-recipient > span { display:none; }
+  #application.common-desktop-root .capture-footer { margin-top:3px; }
 }
 :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient:has(select:not([hidden]))::after {
   content:"";
@@ -1077,6 +1078,6 @@
   border-radius:3px;
 }
 
-.desktop-save-context:has([data-note-saved-status][hidden]):has([data-view-new-note][hidden]) { display:none; }
+:is(#app,#application).common-desktop-root .desktop-save-context:has([data-note-saved-status][hidden]):has([data-view-new-note][hidden]) { display:none; }
 
 .desktop-pending-receipt pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; }

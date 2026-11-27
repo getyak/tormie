@@ -23,7 +23,10 @@ for (const width of [1440, 320]) test(`the ${width}px first paint keeps its bran
   const { page, calls } = await workspace(t, { signedIn: false, count: 0, viewport: { width, height: 844 } });
   const styles = held(t), session = held(t);
   await page.route('**/design/workspace.css', async route => { await styles.waiting; await route.continue().catch(() => {}); }, { times: 1 });
-  await page.route('**/api/v1/auth/session', async route => { await session.waiting; await route.fallback().catch(() => {}); }, { times: 1 });
+  await page.route('**/api/v1/auth/session', async route => {
+    await session.waiting;
+    await route.fulfill({ json: { user: null } });
+  }, { times: 1 });
   await page.reload({ waitUntil: 'commit' });
   const { screen, image } = await brand(page);
   await screen.getByRole('status').filter({ hasText: 'Opening Tormie…' }).waitFor();
@@ -35,7 +38,9 @@ for (const width of [1440, 320]) test(`the ${width}px first paint keeps its bran
   for (const key of ['x', 'y', 'width', 'height']) assert.ok(Math.abs(first[key] - checking[key]) <= 1, key + ' changed across startup');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   // Real handoff completes as soon as the actual pending session is released.
+  const response = page.waitForResponse(value => new URL(value.url()).pathname === '/api/v1/auth/session');
   session.release();
+  assert.equal((await response).status(), 200);
   await page.locator('#authForm').waitFor();
   assert.equal(await page.locator('.tormie-opening').count(), 0);
   assert.equal(calls.filter(call => call.method === 'POST').length, 0);
