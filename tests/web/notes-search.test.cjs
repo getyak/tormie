@@ -1,0 +1,92 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { randomUUID } = require('node:crypto');
+const { join } = require('node:path');
+const { workspace } = require('./helpers/workspace.cjs');
+
+for (const width of [1440, 390]) {
+  test(`Notes filtering preserves the editor, cards and Ask AI at ${width}px`, async t => {
+    const { page, context, records, calls } = await workspace(t, { count: 4, viewport: { width, height: 860 } });
+    const { noteFilterTerms } = await import('../../apps/web/note-filter-terms.mjs');
+    const conversationID = randomUUID();
+    records[0].text = '合成笔记：北京旅行 #Trips/China';
+    records[0].tags = ['#Trips/China'];
+    records[1].text = '合成笔记：北京旅行 #Work';
+    records[1].tags = ['#Work'];
+    records[2].text = '合成笔记：早些时候去了北京旅行 #Trips/China';
+    records[2].tags = ['#Trips/China'];
+    records[2].captured_at = '2026-10-28T12:00:00Z';
+    records[3].text = 'Synthetic unrelated note';
+    await context.route('**/api/v1/config', route => route.fulfill({ json: {
+      auth: { providers: { email: true } },
+      capabilities: { desktop_application: true, shared_workspace: true, ai: true, record_tags: true, conversation_context_management: true, focused_card_discussions: true, shared_agent_conversation: true },
+    } }));
+    await context.route('**/api/v1/conversation-agents', route => route.fulfill({ json: { agents: [{ id: 'tormie', name: 'Tormie', location: 'cloud', status: 'online' }] } }));
+    await context.route('**/api/v1/record-work?*', route => route.fulfill({ json: { work: [] } }));
+    await context.route('**/api/v1/conversation', route => route.fulfill({ json: { conversation: { id: conversationID, is_primary: true } } }));
+    await context.route('**/api/v1/conversations/' + conversationID + '/context', route => route.fulfill({ json: { context: { revision: 1, sources: [] } } }));
+    await context.route('**/api/v1/records?*', route => {
+      const params = new URL(route.request().url()).searchParams;
+      const tag = params.get('tag'), from = params.get('captured_from'), before = params.get('captured_before');
+      const terms = noteFilterTerms(params.get('q') || '');
+      const found = records.filter(note => (!tag || note.tags.includes(tag)) && (!from || note.captured_at >= from) &&
+        (!before || note.captured_at < before) && terms.every(term => note.text.toLowerCase().includes(term)));
+      return route.fulfill({ json: { records: found, total: found.length, tag_scope: tag, capture_scope: {from,before}, next_cursor: null } });
+    });
+    await page.reload();
+    const editor = page.getByRole('textbox', { name: 'New record', exact: true });
+    const feed = page.getByRole('region', { name: 'Saved notes' });
+    const find = page.getByRole('searchbox', { name: 'Search your records' });
+    const cards = feed.locator('[data-record]');
+    await cards.nth(3).waitFor();
+    await editor.fill('Synthetic draft still being written.');
+    const editorBefore = await editor.boundingBox();
+    await find.fill('帮我找一下关于北京旅行的笔记');
+    await find.press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('#saved-notes [data-record]').length === 3);
+    assert.deepEqual(await editor.boundingBox(), editorBefore);
+    assert.equal(await editor.evaluate(node => node.value ?? node.textContent), 'Synthetic draft still being written.');
+    const first = feed.locator('[data-record="' + records[0].id + '"]');
+    await first.locator('[data-record-tag]').click();
+    await page.waitForFunction(() => document.querySelectorAll('#saved-notes [data-record]').length === 2);
+    await page.getByText('Capture date', { exact: true }).click();
+    const dates = page.locator('.desktop-date-panel');
+    await dates.getByLabel('From').fill('2026-10-30');
+    await dates.getByLabel('Through').fill('2026-10-30');
+    await dates.getByRole('button', { name: 'Apply' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('#saved-notes [data-record]').length === 1);
+    assert.equal(await first.isVisible(), true);
+    await first.getByRole('button', { name: 'Note actions' }).click();
+    await page.getByRole('menuitem', { name: 'Edit', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Ask AI', exact: true }).click();
+    const assistant = page.getByRole('dialog', { name: 'Ask AI', exact: true });
+    await assistant.waitFor();
+    const prompt = assistant.getByRole('textbox', { name: 'Message', exact: true });
+    await prompt.waitFor();
+    await page.waitForFunction(() => [...document.querySelectorAll('dialog[aria-label="Ask AI"] textarea')].some(node => node.value.includes('北京旅行')));
+    assert.equal(calls.some(call => call.endpoint === '/messages' && call.method === 'POST'), false);
+    if (width === 1440) {
+      const [note, ai] = await Promise.all([editor.boundingBox(), assistant.boundingBox()]);
+      assert.ok(ai.x >= note.x + note.width, 'Ask AI is to the right of Notes');
+    }
+    if (process.env.TORMIE_SEARCH_SCREENSHOTS) await page.screenshot({ path: join(process.env.TORMIE_SEARCH_SCREENSHOTS, `notes-ask-ai-${width}.png`) });
+    await prompt.fill('Synthetic existing chat draft.');
+    await prompt.press('Escape');
+    await assistant.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Ask AI', exact: true }).click();
+    await assistant.getByRole('button', { name: 'Use search as question' }).waitFor();
+    assert.equal(await prompt.inputValue(), 'Synthetic existing chat draft.');
+    await prompt.press('Escape');
+    await assistant.waitFor({ state: 'hidden' });
+    await find.press('Escape');
+    assert.equal(await find.inputValue(), '');
+    assert.equal(await editor.evaluate(node => node.value ?? node.textContent), 'Synthetic draft still being written.');
+    await page.getByRole('button', { name: 'Clear tag filter' }).click();
+    await page.locator('.desktop-date-filter > summary').click();
+    await dates.getByRole('button', { name: 'Clear dates' }).click();
+    await cards.nth(3).waitFor();
+    if (process.env.TORMIE_SEARCH_SCREENSHOTS) await page.screenshot({ path: join(process.env.TORMIE_SEARCH_SCREENSHOTS, `notes-restored-${width}.png`) });
+  });
+}

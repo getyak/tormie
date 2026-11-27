@@ -29,9 +29,9 @@ test('card tools deny absent scope and isolate every owned query', t => {
   assert.throws(() => tools.execute(user.id, 'tormie_notes_search', {}), { code: 'card_scope_required' });
   const found = run('tormie_notes_search', { query: 'Agent', mode: 'hybrid' });
   assert.deepEqual(found.items.map(item => item.ref.record_id), [own.id]);
-  assert.equal(found.effective_mode, 'literal');
-  assert.equal(found.semantic_available, false);
-  assert.equal(found.coverage.indexed_revisions, 0);
+  assert.equal(found.effective_mode, 'hybrid');
+  assert.equal(found.semantic_method, 'local_concepts');
+  assert.equal(found.coverage.indexed_revisions, 1);
   assert.equal(JSON.stringify(found).includes(alien.id), false);
   assert.throws(() => run('tormie_notes_read', { ...ref(alien) }), { status: 404 });
   assert.equal(CARD_TOOL_NAMES.length, 11);

@@ -180,7 +180,7 @@ test('ergonomic flags, stdin batches, context budgets and explicit Agent policie
  const f=await fixture(t);
  const {Readable}=await import('node:stream');
  const found=await runCli(['search','--input-stdin'],{client:f.client,stdin:Readable.from(['{"query":"工作","mode":"hybrid","limit":1}'])});
- assert.equal(found.semantic_available,false);assert.equal(found.effective_mode,'literal');
+ assert.equal(found.semantic_available,true);assert.equal(found.effective_mode,'hybrid');assert.equal(found.semantic_method,'local_concepts');
  const partial=await runCli(['context','build','--refs',JSON.stringify([found.items[0].ref]),'--byte-budget','1000'],{client:f.client});
  assert.ok(Buffer.byteLength(JSON.stringify(partial))<=1000);assert.ok(partial.truncated);
  await assert.rejects(runCli(['search','--query','工作','--agent','tormie'],{client:f.client}),e=>e.status===403);

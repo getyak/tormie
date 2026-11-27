@@ -52,7 +52,7 @@ const cardDefinitions = await loadCardCatalog();
 const here = dirname(fileURLToPath(import.meta.url));
 const searchModelPath = existsSync(join(here,'web/mac-note-search-model.mjs'))
   ? './web/mac-note-search-model.mjs' : '../web/mac-note-search-model.mjs';
-const {recordDate,searchQuery,searchRecords} = await import(searchModelPath);
+const {recordDate,searchQuery,searchRecords,foldCardText,noteFilterTerms} = await import(searchModelPath);
 const dataRoot = resolve(process.env.TORMIE_PROTO_DATA || join(homedir(), 'Library/Application Support/Tormie Pi Prototype'));
 const movingDay = new MovingDayState(dataRoot, existsSync(join(dataRoot,'workspace.json')) || existsSync(join(dataRoot,'account-state.json')));
 const demoStore = new LocalStore(dataRoot);
@@ -720,8 +720,18 @@ async function route(method, path, input, query, context) {
   }
   if (method === 'GET' && path === '/api/records/page') {
     const offset = Math.max(0, Number(query.get('offset')) || 0); const text = (query.get('q') || '').toLowerCase();
-    const tag=query.get('tag');const list = orderedRecords(store).filter(record => record.text.toLowerCase().includes(text)&&(!tag||cachedRecordHasTag(record,tag)));
-    return { revision: store.recordsRevision, records: list.slice(offset, offset + 60), nextOffset: offset + 60 < list.length ? offset + 60 : null, total: list.length };
+    const tag=query.get('tag'), from=query.get('captured_from'), before=query.get('captured_before');
+    const terms=query.get('match')==='keywords'?noteFilterTerms((query.get('q')||'').slice(0,500)):null;
+    const list=orderedRecords(store).filter(record=>{
+      const captured=Date.parse(recordDate(record));
+      if(from&&!(captured>=Date.parse(from))||before&&!(captured<Date.parse(before)))return false;
+      if(tag&&!cachedRecordHasTag(record,tag))return false;
+      if(!terms)return record.text.toLowerCase().includes(text);
+      const fields=[record.text,record.meta?.transcript?.text,...(record.tags||[])].map(value=>foldCardText(value??''));
+      return terms.every(term=>fields.some(field=>field.includes(term)));
+    });
+    return { revision: store.recordsRevision, records: list.slice(offset, offset + 60), nextOffset: offset + 60 < list.length ? offset + 60 : null, total: list.length,
+      ...(from||before?{capture_scope:{from,before}}:{}) };
   }
   if (method === 'POST' && path === '/api/records/view') {
     const limit = value => Math.max(0, Math.min(10000, Number(value) || 0));

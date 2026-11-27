@@ -832,5 +832,14 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       await pinnedDrafts(owner).save('conversation-reading:'+conversationID,{cursor,scrollTop,atEnd:scrollHeight-scrollTop-clientHeight<32});
     }
   }
-  return {open,quote,reference,refresh,dispose,prepareClose,recover,selectAgent,selectedAgent:()=>({id:agentID,name:agentName}),focusAgent:()=>ui.avatar.focus(),visibleReply:()=>current()?copy(messages.findLast(message=>message.role==='assistant')||null):null};
+  function putSearchInDraft(query) {
+    if(!current()||!opened||ui.input.disabled)return false;
+    if(composer.text||composer.references.length||composer.reply||capture.attachments().length)return false;
+    const question=/[?？]$/u.test(query)||/^(?:请|帮我|我想|找一下|查找|总结|回顾|what\b|where\b|when\b|how\b|find\b|show\b|please\b)/iu.test(query);
+    const text=question?query:/\p{Script=Han}/u.test(query)?'我的笔记里有哪些内容和「'+query+'」相关？':'What do my notes say about “'+query+'”?';
+    ui.input.value=text;
+    ui.input.dispatchEvent(new Event('input',{bubbles:true}));
+    return true;
+  }
+  return {open,quote,reference,refresh,dispose,putSearchInDraft,prepareClose,recover,selectAgent,selectedAgent:()=>({id:agentID,name:agentName}),focusAgent:()=>ui.avatar.focus(),visibleReply:()=>current()?copy(messages.findLast(message=>message.role==='assistant')||null):null};
 }

@@ -24,54 +24,72 @@ test('Mac Notes opens search from its header and keeps the query while reading a
   assert.deepEqual(errors,[]);
 });
 
-test('Account search merges cache with cloud results, applies filters and falls back without closing the panel', async t=>{
-  let offline = false;
-  const today = new Date().toISOString();
+test('Mac account Notes filter the feed and verify dates across cloud and device cache', async t=>{
+  let cloudMode='current';
+  const today='2026-11-10T12:00:00.000Z';
   const remote = {id:'cloud',version:1,kind:'image',text:'远处的山 · cloud',captured_at:today,tags:['#Trip/Hikes']};
   const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,
     searchPage:({route,params,state})=>{
-      if(params.get('q') && offline)return route.fulfill({status:503,json:{error:{message:'Offline'}}});
+      if(params.get('q')&&cloudMode==='offline')return route.fulfill({status:503,json:{error:{message:'Offline'}}});
       const records=params.get('q')?[remote]:state.records;
-      return route.fulfill({json:{records,tag_scope:params.get('tag')||null,next_cursor:null}});
+      const capture_scope={from:params.get('captured_from'),before:params.get('captured_before')};
+      return route.fulfill({json:{records,tag_scope:params.get('tag')||null,next_cursor:null,
+        ...(cloudMode==='current'?{capture_scope}:{})}});
     }});
   state.records[0].text='近处的山 · cached';
-  state.records[0].tags=['#Trip/Hikes'];
-  state.records[0].kind='image';
-  state.records[0].captured_at=today;
+  state.records[0].createdAt=today;
   await page.evaluate(value=>window.emitSyntheticState(value),state);
-  const search=page.locator('.feed-heading').getByRole('button',{name:'Search notes',exact:true});
-  await search.click();
-  const panel=page.getByRole('region',{name:'Search notes',exact:true});
-  const input=panel.getByRole('searchbox');
+  const feed=page.getByRole('region',{name:'Saved notes'});
+  const capture=page.getByRole('textbox',{name:'New record',exact:true});
+  await capture.fill('Synthetic Mac draft');
+  const input=page.getByRole('searchbox',{name:'Search your records'});
   await input.fill('的山');
-  await panel.getByRole('button',{name:/cached/}).waitFor();
-  await panel.getByRole('button',{name:/cloud/}).waitFor();
-  assert.equal(await panel.getByRole('button',{name:/cached/}).count(),0);
-  await panel.getByRole('button',{name:'Filters',exact:true}).click();
-  await panel.getByRole('combobox',{name:'Note type'}).selectOption('photo');
-  await panel.getByRole('combobox',{name:'Capture date'}).selectOption('7');
-  await panel.getByRole('textbox',{name:'Tag filter'}).fill('#Trip');
-  await panel.getByRole('button',{name:/cloud/}).waitFor();
-  offline = true;
   await input.press('Enter');
-  await panel.getByText('Showing notes cached on this Mac.',{exact:true}).waitFor();
-  await panel.getByRole('button',{name:/cached/}).waitFor();
-  assert.equal(await panel.getByRole('button',{name:/cloud/}).count(),0);
-  offline = false;
-  await panel.getByRole('button',{name:'Search all account notes'}).click();
-  await panel.getByRole('button',{name:/cloud/}).waitFor();
+  await feed.getByText(/cloud/).waitFor();
+  assert.equal(await feed.getByText(/cached/).count(),0);
+  cloudMode='older';
+  await page.getByText('Capture date',{exact:true}).click();
+  await page.locator('.desktop-date-panel').getByLabel('From').fill('2026-11-10');
+  await page.locator('.desktop-date-panel').getByRole('button',{name:'Apply'}).click();
+  await feed.getByText(/cached/).waitFor();
+  assert.equal(await feed.getByText(/cloud/).count(),0);
+  await page.getByText('On this Mac · cached notes only',{exact:true}).waitFor();
+  cloudMode='offline';
+  await input.fill('近处');
+  await input.press('Enter');
+  await feed.getByText(/cached/).waitFor();
+  cloudMode='current';
   await page.setViewportSize({width:390,height:580});
   await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarMode==='drawer');
-  const overflow=await panel.evaluate(node=>{
-    const right=node.getBoundingClientRect().right;
-    return {client:node.clientWidth,scroll:node.scrollWidth,children:[...node.querySelectorAll('*')].filter(child=>child.getBoundingClientRect().right>right).map(child=>child.className?.baseVal??child.className)};
-  });
-  assert.ok(overflow.scroll<=overflow.client,JSON.stringify(overflow));
+  assert.equal(await capture.evaluate(node=>node.value??node.textContent),'Synthetic Mac draft');
   await input.press('Escape');
+  assert.equal(await input.inputValue(),'');
   assert.deepEqual(errors,[]);
 });
 
-for (const desktop of [false,true]) {
+test('Mac account search keeps an unsaved edit while its card leaves and returns to the feed', async t=>{
+  const {page,errors,writes}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,
+    searchPage:({route,params,state})=>route.fulfill({json:{records:state.records.filter(note=>
+      note.text.toLowerCase().includes((params.get('q')||'').toLowerCase())),tag_scope:null,next_cursor:null}})});
+  const feed=page.getByRole('region',{name:'Saved notes'});
+  const card=feed.locator('[data-record="note"]');
+  await card.locator('.record-body').dblclick();
+  await card.getByRole('textbox',{name:'Edit note'}).fill('Synthetic retained Mac edit');
+  await page.keyboard.press('Meta+k');
+  const input=page.getByRole('searchbox',{name:'Search your records'});
+  assert.equal(await input.evaluate(node=>node===document.activeElement),true);
+  await input.fill('ordinary');
+  await input.press('Enter');
+  await feed.getByText('An ordinary synthetic note.',{exact:true}).waitFor();
+  await card.waitFor({state:'detached'});
+  await input.press('Escape');
+  await card.waitFor();
+  assert.equal(await card.getByRole('textbox',{name:'Edit note'}).inputValue(),'Synthetic retained Mac edit');
+  assert.deepEqual(writes,[]);
+  assert.deepEqual(errors,[]);
+});
+
+for (const desktop of [false]) {
   test(`Mac ${desktop?'account':'local'} search lets an open note edit continue and returns the selection on Escape`, async t=>{
     const {page,state,errors,writes}=await fixture(t,webkit,{signedIn:true,native:true,desktop});
     const card=page.locator('[data-record="note"]');

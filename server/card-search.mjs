@@ -1,9 +1,8 @@
-// Deterministic lexical retrieval only. No model, corpus index or synonym expansion.
-export const foldCardText = value => String(value).normalize('NFKC').toLowerCase();
+import { foldCardText, noteFilterTerms, segmentNoteQuery } from '../apps/web/note-filter-terms.mjs';
+export { foldCardText, noteFilterTerms };
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const words = new Intl.Segmenter('zh', { granularity: 'word' });
 const stopwords = new Set(['我', '想', '的', '了', '在', '和', '与', '关于', '请', '帮', '帮我', '找', '一下', '笔记', '卡片']);
-
 // Offsets address the immutable original, including combining marks, astral
 // characters and compatibility expansions such as ﬁ -> fi.
 function view(text) {
@@ -52,17 +51,18 @@ function distance(a, b, maximum) {
   }
   return previous[b.length];
 }
-function matchTerm(text, term, field, fuzzy, tag) {
+function matchTerm(text, term, field, fuzzy, tag, wholeWord = false) {
   // Build the expensive source-coordinate map only for a returned occurrence.
   const normalized = foldCardText(text);
-  const at = normalized.indexOf(term);
+  const find = value => wholeWord ? value.search(aliasPattern(term, 'u')) : value.indexOf(term);
+  const at = find(normalized);
   if (at >= 0) {
     let range;
     if (text.normalize('NFKC') === text && normalized.length === text.length) {
       const start = [...text.slice(0, at)].length;
       range = [start, start + [...text.slice(at, at + term.length)].length];
     } else {
-      const mapped = view(text), start = mapped.normalized.indexOf(term);
+      const mapped = view(text), start = find(mapped.normalized);
       if (start < 0) return null;
       range = [mapped.starts[start], mapped.ends[start + term.length - 1]];
     }
@@ -113,4 +113,78 @@ export function cardExcerpt(text, matches = [], length = 280) {
   const start = hit ? Math.max(0, hit.range_codepoints[0] - Math.min(50, Math.floor(length / 4))) : 0;
   const end = Math.min(chars.length, start + length);
   return { preview: chars.slice(start, end).join(''), range_codepoints: [start, end], text_truncated: start > 0 || end < chars.length };
+}
+
+// Product-language concepts provide a small, local semantic vocabulary for
+// paraphrases and cross-language recall. Matched aliases remain exact spans.
+const concepts = [
+  ['career change', 'job search', 'new role', 'switch jobs', '换工作', '找工作', '跳槽', '求职', '转行', '职业转换'],
+  ['burnout', 'work exhaustion', 'occupational stress', '职业倦怠', '工作倦怠', '工作耗竭'],
+  ['exercise', 'workout', 'physical activity', '健身', '锻炼', '运动训练'],
+  ['sleep quality', 'insomnia', 'trouble sleeping', '失眠', '睡眠质量', '睡不好'],
+  ['travel', 'trip', 'vacation', '旅程', '旅行', '旅游', '度假'],
+  ['moving house', 'relocation', 'move home', '搬家', '迁居', '搬迁'],
+  ['budgeting', 'spending plan', 'expense tracking', '记账', '预算', '开支管理'],
+  ['release', 'deployment', 'rollout', '发布上线', '部署', '上线'],
+  ['research', 'literature review', 'study findings', '调研', '文献综述', '研究发现'],
+  ['retrospective', 'lessons learned', 'postmortem', '复盘', '经验教训', '事后回顾'],
+  ['language learning', 'language practice', '语言学习', '外语练习', '学外语'],
+  ['meeting notes', 'meeting minutes', 'meeting recap', '会议纪要', '开会记录', '会议记录'],
+];
+
+const latinAlias = /^[a-z ]+$/u;
+const conceptQuestionWords = new Set(['安排', '总结', '内容', '我的', '里', '里面', '想知道', '提到', '复习', '回顾', '提过', '说过', '说',
+  '知道', '有关', '做', '过', '时', '过什么', '那', '次', '做了', '有', '吗', '情况', '总结一下',
+  'do', 'say', 'said', 'think', 'thought', 'thoughts', 'recall', 'remember', 'summarize', 'mention', 'mentioned']);
+
+function aliasPattern(alias, flags) {
+  return new RegExp(latinAlias.test(alias) ? `(?<![\\p{L}\\p{N}])${alias}(?![\\p{L}\\p{N}])` : alias, flags);
+}
+
+export function conceptQuery(query) {
+  const normalized = foldCardText(query);
+  const discovered = concepts.map(aliases => ({ aliases, input: aliases.filter(alias => aliasPattern(alias, 'u').test(normalized)) }))
+    .filter(group => group.input.length);
+  if (!discovered.length) return null;
+  let remainder = normalized;
+  for (const { input } of discovered) for (const alias of input) remainder = remainder.replace(aliasPattern(alias, 'gu'), ' ');
+  const significant = text => segmentNoteQuery(text).filter(term => !conceptQuestionWords.has(term));
+  const quoted = [...remainder.matchAll(/“([^”]+)”|「([^」]+)」|"([^"]+)"|《([^》]+)》/gu)]
+    .flatMap(match => significant(match.slice(1).find(Boolean)));
+  const anchors = [...new Set([...quoted, ...significant(remainder)])].slice(0, 12);
+  const timed = /^(?:[0-9]+(?:[年月日]|[-/]\d+)*|[年月日]|去年|今年|明年|昨天|今天|tomorrow|today|yesterday)$/u;
+  const primary = (quoted.length ? quoted : anchors).filter(term => !timed.test(term));
+  return { groups: discovered.map(group => group.aliases), anchors, primary: primary.length ? primary : anchors };
+
+}
+
+export function matchConceptLayer(text, tags, concept) {
+  if (!concept) return null;
+  const matches = [];
+  const sources = [text, ...tags], normalized = sources.map(foldCardText);
+  function find(term, wholeAlias) {
+    const index = normalized.findIndex(value => wholeAlias ? aliasPattern(term, 'u').test(value) : value.includes(term));
+    if (index < 0) return null;
+    return matchTerm(sources[index], term, index ? 'tag' : 'text', false,
+      index ? sources[index] : undefined, wholeAlias && latinAlias.test(term));
+  }
+  for (const aliases of concept.groups) {
+    let hit;
+    for (const alias of aliases) { hit = find(alias, true); if (hit) break; }
+    if (!hit) return null;
+    matches.push(hit);
+  }
+  const anchorHits = concept.anchors.map(term => find(term, false)).filter(Boolean);
+  // A paraphrase can widen the concept but must retain at least one stated
+  // entity or other meaningful detail when the question provides one.
+  if (concept.primary.length && !anchorHits.some(hit => concept.primary.includes(hit.query))) return null;
+  return { kind: 'concept', matches: [...matches, ...anchorHits], score: 3000 + matches.length * 100 + anchorHits.length * 150 };
+}
+
+export function rankCardMatch(match, plan, text) {
+  if (!match) return null;
+  const hits = match.matches.filter(hit => hit.field === 'text');
+  const exactPhrase = hits.length > 0 && !!plan.query && foldCardText(text).includes(plan.query);
+  const early = hits.length ? Math.max(0, 80 - Math.min(...hits.map(hit => hit.range_codepoints[0]))) : 0;
+  return { ...match, score: match.score + (exactPhrase ? 350 : 0) + Math.min(hits.length, 20) * 12 + early };
 }
