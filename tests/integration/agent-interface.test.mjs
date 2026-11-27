@@ -10,7 +10,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createApplication } from '../../server/http.mjs';
 import { configuration } from '../../server/config.mjs';
 import { TormieClient } from '../../packages/cli/client.mjs';
-import { runCli } from '../../packages/cli/index.mjs';
+import { runCli } from '../fixtures/cli-before-rust/index.mjs';
 import { createTormieMcp } from '../../packages/mcp/index.mjs';
 import { createPreviewServer } from '../../scripts/serve.mjs';
 

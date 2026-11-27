@@ -10,8 +10,8 @@ import {promisify} from 'node:util';
 import {createApplication} from '../../server/http.mjs';
 import {configuration} from '../../server/config.mjs';
 import {TormieClient} from '../../packages/cli/client.mjs';
-import {runCli} from '../../packages/cli/index.mjs';
-const exec=promisify(execFile), entry=resolve('packages/cli/index.mjs');
+import {runCli} from '../fixtures/cli-before-rust/index.mjs';
+const exec=promisify(execFile), entry=resolve('tests/fixtures/cli-before-rust/index.mjs');
 async function fixture(t){
  const directory=mkdtempSync(join(tmpdir(),'tormie-cli-knowledge-'));
  let providers=0;
@@ -168,8 +168,13 @@ test('installer creates working commands without overwriting unrelated files',as
  await exec(process.execPath,[resolve('scripts/install-cli.mjs'),'--bin-dir',dir]);
  const {stdout}=await exec(join(dir,'tormie'),['help','--json'],{cwd:tmpdir()});assert.equal(JSON.parse(stdout).schema_version,1);
  assert.ok(readlinkSync(join(dir,'tormie-mcp')));
+ await exec(process.execPath,[resolve('scripts/install-cli.mjs'),'--bin-dir',dir]);
  rmSync(join(dir,'tormie'));writeFileSync(join(dir,'tormie'),'unrelated command');
  const failure=await exec(process.execPath,[resolve('scripts/install-cli.mjs'),'--bin-dir',dir]).catch(e=>e);assert.notEqual(failure.code,0);
+ rmSync(join(dir,'tormie'));
+ writeFileSync(join(dir,'.tormie','tormie'),'unrelated backing file');
+ const backingFailure=await exec(process.execPath,[resolve('scripts/install-cli.mjs'),'--bin-dir',dir]).catch(e=>e);assert.notEqual(backingFailure.code,0);
+ assert.equal(readFileSync(join(dir,'.tormie','tormie'),'utf8'),'unrelated backing file');
 });
 test('ergonomic flags, stdin batches, context budgets and explicit Agent policies stay strict',async t=>{
  const f=await fixture(t);

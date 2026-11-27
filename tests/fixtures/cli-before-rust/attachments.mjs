@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { CliError } from './catalog.mjs';
-import { ApiError } from './client.mjs';
+import { ApiError } from '../../../packages/cli/client.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const checksum = /^[a-f0-9]{64}$/;
