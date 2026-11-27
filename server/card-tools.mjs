@@ -177,11 +177,12 @@ export class CardTools {
     while (tail < commonLimit - start && older[older.length - tail - 1] === newer[newer.length - tail - 1]) tail++;
     const span = sequence => ({offset:start,length:sequence.length-start-tail,preview:'',truncated:false});
     const result = {sources:[before.ref,after.ref],before_span:span(older),after_span:span(newer)};
-    const previewLimit = Math.min(240, Math.max(0,Math.floor((budget - bytes(result)) / 12)));
+    const previewLimit = Math.min(240, Math.max(0,Math.floor((budget - bytes(result) - 24) / 24)));
     for (const [sequence, change] of [[older,result.before_span],[newer,result.after_span]]) {
       change.preview = sequence.slice(start,start+Math.min(previewLimit,change.length)).join('');
       change.truncated = change.length > previewLimit;
     }
+    result.sources=[{...before.ref,quote:result.before_span.preview},{...after.ref,quote:result.after_span.preview}];
     return result;
   }
   stats(user,args,scope,excludedSources=[]) {
