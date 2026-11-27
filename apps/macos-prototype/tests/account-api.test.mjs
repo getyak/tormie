@@ -109,10 +109,13 @@ test('image detail previews cross the native account bridge as bounded owned bin
  assert.equal(f.calls.length,3);
 });
 
-
-test('only record reads admit capture-date scope through the account bridge',async()=>{
+test('pinned Mac account bridge forwards keyword and date filters only to records GET', async () => {
  const f=fixture();
- await handleAccountAPI({...f,path:'/records?captured_from=2026-10-30T00%3A00%3A00Z&captured_before=2026-10-31T00%3A00%3A00Z',method:'GET'});
- assert.match(f.calls[0].path,/captured_from=/);
- for(const path of ['/messages?captured_from=2026-10-30T00%3A00%3A00Z','/records?match=keywords','/records?captured_from=a&captured_from=b'])await assert.rejects(handleAccountAPI({...f,path,method:'GET'}));
+ const params = new URLSearchParams({q:'北京旅行',match:'keywords',captured_from:'2026-11-25T00:00:00.000Z',captured_before:'2026-11-26T00:00:00.000Z'});
+ await handleAccountAPI({...f,path:'/records?'+params});
+ assert.deepEqual([...new URLSearchParams(f.calls[0].path.split('?')[1])],[...params]);
+ await assert.rejects(handleAccountAPI({...f,path:'/messages?'+params}),{status:400});
+ await assert.rejects(handleAccountAPI({...f,path:'/messages?captured_from=2026-11-25T00%3A00%3A00Z'}),{status:400});
+ await assert.rejects(handleAccountAPI({...f,path:'/records?'+params+'&captured_from=2026-11-24T00%3A00%3A00Z'}),{status:400});
+ assert.equal(f.calls.length,1);
 });

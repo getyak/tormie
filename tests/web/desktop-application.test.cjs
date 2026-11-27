@@ -83,8 +83,16 @@ test('a desktop note reply opens with its source and returns directly to the sam
  const result=feed.locator('[data-desktop-work="'+runID+'"]');
  await feed.locator('[data-record="'+record.id+'"]').scrollIntoViewIfNeeded();
  await result.scrollIntoViewIfNeeded();
- const scroll=await feed.evaluate(node=>node.scrollTop);
+ await feed.evaluate(node=>{
+  node.addEventListener('click',()=>{
+   const top=node.getBoundingClientRect().top;
+   const anchor=[...node.querySelectorAll('[data-record]')].find(card=>card.getBoundingClientRect().bottom>top);
+   node.replyReadingPosition={id:anchor.dataset.record,offset:anchor.getBoundingClientRect().top-top,scrollTop:node.scrollTop};
+  },{capture:true,once:true});
+ });
  await result.click();
+ const openingPosition=await feed.evaluate(node=>node.replyReadingPosition);
+ assert.ok(openingPosition.scrollTop>0);
  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
  await pane.getByText('Loading reply…',{exact:true}).waitFor();
  await started;
@@ -100,9 +108,14 @@ test('a desktop note reply opens with its source and returns directly to the sam
  await refresh.click();
  await pane.getByRole('heading',{name:'Reply from Tormie',exact:true}).waitFor();
  await pane.getByText('Synthetic completed reply',{exact:true}).waitFor();
+ await feed.evaluate(node=>{node.scrollTop=0;});
  await pane.getByRole('button',{name:'Back to note',exact:true}).click();
  await pane.waitFor({state:'hidden'});
- assert.equal(await feed.evaluate(node=>node.scrollTop),scroll);
+ await page.waitForFunction(({id,offset})=>{
+  const node=document.querySelector('#saved-notes');
+  const anchor=node?.querySelector('[data-record="'+CSS.escape(id)+'"]');
+  return anchor&&Math.abs(anchor.getBoundingClientRect().top-node.getBoundingClientRect().top-offset)<=1;
+ },openingPosition);
  assert.equal(await result.evaluate(button=>document.activeElement===button),true);
  await result.click();
  const draft=page.getByRole('textbox',{name:'New record',exact:true});
