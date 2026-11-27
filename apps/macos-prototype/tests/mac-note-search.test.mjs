@@ -163,6 +163,9 @@ test('account title dates filter the feed through verified cache and retain the 
  await page.locator('.feed-heading').getByRole('button',{name:'Search notes',exact:true}).waitFor();
  await page.keyboard.press('Meta+k');const panel=page.getByRole('region',{name:'Search notes',exact:true});await panel.waitFor();
  const input=panel.getByRole('searchbox');await input.fill('Synthetic');
+ await panel.locator('.mac-search-hit').first().waitFor();
+ assert.equal(await panel.locator('.mac-search-hit').count(),1);
+ await panel.getByText(/^Notes dates/).waitFor();
  await panel.getByRole('button',{name:'Clear search',exact:true}).click();
  assert.equal(await input.inputValue(),'');await input.press('Escape');
  assert.equal(await trigger.evaluate(node=>node===document.activeElement),true);

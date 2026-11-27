@@ -194,6 +194,6 @@ test('capture-date bounds intersect literal text and tag filters before paginati
 
 test('capture-date bounds reject ambiguous, invalid and non-positive intervals',t=>{
  const {store,user}=fixture(t);
- for(const range of [{captured_from:'not-a-date'},{captured_before:'2026-10-30'},{captured_from:''},{captured_from:'2026-10-30T00:00:00'},{captured_from:'2026-10-31T00:00:00Z',captured_before:'2026-10-30T00:00:00Z'}])
+ for(const range of [{captured_from:'2026-02-30T00:00:00Z'},{captured_before:'2026-04-31T00:00:00+08:00'},{captured_from:'not-a-date'},{captured_before:'2026-10-30'},{captured_from:''},{captured_from:'2026-10-30T00:00:00'},{captured_from:'2026-10-31T00:00:00Z',captured_before:'2026-10-30T00:00:00Z'}])
   assert.throws(()=>store.listRecords(user.id,range),error=>error.status===400&&error.code==='invalid_record_date');
 });

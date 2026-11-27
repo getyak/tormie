@@ -324,8 +324,10 @@ export class Store {
     const captureBounds={captured_from,captured_before};
     for(const [name,bound] of Object.entries(captureBounds)){
       if(bound===undefined)continue;
-      if(typeof bound!=='string'||!/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/i.test(bound)||!Number.isFinite(Date.parse(bound)))
-        fail(400,'invalid_record_date','Use absolute ISO timestamps for the capture range.');
+      const parts=typeof bound==='string'&&/^(\d{4})-(\d\d)-(\d\d)T.*(?:Z|[+-]\d\d:\d\d)$/i.exec(bound),calendar=new Date(0);
+      if(parts)calendar.setUTCFullYear(Number(parts[1]),Number(parts[2]),0);
+      if(!parts||Number(parts[2])<1||Number(parts[2])>12||Number(parts[3])<1||Number(parts[3])>calendar.getUTCDate()||!Number.isFinite(Date.parse(bound)))
+        fail(400,'invalid_record_date','Use valid absolute ISO timestamps for the capture range.');
       captureBounds[name]=new Date(bound).toISOString();
       where.push(name==='captured_from'?'captured_at >= ?':'captured_at < ?');args.push(captureBounds[name]);
     }

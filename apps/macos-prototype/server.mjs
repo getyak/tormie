@@ -53,6 +53,20 @@ const here = dirname(fileURLToPath(import.meta.url));
 const searchModelPath = existsSync(join(here,'web/mac-note-search-model.mjs'))
   ? './web/mac-note-search-model.mjs' : '../web/mac-note-search-model.mjs';
 const {recordDate,searchQuery,searchRecords} = await import(searchModelPath);
+function recordCaptureRange(query){
+  const range={from:query.get('captured_from'),before:query.get('captured_before')};
+  for(const [name,bound] of Object.entries(range)){
+    if(bound===null)continue;
+    const parts=/^(\d{4})-(\d\d)-(\d\d)T.*(?:Z|[+-]\d\d:\d\d)$/i.exec(bound),calendar=new Date(0);
+    if(parts)calendar.setUTCFullYear(Number(parts[1]),Number(parts[2]),0);
+    if(!parts||Number(parts[2])<1||Number(parts[2])>12||Number(parts[3])<1||Number(parts[3])>calendar.getUTCDate()||!Number.isFinite(Date.parse(bound)))
+      throw Object.assign(new Error('Use valid absolute ISO timestamps for the capture range.'),{status:400});
+    range[name]=new Date(bound).toISOString();
+  }
+  if(range.from&&range.before&&range.from>=range.before)throw Object.assign(new Error('Choose a positive capture range.'),{status:400});
+  return range;
+}
+
 const dataRoot = resolve(process.env.TORMIE_PROTO_DATA || join(homedir(), 'Library/Application Support/Tormie Pi Prototype'));
 const movingDay = new MovingDayState(dataRoot, existsSync(join(dataRoot,'workspace.json')) || existsSync(join(dataRoot,'account-state.json')));
 const demoStore = new LocalStore(dataRoot);
@@ -699,13 +713,14 @@ async function route(method, path, input, query, context) {
   if (method === 'GET' && path === '/api/records/tag-page') {const revision=store.recordsRevision;const page=await readTagPage({account,store,epoch:context.epoch,tag:query.get('tag'),query:query.get('q')||'',cursor:query.get('cursor')});if(revision!==store.recordsRevision)publish();return page;}
   if (method === 'GET' && path === '/api/records/search') {
     const id = query.get('id');
-    const project = ({id,version,text,kind,createdAt,captured_at,tags,assets,meta,derivedTranscript,syncState}) =>
-      ({id,version,text,kind,createdAt,captured_at,tags,assets,meta,derivedTranscript,syncState});
+    const project = ({id,version,text,kind,createdAt,captured_at,capturedAt,tags,assets,meta,derivedTranscript,syncState}) =>
+      ({id,version,text,kind,createdAt,captured_at,capturedAt,tags,assets,meta,derivedTranscript,syncState});
     if (id !== null) {
       const note = store.data.records.find(record=>record.id===id && recordVisible(store,id));
       if (!note) throw error('This note is unavailable.',404);
       return {record:project(note)};
     }
+    const range=recordCaptureRange(query);
     const q = searchQuery(query.get('q') || ''), tag = query.get('tag') || '', kind = query.get('kind') || '';
     const rawCutoff = query.get('cutoff');
     const cutoff = rawCutoff === null ? null : Number(rawCutoff);
@@ -714,20 +729,13 @@ async function route(method, path, input, query, context) {
     if (!Number.isSafeInteger(offset) || offset<0) throw error('Choose a search page.');
     if (offset && query.get('revision')!==String(store.recordsRevision)) throw error('Cached notes changed. Search again.',409);
     const visible = store.data.records.filter(record=>recordVisible(store,record.id));
-    const matches = searchRecords(visible,{query:q,tag,kind,cutoff}).sort((a,b)=>
+    const matches = searchRecords(visible,{query:q,tag,kind,cutoff,...range}).sort((a,b)=>
       (Date.parse(recordDate(b))||0)-(Date.parse(recordDate(a))||0) || b.id.localeCompare(a.id));
-    return {records:matches.slice(offset,offset+60).map(project),next_offset:offset+60<matches.length?offset+60:null,revision:store.recordsRevision};
+    return {records:matches.slice(offset,offset+60).map(project),next_offset:offset+60<matches.length?offset+60:null,revision:store.recordsRevision,...(range.from||range.before?{capture_scope:range}:{})};
   }
   if (method === 'GET' && path === '/api/records/page') {
     const offset = Math.max(0, Number(query.get('offset')) || 0); const text = (query.get('q') || '').toLowerCase();
-    const tag=query.get('tag'),range={from:query.get('captured_from'),before:query.get('captured_before')};
-    for(const [name,bound] of Object.entries(range)){
-      if(bound===null)continue;
-      if(!/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/i.test(bound)||!Number.isFinite(Date.parse(bound)))
-        throw Object.assign(new Error('Use absolute ISO timestamps for the capture range.'),{status:400});
-      range[name]=new Date(bound).toISOString();
-    }
-    if(range.from&&range.before&&range.from>=range.before)throw Object.assign(new Error('Choose a positive capture range.'),{status:400});
+    const tag=query.get('tag'),range=recordCaptureRange(query);
     const list=orderedRecords(store).filter(record=>{
       const captured=Date.parse(recordDate(record));
       return (!range.from||captured>=Date.parse(range.from))&&(!range.before||captured<Date.parse(range.before))&&record.text.toLowerCase().includes(text)&&(!tag||cachedRecordHasTag(record,tag));

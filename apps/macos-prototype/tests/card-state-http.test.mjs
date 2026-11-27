@@ -39,6 +39,8 @@ test('real helper card endpoints preserve exact sources, pin all paging, safe sh
  assert.equal(dated.status,200);assert.deepEqual(dated.value.records.map(note=>note.id),[first.id]);
  assert.deepEqual(dated.value.capture_scope,{from:first.createdAt,before:dateBefore});
  assert.equal((await request('/api/records/page?captured_from=invalid')).status,400);
+ assert.equal((await request('/api/records/page?captured_from=2026-02-30T00%3A00%3A00Z')).status,400);
+ assert.equal((await request('/api/records/search?captured_before=2026-04-31T00%3A00%3A00Z')).status,400);
  const tagged=await request('/api/records/page?tag='+encodeURIComponent('#Travel Notes'));
  assert.equal(tagged.status,200);
  assert.deepEqual(tagged.value.records.map(note=>note.id),[last.id]);

@@ -655,12 +655,12 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   if(event.key!=='Escape'||event.isComposing||!search.value)return;
   event.preventDefault();event.stopPropagation();clearSearch();
  });
- const focusSearch=(toggle=false)=>macSearch?macSearch.open({toggle,tag:feed.snapshot().tag,onReference,getTrigger:()=>searchRoot.querySelector('button')}):search.focus();
+ const focusSearch=(toggle=false)=>macSearch?macSearch.open({toggle,tag:feed.snapshot().tag,captureRange:captureRange(),onReference,getTrigger:()=>searchRoot.querySelector('button')}):search.focus();
  function applyDates(start,end){
   if(start&&end&&start>end){dateError.textContent='Choose an end date on or after the start date.';dateError.hidden=false;dateForm.elements.end.focus();positionFilters();return;}
   closeFilters(true);
   if(dates.start===start&&dates.end===end)return;
-  clearTimeout(searchTimer);dates={start,end};updateDates();void openFilteredNotes();
+  clearTimeout(searchTimer);dates={start,end};updateDates();macSearch?.setCaptureRange?.(captureRange());void openFilteredNotes();
  }
  dateForm.onsubmit=event=>{
   event.preventDefault();applyDates(dateForm.elements.start.value,dateForm.elements.end.value);
@@ -669,7 +669,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  allNotes.onclick=()=>{
   closeFilters(true);
   if(!dates.start&&!dates.end&&!feed.snapshot().tag)return;
-  clearTimeout(searchTimer);dates={start:'',end:''};updateDates();onTagScope(null);void openFilteredNotes('');
+  clearTimeout(searchTimer);dates={start:'',end:''};updateDates();macSearch?.setCaptureRange?.(captureRange());onTagScope(null);void openFilteredNotes('');
  };
  const selectTag=async tag=>{
   if(!current())return;
@@ -709,7 +709,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   if(search){search.value='';searchClear.hidden=true;}
   scopeReturn=null;
   onTagScope(null);
-  dates={start:'',end:''};updateDates();
+  dates={start:'',end:''};updateDates();macSearch?.setCaptureRange?.(captureRange());
   const opening=feed.open();
   list.querySelector('[data-record="'+CSS.escape(id)+'"]')?.scrollIntoView({block:'nearest'});
   await opening;
