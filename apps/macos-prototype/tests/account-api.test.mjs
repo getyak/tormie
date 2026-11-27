@@ -115,5 +115,7 @@ test('pinned Mac account bridge forwards keyword and date filters only to record
  await handleAccountAPI({...f,path:'/records?'+params});
  assert.deepEqual([...new URLSearchParams(f.calls[0].path.split('?')[1])],[...params]);
  await assert.rejects(handleAccountAPI({...f,path:'/messages?'+params}),{status:400});
+ await assert.rejects(handleAccountAPI({...f,path:'/messages?captured_from=2026-11-25T00%3A00%3A00Z'}),{status:400});
+ await assert.rejects(handleAccountAPI({...f,path:'/records?'+params+'&captured_from=2026-11-24T00%3A00%3A00Z'}),{status:400});
  assert.equal(f.calls.length,1);
 });

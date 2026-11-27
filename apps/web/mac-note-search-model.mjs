@@ -2,7 +2,7 @@ export {foldCardText,noteFilterTerms} from './note-filter-terms.mjs';
 import {derivedRecordBody} from './record-text-layer.mjs';
 import {extractTags,normalizeTag} from './record-tags.mjs';
 
-export const recordDate = record => record.captured_at || record.createdAt || record.created_at;
+export const recordDate = record => record.captured_at || record.capturedAt || record.createdAt || record.created_at;
 export const assetType = asset => String(asset.mime_type || asset.mimeType || '').toLowerCase();
 export const transcriptBody = record => record.meta?.text_layer !== undefined ? derivedRecordBody(record) : record.derivedTranscript === true || derivedRecordBody(record);
 export const attachedTranscript = record => transcriptBody(record) ? '' : record.meta?.transcript?.text || '';
@@ -23,12 +23,14 @@ export function dateCutoff(days, now = new Date()) {
   return days ? new Date(now.getFullYear(),now.getMonth(),now.getDate() + 1 - days).valueOf() : null;
 }
 
-export function searchRecords(records,{query='',kind='',tag='',cutoff=null},{serverScoped=false}={}) {
+export function searchRecords(records,{query='',kind='',tag='',cutoff=null,from='',before=''},{serverScoped=false}={}) {
   const pattern = query && searchPattern(query);
   return records.filter(record=>{
     if (kind && noteKind(record) !== kind &&
         !record.assets?.some(asset=>mediaTypes[kind] && assetType(asset).startsWith(mediaTypes[kind]))) return false;
-    if (cutoff !== null && !(Date.parse(recordDate(record)) >= cutoff)) return false;
+    const captured=Date.parse(recordDate(record));
+    if (cutoff !== null && !(captured >= cutoff)) return false;
+    if (from && !(captured>=Date.parse(from)) || before && !(captured<Date.parse(before))) return false;
     if (tag && !serverScoped) {
       const tags = tagsFor(record);
       if (![...tags,...extractTags(record.text,tags)].map(normalizeTag).some(path=>path===tag || path?.startsWith(tag+'/'))) return false;

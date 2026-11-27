@@ -40,7 +40,7 @@ export async function fixture(t, engine = chromium, options = {}) {
       const id=params.get('id');
       if(id){const record=state.records.find(note=>note.id===id);return route.fulfill(record?{json:{record}}:{status:404,json:{error:'No note'}});}
       const {searchRecords}=await import('../../../web/mac-note-search-model.mjs');
-      return route.fulfill({json:{revision:state.recordsRevision,records:searchRecords(state.records,{query:params.get('q'),tag:params.get('tag'),kind:params.get('kind'),cutoff:params.has('cutoff')?Number(params.get('cutoff')):null}),next_offset:null}});
+      return route.fulfill({json:{revision:state.recordsRevision,records:searchRecords(state.records,{query:params.get('q'),tag:params.get('tag'),kind:params.get('kind'),cutoff:params.has('cutoff')?Number(params.get('cutoff')):null,from:params.get('captured_from')||'',before:params.get('captured_before')||''}),next_offset:null}});
     }
     if(path==='/api/shared/conversation-agents')return route.fulfill({json:{agents:[]}});
     if(path==='/api/shared/tags')return route.fulfill({json:{tags:[]}});
