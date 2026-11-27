@@ -1,3 +1,4 @@
+import {compareRecordOrder} from './record-order.mjs';
 import {noteLocation} from './note-location.mjs';
 import {imagePreviewURL,supportsImagePreview} from './api.mjs';
 import {derivedRecordBody} from './record-text-layer.mjs';
@@ -196,7 +197,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   <section id="${panelID}" class="desktop-note-filters" popover="manual" role="dialog" aria-label="Filter notes" hidden>
    <button type="button" class="desktop-all-notes" data-all-notes>All notes<span data-all-check aria-hidden="true">${icon('check',14)}</span></button>
    <div class="desktop-note-scope"><span data-note-scope role="status"></span><button data-clear-scope type="button" hidden>Clear tag filter</button></div>
-   <p class="desktop-note-order">Newest first · Pinned notes first</p>
+   <label class="desktop-note-order">Sort<select aria-label="Note order"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label><p class="desktop-note-order-hint">Pinned notes first</p>
    <form class="desktop-date-panel">
     <fieldset><legend>Capture date</legend><label>From<input type="date" name="start"></label><label>Through<input type="date" name="end"></label></fieldset>
     <div><button type="button" data-clear-date>Clear dates</button><button type="submit">Apply</button></div>
@@ -248,19 +249,20 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   local.setFullYear(year,month-1,day+days);local.setHours(0,0,0,0);
   return local.toISOString();
  };
- let dates={start:'',end:''};
- function captureRange(){return {from:localDate(dates.start),before:localDate(dates.end,1)};}
+ let dates={start:'',end:''},noteSort='newest';
+ function captureRange(){return {from:localDate(dates.start),before:localDate(dates.end,1),sort:noteSort};}
  function updateDates(){
   const tag=feed.snapshot().tag;
   let label=[...new Set([dates.start,dates.end].filter(Boolean))].join(' – ');
   if(dates.start&&!dates.end)label='From '+dates.start;
   if(!dates.start&&dates.end)label='Through '+dates.end;
-  const active=[tag,label].filter(Boolean).join(' · ');
+  const filtered=!!(tag||label);
+  const active=[tag,label,noteSort==='oldest'?'Oldest first':''].filter(Boolean).join(' · ');
   filterStatus.textContent=active;filterStatus.title=active;filterStatus.hidden=!active;
   filterToggle.title=active?'Filter notes: '+active:'Filter notes';
   heading.toggleAttribute('data-filtered',!!active);
-  allNotes.setAttribute('aria-pressed',String(!active));
-  heading.querySelector('[data-all-check]').hidden=!!active;
+  allNotes.setAttribute('aria-pressed',String(!filtered));
+  heading.querySelector('[data-all-check]').hidden=filtered;
  }
  function updateSearchContext({query,loading,error,pages}){
   if(!searchContext||!search)return;
@@ -278,9 +280,9 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   scroller.setAttribute('aria-busy',String(searching));
  }
  const storage=host.drafts.forIdentity?.(workspaceIdentity(host.getIdentity()))||host.drafts;
- const feed=new DesktopFeed({getIdentity:host.getIdentity,onChange:state=>{render();if(!state.loading)void refreshWork();},async read({query,tag,from,before,cursor,signal,identity}){
-  if(host.readNotes)return host.readNotes({query,tag,from,before,cursor,signal,identity});
-  const params=new URLSearchParams({limit:'50'});
+ const feed=new DesktopFeed({getIdentity:host.getIdentity,onChange:state=>{render();if(!state.loading)void refreshWork();},async read({query,tag,from,before,sort,cursor,signal,identity}){
+  if(host.readNotes)return host.readNotes({query,tag,from,before,sort,cursor,signal,identity});
+  const params=new URLSearchParams({limit:'50',sort});
   if(query){params.set('q',query);params.set('match','keywords');}
   if(from)params.set('captured_from',from);
   if(before)params.set('captured_before',before);
@@ -598,15 +600,16 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    if(positions.size>7)positions.delete([...positions.keys()].find(key=>key!==searchOrigin));
   }
   const restore=changed?(positions.get(scope)||{top:0}):position;
-  const showAtTop=!changed&&position.top<10&&isUnfilteredDesktopScope(state)&&newNoteID&&list.firstElementChild?.dataset.record!==newNoteID;
+  const showAtTop=state.sort==='newest'&&!changed&&position.top<10&&isUnfilteredDesktopScope(state)&&newNoteID&&list.firstElementChild?.dataset.record!==newNoteID;
   renderedScope=scope;
   for(const note of host.pendingRecords?.()||[])localRecords.set(note.id,note);for(const note of state.records)localRecords.delete(note.id);
   inline.beforeRender();
   const local=new Map([...localRecords,...outboxRecords]);
   for(const saved of state.records)local.delete(saved.id);
-  const pending=!isUnfilteredDesktopScope(state)?[]:[...local.values()].sort((a,b)=>String(b.captured_at).localeCompare(String(a.captured_at)));
+  const showPending=isUnfilteredDesktopScope(state)&&(state.sort==='newest'||state.pages&&!state.hasMore);
+  const pending=showPending?[...local.values()]:[];
   const records=[...pending,...state.records].sort((a,b)=>
-   Number(b.id===newNoteID)-Number(a.id===newNoteID)||Number(!!pins[b.id])-Number(!!pins[a.id]));
+   (state.sort==='newest'?Number(b.id===newNoteID)-Number(a.id===newNoteID):0)||Number(!!pins[b.id])-Number(!!pins[a.id])||compareRecordOrder(a,b,state.sort));
 
   const emptyTag=state.tag&&!state.query&&!state.from&&!state.before?'No notes are tagged '+state.tag+'.':null;
   const drafts=edits(),editing=id=>recoveryOpen!==id&&inline.isEditing(id);
@@ -646,7 +649,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    retry.onclick=()=>state.failedAppend?feed.next({retry:true}):feed.refresh();
    if(continuation.firstChild?.textContent!==text.textContent||!continuation.querySelector('button'))continuation.replaceChildren(text,retry);
   }else{
-   const label=state.requestKind==='initial'&&showInitialLoading?'Loading notes…':state.requestKind==='append'?'Loading earlier notes…':'';
+   const label=state.requestKind==='initial'&&showInitialLoading?'Loading notes…':state.requestKind==='append'?'Loading more notes…':'';
    if(continuation.textContent!==label)continuation.textContent=label;
   }
  }
@@ -691,6 +694,9 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   }
  });
  const focusSearch=()=>search.focus({preventScroll:true});
+ filters.querySelector('[aria-label="Note order"]').onchange=event=>{
+  noteSort=event.target.value;updateDates();closeFilters(true);void openFilters();
+ };
  function applyDates(start,end){
   if(start&&end&&start>end){dateError.textContent='Choose an end date on or after the start date.';dateError.hidden=false;dateForm.elements.end.focus();positionFilters();return;}
   closeFilters(true);
@@ -739,8 +745,19 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  viewNewNote.onclick=async()=>{
   const id=viewNewNoteID,note=id&&(record(id)||(newCapture?.id===id?newCapture:null));
   if(!note||!current())return;
-  viewNewNoteID=null;
   const card=list.querySelector('[data-record="'+CSS.escape(id)+'"]');
+  if(note.pendingSync&&noteSort==='oldest'&&!card){
+   const dialog=document.createElement('dialog');dialog.className='desktop-related desktop-pending-receipt';dialog.setAttribute('aria-label','Saved on this device');
+   const title=document.createElement('h2');title.textContent='Saved on this device';
+   const detail=document.createElement('p');detail.textContent=(note.pendingFailure?'This original is saved here. Sync needs another attempt.':'This original is waiting to sync.')+' Your Notes filters and order are kept.';
+   const text=document.createElement('pre');text.textContent=note.text;
+   const close=document.createElement('button');close.type='button';close.textContent='Close';close.onclick=()=>dialog.close();
+   dialog.append(title,detail,text);
+   const attachmentCount=note.pendingAttachments||note.assets?.length||0;
+   if(attachmentCount){const attachments=document.createElement('p');attachments.textContent=attachmentCount+' original attachment'+(attachmentCount===1?'':'s')+' saved with this note.';dialog.append(attachments);}
+   dialog.append(close);dialog.addEventListener('close',()=>{dialog.remove();if(current())viewNewNote.focus({preventScroll:true});});root.append(dialog);dialog.showModal();return;
+  }
+  viewNewNoteID=null;
   if(card){card.scrollIntoView({block:'nearest'});card.focus({preventScroll:true});render();return;}
   if(!note.pendingSync){onOriginal(source(note));render();return;}
   clearTimeout(searchTimer);
@@ -758,9 +775,9 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    if(libraryReceipts.size>50)libraryReceipts.delete(libraryReceipts.keys().next().value);
   }
   if(receipt?.capture&&newNoteID!==note.id){
-   const filtered=!isUnfilteredDesktopScope(feed.snapshot());
+   const state=feed.snapshot();
    newNoteID=note.id;
-   viewNewNoteID=filtered||scroller.scrollTop>10?note.id:null;
+   viewNewNoteID=state.sort==='oldest'||!isUnfilteredDesktopScope(state)||scroller.scrollTop>10?note.id:null;
   }
   if(note.id===newNoteID)newCapture=note;
   if(receipt?.scope==='device'){
@@ -807,7 +824,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    recoveredRecords.delete(id);feed.remove(id);
   },restored:()=>feed.refresh(),snapshot:()=>feed.snapshot(),
   dispose(){
-   closeFilters();filterEvents.abort();heading.replaceChildren();
+   closeFilters();filterEvents.abort();heading.replaceChildren();root.querySelector('.desktop-pending-receipt')?.remove();
    disposed=true;workSerial++;clearTimeout(searchTimer);clearTimeout(loadingTimer);
    document.removeEventListener('click',draftClick);document.removeEventListener('toggle',draftToggle,true);
    retireDraftLookup();
