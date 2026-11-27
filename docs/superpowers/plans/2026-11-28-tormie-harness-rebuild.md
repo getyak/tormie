@@ -18,3 +18,9 @@
 **Local evidence** — Test outputs and task artifacts are isolated on DataSSD. Real account archives and private note content are excluded from fixtures, model comparison and diagnostics.
 
 **Rollout scope** — Worktree implementation and verification. Individual new execution paths are guarded until their integration and regression gates pass.
+
+## Worktree checkpoints
+
+- Links and namespaces are implemented. The selected-link flow sends IDs and labels as tool results, waits for review of the resolved URL, and stops if the grant is withdrawn. TORMIE_TOOL_NAMESPACES_ENABLED=1 enables the new loader without widening the baseline tool schema.
+- The offline macOS DSH probe exercises a published runtime, a loopback-only synthetic provider and a single read-only MCP tool. This verifies SDK transport and tool continuation. A live Tormie inference route still requires the runtime bridge and deployment isolation.
+- Shared card routing uses an additive card preference, preserving exact anchors, explicit branches and legacy Agent-specific routing.

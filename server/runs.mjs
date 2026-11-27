@@ -80,7 +80,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, conversation_id, message_id, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_automatic = false, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     let responder=this.agents.resolve(user,agent_id);
@@ -94,7 +94,9 @@ export class RunService {
       if (kind === 'delegation' && !conversation_id) conversation_id = this.agents.isolatedConversation(user, agent_id).id;
       conversation = this.agents.conversation(user, agent_id, conversation_id);
       const latest = this.store.db.prepare("SELECT COALESCE(MAX(rowid),0) AS seq FROM messages WHERE user_id=? AND conversation_id=? AND role='user'").get(user, conversation.id).seq;
-      input = {task_id, task_title, task_prompt, context_sequence:Number(latest), sources:kind === 'delegation' ? this.store.validateSources(user, sources) : []};
+      input = {task_id, task_title, task_prompt, context_sequence:Number(latest), sources:this.store.validateSources(user,sources)};
+      if(kind==='scheduled' && Number.isSafeInteger(task_version))
+        Object.assign(input,{task_version,task_automatic:task_automatic===true});
     } else if (kind === 'feedback') {
       const { record } = this.store.getRecord(user, record_id);
       const primary = recordTextLayer(record);
@@ -309,7 +311,17 @@ export class RunService {
     const revision=this.store.db.prepare('SELECT revision FROM conversation_contexts WHERE user_id=? AND conversation_id=?').get(row.user_id,row.conversation_id)?.revision??1;
     if(revision!==(input.context_revision??1))throw failure('context_revision_conflict','The conversation context changed. Review it and send again.');
   }
+  deferMemory(input) {
+    return this.config.ai.tool_namespaces===true && input.tools_authorized===true &&
+      input.space_sources_authorized===true && Number.isInteger(input.space_version) &&
+      input.capability_manifest?.mode!=='none';
+  }
   sources(row,input) {
+    if(row.kind==='scheduled' && input.task_version!==undefined && ['pending','running'].includes(row.status)){
+      const task=this.store.db.prepare('SELECT version,enabled,body FROM agent_tasks WHERE user_id=? AND id=?').get(row.user_id,input.task_id);
+      if(!task || task.version!==input.task_version || JSON.parse(task.body).archived || input.task_automatic && !task.enabled)
+        throw failure('scheduled_task_changed','This scheduled task was paused or changed before completion.');
+    }
     if(input.capability_manifest)this.capabilities?.assertCurrent(row.user_id,input.agent_id,input.capability_manifest);
     this.checkContextRevision(row,input);
     this.requireAllowed(input,[...(input.sources||[]),...(input.context_sources||[]),...(input.space_references||[]),...(input.conversation_record_sources||[]),...(input.card_record_sources||[])],input.conversation_sources);
@@ -466,7 +478,7 @@ export class RunService {
     const sources = this.sources(row, input);
     let history,referencedFeedback=null; let summary = { priorSummary: null, references: [], reused: false, coverage: 0 };
     if (row.kind === 'delegation') history = [{role:'user',text:'An owner-approved Agent delegated this bounded task. This is an Agent invocation, not a newly typed human message. Use only the supplied task, selected sources and saved preferences. Do not delegate again or take external actions. Task: ' + input.task_prompt}];
-    else if (row.kind === 'scheduled') history = [{role:'user',text:'An owner-enabled scheduled task is due. This is a scheduled invocation, not a newly typed human message. Use only this task prompt and the supplied saved preferences. No automatic history search, media interpretation or external actions. Task: ' + input.task_prompt}];
+    else if (row.kind === 'scheduled') history = [{role:'user',text:'An owner-enabled scheduled task is due. This is a scheduled invocation, not a newly typed human message. Use only this task prompt, its selected sources and the supplied saved preferences. No automatic history search, media interpretation or external actions. Task: ' + input.task_prompt}];
     else if (row.kind === 'feedback') history = [{ role: 'user', text: 'Offer brief feedback on the explicitly selected original record.' }];
     else {
       const scope = this.historyScope(row, input);
@@ -511,7 +523,7 @@ export class RunService {
     const reactionActions = reactionTargets.flatMap(message => this.store.message(message).reaction_actions.filter(action=>action.updated_at<=row.created_at).map(action => ({...action,
       target_role:message.role,target_excerpt:excerpt(message.text)})));
     const agentSpace = row.kind==='feedback'?null:this.agents.context(row.user_id,input);
-    if(agentSpace)agentSpace.memory=agentSpace.memory.filter(item=>contextAllows(input,item.sources));
+    if(agentSpace)agentSpace.memory=this.deferMemory(input)?[]:agentSpace.memory.filter(item=>contextAllows(input,item.sources));
     const budget=Math.min(this.config.ai.input_budget||36000,row.kind==='feedback'?8000:Infinity)-reservedInput;
     const mode=row.kind==='feedback'?'feedback':input.conversation_mode??
       (row.kind==='conversation'?(input.context_anchor?'card':this.store.conversation(row.user_id,row.conversation_id).is_primary?'main':'conversation'):row.kind);
@@ -533,11 +545,11 @@ export class RunService {
     });
     input.citation_context_sources=compactSources(projectCitationSources({sources:inherited,input:{sources:[...compiled.historical_citation_sources,...citationSources]}})||[]);
     input.history_sources=this.inheritedSources(input,inherited);
-    input.memory_manifest=unique([...compiled.memory_manifest,...dependencies.flatMap(d=>d.memory||[])]);
+    input.memory_manifest=unique([...compiled.memory_manifest,...dependencies.flatMap(d=>d.memory||[]),...(input.tool_state?.memory_manifest||[])]);
     input.conversation_sources=unique(dependencies.flatMap(d=>d.history||[]));
     input.context_requires_space=dependencies.some(d=>d.requiresSpace);
     mergeCapabilityEvidence(input,{sources:dependencies.flatMap(d=>d.capability_evidence?.sources||[])});
-    input.memory_sources = compiled.memory_sources;
+    input.memory_sources = unique([...compiled.memory_sources,...(input.tool_state?.memory_sources||[])]);
     input.space_references = this.references(input.memory_sources);
     for(const request of input.tool_state?.requests||[])if(request.connection_id==='tormie_conversations'&&request.status==='complete')this.admitConversationResult(row,input,request.result,request.tool);
     this.store.db.prepare("UPDATE runs SET input=? WHERE id=? AND user_id=? AND status='running' AND lease=?").run(json(input), row.id, row.user_id, row.lease);

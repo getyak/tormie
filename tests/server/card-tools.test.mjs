@@ -34,7 +34,7 @@ test('card tools deny absent scope and isolate every owned query', t => {
   assert.equal(found.coverage.indexed_revisions, 0);
   assert.equal(JSON.stringify(found).includes(alien.id), false);
   assert.throws(() => run('tormie_notes_read', { ...ref(alien) }), { status: 404 });
-  assert.equal(CARD_TOOL_NAMES.length, 11);
+  assert.equal(CARD_TOOL_NAMES.length, 12);
   assert.deepEqual(cardToolDefinitions.map(item => item.name), CARD_TOOL_NAMES);
 });
 
@@ -340,4 +340,17 @@ test('paging a selection containing several versions of one card never skips a f
  const page2=run('tormie_notes_search',{query:'Agent',limit:1,cursor:page1.next_cursor},{scope});
  assert.equal(page1.items.length,1);assert.equal(page2.items.length,1);assert.equal(page2.next_cursor,null);
  assert.deepEqual(new Set([...page1.items,...page2.items].map(x=>x.ref.version)),new Set([1,2]));
+});
+
+test('version comparison returns exact change spans and requires both selected versions',t=>{
+ const {store,user,add,run}=fixture(t);
+ const original=add('🙂 Delivery Thursday. Rest stays.');
+ const updated=store.updateRecord(user.id,original.id,{expected_version:1,text:'🙂 Delivery Friday. Rest stays.'},'compare-edit');
+ const args={before:ref(original),after:{record_id:original.id,version:2}};
+ const result=run('tormie_notes_compare_versions',args);
+ assert.deepEqual(result.sources.map(source=>source.version),[1,updated.version]);
+ assert.deepEqual(result.before_span,{offset:11,length:5,preview:'Thurs',truncated:false});
+ assert.deepEqual(result.after_span,{offset:11,length:3,preview:'Fri',truncated:false});
+ assert.throws(()=>run('tormie_notes_compare_versions',args,{scope:{kind:'selected',refs:[ref(original)]}}),
+  {code:'card_out_of_scope'});
 });

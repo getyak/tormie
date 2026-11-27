@@ -450,7 +450,9 @@ export function createConversationWorkspace(options) {
       }};
     }else if(card && !value.conversationID){
       if(!managed){status.textContent='Card discussions require an updated service.';return;}
-      const ref=exact(card),params=new URLSearchParams({...ref,agent_id:agentID});
+      const ref=exact(card);
+      if(options.capabilities?.shared_card_discussions===true && !value.updated)ref.reuse_across_agents=true;
+      const params=new URLSearchParams({...ref,agent_id:agentID});
       result=await call('/conversations/card-context?'+params,{},token);
       if(value.updated){params.set('space_version',result.latest_space_version);ref.space_version=result.latest_space_version;result=await call('/conversations/card-context?'+params,{},token);}
       conversation=focused&&result.conversation?.archived_at?null:result.conversation;context=conversation?result.context:null;

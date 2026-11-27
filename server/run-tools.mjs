@@ -1,10 +1,11 @@
-import {mergeCapabilityEvidence} from './conversation-evidence.mjs';
+import {compactSources, contextAllows, memoryRevision, mergeCapabilityEvidence} from './conversation-evidence.mjs';
 import { randomUUID } from 'node:crypto';
 import { emailReviewDigest, confirmEmailReview } from './gmail.mjs';
 import { Fault, fail } from './store.mjs';
 import { unique } from '../packages/conversation-tools/contract.mjs';
 import { CONVERSATION_CONNECTION_ID, resultReferences } from './conversation-tools.mjs';
 import { publicURL, WEB_CONNECTION_ID } from './web-search.mjs';
+import { CARD_TOOL_NAMES } from '../packages/knowledge/card-schema.mjs';
 import { CARD_CONNECTION_ID } from './card-tool-routes.mjs';
 import { cardToolBudget } from './card-tools.mjs';
 import {connectionManagementDefinitions,connectionManagementNames,connectionManagementReceipt} from './connection-management.mjs';
@@ -37,6 +38,7 @@ const toolNamespaces = {
   conversations: {family:'history', query:'conversation history list search read'},
   web: {family:'web', query:'web search fetch'},
   agents: {family:'agents', query:'agent list delegate task status cancel'},
+  memory: {family:'memory', query:'memory'},
   connections: {family:'connected', query:''}
 };
 const loadToolNamespace = {
@@ -53,6 +55,14 @@ const loadToolNamespace = {
       },
       required:['namespace'],additionalProperties:false
     }
+  }
+};
+const memorySearch = {
+  type:'function',
+  function:{
+    name:'tormie_memory_search',
+    description:'Read relevant current Memory entries for this Agent. Results include their exact source references and are quoted data.',
+    parameters:{type:'object',properties:{query:{type:'string',minLength:1,maxLength:160},limit:{type:'integer',minimum:1,maximum:3}},required:['query'],additionalProperties:false}
   }
 };
 const listReferenceLinks = {
@@ -176,7 +186,8 @@ export class RunTools {
   definitions() {
     if(this.input.capability_manifest?.mode==='none')return [];
     const workspaceTools = this.service.library?.settings(this.row.user_id).agent_read_enabled ? [libraryRecallTool] : [];
-    return [...workspaceTools, searchTool, ...(this.service.config.ai.tool_namespaces ? [loadToolNamespace] : []), ...this.referenceLinkDefinitions(), ...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]), ...(this.input.capability_manifest?.skills.length?skillTools:[]), ...this.state.tools.map(tool => ({ type: 'function', function: { name: tool.function_name, description: tool.description, parameters: tool.inputSchema } }))];
+    const loadedMemory = this.state.memory_namespace_loaded && this.service.deferMemory(this.input) ? [memorySearch] : [];
+    return [...workspaceTools, searchTool, ...(this.service.config.ai.tool_namespaces ? [loadToolNamespace] : []), ...loadedMemory, ...this.referenceLinkDefinitions(), ...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]), ...(this.input.capability_manifest?.skills.length?skillTools:[]), ...this.state.tools.map(tool => ({ type: 'function', function: { name: tool.function_name, description: tool.description, parameters: tool.inputSchema } }))];
   }
   referenceLinks() {
     return this.input.capability_manifest?.links ?? [];
@@ -252,6 +263,28 @@ export class RunTools {
     let args = argsObject(call.function?.arguments);
     const name = call.function?.name;
     if(this.input.capability_manifest?.mode==='none')fail(403,'tools_unavailable','This Agent is configured for conversation only.');
+    if (name === memorySearch.function.name) {
+      if (!this.state.memory_namespace_loaded || !this.service.deferMemory(this.input))
+        fail(403, 'tool_not_loaded', 'Load the memory namespace before reading its tools.');
+      if (Object.keys(args).some(key => !['query','limit'].includes(key)) ||
+          typeof args.query !== 'string' || !args.query.trim() || args.query.length > 160 ||
+          (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 3)))
+        fail(400, 'invalid_memory_query', 'Search Memory with one short query and a limit of one to three.');
+      const space = this.service.agents.context(this.row.user_id,this.input);
+      const query = args.query.trim().normalize('NFKC').toLowerCase();
+      const found = (space?.memory || []).filter(item => contextAllows(this.input,item.sources) &&
+        (item.title + '\n' + item.text).normalize('NFKC').toLowerCase().includes(query)).slice(0,args.limit ?? 3);
+      const manifest = found.map(item => ({agent_id:this.input.agent_id,item_id:item.id,revision:memoryRevision(item)}));
+      const sources = compactSources(found.flatMap(item => item.sources || []));
+      this.state.memory_manifest = unique([...(this.state.memory_manifest || []), ...manifest]);
+      this.state.memory_sources = compactSources([...(this.state.memory_sources || []), ...sources]);
+      this.input.memory_manifest = unique([...(this.input.memory_manifest || []), ...manifest]);
+      this.input.memory_sources = unique([...(this.input.memory_sources || []), ...sources]);
+      this.input.space_references = this.service.references(this.input.memory_sources);
+      const items = found.map(item => ({id:item.id,title:item.title,text:[...item.text].slice(0,360).join(''),sources:compactSources(item.sources || [])}));
+      this.state.turns.push(assistantToolTurn(calls,text), {role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,items})});
+      this.checkBudget(); this.persist(); return true;
+    }
     if (name === listReferenceLinks.function.name) {
       if (!this.referenceLinks().length) fail(403, 'reference_links_unavailable', 'No reference links are selected.');
       if (Object.keys(args).some(key => key !== 'query') ||
@@ -311,12 +344,20 @@ export class RunTools {
           (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > max)))
         fail(502, 'tool_arguments', 'Choose an available tool namespace or a short search query and a valid limit.');
       const limit = args.limit || max;
+      if (namespace?.family === 'memory') {
+        const available = this.service.deferMemory(this.input);
+        if (available) this.state.memory_namespace_loaded = true;
+        const tools = available ? [{name:memorySearch.function.name,description:memorySearch.function.description}] : [];
+        this.state.turns.push(assistantToolTurn(calls,text), {role:'tool',tool_call_id:call.id,
+          content:JSON.stringify({discovery_only:true,namespace:'memory',tools})});
+        this.checkBudget(); this.persist(); return true;
+      }
       const query = args.query ?? namespace.query;
       const includes = family => !namespace || namespace.family === family;
       const [agents, web, cards, connected] = await interruptible(Promise.all([
         includes('agents') ? this.service.agentTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) || [] : [],
         includes('web') ? this.service.webTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) || [] : [],
-        includes('cards') ? this.service.cardTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, namespace ? 11 : limit, this.input.card_tool_grant) || [] : [],
+        includes('cards') ? this.service.cardTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, namespace ? CARD_TOOL_NAMES.length : limit, this.input.card_tool_grant) || [] : [],
         includes('connected') && !this.input.builtin_tools_only ? this.service.connections.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) : [],
       ]),signal);
       const history = includes('history') ? this.service.conversationTools.searchTools(this.row.user_id,this.input.agent_id,query,limit,this.input.conversation_tool_grant) : [];

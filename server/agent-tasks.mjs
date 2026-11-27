@@ -54,7 +54,16 @@ export class AgentTaskService {
       if(!Number.isInteger(input.hour)||input.hour<0||input.hour>23||!Number.isInteger(input.minute)||input.minute<0||input.minute>59||!Array.isArray(weekdays)||!weekdays.length||weekdays.length>7||weekdays.some(x=>!Number.isInteger(x)||x<1||x>7)) fail(400,'invalid_schedule','Choose a time and at least one weekday.');
       // Creation is always paused. Enable is a separate intentional edit.
       const enabled=!!existing&&input.enabled===true;
-      const task={id,agent_id:input.agent_id||'tormie',title,prompt:input.prompt,timezone:input.timezone,hour:input.hour,minute:input.minute,weekdays:[...new Set(weekdays)].sort(),created_at:existing?JSON.parse(existing.body).created_at:at};
+      const prior=existing?JSON.parse(existing.body):null;
+      let sources=prior?.sources;
+      if(Object.hasOwn(input,'sources')) {
+       if(!Array.isArray(input.sources) || input.sources.length>20 ||
+          input.sources.some(ref=>!ref || !Number.isSafeInteger(ref.version) || ref.version<1))
+        fail(400,'invalid_scheduled_sources','Select at most twenty exact note versions.');
+       const refs=input.sources.map(({record_id,version,coordinate})=>({record_id,version,coordinate,quote:''}));
+       sources=this.store.validateSources(user,refs).map(({record_id,version,coordinate,source_hash})=>({record_id,version,coordinate,source_hash}));
+      }
+      const task={...(sources?.length?{sources}:{}),id,agent_id:input.agent_id||'tormie',title,prompt:input.prompt,timezone:input.timezone,hour:input.hour,minute:input.minute,weekdays:[...new Set(weekdays)].sort(),created_at:existing?JSON.parse(existing.body).created_at:at};
       const next=enabled?nextOccurrence(task,at,existing.last_slot):null;
       this.store.db.prepare('INSERT INTO agent_tasks VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,version=excluded.version,enabled=excluded.enabled,next_run_at=excluded.next_run_at,updated_at=excluded.updated_at').run(id,user,JSON.stringify(task),(existing?.version||0)+1,enabled?1:0,next?.at||null,existing?.last_slot||null,at);
       return this.get(user,id);
@@ -69,16 +78,31 @@ export class AgentTaskService {
       return {ok:true};
     });
   }
-  insertRun(user,task,slot,at) {
-    const run=this.runs.insert(user,{kind:'scheduled',task_id:task.id,task_title:task.title,task_prompt:task.prompt,agent_id:task.agent_id||'tormie',include_space:true,space_sources_authorized:true});
+  insertRun(user,task,slot,at,{version=task.version,automatic=false}={}) {
+    if(task.archived)fail(409,'scheduled_task_changed','This scheduled task was archived.');
+    const sources=task.sources||[];
+    if(sources.length){
+      try{
+        const checked=this.store.validateSources(user,sources);
+        if(checked.some((source,index)=>source.source_hash!==sources[index].source_hash))
+          fail(409,'scheduled_source_unavailable','A selected source changed.');
+      }catch(error){
+        if(!(error instanceof Fault))throw error;
+        fail(409,'scheduled_source_unavailable','A scheduled source is unavailable. Review its selected versions.');
+      }
+    }
+    const run=this.runs.insert(user,{kind:'scheduled',task_id:task.id,task_title:task.title,task_prompt:task.prompt,
+      task_version:version,task_automatic:automatic,sources,agent_id:task.agent_id||'tormie',include_space:true,space_sources_authorized:!sources.length});
     this.store.db.prepare('INSERT INTO agent_task_occurrences VALUES(?,?,?,?,?)').run(task.id,user,slot,run.id,at);
     return run;
   }
-  skipRun(user,task,slot,at) {
+  skipRun(user,task,slot,at,reason) {
     // A terminal receipt is visible in history, but can never enter the provider
     // queue if this account grants processing permission again later.
     const id=randomUUID(),input={task_id:task.id,agent_id:task.agent_id||'tormie'};
-    const error={code:'ai_consent_required',message:'This scheduled occurrence was skipped because AI processing permission is off. Review Privacy & account before a future scheduled run.',retryable:false};
+    const error={code:reason.code,message:reason.code==='ai_consent_required'
+      ?'This scheduled occurrence was skipped because AI processing permission is off. Review Privacy & account before a future scheduled run.'
+      :reason.message,retryable:false};
     this.store.db.prepare("INSERT INTO runs(id,user_id,kind,input,status,error,created_at,updated_at) VALUES(?,?,'scheduled',?,'failed',?,?,?)").run(id,user,JSON.stringify(input),JSON.stringify(error),at,at);
     this.store.db.prepare('INSERT INTO agent_task_occurrences VALUES(?,?,?,?,?)').run(task.id,user,slot,id,at);
     this.store.event(user,'run',id,this.runs.get(user,id));
@@ -103,8 +127,8 @@ export class AgentTaskService {
       const already=this.store.db.prepare('SELECT 1 FROM agent_task_occurrences WHERE task_id=? AND slot=?').get(task.id,slot);
       const active=this.store.db.prepare("SELECT 1 FROM agent_task_occurrences o JOIN runs r ON r.id=o.run_id WHERE o.task_id=? AND r.status IN ('pending','running')").get(task.id);
       if(!already&&!active&&Date.parse(at)-Date.parse(current.next_run_at)<=300000) {
-        try {this.insertRun(row.user_id,task,slot,at);dispatched=true;}
-        catch(error) {if(!(error instanceof Fault)||error.code!=='ai_consent_required')throw error;this.skipRun(row.user_id,task,slot,at);}
+        try {this.insertRun(row.user_id,task,slot,at,{version:current.version,automatic:true});dispatched=true;}
+        catch(error) {if(!(error instanceof Fault)||!['ai_consent_required','scheduled_source_unavailable'].includes(error.code))throw error;this.skipRun(row.user_id,task,slot,at,error);}
       }
       const next=nextOccurrence(task,at,slot);
       this.store.db.prepare('UPDATE agent_tasks SET next_run_at=?,last_slot=? WHERE id=? AND user_id=? AND enabled=1').run(next.at,slot,task.id,row.user_id);

@@ -56,3 +56,38 @@ test('manual task replay is stable and a second request cannot overlap an active
  store.db.prepare("UPDATE runs SET status='complete' WHERE id=?").run(first.id);
  assert.notEqual(tasks.runNow(user,task.id,'three').id,first.id);
 });
+
+test('scheduled source selection is exact and pausing stops a queued occurrence before provider dispatch',async t=>{
+ const root=mkdtempSync(join(tmpdir(),'tormie-task-sources-'));
+ const store=new Store(root);
+ const user=store.createUser('schedule-sources@example.invalid','synthetic-password').id;
+ let calls=0;
+ const runs=new RunService({store,config:{ai:{enabled:true,key:'synthetic',base_url:'https://synthetic.invalid',model:'synthetic'}},
+  fetchImpl:async()=>{calls++;throw new Error('Paused task must not dispatch.');}});
+ const wake=runs.wake.bind(runs);
+ runs.wake=()=>{};
+ const tasks=new AgentTaskService({store,runs});
+ t.after(async()=>{tasks.close();await runs.close();store.close();rmSync(root,{recursive:true,force:true});});
+ const record=store.createRecord(user,{text:'Original synthetic source.'},'scheduled-source');
+ const task=tasks.save(user,{title:'Read one note',prompt:'Summarize the selected note.',timezone:'UTC',
+  hour:9,minute:0,weekdays:[1,2,3,4,5,6,7],sources:[{record_id:record.id,version:1}]},'create','2026-11-13T08:00:00Z');
+ const enabled=tasks.save(user,{...task,enabled:true,expected_version:task.version},'enable','2026-11-13T08:00:00Z');
+ store.updateRecord(user,record.id,{expected_version:1,text:'Later version must stay out.'},'scheduled-edit');
+ tasks.tick('2026-11-13T09:00:00Z');
+ const occurrence=tasks.history(user,task.id)[0];
+ assert.ok(occurrence);
+ const frozen=JSON.parse(runs.owned(user,occurrence.run.id).input);
+ assert.equal(frozen.sources[0].quote,'Original synthetic source.');
+ assert.equal(frozen.sources[0].version,1);
+ tasks.save(user,{...enabled,enabled:false,expected_version:enabled.version},'pause','2026-11-13T09:00:01Z');
+ runs.wake=wake;
+ runs.start();
+ let latest;
+ for(let attempt=0;attempt<80;attempt++){
+  latest=runs.get(user,occurrence.run.id);
+  if(['failed','cancelled','complete'].includes(latest.status))break;
+  await new Promise(resolve=>setTimeout(resolve,10));
+ }
+ assert.equal(latest.error?.code,'scheduled_task_changed');
+ assert.equal(calls,0);
+});

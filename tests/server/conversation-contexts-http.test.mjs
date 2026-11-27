@@ -474,3 +474,21 @@ test('conversational card prompts pin the original and distinguish a deliberate 
  assert.match(newer.content,/Synthetic v2/);
  assert.equal(row.conversation_id,first.conversation.id);
 });
+
+test('shared card routing keeps one exact discussion when an owned responder changes',async t=>{
+ const {app,owner,request}=await fixture(t);
+ const agent=app.agents.create(owner,{name:'Synthetic alternate'},'shared-card-agent');
+ const record=app.store.createRecord(owner,{text:'Synthetic shared discussion'},'shared-discussion-note');
+ const ref={record_id:record.id,version:1,coordinate:'original_text',reuse_across_agents:true};
+ const send=(agent_id,text,card_context=ref)=>request('/messages','POST',{agent_id,text,card_context,request_ai:false});
+ const [fromDefault,fromAlternate]=await Promise.all([send('tormie','First discussion'),send(agent.id,'Another viewpoint')]);
+ assert.equal(fromDefault.status,201);
+ assert.equal(fromAlternate.status,201);
+ assert.equal(fromDefault.conversation.id,fromAlternate.conversation.id);
+ const defaults=await request('/conversations/card-context?'+new URLSearchParams({...ref,agent_id:agent.id}));
+ assert.equal(defaults.conversation.id,fromDefault.conversation.id);
+ const separate=await send(agent.id,'Separate thread',{...ref,force_new_conversation:true});
+ assert.notEqual(separate.conversation.id,fromDefault.conversation.id);
+ assert.equal((await send(agent.id,'Continue shared')).conversation.id,fromDefault.conversation.id);
+ assert.equal(app.store.listMessages(owner,{conversation_id:fromDefault.conversation.id}).messages.length,3);
+});
