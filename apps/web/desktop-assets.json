@@ -1,6 +1,7 @@
 [
   "desktop-assets.json",
   "desktop-application.mjs",
+  "opening-screen.mjs",
   "desktop-application.css",
   "desktop-application-base.css",
   "desktop-capture-controller.mjs",
