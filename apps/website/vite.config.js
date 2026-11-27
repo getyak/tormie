@@ -13,6 +13,7 @@ export default defineConfig({
   build: { rollupOptions: { input: {
     main: fileURLToPath(new URL('./index.html', import.meta.url)),
     download: fileURLToPath(new URL('./download/index.html', import.meta.url)),
+    cli: fileURLToPath(new URL('./cli/index.html', import.meta.url)),
     playground: fileURLToPath(new URL('./playground/index.html', import.meta.url)),
   } } },
   plugins: [{

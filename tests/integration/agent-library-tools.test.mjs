@@ -10,7 +10,7 @@ import { TormieClient } from '../../packages/cli/client.mjs';
 import { createTormieMcp } from '../../packages/mcp/index.mjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { runKnowledgeCli } from '../../packages/cli/knowledge.mjs';
+import { runKnowledgeCli } from '../fixtures/cli-before-rust/knowledge.mjs';
 import { RunTools } from '../../server/run-tools.mjs';
 import { LIBRARY_CONNECTION_ID } from '../../packages/knowledge/library-tools.mjs';
 import { randomUUID } from 'node:crypto';

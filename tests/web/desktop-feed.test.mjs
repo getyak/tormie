@@ -32,3 +32,101 @@ test('refresh validates the loaded range including remote tail updates and delet
  let changed=false;const feed=new DesktopFeed({getIdentity:()=>owner,read:async({cursor})=>cursor?{records:changed?[]:[note('tail')],next_cursor:null,total:changed?1:2}:{records:[note('head',changed?2:1)],next_cursor:changed?null:'next',total:changed?1:2}});
  await feed.open();await feed.next();changed=true;await feed.refresh();assert.deepEqual(feed.snapshot().records.map(r=>[r.id,r.version]),[['head',2]]);
 });
+
+test('a return immediately shows only the verified snapshot of that scope', async () => {
+ const gate = deferred();
+ let held = false, identity = owner;
+ const feed = new DesktopFeed({
+  getIdentity: () => identity,
+  read: async ({tag}) => held ? gate.promise : {records: [note(tag || 'all')], tag_scope: tag},
+ });
+ await feed.open();
+ await feed.open({tag:'filtered'});
+ held = true;
+ const returning = feed.open();
+ assert.deepEqual(feed.snapshot().records.map(record => record.id), ['all']);
+ assert.equal(feed.snapshot().requestKind, 'refresh');
+ identity = {...owner, generation: 2};
+ const fresh = feed.open();
+ assert.deepEqual(feed.snapshot().records, []);
+ gate.resolve({records: [note('fresh')]});
+ await Promise.all([returning, fresh]);
+ assert.deepEqual(feed.snapshot().records.map(record => record.id), ['fresh']);
+});
+
+test('background refresh leaves the retry and records of a failed continuation in place', async () => {
+ let firstReads = 0;
+ const feed = new DesktopFeed({
+  getIdentity: () => owner,
+  read: async ({cursor}) => {
+   if (cursor) throw Error('Older page unavailable');
+   firstReads++;
+   return {records: [note('first')], next_cursor: 'next'};
+  },
+ });
+ await feed.open();
+ await feed.next();
+ await feed.refresh({background:true});
+ assert.equal(firstReads, 1);
+ assert.equal(feed.snapshot().failedAppend, true);
+ assert.equal(feed.snapshot().error, 'Older page unavailable');
+ assert.equal(feed.snapshot().records[0].id, 'first');
+});
+
+test('a list response in flight at save time cannot remove its newly confirmed card', async () => {
+ const pending=deferred();
+ let delayed=false;
+ const feed=new DesktopFeed({getIdentity:()=>owner,read:async()=>delayed?pending.promise:{records:[note('old')]}});
+ await feed.open();
+ delayed=true;
+ const refresh=feed.refresh({background:true});
+ feed.replace(note('new'),{insert:true});
+ pending.resolve({records:[note('old')]});
+ await refresh;
+ assert.deepEqual(feed.snapshot().records.map(record=>record.id),['new','old']);
+});
+
+test('a delayed edit receipt cannot remove a newer version matching the current tag', async () => {
+ const held=deferred();
+ let delayed=false;
+ const feed=new DesktopFeed({getIdentity:()=>owner,read:async()=>delayed?held.promise:{
+  records:[{...note('one'),tags:['#match']}],tag_scope:'#match',
+ }});
+ await feed.open({tag:'#match'});
+ delayed=true;
+ const refresh=feed.refresh({background:true});
+ feed.replace({...note('one',2),tags:[]});
+ held.resolve({records:[{...note('one',3),tags:['#match']}],tag_scope:'#match'});
+ await refresh;
+ assert.equal(feed.snapshot().records[0].version,3);
+});
+
+test('refresh covers the previous tail even when new cards shift the page boundary', async () => {
+ const ordered=(id,day)=>({...note(id),captured_at:'2026-11-'+day+'T00:00:00.000Z'});
+ let rows=[ordered('a','15'),ordered('b','14'),ordered('c','13'),ordered('d','12')];
+ const feed=new DesktopFeed({getIdentity:()=>owner,read:async({cursor})=>{
+  const offset=Number(cursor||0),end=offset+2;
+  return {records:rows.slice(offset,end),next_cursor:end<rows.length?String(end):null};
+ }});
+ await feed.open();
+ await feed.next();
+ rows=[ordered('new','16'),...rows];
+ await feed.refresh({background:true});
+ assert.deepEqual(feed.snapshot().records.map(record=>record.id),['new','a','b','c','d']);
+});
+
+test('a Mac cache fallback preserves a capture already confirmed by the account', async () => {
+ let offline=false;
+ const old={...note('old'),captured_at:'2026-11-14T00:00:00.000Z'};
+ const saved={...note('confirmed'),captured_at:'2026-11-27T00:00:00.000Z'};
+ const feed=new DesktopFeed({getIdentity:()=>owner,read:async()=>({records:[old],cached:offline})});
+ await feed.open();
+ feed.replace(saved,{insert:true});
+ offline=true;
+ await feed.refresh({background:true});
+ assert.deepEqual(feed.snapshot().records.map(record=>record.id),['confirmed','old']);
+ assert.equal(feed.snapshot().cached,true);
+ offline=false;
+ await feed.refresh({background:true});
+ assert.deepEqual(feed.snapshot().records.map(record=>record.id),['old']);
+});

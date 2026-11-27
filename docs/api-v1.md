@@ -214,6 +214,8 @@ All messages are retained. Context compilation supplies system rules, a bounded 
 
 `POST /tokens`: `{ "name": "...", "scopes": ["records:read", "records:write", "messages:read", "messages:write", "agent:run"], "expires_in_days": 30 }` -> `{ "token": "shown-once", "id": "uuid", "scopes": [], "expires_at": "ISO" }`. Tokens are hashed at rest. `GET /tokens` lists metadata only; `DELETE /tokens/:id` revokes. Narrow scopes default to read only. Administrative/session/token-management operations are not available through MCP tokens.
 
+`/config.capabilities.cli_knowledge_read` advertises dedicated CLI Beta grants. Issue one from an interactive session with `scopes: ["knowledge:read"]` and the expected owner UUID in `X-Tormie-User-ID`. This scope must be the token's sole scope. It permits `GET /auth/session`, `GET /config`, and the `tormie_notes_search` and `tormie_notes_read` operations on `POST /card-tools/call`. The two reads require the same owner UUID, the exact shared card schema, and a live bearer token. The server applies Library source exclusions and supplies exact text-layer references and continuations. This grant omits attachment metadata and denies binary access, general record reads, writes, model dispatch and other tools.
+
 ## Conversation originals and photo understanding (October 31 continuation)
 
 This additive implementation is deployed on the owner-private service. `/config.capabilities.chat_media` identifies support for enriched exact-version sources; `vision` identifies the configured DeepSeek Flash image adapter. Existing clients and legacy sources remain readable. Native distribution is recorded separately in [the release record](testflight.md).
@@ -239,6 +241,15 @@ Including saved Agent context requires `space:read`; source-bearing context also
 Assistant messages and runs may contain `agent_id`, `space_version` and `memory_sources`. The last is an array of exact immutable `SourceReference` snapshots for curated Memory actually admitted to that run's model context. It remains distinct from user-selected `sources`. Readers without the required space/source scopes receive `memory_sources: []` and `memory_sources_redacted: true`. Message provenance is preserved in persistence, pagination and synchronization; source deletion invalidates dependent future context.
 
 `GET /messages` now includes its resolved top-level `conversation_id`, including empty pages. Omitting a conversation always selects the existing primary conversation. Account-wide `/sync` still includes other owned Agents' conversations: a client displaying only Tormie's default chat must filter messages by that primary ID while advancing the shared cursor. Clients interoperating with older responses can infer it from a populated primary page; they must not infer it from an arbitrary sync event.
+
+## Native CLI device sign-in
+
+The `cli_device_login` capability exposes a scoped terminal grant through an interactive Web approval. The CLI generates a random API bearer and commits to its SHA-256 hash at start. The Web browser authorizes the human code without receiving the bearer or the separate polling code.
+
+- `POST /auth/cli/device/start` with `{access,token_hash,expected_email?}` starts a ten-minute challenge. The response contains `device_code`, `user_code`, `expires_at` and `interval_seconds`. Read grants allow `records:read`. Write grants also allow `records:write`.
+- `POST /auth/cli/device/inspect` and `POST /auth/cli/device/approve` accept `{user_code}` from an interactive, identity-bound session. Inspect returns the requested access and scopes. Approval binds the grant to the displayed account. A device expectation mismatch has its own `cli_device_account_mismatch` response.
+- `POST /auth/cli/device/poll` accepts `{device_code,token}`. A valid request reports pending or returns the exact approved account, scopes and expiry. A grant is issued once with a 30-day expiry. Repeated proof returns the same receipt while the grant remains live within the challenge window.
+- `POST /auth/cli/device/cancel` uses the polling proof to cancel an unclaimed challenge. The CLI revokes its own issued API bearer through `POST /auth/logout`; browser session and pending sign-in links are independent.
 
 ## Native authored capture context
 

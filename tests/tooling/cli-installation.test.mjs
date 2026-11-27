@@ -5,10 +5,10 @@ import { copyFile, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { CliError } from '../../packages/cli/catalog.mjs';
+import { CliError } from '../fixtures/cli-before-rust/catalog.mjs';
 
 test('Mac CLI chooses its own or explicit verified App and refuses ambiguous defaults', async t => {
-  const { selectMacApp } = await import('../../packages/cli/installation.mjs');
+  const { selectMacApp } = await import('../fixtures/cli-before-rust/installation.mjs');
   const root = await realpath(await mkdtemp(join(tmpdir(), 'tormie-cli-select-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const system = join(root, 'Applications', 'Tormie.app');
@@ -39,7 +39,7 @@ test('Mac CLI chooses its own or explicit verified App and refuses ambiguous def
 test('ad-hoc Mac builds require an explicit path from the same bundled CLI', {
   skip: process.platform !== 'darwin',
 }, async t => {
-  const { selectMacApp } = await import('../../packages/cli/installation.mjs');
+  const { selectMacApp } = await import('../fixtures/cli-before-rust/installation.mjs');
   const root = await realpath(await mkdtemp(join(tmpdir(), 'tormie-cli-signature-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const app = join(root, 'Tormie.app'), contents = join(app, 'Contents');

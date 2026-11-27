@@ -1,0 +1,85 @@
+name: Release CLI beta
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - packages/public-cli/package.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tormie-cli-beta-release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  candidate:
+    if: github.repository == 'getyak/tormie' && github.ref == 'refs/heads/main' && vars.NPM_CLI_BETA_AUTOMATION == 'enabled'
+    uses: ./.github/workflows/cli-candidate.yml
+
+  publish:
+    needs: candidate
+    if: vars.NPM_CLI_BETA_AUTOMATION == 'enabled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: npm-cli-beta
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      integrity: ${{ steps.release.outputs.integrity }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - run: npm install --global npm@12.0.2 --ignore-scripts --registry=https://registry.npmjs.org/
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: tormie-cli-candidate-release
+          path: ${{ runner.temp }}/cli-package
+      - name: Publish the verified multi-platform candidate with npm trusted publishing
+        id: release
+        run: node scripts/release-public-cli.mjs "$RUNNER_TEMP/cli-package"
+
+  verify-registry:
+    needs: [candidate, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Confirm npm integrity and install the public beta
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ needs.publish.outputs.version }}
+          EXPECTED_NATIVE_VERSION: ${{ needs.candidate.outputs.native_version }}
+          EXPECTED_INTEGRITY: ${{ needs.publish.outputs.integrity }}
+        run: |
+          spec='@getyak/tormie@beta'
+          prefix="$RUNNER_TEMP/cli-install"
+          registry='https://registry.npmjs.org/'
+          for attempt in 1 2 3 4 5 6; do
+            if [[ "$(npm view "$spec" dist.integrity --registry "$registry" --prefer-online --fetch-retries=0 --fetch-timeout=15000)" == "$EXPECTED_INTEGRITY" ]]; then
+              break
+            fi
+            if [[ "$attempt" == 6 ]]; then exit 1; fi
+            sleep 5
+          done
+          npm install --global --prefix "$prefix" --cache "$RUNNER_TEMP/cli-npm-cache" \
+            --ignore-scripts --registry "$registry" "$spec"
+          export PATH="$prefix/bin:$PATH"
+          installed_package="$(npm root --global --prefix "$prefix")/@getyak/tormie"
+          test "$(node -p 'require(process.argv[1]).version' "$installed_package/package.json")" = "$EXPECTED_VERSION"
+          test "$(type -P tormie)" = "$prefix/bin/tormie"
+          test "$(tormie --version)" = "tormie $EXPECTED_NATIVE_VERSION"
+          tormie doctor --json
+          test -x "$prefix/bin/tormie-mcp"
+          tormie mcp config | node -e 'const fs = require("node:fs"); const config = JSON.parse(fs.readFileSync(0, "utf8")); fs.accessSync(config.args[0]);'

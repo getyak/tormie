@@ -263,7 +263,7 @@ export class CardTools {
       const item = { ...this.preview(resolved, [], 280), ...cardExcerpt(resolved.text, row.match.matches),
         matched_terms: row.match.matches.map(match => match.query), match_kind: row.match.kind,
         match_details: row.match.matches.slice(0, 6), matches_truncated: row.match.matches.length > 6,
-        relevance_score: row.score, metadata: cardMetadata(resolved.record, filters.timezone) };
+        relevance_score: row.score, metadata: cardMetadata(resolved.record, filters.timezone, scope.includeAttachments) };
       item.read_args = { ...resolved.ref, offset: item.range_codepoints[0], length: Math.max(1200, item.range_codepoints[1] - item.range_codepoints[0]) };
       result.items.push(item);
       result.next_cursor = remaining.length > result.items.length ? cursorFor(row) : null;
@@ -294,10 +294,10 @@ export class CardTools {
     return { ref: resolved.ref, preview: chars.slice(0, length).join(''), coordinate: resolved.coordinate, range_codepoints: [0, Math.min(chars.length, length)], text_truncated: chars.length > length, captured_at: resolved.record.captured_at, matched_terms: words.filter(word => fold(resolved.text).includes(word) || resolved.record.tags.some(tag => fold(tag).includes(word))), match_kind: 'literal' };
   }
   shortenPreview(item, length) { item.preview = points(item.preview).slice(0, length).join(''); item.range_codepoints[1] = item.range_codepoints[0] + points(item.preview).length; item.text_truncated = true; }
-  chunk(resolved, args, budget, metadataOnly = false, batch = false) {
+  chunk(resolved, args, budget, { metadataOnly = false, batch = false, includeAttachments = true } = {}) {
     const chars = points(resolved.text);
     const offset = integer(args.offset ?? args.offset_codepoints, 0, 0, chars.length), length = integer(args.length ?? args.limit_codepoints, 4000, 1, MAX_TEXT_POINTS);
-    const result = { ref: resolved.ref, coordinate: resolved.coordinate, metadata: cardMetadata(resolved.record) };
+    const result = { ref: resolved.ref, coordinate: resolved.coordinate, metadata: cardMetadata(resolved.record, undefined, includeAttachments) };
     if (metadataOnly) {
       return requireFits(result, budget);
     }
@@ -324,7 +324,10 @@ export class CardTools {
   }
   read(user, args, scope, budget) {
     if (args.metadata_only !== undefined && typeof args.metadata_only !== 'boolean') fail(400, 'invalid_card_arguments', 'metadata_only must be boolean.');
-    if (args.requests === undefined) return this.chunk(this.resolve(user, args.ref ?? args, scope), args, budget, args.metadata_only === true);
+    if (args.requests === undefined) {
+      const source = this.resolve(user, args.ref ?? args, scope);
+      return this.chunk(source, args, budget, { metadataOnly: args.metadata_only === true, includeAttachments: scope.includeAttachments });
+    }
     if (!Array.isArray(args.requests) || !args.requests.length || args.requests.length > MAX_REFS || ['record_id', 'version', 'ref', 'offset', 'length', 'coordinate', 'source_hash'].some(key => args[key] !== undefined)) fail(400, 'invalid_card_arguments', 'Use one exact card or one to twenty batch requests, not both.');
     // Validate ALL refs and chunk ranges before any budget-based omission.
     const sources = args.requests.map(request => {
@@ -346,7 +349,11 @@ export class CardTools {
       const available = request.metadata_only === true ? budget - overhead : Math.min(fairShare, budget - overhead);
       if (available < 512) break;
       let item;
-      try { item = this.chunk(sources[index], request, available, request.metadata_only === true, true); }
+      try {
+        item = this.chunk(sources[index], request, available, {
+          metadataOnly: request.metadata_only === true, batch: true, includeAttachments: scope.includeAttachments,
+        });
+      }
       catch (error) { if (error.code === 'card_budget_too_small') break; throw error; }
       const resumed = item.next_offset == null ? [] : [{ ...request, offset: item.next_offset }];
       const previousNext = result.next_requests;

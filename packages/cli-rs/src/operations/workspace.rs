@@ -1,0 +1,203 @@
+use std::collections::HashSet;
+use std::{env, time::SystemTime};
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use clap::Subcommand;
+use serde_json::{Map, Value, json};
+use uuid::Uuid;
+
+use crate::api::{Api, Connection, explicit_setting, public_get};
+use crate::{auth, error::Failure};
+
+use super::{WriteKey, message_body, nonempty, with_workspace};
+
+#[derive(Subcommand)]
+pub(crate) enum AgentCommand {
+    /// Return the machine-readable CLI guide without contacting the service.
+    Guide,
+    /// Verify the workspace and report the current grant and service capabilities.
+    Status,
+    /// Save a message and explicitly request a run with the configured AI provider.
+    Run {
+        #[arg(long, value_parser = nonempty)]
+        text: String,
+        #[arg(long)]
+        conversation_id: Option<Uuid>,
+        #[command(flatten)]
+        key: WriteKey,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum TokensCommand {
+    /// List token identifiers, scopes, and expiry dates.
+    List,
+    /// Issue a scoped API token. Stdout contains the new secret.
+    Create {
+        #[arg(long, value_parser = nonempty)]
+        name: String,
+        #[arg(
+            long,
+            value_delimiter = ',',
+            default_value = "records:read,messages:read"
+        )]
+        scopes: Vec<String>,
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u8).range(1..=90))]
+        days: u8,
+        #[command(flatten)]
+        key: WriteKey,
+    },
+    /// Revoke the exact token ID returned by tokens list.
+    Revoke {
+        #[arg(long, value_parser = token_id)]
+        id: String,
+        #[command(flatten)]
+        key: WriteKey,
+    },
+}
+
+impl AgentCommand {
+    pub(super) fn execute(self, connection: Connection) -> Result<Value, Failure> {
+        match self {
+            Self::Guide => Ok(crate::cli::discovery()),
+            Self::Status => with_workspace(connection, status),
+            Self::Run {
+                text,
+                conversation_id,
+                key,
+            } => with_workspace(connection, |api| {
+                api.check_scope("messages:write")?;
+                api.check_scope("agent:run")?;
+                api.check_scope("messages:read")?;
+                let mut body = message_body(text, conversation_id);
+                body["sources"] = json!([]);
+                api.post("/agent/run", &body, Some(&key.into_key()))
+            }),
+        }
+    }
+}
+
+impl TokensCommand {
+    pub(super) fn execute(self, api: &Api) -> Result<Value, Failure> {
+        if api.session()["token"]["kind"] == "api" {
+            return Err(Failure::operational(
+                "session_required",
+                403,
+                "Use an interactive account session for token administration.",
+            ));
+        }
+        match self {
+            Self::List => api.get("/tokens", &[]),
+            Self::Create {
+                name,
+                scopes,
+                days,
+                key,
+            } => api
+                .post(
+                    "/tokens",
+                    &json!({"name":name,"scopes":scopes,"expires_in_days":days}),
+                    Some(&key.into_key()),
+                )
+                .map_err(|mut error| {
+                    if error.retryable {
+                        // The issuance route does not replay tokens from an idempotency key.
+                        error.retryable = false;
+                        error.next_action = "Check tokens list for a newly issued token and revoke any token whose secret was not received before creating another.".into();
+                    }
+                    error
+                }),
+            Self::Revoke { id, key } => api.delete(&format!("/tokens/{id}"), None, Some(&key.into_key())),
+        }
+    }
+}
+
+pub(super) fn config(connection: Connection) -> Result<Value, Failure> {
+    let origin = explicit_setting(connection.origin, "TORMIE_API_URL")?;
+    let saved =
+        if origin.is_none() && !connection.token_stdin && env::var_os("TORMIE_TOKEN").is_none() {
+            match auth::saved_credentials()? {
+                Some(profile) => Some(profile.origin),
+                None => crate::mac_account::credentials()?.map(|profile| profile.origin),
+            }
+        } else {
+            None
+        };
+    public_get(
+        origin
+            .or(saved)
+            .as_deref()
+            .unwrap_or("http://127.0.0.1:4173"),
+        "/config",
+    )
+}
+
+fn status(api: &Api) -> Result<Value, Failure> {
+    let config = api.get("/config", &[])?;
+    Ok(workspace_status(api.session(), &config))
+}
+
+fn workspace_status(session: &Value, config: &Value) -> Value {
+    let is_api = session["token"]["kind"] == "api";
+    let mut seen = HashSet::new();
+    let scopes: Vec<_> = session["token"]["scopes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|scope| is_status_scope(scope) && seen.insert(*scope))
+        .take(32)
+        .collect();
+    let mut authentication = json!({"kind": if is_api { "api" } else { "session" }});
+    let token_expiry = &session["token"]["expires_at"];
+    if !token_expiry.is_null() {
+        authentication["expires_at"] = token_expiry.clone();
+    } else if let Some(expiry) = session["session"].get("expires_at") {
+        authentication["expires_at"] = expiry.clone();
+    }
+    let mut entries = config["capabilities"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(name, value)| {
+            (1..=48).contains(&name.len()) && is_name(name) && value.is_boolean()
+        });
+    let capabilities: Map<_, _> = entries
+        .by_ref()
+        .take(64)
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    let now = DateTime::<Utc>::from(SystemTime::now());
+    json!({
+        "authenticated": true,
+        "account": {"id": session["user"]["id"], "email": session["user"]["email"]},
+        "authentication": authentication,
+        "product": if config["product"] == "Tormie" { "Tormie" } else { "unknown" },
+        "api_version": if config["api_version"] == "1" { "1" } else { "unknown" },
+        "effective_scopes": is_api.then_some(scopes),
+        "scope_policy": if is_api { "token_grant" } else { "interactive_session" },
+        "capabilities": capabilities,
+        "capabilities_truncated": entries.next().is_some(),
+        "observed_at": now.to_rfc3339_opts(SecondsFormat::Millis, true),
+        "interface_priority": ["api_mcp_cli", "accessibility_dom", "vision"],
+        "execution": {"route":"api","requires_foreground":false},
+        "writes": {"require_idempotency_key":true,"retry":"same_input_and_key","verify":"read_saved_id_and_version","ai_requires_explicit_request":true},
+    })
+}
+
+fn is_status_scope(scope: &str) -> bool {
+    scope.split_once(':').is_some_and(|(name, effect)| {
+        !name.is_empty() && is_name(name) && matches!(effect, "read" | "write" | "run")
+    })
+}
+
+fn is_name(name: &str) -> bool {
+    name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+}
+
+fn token_id(value: &str) -> Result<String, String> {
+    if value.len() != 24 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("Use the 24-character token ID returned by tokens list.".into());
+    }
+    Ok(value.to_ascii_lowercase())
+}
