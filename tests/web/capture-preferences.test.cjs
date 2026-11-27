@@ -66,3 +66,23 @@ test('a missing configured recipient stays explicit and cannot silently become S
  const picker=await settings(page);assert.equal(await picker.inputValue(),'other');assert.equal(await picker.locator('option:checked').isDisabled(),true);
 });
 
+
+test('a retained draft uses an acknowledged Save only default after an older frozen save completes',async t=>{
+ const {page}=await current(t);
+ await page.evaluate(async()=>{
+  const {createDesktopCapture}=await import('/desktop-capture-controller.mjs'),{createCapturePreferences}=await import('/capture-preferences.mjs'),{WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+  const identity={origin:location.origin,userId:crypto.randomUUID(),generation:1},drafts=new WorkspaceDrafts({getIdentity:()=>identity}),agents=[{id:'tormie',name:'Tormie',enabled:true}];
+  const preferences=createCapturePreferences({drafts,getIdentity:()=>identity});preferences.setAgents(agents);await preferences.save('tormie');
+  const root=document.createElement('section');root.id='delayed-capture';root.style='position:fixed;inset:20px;background:white;z-index:10000';document.body.append(root);
+  window.frozenSaves=[];const held=new Promise(resolve=>window.releaseFrozenSave=resolve);window.delayedPreferences=preferences;
+  window.delayedCapture=createDesktopCapture({root,capturePreferences:preferences,host:{source:'macos',drafts,getIdentity:()=>identity,request:async()=>({}),captureSubmit:async frozen=>{frozenSaves.push(frozen);if(frozenSaves.length===1)await held;return {record:{...frozen.body,version:1}};}}});
+  await delayedCapture.ready;delayedCapture.setAgents(agents);
+ });
+ const root=page.locator('#delayed-capture');const editor=root.getByRole('textbox',{name:'New record',exact:true});
+ await editor.fill('Synthetic original frozen with its selected recipient');await root.locator('[data-capture-save]').click();await page.waitForFunction(()=>frozenSaves.length===1);
+ await editor.fill('Synthetic next draft uses the new Save only default');await page.evaluate(async()=>{await delayedPreferences.save('');releaseFrozenSave();});
+ await root.getByText('Saved on this device.',{exact:true}).waitFor();await root.locator('[data-capture-save]').click();await page.waitForFunction(()=>frozenSaves.length===2);
+ const saved=await page.evaluate(()=>frozenSaves.map(item=>({text:item.body.text,recipients:item.intent.recipient_agent_ids})));
+ assert.deepEqual(saved.map(item=>item.recipients),[['tormie'],[]]);assert.match(saved[1].text,/Synthetic next draft/);
+ await page.evaluate(()=>{delayedCapture.dispose();delayedPreferences.dispose();});
+});

@@ -260,7 +260,13 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
  }
  const choices=()=>recipients.filter(agent=>!mentionQuery?.query||agent.name.toLowerCase().includes(mentionQuery.query.toLowerCase()));
  function renderPicker(){
-  if(mentionQuery){picker.innerHTML=mentionPickerMarkup(choices(),mentionIndex,'capture',envelope.recipient_agent_ids);return;}
+  if(mentionQuery){
+   picker.innerHTML=mentionPickerMarkup(choices(),mentionIndex,'capture',envelope.recipient_agent_ids);
+   if(recipient==='rules'||envelope.recipient_agent_ids.length){
+    const only=document.createElement('button');only.type='button';only.className='mention-save-only';only.dataset.action='save-only';only.textContent='Save only for this note';picker.append(only);
+   }
+   return;
+  }
   picker.replaceChildren();
   const tags=tagChoices();
   if(!tags.length)return;
@@ -297,7 +303,7 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
    if(!current())return;
    if(revision===frozen.targetRevision&&text===frozen.body.text){text='';selectedTags=[];editor.setTagCatalog(selectedTags);editor.clear();routingOverride=false;applyDefault();mentionQuery=null;tagQuery=null;renderPicker();updateLabel();}
    if(frozen.media.length){await media.removeMany(frozen.media.map(original=>original.id));if(!current())return;}
-   submission=null;const checkpoint=persist({afterSave:true});
+   submission=null;if(!routingOverride){applyDefault();updateLabel();}const checkpoint=persist({afterSave:true});
    const localLabel=organizationLabel(localReceipt?.organization);
    announce(localLabel?'Saved to your account. '+localLabel:localReceipt?.record.pendingSync===false?'Saved to your account.':'Saved on this device.');
    if(localReceipt)queueMicrotask(()=>{if(current())onSaved(localReceipt.record,{scope:'device',capture:true,organization:localReceipt.organization});});
