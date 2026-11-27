@@ -158,3 +158,21 @@ test('capture-date reads require scope confirmation on every page', async () => 
  assert.deepEqual(feed.snapshot().records.map(record=>record.id),['verified']);
  assert.match(feed.snapshot().error,/capture date range/);
 });
+
+test('order switches retire late pages and keep independent verified scopes',async()=>{
+ const late=deferred();let hold=false;const calls=[];
+ const feed=new DesktopFeed({getIdentity:()=>owner,read:async scope=>{calls.push(scope);if(hold&&scope.sort==='newest')return late.promise;return {records:[note(scope.sort)],sort_scope:scope.sort};}});
+ await feed.open();hold=true;const old=feed.refresh();await feed.open({sort:'oldest'});late.resolve({records:[note('late')],sort_scope:'newest'});await old;
+ assert.equal(feed.snapshot().sort,'oldest');assert.deepEqual(feed.snapshot().records.map(n=>n.id),['oldest']);assert.equal(calls.at(-1).sort,'oldest');
+});
+test('oldest feed refuses unconfirmed ordering and does not insert a save beyond its loaded tail',async()=>{
+ const first={...note('early'),captured_at:'2026-01-01T00:00:00Z'},fresh={...note('new'),captured_at:'2026-12-01T00:00:00Z'};
+ let verified=false;const feed=new DesktopFeed({getIdentity:()=>owner,read:async()=>({records:[first],next_cursor:'later',...(verified?{sort_scope:'oldest'}:{})})});
+ await feed.open({sort:'oldest'});assert.match(feed.snapshot().error,/order/i);assert.equal(feed.snapshot().records.length,0);
+ verified=true;await feed.refresh();feed.replace(fresh,{insert:true});assert.deepEqual(feed.snapshot().records.map(n=>n.id),['early']);
+});
+test('oldest refresh reaches the previous tail after an earlier insertion',async()=>{
+ const make=n=>({...note(String(n)),captured_at:`2026-01-0${n}T00:00:00Z`});let changed=false;
+ const feed=new DesktopFeed({getIdentity:()=>owner,read:async({cursor})=>({sort_scope:'oldest',records:cursor?[make(3),make(4)]:changed?[make(1),make(2)]:[make(2),make(3)],next_cursor:cursor?null:'tail'})});
+ await feed.open({sort:'oldest'});changed=true;await feed.refresh();assert.deepEqual(feed.snapshot().records.map(n=>n.id),['1','2','3','4']);
+});

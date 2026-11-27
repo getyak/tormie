@@ -197,3 +197,20 @@ test('capture-date bounds reject ambiguous, invalid and non-positive intervals',
  for(const range of [{captured_from:'2026-02-30T00:00:00Z'},{captured_before:'2026-04-31T00:00:00+08:00'},{captured_from:'not-a-date'},{captured_before:'2026-10-30'},{captured_from:''},{captured_from:'2026-10-30T00:00:00'},{captured_from:'2026-10-31T00:00:00Z',captured_before:'2026-10-30T00:00:00Z'}])
   assert.throws(()=>store.listRecords(user.id,range),error=>error.status===400&&error.code==='invalid_record_date');
 });
+
+test('record order paginates the complete filtered set with ties and order-bound cursors', t => {
+ const {store,user}=fixture(t);
+ const records=Array.from({length:73},(_,i)=>store.createRecord(user.id,{text:'Synthetic ordered note',tags:['#order/child'],captured_at:`2026-10-${String(1+Math.floor(i/4)).padStart(2,'0')}T00:00:00Z`},'ordered-'+i));
+ const scope={limit:7,q:'ordered',tag:'#order',captured_from:'2026-10-01T00:00:00Z',captured_before:'2026-11-01T00:00:00Z'};
+ const asc=[...records].sort((a,b)=>a.captured_at.localeCompare(b.captured_at)||(a.id<b.id?-1:1));
+ for(const sort of ['oldest','newest']){
+  const found=[];let cursor=null;
+  do{const page=store.listRecords(user.id,{...scope,sort,cursor});assert.equal(page.sort_scope,sort);assert.equal(page.total,73);found.push(...page.records.map(r=>r.id));cursor=page.next_cursor;}while(cursor);
+  assert.deepEqual(found,(sort==='oldest'?asc:[...asc].reverse()).map(r=>r.id));
+ }
+ const newest=store.listRecords(user.id,{...scope}),oldest=store.listRecords(user.id,{...scope,sort:'oldest'});
+ assert.equal(JSON.parse(Buffer.from(newest.next_cursor,'base64url')).length,2);
+ assert.throws(()=>store.listRecords(user.id,{...scope,sort:'oldest',cursor:newest.next_cursor}),/cursor/i);
+ assert.throws(()=>store.listRecords(user.id,{...scope,cursor:oldest.next_cursor}),/cursor/i);
+ assert.throws(()=>store.listRecords(user.id,{sort:'sideways'}),/order/i);
+});

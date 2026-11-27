@@ -309,7 +309,9 @@ export class Store {
     const row = this.db.prepare('SELECT count(*) AS total, min(captured_at) AS first_captured_at FROM records WHERE user_id=? AND deleted_at IS NULL').get(user);
     return { ...row, as_of: now() };
   }
-  listRecords(user, { limit = 60, cursor = null, q = '', tag = '', captured_from, captured_before } = {}, { agent = false } = {}) {
+  listRecords(user, { limit = 60, cursor = null, q = '', tag = '', captured_from, captured_before, sort = 'newest' } = {}, { agent = false } = {}) {
+    if (!['newest','oldest'].includes(sort)) fail(400,'invalid_record_order','Choose newest or oldest record order.');
+    const direction=sort==='oldest'?'ASC':'DESC',comparison=sort==='oldest'?'>':'<';
     limit = Math.min(100, Math.max(1, Number(limit) || 60)); q = String(q).slice(0, 500);
     const where = ['user_id=?', 'deleted_at IS NULL']; const args = [user];
     if (agent) where.push(this.agentSourcePredicate('records'));
@@ -334,10 +336,15 @@ export class Store {
     if(captureBounds.captured_from>=captureBounds.captured_before)fail(400,'invalid_record_date','Choose a positive capture range.');
     if (q) { where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR json_extract(meta,'$.transcript.text') LIKE ? ESCAPE '\\')"); const match = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'; args.push(match, match, match); }
     const total = this.db.prepare(`SELECT count(*) AS n FROM records WHERE ${where.join(' AND ')}`).get(...args).n;
-    if (cursor) { let position; try { position = parsed(Buffer.from(cursor, 'base64url').toString()); } catch { fail(400, 'invalid_cursor', 'Invalid record cursor.'); } if (!Array.isArray(position) || position.length !== 2) fail(400, 'invalid_cursor', 'Invalid record cursor.'); where.push('(captured_at < ? OR (captured_at = ? AND id < ?))'); args.push(position[0], position[0], position[1]); }
-    const rows = this.db.prepare(`SELECT * FROM records WHERE ${where.join(' AND ')} ORDER BY captured_at DESC,id DESC LIMIT ?`).all(...args, limit + 1);
+    if (cursor) {
+      let position; try { position = parsed(Buffer.from(cursor, 'base64url').toString()); } catch { fail(400, 'invalid_cursor', 'Invalid record cursor.'); }
+      if (!Array.isArray(position) || ![2,3].includes(position.length) || position.some(value=>typeof value!=='string') || (position[2]??'newest')!==sort)
+        fail(400, 'invalid_cursor', 'Invalid record cursor for this order.');
+      where.push(`(captured_at ${comparison} ? OR (captured_at = ? AND id ${comparison} ?))`); args.push(position[0],position[0],position[1]);
+    }
+    const rows = this.db.prepare(`SELECT * FROM records WHERE ${where.join(' AND ')} ORDER BY captured_at ${direction},id ${direction} LIMIT ?`).all(...args, limit + 1);
     const has = rows.length > limit; const records = rows.slice(0, limit).map(row => this.record(row)); const last = records.at(-1);
-    return { records, total, next_cursor: has ? Buffer.from(json([last.captured_at, last.id])).toString('base64url') : null, server_time: now(), tag_scope: tagScope,
+    return { records, total, next_cursor: has ? Buffer.from(json([last.captured_at,last.id,...(sort==='oldest'?[sort]:[])])).toString('base64url') : null, server_time: now(), tag_scope: tagScope, sort_scope:sort,
       ...(captured_from||captured_before?{capture_scope:{from:captureBounds.captured_from??null,before:captureBounds.captured_before??null}}:{}) };
   }
   updateRecord(user, id, input, key) {
