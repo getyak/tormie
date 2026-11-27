@@ -282,7 +282,7 @@ export class RunTools {
     this.extraTools = extraTools;
     this.context = context;
     const tools = [...this.definitions(), ...extraTools];
-    const budget = this.service.config.ai.input_budget || 36000;
+    const budget = this.service.inputBudget(this.input);
     let messages = [...context.messages, ...this.state.turns];
     let inputBytes = requestInputBytes(messages, tools);
     // Keep the stored provenance for every prior model round. Only trim

@@ -320,6 +320,9 @@ export class RunService {
       input.space_sources_authorized===true && Number.isInteger(input.space_version) &&
       input.capability_manifest?.mode!=='none';
   }
+  inputBudget(input) {
+    return (input.terminal_read_tools?this.config.ai.terminal_input_budget:null) ?? (this.config.ai.input_budget||36000);
+  }
   dshEvaluation(row) {
     return this.dshEval?.user===row.user_id && this.dshEval?.conversation===row.conversation_id ? this.dshEval : null;
   }
@@ -497,6 +500,14 @@ export class RunService {
     else {
       const scope = this.historyScope(row, input);
       const recent = this.store.db.prepare(scope.sql + 'SELECT * FROM eligible ORDER BY causal_sequence DESC,role_rank DESC,sequence DESC LIMIT 20').all(...scope.args).reverse();
+      if(!recent.some(message=>message.id===input.message_id)){
+        const trigger=this.store.db.prepare(scope.sql+"SELECT * FROM eligible WHERE id=? AND role='user'").get(...scope.args,input.message_id);
+        if(trigger){
+          if(recent.length===20)recent.shift();
+          recent.push(trigger);
+          recent.sort((left,right)=>compareKeys(messageKey(left),messageKey(right)));
+        }
+      }
       summary = this.historySummary(row, scope, recent);
       history = recent.filter(message => {
         const evidence=this.eligibleHistory(row,input,message);
@@ -504,6 +515,8 @@ export class RunService {
         candidates.set(message.id,evidence);
         return true;
       }).map(value => this.store.message(value));
+      if(!history.some(message=>message.id===input.message_id))
+        throw failure('source_unavailable','The original user turn is unavailable. Send a new message to continue.');
       if(input.reply_to_message_id){
         let handoff;
         if(input.reply_kind==='card_handoff'){
@@ -543,7 +556,7 @@ export class RunService {
       target_role:message.role,target_excerpt:excerpt(message.text)})));
     const agentSpace = row.kind==='feedback'?null:this.agents.context(row.user_id,input);
     if(agentSpace)agentSpace.memory=this.deferMemory(input)?[]:agentSpace.memory.filter(item=>contextAllows(input,item.sources));
-    const budget=Math.min(this.config.ai.input_budget||36000,row.kind==='feedback'?8000:Infinity)-reservedInput;
+    const budget=Math.min(this.inputBudget(input),row.kind==='feedback'?8000:Infinity)-reservedInput;
     const mode=row.kind==='feedback'?'feedback':input.conversation_mode??
       (row.kind==='conversation'?(input.context_anchor?'card':this.store.conversation(row.user_id,row.conversation_id).is_primary?'main':'conversation'):row.kind);
     const toolDiscovery=this.dshEvaluation(row)?'direct':this.config.ai.tool_namespaces?'namespaces':'search';
@@ -654,7 +667,7 @@ export class RunService {
         sources: input.analyze_images === true ? this.sources(row,{...input,context_sources:[]}) : [], authorized: row.kind === 'conversation' && input.analyze_images === true, config: this.config});
       if (controller.signal.aborted || !this.current(row)) return;
       if(input.tool_state||input.memory_manifest?.length||input.conversation_sources?.length) this.sources(row,input);
-      const budget = this.config.ai.input_budget || 36000;
+      const budget = this.inputBudget(input);
       const toolRuntime = input.tools_authorized === true && row.kind === 'conversation' && this.connections
         ? new RunTools(this, row, input) : null;
       const dsh=this.dshEvaluation(row);

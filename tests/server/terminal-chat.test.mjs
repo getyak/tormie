@@ -19,7 +19,7 @@ async function fixture(t,provider,intercept){
  const directory=await mkdtemp(join(tmpdir(),'tormie-terminal-chat-'));
  const config=configuration({TORMIE_DATA_DIR:directory,TORMIE_TOOL_NAMESPACES_ENABLED:'1',
   TORMIE_WEB_SEARCH_ENABLED:'1',DEEPSEEK_API_KEY:'synthetic-web-key'});
- Object.assign(config.ai,{enabled:true,key:'synthetic',model:'synthetic',base_url:'https://model.invalid',input_budget:54000});
+ Object.assign(config.ai,{enabled:true,key:'synthetic',model:'synthetic',base_url:'https://model.invalid'});
  const app=createApplication({config,fetchImpl:async(url,{body})=>{
   assert.ok(['https://model.invalid/chat/completions','https://api.deepseek.com/v1/tools/fetch'].includes(String(url)));
   return provider(JSON.parse(body),String(url));
