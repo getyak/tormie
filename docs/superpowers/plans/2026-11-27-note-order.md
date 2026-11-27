@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox syntax for tracking.
 
-**Goal:** Add end-to-end Latest first / Oldest first selection to the Notes title menu.
+**Goal:** Add end-to-end Newest first / Oldest first selection to the Notes title menu.
 
 **Architecture:** Extend list scope through the existing service, feed, Mac cache and search transports. Keep local pins as the existing presentation priority and retain default cursor compatibility.
 

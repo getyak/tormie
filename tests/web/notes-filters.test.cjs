@@ -143,3 +143,34 @@ for (const width of [600, 390]) {
     assert.equal(calls.some(call=>call.method==='POST'&&call.endpoint==='/messages'),false);
   });
 }
+
+for(const width of [1440,390])test(`chronological selection reads complete pages and survives clear at ${width}px`,async t=>{
+ const {page,context,records}=await workspace(t,{count:73,viewport:{width,height:600}});
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,record_tags:true,ai:false}}}));
+ await context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:[]}}));
+ await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[]}}));
+ const reads=[];
+ await context.route('**/api/v1/records?*',route=>{
+  const p=new URL(route.request().url()).searchParams,sort=p.get('sort')||'newest',q=p.get('q')||'',from=p.get('captured_from'),before=p.get('captured_before');reads.push(Object.fromEntries(p));
+  const matching=records.filter(note=>note.text.includes(q)&&(!from||note.captured_at>=from)&&(!before||note.captured_at<before));
+  matching.sort((a,b)=>(sort==='oldest'?1:-1)*(a.captured_at.localeCompare(b.captured_at)||(a.id<b.id?-1:1)));
+  const offset=Number(p.get('cursor')||0),end=offset+17;
+  return route.fulfill({json:{records:matching.slice(offset,end),next_cursor:end<matching.length?String(end):null,total:matching.length,sort_scope:sort,capture_scope:{from,before}}});
+ });
+ await page.reload();const cards=page.locator('#saved-notes [data-record]');await cards.first().waitFor();
+ const title=page.getByRole('button',{name:'Tormie, filter notes',exact:true}),panel=page.getByRole('dialog',{name:'Filter notes',exact:true}),editor=page.getByRole('textbox',{name:'New record',exact:true});
+ await editor.fill('Synthetic order draft');await editor.evaluate(node=>window.orderEditor=node);
+ await title.click();await panel.getByRole('combobox',{name:'Note order'}).selectOption('oldest');
+ await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,records.at(-1).id);
+ assert.equal(await title.evaluate(node=>node===document.activeElement),true);
+ const loadAll=async()=>{for(let i=0;i<12&&await cards.count()<73;i++){await page.locator('[data-desktop-feed]').evaluate(node=>node.scrollTop=node.scrollHeight);await page.waitForTimeout(150);}};
+ await loadAll();assert.equal(await cards.count(),73);assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(n=>n.dataset.record)),[...records].reverse().map(n=>n.id));
+ await title.click();await panel.getByLabel('From',{exact:true}).fill('2026-10-30');await panel.getByLabel('Through',{exact:true}).fill('2026-10-30');await panel.getByRole('button',{name:'Apply',exact:true}).click();
+ await page.keyboard.press('Meta+k');const search=page.getByRole('searchbox',{name:'Search your records'});await search.fill('Synthetic');await page.waitForTimeout(250);await search.press('Escape');
+ await page.waitForFunction(()=>document.querySelector('input[type=search]')?.value==='');
+ assert.match(await page.locator('[data-note-filter-status]').textContent(),/Oldest first/);assert.match(await page.locator('[data-note-filter-status]').textContent(),/2026-10-30/);
+ assert.equal(await editor.evaluate(node=>node===window.orderEditor),true);assert.equal(await editor.inputValue(),'Synthetic order draft');assert.equal(await search.evaluate(node=>node===document.activeElement),true);
+ await title.click();await panel.getByRole('button',{name:'All notes',exact:true}).click();await page.waitForTimeout(200);assert.equal(reads.at(-1).sort,'oldest');assert.equal(reads.at(-1).captured_from,undefined);
+ await title.click();await panel.getByRole('combobox',{name:'Note order'}).selectOption('newest');await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,records[0].id);
+ await loadAll();assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(n=>n.dataset.record)),records.map(n=>n.id));
+});

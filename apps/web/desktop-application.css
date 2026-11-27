@@ -1045,7 +1045,9 @@
 .desktop-all-notes { display:flex; align-items:center; justify-content:space-between; width:100%; padding:8px; min-height:36px; border:0; border-radius:6px; background:none; color:var(--ink); font:inherit; text-align:left; cursor:pointer; }
 .desktop-all-notes:hover { background:var(--field); }
 .desktop-all-notes[aria-pressed=true] { color:var(--accent); background:var(--accent-light); }
-.desktop-note-order { margin:4px 8px 12px; color:var(--secondary); font-size:11px; line-height:1.5; }
+.desktop-note-order { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:8px; color:var(--secondary); font-size:12px; }
+.desktop-note-order select { min-width:0; max-width:75%; padding:6px 8px; color:var(--ink); background:var(--paper); border:1px solid var(--hairline); border-radius:7px; font:inherit; }
+.desktop-note-order-hint { margin:4px 8px 12px; color:var(--secondary); font-size:11px; line-height:1.5; }
 .desktop-date-panel { display:grid; gap:10px; padding:12px 8px 4px; border-top:1px solid var(--hairline); }
 .desktop-date-panel fieldset { display:grid; gap:8px; min-width:0; margin:0; padding:0; border:0; }
 .desktop-date-panel legend { padding:0 0 10px; font-weight:550; }

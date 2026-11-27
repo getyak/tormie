@@ -1,3 +1,4 @@
+import {compareRecordOrder,hasSortScope} from './record-order.mjs';
 import {desktopTimestamp} from './desktop-view.mjs';
 import {markdown} from './markdown.mjs';
 import {icon} from './icons.mjs';
@@ -79,7 +80,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
       return;
     }
     close(false);
-    let range={from:captureRange.from||'',before:captureRange.before||''};
+    let range={from:captureRange.from||'',before:captureRange.before||'',sort:captureRange.sort||'newest'};
     const slot = document.getElementById('mac-note-search-slot');
     if (!slot) return;
     const panel = document.createElement('section');
@@ -121,9 +122,9 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
     const scopeLabel=panel.querySelector('[data-notes-date-scope]');
     function updateDateScope(){
       const active=!!(range.from||range.before);
-      scopeLabel.hidden=!active;
+      scopeLabel.hidden=!active&&range.sort!=='oldest';
       const dateLabel=value=>new Date(value).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'});
-      scopeLabel.textContent=active?'Notes dates · '+[range.from?'From '+dateLabel(range.from):'',range.before?'Through '+dateLabel(Date.parse(range.before)-1):''].filter(Boolean).join(' · '):'';
+      scopeLabel.textContent=[active?'Notes dates · '+[range.from?'From '+dateLabel(range.from):'',range.before?'Through '+dateLabel(Date.parse(range.before)-1):''].filter(Boolean).join(' · '):'',range.sort==='oldest'?'Oldest first':''].filter(Boolean).join(' · ');
       date.options[0].textContent=active?'Within Notes dates':'Any time';
       reset.textContent=active?'Clear search filters':'Clear filters';
     }
@@ -132,8 +133,8 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
     const historyKey = account ? 'mac-account-search-v1' : 'mac-device-search-v1';
     const current = {owner,account,panel,getTrigger,lifetime,returnFocus,focus:()=>reading ? showResults() : input.focus({preventScroll:true})};
     current.setCaptureRange=value=>{
-      const next={from:value?.from||'',before:value?.before||''};
-      if(next.from===range.from&&next.before===range.before)return;
+      const next={from:value?.from||'',before:value?.before||'',sort:value?.sort||'newest'};
+      if(next.from===range.from&&next.before===range.before&&next.sort===range.sort)return;
       range=next;updateDateScope();start(true);
     };
     session = current;
@@ -151,7 +152,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
     let cursor = null, seen = new Set(), source, busy = false, failed = false, deviceOnly = false, remoteReady = false;
     let localCount = 60;
     const live = () => session===current && owner===getOwner() && !lifetime.signal.aborted;
-    const idle = () => !input.value.trim() && !kind.value && !date.value && !tagField.value.trim() && !range.from && !range.before;
+    const idle = () => !input.value.trim() && !kind.value && !date.value && !tagField.value.trim() && !range.from && !range.before && range.sort!=='oldest';
 
     function saveHistory(update) {
       const version = ++historyVersion;
@@ -192,7 +193,8 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
           combined.set(note.id,{note,where:isLocal?'local':'remote'});
         }
       }
-      return [...combined.values()].sort((a,b)=>(Date.parse(recordDate(b.note))||0)-(Date.parse(recordDate(a.note))||0));
+      const tail=[...loaded.values()].at(-1)?.note;
+      return [...combined.values()].filter(row=>!(remoteReady&&cursor&&range.sort==='oldest'&&pending(row.note)&&compareRecordOrder(row.note,tail,range.sort)>0)).sort((a,b)=>compareRecordOrder(a.note,b.note,range.sort));
     }
 
     function render() {
@@ -261,6 +263,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
         for (let count=0; count<3; count++) {
           const page = await withTimeout(signal,requestSignal=>(where==='remote'?remotePage:localPage)(filter,position,requestSignal));
           if (!stillActive()) return;
+          if(!hasSortScope(page,filter.sort))throw Object.assign(new Error('Note order was not confirmed.'),{status:503});
           if(where==='remote'&&(filter.from||filter.before)&&(page.capture_scope?.from!==(filter.from||null)||page.capture_scope?.before!==(filter.before||null)))throw Object.assign(new Error('Capture date scope was not confirmed.'),{status:503});
           if (where==='remote' && filter.tag && page.tag_scope!==filter.tag) throw Object.assign(new Error('Search tag scope changed.'),{status:409});
           const next = page.next_cursor || null;

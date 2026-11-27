@@ -50,9 +50,12 @@ import { cachedRecordHasTag, readTagCatalog, readTagPage } from './tag-reader.mj
 
 const cardDefinitions = await loadCardCatalog();
 const here = dirname(fileURLToPath(import.meta.url));
+const {compareRecordOrder}=await import(existsSync(join(here,'web/record-order.mjs'))?'./web/record-order.mjs':'../web/record-order.mjs');
 const searchModelPath = existsSync(join(here,'web/mac-note-search-model.mjs'))
   ? './web/mac-note-search-model.mjs' : '../web/mac-note-search-model.mjs';
 const {recordDate,searchQuery,searchRecords} = await import(searchModelPath);
+function recordSort(query){const sort=query.get('sort')??'newest';if(!['newest','oldest'].includes(sort))throw error('Choose newest or oldest record order.');return sort;}
+
 function recordCaptureRange(query){
   const range={from:query.get('captured_from'),before:query.get('captured_before')};
   for(const [name,bound] of Object.entries(range)){
@@ -729,18 +732,19 @@ async function route(method, path, input, query, context) {
     if (!Number.isSafeInteger(offset) || offset<0) throw error('Choose a search page.');
     if (offset && query.get('revision')!==String(store.recordsRevision)) throw error('Cached notes changed. Search again.',409);
     const visible = store.data.records.filter(record=>recordVisible(store,record.id));
-    const matches = searchRecords(visible,{query:q,tag,kind,cutoff,...range}).sort((a,b)=>
-      (Date.parse(recordDate(b))||0)-(Date.parse(recordDate(a))||0) || b.id.localeCompare(a.id));
-    return {records:matches.slice(offset,offset+60).map(project),next_offset:offset+60<matches.length?offset+60:null,revision:store.recordsRevision,...(range.from||range.before?{capture_scope:range}:{})};
+    const sort=recordSort(query);
+    const matches = searchRecords(visible,{query:q,tag,kind,cutoff,...range}).sort((a,b)=>compareRecordOrder(a,b,sort));
+    return {sort_scope:sort,records:matches.slice(offset,offset+60).map(project),next_offset:offset+60<matches.length?offset+60:null,revision:store.recordsRevision,...(range.from||range.before?{capture_scope:range}:{})};
   }
   if (method === 'GET' && path === '/api/records/page') {
     const offset = Math.max(0, Number(query.get('offset')) || 0); const text = (query.get('q') || '').toLowerCase();
-    const tag=query.get('tag'),range=recordCaptureRange(query);
+    const tag=query.get('tag'),range=recordCaptureRange(query),sort=recordSort(query);
     const list=orderedRecords(store).filter(record=>{
       const captured=Date.parse(recordDate(record));
       return (!range.from||captured>=Date.parse(range.from))&&(!range.before||captured<Date.parse(range.before))&&record.text.toLowerCase().includes(text)&&(!tag||cachedRecordHasTag(record,tag));
     });
-    return { revision: store.recordsRevision, records: list.slice(offset, offset + 60), nextOffset: offset + 60 < list.length ? offset + 60 : null, total: list.length,
+    if(sort==='oldest')list.sort((a,b)=>Number(b.pinned)-Number(a.pinned)||compareRecordOrder(a,b,sort));
+    return { sort_scope:sort, revision: store.recordsRevision, records: list.slice(offset, offset + 60), nextOffset: offset + 60 < list.length ? offset + 60 : null, total: list.length,
       ...(range.from||range.before?{capture_scope:range}:{}) };
   }
   if (method === 'POST' && path === '/api/records/view') {

@@ -1,3 +1,4 @@
+const hasSortScope=(result,sort)=>result.sort_scope===sort||sort==='newest'&&result.sort_scope===undefined;
 const bound = value => value ? JSON.stringify([value.origin,value.userId,value.generation,value.workspaceKey]) : '';
 const changed = () => Object.assign(new Error('The account changed. Reopen this workspace.'),{status:409,code:'workspace_changed'});
 
@@ -21,26 +22,26 @@ export function createMacDeviceRequest({getIdentity}) {
 
 // The native cache remains a host-owned, explicitly labelled read fallback.
 export function createMacNoteReader({getIdentity,request}) {
- return async ({query='',tag='',from='',before='',cursor=null,signal,identity=getIdentity()})=>{
-  const params=new URLSearchParams({q:query,limit:'50'});if(tag)params.set('tag',tag);if(cursor)params.set('cursor',cursor);
+ return async ({query='',tag='',from='',before='',sort='newest',cursor=null,signal,identity=getIdentity()})=>{
+  const params=new URLSearchParams({q:query,limit:'50',sort});if(tag)params.set('tag',tag);if(cursor)params.set('cursor',cursor);
   if(from)params.set('captured_from',from);
   if(before)params.set('captured_before',before);
   if(!cursor?.startsWith('device:')){
    try{
     const result=await request('/records?'+params,{identity,signal});
-    if((!from&&!before)||(result.capture_scope?.from===(from||null)&&result.capture_scope?.before===(before||null)))return result;
+    if(hasSortScope(result,sort)&&((!from&&!before)||(result.capture_scope?.from===(from||null)&&result.capture_scope?.before===(before||null))))return result;
     if(cursor)throw changed();
    }catch(error){
     if(error.name==='AbortError'||error.status&&error.status<500||cursor)throw error;
    }
   }
   let offset=0,revision;
-  if(cursor){let scope;try{scope=JSON.parse(decodeURIComponent(cursor.slice(7)));}catch{throw changed();}if(scope.query!==query||scope.tag!==tag||scope.from!==from||scope.before!==before||!Number.isSafeInteger(scope.offset))throw changed();({offset,revision}=scope);}
-  const local=new URLSearchParams({offset:String(offset),q:query});if(tag)local.set('tag',tag);
+  if(cursor){let scope;try{scope=JSON.parse(decodeURIComponent(cursor.slice(7)));}catch{throw changed();}if(scope.query!==query||scope.tag!==tag||scope.from!==from||scope.before!==before||(scope.sort||'newest')!==sort||!Number.isSafeInteger(scope.offset))throw changed();({offset,revision}=scope);}
+  const local=new URLSearchParams({offset:String(offset),q:query,sort});if(tag)local.set('tag',tag);
   if(from)local.set('captured_from',from);
   if(before)local.set('captured_before',before);
   const result=await hostRequest('/api/records/page?'+local,{identity,getIdentity,signal});if(revision!==undefined&&revision!==result.revision)throw Object.assign(new Error('Cached notes changed. Refresh before continuing.'),{status:409});
-  return {records:result.records.map(record=>({...record,captured_at:record.captured_at||record.capturedAt||record.createdAt})),cached:true,tag_scope:tag||null,capture_scope:result.capture_scope,total:result.total,next_cursor:result.nextOffset===null?null:'device:'+encodeURIComponent(JSON.stringify({offset:result.nextOffset,revision:result.revision,query,tag,from,before}))};
+  return {records:result.records.map(record=>({...record,captured_at:record.captured_at||record.capturedAt||record.createdAt})),cached:true,sort_scope:result.sort_scope,tag_scope:tag||null,capture_scope:result.capture_scope,total:result.total,next_cursor:result.nextOffset===null?null:'device:'+encodeURIComponent(JSON.stringify({offset:result.nextOffset,revision:result.revision,query,tag,from,before,sort}))};
  };
 }
 
