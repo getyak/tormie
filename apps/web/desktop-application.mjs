@@ -63,6 +63,7 @@ function mountDesktopApplication({root,host}){
   const destination=workTarget(work);
   if(host.source==='web'){
    destination.noteResult={preview:note?.quote?.trim().slice(0,320)||null};
+   destination.restoreOnClose=notes.rememberReadingPosition();
    destination.resolveOpener=()=>{
     const card=notesPane.querySelector('[data-record="'+CSS.escape(work.record_id)+'"]');
     return card?.querySelector('[data-desktop-work="'+CSS.escape(work.run_id)+'"]')||

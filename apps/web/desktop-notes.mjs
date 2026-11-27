@@ -527,12 +527,26 @@ export function createDesktopNotes({root,searchRoot,getDraftRoot=()=>null,host,o
   return desktopCard({id:note.id,label:'Note from '+desktopTimestamp(stamp),classes:editing?'is-editing':'',attributes:outbox?'data-local-pending':'',
    timestamp:stamp,stampLabel:desktopTimestamp(stamp),stampTitle:outbox?'Waiting for account sync':'Version '+note.version,badges,actions,content});
  }
+ function readingPosition(){
+  const top=scroller.getBoundingClientRect().top;
+  const anchor=[...list.querySelectorAll('[data-record]')].find(node=>node.getBoundingClientRect().bottom>top);
+  return {id:anchor?.dataset.record,offset:anchor?anchor.getBoundingClientRect().top-top:0,top:scroller.scrollTop};
+ }
+ function restoreReadingPosition({id,offset,top}){
+  const anchor=id?list.querySelector('[data-record="'+CSS.escape(id)+'"]'):null;
+  if(anchor)scroller.scrollTop+=anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top-offset;
+  else scroller.scrollTop=top;
+ }
+ function rememberReadingPosition(){
+  const scope=desktopScopeKey(feed.snapshot()),position=readingPosition();
+  return ()=>{
+   if(current()&&scroller.clientHeight&&desktopScopeKey(feed.snapshot())===scope)restoreReadingPosition(position);
+  };
+ }
  function render(){
   if(!current())return;if(composing){pendingRender=true;return;}
   const state=feed.snapshot();
-  const scope=desktopScopeKey(state);
-  const anchor=[...list.querySelectorAll('[data-record]')].find(node=>node.getBoundingClientRect().bottom>scroller.getBoundingClientRect().top);
-  const position={id:anchor?.dataset.record,offset:anchor?anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top:0,top:scroller.scrollTop};
+  const scope=desktopScopeKey(state),position=readingPosition();
   const changed=renderedScope!==scope;
   if(changed&&renderedScope!==null){
    saveStatus.hidden=true;saveStatus.textContent='';
@@ -559,10 +573,8 @@ export function createDesktopNotes({root,searchRoot,getDraftRoot=()=>null,host,o
   reconcileVoiceDOM(list,records.map(note=>noteMarkup(note,editing(note.id),drafts.has(note.id))).join('')||emptyMarkup);
   renderDrafts(drafts);
   voices.sync(list,state.records);inline.attach();
-  const next=restore.id?list.querySelector('[data-record="'+CSS.escape(restore.id)+'"]'):null;
   if(showAtTop)scroller.scrollTop=0;
-  else if(next)scroller.scrollTop+=next.getBoundingClientRect().top-scroller.getBoundingClientRect().top-restore.offset;
-  else scroller.scrollTop=restore.top;
+  else restoreReadingPosition(restore);
   updateSearchContext(state);
   const clearEmpty=list.querySelector('[data-empty-clear]');if(clearEmpty)clearEmpty.onclick=clearSearch;
   let tagLabel=state.tag;
@@ -718,7 +730,7 @@ export function createDesktopNotes({root,searchRoot,getDraftRoot=()=>null,host,o
   })(),
  ]).catch(onError);
  return {
-  ready,selectTag,prepareClose:inline.prepareClose,refresh:options=>feed.refresh(options),focusSearch,saved,
+  ready,selectTag,prepareClose:inline.prepareClose,refresh:options=>feed.refresh(options),focusSearch,saved,rememberReadingPosition,
   closeDrafts(){
    retireDraftLookup();
    const details=getDraftRoot()?.closest('details');
