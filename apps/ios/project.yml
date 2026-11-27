@@ -105,6 +105,7 @@ targets:
       - path: ChatComposerMedia.swift
       - path: RecordTrashViews.swift
       - path: AppSettings.swift
+      - path: SettingsDone.swift
       - path: AccountSettings.swift
       - path: LiveSheets.swift
       - path: RecordSearch.swift
