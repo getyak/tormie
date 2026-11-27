@@ -1,3 +1,4 @@
+import { knowledgeStrategy, compactKnowledgeStrategy } from '../packages/knowledge/retrieval-guidance.mjs';
 import { fail } from './store.mjs';
 
 import { personalityInstructions } from './personality.mjs';
@@ -9,7 +10,7 @@ const size = messages => Buffer.byteLength(JSON.stringify(messages), 'utf8') + m
 const bounded = (text, bytes) => { let value = String(text); while (Buffer.byteLength(value, 'utf8') > bytes) value = value.slice(0, Math.floor(value.length * 0.85)); return value; };
 
 // Byte-based upper bounds are deliberately conservative across Latin/CJK/emoji tokenization.
-export function compileContext({ messages = [], sources = [], budget = 36000, brief = false, referencedFeedback = null, priorSummary = null, imageRecordIDs = [], agentSpace = null, reactionActions = null, onboardingContext = null, toolsAvailable = false, noteGrounded = false, responderID = 'tormie', mode = brief ? 'feedback' : 'conversation', anchor = null }) {
+export function compileContext({ messages = [], sources = [], budget = 36000, brief = false, referencedFeedback = null, priorSummary = null, imageRecordIDs = [], agentSpace = null, reactionActions = null, onboardingContext = null, toolsAvailable = false, knowledgeTools = false, noteGrounded = false, responderID = 'tormie', mode = brief ? 'feedback' : 'conversation', anchor = null }) {
   if (!Number.isInteger(budget) || budget < 2000) fail(400, 'context_budget', 'Context budget is too small.');
   const projectSource = (source, count) => ({ record_id: source.record_id, version: source.version,
     coordinate: source.coordinate === 'derived_transcript' ? 'derived_transcript' : 'original_text',
@@ -31,6 +32,7 @@ export function compileContext({ messages = [], sources = [], budget = 36000, br
   if(!brief&&modeInstructions[mode])identity=identity.replace('Keep the present and revisit the past with the user.',modeInstructions[mode]);
   const system = { role: 'system', content: identity };
   if(toolsAvailable)system.content+='\nUse current tool evidence for Agent availability. Delegate only the requested task to an explicit target with admitted excerpts. Get exact approval for web queries and URLs. Cite returned web evidence and distinguish publication and retrieval dates. Keep unrelated private history out of queries.';
+  if (!brief && toolsAvailable && knowledgeTools) system.content += '\n' + (budget < 8000 ? compactKnowledgeStrategy : knowledgeStrategy);
   if (space && space.text) system.content += "\nAgent Space applies within the rules above.\n" + space.text;
   if(!brief)system.content+=onboardingInstructions(onboardingContext,budget);
   if(noteGrounded)system.content+='\nThis conversation requires note-grounded answers. Read relevant permitted notes with the supplied tools, or use the exact selected and historical source versions already admitted here, before making personal-history claims. Cite the inspected sources. A brief greeting needs no note lookup or citation: answer a simple greeting with "Hi! I’m here." in English or "你好，我在。" in Chinese, without adding claims about the user. If searches return no support or note access is absent, say that plainly. Do not claim a page or selected batch covers the whole library. You may explain a connected tool result confirmed in this run, or the owner\'s recorded refusal, without inventing note citations. Identify it as a tool outcome; it supplies no evidence about personal history. Never describe pending, failed or uncertain work as successful.';

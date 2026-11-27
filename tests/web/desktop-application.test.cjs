@@ -9,6 +9,12 @@ async function current(t,options={}){
  await fixture.context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[]}}));
  await fixture.page.reload();return fixture;
 }
+async function captureDefault(page,value){
+ await page.locator('#accountButton').click();await page.locator('[data-settings-section="capture"]').click();
+ const select=page.getByRole('combobox',{name:'Default after saving',exact:true});
+ if(value!==undefined){await select.selectOption(value);await page.locator('[data-settings-status]').getByText('Saved on this device.',{exact:true}).waitFor();await page.locator('[data-workspace-close]').click();}
+ return select;
+}
 test('desktop save distinguishes same-name Agent tasks and preserves a note after reply failure',async t=>{
  const {page,context,records,calls}=await current(t,{count:0});
  const {randomUUID}=require('node:crypto'),agents=[randomUUID(),randomUUID()];
@@ -19,19 +25,20 @@ test('desktop save distinguishes same-name Agent tasks and preserves a note afte
   id,name:'Synthetic same name',location:'cloud',status:'online',created_at:`2026-11-${index+1<10?'0':''}${index+1}T00:00:00Z`,
  }))}}));
  await page.reload();
- const picker=page.getByRole('combobox',{name:'After saving',exact:true});
+ const picker=await captureDefault(page);
  const editor=page.getByRole('textbox',{name:'New record',exact:true});
  await picker.getByRole('option').nth(2).waitFor({state:'attached'});
  const options=await picker.locator('option').allTextContents();
  assert.equal(options[0],'Save only');
  assert.notEqual(options[1],options[2]);
  assert.match(options[1],/Brief reply · By Synthetic same name/);
+ await page.locator('[data-workspace-close]').click();
  await editor.fill('Synthetic save without AI');
  await page.getByRole('button',{name:'Save',exact:true}).click();
  await page.getByText('Saved to your account.',{exact:true}).waitFor();
  assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,0);
  await editor.fill('Synthetic save with reply');
- await picker.selectOption(agents[1]);
+ await captureDefault(page,agents[1]);
  await page.getByRole('button',{name:'Save',exact:true}).click();
  await page.getByText('Reply did not finish.',{exact:true}).waitFor();
  assert.equal(await page.getByText('Saved to your account.',{exact:true}).isVisible(),true);
@@ -41,8 +48,8 @@ test('desktop save distinguishes same-name Agent tasks and preserves a note afte
  const saved=records.find(record=>record.text.startsWith('Synthetic save with reply'));
  assert.ok(saved);
  await page.getByRole('region',{name:'Saved notes'}).getByText('Synthetic save with reply',{exact:true}).waitFor();
- assert.equal(await picker.inputValue(),'');
- await picker.selectOption(agents[1]);
+ const retained=await captureDefault(page);assert.equal(await retained.inputValue(),agents[1]);await page.locator('[data-workspace-close]').click();
+ await captureDefault(page,agents[1]);
  await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Attachment only.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,1,255])});
  await page.getByRole('button',{name:'Save',exact:true}).click();
  await page.getByRole('status').filter({hasText:'No reply requested. Add note text to ask for a reply.'}).waitFor();
@@ -83,8 +90,16 @@ test('a desktop note reply opens with its source and returns directly to the sam
  const result=feed.locator('[data-desktop-work="'+runID+'"]');
  await feed.locator('[data-record="'+record.id+'"]').scrollIntoViewIfNeeded();
  await result.scrollIntoViewIfNeeded();
- const scroll=await feed.evaluate(node=>node.scrollTop);
+ await feed.evaluate(node=>{
+  node.addEventListener('click',()=>{
+   const top=node.getBoundingClientRect().top;
+   const anchor=[...node.querySelectorAll('[data-record]')].find(card=>card.getBoundingClientRect().bottom>top);
+   node.replyReadingPosition={id:anchor.dataset.record,offset:anchor.getBoundingClientRect().top-top,scrollTop:node.scrollTop};
+  },{capture:true,once:true});
+ });
  await result.click();
+ const openingPosition=await feed.evaluate(node=>node.replyReadingPosition);
+ assert.ok(openingPosition.scrollTop>0);
  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
  await pane.getByText('Loading reply…',{exact:true}).waitFor();
  await started;
@@ -100,9 +115,14 @@ test('a desktop note reply opens with its source and returns directly to the sam
  await refresh.click();
  await pane.getByRole('heading',{name:'Reply from Tormie',exact:true}).waitFor();
  await pane.getByText('Synthetic completed reply',{exact:true}).waitFor();
+ await feed.evaluate(node=>{node.scrollTop=0;});
  await pane.getByRole('button',{name:'Back to note',exact:true}).click();
  await pane.waitFor({state:'hidden'});
- assert.equal(await feed.evaluate(node=>node.scrollTop),scroll);
+ await page.waitForFunction(({id,offset})=>{
+  const node=document.querySelector('#saved-notes');
+  const anchor=node?.querySelector('[data-record="'+CSS.escape(id)+'"]');
+  return anchor&&Math.abs(anchor.getBoundingClientRect().top-node.getBoundingClientRect().top-offset)<=1;
+ },openingPosition);
  assert.equal(await result.evaluate(button=>document.activeElement===button),true);
  await result.click();
  const draft=page.getByRole('textbox',{name:'New record',exact:true});
@@ -883,8 +903,8 @@ test('the common application resumes the previous Web outbox without losing its 
  const {page,user,records}=await current(t,{count:0});await sourceInput(page);await page.evaluate(async user=>{const {Outbox}=await import('/outbox.mjs');const id=crypto.randomUUID();await new Outbox().enqueue(user.id,{id,key:crypto.randomUUID(),kind:'record',body:{id,text:'Synthetic legacy queued original',kind:'text'}});},user);await page.reload();await page.waitForFunction(()=>[...document.querySelectorAll('.record-body')].some(node=>node.textContent.includes('Synthetic legacy queued original')));assert.equal(records.filter(record=>record.text==='Synthetic legacy queued original').length,1);await page.locator('.desktop-more > summary').click();await page.locator('[data-desktop-route="recovery"]').click();await page.getByRole('heading',{name:'Data on this device',exact:true}).waitFor();
 });
 test('receiving intent survives roster refresh and delayed recipient recovery',async t=>{
- const {page}=await current(t,{count:0});await sourceInput(page);await page.evaluate(async()=>{const {createDesktopCapture}=await import('/desktop-capture-controller.mjs'),{WorkspaceDrafts}=await import('/workspace-drafts.mjs');const identity={origin:location.origin,userId:crypto.randomUUID(),generation:1},drafts=new WorkspaceDrafts({getIdentity:()=>identity});const root=document.createElement('section');root.id='rules-fixture';root.style='position:fixed;inset:20px;background:white;z-index:10000';document.body.append(root);window.ruleSaves=[];window.ruleAgents=[{id:'tormie',name:'Tormie',enabled:true}];window.rulesCapture=createDesktopCapture({root,host:{source:'macos',drafts,getIdentity:()=>identity,request:async()=>({}),receivingRules:true,captureSubmit:async frozen=>{ruleSaves.push(frozen);return {record:{...frozen.body,version:1}};}}});await rulesCapture.ready;rulesCapture.setAgents(ruleAgents);});
- const root=page.locator('#rules-fixture');await root.getByRole('button',{name:'Markdown source',exact:true}).click();await root.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('Synthetic rule-routed original');await root.getByRole('combobox',{name:'After saving',exact:true}).selectOption('rules');await page.evaluate(()=>rulesCapture.setAgents(ruleAgents));assert.equal(await root.getByRole('combobox',{name:'After saving',exact:true}).inputValue(),'rules');await root.locator('[data-capture-save]').click();await page.waitForFunction(()=>ruleSaves.length===1);assert.equal(await page.evaluate(()=>ruleSaves[0].intent.reception),'rules');await page.evaluate(()=>rulesCapture.dispose());
+ const {page}=await current(t,{count:0});await sourceInput(page);await page.evaluate(async()=>{const {createDesktopCapture}=await import('/desktop-capture-controller.mjs'),{createCapturePreferences}=await import('/capture-preferences.mjs'),{WorkspaceDrafts}=await import('/workspace-drafts.mjs');const identity={origin:location.origin,userId:crypto.randomUUID(),generation:1},drafts=new WorkspaceDrafts({getIdentity:()=>identity});const root=document.createElement('section');root.id='rules-fixture';root.style='position:fixed;inset:20px;background:white;z-index:10000';document.body.append(root);window.ruleSaves=[];window.ruleAgents=[{id:'tormie',name:'Tormie',enabled:true}];window.rulePreferences=createCapturePreferences({drafts,getIdentity:()=>identity,receivingRules:true});await rulePreferences.save('rules');window.rulesCapture=createDesktopCapture({root,capturePreferences:rulePreferences,host:{source:'macos',drafts,getIdentity:()=>identity,request:async()=>({}),receivingRules:true,captureSubmit:async frozen=>{ruleSaves.push(frozen);return {record:{...frozen.body,version:1}};}}});await rulesCapture.ready;rulesCapture.setAgents(ruleAgents);});
+ const root=page.locator('#rules-fixture');await root.getByRole('button',{name:'Markdown source',exact:true}).click();await root.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('Synthetic rule-routed original');await page.evaluate(()=>rulesCapture.setAgents(ruleAgents));assert.equal(await root.getByRole('combobox').count(),0);await root.locator('[data-capture-save]').click();await page.waitForFunction(()=>ruleSaves.length===1);assert.equal(await page.evaluate(()=>ruleSaves[0].intent.reception),'rules');await page.evaluate(()=>rulesCapture.dispose());
 });
 test('writing begun during late application loading keeps its mounted editor',async t=>{
  const {page,context}=await workspace(t,{count:0});let releaseConfig,releaseEntry,entryArrived;const configGate=new Promise(resolve=>releaseConfig=resolve),entryGate=new Promise(resolve=>releaseEntry=resolve),entryReady=new Promise(resolve=>entryArrived=resolve);t.after(()=>{releaseConfig();releaseEntry();});
@@ -898,4 +918,42 @@ test('AI previews handle truncated citations, table cell boundaries and bounded 
  const cut=page.locator('[data-desktop-work="cut"] p');await cut.waitFor();assert.equal(await cut.innerText(),'Before saved note…');
  assert.equal(await page.locator('[data-desktop-work="table"] p').innerText(),'First Second walk then rest');
  const local=await page.locator('[data-desktop-work="local"] p').innerText();assert.ok(local.length<=401&&local.endsWith('…'));
+});
+
+test('double-clicking rendered code edits the exact note while capture and explicit save stay independent',async t=>{
+ const {page,records,calls}=await current(t,{count:1});
+ const note=records[0],original='Synthetic paragraph with `inline code`.\n\n```text\nSynthetic code block\n```';
+ note.text=original;
+ await page.reload();
+ const capture=await sourceInput(page);
+ await capture.fill('Synthetic separate capture draft');
+ const card=page.locator('[data-record="'+note.id+'"]');
+ for(const selector of ['p code','pre code']){
+  await card.locator(selector).click();
+  assert.equal(await card.getByRole('textbox',{name:'Edit note',exact:true}).count(),0);
+  await card.locator(selector).dblclick();
+  const edit=card.getByRole('textbox',{name:'Edit note',exact:true});
+  await edit.waitFor();
+  assert.equal(await edit.inputValue(),original);
+  await edit.fill(original+'\nSynthetic cancelled edit');
+  await edit.press('Escape');
+  await card.locator(selector).waitFor();
+  assert.equal(note.text,original);
+  assert.equal(note.version,1);
+ }
+ // The shared route owns this gesture inside the Mac host as well. Its legacy
+ // document handler must not create a second, invisible local editor.
+ await page.evaluate(()=>{window.unhandledNoteDoubleClicks=0;document.addEventListener('dblclick',()=>window.unhandledNoteDoubleClicks++);});
+ await card.locator('pre code').dblclick();
+ const edit=card.getByRole('textbox',{name:'Edit note',exact:true});
+ await edit.waitFor();
+ assert.equal(await page.evaluate(()=>window.unhandledNoteDoubleClicks),0);
+ const changed=original+'\nSynthetic saved edit 中文';
+ await edit.fill(changed);
+ await edit.press('Meta+Enter');
+ await card.locator('.record-body').waitFor();
+ assert.equal(note.text,changed);
+ assert.equal(note.version,2);
+ assert.equal(calls.filter(call=>call.method==='PATCH'&&call.endpoint==='/records/'+note.id).length,1);
+ assert.equal(await capture.inputValue(),'Synthetic separate capture draft');
 });
