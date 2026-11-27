@@ -8,7 +8,7 @@ import {conversationDefinitions,resultReferences} from './conversation-tools.mjs
 import {connectionManagementDefinitions,connectionManagementNames,connectionManagementReceipt} from './connection-management.mjs';
 
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
-const readNames=new Set(['tormie_notes_stats','tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_terms','tormie_notes_related','tormie_groups_preview','tormie_context_build','tormie_eval']);
+const readNames=new Set(['tormie_notes_stats','tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_terms','tormie_notes_related','tormie_groups_preview','tormie_context_build','tormie_eval','tormie_notes_compare_versions']);
 const canonical=value=>Array.isArray(value)?value.map(canonical):object(value)?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
 const confirmed=new Set(['complete','tool_error']);
 const historyNames=new Set(conversationDefinitions.map(tool=>tool.name));

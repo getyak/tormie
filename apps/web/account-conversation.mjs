@@ -700,7 +700,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         frozen.cardContext.space_version=lookup.latest_space_version;
       }
       if(!frozen.conversationID && target?.prepareTopic){frozen.conversationID=await target.prepareTopic();if(!current(owner,token))return;conversationID=frozen.conversationID;frozen.revision=target.revision;bindTools();}
-      const body={id:retainedComposer.prepared.id,text:retainedComposer.text,...(retainedComposer.reply?{reply_to_message_id:retainedComposer.reply.messageID}:{}),sources:copy(retainedComposer.references),...(frozen.conversationID&&!frozen.activateSettings?{conversation_id:frozen.conversationID,...(frozen.revision?{context_revision:frozen.revision}:{})}:{card_context:frozen.cardContext,...(frozen.revision?{context_revision:frozen.revision}:{})}),agent_id:recipient,request_ai:frozen.ask&&(hasText||retainedComposer.references.some(source=>source.purpose!=='attachment')),allow_reaction:frozen.ask&&hasText,analyze_images:frozen.vision&&hasText};
+      const body={id:retainedComposer.prepared.id,text:retainedComposer.text,...(retainedComposer.reply?{reply_to_message_id:retainedComposer.reply.messageID}:{}),...(retainedComposer.reply?.cardHandoff?{card_handoff:true}:{}),sources:copy(retainedComposer.references),...(frozen.conversationID&&!frozen.activateSettings?{conversation_id:frozen.conversationID,...(frozen.revision?{context_revision:frozen.revision}:{})}:{card_context:frozen.cardContext,...(frozen.revision?{context_revision:frozen.revision}:{})}),agent_id:recipient,request_ai:frozen.ask&&(hasText||retainedComposer.references.some(source=>source.purpose!=='attachment')),allow_reaction:frozen.ask&&hasText,analyze_images:frozen.vision&&hasText};
       await saveDraft();if(!current(owner,token))return;
       const queued=await delivery.enqueueMessage({body,draftScope:target?.draftScope,media:attachments,key});if(!current(owner,token))return;
       composer={...emptyComposer(),responder:composer.responder,replyPreferences:composer.replyPreferences,pendingRuns:composer.pendingRuns,reactionIntents:composer.reactionIntents,toolDecisions:composer.toolDecisions};await saveDraft();if(!current(owner,token))return;
@@ -785,10 +785,10 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(!composer.references.some(item=>item.record_id===source.record_id&&item.version===source.version&&item.quote===source.quote))composer.references.push(source);
     composer.prepared=null;await saveDraft();if(current(selectedOwner,token)){renderContexts();announce('Reference attached · not sent.');ui.input.focus();}
   }
-  async function quote(message) {
+  async function quote(message,{cardHandoff=false}={}) {
     if(!current()||!conversationID||sending||!UUID.test(message?.id||''))throw problem('conversation_reply','Open a saved conversation to attach this result.');
     if(composer.reply && composer.reply.messageID!==message.id)throw problem('conversation_reply','Remove the other quoted reply before attaching this result.');
-    composer.reply={messageID:message.id,quote:replyExcerpt(textOf(message)),author:authorOf(message)};
+    composer.reply={messageID:message.id,quote:replyExcerpt(textOf(message)),author:authorOf(message),...(cardHandoff?{cardHandoff:true}:{})};
     composer.prepared=null;
     const owner=bound,token=epoch;await saveDraft();
     if(current(owner,token)){renderContexts();ui.input.focus();}
@@ -816,7 +816,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(replyID){
       const quoted=messages.find(message=>message.id===replyID) || (await call('/messages/'+replyID+'/inspection',{})).message;
       if(!current()||quoted?.id!==replyID)throw problem('conversation_reply','Reopen the original reply before restoring this draft.');
-      composer.reply={messageID:replyID,quote:replyExcerpt(textOf(quoted)),author:authorOf(quoted)};
+      composer.reply={messageID:replyID,quote:replyExcerpt(textOf(quoted)),author:authorOf(quoted),...(retained.deliveryBody.card_handoff?{cardHandoff:true}:{})};
     }
     composer.text=retained.deliveryBody.text;composer.references=copy(retained.deliveryBody.sources||[]);composer.prepared=null;
     await saveDraft();if(!current())return;ui.input.value=composer.text;renderContexts();resizeInput();ui.input.focus();announce('Restored for review. Send when you are ready.');

@@ -56,3 +56,101 @@ test('manual task replay is stable and a second request cannot overlap an active
  store.db.prepare("UPDATE runs SET status='complete' WHERE id=?").run(first.id);
  assert.notEqual(tasks.runNow(user,task.id,'three').id,first.id);
 });
+
+for(const legacy of [false,true])test(legacy?'pausing an old queued automatic occurrence prevents provider dispatch':
+ 'scheduled source selection is exact and pausing stops a queued occurrence before provider dispatch',async t=>{
+ const root=mkdtempSync(join(tmpdir(),'tormie-task-sources-'));
+ const store=new Store(root);
+ const user=store.createUser('schedule-sources@example.invalid','synthetic-password').id;
+ let calls=0;
+ const runs=new RunService({store,config:{ai:{enabled:true,key:'synthetic',base_url:'https://synthetic.invalid',model:'synthetic'}},
+  fetchImpl:async()=>{calls++;throw new Error('Paused task must not dispatch.');}});
+ const wake=runs.wake.bind(runs);
+ runs.wake=()=>{};
+ const tasks=new AgentTaskService({store,runs});
+ t.after(async()=>{tasks.close();await runs.close();store.close();rmSync(root,{recursive:true,force:true});});
+ const record=store.createRecord(user,{text:'Original synthetic source.'},'scheduled-source');
+ const task=tasks.save(user,{title:'Read one note',prompt:'Summarize the selected note.',timezone:'UTC',
+  hour:9,minute:0,weekdays:[1,2,3,4,5,6,7],sources:[{record_id:record.id,version:1}]},'create','2026-11-13T08:00:00Z');
+ const enabled=tasks.save(user,{...task,enabled:true,expected_version:task.version},'enable','2026-11-13T08:00:00Z');
+ store.updateRecord(user,record.id,{expected_version:1,text:'Later version must stay out.'},'scheduled-edit');
+ tasks.tick('2026-11-13T09:00:00Z');
+ const occurrence=tasks.history(user,task.id)[0];
+ assert.ok(occurrence);
+ const frozen=JSON.parse(runs.owned(user,occurrence.run.id).input);
+ assert.equal(frozen.sources[0].quote,'Original synthetic source.');
+ assert.equal(frozen.sources[0].version,1);
+ if(legacy) {
+  delete frozen.task_version;
+  delete frozen.task_automatic;
+  store.db.prepare('UPDATE runs SET input=? WHERE id=?').run(JSON.stringify(frozen),occurrence.run.id);
+ }
+ tasks.save(user,{...enabled,enabled:false,expected_version:enabled.version},'pause','2026-11-13T09:00:01Z');
+ runs.wake=wake;
+ runs.start();
+ let latest;
+ for(let attempt=0;attempt<80;attempt++){
+  latest=runs.get(user,occurrence.run.id);
+  if(['failed','cancelled','complete'].includes(latest.status))break;
+  await new Promise(resolve=>setTimeout(resolve,10));
+ }
+ assert.equal(latest.error?.code,'scheduled_task_changed');
+ assert.equal(calls,0);
+});
+
+test('a deleted source produces a skipped receipt and can still be paused',t=>{
+ const root=mkdtempSync(join(tmpdir(),'tormie-task-revoked-'));
+ const store=new Store(root);
+ t.after(()=>{store.close();rmSync(root,{recursive:true,force:true});});
+ const user=store.createUser('schedule-revoked@example.invalid','synthetic-password').id;
+ const runs=new RunService({store,config:{ai:{enabled:true,key:'synthetic',base_url:'https://synthetic.invalid',model:'synthetic'}}});
+ const tasks=new AgentTaskService({store,runs});
+ const note=store.createRecord(user,{text:'Synthetic deleted source.'},'removed-scheduled-source');
+ const at='2026-11-13T08:00:00Z';
+ const initial=tasks.save(user,{title:'Read one note',prompt:'Summarize one note.',timezone:'UTC',hour:9,minute:0,
+  weekdays:[5],sources:[{record_id:note.id,version:1}]},'create',at);
+ const enabled=tasks.save(user,{...initial,enabled:true,expected_version:1},'enable',at);
+ store.deleteRecord(user,note.id,{expected_version:1},'delete');
+ tasks.tick('2026-11-13T09:00:00Z');
+ assert.equal(tasks.history(user,initial.id)[0].run.error.code,'scheduled_source_unavailable');
+ const paused=tasks.save(user,{...enabled,enabled:false,expected_version:2},'pause',at);
+ assert.equal(paused.enabled,false);
+ assert.equal(paused.next_run_at,null);
+ assert.deepEqual(paused.sources,enabled.sources);
+ const {sources,...withoutSources}=paused;
+ assert.throws(()=>tasks.save(user,{...withoutSources,enabled:true,expected_version:3},'reenable',at),{code:'not_found'});
+});
+
+test('a selected-note watch stays quiet until an exact newer revision exists',t=>{
+ const root=mkdtempSync(join(tmpdir(),'tormie-task-watch-'));
+ const store=new Store(root);
+ t.after(()=>{store.close();rmSync(root,{recursive:true,force:true});});
+ const user=store.createUser('schedule-watch@example.invalid','synthetic-password').id;
+ const runs=new RunService({store,config:{ai:{enabled:true,key:'synthetic',base_url:'https://synthetic.invalid',model:'synthetic'}}});
+ runs.wake=()=>{};
+ const tasks=new AgentTaskService({store,runs});
+ const note=store.createRecord(user,{text:'Synthetic baseline.'},'scheduled-watch-source');
+ const at='2026-11-13T08:00:00Z';
+ const initial=tasks.save(user,{title:'Read changed notes',prompt:'Check only the selected note.',timezone:'UTC',hour:9,minute:0,
+  weekdays:[5],source_mode:'watch',sources:[{record_id:note.id,version:1}]},'create',at);
+ const enabled=tasks.save(user,{...initial,enabled:true,expected_version:1},'enable',at);
+ tasks.tick('2026-11-13T09:00:00Z');
+ assert.equal(tasks.history(user,enabled.id).length,0);
+ store.createRecord(user,{text:'Synthetic unrelated change.'},'unrelated-scheduled-note');
+ tasks.tick('2026-11-20T09:00:00Z');
+ assert.equal(tasks.history(user,enabled.id).length,0);
+ store.updateRecord(user,note.id,{expected_version:1,text:'Synthetic watched change.'},'change');
+ tasks.tick('2026-11-27T09:00:00Z');
+ const [{run}]=tasks.history(user,enabled.id);
+ const frozen=JSON.parse(runs.owned(user,run.id).input);
+ assert.deepEqual(frozen.sources.map(({record_id,version,quote})=>({record_id,version,quote})),
+  [{record_id:note.id,version:2,quote:'Synthetic watched change.'}]);
+ store.db.prepare("UPDATE runs SET status='complete' WHERE id=?").run(run.id);
+ const paused=tasks.save(user,{...enabled,enabled:false,expected_version:2},'pause-watch','2026-11-27T10:00:00Z');
+ tasks.save(user,{...paused,enabled:true,expected_version:3},'resume-watch','2026-11-27T10:01:00Z');
+ tasks.tick('2026-12-04T09:00:00Z');
+ assert.equal(tasks.history(user,enabled.id).length,1);
+ store.updateRecord(user,note.id,{expected_version:2,text:'Another watched change.'},'change-again');
+ tasks.tick('2026-12-11T09:00:00Z');
+ assert.equal(tasks.history(user,enabled.id).length,2);
+});

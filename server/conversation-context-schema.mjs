@@ -13,16 +13,22 @@ export function installContextSchema(store){
  const db=store.db;
  store.transaction(()=>{
   const columns=db.prepare('PRAGMA table_info(conversation_contexts)').all();
-  if(columns.some(c=>c.name==='configuration_hash'))return;
-  if(columns.length)db.exec('ALTER TABLE conversation_contexts RENAME TO conversation_contexts_previous');
-  db.exec(createTable);
-  if(columns.length){
-   db.exec(`INSERT INTO conversation_contexts(${originalColumns}) SELECT ${originalColumns} FROM conversation_contexts_previous`);
-   if(db.prepare(`SELECT ${originalColumns} FROM conversation_contexts_previous EXCEPT SELECT ${originalColumns} FROM conversation_contexts LIMIT 1`).get())
-    throw Error('Existing conversation associations did not transfer.');
-   db.exec('DROP TABLE conversation_contexts_previous');
+  if(!columns.some(c=>c.name==='configuration_hash')){
+   if(columns.length)db.exec('ALTER TABLE conversation_contexts RENAME TO conversation_contexts_previous');
+   db.exec(createTable);
+   if(columns.length){
+    db.exec(`INSERT INTO conversation_contexts(${originalColumns}) SELECT ${originalColumns} FROM conversation_contexts_previous`);
+    if(db.prepare(`SELECT ${originalColumns} FROM conversation_contexts_previous EXCEPT SELECT ${originalColumns} FROM conversation_contexts LIMIT 1`).get())
+     throw Error('Existing conversation associations did not transfer.');
+    db.exec('DROP TABLE conversation_contexts_previous');
+   }
+   db.exec(`CREATE UNIQUE INDEX context_default_anchor ON conversation_contexts(${keyColumns}) WHERE is_default=1;
+    CREATE UNIQUE INDEX context_configuration_anchor ON conversation_contexts(${keyColumns},configuration_hash) WHERE configuration_hash IS NOT NULL`);
   }
-  db.exec(`CREATE UNIQUE INDEX context_default_anchor ON conversation_contexts(${keyColumns}) WHERE is_default=1;
-   CREATE UNIQUE INDEX context_configuration_anchor ON conversation_contexts(${keyColumns},configuration_hash) WHERE configuration_hash IS NOT NULL`);
+  if(!columns.some(c=>c.name==='is_preferred')){
+   db.exec(`ALTER TABLE conversation_contexts ADD COLUMN is_preferred INTEGER NOT NULL DEFAULT 0;
+    CREATE UNIQUE INDEX context_preferred_card ON conversation_contexts(user_id,record_id,version,coordinate)
+    WHERE kind='card' AND is_preferred=1`);
+  }
  });
 }
