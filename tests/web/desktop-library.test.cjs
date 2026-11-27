@@ -49,11 +49,18 @@ test('Notes filters survive Library and each surface clears only its own search'
  const directory=page.getByRole('region',{name:'Tag directory'});
  await directory.getByRole('searchbox',{name:'Find a tag'}).fill('field');
  const fieldTag=directory.getByRole('button',{name:'#Field, 2 notes',exact:true});
+ const filters=page.getByRole('button',{name:'Tormie, filter notes',exact:true});
+ const filterPanel=page.getByRole('dialog',{name:'Filter notes'});
+ async function checkTagCount(text){
+  await filters.click();
+  await filterPanel.getByText(text,{exact:true}).waitFor();
+  await filterPanel.getByRole('button',{name:'All notes'}).press('Escape');
+ }
  await fieldTag.press('Enter');
- await page.getByText('Notes tagged #Field · 2 notes',{exact:true}).waitFor();
  assert.equal(await fieldTag.evaluate(button=>button===document.activeElement),true);
+ await checkTagCount('Notes tagged #Field · 2 notes');
  await noteSearch.fill('Synthetic first');
- await page.getByText('Notes tagged #Field · 1 matching note',{exact:true}).waitFor();
+ await checkTagCount('Notes tagged #Field · 1 matching note');
  await openLibrary(page);
  const books=page.getByRole('button',{name:'Books',exact:true});
  await books.click();
@@ -65,14 +72,15 @@ test('Notes filters survive Library and each surface clears only its own search'
  assert.equal(await books.getAttribute('aria-pressed'),'true');
  assert.equal(await librarySearch.inputValue(),'');
  await page.locator('#sidebar-nav-records').click();
- await page.getByText('Notes tagged #Field · 1 matching note',{exact:true}).waitFor();
- await page.getByRole('button',{name:'Clear tag filter',exact:true}).press('Enter');
- assert.equal(await noteSearch.evaluate(input=>input===document.activeElement),true);
+ await filters.click();
+ await filterPanel.getByText('Notes tagged #Field · 1 matching note',{exact:true}).waitFor();
+ await filterPanel.getByRole('button',{name:'Clear tag filter',exact:true}).press('Enter');
+ assert.equal(await filters.evaluate(button=>button===document.activeElement),true);
  assert.equal(await noteSearch.inputValue(),'Synthetic first');
  await notes.getByText('Synthetic first untagged observation',{exact:true}).waitFor();
  await directory.getByRole('button',{name:'#Field, 2 notes',exact:true}).click();
  await page.getByRole('button',{name:'Clear search',exact:true}).click();
- await page.getByText('Notes tagged #Field · 2 notes',{exact:true}).waitFor();
+ await checkTagCount('Notes tagged #Field · 2 notes');
  assert.equal(await directory.getByRole('button',{name:'#Field, 2 notes',exact:true}).getAttribute('aria-current'),'page');
 });
 
