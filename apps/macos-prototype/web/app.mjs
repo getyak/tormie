@@ -336,21 +336,22 @@ function macNoteSearch() {
       getCached:()=>app.state?.records || [],
       getCacheRevision:()=>app.state?.recordsRevision,
       async localPage(filter,cursor,signal) {
-        const params = new URLSearchParams({q:filter.query,tag:filter.tag,kind:filter.kind});
+        const params = new URLSearchParams({q:filter.query,tag:filter.tag,kind:filter.kind,sort:filter.sort||'newest'});
         if (filter.cutoff!==null) params.set('cutoff',String(filter.cutoff));
         if(filter.from)params.set('captured_from',filter.from);
         if(filter.before)params.set('captured_before',filter.before);
         if (cursor) {
-          const {offset,revision} = JSON.parse(cursor);
+          const {offset,revision,sort='newest'} = JSON.parse(cursor);
+          if(sort!==(filter.sort||'newest'))throw Object.assign(new Error('Search order changed.'),{status:409});
           params.set('offset',String(offset));
           params.set('revision',String(revision));
         }
         const page = await api('records/search?'+params,undefined,'GET',{signal});
         return {...page,next_cursor:page.next_offset===null?null:
-          JSON.stringify({offset:page.next_offset,revision:page.revision})};
+          JSON.stringify({offset:page.next_offset,revision:page.revision,sort:filter.sort||'newest'})};
       },
       async remotePage(filter,cursor,signal) {
-        const params = new URLSearchParams({q:filter.query,tag:filter.tag,limit:'60'});
+        const params = new URLSearchParams({q:filter.query,tag:filter.tag,limit:'60',sort:filter.sort||'newest'});
         if(filter.from)params.set('captured_from',filter.from);
         if(filter.before)params.set('captured_before',filter.before);
         if (cursor) params.set('cursor',cursor);
@@ -1808,7 +1809,14 @@ document.addEventListener('keydown', event => {
     if(event.key==='Enter'&&!event.repeat&&!event.shiftKey&&!event.altKey&&!event.metaKey&&!event.ctrlKey&&candidates[app.mentionIndex]){event.preventDefault();chooseMention(candidates[app.mentionIndex].id,app.mentionQuery.composer);return;}
   }
   if(event.target.id==='reply'&&replyKeyboard.keyDown(event))return;
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); const focusSearch=()=>{if(commonDesktop){void commonDesktop.focusSearch().catch(error=>toast(error.message));return;}if(app.page!=='records'){app.page='records';render();}if(usesHeaderSearch())openLocalSearch();else $('#search')?.focus();}; if(app.quickNote) void changeWindow('expand').then(focusSearch); else focusSearch(); return; }
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    // The account desktop owns its Notes shortcut, including refusals in Ask AI.
+    if(commonDesktop||event.repeat||event.altKey||event.shiftKey||event.metaKey&&event.ctrlKey||app.page!=='records'||app.modal||event.target.closest('dialog,[role=dialog],[role=menu],#reply,.discussion-pane'))return;
+    event.preventDefault();
+    const focusSearch=()=>{if(usesHeaderSearch())openLocalSearch();else $('#search')?.focus();};
+    if(app.quickNote)void changeWindow('expand').then(focusSearch);else focusSearch();
+    return;
+  }
   if(event.key==='Escape'&&!app.modal){const menu=document.querySelector('.discussion-actions[open]');if(menu){event.preventDefault();menu.open=false;menu.querySelector('summary')?.focus();return;}}
   if (event.key === 'Escape' && app.modal) { event.preventDefault(); closeModal(); return; }
   if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
