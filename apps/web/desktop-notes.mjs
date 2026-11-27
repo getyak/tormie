@@ -694,6 +694,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   await openFilters(tag);
  };
  clear.onclick=()=>{
+  closeFilters(true);
   clearTimeout(searchTimer);
   onTagScope(null);
   void openFilters('');

@@ -92,6 +92,8 @@ for (const width of [1440, 390]) {
     assert.equal(await editor.evaluate(node => node.value ?? node.textContent), 'Synthetic draft still being written.');
     await page.getByRole('button', { name: 'Tormie, filter notes', exact: true }).click();
     await page.getByRole('button', { name: 'Clear tag filter' }).click();
+    assert.equal(await page.getByRole('dialog',{name:'Filter notes',exact:true}).isVisible(),false);
+    assert.equal(await page.getByRole('button',{name:'Tormie, filter notes',exact:true}).evaluate(node=>node===document.activeElement),true);
     await page.getByRole('button', { name: 'Tormie, filter notes', exact: true }).click();
     await dates.getByRole('button', { name: 'Clear dates' }).click();
     await cards.nth(3).waitFor();
