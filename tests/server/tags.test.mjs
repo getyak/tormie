@@ -15,6 +15,31 @@ function fixture(t) {
   return { store, user, directory };
 }
 
+test('tag membership avoids an owner-wide tag scan for every original', t => {
+  const { store, user } = fixture(t);
+  store.createRecord(user.id, { text: 'Synthetic #scope/child' }, 'scope');
+  const prepare = store.db.prepare.bind(store.db), plans = [];
+  store.db.prepare = sql => {
+    const statement = prepare(sql);
+    if (/FROM records WHERE/.test(sql) && /record_tags/.test(sql)) {
+      const inspect = args => plans.push(...prepare('EXPLAIN QUERY PLAN ' + sql).all(...args).map(row => row.detail));
+      return {
+        get(...args) { inspect(args); return statement.get(...args); },
+        all(...args) { inspect(args); return statement.all(...args); },
+      };
+    }
+    return statement;
+  };
+  const result = store.listRecords(user.id, { tag: '#scope' });
+  assert.equal(result.total, 1);
+  assert.equal(result.records.length, 1);
+  assert.ok(plans.length > 0);
+  const ownerScan = plans.some(plan => /SEARCH t .*tag_owner_path.*\(user_id=\?\)$/.test(plan));
+  const perOriginal = plans.some(plan => /CORRELATED|SEARCH t EXISTS/.test(plan));
+  assert.equal(ownerScan && perOriginal, false,
+    'A correlated owner-only lookup scans all account tags for each note: ' + plans.join('; '));
+});
+
 test('tag lexer retains Unicode/source spans and ignores URL fragments, word joins and headings', () => {
   assert.equal(typeof tags.tagSpans, 'function');
   const text = '🙂 #工作/项目，#C++ #a_b #50% #🌿/日常 word#joined https://example.invalid/#fragment\n# Heading';
@@ -115,6 +140,26 @@ test('tag catalog counts each record once per parent and never crosses owners or
   assert.equal(catalog.find(x => x.path === '#work/one').parent, '#work');
   assert.ok(!catalog.some(x => x.path === '#gone' || x.path === '#secret'));
   assert.equal(store.listRecords(other.id, { tag: '#work' }).total, 0);
+});
+
+test('tag pages deduplicate overlapping descendants and reread membership after edits and deletion', t => {
+  const { store, user } = fixture(t);
+  const peer = store.createUser('tag-pages-peer@example.invalid', 'synthetic-password');
+  const one = store.createRecord(user.id, { text: 'target #scope #scope/a #scope/b' }, 'one');
+  const two = store.createRecord(user.id, { text: 'target #scope/a' }, 'two');
+  store.createRecord(user.id, { text: 'unmatched #scope' }, 'unmatched');
+  store.createRecord(peer.id, { text: 'target #scope' }, 'peer');
+  const first = store.listRecords(user.id, { tag: '#scope', q: 'target', limit: 1 });
+  const next = store.listRecords(user.id, { tag: '#scope', q: 'target', limit: 1, cursor: first.next_cursor });
+  assert.equal(first.total, 2);
+  assert.equal(next.total, 2);
+  assert.deepEqual(new Set([...first.records, ...next.records].map(record => record.id)), new Set([one.id, two.id]));
+  assert.equal(next.next_cursor, null);
+  store.updateRecord(user.id, one.id, { text: 'target #elsewhere', expected_version: 1 }, 'move');
+  assert.deepEqual(store.listRecords(user.id, { tag: '#scope', q: 'target' }).records.map(record => record.id), [two.id]);
+  assert.equal(store.listRecords(user.id, { tag: '#elsewhere' }).total, 1);
+  store.db.prepare('UPDATE records SET deleted_at=? WHERE id=?').run(new Date().toISOString(), two.id);
+  assert.equal(store.listRecords(user.id, { tag: '#scope', q: 'target' }).total, 0);
 });
 
 test('imported spaces in hierarchy levels survive catalog to filter round trips', t => {
