@@ -7,7 +7,7 @@ test('Mac Notes opens search from its header and keeps the query while reading a
   const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true});
   state.records[0].meta={transcript:{text:'晨间海边散步'}};
   await page.evaluate(value=>window.emitSyntheticState(value),state);
-  const search=page.locator('.feed-heading, .mac-notes-heading').getByRole('button',{name:'Search notes',exact:true});
+  const search=page.locator('.feed-heading, .mac-notes-heading').getByRole('button',{name:'Search Notes',exact:true});
   await search.click();
   const panel=page.getByRole('region',{name:'Search notes',exact:true});
   const input=panel.getByRole('searchbox');
@@ -42,7 +42,7 @@ test('Mac account Notes filter the feed and verify dates across cloud and device
   const feed=page.getByRole('region',{name:'Saved notes'});
   const capture=page.getByRole('textbox',{name:'New record',exact:true});
   await capture.fill('Synthetic Mac draft');
-  const input=page.getByRole('searchbox',{name:'Search your records'});
+  const input=page.getByRole('searchbox',{name:'Search Notes'});
   await input.fill('的山');
   await input.press('Enter');
   await feed.getByText(/cloud/).waitFor();
@@ -76,7 +76,7 @@ test('Mac account search keeps an unsaved edit while its card leaves and returns
   await card.locator('.record-body').dblclick();
   await card.getByRole('textbox',{name:'Edit note'}).fill('Synthetic retained Mac edit');
   await page.keyboard.press('Meta+k');
-  const input=page.getByRole('searchbox',{name:'Search your records'});
+  const input=page.getByRole('searchbox',{name:'Search Notes'});
   assert.equal(await input.evaluate(node=>node===document.activeElement),true);
   await input.fill('ordinary');
   await input.press('Enter');
@@ -114,7 +114,7 @@ for (const desktop of [false]) {
     await input.press('Escape');
     await panel.waitFor({state:'detached'});
     assert.deepEqual(await editor.evaluate(n=>[n===document.activeElement,n===window.keptEdit,n.selectionStart,n.selectionEnd,n.selectionDirection]),[true,true,10,15,'backward']);
-    await page.getByRole('button',{name:'Search notes',exact:true}).click();
+    await page.getByRole('button',{name:'Search Notes',exact:true}).click();
     await input.waitFor();
     await editor.click();
     await page.keyboard.press('End');
@@ -132,7 +132,7 @@ test('Short Mac window leaves the editor usable with AI and search results open'
   await page.locator('#record-work-completed').click();
   const capture=page.getByRole('textbox',{name:'New record',exact:true});
   await capture.fill('Synthetic unsent capture');
-  await page.getByRole('button',{name:'Search notes',exact:true}).click();
+  await page.getByRole('button',{name:'Search Notes',exact:true}).click();
   const panel=page.getByRole('region',{name:'Search notes',exact:true});
   await panel.getByRole('searchbox').fill('synthetic');
   await panel.getByRole('button',{name:/ordinary synthetic note/}).waitFor();
@@ -148,7 +148,7 @@ test('Short Mac window leaves the editor usable with AI and search results open'
   assert.equal(await page.locator('.inspector').isVisible(),true);
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('tormie-window-state',{detail:{compact:true,pinned:false}})));
   await panel.waitFor({state:'detached'});
-  assert.equal(await page.getByRole('button',{name:'Search notes',exact:true}).isVisible(),false);
+  assert.equal(await page.getByRole('button',{name:'Search Notes',exact:true}).isVisible(),false);
   assert.equal(await page.locator('.inspector').isVisible(),false);
   assert.match(await capture.innerText(),/continues$/);
   assert.deepEqual(errors,[]);
@@ -188,7 +188,7 @@ test('Mac account title dates and inline keywords intersect through verified cac
  if(process.env.TORMIE_FILTER_SCREENSHOTS)await page.screenshot({path:process.env.TORMIE_FILTER_SCREENSHOTS+'/mac-date-menu-600.png'});
  await page.keyboard.press('Escape');
  assert.equal(await trigger.evaluate(node=>node===document.activeElement),true);
- const input=page.getByRole('searchbox',{name:'Search your records',exact:true});
+ const input=page.getByRole('searchbox',{name:'Search Notes',exact:true});
  await page.keyboard.press('Meta+k');
  assert.equal(await input.evaluate(node=>node===document.activeElement),true);
  const cacheResponse=query=>page.waitForResponse(response=>{

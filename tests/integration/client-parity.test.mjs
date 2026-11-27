@@ -100,8 +100,8 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
         return [selector,[style.display,style.borderRadius,style.fontSize,style.color,style.backgroundColor,style.padding]];
       })));
       assert.deepEqual(await ownership(web),await ownership(mac),width+'px shared Notes appearance');
-      await web.locator('.feed-heading .desktop-search-field').waitFor();
-      await mac.locator('.feed-heading').getByRole('searchbox',{name:'Search your records',exact:true}).waitFor();
+      await web.locator('.feed-heading').getByRole('searchbox',{name:'Search Notes',exact:true}).waitFor();
+      await mac.locator('.feed-heading').getByRole('searchbox',{name:'Search Notes',exact:true}).waitFor();
     }
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
   });
@@ -288,7 +288,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     for(const page of [web,mac]){
       await close(page);
       await page.locator('#sidebar-nav-records').click();
-      const input=page.getByRole('searchbox',{name:'Search your records',exact:true});
+      const input=page.getByRole('searchbox',{name:'Search Notes',exact:true});
       const feed=page.getByRole('region',{name:'Saved notes'});
       const searchRequest=page.waitForRequest(request=>new URL(request.url()).searchParams.get('match')==='keywords');
       await input.fill('帮我找一下关于Mac v2的笔记');
@@ -301,7 +301,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       assert.equal(await input.inputValue(),'');
     }
     const find = async heading=>{
-      await mac.locator(heading).getByRole('button',{name:'Search notes',exact:true}).click();
+      await mac.locator(heading).getByRole('button',{name:'Search Notes',exact:true}).click();
       const search = mac.getByRole('region',{name:'Search notes',exact:true});
       const query = search.getByRole('searchbox');
       await query.fill('Mac v2');
