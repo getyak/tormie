@@ -123,8 +123,7 @@ struct RecordMetadata: Codable, Equatable, Sendable {
 extension RecordMetadata {
   init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
-    let context = try? values.decodeIfPresent(RecordCaptureContext.self, forKey: .captureContext)
-    self.init(captureContext: context?.hasKnownMetadata == true ? context : nil,
+    self.init(captureContext: try? values.decodeIfPresent(RecordCaptureContext.self, forKey: .captureContext),
       systemCapture: try values.decodeIfPresent(SystemCaptureProvenance.self, forKey: .systemCapture),
       source: try values.decodeIfPresent(String.self, forKey: .source),
       sourceID: try values.decodeIfPresent(String.self, forKey: .sourceID),

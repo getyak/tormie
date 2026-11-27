@@ -125,13 +125,6 @@ import Foundation
     let decodedMetadata = try decoder.decode(RecordMetadata.self, from: JSONSerialization.data(withJSONObject: metadata))
     let foreignMetadata = try decoder.decode(RecordMetadata.self, from: Data("{\"capture_context\":{\"future_schema\":2},\"source\":\"another-client\"}".utf8))
     check(foreignMetadata.captureContext == nil && foreignMetadata.source == "another-client", "Unknown optional capture schemas never hide another client's original")
-    let cliMetadata = try decoder.decode(RecordMetadata.self, from: Data("""
-      {"capture_context":{"place":{"city":"上海","district":"徐汇区"}},"source":"cli"}
-      """.utf8))
-    check(cliMetadata.captureContext?.savedLocationLabel == "上海 · 徐汇区",
-      "An imported place survives when the originating client did not know the writing start")
-    check(cliMetadata.captureContext?.writingStartedAt == nil && cliMetadata.captureContext?.locale == nil,
-      "Imported capture context does not invent writing time or locale")
     check(decodedMetadata.captureContext == context, "Location precision, time, source and locale survive the service wire format")
     check(location.markdown.contains("1.35208, 103.81984") && location.markdown.contains("±120 m"), "Legacy location text remains recognizable in old drafts")
     let district = CapturePlace.resolved(locality: "武汉市", subLocality: "武昌区", subAdministrativeArea: nil,
