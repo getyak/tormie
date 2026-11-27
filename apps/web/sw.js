@@ -1,6 +1,7 @@
 const PREFIX='tormie-web-v1:'+new URL(self.registration.scope).pathname+':';
 const CACHE=PREFIX+'20261127-note-order';
 const ASSETS=['./','./index.html','./style.css','./shell.css','./brand-shell.css','./components.css','./finishing.css','./boot.js','./app.js','./api.mjs','./workspace.mjs','./outbox.mjs','./companion.js','./companion.css','/design/tokens.css','/design/workspace.css','/design/assets/tormie/app-icon.png','/design/assets/tormie/idle.png','/design/assets/tormie/scan-seal.png'];
+ASSETS.push('/design/assets/tormie/opening.webp');
 ASSETS.push('./workspace-record-work.mjs','/design/workspace-record-work.css','./workspace-onboarding.mjs','./workspace-connections.mjs','./workspace-chat-tools.mjs','/design/workspace-onboarding.css','./share-core.mjs','./share-studio.mjs','/design/workspace-sharing.css','./workspace-cards.mjs','/design/workspace-cards.css','./workspace-motion.mjs','./workspace-feedback.mjs','./product-feedback.mjs','/design/workspace-auth.css','/design/workspace-demo.css','/design/workspace-motion.css','/design/workspace-feedback.css','./workspace-quiet.mjs','/design/workspace-quiet.css','./workspace-layout.mjs','./workspace-composer.mjs','/design/workspace-layout.css','/design/workspace-records.css','/design/workspace-composer.css');
 ASSETS.push('./workspace-chat-attachments.mjs','./assistant-ui.generated.mjs','/design/workspace-chat.css');
 ASSETS.push('./card-citations.mjs','./card-citations.css','./card-citation-read.mjs','./insight-sources.mjs');

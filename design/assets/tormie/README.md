@@ -20,6 +20,10 @@ All seven sprites are 1254 × 1254 RGBA PNGs with verified transparent pixels an
 
 `prompts.json` records the exact prompts used for the seven generations. `manifest.json` records file metadata, source identifiers and the current concept status. No source references imply access to a real user's records.
 
+## Small Web opening illustration
+
+`opening.webp` is the small static Web opening illustration. It is a byte-for-byte copy of the existing public site's `apps/website/public/assets/companion-small.webp` (4,614 bytes; SHA-256 `b2b02a852d7039e291232dbff877387dbbfd0d880bec1669ef007c6be88deb6f`). No new image generation or alteration was performed. It keeps the opening shell independent of the full-size pose and JavaScript companion component; status and retry remain usable if the image fails.
+
 ## macOS Dock refinement
 
 `macos-icon.png` is the separate November 9 macOS icon with alpha corners. See [its prompt and packaging record](macos-icon.md). The earlier `app-icon.png` remains the iOS/reference asset.
