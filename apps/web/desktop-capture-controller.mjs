@@ -17,6 +17,7 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
  const web=host.source==='web';
  const preferences=capturePreferences||createCapturePreferences({drafts:host.drafts,getIdentity:host.getIdentity,receivingRules:!!host.receivingRules,web});
  let routingOverride=false;
+ const restoredOverride=(value,hasMedia=false)=>value?.routingOverride??!!(value&&(value.text||value.submission||hasMedia||value.recipient||value.envelope?.recipient_agent_ids?.length)&&('recipient' in value||value.envelope));
  let latestSubmission;
  let availableTags=[], selectedTags=[], pendingTags, tagsLoadedAt=0, tagQuery=null, tagIndex=0;
  let envelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};
@@ -126,7 +127,7 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
       revision++;
       envelope=value?.envelope||{recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};
       recipient=value?.recipient||'';
-      routingOverride=value?.routingOverride??!!(value&&('recipient' in value||value.envelope));
+      routingOverride=restoredOverride(value,!!originals?.attachments?.length);
       if(!routingOverride)applyDefault();
       submission=value?.submission||null;
       await store.save(key+':media',originals||{version:1,attachments:[]});
@@ -320,7 +321,7 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
   await loadEditor();if(!current())return;
   text=saved?.text||'';selectedTags=Array.isArray(saved?.selectedTags)?saved.selectedTags:[];revision=saved?.revision||0;submission=saved?.submission||null;envelope=saved?.envelope||envelope;
   mountEditor(text);await media.restore();if(!current())return;
-  ready=true;root.inert=false;recoveryRoot.inert=false;root.dataset.captureReady='true';recipient=saved?.recipient||'';routingOverride=saved?.routingOverride??!!(saved&&('recipient' in saved||saved.envelope));if(!routingOverride)applyDefault();setAgents(recipients);
+  ready=true;root.inert=false;recoveryRoot.inert=false;root.dataset.captureReady='true';recipient=saved?.recipient||'';routingOverride=restoredOverride(saved,!!media.attachments().length);if(!routingOverride)applyDefault();setAgents(recipients);
   if(submission)announce('An unfinished save is kept. Save retries the same original.');
   void delivery.flush().catch(error=>announce(error.message));
   void refreshQueue();

@@ -86,3 +86,16 @@ test('a retained draft uses an acknowledged Save only default after an older fro
  assert.deepEqual(saved.map(item=>item.recipients),[['tormie'],[]]);assert.match(saved[1].text,/Synthetic next draft/);
  await page.evaluate(()=>{delayedCapture.dispose();delayedPreferences.dispose();});
 });
+
+test('empty legacy post-save state follows a newly configured default',async t=>{
+ const {page,user,calls}=await current(t);await page.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic legacy note already saved');await page.locator('[data-capture-save]').click();
+ await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent.includes('Saved to your account.'));
+ await page.evaluate(async user=>{const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');const drafts=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:user.id})});for(const key of await drafts.keys('desktop-capture-v1:'))if(!key.endsWith(':media')){const saved=await drafts.read(key);delete saved.routingOverride;await drafts.save(key,saved);}},user);
+ await page.reload();await configure(page,'tormie');await page.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic first note after the new default');await page.locator('[data-capture-save]').click();
+ await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent.includes('Saved to your account.'));assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,1);
+});
+
+test('capture defaults stay with their account when the signed-in identity changes',async t=>{
+ const {page,user}=await current(t);await configure(page,'tormie');const original=user.id;user.id=require('node:crypto').randomUUID();await page.reload();
+ assert.equal(await (await settings(page)).inputValue(),'');user.id=original;await page.reload();assert.equal(await (await settings(page)).inputValue(),'tormie');
+});
