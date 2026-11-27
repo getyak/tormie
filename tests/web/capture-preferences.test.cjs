@@ -25,7 +25,7 @@ test('Capture settings preserve Save only, persist a default after reload and re
  await page.locator('[data-workspace-close]').click();
  await page.reload();picker=await settings(page);assert.equal(await picker.inputValue(),'tormie');await page.locator('[data-workspace-close]').click();
  for(const text of ['Synthetic first saved note','Synthetic second saved note']){
-  await page.getByRole('textbox',{name:'New record',exact:true}).fill(text);await page.locator('[data-capture-save]').click();await page.waitForFunction(()=>(()=>{const input=document.querySelector('[data-desktop-capture] [role=textbox]');return input&&(input.value??input.innerText)==='';})());
+  await page.getByRole('textbox',{name:'New record',exact:true}).fill(text);const replied=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/feedback'));await page.locator('[data-capture-save]').click();await replied;await page.waitForFunction(()=>(()=>{const input=document.querySelector('[data-desktop-capture] [role=textbox]');return input&&(input.value??input.innerText).trim()==='';})());
   await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent.includes('Saved to your account.'));
  }
  assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,2);
@@ -42,7 +42,7 @@ test('selected @Agent replaces a configured default for one note and Save only r
  const {page,calls}=await current(t);await configure(page,'tormie');
  const editor=page.getByRole('textbox',{name:'New record',exact:true});
  await editor.fill('Synthetic override ');await editor.press('End');await editor.press('@');
- await page.locator('[data-action="select-mention"][data-id="other"]').click();await page.locator('[data-capture-save]').click();
+ await page.locator('[data-action="select-mention"][data-id="other"]').click();const replied=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/feedback'));await page.locator('[data-capture-save]').click();await replied;
  await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent.includes('Saved to your account.'));
  let replies=calls.filter(call=>call.endpoint.endsWith('/feedback'));assert.equal(replies.length,1);assert.equal(replies[0].body.agent_id,'other');
  await editor.fill('Synthetic save without a reply ');await editor.press('End');await editor.press('@');await page.locator('[data-action="save-only"]').press('Enter');await page.locator('[data-capture-save]').click();
