@@ -248,6 +248,9 @@ async function chooseOrder(page,sort){
 test('Mac inline oldest order survives dates, Command-K, query clear and Escape',async t=>{
  const {page,state,errors,mutations}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,
   searchPage:({route,params,state})=>route.fulfill({json:accountPage(state.records,params)})});
+ const localDates=await page.evaluate(()=>({later:new Date(2026,10,10,12).toISOString(),earlier:new Date(2026,10,10,11).toISOString()}));
+ state.records[0].createdAt=localDates.later;state.records[1].createdAt=localDates.earlier;
+ await page.evaluate(value=>window.emitSyntheticState(value),state);
  await page.setViewportSize({width:600,height:500});
  const editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill('Synthetic retained order draft');await editor.evaluate(node=>window.orderDraft=node);
  const title=page.getByRole('button',{name:'Tormie, filter notes',exact:true}),menu=page.getByRole('dialog',{name:'Filter notes',exact:true}),input=page.getByRole('searchbox',{name:'Search your records',exact:true});
@@ -284,10 +287,16 @@ for(const verified of [true,false])test(`Mac inline fallback verifies order and 
 for(const terminal of [true,false])test(`Mac inline oldest feed shows pending originals only after its terminal page (${terminal})`,async t=>{
  const early={id:'remote-early',version:1,text:'Synthetic early account note',captured_at:'2026-01-01T00:00:00Z'};
  const pending={id:'pending-late',version:0,text:'Synthetic pending device note',createdAt:'2026-12-01T00:00:00Z',pendingSync:true,syncState:'pending'};
- const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,searchPage:({route,params})=>route.fulfill({json:{...accountPage([early],params),next_cursor:params.get('sort')==='oldest'&&!terminal?'after-early':null}})});
+ const originals=terminal?[early]:[early,...Array.from({length:60},(_,i)=>({id:'remote-'+String(i+1).padStart(3,'0'),version:1,text:'Synthetic middle original '+i,captured_at:new Date(Date.UTC(2026,0,1)+60000*(i+1)).toISOString()}))];
+ const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,searchPage:({route,params})=>route.fulfill({json:accountPage(originals,params)})});
  state.records=[pending,...state.records];await page.evaluate(value=>window.emitSyntheticState(value),state);await chooseOrder(page,'oldest');await waitFirst(page,early.id);
  assert.equal(await page.locator('#saved-notes [data-record="pending-late"]').count(),terminal?1:0);
- if(terminal)assert.deepEqual(await noteIDs(page),[early.id,pending.id]);else assert.deepEqual(await noteIDs(page),[early.id]);
+ if(terminal)assert.deepEqual(await noteIDs(page),[early.id,pending.id]);
+ else{
+  assert.deepEqual(await noteIDs(page),originals.slice(0,60).map(note=>note.id));
+  await loadNotes(page,originals.length+1);
+  assert.deepEqual(await noteIDs(page),[...originals.map(note=>note.id),pending.id]);
+ }
  assert.deepEqual(errors,[]);
 });
 
@@ -295,13 +304,13 @@ test('Mac shared keywords, tag and dates retain a contiguous order through remot
  let offline=false;const reads=[];
  const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,searchPage:({route,params,state})=>{reads.push({source:'remote',...Object.fromEntries(params)});return offline?route.fulfill({status:503,json:{error:'Synthetic offline'}}):route.fulfill({json:accountPage(state.records,params,{limit:17})});}});
  const {inside,from,before}=await page.evaluate(()=>({inside:new Date(2026,10,10,12).valueOf(),from:new Date(2026,10,10).toISOString(),before:new Date(2026,10,11).toISOString()}));
- const matching=Array.from({length:73},(_,i)=>({id:'scope-'+String(i).padStart(3,'0'),version:1,text:'Synthetic coast original',tags:['#Trips/child'],meta:{transcript:{text:'review'}},createdAt:new Date(inside+Math.floor(i/4)*60000).toISOString()}));
- state.records=[...matching,{...matching[0],id:'near',meta:{}},{...matching[0],id:'wrong-tag',tags:['#Work']},{...matching[0],id:'before',createdAt:new Date(Date.parse(from)-1).toISOString()},{...matching[0],id:'exclusive-end',createdAt:before}];
+ const matching=Array.from({length:73},(_,i)=>({id:'scope-'+String(i).padStart(3,'0'),version:1,text:'Synthetic coast original #Trips/child',tags:['#Trips/child'],meta:{transcript:{text:'review'}},createdAt:new Date(inside+Math.floor(i/4)*60000).toISOString()}));
+ state.records=[...matching,{...matching[0],id:'near',meta:{}},{...matching[0],id:'wrong-tag',text:'Synthetic coast original #Work',tags:['#Work']},{...matching[0],id:'before',createdAt:new Date(Date.parse(from)-1).toISOString()},{...matching[0],id:'exclusive-end',createdAt:before}];
  await page.route('**/api/records/page?*',route=>{const p=new URL(route.request().url()).searchParams;reads.push({source:'device',...Object.fromEntries(p)});return route.fulfill({json:accountPage(state.records,p,{cached:true,revision:state.recordsRevision})});});
  await page.evaluate(value=>window.emitSyntheticState(value),state);await chooseOrder(page,'oldest');
  const input=page.getByRole('searchbox',{name:'Search your records',exact:true}),editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill('Synthetic retained intersection draft');
  const query=page.waitForResponse(r=>new URL(r.url()).searchParams.get('q')==='coast review');await input.fill('coast review');await input.press('Enter');await query;
- await page.locator('#saved-notes [data-record-tag]').first().click();
+ await page.locator('#saved-notes [data-record="scope-000"] [data-record-tag]').click();
  const title=page.getByRole('button',{name:'Tormie, filter notes',exact:true}),menu=page.getByRole('dialog',{name:'Filter notes',exact:true});await title.click();await menu.getByLabel('From',{exact:true}).fill('2026-11-10');await menu.getByLabel('Through',{exact:true}).fill('2026-11-10');await menu.getByRole('button',{name:'Apply',exact:true}).click();
  await waitFirst(page,matching[0].id);await loadNotes(page,73);assert.deepEqual(await noteIDs(page),matching.map(note=>note.id));
  const scoped=reads.at(-1);assert.equal(scoped.q,'coast review');assert.equal(scoped.match,'keywords');assert.equal(scoped.tag,'#Trips/child');assert.equal(scoped.captured_from,from);assert.equal(scoped.captured_before,before);assert.equal(scoped.sort,'oldest');
