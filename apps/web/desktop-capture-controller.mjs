@@ -9,7 +9,7 @@ import {organizationLabel} from './library-status.mjs';
 import {findMentionQuery,selectMention,reconcileMentions,validateMentionEnvelope,mentionPickerMarkup} from './desktop-mentions.mjs';
 
 /** Persistent authoring surface: neither routing nor a feed update remounts it. */
-export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},onDiscuss=()=>{},onError=()=>{}}){
+export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},onPending=()=>{},onDiscuss=()=>{},onError=()=>{}}){
  const identity=workspaceIdentity(host.getIdentity()),owner=identityKey(identity),key='desktop-capture-v1:'+(host.composerID||'main');
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
  let disposed=false,text='',revision=0,writes=Promise.resolve(),writeToken=0,submission=null,saving=false,recovering=false,ready=false,recipients=[],mediaState={},sourceMode=true,mentionQuery=null,mentionIndex=0,composing=false,recipient='',mediaSignature='[]',attachmentCount=0;
@@ -62,6 +62,7 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
    <button type="button">Find other drafts</button>
    <p class="desktop-draft-status" role="status"></p>
    <div class="desktop-draft-items"></div>
+   <section class="desktop-draft-items" data-inline-edit-drafts hidden aria-label="Unfinished note edits"></section>
   </div>`;
  const recoverySummary=recoveryRoot.querySelector('summary'),findDrafts=recoveryRoot.querySelector('button'),recoveryItems=recoveryRoot.querySelector('.desktop-draft-items'),recoveryStatus=recoveryRoot.querySelector('.desktop-draft-status');
  draftRoot.append(recoveryRoot);
@@ -159,13 +160,22 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
  slot.addEventListener('compositionend',()=>{composing=false;queueMicrotask(()=>{commitComposition();if(current())updateSaveState();});});
  const media=createCaptureMedia({getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,readPastedImage:host.readPastedImage,draftKey:key+':media',toolbar:{root:mediaTools,secondaryRoot:secondaryMedia,recordingSetup:web,icon},deferTranscription:true,exportFile:host.exportFile,liveCaptions:typeof host.liveCaptions==='function'?host.liveCaptions():host.liveCaptions,onChange:(_items,state)=>{mediaState=state;attachmentCount=_items.length;updateSaveState();const signature=JSON.stringify(_items.map(item=>[item.id,item.transcriptionRequested===true,item.transcript?.text]));if(ready&&signature!==mediaSignature)revision++;mediaSignature=signature;},onError:error=>{announce(error.message);onError(error);}});
  media.mount(mediaRoot);const unbind=media.bindInput(slot);
+ function pendingNote(item){
+  return {...item.body,version:0,assets:[],pendingSync:true,
+   pendingAttachments:(item.body.assets?.length||0)+(item.media?.length||0),
+   pendingFailure:item.status==='failed'};
+ }
  const delivery=WorkspaceDelivery({getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,onChange:event=>{
   if(!current())return;
   void refreshQueue();
+  if(event.type==='queued'&&event.item?.kind==='record'&&!event.item.receipt?.record&&event.item.id===latestSubmission){
+   onSaved(pendingNote(event.item),{scope:'device',capture:true});
+  }
   if(event.type==='saved'&&event.item?.kind==='record'){
    const organization=event.receipt.organization;
    const label=organizationLabel(organization);
-   announce(label?'Saved to your account. '+label:'Saved to your account.');onSaved(event.receipt.record,{organization});
+   if(!latestSubmission||event.item.id===latestSubmission)announce(label?'Saved to your account. '+label:'Saved to your account.');
+   onSaved(event.receipt.record,{organization,confirmedCapture:true,capture:event.item.id===latestSubmission});
    if(event.item.askFeedback){
     const message=event.item.stage==='transcription'?'A reply depends on transcription. Follow its progress on the saved note.':'Requesting a reply…';
     announceReply(message,event.item);
@@ -176,7 +186,7 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
   }
   if(event.type==='failed'){
    if(web&&event.item?.stage==='feedback'&&event.item.receipt?.record)announceReply('Reply request did not finish.',event.item);
-   else announce(event.item?.error?.message||'Saved on this device. Account delivery did not finish.');
+   else if(!latestSubmission||event.item?.id===latestSubmission)announce(event.item?.error?.message||'Saved on this device. Account delivery did not finish.');
   }
   if(event.type==='feedback'){
    const state=event.receipt?.run?.status;
@@ -184,7 +194,7 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
   }
   if(event.type==='feedback'||event.type==='transcription')onSaved(event.item?.receipt?.record);
  }});
- async function refreshQueue(){const serial=++queueSerial;try{const items=(await delivery.list()).filter(item=>item.kind==='record');if(!current()||serial!==queueSerial)return;queueRoot.hidden=!items.length;queueSummary.textContent=items.length+' pending '+(items.length===1?'save':'saves')+' on this device';queueItems.replaceChildren();for(const item of items){const row=document.createElement('article'),title=document.createElement('strong'),words=document.createElement('p');title.textContent=item.status==='failed'?'Account delivery needs review':'Queued on this device';words.textContent=item.body.text.slice(0,300);row.append(title,words);if(item.error){const error=document.createElement('p');error.textContent=item.error.message;row.append(error);}const retry=document.createElement('button');retry.type='button';retry.textContent=web&&item.stage==='feedback'?'Retry reply request':'Retry unchanged save';retry.onclick=async()=>{if(!current())return;await delivery.retry(item.id);void delivery.flush().catch(error=>announce(error.message));};row.append(retry);if(item.body.text){const download=document.createElement('button');download.type='button';download.textContent='Download original text';download.onclick=()=>{if(current())host.exportFile({blob:new Blob([item.body.text],{type:'text/plain;charset=utf-8'}),filename:'tormie-retained-note.txt',isCurrent:current});};row.append(download);}for(const original of item.media||[]){if(!(original.blob instanceof Blob))continue;const download=document.createElement('button');download.type='button';download.textContent='Download '+original.filename;download.onclick=()=>{if(current())host.exportFile({blob:original.blob,filename:original.filename,isCurrent:current});};row.append(download);}queueItems.append(row);}}catch(error){if(current())announce(error.message);}}
+ async function refreshQueue(){const serial=++queueSerial;try{const items=(await delivery.list()).filter(item=>item.kind==='record');if(!current()||serial!==queueSerial)return;onPending(items.filter(item=>!item.receipt?.record).map(pendingNote));queueRoot.hidden=!items.length;queueSummary.textContent=items.length+' pending '+(items.length===1?'save':'saves')+' on this device';queueItems.replaceChildren();for(const item of items){const row=document.createElement('article'),title=document.createElement('strong'),words=document.createElement('p');title.textContent=item.status==='failed'?'Account delivery needs review':'Queued on this device';words.textContent=item.body.text.slice(0,300);row.append(title,words);if(item.error){const error=document.createElement('p');error.textContent=item.error.message;row.append(error);}const retry=document.createElement('button');retry.type='button';retry.textContent=web&&item.stage==='feedback'?'Retry reply request':'Retry unchanged save';retry.onclick=async()=>{if(!current())return;await delivery.retry(item.id);void delivery.flush().catch(error=>announce(error.message));};row.append(retry);if(item.body.text){const download=document.createElement('button');download.type='button';download.textContent='Download original text';download.onclick=()=>{if(current())host.exportFile({blob:new Blob([item.body.text],{type:'text/plain;charset=utf-8'}),filename:'tormie-retained-note.txt',isCurrent:current});};row.append(download);}for(const original of item.media||[]){if(!(original.blob instanceof Blob))continue;const download=document.createElement('button');download.type='button';download.textContent='Download '+original.filename;download.onclick=()=>{if(current())host.exportFile({blob:original.blob,filename:original.filename,isCurrent:current});};row.append(download);}queueItems.append(row);}}catch(error){if(current())announce(error.message);}}
  for(const [label,symbol,action] of [['Add a tag','hash',()=>editor.insert('tag')],['Bold','type',()=>editor.insert('bold')],['Add a list','records',()=>editor.insert('list')],['Markdown source','code',()=>{editor.toggleSource();if(sourceMode)mountEditor(text);}]]){
   const button=document.createElement('button');button.type='button';button.className='icon-button';button.setAttribute('aria-label',label);button.title=label;button.innerHTML=icon(symbol,18);if(symbol==='code')button.dataset.source='';button.onclick=action;formatting.append(button);
  }
@@ -278,7 +288,7 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
    submission=null;const checkpoint=persist({afterSave:true});
    const localLabel=organizationLabel(localReceipt?.organization);
    announce(localLabel?'Saved to your account. '+localLabel:localReceipt?.record.pendingSync===false?'Saved to your account.':'Saved on this device.');
-   if(localReceipt)queueMicrotask(()=>{if(current())onSaved(localReceipt.record,{scope:'device',organization:localReceipt.organization});});
+   if(localReceipt)queueMicrotask(()=>{if(current())onSaved(localReceipt.record,{scope:'device',capture:true,organization:localReceipt.organization});});
    else void checkpoint.then(()=>{if(current())void delivery.flush().catch(error=>announce(error.message));},()=>{});
   }catch(error){if(current()){announce(queued?'Note saved on this device. Draft cleanup was not confirmed.':error.message||'Save was not confirmed. Your original is kept.');onError(error);}}
   finally{if(current()){saving=false;updateSaveState();}}

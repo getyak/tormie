@@ -240,6 +240,31 @@ test('desktop search exposes its full query and suppresses empty results during 
  assert.equal(await search.evaluate(input=>document.activeElement===input),true);
 });
 
+test('returning from search restores the previous Notes reading position before revalidation',async t=>{
+ const {page}=await current(t,{count:80});
+ const search=page.getByRole('searchbox',{name:'Search your records'});
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ await feed.locator('[data-record]').first().waitFor();
+ const position=await feed.evaluate(node=>{node.scrollTop=750;return node.scrollTop;});
+ assert.ok(position>0);
+ await search.fill('Synthetic absent result');
+ await feed.getByText('No notes match “Synthetic absent result”.',{exact:true}).waitFor();
+ let release,started;
+ const held=new Promise(resolve=>release=resolve),requested=new Promise(resolve=>started=resolve);
+ t.after(release);
+ await page.route('**/api/v1/records?*',async route=>{
+  if(!new URL(route.request().url()).searchParams.get('q')){started();await held;}
+  await route.fallback().catch(()=>{});
+ });
+ await search.press('Escape');
+ await requested;
+ const snapshot=await feed.evaluate(node=>({count:node.querySelectorAll('[data-record]').length,top:node.scrollTop}));
+ assert.equal(snapshot.count,50);
+ assert.ok(Math.abs(snapshot.top-position)<2,JSON.stringify({position,snapshot}));
+ assert.equal(await feed.getByText('Loading notes…',{exact:true}).count(),0);
+ release();
+});
+
 test('desktop note typography and keyboard targets hold up at both audit sizes',async t=>{
  const {page,context,records}=await current(t,{count:5,viewport:{width:1920,height:1072}});
  const {randomUUID}=require('node:crypto'),{join}=require('node:path');
@@ -718,15 +743,27 @@ test('a held upload leaves desktop Notes ready to save another original locally'
   if(route.request().method()==='POST'&&route.request().postDataJSON().text==='Synthetic held note'){observeUpload();await blocked;}
   await route.fallback();
  });
+ await page.getByText('A place for your first note.',{exact:true}).waitFor();
+ let releaseList;
+ const heldList=new Promise(resolve=>releaseList=resolve);
+ t.after(releaseList);
+ await context.route('**/api/v1/records?*',async route=>{await heldList;await route.fallback();});
  const save=page.locator('[data-capture-save]');
  await input.fill('Synthetic held note');await save.click();await started;
  assert.equal(await input.inputValue(),'');
  await input.fill('Synthetic next note');await save.click();
  await page.waitForFunction(()=>document.querySelector('textarea[aria-label="New record Markdown source"]').value==='');
  assert.equal(records.length,0);
+ const localCards=page.locator('[data-desktop-feed] [data-record]').filter({hasText:'Saved on this device'});
+ assert.equal(await localCards.count(),2);
+ const localIDs=await localCards.evaluateAll(cards=>cards.map(card=>card.dataset.record).sort());
  releaseUpload();
  await page.waitForFunction(()=>[...document.querySelectorAll('.record-body')].filter(node=>/Synthetic (held|next) note/.test(node.textContent)).length===2);
+ await localCards.first().waitFor({state:'detached'});
+ assert.deepEqual(await page.locator('[data-desktop-feed] [data-record]').evaluateAll(cards=>cards.map(card=>card.dataset.record).sort()),localIDs);
+ releaseList();
  assert.deepEqual(records.map(record=>record.text).sort(),['Synthetic held note','Synthetic next note']);
+ assert.deepEqual(records.map(record=>record.id).sort(),localIDs);
 });
 test('a visible offline capture resumes once on reconnect without another Save',async t=>{
  const {page,context,records}=await current(t,{count:1});const input=await sourceInput(page);let offline=true;await context.route('**/api/v1/records',route=>offline&&route.request().method()==='POST'?route.abort('internetdisconnected'):route.fallback());await context.setOffline(true);await input.fill('Synthetic queued while offline');await page.locator('[data-capture-save]').click();
@@ -756,11 +793,91 @@ test('common note actions keep pin and related available and retain exact editin
  await page.waitForFunction(id=>document.querySelector('[data-record="'+id+'"] .record-body')?.textContent.includes('Synthetic exact common edit'),records[0].id);
  assert.equal(records[0].text,'  Synthetic exact common edit\n\n#Ideas  ');assert.equal(records[0].version,2);
 });
-test('an inline edit stays recoverable after its original disappears and after reload',async t=>{
- const {page,records}=await current(t,{count:1});const id=records[0].id,card=page.locator('[data-record="'+id+'"]');await card.locator('.record-body').dblclick();await card.getByRole('textbox',{name:'Edit note',exact:true}).fill('  Synthetic unsent edit 中文  ');
- await page.waitForTimeout(150);records.splice(0);await page.evaluate(()=>window.dispatchEvent(new Event('online')));
- await page.getByText('Original outside this view or unavailable · edit kept.',{exact:true}).waitFor();assert.equal(await page.getByRole('textbox',{name:'Edit note',exact:true}).inputValue(),'  Synthetic unsent edit 中文  ');
- await page.reload();await page.getByText('Original outside this view or unavailable · edit kept.',{exact:true}).waitFor();await page.getByRole('button',{name:'Resume edit',exact:true}).click();const edit=page.getByRole('textbox',{name:'Edit note',exact:true});await edit.waitFor();assert.equal(await edit.inputValue(),'  Synthetic unsent edit 中文  ');assert.equal(await page.getByRole('button',{name:'Save edit',exact:true}).isDisabled(),true);assert.equal(await page.getByRole('button',{name:'Download edit',exact:true}).isEnabled(),true);
+test('a late edit receipt keeps newer typing ready to save as the next version',async t=>{
+ const {page,context,records,calls}=await current(t,{count:1});
+ const note=records[0],card=page.locator('[data-record="'+note.id+'"]');
+ let release,started;
+ const hold=new Promise(resolve=>release=resolve),request=new Promise(resolve=>started=resolve);
+ t.after(release);
+ await context.route('**/api/v1/records/'+note.id,async route=>{
+  if(route.request().method()==='PATCH'&&route.request().postDataJSON().text==='Synthetic edit one'){
+   started();await hold;
+  }
+  await route.fallback();
+ });
+ await card.locator('.record-body').dblclick();
+ const input=card.getByRole('textbox',{name:'Edit note',exact:true});
+ const save=card.getByRole('button',{name:'Save edit',exact:true});
+ await input.fill('Synthetic edit one');
+ await save.click();
+ await request;
+ await input.fill('Synthetic edit two 中文');
+ release();
+ await page.waitForFunction(()=>document.querySelector('[data-inline-save]:not(:disabled)'));
+ assert.equal(await input.inputValue(),'Synthetic edit two 中文');
+ await save.click();
+ await card.locator('.record-body').getByText('Synthetic edit two 中文',{exact:true}).waitFor();
+ assert.deepEqual(calls.filter(call=>call.method==='PATCH').map(call=>call.body.expected_version),[1,2]);
+});
+test('the Notes feed leaves an unavailable edit in Drafts across reload',async t=>{
+ const {page,context,records,user}=await current(t,{count:1});
+ const id=records[0].id,card=page.locator('[data-record="'+id+'"]'),text='  Synthetic unsent edit 中文  ';
+ await card.locator('.record-body').dblclick();
+ await card.getByRole('textbox',{name:'Edit note',exact:true}).fill(text);
+ await page.waitForFunction(async ({id,user})=>{
+  const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+  const drafts=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:user.id,generation:1})});
+  return (await drafts.read('account-record-edit:'+id))?.text==='  Synthetic unsent edit 中文  ';
+ },{id,user});
+ records.splice(0);
+ await context.route('**/api/v1/records/'+id,route=>route.fulfill({status:404,json:{error:{message:'Synthetic original unavailable.'}}}));
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await card.waitFor({state:'detached'});
+ assert.equal(await page.locator('[data-desktop-feed] [data-edit-recovery]').count(),0);
+ await page.reload();
+ await page.locator('.desktop-other-drafts > summary').click();
+ const drafts=page.locator('[data-inline-edit-drafts]');
+ await drafts.getByRole('button',{name:'Resume edit',exact:true}).click();
+ const edit=drafts.getByRole('textbox',{name:'Edit note',exact:true});
+ await edit.waitFor();
+ assert.equal(await edit.inputValue(),text);
+ assert.equal(await drafts.getByRole('button',{name:'Save edit',exact:true}).isDisabled(),true);
+ assert.equal(await drafts.getByRole('button',{name:'Download edit',exact:true}).isEnabled(),true);
+});
+test('a superseded draft lookup cannot take focus from a second off-page edit',async t=>{
+ const {page,records,user}=await current(t,{count:52});
+ const older=records.slice(50).map(({id,version})=>({id,version}));
+ await page.evaluate(async ({older,user})=>{
+  const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+  const drafts=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:user.id,generation:1})});
+  for(const [index,note] of older.entries())await drafts.save('account-record-edit:'+note.id,{
+   text:'Synthetic retained '+index,expectedVersion:note.version,key:crypto.randomUUID(),
+  });
+ },{older,user});
+ let release,started;
+ const held=new Promise(resolve=>release=resolve),requested=new Promise(resolve=>started=resolve);
+ t.after(release);
+ await page.route('**/api/v1/records/'+older[0].id,async route=>{
+  started();
+  await held;
+  await route.fallback().catch(()=>{});
+ });
+ await page.reload();
+ await page.locator('.desktop-other-drafts > summary').click();
+ const first=page.locator('[data-edit-draft="'+older[0].id+'"]');
+ const second=page.locator('[data-edit-draft="'+older[1].id+'"]');
+ await first.getByRole('button',{name:'Resume edit',exact:true}).click();
+ await requested;
+ await second.getByRole('button',{name:'Resume edit',exact:true}).click();
+ const edit=second.getByRole('textbox',{name:'Edit note',exact:true});
+ await edit.fill('Synthetic latest off-page edit 中文');
+ release();
+ await first.getByRole('button',{name:'Resume edit',exact:true}).waitFor();
+ assert.equal(await edit.evaluate(node=>document.activeElement===node),true);
+ assert.equal(await edit.inputValue(),'Synthetic latest off-page edit 中文');
+ await second.getByRole('button',{name:'Save edit',exact:true}).click();
+ await edit.waitFor({state:'detached'});
+ assert.equal(records[51].text,'Synthetic latest off-page edit 中文');
 });
 test('the common application resumes the previous Web outbox without losing its recovery entrance',async t=>{
  const {page,user,records}=await current(t,{count:0});await sourceInput(page);await page.evaluate(async user=>{const {Outbox}=await import('/outbox.mjs');const id=crypto.randomUUID();await new Outbox().enqueue(user.id,{id,key:crypto.randomUUID(),kind:'record',body:{id,text:'Synthetic legacy queued original',kind:'text'}});},user);await page.reload();await page.waitForFunction(()=>[...document.querySelectorAll('.record-body')].some(node=>node.textContent.includes('Synthetic legacy queued original')));assert.equal(records.filter(record=>record.text==='Synthetic legacy queued original').length,1);await page.locator('.desktop-more > summary').click();await page.locator('[data-desktop-route="recovery"]').click();await page.getByRole('heading',{name:'Data on this device',exact:true}).waitFor();
