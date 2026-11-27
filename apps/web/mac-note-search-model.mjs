@@ -1,3 +1,4 @@
+export {foldCardText,noteFilterTerms} from './note-filter-terms.mjs';
 import {derivedRecordBody} from './record-text-layer.mjs';
 import {extractTags,normalizeTag} from './record-tags.mjs';
 
