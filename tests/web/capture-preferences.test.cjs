@@ -100,7 +100,9 @@ test('empty legacy post-save state follows a newly configured default',async t=>
  const {page,user,calls}=await current(t);await page.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic legacy note already saved');await page.locator('[data-capture-save]').click();
  await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent.includes('Saved to your account.'));
  await page.evaluate(async user=>{const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');const drafts=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:user.id})});for(const key of await drafts.keys('desktop-capture-v1:'))if(!key.endsWith(':media')){const saved=await drafts.read(key);delete saved.routingOverride;await drafts.save(key,saved);}},user);
- await page.reload();await configure(page,'tormie');await page.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic first note after the new default');await page.locator('[data-capture-save]').click();
+ await page.reload();await configure(page,'tormie');await page.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic first note after the new default');
+ const replied=page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname.endsWith('/feedback'));
+ await page.locator('[data-capture-save]').click();assert.ok((await replied).ok());
  await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent.includes('Saved to your account.'));assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,1);
 });
 
