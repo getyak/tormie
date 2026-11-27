@@ -280,7 +280,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   function mount() {
     root.replaceChildren(); root.classList.add('account-conversation'); root.setAttribute('aria-label','Account conversation');
     const heading = node('header',undefined,'account-conversation-heading');
-    ui.avatar = button('T',runAction(()=>onAgentSpace({agentID})), 'conversation-agent-avatar');ui.avatar.setAttribute('aria-label','Open Tormie Agent space');
+    ui.avatar = button('T',runAction(()=>onAgentSpace({agentID})), 'conversation-agent-avatar');ui.avatar.setAttribute('aria-label','Open Tormie Agent space');ui.avatar.title='Agent settings';
     if(onBack){
       const label=contextBar?'Back to note':'Back to notes';
       const back=button(label,runAction(onBack),'conversation-back');
@@ -724,19 +724,27 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     }finally{if(current(owner,token)){sending=false;ui.fields.disabled=false;ui.input.disabled=false;updateSendAvailability();ui.input.focus();}}
   }
   function updateAgentIdentity(){
-    ui.title.textContent=target?.title||'With '+agentName;if(ui.agentName)ui.agentName.textContent=agentName;ui.avatar.innerHTML=agentPortrait(selectedContact()||{id:agentID,name:agentName});ui.avatar.setAttribute('aria-label','Open '+agentName+' Agent space');ui.input.placeholder='Write to '+agentName+'…';const ask='Ask '+agentName+' to reply';
+    ui.title.textContent=shared()||!target?.title?'With '+agentName:target.title;if(ui.agentName)ui.agentName.textContent=agentName;ui.avatar.innerHTML=agentPortrait(selectedContact()||{id:agentID,name:agentName});ui.avatar.setAttribute('aria-label','Open '+agentName+' Agent space');ui.input.placeholder='Write to '+agentName+'…';const ask='Ask '+agentName+' to reply';
     if(!contextBar)ui.askText.textContent=ask;
     updateReplyAvailability();
   }
   async function selectAgent(agent){
     if(!current())return;
     if(!shared()&&!focused()){await open({agentID:agent.id,agentName:agent.name});return;}
-    agentID=agent.id;agentName=agent.name|| (agent.id==='tormie'?'Tormie':'Agent');const contact=selectedContact();composer.responder={id:agentID,name:agentName,...(contact?{location:contact.location||'cloud'}:{})};if(!sending)composer.prepared=null;updateAgentIdentity();await saveDraft();
+    const retainedLocation=composer.responder?.id===agent.id?composer.responder.location:null;
+    agentID=agent.id;
+    const contact=selectedContact();
+    agentName=contact?.name||agent.name||(agentID==='tormie'?'Tormie':'Agent');
+    const location=contact?.location||agent.location||retainedLocation;
+    composer.responder={id:agentID,name:agentName,...(location?{location}:{})};
+    if(!sending)composer.prepared=null;
+    updateAgentIdentity();
+    await saveDraft();
   }
-  async function open({agentID:nextAgent,agentName:nextAgentName}={}){
+  async function open({agentID:nextAgent,agentName:nextAgentName,agentLocation:nextAgentLocation}={}){
     const requestedAgent=nextAgent;nextAgent ||= agentID;
     if(disposed)return;resetForIdentity();
-    if(shared() && conversationID && agentID!==nextAgent){await selectAgent({id:nextAgent,name:nextAgentName});return;}
+    if(shared() && conversationID && agentID!==nextAgent){await selectAgent({id:nextAgent,name:nextAgentName,location:nextAgentLocation});return;}
     if(agentID!==nextAgent && !shared()){
       epoch++;clearWork();agentID=nextAgent;agentName=nextAgentName||(nextAgent==='tormie'?'Tormie':'Agent');conversationID=null;messages=[];selected.clear();composer=emptyComposer();restoration=null;sending=false;chatKeyboard.reset();captureBusy=false;loading=0;cursor=nextCursor=null;
       ui.input.value='';ui.input.disabled=false;ui.fields.disabled=false;ui.send.disabled=true;ui.emoji.hidden=true;ui.attachments.open=false;resizeInput();if(ui.vision)ui.vision.checked=false;
@@ -748,11 +756,19 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     // Keep provisional empty fields read-only until that restoration settles.
     if(!restoration){ui.fields.disabled=true;ui.input.disabled=true;ui.send.disabled=true;}
     opened=true;updateAgentIdentity();
-    if(shared()&&!conversationID){try{const result=await call('/conversation');if(!UUID.test(result.conversation?.id||''))throw problem('conversation_missing','The shared conversation is unavailable.');conversationID=result.conversation.id;if(!suppliedMedia){capture.dispose();capture=makeCapture();mountCapture();}}catch(error){if(current())announce(error.message,true);return;}}
     const owner=bound,token=epoch;
+    if(shared()&&!conversationID){
+      try{
+        const id=target?.conversationID||(await call('/conversation')).conversation?.id;
+        if(!current(owner,token))return;
+        if(!UUID.test(id||''))throw problem('conversation_missing','The shared conversation is unavailable.');
+        conversationID=id;
+        if(!suppliedMedia){capture.dispose();capture=makeCapture();mountCapture();}
+      }catch(error){if(current(owner,token))announce(error.message,true);return;}
+    }
     try{await refreshContacts(owner,token);}catch{if(!current(owner,token))return;contacts=[];updateReplyAvailability();}
     if(!restoration){ui.fields.disabled=true;ui.input.disabled=true;restoration=(async()=>{await (composerWrites.get(JSON.stringify([owner.origin,owner.userId,owner.workspaceKey,draftKey()])) || Promise.resolve()).catch(()=>{});if(shared())await recoverPreviousDrafts(owner,token);const saved=await pinnedDrafts(owner).read(draftKey());if(!current(owner,token))return;if(saved){composer={...emptyComposer(),...saved};if((shared()||focused())&&saved.responder){agentID=saved.responder.id;agentName=saved.responder.name;updateAgentIdentity();}ui.input.value=composer.text;resizeInput();renderContexts();}await capture.restore();})();}
-    try{await restoration;if(!current(owner,token))return;if(shared()&&requestedAgent)await selectAgent({id:requestedAgent,name:nextAgentName});
+    try{await restoration;if(!current(owner,token))return;if(shared()&&requestedAgent)await selectAgent({id:requestedAgent,name:nextAgentName,location:nextAgentLocation});
       if((target?.cardContext || target?.prepareTopic) && !target.conversationID){updateSend();renderDelivery(await delivery.list());return;}
       const result=target?.conversationID?{conversation:{id:target.conversationID}}:shared()?{conversation:{id:conversationID}}:await call('/agents/'+encodeURIComponent(agentID)+'/conversation',{},owner,token);if(!current(owner,token))return;
       if(!UUID.test(result.conversation?.id||''))throw problem('conversation_missing','This Agent conversation is unavailable.');conversationID=result.conversation.id;updateSendAvailability();if(!tools)bindTools();
@@ -824,6 +840,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   async function prepareClose(){
     const owner=bound,token=epoch;
     if(!current(owner,token))return;
+    await previousEditor?.controller.prepareClose();
     await capture.stopRecording?.();await capture.settle?.();await saveQueue;
     if(!current(owner,token))return;
     if(capture.attachments().some(item=>item.durable===false))throw new Error('Device storage did not confirm this original. Keep the editor open.');
@@ -841,5 +858,5 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     ui.input.dispatchEvent(new Event('input',{bubbles:true}));
     return true;
   }
-  return {open,quote,reference,refresh,dispose,putSearchInDraft,prepareClose,recover,selectAgent,selectedAgent:()=>({id:agentID,name:agentName}),focusAgent:()=>ui.avatar.focus(),visibleReply:()=>current()?copy(messages.findLast(message=>message.role==='assistant')||null):null};
+  return {open,quote,reference,refresh,dispose,putSearchInDraft,prepareClose,recover,selectAgent,isShowingMain:()=>!previousEditor,selectedAgent:()=>({id:agentID,name:agentName}),focusAgent:()=>ui.avatar.focus(),visibleReply:()=>current()?copy(messages.findLast(message=>message.role==='assistant')||null):null};
 }
