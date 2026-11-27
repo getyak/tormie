@@ -171,7 +171,7 @@ for(const width of [1440,390])test(`chronological selection reads complete pages
  const loadAll=async()=>{for(let i=0;i<12&&await cards.count()<73;i++){await page.locator('[data-desktop-feed]').evaluate(node=>node.scrollTop=node.scrollHeight);await page.waitForTimeout(150);}};
  await loadAll();assert.equal(await cards.count(),73);assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(n=>n.dataset.record)),[...records].reverse().map(n=>n.id));
  await title.click();await panel.getByLabel('From',{exact:true}).fill('2026-10-30');await panel.getByLabel('Through',{exact:true}).fill('2026-10-30');await panel.getByRole('button',{name:'Apply',exact:true}).click();
- await page.keyboard.press('Meta+k');const search=page.getByRole('searchbox',{name:'Search your records'});await search.fill('Synthetic');await page.waitForTimeout(250);await search.press('Escape');
+ await page.keyboard.press('Meta+k');const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});await search.fill('Synthetic');await page.waitForTimeout(250);await search.press('Escape');
  await page.waitForFunction(()=>document.querySelector('input[type=search]')?.value==='');
  assert.match(await page.locator('[data-note-filter-status]').textContent(),/Oldest first/);assert.match(await page.locator('[data-note-filter-status]').textContent(),/2026-10-30/);
  assert.equal(await editor.evaluate(node=>node===window.orderEditor),true);assert.equal(await editor.evaluate(node=>node.value??node.textContent),'Synthetic order draft');assert.equal(await search.evaluate(node=>node===document.activeElement),true);

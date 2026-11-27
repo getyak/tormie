@@ -133,9 +133,12 @@ for (const width of [600, 390]) {
     await trigger.press('ArrowDown');
     await panel.waitFor();
     assert.equal(await panel.getByRole('button',{name:'All notes',exact:true}).evaluate(node=>node===document.activeElement),true);
-    assert.match(await panel.innerText(),/Newest first · Pinned notes first/);
+    assert.equal(await panel.getByRole('combobox',{name:'Note order'}).inputValue(),'newest');
+    assert.match(await panel.innerText(),/Pinned notes first/);
     const box=await panel.boundingBox();
     assert.ok(box.x>=0&&box.x+box.width<=width&&box.y>=0&&box.y+box.height<=500);
+    await page.keyboard.press('Tab');
+    assert.equal(await panel.getByRole('combobox',{name:'Note order'}).evaluate(node=>node===document.activeElement),true);
     await page.keyboard.press('Tab');
     assert.equal(await panel.getByLabel('From',{exact:true}).evaluate(node=>node===document.activeElement),true);
     await page.keyboard.press('Escape');
