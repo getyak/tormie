@@ -8,6 +8,7 @@
     "tormie-mcp": "mcp.mjs"
   },
   "files": ["run.mjs", "mcp.mjs", "bin/"],
+  "tormiePlatforms": ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"],
   "engines": {
     "node": ">=22"
   },

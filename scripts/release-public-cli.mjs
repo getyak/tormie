@@ -6,7 +6,7 @@ import {join} from 'node:path';
 const registry = 'https://registry.npmjs.org/';
 const name = '@getyak/tormie';
 const manifest = new URL('../packages/public-cli/package.json', import.meta.url);
-const {version} = JSON.parse(await readFile(manifest, 'utf8'));
+const {version, tormiePlatforms} = JSON.parse(await readFile(manifest, 'utf8'));
 const [candidate] = process.argv.slice(2);
 
 function betaVersion(value) {
@@ -28,7 +28,7 @@ if (!process.env.ACTIONS_ID_TOKEN_REQUEST_URL || !process.env.ACTIONS_ID_TOKEN_R
 const releaseVersion = betaVersion(version);
 const tarball = join(candidate, `getyak-tormie-${version}.tgz`);
 const {integrity, platforms} = JSON.parse(await readFile(join(candidate, 'pack.json'), 'utf8'));
-for (const target of ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-arm64', 'win32-x64']) {
+for (const target of tormiePlatforms) {
   if (!platforms?.includes(target)) throw new Error(`The public candidate lacks the Rust executable for ${target}`);
 }
 const actualIntegrity = `sha512-${createHash('sha512').update(await readFile(tarball)).digest('base64')}`;
