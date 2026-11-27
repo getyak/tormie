@@ -161,12 +161,19 @@ test('a delayed capture undo snapshot keeps title-menu focus and retains undo hi
  await page.waitForTimeout(1100);
  assert.equal(await panel.isVisible(),true);
  assert.equal(await panel.getByRole('button',{name:'All notes',exact:true}).evaluate(node=>node===document.activeElement),true);
- await panel.getByLabel('From',{exact:true}).fill('2026-10-30');await panel.getByLabel('Through',{exact:true}).fill('2026-10-30');await panel.getByRole('button',{name:'Apply',exact:true}).click();
+ await panel.getByLabel('From',{exact:true}).fill('2026-10-30');
+ await panel.getByLabel('Through',{exact:true}).fill('2026-10-30');
+ const datePage=page.waitForResponse(response=>{
+  const url=new URL(response.url());
+  return url.pathname.endsWith('/records')&&url.searchParams.has('captured_from')&&url.searchParams.has('captured_before');
+ });
+ await panel.getByRole('button',{name:'Apply',exact:true}).click();
+ await datePage;
  assert.equal(await title.evaluate(node=>node===document.activeElement),true);
  assert.equal(await editor.evaluate(node=>node===window.undoDraftEditor),true);assert.equal(await editor.innerText(),draft);
- await editor.press('Meta+z');await page.waitForFunction(()=>window.undoDraftEditor.isConnected&&window.undoDraftEditor.innerText.trim()==='');
+ await editor.press('ControlOrMeta+z');await page.waitForFunction(()=>window.undoDraftEditor.isConnected&&window.undoDraftEditor.innerText.trim()==='');
  assert.equal(await editor.evaluate(node=>node===window.undoDraftEditor),true);
- await editor.press('Meta+Shift+z');await page.waitForFunction(draft=>window.undoDraftEditor.isConnected&&window.undoDraftEditor.innerText===draft,draft);
+ await editor.press('ControlOrMeta+y');await page.waitForFunction(draft=>window.undoDraftEditor.isConnected&&window.undoDraftEditor.innerText===draft,draft);
  assert.equal(await editor.evaluate(node=>node===window.undoDraftEditor),true);
 });
 
