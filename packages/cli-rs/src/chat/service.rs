@@ -1,5 +1,7 @@
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
+
+use crossbeam_channel::{SendError, Sender};
 
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -13,7 +15,10 @@ use super::ChatArgs;
 
 const PAGE_SIZE: u8 = 60;
 const MAX_MESSAGES: usize = 240;
-const POLL_INTERVAL: Duration = Duration::from_secs(1);
+const FIRST_POLL: Duration = Duration::from_millis(160);
+const LIVE_POLL: Duration = Duration::from_millis(250);
+const IDLE_POLL: Duration = Duration::from_secs(1);
+const BLOCKED_POLL: Duration = Duration::from_millis(1500);
 
 pub(super) enum Request {
     Send { text: String, key: Uuid },
@@ -23,7 +28,8 @@ pub(super) enum Request {
 
 pub(super) enum Update {
     State(Snapshot),
-    Sent,
+    Sent(Snapshot),
+    Run(Run),
     SendFailed(Failure),
     ReadFailed(Failure),
     OpenFailed(Failure),
@@ -61,6 +67,8 @@ pub(super) struct Message {
 pub(super) struct Run {
     pub id: Uuid,
     pub status: String,
+    pub message_id: Option<Uuid>,
+    pub agent_name: Option<String>,
     #[serde(default)]
     pub partial_text: String,
     pub error: Option<Value>,
@@ -125,7 +133,8 @@ pub(super) fn serve(
         return;
     }
 
-    let mut next_poll = Instant::now() + POLL_INTERVAL;
+    let mut interval = FIRST_POLL;
+    let mut next_poll = Instant::now() + interval;
     loop {
         let request = if chat.polling() {
             requests.recv_timeout(next_poll.saturating_duration_since(Instant::now()))
@@ -134,20 +143,23 @@ pub(super) fn serve(
         };
         let result = match request {
             Ok(Request::Send { text, key }) => {
+                interval = FIRST_POLL;
                 let result = chat.send(text, key);
-                next_poll = Instant::now() + POLL_INTERVAL;
-                let update = match result {
-                    Ok(()) => Update::Sent,
-                    Err(error) => Update::SendFailed(error),
-                };
-                updates
-                    .send(Update::State(chat.state.clone()))
-                    .and_then(|()| updates.send(update))
+                next_poll = Instant::now() + interval;
+                match result {
+                    Ok(()) => updates
+                        .send(Update::Sent(chat.state.clone()))
+                        .and_then(|()| reconcile_finished(&mut chat, &updates)),
+                    Err(error) => updates
+                        .send(Update::State(chat.state.clone()))
+                        .and_then(|()| updates.send(Update::SendFailed(error))),
+                }
             }
             Ok(Request::Refresh) => {
                 chat.poll_paused = false;
-                let result = chat.refresh(None).and_then(|()| chat.poll().map(|_| ()));
-                next_poll = Instant::now() + POLL_INTERVAL;
+                interval = FIRST_POLL;
+                let result = chat.refresh(None);
+                next_poll = Instant::now() + interval;
                 read_update(&chat, &updates, result)
             }
             Ok(Request::Older) => {
@@ -157,14 +169,21 @@ pub(super) fn serve(
                 };
                 read_update(&chat, &updates, result)
             }
-            Err(RecvTimeoutError::Timeout) => {
-                let result = chat.poll();
-                next_poll = Instant::now() + POLL_INTERVAL;
-                match result {
-                    Ok(false) => Ok(()),
-                    result => read_update(&chat, &updates, result.map(|_| ())),
+            Err(RecvTimeoutError::Timeout) => match chat.poll() {
+                Ok(changed) => {
+                    let run = chat.state.run.as_ref().expect("polling requires a run");
+                    interval = poll_interval(run, changed, interval);
+                    next_poll = Instant::now() + interval;
+                    if changed {
+                        updates
+                            .send(Update::Run(run.clone()))
+                            .and_then(|()| reconcile_finished(&mut chat, &updates))
+                    } else {
+                        Ok(())
+                    }
                 }
-            }
+                Err(error) => updates.send(Update::ReadFailed(error)),
+            },
             Err(RecvTimeoutError::Disconnected) => return,
         };
         if result.is_err() {
@@ -173,16 +192,40 @@ pub(super) fn serve(
     }
 }
 
+fn poll_interval(run: &Run, changed: bool, last: Duration) -> Duration {
+    if matches!(
+        run.status.as_str(),
+        "awaiting_approval" | "waiting_for_agent"
+    ) {
+        BLOCKED_POLL
+    } else if changed {
+        LIVE_POLL
+    } else {
+        (last * 2).clamp(LIVE_POLL, IDLE_POLL)
+    }
+}
+
+fn reconcile_finished(
+    chat: &mut ChatService,
+    updates: &Sender<Update>,
+) -> Result<(), SendError<Update>> {
+    if chat.state.run.as_ref().is_some_and(|run| !run.active()) {
+        // The run or send receipt is visible while the saved message and its sources load.
+        let result = chat.refresh(None);
+        read_update(chat, updates, result)?;
+    }
+    Ok(())
+}
+
 fn read_update(
     chat: &ChatService,
     updates: &Sender<Update>,
     result: Result<(), Failure>,
-) -> Result<(), std::sync::mpsc::SendError<Update>> {
-    updates.send(Update::State(chat.state.clone()))?;
-    if let Err(error) = result {
-        updates.send(Update::ReadFailed(error))?;
+) -> Result<(), SendError<Update>> {
+    match result {
+        Ok(()) => updates.send(Update::State(chat.state.clone())),
+        Err(error) => updates.send(Update::ReadFailed(error)),
     }
-    Ok(())
 }
 
 impl ChatService {
@@ -256,13 +299,8 @@ impl ChatService {
         let response = send_agent_message(&self.api, text, id, &key.to_string())?;
         let sent: SendResponse = decode(response)?;
         merge_messages(&mut self.state.messages, vec![sent.message], false);
-        let active = sent.run.active();
         self.state.run = Some(sent.run);
         self.poll_paused = false;
-        if !active {
-            // The send was already acknowledged. A later read must never turn it into a resend.
-            let _ = self.refresh(None);
-        }
         Ok(())
     }
 
@@ -303,12 +341,8 @@ impl ChatService {
                 return Err(error);
             }
         };
-        let finished = !run.active();
         let changed = previous != &run;
         self.state.run = Some(run);
-        if finished {
-            self.refresh(None)?;
-        }
         Ok(changed)
     }
 }

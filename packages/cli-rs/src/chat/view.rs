@@ -2,9 +2,9 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, Paragraph, Wrap};
+use ratatui::widgets::Paragraph;
 
-use super::service::{Message, Run};
+use super::service::{Message, Run, Snapshot};
 use super::{App, SendState};
 
 impl App {
@@ -57,72 +57,35 @@ impl App {
             header,
         );
 
-        let mut lines = Vec::new();
-        if let Some(state) = &self.snapshot {
-            if state.older {
-                lines.push(Line::styled(
-                    "Page Up at the top loads earlier messages.",
-                    muted(),
-                ));
-                lines.push(Line::default());
-            }
-            for message in &state.messages {
-                append_message(&mut lines, message);
-            }
-            if let Some(run) = state
-                .run
-                .as_ref()
-                .filter(|run| run.active() && !run.partial_text.is_empty())
-            {
-                lines.push(Line::styled("Tormie · replying", title_style()));
-                append_text(&mut lines, &run.partial_text);
-            }
-        }
-        if lines.is_empty() {
-            let hint = if self.snapshot.is_some() {
-                "Start the conversation below."
-            } else {
-                "Loading the conversation…"
-            };
-            lines.push(Line::styled(hint, muted()));
-        }
-        let transcript = Paragraph::new(lines).wrap(Wrap { trim: false });
-        self.end_top = transcript
-            .line_count(history.width)
-            .saturating_sub(usize::from(history.height))
-            .min(usize::from(u16::MAX)) as u16;
+        self.transcript
+            .prepare(self.snapshot.as_ref(), &self.send, history.width);
+        self.end_top = self
+            .transcript
+            .len()
+            .saturating_sub(usize::from(history.height));
         self.visible_top = self.scroll.unwrap_or(self.end_top).min(self.end_top);
-        self.page_size = history.height.saturating_sub(1).max(1);
-        frame.render_widget(transcript.scroll((self.visible_top, 0)), history);
+        self.page_size = usize::from(history.height.saturating_sub(1).max(1));
+        let visible: Vec<_> = self
+            .transcript
+            .lines()
+            .skip(self.visible_top)
+            .take(usize::from(history.height))
+            .cloned()
+            .collect();
+        frame.render_widget(Paragraph::new(visible), history);
+        frame.render_widget(&self.draft.0, composer);
 
-        let draft_block = Block::bordered()
-            .title(" Message ")
-            .border_style(Style::default().fg(Color::Cyan));
-        let inside = draft_block.inner(composer);
-        let (left, right) = self.draft.text.split_at(self.draft.cursor);
-        let (left, right) = (clean_text(left), clean_text(right));
-        let caret_line = Paragraph::new(format!("{left} "))
-            .wrap(Wrap { trim: false })
-            .line_count(inside.width)
-            .saturating_sub(1);
-        let draft_lines = composer_lines(&left, &right);
-        let draft_offset = caret_line
-            .saturating_add(1)
-            .saturating_sub(usize::from(inside.height))
-            .min(usize::from(u16::MAX)) as u16;
-        frame.render_widget(
-            Paragraph::new(draft_lines)
-                .block(draft_block)
-                .wrap(Wrap { trim: false })
-                .scroll((draft_offset, 0)),
-            composer,
-        );
-
-        let status = self.notice.clone().unwrap_or_else(|| self.run_status());
+        let status = self.notice.clone().unwrap_or_else(|| {
+            let status = self.run_status();
+            match self.waiting_since {
+                Some(since) => format!("{status}  {}s", since.elapsed().as_secs()),
+                None => status,
+            }
+        });
         frame.render_widget(
             Paragraph::new(vec![
                 Line::raw(clean_inline(&status)),
-                Line::styled("Enter send  ·  Ctrl+J newline  ·  PgUp/PgDn history  ·  F5 refresh  ·  Ctrl+C exit", muted()),
+                Line::styled("Enter send  ·  Ctrl+J newline  ·  Ctrl+Z undo  ·  PgUp/PgDn history  ·  F5 refresh  ·  Ctrl+C exit", muted()),
             ]),
             footer,
         );
@@ -132,10 +95,16 @@ impl App {
         if matches!(self.send, SendState::Sending(_)) {
             return "Sending to Tormie…".into();
         }
+        if matches!(self.send, SendState::Retry(_)) {
+            return "Send unconfirmed. Press F6 to retry the same message.".into();
+        }
+        if self.deferred_draft.is_some() {
+            return "Another draft is held. Press F6 to switch drafts.".into();
+        }
         let run = self.snapshot.as_ref().and_then(|state| state.run.as_ref());
         match run.map(|run| run.status.as_str()) {
             Some("pending") => "Message saved. Waiting for Tormie…".into(),
-            Some("running") if !self.draft.text.is_empty() => {
+            Some("running") if !self.draft.is_empty() => {
                 "Tormie is replying. Your draft is ready for the next turn.".into()
             }
             Some("running") => "Tormie is replying…".into(),
@@ -149,6 +118,143 @@ impl App {
             None => "Ready".into(),
         }
     }
+}
+
+#[derive(Default)]
+pub(super) struct Transcript {
+    width: u16,
+    history: Option<Vec<Line<'static>>>,
+    tail: Option<Vec<Line<'static>>>,
+}
+
+impl Transcript {
+    pub fn invalidate_history(&mut self) {
+        self.history = None;
+        self.invalidate_tail();
+    }
+
+    pub fn invalidate_tail(&mut self) {
+        self.tail = None;
+    }
+
+    fn prepare(&mut self, snapshot: Option<&Snapshot>, send: &SendState, width: u16) {
+        if self.width != width {
+            self.width = width;
+            self.invalidate_history();
+        }
+        self.history.get_or_insert_with(|| {
+            let mut lines = Vec::new();
+            if let Some(snapshot) = snapshot {
+                if snapshot.older {
+                    lines.push(Line::styled(
+                        "Page Up at the top loads earlier messages.",
+                        muted(),
+                    ));
+                    lines.push(Line::default());
+                }
+                for message in &snapshot.messages {
+                    append_message(&mut lines, message);
+                }
+            }
+            wrap(lines, width)
+        });
+        self.tail.get_or_insert_with(|| {
+            let mut lines = Vec::new();
+            if let Some(state) = snapshot {
+                if let Some(run) = state
+                    .run
+                    .as_ref()
+                    .filter(|run| !run.partial_text.is_empty())
+                {
+                    let unreconciled = run.status == "complete"
+                        && run.message_id.is_some_and(|id| {
+                            !state.messages.iter().any(|message| message.id == id)
+                        });
+                    if run.active() || unreconciled {
+                        let name = clean_inline(run.agent_name.as_deref().unwrap_or("Tormie"));
+                        let label = if unreconciled {
+                            name
+                        } else {
+                            format!("{name} · replying")
+                        };
+                        lines.push(Line::styled(label, title_style()));
+                        append_text(&mut lines, &run.partial_text);
+                        lines.push(Line::default());
+                    }
+                }
+            }
+            match send {
+                SendState::Sending(submission) | SendState::Retry(submission) => {
+                    let label = if matches!(send, SendState::Sending(_)) {
+                        "You · sending"
+                    } else {
+                        "You · send unconfirmed"
+                    };
+                    lines.push(Line::styled(label, muted()));
+                    append_text(&mut lines, &submission.text);
+                    lines.push(Line::default());
+                }
+                SendState::Ready => {}
+            }
+            if lines.is_empty() && self.history.as_ref().is_some_and(Vec::is_empty) {
+                let hint = if snapshot.is_some() {
+                    "Start the conversation below."
+                } else {
+                    "Loading the conversation…"
+                };
+                lines.push(Line::styled(hint, muted()));
+            }
+            wrap(lines, width)
+        });
+    }
+
+    fn len(&self) -> usize {
+        self.history.as_ref().map_or(0, Vec::len) + self.tail.as_ref().map_or(0, Vec::len)
+    }
+
+    fn lines(&self) -> impl Iterator<Item = &Line<'static>> {
+        self.history
+            .iter()
+            .flatten()
+            .chain(self.tail.iter().flatten())
+    }
+}
+
+fn wrap(lines: Vec<Line<'static>>, width: u16) -> Vec<Line<'static>> {
+    let width = usize::from(width);
+    let options = textwrap::Options::new(width).break_words(false);
+    let mut wrapped = Vec::new();
+    for line in lines {
+        if line.width() <= width {
+            wrapped.push(line);
+            continue;
+        }
+        // Transcript rows use a single style. Wrap before measuring or drawing the viewport.
+        let span = &line.spans[0];
+        let style = line.style.patch(span.style);
+        for row in textwrap::wrap(&span.content, &options) {
+            if Span::raw(row.as_ref()).width() <= width {
+                wrapped.push(Line::styled(row.into_owned(), style));
+                continue;
+            }
+            // An unbroken word can exceed the terminal width. Split at the same
+            // grapheme boundaries and widths that Ratatui uses to draw it.
+            let span = Span::raw(row.as_ref());
+            let mut part = String::new();
+            let mut columns = 0;
+            for grapheme in span.styled_graphemes(style) {
+                let size = Span::raw(grapheme.symbol).width();
+                if columns + size > width && !part.is_empty() {
+                    wrapped.push(Line::styled(std::mem::take(&mut part), style));
+                    columns = 0;
+                }
+                part.push_str(grapheme.symbol);
+                columns += size;
+            }
+            wrapped.push(Line::styled(part, style));
+        }
+    }
+    wrapped
 }
 
 fn failed_run(run: &Run) -> String {
@@ -223,29 +329,6 @@ fn append_text(lines: &mut Vec<Line<'static>>, text: &str) {
     lines.extend(text.split('\n').map(|line| Line::raw(line.to_owned())));
 }
 
-fn composer_lines(left: &str, right: &str) -> Vec<Line<'static>> {
-    let mut lines: Vec<_> = left
-        .split('\n')
-        .map(|line| Line::raw(line.to_owned()))
-        .collect();
-    let mut following = right.split('\n');
-    let first = following.next().unwrap_or("");
-    let first_end = first.chars().next().map_or(0, char::len_utf8);
-    let caret = if first_end == 0 {
-        " "
-    } else {
-        &first[..first_end]
-    };
-    let line = lines.last_mut().expect("split always returns one line");
-    line.spans.push(Span::styled(
-        caret.to_owned(),
-        Style::default().add_modifier(Modifier::REVERSED),
-    ));
-    line.spans.push(Span::raw(first[first_end..].to_owned()));
-    lines.extend(following.map(|line| Line::raw(line.to_owned())));
-    lines
-}
-
 pub(super) fn clean_text(text: &str) -> String {
     let mut cleaned = String::with_capacity(text.len());
     for character in text.chars() {
@@ -271,4 +354,89 @@ fn title_style() -> Style {
 
 fn muted() -> Style {
     Style::default().add_modifier(Modifier::DIM)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use uuid::Uuid;
+
+    #[test]
+    fn completed_run_text_is_visible_before_history_and_replaced_by_the_saved_message() {
+        let id = Uuid::new_v4();
+        let mut snapshot = Snapshot {
+            run: Some(
+                serde_json::from_value(json!({
+                    "id": Uuid::new_v4(), "status": "complete",
+                    "message_id": id, "partial_text": "VISIBLE REPLY"
+                }))
+                .unwrap(),
+            ),
+            ..Snapshot::default()
+        };
+        let mut transcript = Transcript::default();
+        transcript.prepare(Some(&snapshot), &SendState::Ready, 60);
+        assert_eq!(
+            transcript
+                .lines()
+                .filter(|line| line.to_string() == "VISIBLE REPLY")
+                .count(),
+            1
+        );
+        snapshot.messages.push(
+            serde_json::from_value(json!({
+                "id": id, "role": "assistant", "text": "VISIBLE REPLY",
+                "citation_sources": [{"record_id": "synthetic", "version": 1}]
+            }))
+            .unwrap(),
+        );
+        transcript.invalidate_history();
+        transcript.prepare(Some(&snapshot), &SendState::Ready, 60);
+        assert_eq!(
+            transcript
+                .lines()
+                .filter(|line| line.to_string() == "VISIBLE REPLY")
+                .count(),
+            1
+        );
+        assert!(
+            transcript
+                .lines()
+                .any(|line| line.to_string() == "Sources · synthetic v1")
+        );
+    }
+
+    #[test]
+    fn streaming_updates_reuse_wrapped_history_and_resize_reflows_it() {
+        let snapshot = Snapshot {
+            messages: vec![
+                serde_json::from_value(json!({
+                    "id": Uuid::new_v4(), "role": "user",
+                    "text": "历史消息包含中文，重复输入时只需要绘制可见部分。"
+                }))
+                .unwrap(),
+            ],
+            ..Snapshot::default()
+        };
+        let mut transcript = Transcript::default();
+        transcript.prepare(Some(&snapshot), &SendState::Ready, 60);
+        let history = transcript.history.as_ref().unwrap().as_ptr();
+        let count = transcript.len();
+        transcript.invalidate_tail();
+        transcript.prepare(Some(&snapshot), &SendState::Ready, 60);
+        assert_eq!(transcript.history.as_ref().unwrap().as_ptr(), history);
+        transcript.prepare(Some(&snapshot), &SendState::Ready, 20);
+        assert!(transcript.len() > count);
+        assert!(transcript.lines().all(|line| line.width() <= 20));
+    }
+
+    #[test]
+    fn long_words_wrap_without_splitting_emoji_clusters() {
+        let text = format!("{}\u{2060}👩‍💻\u{2060}x", "a".repeat(28));
+        let rows = wrap(vec![Line::raw(text.clone())], 30);
+        assert!(rows.iter().any(|line| line.to_string().contains("👩‍💻")));
+        assert!(rows.iter().all(|line| line.width() <= 30));
+        assert_eq!(rows.iter().map(Line::to_string).collect::<String>(), text);
+    }
 }

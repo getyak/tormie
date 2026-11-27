@@ -30,7 +30,7 @@ tormie chat --conversation-id "$id"      # Resume that conversation
 tormie chat --new                        # Create a conversation on the first send
 ```
 
-Press **Enter** to send, **Ctrl+J** to add a line break, **Page Up/Down** to browse history, and **F5** to refresh. Tormie displays the saved reply and any exact note references returned by the service. It also displays partial replies when the service provides them. **Ctrl+C** exits the terminal view. If you leave while a message is sending, reopen its conversation and check whether it was saved before sending it again.
+Press **Enter** to send, **Ctrl+J** to add a line break, **Ctrl+Z** to undo, **Page Up/Down** to browse history, and **F5** to refresh. You can start the next draft while Tormie saves the message and writes its reply. Tormie shows partial replies as the service returns them, then loads the saved message and its exact note references. If a send is unconfirmed, **F6** retries the same message. **Ctrl+C** exits the terminal view. If you leave while a message is sending, reopen its conversation and check whether it was saved before sending it again.
 
 ## Connect a local MCP host
 
