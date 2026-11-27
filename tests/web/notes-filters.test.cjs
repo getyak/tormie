@@ -38,6 +38,16 @@ for(const width of [1440,390])test(`title date, tag and literal search scopes in
  assert.equal(await cards.first().getAttribute('data-record'),records[0].id);
  assert.match(await page.locator('[data-note-filter-status]').innerText(),/2026-10-30/);
  assert.equal(await editor.evaluate(node=>node===window.keptFilterEditor),true);
+ // Existing Command-K and clear/cancel behavior must retain the date+tag scope.
+ await page.keyboard.press('Meta+k');assert.equal(await search.evaluate(node=>node===document.activeElement),true);
+ const responseFor=query=>page.waitForResponse(response=>{const url=new URL(response.url());return url.pathname.endsWith('/records')&&url.searchParams.get('q')===query&&url.searchParams.has('captured_from');});
+ let response=responseFor('Synthetic');await search.fill('Synthetic');await response;
+ response=page.waitForResponse(reply=>{const url=new URL(reply.url());return url.pathname.endsWith('/records')&&!url.searchParams.get('q')&&url.searchParams.has('captured_from');});
+ if(width===1440)await page.getByRole('button',{name:'Clear search',exact:true}).click();else await search.press('Escape');
+ await response;assert.equal(await search.inputValue(),'');assert.equal(await search.evaluate(node=>node===document.activeElement),true);
+ assert.match(await page.locator('[data-note-filter-status]').innerText(),/2026-10-30/);
+ response=responseFor('travel');await search.fill('travel');await response;
+ await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===1);
  if(process.env.TORMIE_FILTER_SCREENSHOTS){
   await page.screenshot({path:join(process.env.TORMIE_FILTER_SCREENSHOTS,`filtered-${width}-${process.env.TORMIE_TEST_BROWSER||'chromium'}.png`)});
   await trigger.click();await page.screenshot({path:join(process.env.TORMIE_FILTER_SCREENSHOTS,`active-menu-${width}-${process.env.TORMIE_TEST_BROWSER||'chromium'}.png`)});await page.keyboard.press('Escape');
