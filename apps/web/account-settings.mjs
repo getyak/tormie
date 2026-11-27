@@ -38,12 +38,13 @@ function developerTokenList(result) {
 
 /** Passwords exist only in the submitted form/request. Provider authorization
  * and native completion are host-owned. */
-export function createAccountSettings({ root, request, getIdentity, drafts, linkProvider, onNavigate = () => {}, onClose, openExternal, embedded=false, onSignOut, deviceSettings, onDeviceTools, capabilities, source }) {
+export function createAccountSettings({ root, request, getIdentity, drafts, linkProvider, onNavigate = () => {}, onClose, openExternal, embedded=false, onSignOut, deviceSettings, onDeviceTools, capabilities, source, capturePreferences }) {
   let identity = null, disposed = false, revision = 0, config = null, session = null, onboarding = null, busy = false, message = '', messageKind = '', mutation = null, storage = drafts;
   let privacy=null,privacyDraft=null,privacyLoading=false,privacyError='',privacyReviewRequired=false,deleteOpen=false,deleteError='',navigationObserver=null;
   let section='account',passwordOpen=false,guideOpen=false,loading=false,loadError='',guideReady=false;
   let active=false,basicLoad=null,basicDirty=false,privacyLoad=null,privacyVersion=0;
   const resourceVersions=new Map(),basicErrors=new Map();
+  let captureError='';
   let libraryState={enabled:null,loading:false,error:''};
   const libraryAvailable=()=>config?.capabilities?.shared_library===true||(!config&&capabilities?.shared_library===true);
   const webCapability=name=>source==='web'&&(config?.capabilities?.[name]===true||(!config&&capabilities?.[name]===true));
@@ -143,7 +144,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     if(previousCredential)previousCredential.value='';
     clearCliCodeField();clearSecrets();
     const {review,pending,message:cliMessage,error,approved}=cliDevice;
-    root.innerHTML=accountSettingsMarkup({libraryAvailable:libraryAvailable(),libraryState,developerAvailable:developerAvailable(),developerState:{available:developerTokenAvailable(),tokens:developerTokens,loading:developerLoading,pending:developerPending,issued:!!developerSecret,confirming:developerConfirmation,cliDevice:cliDeviceAvailable()?{review,pending,message:cliMessage,error,approved}:null},section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
+    root.innerHTML=accountSettingsMarkup({captureState:capturePreferences?{value:capturePreferences.read(),options:capturePreferences.choices(),error:captureError}:null,libraryAvailable:libraryAvailable(),libraryState,developerAvailable:developerAvailable(),developerState:{available:developerTokenAvailable(),tokens:developerTokens,loading:developerLoading,pending:developerPending,issued:!!developerSecret,confirming:developerConfirmation,cliDevice:cliDeviceAvailable()?{review,pending,message:cliMessage,error,approved}:null},section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
     const credentialField=root.querySelector('[data-developer-token]');
     if(credentialField)credentialField.value=developerSecret;
     const cliCodeField=root.querySelector('#as-cli-code');
@@ -155,7 +156,11 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     const navigation=root.querySelector('.as-nav'),selected=root.querySelector('#as-nav-'+section);
     navigationObserver?.disconnect();
     if(navigation&&selected){if(navScroll!==null)navigation.scrollLeft=navScroll;else revealCategory();let width=navigation.clientWidth,height=navigation.clientHeight;navigationObserver=new ResizeObserver(()=>{if(width!==navigation.clientWidth||height!==navigation.clientHeight){width=navigation.clientWidth;height=navigation.clientHeight;revealCategory();}});navigationObserver.observe(navigation);}
-    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device,libraryAvailable(),developerAvailable()).some(([id])=>id===next))return;if(next!==section){clearDeveloperSecret();clearCliDevice();}section=next;passwordOpen=false;guideOpen=false;confirmation=null;developerConfirmation=null;deleteOpen=false;deleteError='';message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});if(section==='devices')void loadDevices();if(section==='privacy')void loadPrivacy();if(section==='library')void loadLibrary();if(section==='developer')void loadDeveloperTokens();});
+    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device,libraryAvailable(),developerAvailable(),!!capturePreferences).some(([id])=>id===next))return;if(next!==section){clearDeveloperSecret();clearCliDevice();}section=next;passwordOpen=false;guideOpen=false;confirmation=null;developerConfirmation=null;deleteOpen=false;deleteError='';message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});if(section==='devices')void loadDevices();if(section==='privacy')void loadPrivacy();if(section==='library')void loadLibrary();if(section==='developer')void loadDeveloperTokens();});
+    bind('[data-capture-default]','change',(_,node)=>{
+      const value=node.value;
+      void act(async token=>{await capturePreferences.save(value);if(valid(token))status('Saved on this device.');});
+    });
     bindDeveloper();
     bindCliDevice();
     bind('[data-library-settings-retry]','click',()=>loadLibrary());
@@ -490,9 +495,13 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     });
     const progress=read('/onboarding','Getting started',()=>call('/onboarding',{},token),value=>{onboarding=value.onboarding;progressReady=true;});
     const recovery=read('guide-recovery','Guide recovery',()=>storage.read('account-settings-onboarding-request'),value=>{mutation=value;recoveryReady=true;});
+    load.capture=capturePreferences?.ready.then(
+      ()=>{if(current()&&section==='capture')renderBackground();},
+      ()=>{if(current()){captureError='Capture settings could not be read. Reload to try again.';if(section==='capture')renderBackground();}},
+    );
     // The optional resources finish independently; only the selected section's
     // identity and data are on the path to usable content.
-    load.all=Promise.all([configuration,load.session,progress,recovery]).finally(()=>{load.pending=false;});
+    load.all=Promise.all([configuration,load.session,progress,recovery,load.capture]).finally(()=>{load.pending=false;});
     return load;
   }
   async function open(detail={}) {
@@ -500,7 +509,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     const nextIdentity=workspaceIdentity(getIdentity());
     const reuse=active&&identity&&identityKey(identity)===identityKey(nextIdentity);
     if(!reuse){
-      clearTransient();clearSecrets();identity=nextIdentity;revision++;active=!!identity;basicLoad=null;
+      clearTransient();clearSecrets();identity=nextIdentity;revision++;active=!!identity;basicLoad=null;captureError='';
       privacyVersion++;privacyLoad=null;privacy=null;privacyLoading=false;privacyError='';privacyReviewRequired=false;
       if(!identity){root.replaceChildren();root.textContent='Sign in to open Account.';return;}
       libraryState={enabled:null,loading:false,error:''};
@@ -512,14 +521,14 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     }
     if(busy)return;
     const next=detail.section||section;
-    const selected=settingsSections(deviceSettings,libraryAvailable()||next==='library',source==='web'&&(developerAvailable()||next==='developer')).some(([id])=>id===next)?next:'account';
+    const selected=settingsSections(deviceSettings,libraryAvailable()||next==='library',source==='web'&&(developerAvailable()||next==='developer'),!!capturePreferences).some(([id])=>id===next)?next:'account';
     const sectionChanged=selected!==section;
     if(sectionChanged){clearSecrets();passwordOpen=false;guideOpen=false;confirmation=null;deleteOpen=false;developerConfirmation=null;clearDeveloperSecret();clearCliDevice();section=selected;message='';}
     const token=revision;
     const load=!basicLoad||detail.refresh||basicDirty||!basicLoad.pending?loadBasics(reuse&&!detail.refresh):basicLoad;
     if(!reuse||sectionChanged)render();else renderBackground();
     const sectionLoad=loadSection();
-    await Promise.all([load.session,sectionLoad]);
+    await Promise.all([load.session,sectionLoad,section==='capture'?load.capture:undefined]);
     if(!valid(token))return;
   }
   return { open, refresh: (detail={})=>open({...detail,refresh:true}), dispose() { if (disposed) return;capabilitySettings.dispose(); disposed = true; revision++; clearInterval(monitor);clearInterval(deviceMonitor);if(source==='web')window.removeEventListener('pagehide',clearPageSecret);clearTransient();clearSecrets(); root.replaceChildren(); } };

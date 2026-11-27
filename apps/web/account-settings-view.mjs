@@ -6,10 +6,10 @@ const providerName=provider=>({email:'Email',google:'Google',apple:'Apple'})[pro
 const button=(text,attributes='',kind='')=>`<button type="button" class="${kind}" ${attributes}>${text}</button>`;
 const row=(label,value='',description='',action='',descriptionAttribute='')=>`<div class="as-row"><div class="as-copy"><strong>${esc(label)}</strong>${description?`<p ${descriptionAttribute}>${esc(description)}</p>`:''}</div>${value||action?`<div class="as-control">${value?`<div class="as-value">${value}</div>`:''}${action}</div>`:''}</div>`;
 const syncMarkup=device=>row('Synchronization',`<span data-device-sync>${esc(device.syncLabel||'Status unavailable')}</span>`,Number.isFinite(device.total)?Number(device.total).toLocaleString()+(device.total===1?' note':' notes'):'',button('Sync now','data-device-sync-now'),'data-device-total')+`<p class="as-note as-error" data-device-error ${device.error?'':'hidden'}>${esc(device.error)}</p>`+button('Review '+Number(device.needsReview||0)+(device.needsReview===1?' note':' notes'),'data-device-review '+(device.needsReview?'':'hidden'));
-const description={general:'A few preferences for this Mac.',account:'Your identity and workspace, in one place.',security:'Choose how you sign in to Tormie.',privacy:'You decide what Tormie can process.',advanced:'Connection details and tools for this device.'};
+const description={capture:'Defaults for new notes in this account on this device.',general:'A few preferences for this Mac.',account:'Your identity and workspace, in one place.',security:'Choose how you sign in to Tormie.',privacy:'You decide what Tormie can process.',advanced:'Connection details and tools for this device.'};
 
-export function settingsSections(device,libraryAvailable=false,developerAvailable=false){
- return [...(device?[['general','General']]:[]),['account','Account'],['security','Security'],['devices','Devices'],['privacy','Privacy'],...(libraryAvailable?[['library','Library']]:[]),...(developerAvailable?[['developer','Developer access']]:[]),['advanced','Advanced']];
+export function settingsSections(device,libraryAvailable=false,developerAvailable=false,captureAvailable=false){
+ return [...(device?[['general','General']]:[]),['account','Account'],['security','Security'],...(captureAvailable?[['capture','Capture']]:[]),['devices','Devices'],['privacy','Privacy'],...(libraryAvailable?[['library','Library']]:[]),...(developerAvailable?[['developer','Developer access']]:[]),['advanced','Advanced']];
 }
 
 function developerWorkspace(user,canCopy){
@@ -70,8 +70,8 @@ function developerMarkup(user,{available,tokens,loading,pending,issued,confirmin
  ${confirming?`<dialog class="as-delete-dialog" data-developer-confirm aria-labelledby="as-developer-confirm-title"><h3 id="as-developer-confirm-title">Revoke this credential?</h3><p>${esc(confirming.name)} will lose its access to this workspace.</p><div class="as-form-actions">${button('Cancel','id="as-developer-cancel" data-developer-cancel')}${button('Revoke credential','data-developer-confirm-revoke','as-text-danger')}</div></dialog>`:''}`;
 }
 
-export function accountSettingsMarkup({section,user,session,config,onboarding,busy,message,messageKind,canLink,embedded,hasSignOut,device,passwordOpen,guideOpen,hasDeviceTools,identity,loading,loadError,guideReady,devicesState,privacyState,deletionState,libraryAvailable,libraryState,developerAvailable=false,developerState}){
- const sections=settingsSections(device,libraryAvailable,developerAvailable),title=sections.find(([id])=>id===section)?.[1]||(section==='developer'?'Developer access':'Account'),providers=user?.providers||[];
+export function accountSettingsMarkup({section,user,session,config,onboarding,busy,message,messageKind,canLink,embedded,hasSignOut,device,passwordOpen,guideOpen,hasDeviceTools,identity,loading,loadError,guideReady,devicesState,privacyState,deletionState,libraryAvailable,libraryState,developerAvailable=false,developerState,captureState}){
+ const sections=settingsSections(device,libraryAvailable,developerAvailable,!!captureState),title=sections.find(([id])=>id===section)?.[1]||(section==='developer'?'Developer access':'Account'),providers=user?.providers||[];
  let body='';
  if(!user&&section!=='general'&&section!=='advanced'){
   body=`<div class="as-empty">${loading?'<div class="as-loading" aria-hidden="true"><span></span><span></span></div>':''}<p>${loading?'Opening your settings…':'Account details are unavailable right now.'}</p></div>${device?syncMarkup(device):''}${hasSignOut?`<div class="as-account-footer">${button('Sign out','data-settings-signout')}</div>`:''}`;
@@ -83,6 +83,12 @@ export function accountSettingsMarkup({section,user,session,config,onboarding,bu
    ${config?.capabilities?.unified_capabilities?`<section class="as-group" aria-label="Workspace"><h3>Workspace</h3>${row('Connections & Skills','','Tools and methods available to your Agents.',button('Open','id="as-capabilities" data-capability-settings aria-label="Connections & Skills"'))}</section>`:''}
    <section class="as-group" aria-label="Getting started"><h3>Getting started</h3>${row('Your guide','',onboarding?.status==='active'?'Pick up where you left off.':'A little help, whenever you need it.',onboarding?.status==='active'?button('Continue','data-guide-continue aria-label="Continue getting started"'):button('Restart','data-guide-restart aria-label="Restart getting started" '+(!onboarding||!guideReady?'disabled':'')))}<details class="as-guide" ${guideOpen?'open':''} data-guide-details><summary>Guide options</summary><div>${onboarding?.status==='active'?button('Restart getting started','data-guide-restart '+(busy||!guideReady?'disabled':''))+button('Skip getting started','data-guide-skip '+(busy||!guideReady?'disabled':'')):''}<p class="as-note">Restarting opens the guide again. Your saved notes stay intact.</p></div></details></section>
    <footer class="as-account-footer" aria-label="Account actions">${hasSignOut?button('Sign out','data-settings-signout'):''}${button('Delete account…','id="as-delete-open" data-account-delete-open','as-text-danger')}</footer>`;
+ }else if(section==='capture'){
+  body=`<section class="as-group" aria-label="Capture defaults"><h3>After saving</h3>
+   <label class="as-field" for="as-capture-default">Default after saving<select id="as-capture-default" data-capture-default aria-describedby="as-capture-help" ${busy||captureState.error?'disabled':''}>${captureState.options.map(option=>`<option value="${esc(option.value)}" ${option.value===captureState.value?'selected':''} ${option.disabled?'disabled':''}>${esc(option.label)}</option>`).join('')}</select></label>
+   <p class="as-note" id="as-capture-help">Your original is saved first. A brief Agent reply stays separate. This preference applies to new notes for this account on this ${device?'Mac':'browser'}.</p>
+   <p class="as-note">Type @ in a note to choose an Agent for that note or select Save only. Existing explicit draft choices are kept.</p>
+   ${captureState.error?`<p class="as-note as-error" role="status">${esc(captureState.error)}</p>`:''}</section>`;
  }else if(section==='privacy'){
   body=privacyMarkup(privacyState);
  }else if(section==='devices'){
