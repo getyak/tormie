@@ -59,7 +59,7 @@ function mountDesktopApplication({root,host}){
  const layout=createSidebarLayout({getIdentity:()=>owner,defaultWidth:252});layout.attach(shell);
  const trash=createRecordTrash({request:host.request,getOwner:host.getIdentity,onDeleted:id=>notes.remove(id),onRestored:()=>notes.restored(),onError:report});
  const notesHost={...host,trash};
- const notes=createDesktopNotes({root:root.querySelector('[data-desktop-notes]'),searchRoot:root.querySelector('.desktop-notes-search'),host:notesHost,onDiscuss:source=>void open('conversation',{card:source}),onReference:source=>workspace.reference(source),onOriginal:source=>void open('records',{source}),onShare:record=>host.shareNote(record),onLibrary:record=>void navigate('library',{record}).catch(report),onAnnotate:source=>void open('annotation',{source}),onReminder:source=>void open('records',{source,reminder:true}),onWork:async(work,note)=>{if(work.scope==='local'){await capture.prepareClose();if(current())await host.inspectLocalWork?.(work);}else {
+ const notes=createDesktopNotes({root:root.querySelector('[data-desktop-notes]'),searchRoot:root.querySelector('.desktop-notes-search'),host:notesHost,onDiscuss:source=>void open('conversation',{card:source}),onAskAI:query=>void open('conversation',{askNotes:query}),onReference:source=>workspace.reference(source),onOriginal:source=>void open('records',{source}),onShare:record=>host.shareNote(record),onLibrary:record=>void navigate('library',{record}).catch(report),onAnnotate:source=>void open('annotation',{source}),onReminder:source=>void open('records',{source,reminder:true}),onWork:async(work,note)=>{if(work.scope==='local'){await capture.prepareClose();if(current())await host.inspectLocalWork?.(work);}else {
   const destination=workTarget(work);
   if(host.source==='web'){
    destination.noteResult={preview:note?.quote?.trim().slice(0,320)||null};
@@ -77,7 +77,7 @@ function mountDesktopApplication({root,host}){
  workspace=createDesktopWorkspace({request:host.request,getIdentity:host.getIdentity,drafts:host.drafts,readPastedImage:host.readPastedImage,sharing:{shareNote:host.shareNote,shareMessages:host.shareMessages,copyText:host.copyText,exportFile:host.exportFile},onSaved:(receipt,item)=>{void notes.refresh();void host.onSaved?.(receipt,item);},onQueued:()=>{},onSignOut:host.onSignOut,onMoreSettings:host.onRecovery,onBrowseTags:path=>path?tags.select(path):tags.toggle(),onNotes:()=>navigate('notes'),onContinueInConversation:detail=>open('conversation',detail),openExternal:host.openExternal,deviceSettings:host.deviceSettings,linkProvider:host.linkProvider,scheduleReminder:host.platformActions?.scheduleReminder,cancelReminder:host.platformActions?.cancelReminder,getLocation:host.platformActions?.getLocation,liveCaptions:host.liveCaptions,capabilities:host.capabilities,source:host.source,presentation:'desktop',hostNavigation:true,getCardMount:()=>shell.querySelector('[data-card-discussion-slot]'),onViewChange:view=>{if(!current())return;workspacePage=view?.mode==='page'?view.kind:null;renderPage();renderNavigation();}});
  const libraryAvailable=()=>host.capabilities?.()?.shared_library===true;
  const library=createDesktopLibrary({root:libraryRoot,request:host.request,getIdentity:host.getIdentity,share:host.shareNote,onOriginal:source=>void open('records',{source,highlightQuote:true}),onSettings:()=>void open('settings',{section:'library'}),onNotes:()=>void navigate('notes').catch(report),onChanged:()=>void notes.refresh()});
- function renderPage(){libraryRoot.hidden=page!=='library'||!!workspacePage;notesPane.hidden=page!=='notes'||!!workspacePage;pageRoot.hidden=page!=='trash'||!!workspacePage;if(notesPane.hidden)host.noteSearch?.close(false);}
+ function renderPage(){libraryRoot.hidden=page!=='library'||!!workspacePage;notesPane.hidden=page!=='notes'||!!workspacePage;pageRoot.hidden=page!=='trash'||!!workspacePage;}
  function renderNavigation(){
   if(!current())return;
   if(!nav.children.length){
@@ -121,7 +121,7 @@ function mountDesktopApplication({root,host}){
   }).join('');
   if(next!==contactMarkup){const focused=document.activeElement?.dataset.desktopAgent;contacts.innerHTML=next;contactMarkup=next;if(focused)contacts.querySelector('[data-desktop-agent="'+CSS.escape(focused)+'"]')?.focus({preventScroll:true});}
  }
- async function open(kind,detail={}){if(kind==='library')return navigate(kind,detail);closeMore();const serial=++navigationSerial;if(!current())return;try{if(kind==='agent'||kind==='conversation'&&!detail.card)await capture.prepareClose();if(!current()||serial!==navigationSerial)return;await workspace.open(kind,detail);if(current()&&serial===navigationSerial)layout.dismiss();}catch(error){if(current()&&serial===navigationSerial)report(error);}}
+ async function open(kind,detail={}){if(kind==='library')return navigate(kind,detail);closeMore();const serial=++navigationSerial;if(!current())return;try{if(kind==='agent'||kind==='conversation'&&!detail.card&&!detail.askNotes)await capture.prepareClose();if(!current()||serial!==navigationSerial)return;await workspace.open(kind,detail);if(current()&&serial===navigationSerial)layout.dismiss();}catch(error){if(current()&&serial===navigationSerial)report(error);}}
  async function navigate(next,detail={}){
   if(next==='library'&&!libraryAvailable())return;
   closeMore();
