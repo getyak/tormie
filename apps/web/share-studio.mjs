@@ -353,6 +353,31 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   $('[data-close]').onclick = dispose;
   dialog.addEventListener('cancel', event => { event.preventDefault(); dispose(); });
   dialog.addEventListener('close', dispose);
+  // A modal's backdrop targets the dialog too; padding inside its bounds does not dismiss.
+  // Wait for click so the complete gesture remains in the modal before restoring focus.
+  const onBackdrop = event => {
+    const bounds = dialog.getBoundingClientRect();
+    return event.target === dialog && (event.clientX < bounds.left || event.clientX >= bounds.right || event.clientY < bounds.top || event.clientY >= bounds.bottom);
+  };
+  let backdropPointer = null, backdropClick = false;
+  dialog.addEventListener('pointerdown', event => {
+    backdropClick = false;
+    backdropPointer = event.button === 0 && onBackdrop(event) ? event.pointerId : null;
+    if (onBackdrop(event)) event.stopPropagation();
+  }, { signal: abort.signal });
+  dialog.addEventListener('pointerup', event => {
+    backdropClick = backdropPointer === event.pointerId && onBackdrop(event);
+    backdropPointer = null;
+    if (onBackdrop(event)) event.stopPropagation();
+  }, { signal: abort.signal });
+  dialog.addEventListener('pointercancel', () => { backdropPointer = null; backdropClick = false; }, { signal: abort.signal });
+  dialog.addEventListener('click', event => {
+    const dismiss = backdropClick && event.button === 0 && onBackdrop(event);
+    backdropClick = false;
+    if (!onBackdrop(event)) return;
+    event.preventDefault(); event.stopPropagation();
+    if (dismiss) dispose();
+  }, { signal: abort.signal });
   $('.share-readable pre').textContent = documentText(sourceDocument);
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   function updateSamples() {
