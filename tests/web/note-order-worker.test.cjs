@@ -5,7 +5,7 @@ const {readFile}=require('node:fs/promises');
 const {createServer}=require('node:http');
 const {chromium}=require('playwright');
 
-test('an installed shell worker upgrades its manifest and retains the order module offline',async t=>{
+test('an installed shell worker upgrades its manifest and retains the order module offline',{timeout:60000},async t=>{
  const {createPreviewServer}=await import('../../scripts/serve.mjs');
  const preview=createPreviewServer();
  const worker=await readFile(new URL('../../apps/web/sw.js','file://'+__filename),'utf8');

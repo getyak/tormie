@@ -232,3 +232,18 @@ for(const terminal of [true,false])test(`oldest account boundary retains pending
  const panel=page.getByRole('region',{name:'Search notes',exact:true});await panel.getByRole('button',{name:/Synthetic early account note/}).waitFor();await page.waitForTimeout(500);
  assert.equal(await panel.getByRole('button',{name:/Synthetic pending device note/}).count(),terminal?1:0);assert.deepEqual(errors,[]);
 });
+
+test('oldest pending photo waits through sparse account pages until a verified boundary',async t=>{
+ let sparse=false,reads=0;
+ const early={id:'early-photo',version:1,text:'Synthetic early photo',captured_at:'2026-01-01T00:00:00Z',kind:'image',assets:[{mime_type:'image/png'}]};
+ const pending={id:'pending-photo',version:0,text:'Synthetic pending photo',createdAt:'2026-12-01T00:00:00Z',kind:'image',assets:[{mimeType:'image/png'}],pendingSync:true};
+ const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,searchPage:({route,params})=>{
+  const position=sparse?++reads:0,records=position&&position<=3?[{id:'text-'+position,version:1,text:'Synthetic text page',captured_at:'2026-01-01T00:00:00Z'}]:[early];
+  return route.fulfill({json:{records,sort_scope:params.get('sort')||'newest',next_cursor:position&&position<=3?'page-'+position:null}});
+ }});
+ state.records=[pending,...state.records];await page.evaluate(value=>window.emitSyntheticState(value),state);
+ await page.getByRole('button',{name:'Tormie, filter notes',exact:true}).click();await page.getByRole('combobox',{name:'Note order'}).selectOption('oldest');await page.keyboard.press('Meta+k');
+ const panel=page.getByRole('region',{name:'Search notes',exact:true});await panel.getByRole('button',{name:/Synthetic early photo/}).waitFor();await panel.getByRole('button',{name:'Filters',exact:true}).click();sparse=true;
+ await panel.getByRole('combobox',{name:'Note type'}).selectOption('photo');await panel.getByRole('button',{name:'More results',exact:true}).waitFor();assert.equal(reads,3);assert.equal(await panel.locator('.mac-search-hit').count(),0);
+ await panel.getByRole('button',{name:'More results',exact:true}).click();await panel.getByRole('button',{name:/Synthetic pending photo/}).waitFor();assert.match(await panel.locator('.mac-search-hit').first().textContent(),/Synthetic early photo/);assert.deepEqual(errors,[]);
+});

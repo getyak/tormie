@@ -194,7 +194,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
         }
       }
       const tail=[...loaded.values()].at(-1)?.note;
-      return [...combined.values()].filter(row=>!(remoteReady&&cursor&&range.sort==='oldest'&&pending(row.note)&&compareRecordOrder(row.note,tail,range.sort)>0)).sort((a,b)=>compareRecordOrder(a.note,b.note,range.sort));
+      return [...combined.values()].filter(row=>!(remoteReady&&cursor&&range.sort==='oldest'&&pending(row.note)&&(!tail||compareRecordOrder(row.note,tail,range.sort)>0))).sort((a,b)=>compareRecordOrder(a.note,b.note,range.sort));
     }
 
     function render() {
