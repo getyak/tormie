@@ -130,11 +130,15 @@ for(const engine of [chromium,webkit]){
   const f=await fixture(t,engine,{before:async page=>page.route('**/desktop-application-base.css',async route=>{held.release();await release.promise;await route.continue();})});
   await held.promise;await paint(f.page);
   assert.equal(await f.page.locator('[data-desktop-application]').count(),0,'unstyled workspace must not be exposed');
-  // The opening status is mounted before the desktop stylesheet request.
-  // Its container may retain the legacy workspace class during the handoff.
-  const opening=f.page.locator('#application [role="status"]:visible');
-  await opening.waitFor();
-  assert.equal(await opening.textContent(),'Opening workspace…');
+  // Inspect the painted opening while the stylesheet is still held.
+  const opening=await f.page.evaluate(()=>{
+   const status=document.querySelector('#application [role="status"]');
+   if(!status)return null;
+   const {width,height}=status.getBoundingClientRect();
+   const {display,visibility}=getComputedStyle(status);
+   return width>0&&height>0&&display!=='none'&&visibility==='visible'?status.textContent.trim():null;
+  });
+  assert.equal(opening,'Opening workspace…');
   release.release();await f.ready();assert.equal(await f.page.locator('.shell.desktop-surface').isVisible(),true);
  });
  test(`${engine.name()}: a failed imported stylesheet has a recoverable opening state`,async t=>{
