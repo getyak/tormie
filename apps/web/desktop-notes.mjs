@@ -177,7 +177,7 @@ export function createDesktopNotes({root,searchRoot,getDraftRoot=()=>null,host,o
  const macSearch=host.noteSearch,web=host.source==='web';
  searchRoot.innerHTML=macSearch ? macSearch.button() : `
   <div class="desktop-search-field">
-   ${icon('search',16)}<input type="search" aria-label="Search your records" aria-keyshortcuts="Meta+K Control+K" ${web?'maxlength="500"':''} placeholder="Search notes">
+   ${icon('search',16)}<input type="search" aria-label="Search Notes" aria-keyshortcuts="Meta+K Control+K" ${web?'maxlength="500"':''} placeholder="⌘K" title="Search Notes (⌘K)">
    <button type="button" data-clear-search aria-label="Clear search" title="Clear search" hidden>${icon('close',14)}</button>
   </div>`;
  root.innerHTML=`<section class="desktop-notes-content">
@@ -189,6 +189,8 @@ export function createDesktopNotes({root,searchRoot,getDraftRoot=()=>null,host,o
  </section>`;
  const scroller=root.querySelector('[data-desktop-feed]'),list=root.querySelector('.records-list'),continuation=root.querySelector('[data-continuation]'),clear=root.querySelector('[data-clear-scope]'),scopeLabel=root.querySelector('[data-note-scope]');
  const search=searchRoot.querySelector('input'),searchClear=searchRoot.querySelector('[data-clear-search]');
+ const searchField=searchRoot.querySelector('.desktop-search-field');
+ if(searchField)searchField.onclick=event=>{if(!event.target.closest('button'))search.focus({preventScroll:true});};
  const searchContext=root.querySelector('.desktop-search-context');
  const searchQuery=()=>web?search?.value.trim().slice(0,500):search?.value;
  function updateSearchContext({query,loading,error,pages}){

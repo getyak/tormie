@@ -7,7 +7,7 @@ test('Mac Notes opens search from its header and keeps the query while reading a
   const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true});
   state.records[0].meta={transcript:{text:'晨间海边散步'}};
   await page.evaluate(value=>window.emitSyntheticState(value),state);
-  const search=page.locator('.feed-heading, .mac-notes-heading').getByRole('button',{name:'Search notes',exact:true});
+  const search=page.locator('.feed-heading, .mac-notes-heading').getByRole('button',{name:'Search Notes',exact:true});
   await search.click();
   const panel=page.getByRole('region',{name:'Search notes',exact:true});
   const input=panel.getByRole('searchbox');
@@ -39,7 +39,7 @@ test('Account search merges cache with cloud results, applies filters and falls 
   state.records[0].kind='image';
   state.records[0].captured_at=today;
   await page.evaluate(value=>window.emitSyntheticState(value),state);
-  const search=page.locator('.feed-heading').getByRole('button',{name:'Search notes',exact:true});
+  const search=page.locator('.feed-heading').getByRole('button',{name:'Search Notes',exact:true});
   await search.click();
   const panel=page.getByRole('region',{name:'Search notes',exact:true});
   const input=panel.getByRole('searchbox');
@@ -96,7 +96,7 @@ for (const desktop of [false,true]) {
     await input.press('Escape');
     await panel.waitFor({state:'detached'});
     assert.deepEqual(await editor.evaluate(n=>[n===document.activeElement,n===window.keptEdit,n.selectionStart,n.selectionEnd,n.selectionDirection]),[true,true,10,15,'backward']);
-    await page.getByRole('button',{name:'Search notes',exact:true}).click();
+    await page.getByRole('button',{name:'Search Notes',exact:true}).click();
     await input.waitFor();
     await editor.click();
     await page.keyboard.press('End');
@@ -114,7 +114,7 @@ test('Short Mac window leaves the editor usable with AI and search results open'
   await page.locator('#record-work-completed').click();
   const capture=page.getByRole('textbox',{name:'New record',exact:true});
   await capture.fill('Synthetic unsent capture');
-  await page.getByRole('button',{name:'Search notes',exact:true}).click();
+  await page.getByRole('button',{name:'Search Notes',exact:true}).click();
   const panel=page.getByRole('region',{name:'Search notes',exact:true});
   await panel.getByRole('searchbox').fill('synthetic');
   await panel.getByRole('button',{name:/ordinary synthetic note/}).waitFor();
@@ -130,7 +130,7 @@ test('Short Mac window leaves the editor usable with AI and search results open'
   assert.equal(await page.locator('.inspector').isVisible(),true);
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('tormie-window-state',{detail:{compact:true,pinned:false}})));
   await panel.waitFor({state:'detached'});
-  assert.equal(await page.getByRole('button',{name:'Search notes',exact:true}).isVisible(),false);
+  assert.equal(await page.getByRole('button',{name:'Search Notes',exact:true}).isVisible(),false);
   assert.equal(await page.locator('.inspector').isVisible(),false);
   assert.match(await capture.innerText(),/continues$/);
   assert.deepEqual(errors,[]);

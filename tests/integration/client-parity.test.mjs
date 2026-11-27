@@ -101,7 +101,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       })));
       assert.deepEqual(await ownership(web),await ownership(mac),width+'px shared Notes appearance');
       await web.locator('.feed-heading .desktop-search-field').waitFor();
-      await mac.locator('.feed-heading').getByRole('button',{name:'Search notes',exact:true}).waitFor();
+      await mac.locator('.feed-heading').getByRole('button',{name:'Search Notes',exact:true}).waitFor();
     }
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
   });
@@ -286,7 +286,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   });
   await step('Mac search opens the same original from both Notes headers',async()=>{
     const find = async heading=>{
-      await mac.locator(heading).getByRole('button',{name:'Search notes',exact:true}).click();
+      await mac.locator(heading).getByRole('button',{name:'Search Notes',exact:true}).click();
       const search = mac.getByRole('region',{name:'Search notes',exact:true});
       const query = search.getByRole('searchbox');
       await query.fill('Mac v2');
