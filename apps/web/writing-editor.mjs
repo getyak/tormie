@@ -243,6 +243,12 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
             input: () => notify(current),
             after: () => {
               if (!owned(current)) return;
+              // A delayed undo snapshot keeps its caret marker, but must not
+              // focus a blurred editor after the user moved to another field.
+              const undo = current.live.vditor?.undo, addCaret = undo?.addCaret;
+              if (typeof addCaret === 'function') undo.addCaret = function(editor, restoreSelection = false) {
+                return addCaret.call(this, editor, restoreSelection && editable(current)?.contains(current.host.ownerDocument.activeElement));
+              };
               // Keep the source authoritative until its IME candidate is committed.
               current.initialized = true; activateLive(current);
             }
