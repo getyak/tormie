@@ -25,7 +25,6 @@ if (!output || extra.length) {
 }
 const destination = resolve(output);
 await mkdir(destination, {recursive: true});
-const stage = await mkdtemp(join(destination, '.cli-stage-'));
 const {tormiePlatforms: releaseTargets} = JSON.parse(await readFile(join(root, source, 'package.json'), 'utf8'));
 if (!Array.isArray(releaseTargets) || releaseTargets.length === 0
     || new Set(releaseTargets).size !== releaseTargets.length
@@ -33,6 +32,7 @@ if (!Array.isArray(releaseTargets) || releaseTargets.length === 0
   throw new Error('The package must declare its release platforms.');
 }
 const targets = nativeDirectory ? releaseTargets : [`${process.platform}-${process.arch}`];
+const stage = await mkdtemp(join(destination, '.cli-stage-'));
 try {
   const {metafile} = await build({
     absWorkingDir: root,
