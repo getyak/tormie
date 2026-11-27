@@ -1064,4 +1064,4 @@
   .desktop-note-filters :is(button,input) { min-height:40px; }
 }
 
-.desktop-save-context:has([data-note-saved-status][hidden]):has([data-view-new-note][hidden]) { display:none; }
+:is(#app,#application).common-desktop-root .desktop-save-context:has([data-note-saved-status][hidden]):has([data-view-new-note][hidden]) { display:none; }
