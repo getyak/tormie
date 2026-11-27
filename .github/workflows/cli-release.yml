@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   candidate:
-    if: github.repository == 'getyak/tormie' && github.ref == 'refs/heads/main'
+    if: github.repository == 'getyak/tormie' && github.ref == 'refs/heads/main' && vars.NPM_CLI_BETA_AUTOMATION == 'enabled'
     uses: ./.github/workflows/cli-candidate.yml
 
   publish:
