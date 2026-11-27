@@ -45,6 +45,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum RootCommand {
+    /// Open an interactive terminal conversation with Tormie Agent.
+    #[command(visible_alias = "tui")]
+    Chat(crate::chat::ChatArgs),
     /// Sign in to Tormie, inspect the terminal grant, or revoke it.
     Auth {
         #[command(subcommand)]
@@ -310,6 +313,11 @@ fn mcp_config() -> Result<(), Failure> {
 pub(crate) fn discovery() -> Value {
     let mut commands = knowledge::catalog();
     for (command, effect, scopes) in [
+        (
+            "chat",
+            "interactive_provider_run",
+            &["agent:run", "messages:write", "messages:read"][..],
+        ),
         ("notes create", "write", &["records:write"][..]),
         ("notes import", "preview_or_write", &["records:write"][..]),
         ("notes list", "read", &["records:read"][..]),
@@ -467,6 +475,7 @@ impl Cli {
             token_stdin: self.token_stdin,
         };
         match self.command {
+            Some(RootCommand::Chat(args)) => args.execute(connection, self.json),
             Some(RootCommand::Auth { command }) => command.execute(connection),
             Some(RootCommand::Notes { command }) => match command {
                 NoteCommand::Create(args) => args.execute(connection),

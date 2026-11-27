@@ -1,6 +1,7 @@
 mod api;
 mod auth;
 mod batch;
+mod chat;
 mod cli;
 mod data_tools;
 mod error;

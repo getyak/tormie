@@ -103,12 +103,7 @@ impl ConversationsCommand {
                 history(api, "tormie_conversations_read", arguments)
             }
             Self::Create { title, key } => {
-                api.check_scope("messages:write")?;
-                let body = match title.filter(|value| !value.is_empty()) {
-                    Some(title) => json!({"title": title}),
-                    None => json!({}),
-                };
-                api.post("/conversations", &body, Some(&key.into_key()))
+                create_conversation(api, title.as_deref(), &key.into_key())
             }
         }
     }
@@ -121,16 +116,7 @@ impl MessagesCommand {
                 conversation_id,
                 cursor,
                 limit,
-            } => {
-                api.check_scope("messages:read")?;
-                let id = conversation_id.to_string();
-                let limit = limit.to_string();
-                let mut query = vec![("conversation_id", id.as_str()), ("limit", limit.as_str())];
-                if let Some(cursor) = cursor.as_deref() {
-                    query.push(("cursor", cursor));
-                }
-                api.get("/messages", &query)
-            }
+            } => message_page(api, conversation_id, limit, cursor.as_deref()),
             Self::Create {
                 text,
                 conversation_id,
@@ -148,6 +134,35 @@ impl MessagesCommand {
             }
         }
     }
+}
+
+pub(crate) fn create_conversation(
+    api: &Api,
+    title: Option<&str>,
+    key: &str,
+) -> Result<Value, Failure> {
+    api.check_scope("messages:write")?;
+    let body = match title.filter(|value| !value.is_empty()) {
+        Some(title) => json!({"title": title}),
+        None => json!({}),
+    };
+    api.post("/conversations", &body, Some(key))
+}
+
+pub(crate) fn message_page(
+    api: &Api,
+    conversation_id: Uuid,
+    limit: u8,
+    cursor: Option<&str>,
+) -> Result<Value, Failure> {
+    api.check_scope("messages:read")?;
+    let id = conversation_id.to_string();
+    let limit = limit.to_string();
+    let mut query = vec![("conversation_id", id.as_str()), ("limit", limit.as_str())];
+    if let Some(cursor) = cursor {
+        query.push(("cursor", cursor));
+    }
+    api.get("/messages", &query)
 }
 
 impl HistoryPage {

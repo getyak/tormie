@@ -15,6 +15,19 @@ tormie schema read
 
 Pipe a selected search result's `read_args` as JSON into `tormie read --input-stdin`. Cite the returned record ID and version, and distinguish the original from the transcript. Continue from the returned cursor or read reference when the response is partial. Commands emit JSON on stdout and actionable errors on stderr.
 
+## Chat with Tormie Agent
+
+Open the terminal UI with `tormie chat` or `tormie tui`. It uses your workspace's Tormie Agent and stores turns in the shared conversation. Your account needs AI processing consent and a grant with `agent:run`, `messages:read` and `messages:write`. Conversations containing protected sources can require additional read scopes. Use `tormie agent status` to check the current grant.
+
+```sh
+tormie chat                              # Open the primary conversation
+tormie conversations list                # Find a saved conversation ID
+tormie chat --conversation-id "$id"      # Resume that conversation
+tormie chat --new                        # Create a conversation on the first send
+```
+
+Press **Enter** to send, **Ctrl+J** to add a line break, **Page Up/Down** to browse history, and **F5** to refresh. Tormie displays the saved reply and any exact note references returned by the service. It also displays partial replies when the service provides them. **Ctrl+C** exits the terminal view. If you leave while a message is sending, reopen its conversation and check whether it was saved before sending it again.
+
 ## Connect a local MCP host
 
 Run `tormie mcp config` for the local executable and arguments. Configure the host to launch that process and inject its own token and expected UUID through the host's secret mechanism. Call `tormie_workspace_status`, then use the advertised search and exact read tools. The host may retain or send retrieved content according to its own settings.
