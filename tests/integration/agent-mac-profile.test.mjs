@@ -7,8 +7,8 @@ import {join} from 'node:path';
 import {createApplication} from '../../server/http.mjs';
 import {configuration} from '../../server/config.mjs';
 import {TormieClient} from '../../packages/cli/client.mjs';
-import {runCli} from '../../packages/cli/index.mjs';
-import {CliError} from '../../packages/cli/catalog.mjs';
+import {runCli} from '../fixtures/cli-before-rust/index.mjs';
+import {CliError} from '../fixtures/cli-before-rust/catalog.mjs';
 async function fixture(t){
  const root=await mkdtemp(join(tmpdir(),'tormie-cli-mac-profile-'));
  const app=createApplication({config:configuration({TORMIE_DATA_DIR:root})});const server=createServer(app.handle);await new Promise(r=>server.listen(0,'127.0.0.1',r));
@@ -17,7 +17,7 @@ async function fixture(t){
  let value=null,failSave=false;
  const vault={read:async()=>value,save:async v=>{if(failSave&&v.state==='connected')throw Error('Synthetic Keychain failure');value=structuredClone(v);},clear:async()=>{value=null;}};
  const appAccount={origin,user,token:session.token,expiresAt:session.expires_at,verifiedEmail:user.email};
- const {MacProfile}=await import('../../packages/cli/mac-profile.mjs');
+ const {MacProfile}=await import('../fixtures/cli-before-rust/mac-profile.mjs');
  const profile=new MacProfile({vault,lockPath:join(root,'profile.lock'),readApp:async()=>appAccount});
  return {app,user,origin,session,vault,profile,appAccount,failSave:()=>{failSave=true;},stored:()=>value};
 }

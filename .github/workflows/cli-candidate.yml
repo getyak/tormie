@@ -2,6 +2,9 @@ name: CLI candidate
 
 on:
   workflow_call:
+    outputs:
+      native_version:
+        value: ${{ jobs.package.outputs.native_version }}
   workflow_dispatch:
   push:
     tags:
@@ -11,11 +14,69 @@ permissions:
   contents: read
 
 jobs:
-  package:
+  native:
+    name: Build and test ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15]
-    runs-on: ${{ matrix.os }}
+        include:
+          - platform: darwin-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+          - platform: darwin-x64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - platform: linux-arm64
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - platform: linux-x64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - name: Build and test the locked Rust CLI
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/cli-build
+          BINARIES_DIRECTORY: ${{ runner.temp }}/cli-native
+        run: |
+          set -euo pipefail
+          toolchain="1.98.1-$TARGET"
+          manifest=packages/cli-rs/Cargo.toml
+          rustup toolchain install "$toolchain" --profile minimal
+          cargo +"$toolchain" test --locked --manifest-path "$manifest" --target "$TARGET"
+          cargo +"$toolchain" build --locked --release --manifest-path "$manifest" --target "$TARGET"
+          suffix=''
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            suffix=.exe
+            CARGO_TARGET_DIR="$(cygpath -u "$CARGO_TARGET_DIR")"
+            BINARIES_DIRECTORY="$(cygpath -u "$BINARIES_DIRECTORY")"
+          fi
+          native="$CARGO_TARGET_DIR/$TARGET/release/tormie-native$suffix"
+          version="$(tr -d '\r' < "$manifest" | sed -n 's/^version = "\([^"]*\)"$/\1/p')"
+          test -n "$version"
+          test "$("$native" --version | tr -d '\r')" = "tormie $version"
+          "$native" doctor --json
+          "$native" help --json > /dev/null
+          mkdir -p "$BINARIES_DIRECTORY/$PLATFORM"
+          cp "$native" "$BINARIES_DIRECTORY/$PLATFORM/tormie$suffix"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tormie-cli-native-${{ matrix.platform }}
+          path: ${{ runner.temp }}/cli-native/
+          retention-days: 3
+          if-no-files-found: error
+
+  package:
+    needs: native
+    runs-on: ubuntu-latest
+    outputs:
+      native_version: ${{ steps.versions.outputs.native_version }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
@@ -24,20 +85,28 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - if: runner.os == 'Linux'
-        run: npm run check
-      - name: Verify release tag
+      - run: npm run check
+      - name: Verify release tag and record the native version
+        id: versions
         shell: bash
         run: |
           version="$(node -p 'require("./packages/public-cli/package.json").version')"
           if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "cli-v$version" ]]; then
             exit 1
           fi
+          native_version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' packages/cli-rs/Cargo.toml)"
+          test -n "$native_version"
+          printf 'native_version=%s\n' "$native_version" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: tormie-cli-native-*
+          path: ${{ runner.temp }}/cli-native
+          merge-multiple: true
       - name: Verify clean installation, exact reads and revocation
         shell: bash
-        run: bash scripts/verify-public-cli-candidate.sh "$RUNNER_TEMP/cli-candidate"
+        run: bash scripts/verify-public-cli-candidate.sh "$RUNNER_TEMP/cli-candidate" "$RUNNER_TEMP/cli-native"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: tormie-cli-candidate-${{ matrix.os }}
+          name: tormie-cli-candidate-release
           path: ${{ runner.temp }}/cli-candidate/package
           if-no-files-found: error
