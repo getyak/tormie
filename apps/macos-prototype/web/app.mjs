@@ -338,6 +338,8 @@ function macNoteSearch() {
       async localPage(filter,cursor,signal) {
         const params = new URLSearchParams({q:filter.query,tag:filter.tag,kind:filter.kind});
         if (filter.cutoff!==null) params.set('cutoff',String(filter.cutoff));
+        if(filter.from)params.set('captured_from',filter.from);
+        if(filter.before)params.set('captured_before',filter.before);
         if (cursor) {
           const {offset,revision} = JSON.parse(cursor);
           params.set('offset',String(offset));
@@ -349,6 +351,8 @@ function macNoteSearch() {
       },
       async remotePage(filter,cursor,signal) {
         const params = new URLSearchParams({q:filter.query,tag:filter.tag,limit:'60'});
+        if(filter.from)params.set('captured_from',filter.from);
+        if(filter.before)params.set('captured_before',filter.before);
         if (cursor) params.set('cursor',cursor);
         return accountWorkspace().voiceRequest('/records?'+params,{signal});
       },
@@ -1071,7 +1075,7 @@ function render() {
   if(app.state?.account?.status==='signed_in'&&app.state.account.capabilities?.desktop_application&&!localDesktop){
     const owner=cardOwner();
     if(commonDesktopOwner!==owner){commonDesktop?.dispose();commonDesktop=null;commonDesktopOwner=owner;}
-    if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),noteSearch:{button:macSearchButton,open:options=>macNoteSearch().open({...options,account:true}),close:focus=>noteSearch?.close(focus)},onError:error=>toast(error.message),
+    if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),noteSearch:{button:macSearchButton,open:options=>macNoteSearch().open({...options,account:true}),close:focus=>noteSearch?.close(focus),setCaptureRange:range=>noteSearch?.setCaptureRange(range)},onError:error=>toast(error.message),
       onLocalWorkspace:({agentID}={})=>{
         if(agentID&&!agent(agentID))throw new Error('This Agent is unavailable on this Mac.');
         localDesktop=true;commonDesktop?.dispose();commonDesktop=null;
