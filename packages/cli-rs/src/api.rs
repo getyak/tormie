@@ -402,6 +402,10 @@ impl Api {
             .is_some_and(|granted| granted.iter().any(|value| value == scope))
     }
 
+    pub fn uses_interactive_session(&self) -> bool {
+        self.scopes.is_none()
+    }
+
     pub fn emit_notice(&self) {
         if let Some(notice) = &self.notice {
             let _ = writeln!(std::io::stderr().lock(), "{notice}");
@@ -433,11 +437,20 @@ impl Api {
     }
 
     pub fn post(&self, path: &str, body: &Value, key: Option<&str>) -> Result<Value, Failure> {
-        self.write(Method::POST, path, Some(body), key)
+        self.write(Method::POST, path, Some(body), key, None)
+    }
+
+    pub fn post_agent_message(
+        &self,
+        body: &Value,
+        key: &str,
+        tools: Option<&str>,
+    ) -> Result<Value, Failure> {
+        self.write(Method::POST, "/agent/run", Some(body), Some(key), tools)
     }
 
     pub fn patch(&self, path: &str, body: &Value, key: &str) -> Result<Value, Failure> {
-        self.write(Method::PATCH, path, Some(body), Some(key))
+        self.write(Method::PATCH, path, Some(body), Some(key), None)
     }
 
     pub fn delete(
@@ -446,7 +459,7 @@ impl Api {
         body: Option<&Value>,
         key: Option<&str>,
     ) -> Result<Value, Failure> {
-        self.write(Method::DELETE, path, body, key)
+        self.write(Method::DELETE, path, body, key, None)
     }
 
     pub fn download(&self, path: &str) -> Result<Response, Failure> {
@@ -485,12 +498,16 @@ impl Api {
         path: &str,
         body: Option<&Value>,
         key: Option<&str>,
+        chat_tools: Option<&str>,
     ) -> Result<Value, Failure> {
         let key = key
             .map(str::to_owned)
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         crate::batch::key(&key)?;
         let mut request = self.request(method, path)?.header("Idempotency-Key", key);
+        if let Some(mode) = chat_tools {
+            request = request.header("X-Tormie-Chat-Tools", mode);
+        }
         if let Some(body) = body {
             request = request.json(body);
         }

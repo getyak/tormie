@@ -9,8 +9,13 @@ const size = messages => Buffer.byteLength(JSON.stringify(messages), 'utf8') + m
 const bounded = (text, bytes) => { let value = String(text); while (Buffer.byteLength(value, 'utf8') > bytes) value = value.slice(0, Math.floor(value.length * 0.85)); return value; };
 
 // Byte-based upper bounds are deliberately conservative across Latin/CJK/emoji tokenization.
-export function compileContext({ messages = [], sources = [], budget = 36000, brief = false, referencedFeedback = null, priorSummary = null, imageRecordIDs = [], agentSpace = null, reactionActions = null, onboardingContext = null, toolsAvailable = false, toolDiscovery = 'search', noteGrounded = false, responderID = 'tormie', mode = brief ? 'feedback' : 'conversation', anchor = null }) {
+export function compileContext({ messages = [], sources = [], budget = 36000, brief = false, referencedFeedback = null, priorSummary = null, imageRecordIDs = [], agentSpace = null, reactionActions = null, onboardingContext = null, toolsAvailable = false, toolDiscovery = 'search', noteGrounded = false, responderID = 'tormie', currentMessageID = null, mode = brief ? 'feedback' : 'conversation', anchor = null }) {
   if (!Number.isInteger(budget) || budget < 2000) fail(400, 'context_budget', 'Context budget is too small.');
+  // A scheduled answer can share the triggering user's causal sequence.
+  // Put the exact user turn last so model admission and later trimming retain it.
+  const trigger=messages.findIndex(message=>message.role==='user'&&message.id===currentMessageID);
+  if(trigger>=0 && trigger!==messages.length-1)
+    messages=[...messages.slice(0,trigger),...messages.slice(trigger+1),messages[trigger]];
   const projectSource = (source, count) => ({ record_id: source.record_id, version: source.version,
     coordinate: source.coordinate === 'derived_transcript' ? 'derived_transcript' : 'original_text',
     ...(source.kind && source.kind !== 'text' ? { kind: source.kind, media_content: imageRecordIDs.includes(source.record_id) ? 'This current photo is provided as actual user image content. Other media are unavailable unless explicitly supplied.' : 'Original media bytes/pixels are not available. Only the supplied text or derived transcript may be read.' } : {}),
@@ -103,5 +108,7 @@ export function compileContext({ messages = [], sources = [], budget = 36000, br
     ...recent.flatMap((turn,i)=>result.includes(turn)?[messages[messages.length-recent.length+i].id]:[]),
     ...(priorSummary?.excerpt_offsets||[]).filter(entry=>entry.start<visibleSummaryLength).map(entry=>entry.id)
   ];
-  return { admitted_history_ids:admittedHistoryIDs, historical_sources:result.includes(historicalEnvelope)?historical:[], historical_citation_sources:result.includes(historicalEnvelope)?historicalCitations:[], reaction_message_ids:[...new Set(reactions.map(action=>action.message_id))], memory_manifest:space?.memory_manifest || [], memory_sources:space?.memory_sources || [], messages: result, input_bytes: size(result), token_upper_bound: size(result), summary, summarized_message_ids: [...new Set([...(priorSummary?.message_ids || []), ...older.map(x => x.id).filter(Boolean)])], retained_turns: recent.filter(turn=>result.includes(turn)).length };
+  const optional_messages=[...recent.slice(0,-1),reactionEnvelope,priorEnvelope,olderEnvelope,historicalEnvelope]
+    .filter(message=>result.includes(message));
+  return { admitted_history_ids:admittedHistoryIDs, optional_messages, historical_sources:result.includes(historicalEnvelope)?historical:[], historical_citation_sources:result.includes(historicalEnvelope)?historicalCitations:[], reaction_message_ids:[...new Set(reactions.map(action=>action.message_id))], memory_manifest:space?.memory_manifest || [], memory_sources:space?.memory_sources || [], messages: result, input_bytes: size(result), token_upper_bound: size(result), summary, summarized_message_ids: [...new Set([...(priorSummary?.message_ids || []), ...older.map(x => x.id).filter(Boolean)])], retained_turns: recent.filter(turn=>result.includes(turn)).length };
 }

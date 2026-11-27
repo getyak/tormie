@@ -116,7 +116,7 @@ impl MessagesCommand {
                 conversation_id,
                 cursor,
                 limit,
-            } => message_page(api, conversation_id, limit, cursor.as_deref()),
+            } => message_page(api, conversation_id, limit, cursor.as_deref(), false),
             Self::Create {
                 text,
                 conversation_id,
@@ -154,6 +154,7 @@ pub(crate) fn message_page(
     conversation_id: Uuid,
     limit: u8,
     cursor: Option<&str>,
+    include_runs: bool,
 ) -> Result<Value, Failure> {
     api.check_scope("messages:read")?;
     let id = conversation_id.to_string();
@@ -161,6 +162,9 @@ pub(crate) fn message_page(
     let mut query = vec![("conversation_id", id.as_str()), ("limit", limit.as_str())];
     if let Some(cursor) = cursor {
         query.push(("cursor", cursor));
+    }
+    if include_runs {
+        query.push(("include_runs", "true"));
     }
     api.get("/messages", &query)
 }

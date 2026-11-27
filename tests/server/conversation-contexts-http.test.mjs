@@ -573,4 +573,9 @@ test('the account Run delivers a Main answer based on an explicit card handoff',
  assert.match(JSON.stringify(outgoing[1].messages),/SYNTHETIC_EXACT_HANDOFF_EVIDENCE/);
  assert.equal(result.partial_text,'Synthetic Main result.');
  assert.equal(result.grounding.state,'verified_sources');
+ const followup=await request('/messages','POST',{text:'Continue the Main answer.',conversation_id:main,reply_to_message_id:result.message_id});
+ assert.equal(followup.status,201,JSON.stringify(followup.error));
+ const continued=await wait(followup.run);
+ assert.equal(continued.status,'complete',JSON.stringify(continued.error));
+ assert.match(JSON.stringify(outgoing[2].messages),/Synthetic Main result/);
 });

@@ -21,6 +21,26 @@ OpenClaw and Pi expose session and run controls next to the conversation compose
 
 Commands are single-line inputs. Unknown command names stay in the composer. Type `//exit` to send the literal text `/exit`. Multiline input beginning with a slash is sent as conversation text. Opening a saved conversation reads it before changing the current view. An active run or an unconfirmed send stays attached to the current conversation until resolved. Text typed while leaving a conversation without a saved ID is held in one unpublished draft slot. The next `/new` restores it for editing.
 
+## Tool-enabled conversations and long runs
+
+`tormie chat --tools` opts in to tools. With a scoped chat grant, Tormie loads only granted note, history and Library reads. With the namespace loader enabled, scoped Memory recall is also available. It requires messages read/write, record read, Space read and Agent run scopes. A history read configured to Ask waits for review in the interactive workspace. With an explicitly supplied interactive session, the terminal uses the same reviewed tool workflow as the Web conversation. Review and approve the exact action in Tormie, then the terminal continues polling the same Run.
+
+Terminal read runs allow up to 24 provider rounds and 16 tool calls by default. `TORMIE_TOOL_MAX_ROUNDS` and `TORMIE_TOOL_MAX_CALLS` set explicit service-wide limits. Input-byte and execution-time limits still apply. When schemas grow, optional conversation history yields to the triggering user message, exact evidence and tool result pairs. Prior provenance remains subject to current access checks during continuation and before publication.
+
+Leaving the terminal preserves an admitted Run. Reopening the conversation restores authorized active Runs. The terminal retries transient polling failures with backoff. F5 reconciles status from the saved conversation when polling is unavailable. Unconfirmed sends stay in the running terminal process with their original idempotency key.
+
+## Acceptance coverage
+
+| Area | Evidence |
+| --- | --- |
+| Terminal controls | Rust tests cover command parsing, held drafts, stable retry keys, conversation switches, keyboard repeat, Unicode and transcript updates. |
+| Long read | The actual CLI in a pseudo-terminal sends, exits, reopens and polls the same Run, tolerates a transient status failure, reads an exact version sixteen times, publishes the cited answer and cancels another run. |
+| Reviewed action | The interactive terminal publishes a request for an exact public URL. An interactive reviewer approves it, one fetch runs, and the terminal renders the result. The scoped credential cannot approve it. |
+| Revocation and recovery | Service tests cover revoked suspended approvals, withheld late results, trimmed history, exact card handoff continuation and preserved current user input. |
+| Environment | The provider, notes, grants and workspace in these acceptance tests are synthetic. The PTY tests use the rebuilt Rust binary. Real-provider quality and native UI remain separate. |
+
+Run the PTY cases by setting `TORMIE_CHAT_SMOKE_BIN` to the absolute path of the built Rust binary and running `node --test tests/server/terminal-chat.test.mjs`. The PTY helper requires Python 3 on macOS or Linux.
+
 ## Further patterns to evaluate
 
 | Pattern | Tormie requirement |

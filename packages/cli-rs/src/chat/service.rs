@@ -42,6 +42,7 @@ pub(super) enum Update {
     Run(Run),
     SendFailed(Failure),
     ReadFailed(Failure),
+    PollFailed(Failure, bool),
     Listed(Vec<Conversation>),
     Switched(Snapshot),
     CommandDone(Snapshot),
@@ -134,6 +135,8 @@ struct ChatService {
     next_cursor: Option<String>,
     new_key: Uuid,
     poll_paused: bool,
+    poll_failures: u8,
+    tool_mode: Option<&'static str>,
 }
 
 pub(super) fn serve(
@@ -177,6 +180,7 @@ pub(super) fn serve(
             }
             Ok(Request::Refresh) => {
                 chat.poll_paused = false;
+                chat.poll_failures = 0;
                 interval = FIRST_POLL;
                 let result = chat.refresh(None);
                 next_poll = Instant::now() + interval;
@@ -223,7 +227,11 @@ pub(super) fn serve(
                         Ok(())
                     }
                 }
-                Err(error) => updates.send(Update::ReadFailed(error)),
+                Err(error) => {
+                    interval = (interval * 2).clamp(IDLE_POLL, Duration::from_secs(8));
+                    next_poll = Instant::now() + interval;
+                    updates.send(Update::PollFailed(error, !chat.poll_paused))
+                }
             },
             Err(RecvTimeoutError::Disconnected) => return,
         };
@@ -279,10 +287,11 @@ fn read_update(
 impl ChatService {
     fn open(connection: Connection, args: ChatArgs) -> Result<Self, Failure> {
         let api = connection.connect_for_chat()?;
+        let interactive = api.uses_interactive_session();
         let missing: Vec<_> = crate::mac_account::CHAT_SCOPES
             .iter()
             .copied()
-            .filter(|scope| !api.has_scope(scope))
+            .filter(|scope| api.check_scope(scope).is_err())
             .collect();
         if !missing.is_empty() {
             let mut error = Failure::operational(
@@ -300,6 +309,25 @@ impl ChatService {
             );
             return Err(error);
         }
+        let tool_mode = if args.tools {
+            let (capability, mode) = if interactive {
+                ("chat_tools", "1")
+            } else {
+                api.check_scope("records:read")?;
+                api.check_scope("space:read")?;
+                ("terminal_read_tools", "read")
+            };
+            if api.get("/config", &[])?["capabilities"][capability] != true {
+                return Err(Failure::operational(
+                    "terminal_tools_unavailable",
+                    409,
+                    "Use a service advertising chat tools, or open a plain chat.",
+                ));
+            }
+            Some(mode)
+        } else {
+            None
+        };
         let conversation = if let Some(id) = args.conversation_id {
             Some(Conversation { id, title: None })
         } else if args.new {
@@ -318,6 +346,8 @@ impl ChatService {
             next_cursor: None,
             new_key: Uuid::new_v4(),
             poll_paused: false,
+            poll_failures: 0,
+            tool_mode,
         };
         chat.refresh(None)?;
         Ok(chat)
@@ -348,11 +378,12 @@ impl ChatService {
             .conversation
             .as_ref()
             .map(|conversation| conversation.id);
-        let response = send_agent_message(&self.api, text, id, &key.to_string())?;
+        let response = send_agent_message(&self.api, text, id, &key.to_string(), self.tool_mode)?;
         let sent: SendResponse = decode(response)?;
         merge_messages(&mut self.state.messages, vec![sent.message], false);
         self.state.run = Some(sent.run);
         self.poll_paused = false;
+        self.poll_failures = 0;
         Ok(())
     }
 
@@ -389,7 +420,7 @@ impl ChatService {
         let page = conversation
             .as_ref()
             .map(|conversation| {
-                message_page(&self.api, conversation.id, PAGE_SIZE, None)
+                message_page(&self.api, conversation.id, PAGE_SIZE, None, true)
                     .and_then(decode::<MessagePage>)
             })
             .transpose()?;
@@ -402,6 +433,7 @@ impl ChatService {
         self.next_cursor = None;
         self.new_key = Uuid::new_v4();
         self.poll_paused = false;
+        self.poll_failures = 0;
         if let Some(page) = page {
             self.apply_page(page, false);
         }
@@ -450,8 +482,13 @@ impl ChatService {
         let Some(conversation) = self.state.conversation.as_ref() else {
             return Ok(());
         };
-        let page: MessagePage =
-            decode(message_page(&self.api, conversation.id, PAGE_SIZE, cursor)?)?;
+        let page: MessagePage = decode(message_page(
+            &self.api,
+            conversation.id,
+            PAGE_SIZE,
+            cursor,
+            true,
+        )?)?;
         self.apply_page(page, cursor.is_some());
         Ok(())
     }
@@ -465,12 +502,17 @@ impl ChatService {
         }
         merge_messages(&mut self.state.messages, page.messages, older);
         self.state.older = self.next_cursor.is_some() && self.state.messages.len() < MAX_MESSAGES;
-        if !older && !self.state.run.as_ref().is_some_and(Run::active) {
-            self.state.run = page
-                .runs
-                .into_iter()
-                .find(Run::active)
-                .or(self.state.run.take());
+        if !older {
+            let previous = self.state.run.take();
+            let tracked = previous
+                .as_ref()
+                .and_then(|run| page.runs.iter().find(|candidate| candidate.id == run.id));
+            self.state.run = tracked
+                .filter(|run| run.active())
+                .or_else(|| page.runs.iter().find(|run| run.active()))
+                .or(tracked)
+                .cloned()
+                .or(previous);
         }
     }
 
@@ -482,11 +524,13 @@ impl ChatService {
         let run = match result {
             Ok(result) => result.run,
             Err(error) => {
-                self.poll_paused = true;
+                self.poll_failures = self.poll_failures.saturating_add(1);
+                self.poll_paused = !error.retryable || self.poll_failures >= 4;
                 return Err(error);
             }
         };
-        let changed = previous != &run;
+        let changed = previous != &run || self.poll_failures > 0;
+        self.poll_failures = 0;
         self.state.run = Some(run);
         Ok(changed)
     }

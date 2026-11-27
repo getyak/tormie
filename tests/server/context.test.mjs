@@ -122,3 +122,12 @@ test('detailed citation rules are scoped to source work while ordinary tools and
  assert.doesNotMatch(capture,/Replace UUID|UUID walls|citation count or quota/);
  assert.match(capture,/at most two short sentences/);
 });
+
+test('the triggering user message stays last when a scheduled answer shares its causal sequence',()=>{
+ const request=compileContext({budget:10000,currentMessageID:'original-user-turn',messages:[
+  {id:'original-user-turn',role:'user',text:'SYNTHETIC_RETRIED_USER_TURN'},
+  {id:'scheduled',role:'assistant',text:'SYNTHETIC_SCHEDULED_ACTIVITY'}
+ ]});
+ assert.equal(request.messages.at(-1).content,'SYNTHETIC_RETRIED_USER_TURN');
+ assert.ok(!request.optional_messages.some(turn=>turn.content==='SYNTHETIC_RETRIED_USER_TURN'));
+});

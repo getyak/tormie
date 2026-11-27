@@ -10,7 +10,7 @@ import { AgentModule } from './agents.mjs';
 import {selectedImageParts} from './vision.mjs';
 import { randomUUID } from 'node:crypto';
 import { compileContext } from './context.mjs';
-import { RunTools, publicToolRequests, decideRunTool, reconcileToolDispatch, reconcileOrphanToolRuns } from './run-tools.mjs';
+import { RunTools, publicToolRequests, decideRunTool, reconcileToolDispatch, reconcileOrphanToolRuns, activeRunToolActor } from './run-tools.mjs';
 import { Fault, fail, validateID } from './store.mjs';
 import { recordTextLayer } from './record-text.mjs';
 import { connectionManagementNames } from '../packages/capabilities/connection-management.mjs';
@@ -82,7 +82,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, conversation_id, message_id, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     let responder=this.agents.resolve(user,agent_id);
@@ -146,7 +146,7 @@ export class RunService {
     input.agent_id = agent_id;
     input.agent_name = responder.name;
     input.note_grounding = kind==='conversation'&&this.agents.isSharedConversation?.(user,conversation.id)===true;
-    if (kind === 'conversation' && tools_authorized === true && this.connections) Object.assign(input, { tools_authorized: true,builtin_tools_only:builtin_tools_only===true, tool_session_hash, tool_origin, conversation_tool_grant:this.conversationTools.snapshot(user,agent_id), card_tool_grant: this.cardTools?.snapshot(user, agent_id, {sources: input.sources || sources}) });
+    if (kind === 'conversation' && tools_authorized === true && this.connections) Object.assign(input, { tools_authorized: true,...(terminal_read_tools===true?{terminal_read_tools:true}:{}),builtin_tools_only:builtin_tools_only===true, tool_session_hash, tool_origin, conversation_tool_grant:this.conversationTools.snapshot(user,agent_id), card_tool_grant: this.cardTools?.snapshot(user, agent_id, {sources: input.sources || sources}) });
     if(input.tools_authorized&&this.capabilities)input.capability_manifest=this.capabilities.resolve(user,agent_id);
     input.space_sources_authorized = space_sources_authorized === true;
     if(kind==='conversation'&&agent_id==='tormie'&&include_onboarding) {
@@ -191,8 +191,7 @@ export class RunService {
       this.store.privacy?.requireRun(user,input);
       if(!this.store.db.prepare("SELECT 1 FROM messages WHERE user_id=? AND conversation_id=? AND id=? AND role='user'")
         .get(user,previous.conversation_id,input.message_id))fail(409,'run_retry_unavailable','The original message is unavailable.');
-      if(input.tools_authorized&&!this.store.db.prepare("SELECT 1 FROM sessions WHERE hash=? AND user_id=? AND kind='session' AND expires_at>?")
-        .get(input.tool_session_hash,user,now()))
+      if(input.tools_authorized&&!activeRunToolActor(this,user,input))
         fail(409,'run_retry_unavailable','Sign-in changed since the original reply.');
       try{this.sources(previous,input);}
       catch(error){if(error instanceof RunFailure)fail(error.status||409,error.code,error.message);throw error;}
@@ -232,6 +231,7 @@ export class RunService {
 
   decideTool(user, runID, requestID, approved, key, sessionHash, confirmation) { if(JSON.parse(this.owned(user,runID).input).remote_chat===true&&this.remoteTools)return this.remoteTools.decide(user,runID,requestID,approved,key,sessionHash,confirmation);
     return decideRunTool(this, user, runID, requestID, approved, key, sessionHash, confirmation); }
+  reconcileWaiting(user,conversation) { reconcileOrphanToolRuns(this,user,conversation); }
 
   start() {
     if (this.closed || this.started) return;
@@ -380,11 +380,12 @@ export class RunService {
     const scopes=historyScopes.filter(s=>!(s==='records:read'&&input.history_sources_authorized===false)&&!(s==='space:read'&&input.history_space_authorized===false));
     const evidence=this.conversationTools.evidence.inspect(row.user_id,message,scopes,input);
     if(evidence.state!=='eligible')return null;
-    if(evidence.history.length){
+    const historyToolNames=unique(evidence.history.map(ref=>ref.admission_tool_name||ref.tool_name).filter(Boolean));
+    if(historyToolNames.length){
       const frozen=input.conversation_tool_grant;
       if(!frozen?.enabled||!frozen.tools?.length)return null;
       const current=this.conversationTools.snapshot(row.user_id,input.agent_id);
-      if(!current.enabled||current.generation!==frozen.generation||evidence.history.some(ref=>!current.tools.includes(ref.admission_tool_name||ref.tool_name)))return null;
+      if(!current.enabled||current.generation!==frozen.generation||historyToolNames.some(name=>!current.tools.includes(name)))return null;
     }
     return evidence;
   }
@@ -546,7 +547,7 @@ export class RunService {
     const mode=row.kind==='feedback'?'feedback':input.conversation_mode??
       (row.kind==='conversation'?(input.context_anchor?'card':this.store.conversation(row.user_id,row.conversation_id).is_primary?'main':'conversation'):row.kind);
     const toolDiscovery=this.dshEvaluation(row)?'direct':this.config.ai.tool_namespaces?'namespaces':'search';
-    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', noteGrounded:input.note_grounding === true, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery });
+    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery });
     const admittedReactions = new Set(compiled.reaction_message_ids);
     const reactionDependencies=reactionTargets.filter(m=>admittedReactions.has(m.id)).map(m=>this.eligibleHistory(row,input,m));
     for(const entry of summary.dependencies||[])candidates.set(entry.id,entry);
@@ -663,7 +664,7 @@ export class RunService {
       // Keep the current message and exact selected versions while fitting older
       // history around the request's tool schemas and saved interaction turns.
       const reservedInput = toolRuntime?.contextReserve() ?? 0;
-      let toolTurn = row.kind === 'conversation' && input.allow_reaction === true
+      let toolTurn = row.kind === 'conversation' && input.allow_reaction === true && !input.terminal_read_tools
         && budget - reservedInput - reactionToolReserve >= 2000 ? new ReactionToolTurn() : null;
       let context;
       try { context=this.context(row,input,images.recordIDs,reservedInput + (toolTurn ? reactionToolReserve : 0)); }
@@ -731,7 +732,7 @@ export class RunService {
             text += value;
             if (Buffer.byteLength(text) > (row.kind==='feedback'?1200:MAX_OUTPUT_BYTES)) throw failure('provider_output_limit', 'The reply exceeded the supported output size.');
             if (metrics.first_token_ms === null) metrics.first_token_ms = Date.now() - began;
-            if (Date.now() - lastFlush >= 250) { this.progress(row, input, text, metrics); lastFlush = Date.now(); }
+            if (Date.now() - lastFlush >= 250) { toolRuntime.authorize(); this.progress(row, input, text, metrics); lastFlush = Date.now(); }
           };
           let calls;
           const usage = {};
@@ -752,6 +753,7 @@ export class RunService {
             continue;
           } finally { Object.assign(metrics, usage); }
           finishModel?.(calls?.length ? 'tool_calls' : text.trim() ? 'complete' : 'failed', usage, calls?.length || 0);
+          toolRuntime.authorize();
           toolRuntime.validateEvidence();
           if(calls?.length) {
             if(input.reaction_action) throw new ReactionToolError();

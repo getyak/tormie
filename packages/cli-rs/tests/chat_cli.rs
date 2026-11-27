@@ -30,6 +30,7 @@ fn chat_help_describes_both_conversation_entry_points() {
     let help = String::from_utf8(result.stdout).unwrap();
     assert!(help.contains("--conversation-id"));
     assert!(help.contains("--new"));
+    assert!(help.contains("--tools"));
 }
 
 #[test]

@@ -16,6 +16,7 @@ import { OAuthBroker } from './oauth.mjs';
 import { RunService } from './runs.mjs';
 import { recordActivity } from './record-activity.mjs';
 import { AgentTaskService } from './agent-tasks.mjs';
+import { terminalToolScopes } from './run-tools.mjs';
 import {configurationHash} from './agent-space.mjs';
 import { AgentModule } from './agents.mjs';
 import { personalityVersion } from './personality.mjs';
@@ -158,6 +159,16 @@ export function createApplication({ config = configuration(), store = null, fetc
   };
   const scope = (session, required) => { if (session.kind === 'api' && !session.scopes.includes(required)) fail(403, 'scope_denied', 'This token does not allow that action.'); };
   const sessionOnly = session => { if (session.kind !== 'session') fail(403, 'session_required', 'Use an interactive sign-in for account administration.'); };
+  const requireRunRead = (session,row,input) => {
+    scope(session,'agent:run');
+    scope(session,'messages:read');
+    if(session.kind!=='api')return;
+    if(input.tools_authorized && !input.terminal_read_tools)fail(403,'session_required','Use an interactive sign-in to inspect tool-enabled runs.');
+    if(input.terminal_read_tools)for(const required of terminalToolScopes)scope(session,required);
+    if(Number.isInteger(input.space_version)||input.context_requires_space||input.memory_manifest?.length)scope(session,'space:read');
+    if(row.kind==='scheduled'||[input.sources,input.context_sources,input.card_record_sources,input.conversation_record_sources,input.memory_sources,input.space_references].some(group=>group?.length))
+      scope(session,'records:read');
+  };
   const voiceBridge = createVoiceBridge({ voice: config.voice, acquire: user => acquireVoice('live',user), Provider: voiceProvider,
     authenticate: request => {
       const origin = originOf(request);
@@ -300,7 +311,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if(method==='GET'&&/^\/connection-requests\/[0-9a-f-]{36}\/review$/.test(path))return connectionManagement.reviewPage(response);
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true, card_handoff: true, conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true, card_handoff: true, terminal_read_tools: true, conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -812,16 +823,20 @@ export function createApplication({ config = configuration(), store = null, fetc
       result.work=workView(historySession,result.work);
       result.messages=result.messages.map(message=>provenanceView(historySession,message));
       result.conversation=contextView(historySession,result.conversation);
-      if(session.kind==='session') {
+      if(historySession.kind==='session' || url.searchParams.get('include_runs')==='true' && historySession.scopes.includes('agent:run')) {
         const conversation=result.conversation;
-        // Active approvals remain reachable even after later queue-full failures.
-        // Only completed activity has a recent-history limit; both sets stay owned.
-        result.runs=store.db.prepare(`SELECT id FROM runs
-          WHERE user_id=? AND conversation_id=?
-            AND (status IN ('pending','running','awaiting_approval','waiting_for_agent') OR id IN (
-              SELECT id FROM runs WHERE user_id=? AND conversation_id=?
-                AND status NOT IN ('pending','running','awaiting_approval','waiting_for_agent') ORDER BY created_at DESC,rowid DESC LIMIT 20
-            )) ORDER BY created_at DESC,rowid DESC`).all(user,conversation.id,user,conversation.id).map(row=>runs.get(user,row.id));
+        const allKinds=historySession.kind==='session'?1:0;
+        const recent=store.db.prepare(`SELECT id,kind,input,status FROM runs
+          WHERE user_id=? AND conversation_id=? AND (kind='conversation' OR ?)
+          AND (status IN ('pending','running','awaiting_approval','waiting_for_agent') OR id IN (
+            SELECT id FROM runs WHERE user_id=? AND conversation_id=? AND (kind='conversation' OR ?)
+            AND status NOT IN ('pending','running','awaiting_approval','waiting_for_agent') ORDER BY created_at DESC,rowid DESC LIMIT 20
+          )) ORDER BY created_at DESC,rowid DESC`).all(user,conversation.id,allKinds,user,conversation.id,allKinds);
+        result.runs=recent.flatMap(row=>{
+          try{requireRunRead(historySession,row,JSON.parse(row.input));}
+          catch(error){if(error instanceof Fault&&error.status===403)return [];throw error;}
+          return [provenanceView(historySession,runs.get(user,row.id))];
+        });
       }
       return json(response,200,result);
     }
@@ -838,12 +853,15 @@ export function createApplication({ config = configuration(), store = null, fetc
           fail(400,'invalid_card_handoff','Choose a saved card reply and the account Main conversation.');
       }
       if (useAI) { scope(session, 'agent:run'); scope(session, 'messages:read'); }
+      const terminalReadTools=useAI && session.kind==='api' && request.headers['x-tormie-chat-tools']==='read';
+      if(terminalReadTools)for(const required of terminalToolScopes)scope(session,required);
+      if(useAI && !input.card_context)runs.reconcileWaiting(user,requested?.id||store.primaryConversation(user).id);
       if(remoteChat.binding(user,input.agent_id)){
         sessionOnly(session);if(!useAI)fail(400,'remote_reply_required','Send this message when the Mac Agent is online.');
         remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>remoteChat.send(user,session.hash,input,origin,{defaultToPrimary:true}));
         return json(response,201,{...result,message:provenanceView(session,result.message)});
       }
-      const result = store.receipt(user, 'messages:withrun', key(request), input, () => {
+      const result = store.receipt(user, 'messages:withrun', key(request), terminalReadTools?{input,terminal_read_tools:true}:input, () => {
         if(!(typeof input.text==='string' && input.text.trim()) && !input.sources?.length) fail(400,'invalid_message','Add a message or choose a source to send.');
         const agent=agents.resolve(user,input.agent_id||requested?.agent_id||'tormie');
         let conversation,discussion_resolution;
@@ -866,16 +884,17 @@ export function createApplication({ config = configuration(), store = null, fetc
         const run=useAI?runs.insert(user,{
           kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,
           sources:message.sources,reply_to_message_id:input.reply_to_message_id,
-          analyze_images:input.analyze_images===true,allow_reaction:input.allow_reaction===true,
-          tools_authorized:signedIn && request.headers['x-tormie-chat-tools']==='1',builtin_tools_only:input.builtin_tools_only===true,
-          tool_session_hash:signedIn?session.hash:null,tool_origin:origin,include_onboarding:signedIn,
+          analyze_images:input.analyze_images===true,allow_reaction:!terminalReadTools&&input.allow_reaction===true,
+          tools_authorized:terminalReadTools||signedIn&&request.headers['x-tormie-chat-tools']==='1',terminal_read_tools:terminalReadTools,
+          builtin_tools_only:input.builtin_tools_only===true,
+          tool_session_hash:signedIn||terminalReadTools?session.hash:null,tool_origin:origin,include_onboarding:signedIn,
           include_space:signedIn||session.scopes.includes('space:read'),
           history_space_authorized:signedIn||session.scopes.includes('space:read'),history_sources_authorized:canReadSources,space_sources_authorized:canReadSources
         }):{id:null,status:'not_requested'};
         return {conversation:contexts.get(user,conversation.id),message,run,...(discussion_resolution?{discussion_resolution}:{})};
       });
       if(result.message?.sources?.length||result.conversation?.anchor||result.conversation?.sources?.length)scope(session,'records:read');
-      if(result.run?.space_version!=null)scope(session,'space:read');
+      if(result.run?.id){const row=runs.owned(user,result.run.id);requireRunRead(session,row,JSON.parse(row.input));}
       runs.wake(); return json(response, 201, {...result,conversation:contextView(session,result.conversation),
         message:provenanceView(session,result.message),run:provenanceView(session,result.run)});
     }
@@ -890,12 +909,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       scope(session, 'agent:run');
       const id = validateID(path.split('/')[2]);
       const row = runs.owned(user,id), runInput = JSON.parse(row.input);
-      if(runInput.tools_authorized&&session.kind!=='session')fail(403,'session_required','Use an interactive sign-in to inspect tool-enabled runs.');
-      // Every response includes generated message text, including cancellation.
-      // Revision zero is still an explicitly included Agent space snapshot.
-      scope(session, 'messages:read');
-      if (Number.isInteger(runInput.space_version)||runInput.context_requires_space||runInput.memory_manifest?.length) scope(session, 'space:read');
-      if (row.kind === 'scheduled' || runInput.sources?.length || runInput.context_sources?.length || runInput.conversation_record_sources?.length || runInput.space_references?.length) scope(session, 'records:read');
+      requireRunRead(session,row,runInput);
       if (method === 'POST' && path === '/runs/'+id+'/retry') {
         sessionOnly(session);privacy.require(user,'ai_processing');
         if(runInput.remote_chat)remoteChat.reconcile();

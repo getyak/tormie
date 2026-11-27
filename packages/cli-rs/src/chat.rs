@@ -37,6 +37,9 @@ pub(crate) struct ChatArgs {
     /// Start a new conversation when you send the first message.
     #[arg(long)]
     new: bool,
+    /// Opt in to tools permitted by the current credential and Agent.
+    #[arg(long)]
+    tools: bool,
 }
 
 impl ChatArgs {
@@ -244,6 +247,13 @@ impl App {
                     snapshot.run = Some(run);
                 }
                 self.transcript.invalidate_tail();
+                if self
+                    .notice
+                    .as_deref()
+                    .is_some_and(|text| text.starts_with("Reconnecting to the running reply"))
+                {
+                    self.notice = None;
+                }
             }
             Update::Sent(snapshot) => {
                 self.receive(Update::State(snapshot))?;
@@ -282,6 +292,13 @@ impl App {
                 self.notice = Some(format!("{} Press F5 to refresh.", error_notice(&error)));
                 self.read_busy = false;
             }
+            Update::PollFailed(error, true) => {
+                self.notice = Some(format!(
+                    "Reconnecting to the running reply. {}",
+                    error_notice(&error)
+                ));
+            }
+            Update::PollFailed(error, false) => self.receive(Update::ReadFailed(error))?,
             Update::Listed(rows) => {
                 self.controls.busy = false;
                 self.notice = None;
