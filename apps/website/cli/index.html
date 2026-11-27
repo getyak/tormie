@@ -22,7 +22,7 @@
         <a class="cli-back" href="/download/">← Download</a>
         <h1>Tormie CLI</h1>
         <p>Search your notes from a terminal, read an exact saved version, and connect a local MCP client.</p>
-        <p class="cli-availability">Private release candidate. Public npm installation is pending.</p>
+        <p class="cli-availability">Public beta for Tormie accounts.</p>
       </div>
       <div class="cli-layout">
         <nav aria-label="On this page">
@@ -35,14 +35,12 @@
         <div class="cli-content">
           <section id="install" aria-labelledby="install-title">
             <h2 id="install-title">Install the CLI</h2>
-            <p>Requires Node.js 22 or later. The first release targets Apple Silicon Mac and Linux x64. It includes <code>tormie</code> and <code>tormie-mcp</code>.</p>
-            <p>Preview participants can install the reviewed tarball they received.</p>
-            <pre><code>npm install --global ./getyak-tormie-0.1.0-beta.1.tgz
+            <p>Requires Node.js 22 or later. The beta supports Apple Silicon Mac and Linux x64. It includes <code>tormie</code> and <code>tormie-mcp</code>.</p>
+            <pre><code>npm install --global @getyak/tormie@beta
 tormie --version
 tormie doctor --json</code></pre>
-            <p>After npm publication, pin the version you want to install or inspect.</p>
-            <pre><code>npm install --global @getyak/tormie@0.1.0-beta.1
-npm exec --package=@getyak/tormie@0.1.0-beta.1 -- tormie --help</code></pre>
+            <p>Use an exact version for reproducible installs, or run the CLI once without a global install.</p>
+            <pre><code>npm exec --package=@getyak/tormie@0.1.0-beta.1 -- tormie --help</code></pre>
             <p>If you also have the Mac app, use <code>type -a tormie</code> and <code>tormie doctor --json</code> to check which command your shell launches.</p>
           </section>
           <section id="authorize" aria-labelledby="authorization-title">
@@ -72,7 +70,7 @@ npm exec --package=@getyak/tormie@0.1.0-beta.1 -- tormie --help</code></pre>
           <section id="disconnect" aria-labelledby="disconnect-title">
             <h2 id="disconnect-title">Revoke, update or uninstall</h2>
             <p>Revoke the credential in Developer access and remove its local secret. Revocation blocks new reads. Review any copies already retained by the host separately.</p>
-            <p>To update, install the new reviewed tarball or run the npm install command with a newer published version. To remove a global npm installation:</p>
+            <p>Run the same <code>npm install --global @getyak/tormie@beta</code> command to update. To remove a global npm installation:</p>
             <pre><code>npm uninstall --global @getyak/tormie</code></pre>
           </section>
         </div>
