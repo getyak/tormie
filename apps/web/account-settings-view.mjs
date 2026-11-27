@@ -8,12 +8,44 @@ const row=(label,value='',description='',action='',descriptionAttribute='')=>`<d
 const syncMarkup=device=>row('Synchronization',`<span data-device-sync>${esc(device.syncLabel||'Status unavailable')}</span>`,Number.isFinite(device.total)?Number(device.total).toLocaleString()+(device.total===1?' note':' notes'):'',button('Sync now','data-device-sync-now'),'data-device-total')+`<p class="as-note as-error" data-device-error ${device.error?'':'hidden'}>${esc(device.error)}</p>`+button('Review '+Number(device.needsReview||0)+(device.needsReview===1?' note':' notes'),'data-device-review '+(device.needsReview?'':'hidden'));
 const description={general:'A few preferences for this Mac.',account:'Your identity and workspace, in one place.',security:'Choose how you sign in to Tormie.',privacy:'You decide what Tormie can process.',advanced:'Connection details and tools for this device.'};
 
-export function settingsSections(device,libraryAvailable=false){
- return [...(device?[['general','General']]:[]),['account','Account'],['security','Security'],['devices','Devices'],['privacy','Privacy'],...(libraryAvailable?[['library','Library']]:[]),['advanced','Advanced']];
+export function settingsSections(device,libraryAvailable=false,developerAvailable=false){
+ return [...(device?[['general','General']]:[]),['account','Account'],['security','Security'],['devices','Devices'],['privacy','Privacy'],...(libraryAvailable?[['library','Library']]:[]),...(developerAvailable?[['developer','Developer access']]:[]),['advanced','Advanced']];
 }
 
-export function accountSettingsMarkup({section,user,session,config,onboarding,busy,message,messageKind,canLink,embedded,hasSignOut,device,passwordOpen,guideOpen,hasDeviceTools,identity,loading,loadError,guideReady,devicesState,privacyState,deletionState,libraryAvailable,libraryState}){
- const sections=settingsSections(device,libraryAvailable),title=sections.find(([id])=>id===section)?.[1]||'Account',providers=user?.providers||[];
+function developerMarkup(user,{available,tokens,loading,pending,issued,confirming}){
+ if(!available)return '<p class="as-note">Developer access is unavailable on this service.</p>';
+ const unknown=tokens?.find(item=>item.name===pending);
+ const activeToken=(name,token)=>row(name,'',`${token.scopes.join(', ') || 'Scopes unavailable'} · ${Date.parse(token.expiresAt)>Date.now()?'Expires':'Expired'} ${new Date(token.expiresAt).toLocaleString()}`,
+    button('Revoke…',`id="as-developer-revoke-${token.id}" data-developer-revoke="${token.id}" aria-label="Revoke ${esc(name)}"`));
+ const recovery=pending?`<div class="as-developer-notice"><strong>Creation was not confirmed.</strong><p class="as-note">${unknown?'The credential was created, but its token can no longer be shown. Revoke it below before creating a replacement.':tokens===null?'Refresh credentials to see whether a token was created.':`No credential named ${esc(pending)} appeared in the latest list. Refresh again if the request may still be in progress.`}</p>
+   ${unknown?'':button('Refresh credentials','data-developer-refresh')}${tokens!==null&&!unknown?button('Dismiss attempt','data-developer-dismiss'):''}</div>`:'';
+ const newCredential=issued?`<div class="as-developer-notice" aria-label="New developer credential"><strong>Save this token now</strong><p class="as-note">It is shown once. Store it in your terminal or MCP host’s secret store.</p>
+   <label class="as-field">Token<input id="as-developer-token" data-developer-token readonly autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="as-developer-token-help"></label>
+   <p class="as-note" id="as-developer-token-help">Use as <code>TORMIE_TOKEN</code>.</p>
+   <div class="as-form-actions">${button('Copy token','id="as-developer-copy-token" data-developer-copy="token"')}${button('Done','id="as-developer-done" data-developer-done','as-primary')}</div></div>`:'';
+ const cliTokens=tokens?.filter(item=>item.scopes.length===1&&item.scopes[0]==='knowledge:read')||[];
+ const otherTokens=tokens?.filter(item=>!cliTokens.includes(item))||[];
+ return `<section class="as-group" aria-label="CLI access">
+   <h3>Account</h3>
+   ${row(user.email,'','',button('Copy workspace ID','id="as-developer-copy-id" data-developer-copy="workspace"'))}
+   <p class="as-note"><code>${esc(user.id)}</code> · Use as <code>TORMIE_EXPECTED_USER_ID</code>.</p>
+   <form data-developer-form class="as-developer-form">
+     <label class="as-field">Credential name<input id="as-developer-name" name="label" required maxlength="60" autocomplete="off" placeholder="e.g. My terminal"></label>
+     <p class="as-note">Read access covers original text and available transcripts of eligible notes across this account, subject to your Library exclusions. Each credential lasts 30 days. Create one per terminal or MCP host.</p>
+     <button id="as-developer-create" class="as-primary" type="submit" ${loading||tokens===null||pending||issued?'disabled':''}>Create read-only credential</button>
+   </form>${recovery}${newCredential}
+ </section>
+ <section class="as-group" aria-label="Developer credentials">
+   <div class="as-developer-heading"><h3>CLI credentials</h3>${button('Refresh','id="as-developer-refresh" data-developer-refresh '+(loading?'disabled':''))}</div>
+   ${loading?'<p class="as-note" role="status">Checking credentials…</p>':''}
+   ${tokens===null?'':cliTokens.length?cliTokens.map(token=>activeToken(token.name,token)).join(''):'<p class="as-note">No CLI credentials yet.</p>'}
+   ${otherTokens.length?`<details data-settings-disclosure="developer-other" class="as-guide"><summary>Other API credentials (${otherTokens.length})</summary><div>${otherTokens.map(token=>activeToken(token.name,token)).join('')}</div></details>`:''}
+ </section>
+ ${confirming?`<dialog class="as-delete-dialog" data-developer-confirm aria-labelledby="as-developer-confirm-title"><h3 id="as-developer-confirm-title">Revoke this credential?</h3><p>${esc(confirming.name)} will lose its access to this workspace.</p><div class="as-form-actions">${button('Cancel','id="as-developer-cancel" data-developer-cancel')}${button('Revoke credential','data-developer-confirm-revoke','as-text-danger')}</div></dialog>`:''}`;
+}
+
+export function accountSettingsMarkup({section,user,session,config,onboarding,busy,message,messageKind,canLink,embedded,hasSignOut,device,passwordOpen,guideOpen,hasDeviceTools,identity,loading,loadError,guideReady,devicesState,privacyState,deletionState,libraryAvailable,libraryState,developerAvailable=false,developerState}){
+ const sections=settingsSections(device,libraryAvailable,developerAvailable),title=sections.find(([id])=>id===section)?.[1]||(section==='developer'?'Developer access':'Account'),providers=user?.providers||[];
  let body='';
  if(!user&&section!=='general'&&section!=='advanced'){
   body=`<div class="as-empty">${loading?'<div class="as-loading" aria-hidden="true"><span></span><span></span></div>':''}<p>${loading?'Opening your settings…':'Account details are unavailable right now.'}</p></div>${device?syncMarkup(device):''}${hasSignOut?`<div class="as-account-footer">${button('Sign out','data-settings-signout')}</div>`:''}`;
@@ -29,6 +61,8 @@ export function accountSettingsMarkup({section,user,session,config,onboarding,bu
   body=privacyMarkup(privacyState);
  }else if(section==='devices'){
   body=devicesMarkup(devicesState);
+ }else if(section==='developer'){
+  body=developerMarkup(user,developerState);
  }else if(section==='library'){
   const {enabled,agent_read_enabled,loading:libraryLoading,error}=libraryState;
   const control=typeof enabled==='boolean'?button(enabled?'On':'Off',`id="as-library-organize" data-library-organize role="switch" aria-checked="${enabled}" aria-label="Automatically organize new text notes"`):'';

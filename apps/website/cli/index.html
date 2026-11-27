@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f4f2eb" />
+    <meta name="description" content="Set up the Tormie CLI preview and connect a terminal or a local MCP host to your notes." />
+    <link rel="canonical" href="https://tormie.com/cli/" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/src/cli.css" />
+    <title>Tormie CLI</title>
+  </head>
+  <body class="download-page cli-page">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="header">
+      <a href="/" class="wordmark" aria-label="Tormie home"><svg viewBox="0 0 36 40" aria-hidden="true"><path d="M5 9 26 3 32 29 16 37 4 29Z" fill="currentColor"/><path d="m26 3-1 11 7 15" fill="none" stroke="#f4f2eb" stroke-width="1.5"/><circle cx="13" cy="21" r="1.5" fill="#f4f2eb"/><circle cx="23" cy="19" r="1.5" fill="#f4f2eb"/></svg><span>tormie</span></a>
+      <nav aria-label="Main navigation"><a href="/#playground">The story</a><a href="/download/">Download</a><a href="/cli/" aria-current="page">CLI</a></nav>
+      <a class="nav-cta" href="https://app.tormie.com/?settings=developer">Developer access <span aria-hidden="true">↗</span></a>
+    </header>
+    <main id="main">
+      <div class="cli-intro">
+        <a class="cli-back" href="/download/">← Download</a>
+        <h1>Tormie CLI</h1>
+        <p>Search your notes from a terminal, read an exact saved version, and connect a local MCP client.</p>
+        <p class="cli-availability">Public beta for Tormie accounts.</p>
+      </div>
+      <div class="cli-layout">
+        <nav aria-label="On this page">
+          <a href="#install">Install</a>
+          <a href="#authorize">Authorize</a>
+          <a href="#read">Search and read</a>
+          <a href="#mcp">Connect MCP</a>
+          <a href="#disconnect">Disconnect</a>
+        </nav>
+        <div class="cli-content">
+          <section id="install" aria-labelledby="install-title">
+            <h2 id="install-title">Install the CLI</h2>
+            <p>Requires Node.js 22 or later. The beta supports Apple Silicon Mac and Linux x64. It includes <code>tormie</code> and <code>tormie-mcp</code>.</p>
+            <pre><code>npm install --global @getyak/tormie@beta
+tormie --version
+tormie doctor --json</code></pre>
+            <p>Use an exact version to pin the CLI, or run it once without a global install.</p>
+            <pre><code>npm exec --package=@getyak/tormie@0.1.0-beta.1 -- tormie --help</code></pre>
+            <p>If you also have the Mac app, use <code>type -a tormie</code> and <code>tormie doctor --json</code> to check which command your shell launches.</p>
+          </section>
+          <section id="authorize" aria-labelledby="authorization-title">
+            <h2 id="authorization-title">Authorize a terminal</h2>
+            <p>Run <code>tormie setup --open</code> or open <a href="https://app.tormie.com/?settings=developer">Developer access</a> in Tormie Web. Check the account and create a read-only credential for this terminal.</p>
+            <p>Put the one-time token in your host’s secret store. Supply it as <code>TORMIE_TOKEN</code> and supply the approved account ID as <code>TORMIE_EXPECTED_USER_ID</code> when launching Tormie. Keep the token out of command arguments, shell history and config files.</p>
+            <pre><code>tormie auth status</code></pre>
+            <p>Confirm the workspace and expiry in the result. Access covers original text and available transcripts of all eligible notes in the account, subject to your Library exclusions. Credentials expire after 30 days.</p>
+          </section>
+          <section id="read" aria-labelledby="read-title">
+            <h2 id="read-title">Find and cite a note</h2>
+            <p>Search for words you remember. This example uses a fictional note.</p>
+            <pre><code>tormie search --query "smaller experiment" --limit 5</code></pre>
+            <p>Pass a chosen result’s <code>read_args</code> as JSON to <code>tormie read --input-stdin</code>. This example uses jq to select the first result.</p>
+            <pre><code>tormie search --query "smaller experiment" --limit 5 \
+  | jq -e '.items[0].read_args | objects' \
+  | tormie read --input-stdin</code></pre>
+            <p>Cite the record ID and version. Open that version in Tormie Web using <code>?record=RECORD_ID&amp;version=VERSION</code> while signed in to the same workspace. Follow the returned cursor or read continuation for more results.</p>
+          </section>
+          <section id="mcp" aria-labelledby="mcp-title">
+            <h2 id="mcp-title">Connect a local MCP client</h2>
+            <p>Run <code>tormie mcp config</code> to find the local command, arguments and required environment variable names. Use the command and arguments in a host that supports stdio MCP.</p>
+            <pre><code>tormie mcp config</code></pre>
+            <p>Create a separate credential for that host in Developer access and inject it through the host’s secret store or a trusted local launcher. Call <code>tormie_workspace_status</code>, then <code>tormie_notes_search</code> and <code>tormie_notes_read</code>.</p>
+            <p>Your MCP host may retain retrieved text or send it to its own model. Check the host’s data settings before connecting.</p>
+          </section>
+          <section id="disconnect" aria-labelledby="disconnect-title">
+            <h2 id="disconnect-title">Revoke, update or uninstall</h2>
+            <p>Revoke the credential in Developer access and remove its local secret. Revocation blocks new reads. Review any copies already retained by the host separately.</p>
+            <p>Run the same <code>npm install --global @getyak/tormie@beta</code> command to update. To remove a global npm installation:</p>
+            <pre><code>npm uninstall --global @getyak/tormie</code></pre>
+          </section>
+        </div>
+      </div>
+    </main>
+    <footer class="footer"><a href="/" class="wordmark">tormie<span class="footer-period">.</span></a><span>Your notes. Your next idea.</span><div><a href="/support/">Support</a><a href="/privacy/">Privacy</a><span>© 2026 Tormie</span></div></footer>
+  </body>
+</html>

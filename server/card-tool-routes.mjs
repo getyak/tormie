@@ -1,6 +1,7 @@
 import { CardTools, CARD_TOOL_NAMES, cardToolDefinitions, cardToolBudget } from './card-tools.mjs';
 import { fail, sha, validateID } from './store.mjs';
 import { recordTextLayer } from './record-text.mjs';
+import { z } from 'zod';
 
 export const CARD_CONNECTION_ID = 'tormie_cards';
 const WRITE_TOOL = 'tormie_collection_save';
@@ -8,6 +9,8 @@ const emptyScope = () => ({ kind: 'selected', refs: [] });
 const schemaHash = definition => sha(JSON.stringify(definition.inputSchema));
 const definitionFor = name => cardToolDefinitions.find(item => item.name === name);
 const validObject = value => value && typeof value === 'object' && !Array.isArray(value);
+const knowledgeInputs = new Map(['tormie_notes_search', 'tormie_notes_read'].map(name =>
+  [name, z.fromJSONSchema(definitionFor(name).inputSchema)]));
 function evidenceRefs(value, result = []) {
   if (Array.isArray(value)) for (const item of value) evidenceRefs(item, result);
   else if (validObject(value)) {
@@ -154,6 +157,22 @@ export class CardToolRoutes {
     const result = await this.executor.execute(user, name, args, { scope: authorizedScope, budget: cardToolBudget(name), key, runId, allowCollectionSave: name === WRITE_TOOL && approved === true, signal, excludedSources });
     this.toolPolicy(user, agent, name, frozen);
     return result;
+  }
+  readKnowledge(user, input) {
+    const schema = knowledgeInputs.get(input.name);
+    if (!schema) fail(403, 'scope_denied', 'This token allows only note search and exact text reads.');
+    if (Object.keys(input).some(field => field !== 'name' && field !== 'arguments')) {
+      fail(400, 'invalid_card_arguments', 'Use the documented tool name and arguments.');
+    }
+    const parsed = schema.safeParse(input.arguments);
+    if (!parsed.success) fail(400, 'invalid_card_arguments', 'Use the documented note search or exact read arguments.');
+    if (input.name === 'tormie_notes_read' && parsed.data.requests &&
+      Object.keys(parsed.data).some(field => field !== 'requests' && field !== 'metadata_only')) {
+      fail(400, 'invalid_card_arguments', 'Set exact reference and range fields inside each batch request.');
+    }
+    return this.executor.execute(user, input.name, parsed.data, {
+      scope: { kind: 'library', includeAttachments: false }, budget: cardToolBudget(input.name),
+    });
   }
   async handle(request, response, { path, method, session, json, data, key }) {
     const matched = path.match(/^\/agents\/([^/]+)\/card-tools(?:\/(call))?$/);
