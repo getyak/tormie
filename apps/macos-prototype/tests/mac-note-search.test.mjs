@@ -253,7 +253,7 @@ test('Mac inline oldest order survives dates, Command-K, query clear and Escape'
  await page.evaluate(value=>window.emitSyntheticState(value),state);
  await page.setViewportSize({width:600,height:500});
  const editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill('Synthetic retained order draft');await editor.evaluate(node=>window.orderDraft=node);
- const title=page.getByRole('button',{name:'Tormie, filter notes',exact:true}),menu=page.getByRole('dialog',{name:'Filter notes',exact:true}),input=page.getByRole('searchbox',{name:'Search your records',exact:true});
+ const title=page.getByRole('button',{name:'Tormie, filter notes',exact:true}),menu=page.getByRole('dialog',{name:'Filter notes',exact:true}),input=page.getByRole('searchbox',{name:'Search Notes',exact:true});
  await chooseOrder(page,'oldest');await waitFirst(page,'ordinary');
  await title.click();await menu.getByLabel('From',{exact:true}).fill('2026-11-10');await menu.getByLabel('Through',{exact:true}).fill('2026-11-10');await menu.getByRole('button',{name:'Apply',exact:true}).click();
  await page.keyboard.press('Meta+k');assert.equal(await input.evaluate(node=>node===document.activeElement),true);assert.equal(await page.getByRole('region',{name:'Search notes',exact:true}).count(),0);
@@ -308,7 +308,7 @@ test('Mac shared keywords, tag and dates retain a contiguous order through remot
  state.records=[...matching,{...matching[0],id:'near',meta:{}},{...matching[0],id:'wrong-tag',text:'Synthetic coast original #Work',tags:['#Work']},{...matching[0],id:'before',createdAt:new Date(Date.parse(from)-1).toISOString()},{...matching[0],id:'exclusive-end',createdAt:before}];
  await page.route('**/api/records/page?*',route=>{const p=new URL(route.request().url()).searchParams;reads.push({source:'device',...Object.fromEntries(p)});return route.fulfill({json:accountPage(state.records,p,{cached:true,revision:state.recordsRevision})});});
  await page.evaluate(value=>window.emitSyntheticState(value),state);await chooseOrder(page,'oldest');
- const input=page.getByRole('searchbox',{name:'Search your records',exact:true}),editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill('Synthetic retained intersection draft');
+ const input=page.getByRole('searchbox',{name:'Search Notes',exact:true}),editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill('Synthetic retained intersection draft');
  const query=page.waitForResponse(r=>new URL(r.url()).searchParams.get('q')==='coast review');await input.fill('coast review');await input.press('Enter');await query;
  await page.locator('#saved-notes [data-record="scope-000"] [data-record-tag]').click();
  const title=page.getByRole('button',{name:'Tormie, filter notes',exact:true}),menu=page.getByRole('dialog',{name:'Filter notes',exact:true});await title.click();await menu.getByLabel('From',{exact:true}).fill('2026-11-10');await menu.getByLabel('Through',{exact:true}).fill('2026-11-10');await menu.getByRole('button',{name:'Apply',exact:true}).click();

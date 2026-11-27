@@ -203,7 +203,7 @@ for(const width of [1440,390])test(`chronological selection reads complete pages
  assert.ok(dateBounds.form.width>0&&dateBounds.form.height>0,'date controls must have a visible layout');
  assert.ok(dateBounds.form.left>=dateBounds.menu.left&&dateBounds.form.right<=dateBounds.menu.right+1&&dateBounds.form.top>=dateBounds.menu.top&&dateBounds.form.bottom<=dateBounds.menu.bottom+1,'date controls must stay inside the title menu');
  await panel.getByLabel('From',{exact:true}).fill('2026-10-30');await panel.getByLabel('Through',{exact:true}).fill('2026-10-30');await panel.getByRole('button',{name:'Apply',exact:true}).click();
- await page.keyboard.press('Meta+k');const search=page.getByRole('searchbox',{name:'Search your records'});await search.fill('Synthetic');await page.waitForTimeout(250);await search.press('Escape');
+ await page.keyboard.press('Meta+k');const search=page.getByRole('searchbox',{name:'Search Notes'});await search.fill('Synthetic');await page.waitForTimeout(250);await search.press('Escape');
  await page.waitForFunction(()=>document.querySelector('input[type=search]')?.value==='');
  assert.match(await page.locator('[data-note-filter-status]').textContent(),/Oldest first/);assert.match(await page.locator('[data-note-filter-status]').textContent(),/2026-10-30/);
  assert.equal(await editor.evaluate(node=>node===window.orderEditor),true);assert.equal(await editor.evaluate(node=>node.value??node.textContent),'Synthetic order draft');assert.equal(await search.evaluate(node=>node===document.activeElement),true);
