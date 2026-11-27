@@ -232,7 +232,11 @@
   padding-bottom:24px;
   scroll-padding-block:8px 24px;
 }
-:is(#app,#application).common-desktop-root .records-list { display:grid; gap:10px; }
+:is(#app,#application).common-desktop-root .records-list {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:10px;
+}
 :is(#app,#application).common-desktop-root .record {
   padding:12px 18px 14px;
   border:1px solid var(--hairline);
