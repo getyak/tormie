@@ -320,8 +320,10 @@ export class Store {
       const path = normalizeTag(tag);
       if (!path) fail(400, 'invalid_tag', 'Use a complete tag path.');
       tagScope = path;
-      where.push("EXISTS(SELECT 1 FROM record_tags t WHERE t.record_id=records.id AND t.user_id=records.user_id AND (t.tag=? COLLATE BINARY OR substr(t.tag,1,length(?)+1)=?||'/' COLLATE BINARY))");
-      args.push(path, path, path);
+      // Compute owned matching IDs once. A correlated EXISTS can choose the
+      // owner/path index and rescan every account tag for each original.
+      where.push("id IN (SELECT t.record_id FROM record_tags t WHERE t.user_id=? AND (t.tag=? COLLATE BINARY OR substr(t.tag,1,length(?)+1)=?||'/' COLLATE BINARY))");
+      args.push(user, path, path, path);
     }
     const captureBounds = { captured_from, captured_before };
     for (const [name, bound] of Object.entries(captureBounds)) {
