@@ -150,6 +150,26 @@ for (const width of [600, 390]) {
   });
 }
 
+test('a delayed capture undo snapshot keeps title-menu focus and retains undo history',async t=>{
+ const {page}=await notes(t,{width:1440,height:600});
+ const editor=page.getByRole('textbox',{name:'New record',exact:true}),title=page.getByRole('button',{name:'Tormie, filter notes',exact:true}),panel=page.getByRole('dialog',{name:'Filter notes',exact:true});
+ const draft='Synthetic retained undo draft';
+ await editor.fill(draft);await editor.evaluate(node=>window.undoDraftEditor=node);
+ await title.click();
+ // Vditor records its undo snapshot after 800ms. Keep the menu open through
+ // that callback: restoring the blurred editor Range steals focus in WebKit.
+ await page.waitForTimeout(1100);
+ assert.equal(await panel.isVisible(),true);
+ assert.equal(await panel.getByRole('button',{name:'All notes',exact:true}).evaluate(node=>node===document.activeElement),true);
+ await panel.getByLabel('From',{exact:true}).fill('2026-10-30');await panel.getByLabel('Through',{exact:true}).fill('2026-10-30');await panel.getByRole('button',{name:'Apply',exact:true}).click();
+ assert.equal(await title.evaluate(node=>node===document.activeElement),true);
+ assert.equal(await editor.evaluate(node=>node===window.undoDraftEditor),true);assert.equal(await editor.innerText(),draft);
+ await editor.press('Meta+z');await page.waitForFunction(()=>window.undoDraftEditor.isConnected&&window.undoDraftEditor.innerText.trim()==='');
+ assert.equal(await editor.evaluate(node=>node===window.undoDraftEditor),true);
+ await editor.press('Meta+Shift+z');await page.waitForFunction(draft=>window.undoDraftEditor.isConnected&&window.undoDraftEditor.innerText===draft,draft);
+ assert.equal(await editor.evaluate(node=>node===window.undoDraftEditor),true);
+});
+
 for(const width of [1440,390])test(`chronological selection reads complete pages and survives clear at ${width}px`,async t=>{
  const {page,context,records}=await workspace(t,{count:73,viewport:{width,height:600}});
  await context.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,record_tags:true,ai:false}}}));
