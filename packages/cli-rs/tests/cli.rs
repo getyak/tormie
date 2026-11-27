@@ -318,7 +318,7 @@ fn invalid_last_line_fails_before_request_or_credentials() {
 }
 
 #[test]
-fn leading_unknown_option_cannot_delegate_a_native_write() {
+fn leading_unknown_option_cannot_admit_a_native_write() {
     for prefix in [
         ["--unknown-option", "ignored"],
         ["--json", "auth"],
@@ -341,13 +341,39 @@ fn leading_unknown_option_cannot_delegate_a_native_write() {
 
 #[cfg(unix)]
 #[test]
-fn compatible_commands_preserve_args_and_exit_status() {
+fn discovery_and_schema_work_without_another_executable() {
     let output = Command::new(env!("CARGO_BIN_EXE_tormie-native"))
         .env_clear()
+        .env("PATH", "")
         .env("TORMIE_COMPAT_CLI", "/bin/echo")
-        .args(["notes", "browse", "--cursor", "opaque input"])
+        .args(["schema", "read"])
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert_eq!(output.stdout, b"notes browse --cursor opaque input\n");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["command"],
+        "read"
+    );
+    let help = run(&["help", "--json"], "");
+    assert!(help.status.success());
+    let inventory: Value = serde_json::from_slice(&help.stdout).unwrap();
+    assert_eq!(inventory["engine"], "rust");
+    assert!(inventory.get("compatibility").is_none());
+    for required in [
+        "search",
+        "memory read",
+        "attachments download",
+        "conversations list",
+        "import flomo",
+        "export",
+    ] {
+        assert!(
+            inventory["commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["command"] == required),
+            "missing {required}"
+        );
+    }
 }

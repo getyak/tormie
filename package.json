@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "bin": {
-    "tormie": "packages/cli/index.mjs",
+    "tormie": "scripts/run-rust-cli.mjs",
     "tormie-mcp": "packages/mcp/index.mjs"
   },
   "description": "Tormie shared service, Web and native clients, CLI and scoped MCP.",
@@ -16,7 +16,7 @@
     "dev": "node scripts/serve.mjs",
     "check": "node scripts/check.mjs",
     "test": "node scripts/test.mjs",
-    "cli": "node packages/cli/index.mjs",
+    "cli": "node scripts/run-rust-cli.mjs",
     "cli:install": "node scripts/install-cli.mjs",
     "mcp": "node packages/mcp/index.mjs",
     "backup": "node scripts/backup.mjs",

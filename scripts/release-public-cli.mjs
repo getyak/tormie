@@ -27,7 +27,10 @@ if (!process.env.ACTIONS_ID_TOKEN_REQUEST_URL || !process.env.ACTIONS_ID_TOKEN_R
 }
 const releaseVersion = betaVersion(version);
 const tarball = join(candidate, `getyak-tormie-${version}.tgz`);
-const {integrity} = JSON.parse(await readFile(join(candidate, 'pack.json'), 'utf8'));
+const {integrity, platforms} = JSON.parse(await readFile(join(candidate, 'pack.json'), 'utf8'));
+for (const target of ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-arm64', 'win32-x64']) {
+  if (!platforms?.includes(target)) throw new Error(`The public candidate lacks the Rust executable for ${target}`);
+}
 const actualIntegrity = `sha512-${createHash('sha512').update(await readFile(tarball)).digest('base64')}`;
 if (actualIntegrity !== integrity) throw new Error('The candidate tarball does not match the packaged digest');
 

@@ -1,23 +1,26 @@
-# Tormie native CLI
+# Tormie CLI in Rust
 
-Build the opt-in Rust command with a current Rust toolchain.
+The Mac application, local installer, and npm package use the same Rust executable. The command in the shell is `tormie`. Builds from source produce `tormie-native`; that name runs the same command set. CLI commands work without another Tormie binary. The separate stdio MCP server continues to use its own Node runtime.
 
 ```sh
 cargo build --locked --release --manifest-path packages/cli-rs/Cargo.toml
-packages/cli-rs/target/release/tormie-native doctor --json
+npm run cli:install
+tormie doctor --json
+tormie help --json
+tormie schema read
 ```
 
-The Mac app and npm Beta use their existing binaries. Run `tormie-native help --json` for the native command list. `tormie-native help legacy` runs discovery through the existing CLI. Commands such as exact `search` and `read`, Memory, Library, attachments, conversations, flomo, export and Keychain administration use the compatibility client. The command resolves an existing `tormie` on PATH or the absolute executable in `TORMIE_COMPAT_CLI`. Select the Mac or source CLI explicitly when a public npm Beta also appears on PATH. It forwards the arguments and standard streams directly. `doctor` reports the chosen path without loading credentials.
+Use `tormie help FAMILY` to discover commands. Ordinary note reads and source-grounded search/read, Memory, Library and attachment operations use their existing service contracts. Conversations, sync, token administration, drafts for connection/tool reviews, flomo import and private export run in Rust as well. See [the full CLI guide](../cli/README.md).
 
 ## Authorization
 
 On macOS, sign in through Tormie Web and store the result in Keychain.
 
 ```sh
-tormie-native auth login
-tormie-native auth login --access write
-tormie-native auth status
-tormie-native auth logout
+tormie auth login
+tormie auth login --access write
+tormie auth status
+tormie auth logout
 ```
 
 Choose read or write when creating the grant. Copy the terminal's one-time code into **Developer access**, then confirm the signed-in account and permissions. The default is read-only. A write grant can also update and delete notes, so approve it only on the intended terminal. Use `--expected-email` to require a particular Web account. `--no-open` prints the instructions without opening a browser. For a self-hosted service, specify `--base-url` and, if needed, `--web-url`.
@@ -26,14 +29,14 @@ The command can resume the same pending approval after an interruption. Use stat
 
 ### Explicit credentials for automation
 
-Set `TORMIE_API_URL` to the intended HTTPS origin, `TORMIE_EXPECTED_USER_ID` to the approved workspace UUID, and supply `TORMIE_TOKEN` from a host credential manager. Native writes require a scoped API token with `records:write`. Native ordinary reads accept a verified session or a token with `records:read`. The native Keychain profile is used by note commands when there is no explicit token. On a terminal without a native profile, ordinary reads can use the existing Mac CLI and its read-only Keychain profile.
+Set `TORMIE_API_URL` to the intended HTTPS origin, `TORMIE_EXPECTED_USER_ID` to the approved workspace UUID, and supply `TORMIE_TOKEN` from a host credential manager. Note writes require a pinned workspace and either a scoped API token with `records:write` or a verified, explicitly supplied CLI session. Ordinary reads accept a verified session or a token with `records:read`. The native Keychain profile is used by note commands when there is no explicit token. A terminal can still use `tormie auth connect` to create or verify a separate read-only grant linked to the signed Mac app. `tormie auth disconnect` revokes that grant while retaining the app session.
 
 `--token-stdin` is available when stdin is free. For JSON or JSONL stdin, inject the credential through the protected environment. The native client checks the workspace and scope before sending any note. The public Beta grant and the legacy Mac read-only profile cannot authorize writes.
 
 ## Create
 
 ```sh
-tormie-native notes create \
+tormie notes create \
   --text 'Synthetic field note.
 
   Keep this indentation.' \
@@ -43,15 +46,15 @@ tormie-native notes create \
   --idempotency-key synthetic-field-note-01
 ```
 
-Pass a stable idempotency key for automated writes. Use `tormie-native schema notes create` for the input shape. `--input-stdin` accepts a JSON object in place of the note flags. It supports larger originals, embedded whitespace and file redirection. Omit optional tags, capture time, timezone and place or supply null in JSON. A district requires a city. Without a capture time, the service uses its current time. Asset-only originals can reference uploaded asset UUIDs with `--asset-id` or JSON `asset_ids`. An original needs nonblank text or at least one asset. The CLI rejects NUL because the service cannot read it back exactly.
+Pass a stable idempotency key for automated writes. Use `tormie schema notes create` for the input shape. `--input-stdin` accepts a JSON object in place of the note flags. It supports larger originals, embedded whitespace and file redirection. Omit optional tags, capture time, timezone and place or supply null in JSON. A district requires a city. Without a capture time, the service uses its current time. Asset-only originals can reference uploaded asset UUIDs with `--asset-id` or JSON `asset_ids`. An original needs nonblank text or at least one asset. The CLI rejects NUL because the service cannot read it back exactly.
 
 ## Import JSON Lines
 
 Each nonblank line is a create payload. Start without credentials to validate the entire input locally.
 
 ```sh
-tormie-native notes import --format jsonl --input ./notes.jsonl --dry-run
-tormie-native notes import --format jsonl --input ./notes.jsonl \
+tormie notes import --format jsonl --input ./notes.jsonl --dry-run
+tormie notes import --format jsonl --input ./notes.jsonl \
   --apply --idempotency-key synthetic-field-import-01
 ```
 

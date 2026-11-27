@@ -1,24 +1,27 @@
 use std::env;
-use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, BufReader, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
 use clap::{Args, CommandFactory, Parser, Subcommand, error::ErrorKind};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::api::{Api, Connection, explicit_setting};
+use crate::api::{Api, Connection, DEFAULT_LOCAL_ORIGIN, explicit_setting, public_post};
+use crate::data_tools::DataCommand;
 use crate::error::Failure;
+use crate::knowledge::{self, BrowseArgs, KnowledgeCommand};
 use crate::note_input::{self, NoteInput};
 use crate::note_read::{ListArgs, ReadArgs, SearchArgs};
-use crate::{auth, batch};
+use crate::operations::OperationsCommand;
+use crate::{auth, batch, mac_account};
 
 #[derive(Parser)]
 #[command(
     version,
-    about = "Tormie native CLI for notes and automation",
+    name = "tormie",
+    about = "Tormie CLI for notes, knowledge and automation",
     disable_help_subcommand = true
 )]
 struct Cli {
@@ -52,12 +55,33 @@ enum RootCommand {
         #[command(subcommand)]
         command: NoteCommand,
     },
-    /// Report the local installation and compatible command without network access.
+    /// Report the local installation without network access.
     Doctor,
     /// Show available command families.
     Help { command: Vec<String> },
-    /// Print an input schema for a native write command.
+    /// Print a machine-readable input schema.
     Schema { command: Vec<String> },
+    /// Open Tormie Web to set up a scoped terminal grant.
+    Setup {
+        #[arg(long)]
+        open: bool,
+    },
+    /// Print the independent MCP server configuration.
+    Mcp {
+        #[command(subcommand)]
+        command: McpCommand,
+    },
+    #[command(flatten)]
+    Knowledge(Box<KnowledgeCommand>),
+    #[command(flatten)]
+    Operations(OperationsCommand),
+    #[command(flatten)]
+    Data(DataCommand),
+}
+
+#[derive(Subcommand)]
+enum McpCommand {
+    Config,
 }
 
 #[derive(Subcommand)]
@@ -70,11 +94,286 @@ enum NativeAuthCommand {
         web_url: Option<String>,
         #[arg(long)]
         no_open: bool,
+        #[arg(long, conflicts_with_all = ["access", "web_url", "no_open", "token_stdin"])]
+        email: Option<String>,
+        #[arg(long, requires = "email")]
+        password_stdin: bool,
+        #[arg(long, requires = "email")]
+        token_stdout: bool,
     },
     /// Report the saved native grant and expiration without exposing credentials.
     Status,
     /// Cancel a pending sign-in or revoke this terminal's saved grant.
     Logout,
+    /// Inspect an explicitly supplied session or a saved scoped grant.
+    Session,
+    /// Link the verified Mac app account to a separate read-only grant.
+    Connect {
+        #[arg(long)]
+        app: Option<PathBuf>,
+    },
+    /// Revoke the linked Mac account grant without signing the app out.
+    Disconnect,
+}
+
+impl NativeAuthCommand {
+    fn execute(self, connection: Connection) -> Result<(), Failure> {
+        match self {
+            Self::Login {
+                email: Some(email),
+                password_stdin,
+                token_stdout,
+                ..
+            } => password_login(connection, email, password_stdin, token_stdout),
+            Self::Login {
+                access,
+                web_url,
+                no_open,
+                ..
+            } => {
+                if connection.token_stdin {
+                    return Err(Failure::input(
+                        "Browser sign-in does not accept --token-stdin.",
+                    ));
+                }
+                let origin = explicit_setting(connection.origin, "TORMIE_API_URL")?
+                    .unwrap_or_else(|| "https://api.tormie.com".into());
+                let email = explicit_setting(connection.expected_email, "TORMIE_EXPECTED_EMAIL")?;
+                let user = explicit_setting(connection.expected_user, "TORMIE_EXPECTED_USER_ID")?;
+                output(auth::login(
+                    &origin,
+                    email.as_deref(),
+                    user.as_deref(),
+                    &access,
+                    web_url.as_deref(),
+                    no_open,
+                )?)
+            }
+            Self::Session => {
+                let api = connection.connect(false)?;
+                output_with_notice(&api, Ok(api.session().clone()))
+            }
+            Self::Status | Self::Logout
+                if connection.token_stdin || env::var_os("TORMIE_TOKEN").is_some() =>
+            {
+                let api = connection.connect(false)?;
+                if matches!(self, Self::Logout) {
+                    output(api.post("/auth/logout", &json!({}), None)?)
+                } else {
+                    let public = api.has_scope("knowledge:read");
+                    if public
+                        && api.get("/config", &[])?["capabilities"]["cli_knowledge_read"] != true
+                    {
+                        return Err(Failure::operational(
+                            "service_unsupported",
+                            409,
+                            "Use a Tormie service that supports the public knowledge grant.",
+                        ));
+                    }
+                    output_with_notice(
+                        &api,
+                        Ok(json!({
+                            "connected": true,
+                            "authenticated": true,
+                            "capabilities": if public { json!({"cli_knowledge_read":true}) } else { Value::Null },
+                            "state": "verified",
+                            "account": api.session()["user"],
+                            "origin": api.origin(),
+                            "expires_at": api.session()["session"]["expires_at"],
+                            "scopes": api.session()["token"]["scopes"],
+                        })),
+                    )
+                }
+            }
+            Self::Status => {
+                if auth::has_saved_credentials()? {
+                    output(auth::status(connection)?)
+                } else {
+                    output(mac_account::status(connection)?)
+                }
+            }
+            Self::Logout => output(auth::logout(connection)?),
+            Self::Connect { app } => output(mac_account::connect(connection, app.as_deref())?),
+            Self::Disconnect => output(mac_account::disconnect(connection)?),
+        }
+    }
+}
+
+fn password_login(
+    connection: Connection,
+    email: String,
+    password_stdin: bool,
+    token_stdout: bool,
+) -> Result<(), Failure> {
+    let expected = explicit_setting(connection.expected_user, "TORMIE_EXPECTED_USER_ID")?
+        .map(|id| {
+            Uuid::parse_str(&id)
+                .map_err(|_| Failure::input("The expected workspace must be a UUID."))
+        })
+        .transpose()?;
+    if explicit_setting(connection.expected_email, "TORMIE_EXPECTED_EMAIL")?
+        .is_some_and(|value| auth::canonical_email(&value) != auth::canonical_email(&email))
+    {
+        return Err(Failure::input(
+            "The login address and expected account differ.",
+        ));
+    }
+    let origin = explicit_setting(connection.origin, "TORMIE_API_URL")?
+        .unwrap_or_else(|| DEFAULT_LOCAL_ORIGIN.into());
+    let mut password = String::new();
+    if password_stdin {
+        io::stdin()
+            .take(16_385)
+            .read_to_string(&mut password)
+            .map_err(|_| Failure::input("Read the password as UTF-8 from stdin."))?;
+        if password.ends_with('\n') {
+            password.pop();
+            if password.ends_with('\r') {
+                password.pop();
+            }
+        }
+    } else {
+        password = env::var("TORMIE_PASSWORD").unwrap_or_default();
+    }
+    if password.is_empty() || password.len() > 16_384 {
+        return Err(Failure::input(
+            "Provide the password through TORMIE_PASSWORD or --password-stdin.",
+        ));
+    }
+    let response = public_post(
+        &origin,
+        "/auth/email/login",
+        &json!({"email":email,"password":password,"client":"cli"}),
+    )?;
+    let user = &response["user"];
+    let id = user["id"].as_str().and_then(|id| Uuid::parse_str(id).ok());
+    let token = response["access_token"]
+        .as_str()
+        .filter(|token| crate::api::valid_token(token, "tms_"))
+        .ok_or_else(|| {
+            Failure::operational("invalid_response", 0, "Check the service sign-in response.")
+        })?;
+    if id.is_none()
+        || expected.is_some_and(|expected| Some(expected) != id)
+        || user["email"]
+            .as_str()
+            .is_none_or(|value| auth::canonical_email(value) != auth::canonical_email(&email))
+    {
+        if let Some(id) = id {
+            let _ = crate::api::revoke_session(&origin, id, token);
+        }
+        return Err(Failure::operational(
+            "workspace_mismatch",
+            409,
+            "Check the intended login account.",
+        ));
+    }
+    if token_stdout {
+        io::stdout()
+            .lock()
+            .write_all(token.as_bytes())
+            .map_err(|_| output_failure())
+    } else {
+        crate::api::revoke_session(&origin, id.unwrap(), token)?;
+        output(json!({
+            "user": user, "expires_at": response["expires_at"],
+            "authenticated": true, "tokenReturned": false
+        }))
+    }
+}
+
+fn setup(open: bool) -> Result<(), Failure> {
+    let url = "https://app.tormie.com/?settings=developer";
+    if open {
+        auth::open_browser(url)?;
+    }
+    writeln!(io::stdout().lock(),
+        "Open Tormie Web Developer access and create a scoped grant.\n{url}\n\nFor browser device approval use tormie auth login. For an explicit token, set TORMIE_TOKEN in your host secret store and pin TORMIE_EXPECTED_USER_ID. Verify with tormie auth status."
+    ).map_err(|_| output_failure())
+}
+
+fn mcp_config() -> Result<(), Failure> {
+    let (command, args) = match env::var("TORMIE_PACKAGED_MCP") {
+        Ok(path) if std::path::Path::new(&path).is_absolute() => (
+            env::var("TORMIE_PACKAGED_NODE").unwrap_or_else(|_| "node".into()),
+            vec![path],
+        ),
+        _ => ("tormie-mcp".into(), Vec::new()),
+    };
+    output(json!({
+        "command": command,
+        "args": args,
+        "required_environment": ["TORMIE_TOKEN", "TORMIE_EXPECTED_USER_ID"]
+    }))
+}
+
+pub(crate) fn discovery() -> Value {
+    let mut commands = knowledge::catalog();
+    for (command, effect, scopes) in [
+        ("notes create", "write", &["records:write"][..]),
+        ("notes import", "preview_or_write", &["records:write"][..]),
+        ("notes list", "read", &["records:read"][..]),
+        ("notes search", "read", &["records:read"][..]),
+        ("notes read", "read", &["records:read"][..]),
+        ("auth login", "request_authorization", &[][..]),
+        ("auth status", "observe", &[][..]),
+        ("auth session", "observe", &[][..]),
+        ("auth logout", "credential_revocation", &[][..]),
+        ("auth connect", "credential_setup", &[][..]),
+        ("auth disconnect", "credential_revocation", &[][..]),
+        ("agent guide", "observe", &[][..]),
+        ("agent status", "observe", &[][..]),
+        (
+            "agent run",
+            "provider_run",
+            &["agent:run", "messages:write", "messages:read"][..],
+        ),
+        ("conversations list", "read", &["messages:read"][..]),
+        ("conversations search", "read", &["messages:read"][..]),
+        ("conversations read", "read", &["messages:read"][..]),
+        ("conversations create", "write", &["messages:write"][..]),
+        ("messages list", "read", &["messages:read"][..]),
+        ("messages create", "write", &["messages:write"][..]),
+        ("runs read", "read", &["agent:run", "messages:read"][..]),
+        ("connections catalog", "read", &["connections:read"][..]),
+        ("connections list", "read", &["connections:read"][..]),
+        (
+            "connections propose",
+            "proposal",
+            &["connections:write"][..],
+        ),
+        ("connections status", "read", &["connections:read"][..]),
+        (
+            "tools propose",
+            "proposal",
+            &["tools:run", "connections:read"][..],
+        ),
+        ("tokens list", "credential_administration", &[][..]),
+        ("tokens create", "credential_administration", &[][..]),
+        ("tokens revoke", "credential_administration", &[][..]),
+        ("config", "observe", &[][..]),
+        ("sync", "read", &["records:read", "messages:read"][..]),
+        ("import flomo", "preview_or_write", &["records:write"][..]),
+        (
+            "export",
+            "local_export",
+            &["records:read", "messages:read"][..],
+        ),
+        ("harness", "observe_or_explicit_write", &[][..]),
+        ("doctor", "observe", &[][..]),
+        ("setup", "credential_setup", &[][..]),
+        ("mcp config", "observe", &[][..]),
+    ] {
+        commands.push(json!({"command":command,"effect":effect,"required_scopes":scopes}));
+    }
+    json!({
+        "schema_version": 1,
+        "product": "Tormie",
+        "engine": "rust",
+        "commands": commands,
+        "workflow": ["agent status", "search", "read", "context get"],
+        "output": "One JSON data value on stdout. Diagnostics on stderr. Exit 2 for invalid input and 1 for operational failure."
+    })
 }
 
 #[derive(Subcommand)]
@@ -89,6 +388,8 @@ enum NoteCommand {
     Search(SearchArgs),
     /// Read a note and its revisions.
     Read(ReadArgs),
+    /// Browse authorized knowledge notes with stable continuation.
+    Browse(BrowseArgs),
 }
 
 #[derive(Args)]
@@ -131,14 +432,7 @@ struct ImportArgs {
 }
 
 pub(crate) fn run() -> ExitCode {
-    let arguments: Vec<OsString> = env::args_os().collect();
-    if !native_route(&arguments[1..]) {
-        return match compatibility(&arguments[1..]) {
-            Ok(status) => status,
-            Err(error) => emit_error(error),
-        };
-    }
-    let parsed = match Cli::try_parse_from(arguments) {
+    let parsed = match Cli::try_parse() {
         Ok(parsed) => parsed,
         Err(error)
             if matches!(
@@ -173,54 +467,7 @@ impl Cli {
             token_stdin: self.token_stdin,
         };
         match self.command {
-            Some(RootCommand::Auth { command }) => {
-                if connection.token_stdin {
-                    return Err(Failure::input(
-                        "Terminal sign-in does not accept --token-stdin. Use it on an individual data command.",
-                    ));
-                }
-                match command {
-                    NativeAuthCommand::Login {
-                        access,
-                        web_url,
-                        no_open,
-                    } => {
-                        if connection.expected_user.is_some()
-                            || env::var_os("TORMIE_EXPECTED_USER_ID").is_some()
-                        {
-                            return Err(Failure::input(
-                                "For interactive sign-in, use --expected-email and review the workspace in the browser. Remove TORMIE_EXPECTED_USER_ID for this command.",
-                            ));
-                        }
-                        let origin = explicit_setting(connection.origin, "TORMIE_API_URL")?
-                            .unwrap_or_else(|| "https://api.tormie.com".into());
-                        let email =
-                            explicit_setting(connection.expected_email, "TORMIE_EXPECTED_EMAIL")?;
-                        output(auth::login(
-                            &origin,
-                            email.as_deref(),
-                            &access,
-                            web_url.as_deref(),
-                            no_open,
-                        )?)
-                    }
-                    NativeAuthCommand::Status | NativeAuthCommand::Logout => {
-                        if connection.origin.is_some()
-                            || connection.expected_user.is_some()
-                            || connection.expected_email.is_some()
-                        {
-                            return Err(Failure::input(
-                                "Status and logout apply only to the selected saved native profile. Omit origin and workspace flags.",
-                            ));
-                        }
-                        if matches!(command, NativeAuthCommand::Status) {
-                            output(auth::status()?)
-                        } else {
-                            output(auth::logout()?)
-                        }
-                    }
-                }
-            }
+            Some(RootCommand::Auth { command }) => command.execute(connection),
             Some(RootCommand::Notes { command }) => match command {
                 NoteCommand::Create(args) => args.execute(connection),
                 NoteCommand::Import(args) => args.execute(connection),
@@ -236,20 +483,46 @@ impl Cli {
                     let api = connection.connect(false)?;
                     output_with_notice(&api, args.execute(&api))
                 }
+                NoteCommand::Browse(args) => output(args.execute(connection)?),
             },
-            Some(RootCommand::Doctor) => output(json!({
-                "schema_version": 1,
-                "engine": "rust",
-                "version": env!("CARGO_PKG_VERSION"),
-                "executable": env::current_exe().ok(),
-                "compatibility_executable": compatibility_path().ok(),
-                "environment": {
-                    "TORMIE_API_URL": env::var_os("TORMIE_API_URL").is_some(),
-                    "TORMIE_EXPECTED_USER_ID": env::var_os("TORMIE_EXPECTED_USER_ID").is_some(),
-                    "TORMIE_TOKEN": env::var_os("TORMIE_TOKEN").is_some()
+            Some(RootCommand::Knowledge(command)) => output(command.execute(connection)?),
+            Some(RootCommand::Operations(command)) => output(command.execute(connection)?),
+            Some(RootCommand::Data(command)) => output(command.execute(connection)?),
+            Some(RootCommand::Doctor) => output(doctor()),
+            Some(RootCommand::Setup { open }) => setup(open),
+            Some(RootCommand::Mcp {
+                command: McpCommand::Config,
+            }) => mcp_config(),
+            Some(RootCommand::Schema { command }) => output(command_schema(&command)?),
+            Some(RootCommand::Help { command }) if self.json && !command.is_empty() => {
+                let prefix = command.join(" ");
+                let catalog = discovery();
+                let matches: Vec<_> = catalog["commands"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|item| {
+                        item["command"].as_str().is_some_and(|name| {
+                            name.strip_prefix(&prefix)
+                                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+                        })
+                    })
+                    .cloned()
+                    .collect();
+                if matches.is_empty() {
+                    return Err(Failure::input("Unknown command."));
                 }
-            })),
-            Some(RootCommand::Schema { command }) => output(note_schema(&command)?),
+                if let Ok(schema) = command_schema(&command) {
+                    output(schema)
+                } else {
+                    let mut catalog = catalog;
+                    catalog["commands"] = json!(matches);
+                    output(catalog)
+                }
+            }
+            Some(RootCommand::Help { command }) if command == ["legacy"] => {
+                print_help(&mut Cli::command())
+            }
             Some(RootCommand::Help { command }) if !command.is_empty() => {
                 let mut root = Cli::command();
                 let mut current = &mut root;
@@ -260,25 +533,126 @@ impl Cli {
                 }
                 print_help(current)
             }
-            Some(RootCommand::Help { .. }) | None if self.json => output(json!({
-                "schema_version": 1,
-                "engine": "rust",
-                "commands": [
-                    {"command": "notes create", "effect": "write", "scope": "records:write"},
-                    {"command": "notes import", "effect": "preview_or_write", "scope": "records:write"},
-                    {"command": "notes list", "effect": "read", "scope": "records:read"},
-                    {"command": "notes search", "effect": "read", "scope": "records:read"},
-                    {"command": "notes read", "effect": "read", "scope": "records:read"},
-                    {"command": "auth login", "effect": "request_authorization", "default_access": "read"},
-                    {"command": "auth status", "effect": "observe"},
-                    {"command": "auth logout", "effect": "revoke_own_terminal_grant"},
-                    {"command": "doctor", "effect": "observe"}
-                ],
-                "compatibility": {"discover_with": ["help", "legacy"], "configured": compatibility_path().is_ok()}
-            })),
+            Some(RootCommand::Help { .. }) | None if self.json => output(discovery()),
             Some(RootCommand::Help { .. }) | None => print_help(&mut Cli::command()),
         }
     }
+}
+
+fn command_schema(words: &[String]) -> Result<Value, Failure> {
+    if let Some(schema) = knowledge::schema(words) {
+        return Ok(schema);
+    }
+    if let [group, command] = words
+        && group == "auth"
+    {
+        let (effect, properties, example) = match command.as_str() {
+            "connect" => (
+                "credential_setup",
+                json!({
+                    "app":{"type":"string"},"base_url":{"type":"string"},
+                    "expected_email":{"type":"string"},"expected_user_id":{"type":"string"}
+                }),
+                "tormie auth connect --expected-email ADDRESS",
+            ),
+            "status" => ("observe", json!({}), "tormie auth status"),
+            "disconnect" => ("credential_revocation", json!({}), "tormie auth disconnect"),
+            _ => return Err(Failure::input("Use help auth to discover sign-in options.")),
+        };
+        return Ok(json!({
+            "schema_version":1,"product":"Tormie","command":format!("auth {command}"),
+            "input_schema":{"type":"object","properties":properties,"required":[],"additionalProperties":false},
+            "required_scopes":[],"effect":effect,"flags_only":true,"example":example
+        }));
+    }
+    note_schema(words)
+}
+
+fn doctor() -> Value {
+    let executable = env::current_exe()
+        .ok()
+        .and_then(|path| path.canonicalize().ok());
+    let packaged = env::var_os("TORMIE_PACKAGED_ENTRY")
+        .and_then(|path| PathBuf::from(path).canonicalize().ok());
+    let on_path = env::var_os("PATH")
+        .into_iter()
+        .flat_map(|value| {
+            env::split_paths(&value)
+                .filter(|path| path.is_absolute())
+                .collect::<Vec<_>>()
+        })
+        .find_map(|directory| {
+            let names: &[&str] = if cfg!(windows) {
+                &["tormie.com", "tormie.exe", "tormie.bat", "tormie.cmd"]
+            } else {
+                &["tormie"]
+            };
+            names.iter().find_map(|name| {
+                let command = directory.join(name);
+                let target = command.canonicalize().ok()?;
+                let metadata = target.metadata().ok()?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if metadata.permissions().mode() & 0o111 == 0 {
+                        return None;
+                    }
+                }
+                metadata.is_file().then_some((command, target))
+            })
+        });
+    let (path, next) = match on_path {
+        Some((command, target))
+            if executable.as_ref() == Some(&target)
+                || packaged.as_ref() == Some(&target)
+                || packaged_npm_shim(&command, packaged.as_deref()) =>
+        {
+            (
+                json!({"state":"ready","command":command,"target":target}),
+                "Run tormie auth status.",
+            )
+        }
+        Some((command, target)) => (
+            json!({"state":"shadowed","command":command,"target":target}),
+            "Update PATH to select this executable.",
+        ),
+        None => (
+            json!({"state":"missing"}),
+            "Install this executable in a directory on PATH.",
+        ),
+    };
+    json!({
+        "schema_version": 1, "product": "Tormie", "engine": "rust",
+        "version": env!("CARGO_PKG_VERSION"), "executable": executable, "path": path,
+        "next_action": next,
+        "environment": {
+            "TORMIE_API_URL": env::var_os("TORMIE_API_URL").is_some(),
+            "TORMIE_EXPECTED_USER_ID": env::var_os("TORMIE_EXPECTED_USER_ID").is_some(),
+            "TORMIE_TOKEN": env::var_os("TORMIE_TOKEN").is_some()
+        }
+    })
+}
+
+fn packaged_npm_shim(command: &std::path::Path, packaged: Option<&std::path::Path>) -> bool {
+    let Some(packaged) = packaged else {
+        return false;
+    };
+    if !cfg!(windows)
+        || command
+            .extension()
+            .is_none_or(|ext| !ext.eq_ignore_ascii_case("cmd"))
+    {
+        return false;
+    }
+    let relative = std::path::Path::new("node_modules/@getyak/tormie/run.mjs");
+    command
+        .parent()
+        .and_then(|path| path.join(relative).canonicalize().ok())
+        .as_deref()
+        == Some(packaged)
+        && std::fs::metadata(command).is_ok_and(|metadata| metadata.len() <= 4096)
+        && std::fs::read_to_string(command)
+            .is_ok_and(|value| value.contains("node_modules\\@getyak\\tormie\\run.mjs"))
 }
 
 impl CreateArgs {
@@ -302,7 +676,7 @@ impl CreateArgs {
             }
         };
         let note = input.validate().map_err(Failure::input)?;
-        let api = connection.connect(true)?;
+        let api = connection.connect_for_write()?;
         api.check_scope("records:write")?;
         let saved = api.create(&note, &key).and_then(|response| {
             batch::validate_receipt(&response)?;
@@ -342,7 +716,7 @@ impl ImportArgs {
             .idempotency_key
             .as_deref()
             .ok_or_else(|| Failure::input("Provide a stable batch idempotency key."))?;
-        let api = connection.connect(true)?;
+        let api = connection.connect_for_write()?;
         api.check_scope("records:write")?;
         let result = batch::apply(&api, &rows, key);
         output(result.summary)?;
@@ -421,176 +795,4 @@ fn emit_error(error: Failure) -> ExitCode {
     let _ = serde_json::to_writer(&mut out, &json!({"error": error}));
     let _ = writeln!(&mut out);
     ExitCode::from(code)
-}
-
-fn native_route(args: &[OsString]) -> bool {
-    let mut remaining = args;
-    let mut compatible_prefix = true;
-    while let Some(flag) = remaining.first().and_then(|value| value.to_str()) {
-        match flag {
-            "--base-url" | "--expected-user-id" | "--expected-email" => {
-                if remaining
-                    .get(1)
-                    .and_then(|value| value.to_str())
-                    .is_none_or(|value| value.is_empty() || value.starts_with("--"))
-                {
-                    return true;
-                }
-                remaining = &remaining[2..];
-            }
-            "--token-stdin" => remaining = &remaining[1..],
-            _ if flag == "--json"
-                || ["--base-url=", "--expected-user-id=", "--expected-email="]
-                    .iter()
-                    .any(|prefix| flag.starts_with(prefix)) =>
-            {
-                // The legacy parser would consume the command word as a separate flag value.
-                compatible_prefix = false;
-                remaining = &remaining[1..];
-            }
-            _ => break,
-        }
-    }
-    if !compatible_prefix {
-        return true;
-    }
-    let first = remaining.first().and_then(|value| value.to_str());
-    let second = remaining.get(1).and_then(|value| value.to_str());
-    let third = remaining.get(2).and_then(|value| value.to_str());
-    match (first, second, third) {
-        (None | Some("--help" | "-h" | "--version" | "-V" | "doctor"), _, _) => true,
-        (Some("help"), None | Some("--json" | "doctor"), _) => true,
-        (Some("auth"), None | Some("login" | "status" | "logout" | "--help" | "-h"), _) => true,
-        (Some("help"), Some("auth"), None | Some("login" | "status" | "logout")) => true,
-        (Some("help"), Some("notes"), Some("browse")) => false,
-        (Some("help"), Some("notes"), _) => true,
-        (Some("schema"), Some("notes"), Some("create" | "import")) => true,
-        (Some("notes"), Some("list" | "read" | "search"), _) => {
-            [
-                "TORMIE_TOKEN",
-                "TORMIE_EXPECTED_USER_ID",
-                "TORMIE_EXPECTED_EMAIL",
-            ]
-            .iter()
-            .any(|name| env::var_os(name).is_some())
-                || args
-                    .iter()
-                    .filter_map(|argument| argument.to_str())
-                    .any(|argument| {
-                        matches!(
-                            argument,
-                            "--token-stdin"
-                                | "--expected-user-id"
-                                | "--expected-email"
-                                | "--help"
-                                | "-h"
-                        ) || argument.starts_with("--expected-user-id=")
-                            || argument.starts_with("--expected-email=")
-                    })
-                || manages_native_auth()
-        }
-        (Some("notes"), Some("browse"), _) => false,
-        (Some("notes"), _, _) => true,
-        (
-            Some(
-                "help" | "schema" | "search" | "read" | "on-date" | "related" | "terms" | "stats"
-                | "context" | "memory" | "library" | "attachments" | "auth" | "agent" | "config"
-                | "conversations" | "messages" | "runs" | "connections" | "tools" | "tokens"
-                | "import" | "export" | "harness" | "sync",
-            ),
-            _,
-            _,
-        ) => false,
-        _ => true,
-    }
-}
-
-fn manages_native_auth() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        auth::has_saved_credentials().unwrap_or(true)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        false
-    }
-}
-
-fn executable(path: &std::path::Path) -> bool {
-    let Ok(metadata) = path.metadata() else {
-        return false;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        metadata.is_file()
-    }
-}
-
-fn compatibility_path() -> Result<PathBuf, Failure> {
-    let failure = || {
-        Failure::operational(
-            "compatibility_cli_unavailable",
-            503,
-            "Set TORMIE_COMPAT_CLI to the absolute path of the existing Tormie CLI.",
-        )
-    };
-    let current = env::current_exe()
-        .ok()
-        .and_then(|path| path.canonicalize().ok());
-    let usable = |path: &PathBuf| {
-        path.canonicalize()
-            .is_ok_and(|target| Some(&target) != current.as_ref() && executable(&target))
-    };
-    if let Some(explicit) = env::var_os("TORMIE_COMPAT_CLI") {
-        let path = PathBuf::from(explicit);
-        return if path.is_absolute() && usable(&path) {
-            Ok(path)
-        } else {
-            Err(failure())
-        };
-    }
-    env::var_os("PATH")
-        .into_iter()
-        .flat_map(|paths| env::split_paths(&paths).collect::<Vec<_>>())
-        .filter(|directory| directory.is_absolute())
-        .map(|directory| directory.join("tormie"))
-        .find(usable)
-        .ok_or_else(failure)
-}
-
-fn compatibility(args: &[OsString]) -> Result<ExitCode, Failure> {
-    if env::var_os("TORMIE_NATIVE_COMPAT_ACTIVE").is_some() {
-        return Err(Failure::operational(
-            "compatibility_loop",
-            503,
-            "Point TORMIE_COMPAT_CLI to the existing Tormie CLI.",
-        ));
-    }
-    let mut child = Command::new(compatibility_path()?);
-    child.args(args).env("TORMIE_NATIVE_COMPAT_ACTIVE", "1");
-    let failure = || {
-        Failure::operational(
-            "compatibility_cli_unavailable",
-            503,
-            "Check that the existing CLI is executable.",
-        )
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        let _ = child.exec();
-        Err(failure())
-    }
-    #[cfg(not(unix))]
-    {
-        child
-            .status()
-            .map(|status| ExitCode::from(status.code().unwrap_or(1) as u8))
-            .map_err(|_| failure())
-    }
 }

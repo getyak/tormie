@@ -42,14 +42,14 @@ jobs:
       - run: npm install --global npm@12.0.2 --ignore-scripts --registry=https://registry.npmjs.org/
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: tormie-cli-candidate-ubuntu-latest
+          name: tormie-cli-candidate-release
           path: ${{ runner.temp }}/cli-package
-      - name: Publish the verified Linux candidate with npm trusted publishing
+      - name: Publish the verified multi-platform candidate with npm trusted publishing
         id: release
         run: node scripts/release-public-cli.mjs "$RUNNER_TEMP/cli-package"
 
   verify-registry:
-    needs: publish
+    needs: [candidate, publish]
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -60,6 +60,7 @@ jobs:
         shell: bash
         env:
           EXPECTED_VERSION: ${{ needs.publish.outputs.version }}
+          EXPECTED_NATIVE_VERSION: ${{ needs.candidate.outputs.native_version }}
           EXPECTED_INTEGRITY: ${{ needs.publish.outputs.integrity }}
         run: |
           spec='@getyak/tormie@beta'
@@ -75,8 +76,10 @@ jobs:
           npm install --global --prefix "$prefix" --cache "$RUNNER_TEMP/cli-npm-cache" \
             --ignore-scripts --registry "$registry" "$spec"
           export PATH="$prefix/bin:$PATH"
+          installed_package="$(npm root --global --prefix "$prefix")/@getyak/tormie"
+          test "$(node -p 'require(process.argv[1]).version' "$installed_package/package.json")" = "$EXPECTED_VERSION"
           test "$(type -P tormie)" = "$prefix/bin/tormie"
-          test "$(tormie --version)" = "tormie $EXPECTED_VERSION (npm beta)"
+          test "$(tormie --version)" = "tormie $EXPECTED_NATIVE_VERSION"
           tormie doctor --json
           test -x "$prefix/bin/tormie-mcp"
           tormie mcp config | node -e 'const fs = require("node:fs"); const config = JSON.parse(fs.readFileSync(0, "utf8")); fs.accessSync(config.args[0]);'

@@ -12,7 +12,7 @@ import {fileURLToPath} from 'node:url';
 import {createApplication} from '../../server/http.mjs';
 import {configuration} from '../../server/config.mjs';
 import {TormieClient} from '../../packages/cli/client.mjs';
-import {runCli} from '../../packages/cli/index.mjs';
+import {runCli} from '../fixtures/cli-before-rust/index.mjs';
 import {sha} from '../../server/store.mjs';
 
 function setup(t){

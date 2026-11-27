@@ -106,6 +106,9 @@ try {
     '--idempotency-key', 'synthetic-keychain-note']);
   assert.equal(written.record.text, 'Synthetic Keychain note');
   assert.equal((await command(profiles[0], ['notes', 'list'])).total, 1);
+  await assert.rejects(command(profiles[0], ['auth', 'logout', '--expected-email', 'other@example.invalid']),
+    error => JSON.parse(error.stderr).error.code === 'workspace_mismatch');
+  assert.equal((await command(profiles[0], ['auth', 'status'])).connected, true);
   assert.equal((await command(profiles[0], ['auth', 'logout'])).revoked, true);
   assert.equal((await command(profiles[0], ['auth', 'status'])).connected, false);
   assert.equal((await (await context.request.get(origin + '/api/v1/auth/session')).json()).user.id, owner.id);

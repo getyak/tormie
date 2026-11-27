@@ -1,9 +1,10 @@
 use std::env;
+use std::fs::File;
 use std::io::{Read, Write};
 use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, Utc};
-use reqwest::blocking::{Client, Response};
+use reqwest::blocking::{Body, Client, RequestBuilder, Response};
 use reqwest::{Method, Url};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -14,14 +15,17 @@ use crate::{
     error::Failure,
 };
 
+pub(crate) const DEFAULT_LOCAL_ORIGIN: &str = "http://127.0.0.1:4173";
+
 pub(crate) struct Api {
     client: Client,
     origin: Url,
     token: String,
-    account: Uuid,
+    account: Option<Uuid>,
     scopes: Option<Vec<String>>,
     saved_profile: bool,
     notice: Option<Value>,
+    session: Value,
 }
 
 #[derive(Deserialize)]
@@ -49,8 +53,27 @@ pub(crate) struct Connection {
     pub token_stdin: bool,
 }
 
+#[derive(Clone, Copy)]
+enum CredentialPolicy {
+    Read,
+    Scoped,
+    Write,
+}
+
 impl Connection {
     pub fn connect(self, require_scoped_token: bool) -> Result<Api, Failure> {
+        self.connect_with_policy(if require_scoped_token {
+            CredentialPolicy::Scoped
+        } else {
+            CredentialPolicy::Read
+        })
+    }
+
+    pub fn connect_for_write(self) -> Result<Api, Failure> {
+        self.connect_with_policy(CredentialPolicy::Write)
+    }
+
+    fn connect_with_policy(self, policy: CredentialPolicy) -> Result<Api, Failure> {
         let explicit_token = if self.token_stdin {
             let mut value = String::new();
             std::io::stdin()
@@ -69,32 +92,66 @@ impl Connection {
                 }
             }
         };
+        self.connect_using(policy, explicit_token)
+    }
+
+    pub fn connect_token(
+        self,
+        require_scoped_token: bool,
+        explicit_token: Option<String>,
+    ) -> Result<Api, Failure> {
+        self.connect_using(
+            if require_scoped_token {
+                CredentialPolicy::Scoped
+            } else {
+                CredentialPolicy::Read
+            },
+            explicit_token,
+        )
+    }
+
+    fn connect_using(
+        self,
+        policy: CredentialPolicy,
+        explicit_token: Option<String>,
+    ) -> Result<Api, Failure> {
+        let require_scoped_token = matches!(policy, CredentialPolicy::Scoped);
+        let write = matches!(policy, CredentialPolicy::Write);
         let saved = if explicit_token.is_none() {
-            auth::saved_credentials()?
+            match auth::saved_credentials()? {
+                Some(credential) => Some(credential),
+                None => crate::mac_account::credentials()?,
+            }
         } else {
             None
         };
         let token = explicit_token
             .or_else(|| saved.as_ref().map(|profile| profile.token.clone()))
-            .ok_or_else(|| {
-                Failure::operational("login_required", 401, login_action(require_scoped_token))
-            })?;
+            .ok_or_else(|| Failure::operational("login_required", 401, login_action(write)))?;
         let origin = explicit_setting(self.origin, "TORMIE_API_URL")?
             .or_else(|| saved.as_ref().map(|profile| profile.origin.clone()))
-            .ok_or_else(|| Failure::input("Set TORMIE_API_URL or pass --base-url."))?;
+            .unwrap_or_else(|| DEFAULT_LOCAL_ORIGIN.into());
         let origin = api_origin(&origin)?;
-        let expected = explicit_setting(self.expected_user, "TORMIE_EXPECTED_USER_ID")?
+        let account = explicit_setting(self.expected_user, "TORMIE_EXPECTED_USER_ID")?
             .or_else(|| saved.as_ref().map(|profile| profile.user_id.to_string()))
-            .ok_or_else(|| {
-                Failure::input("Set TORMIE_EXPECTED_USER_ID to the approved workspace UUID.")
-            })?;
-        let account = Uuid::parse_str(&expected)
-            .map_err(|_| Failure::input("The expected workspace must be a UUID."))?;
+            .map(|expected| {
+                Uuid::parse_str(&expected)
+                    .map_err(|_| Failure::input("The expected workspace must be a UUID."))
+            })
+            .transpose()?;
         let email = explicit_setting(self.expected_email, "TORMIE_EXPECTED_EMAIL")?
             .map(|email| canonical_email(&email));
+        if account.is_none()
+            && (!matches!(policy, CredentialPolicy::Read)
+                || email.as_deref().is_none_or(str::is_empty))
+        {
+            return Err(Failure::input(
+                "Set TORMIE_EXPECTED_USER_ID to the approved workspace UUID.",
+            ));
+        }
         let expiry = if let Some(profile) = &saved {
             if api_origin(&profile.origin)? != origin
-                || profile.user_id != account
+                || Some(profile.user_id) != account
                 || email
                     .as_ref()
                     .is_some_and(|expected| canonical_email(&profile.email) != *expected)
@@ -102,21 +159,21 @@ impl Connection {
                 return Err(Failure::operational(
                     "profile_context_mismatch",
                     409,
-                    "Run tormie-native auth status and use the saved origin and workspace, or supply an explicit scoped credential.",
+                    "Run tormie auth status and use the saved origin and workspace, or supply an explicit scoped credential.",
                 ));
             }
             let expiry = DateTime::parse_from_rfc3339(&profile.expires_at).map_err(|_| {
                 Failure::operational(
                     "profile_invalid",
                     409,
-                    "Run tormie-native auth logout, then sign in again.",
+                    "Run tormie auth logout, then sign in again.",
                 )
             })?;
             if expiry <= DateTime::<Utc>::from(SystemTime::now()) {
                 return Err(Failure::operational(
                     "credential_expired",
                     401,
-                    login_action(require_scoped_token),
+                    login_action(write),
                 ));
             }
             Some(expiry)
@@ -131,12 +188,7 @@ impl Connection {
                 "Supply a scoped API token through protected TORMIE_TOKEN or --token-stdin.",
             ));
         }
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(60))
-            .build()
-            .map_err(|_| Failure::operational("transport_unavailable", 0, "Retry the command."))?;
+        let client = transport()?;
         let mut api = Api {
             client,
             origin,
@@ -145,26 +197,20 @@ impl Connection {
             scopes: None,
             saved_profile: saved.is_some(),
             notice: None,
+            session: Value::Null,
         };
         let response = api.get("/auth/session", &[]).map_err(|error| {
             if api.saved_profile && error.http_status == 401 {
-                Failure::operational(
-                    "credential_revoked",
-                    401,
-                    login_action(require_scoped_token),
-                )
+                Failure::operational("credential_revoked", 401, login_action(write))
             } else {
                 error
             }
         })?;
-        let session: Session = serde_json::from_value(response).map_err(|_| invalid_response())?;
+        let session = Session::deserialize(&response).map_err(|_| invalid_response())?;
+        api.session = response;
         let user = session.user.ok_or_else(|| {
             if api.saved_profile {
-                Failure::operational(
-                    "credential_revoked",
-                    401,
-                    login_action(require_scoped_token),
-                )
+                Failure::operational("credential_revoked", 401, login_action(write))
             } else {
                 Failure::operational(
                     "unauthenticated",
@@ -173,7 +219,7 @@ impl Connection {
                 )
             }
         })?;
-        if user.id != account
+        if account.is_some_and(|account| user.id != account)
             || email.is_some_and(|expected| canonical_email(&user.email) != expected)
             || saved.as_ref().is_some_and(|profile| {
                 canonical_email(&profile.email) != canonical_email(&user.email)
@@ -206,7 +252,12 @@ impl Connection {
                 return Err(Failure::operational(
                     "profile_scopes_changed",
                     403,
-                    "Run tormie-native auth status and review the terminal grant.",
+                    "Run tormie auth status and review the terminal grant.",
+                ));
+            }
+            if account.is_none() && grant.scopes.iter().any(|scope| scope == "knowledge:read") {
+                return Err(Failure::input(
+                    "Set TORMIE_EXPECTED_USER_ID for a public knowledge grant.",
                 ));
             }
             api.scopes = Some(grant.scopes);
@@ -217,6 +268,7 @@ impl Connection {
                 "Verify the configured session token.",
             ));
         }
+        api.account = Some(user.id);
         if let Some(expiry) = expiry {
             let remaining = expiry.signed_duration_since(DateTime::<Utc>::from(SystemTime::now()));
             if remaining <= chrono::TimeDelta::days(auth::WARN_EXPIRY_DAYS) {
@@ -228,9 +280,9 @@ impl Connection {
                     "code": "credential_expiring",
                     "expires_at": expiry.to_rfc3339(),
                     "next_action": if write {
-                        "Renew by running tormie-native auth logout, then tormie-native auth login --access write."
+                        "Renew by running tormie auth logout, then tormie auth login --access write."
                     } else {
-                        "Renew by running tormie-native auth logout, then tormie-native auth login."
+                        "Renew by running tormie auth logout, then tormie auth login."
                     }
                 }}));
             }
@@ -257,13 +309,13 @@ pub(crate) fn explicit_setting(
 
 fn login_action(write: bool) -> &'static str {
     if write {
-        "Run tormie-native auth login --access write. Automated hosts can supply a scoped credential."
+        "Run tormie auth login --access write. Automated hosts can supply a scoped credential."
     } else {
-        "Run tormie-native auth login. Automated hosts can supply a scoped credential."
+        "Run tormie auth login. Automated hosts can supply a scoped credential."
     }
 }
 
-fn valid_token(token: &str, prefix: &str) -> bool {
+pub(crate) fn valid_token(token: &str, prefix: &str) -> bool {
     token.strip_prefix(prefix).is_some_and(|body| {
         body.len() == 43
             && body
@@ -272,7 +324,7 @@ fn valid_token(token: &str, prefix: &str) -> bool {
     })
 }
 
-fn api_origin(input: &str) -> Result<Url, Failure> {
+pub(crate) fn api_origin(input: &str) -> Result<Url, Failure> {
     let invalid = || {
         Failure::input(
             "Use an HTTPS service origin, or HTTP on loopback. An optional /api/v1 suffix is accepted.",
@@ -304,6 +356,20 @@ fn invalid_response() -> Failure {
 }
 
 impl Api {
+    pub fn session(&self) -> &Value {
+        &self.session
+    }
+
+    pub fn origin(&self) -> &str {
+        self.origin.as_str().trim_end_matches('/')
+    }
+
+    pub fn has_scope(&self, scope: &str) -> bool {
+        self.scopes
+            .as_ref()
+            .is_some_and(|granted| granted.iter().any(|value| value == scope))
+    }
+
     pub fn emit_notice(&self) {
         if let Some(notice) = &self.notice {
             let _ = writeln!(std::io::stderr().lock(), "{notice}");
@@ -311,18 +377,14 @@ impl Api {
     }
 
     pub fn check_scope(&self, scope: &str) -> Result<(), Failure> {
-        if self
-            .scopes
-            .as_ref()
-            .is_none_or(|scopes| scopes.iter().any(|value| value == scope))
-        {
+        if self.scopes.is_none() || self.has_scope(scope) {
             Ok(())
         } else {
             Err(Failure::operational(
                 "scope_denied",
                 403,
                 if self.saved_profile && scope == "records:write" {
-                    "The saved profile is read-only. Run tormie-native auth logout, then tormie-native auth login --access write to review and approve a write grant."
+                    "The saved profile is read-only. Run tormie auth logout, then tormie auth login --access write to review and approve a write grant."
                 } else {
                     "Use an explicitly authorized token with the required scope."
                 },
@@ -331,43 +393,156 @@ impl Api {
     }
 
     pub fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, Failure> {
-        self.request(Method::GET, path, query, None)
+        decode(send(self.request(Method::GET, path)?.query(query))?)
     }
 
     pub fn create(&self, note: &Value, key: &str) -> Result<Value, Failure> {
-        self.request(Method::POST, "/records", &[], Some((note, key)))
+        self.post("/records", note, Some(key))
     }
 
-    fn request(
+    pub fn post(&self, path: &str, body: &Value, key: Option<&str>) -> Result<Value, Failure> {
+        self.write(Method::POST, path, Some(body), key)
+    }
+
+    pub fn delete(
+        &self,
+        path: &str,
+        body: Option<&Value>,
+        key: Option<&str>,
+    ) -> Result<Value, Failure> {
+        self.write(Method::DELETE, path, body, key)
+    }
+
+    pub fn download(&self, path: &str) -> Result<Response, Failure> {
+        successful(send(self.request(Method::GET, path)?)?)
+    }
+
+    pub fn head(&self, path: &str) -> Result<Response, Failure> {
+        successful(send(self.request(Method::HEAD, path)?)?)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn upload(
+        &self,
+        path: &str,
+        file: File,
+        size: u64,
+        mime: &str,
+        encoded_filename: &str,
+        sha256: &str,
+        key: &str,
+    ) -> Result<Value, Failure> {
+        crate::batch::key(key)?;
+        decode(send(
+            self.request(Method::POST, path)?
+                .header("Content-Type", mime)
+                .header("X-Filename", encoded_filename)
+                .header("X-Content-SHA256", sha256)
+                .header("Idempotency-Key", key)
+                .body(Body::sized(file, size)),
+        )?)
+    }
+
+    fn write(
         &self,
         method: Method,
         path: &str,
-        query: &[(&str, &str)],
-        write: Option<(&Value, &str)>,
+        body: Option<&Value>,
+        key: Option<&str>,
     ) -> Result<Value, Failure> {
-        let mut url = self.origin.clone();
-        url.set_path(&format!("/api/v1{path}"));
+        let key = key
+            .map(str::to_owned)
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        crate::batch::key(&key)?;
+        let mut request = self.request(method, path)?.header("Idempotency-Key", key);
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        decode(send(request)?)
+    }
+
+    fn request(&self, method: Method, path: &str) -> Result<RequestBuilder, Failure> {
         let mut request = self
             .client
-            .request(method, url)
+            .request(method, endpoint(&self.origin, path)?)
             .bearer_auth(&self.token)
-            .header("X-Tormie-User-ID", self.account.to_string())
-            .query(query);
-        if let Some((data, key)) = write {
-            request = request.header("Idempotency-Key", key).json(data);
+            .header("Accept", "application/json");
+        if let Some(account) = self.account {
+            request = request.header("X-Tormie-User-ID", account.to_string());
+        } else if path != "/auth/session" {
+            return Err(Failure::input(
+                "Verify the expected workspace before sending data requests.",
+            ));
         }
-        let response = request.send().map_err(|_| {
-            Failure::operational(
-                "connection_failed",
-                0,
-                "Check connectivity. For an unconfirmed write, retry with the same input and idempotency key.",
-            )
-        })?;
-        decode(response)
+        Ok(request)
     }
 }
 
+fn transport() -> Result<Client, Failure> {
+    Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|_| Failure::operational("transport_unavailable", 0, "Retry the command."))
+}
+
+fn endpoint(origin: &Url, path: &str) -> Result<Url, Failure> {
+    if !path.starts_with('/')
+        || path.starts_with("//")
+        || path.contains(['?', '#', '\\', '\0'])
+        || path.split('/').any(|part| {
+            let decoded = percent_encoding::percent_decode_str(part).decode_utf8();
+            decoded.is_err() || decoded.is_ok_and(|part| matches!(part.as_ref(), "." | ".."))
+        })
+    {
+        return Err(Failure::input("The service path is invalid."));
+    }
+    let mut url = origin.clone();
+    url.set_path(&format!("/api/v1{path}"));
+    Ok(url)
+}
+
+fn send(request: RequestBuilder) -> Result<Response, Failure> {
+    request.send().map_err(|_| {
+        Failure::operational(
+            "connection_failed",
+            0,
+            "Check connectivity. For an unconfirmed write, retry with the same input and idempotency key.",
+        )
+    })
+}
+
+pub(crate) fn public_get(origin: &str, path: &str) -> Result<Value, Failure> {
+    decode(send(
+        transport()?.get(endpoint(&api_origin(origin)?, path)?),
+    )?)
+}
+
+pub(crate) fn public_post(origin: &str, path: &str, body: &Value) -> Result<Value, Failure> {
+    decode(send(
+        transport()?
+            .post(endpoint(&api_origin(origin)?, path)?)
+            .json(body),
+    )?)
+}
+
+pub(crate) fn revoke_session(origin: &str, account: Uuid, token: &str) -> Result<Value, Failure> {
+    let url = endpoint(&api_origin(origin)?, "/auth/logout")?;
+    decode(send(
+        transport()?
+            .post(url)
+            .bearer_auth(token)
+            .header("X-Tormie-User-ID", account.to_string())
+            .json(&json!({})),
+    )?)
+}
+
 fn decode(response: Response) -> Result<Value, Failure> {
+    successful(response)?.json().map_err(|_| invalid_response())
+}
+
+fn successful(response: Response) -> Result<Response, Failure> {
     let status = response.status();
     if status.is_redirection() {
         return Err(Failure::operational(
@@ -400,7 +575,7 @@ fn decode(response: Response) -> Result<Value, Failure> {
         };
         return Err(Failure::operational(code, status.as_u16(), action));
     }
-    response.json().map_err(|_| invalid_response())
+    Ok(response)
 }
 
 #[cfg(test)]

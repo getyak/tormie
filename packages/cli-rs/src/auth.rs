@@ -61,6 +61,7 @@ impl Access {
 struct LoginTarget {
     origin: Url,
     expected_email: Option<String>,
+    expected_user: Option<Uuid>,
     access: Access,
     web_url: Url,
 }
@@ -85,6 +86,7 @@ impl LoginTarget {
         Ok(Self {
             origin,
             expected_email,
+            expected_user: None,
             access,
             web_url,
         })
@@ -507,10 +509,11 @@ fn begin_login(
     mut target: LoginTarget,
 ) -> Result<Login, Failure> {
     let origin = target.origin.origin().ascii_serialization();
-    let mut expected_user = None;
+    let mut expected_user = target.expected_user;
     match vault.load()? {
         Some(Stored::Connected(saved)) => {
             if saved.origin != origin
+                || expected_user.is_some_and(|id| id != saved.user_id)
                 || target
                     .expected_email
                     .as_ref()
@@ -534,6 +537,7 @@ fn begin_login(
         }
         Some(Stored::Pending(pending)) => {
             if pending.origin != origin
+                || expected_user.is_some_and(|id| Some(id) != pending.expected_user)
                 || target.expected_email.as_ref().is_some_and(|email| {
                     pending
                         .expected_email
@@ -595,6 +599,27 @@ fn finish_login(
     pending: Pending,
     approval: Approval,
 ) -> Result<SavedCredentials, Failure> {
+    if pending
+        .expected_user
+        .is_some_and(|id| id != approval.user.id)
+        || pending
+            .expected_email
+            .as_ref()
+            .is_some_and(|email| !same_email(email, &approval.user.email))
+    {
+        let actual = api
+            .session(&pending.token, None)?
+            .ok_or_else(invalid_response)?;
+        if actual.user.id != approval.user.id {
+            return Err(invalid_response());
+        }
+        let mut issued = pending.clone();
+        issued.expected_user = None;
+        issued.expected_email = None;
+        let saved = pending_credentials(&issued, actual)?;
+        revoke_and_clear(vault, api, &saved)?;
+        return Err(identity_error());
+    }
     let saved = pending_credentials(&pending, approval)?;
     if !pending.access.matches(&saved.scopes)
         || expiry(&saved.expires_at).is_none_or(|until| until <= now())
@@ -700,15 +725,7 @@ fn cancel_pending(
 fn show_approval(pending: &Pending, no_open: bool) -> Result<(), Failure> {
     let stderr = io::stderr();
     if !no_open && stderr.is_terminal() {
-        #[cfg(target_os = "macos")]
-        {
-            let _ = std::process::Command::new("/usr/bin/open")
-                .arg(&pending.web_url)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-        }
+        let _ = open_browser(&pending.web_url);
     }
     writeln!(
         stderr.lock(),
@@ -725,14 +742,43 @@ fn show_approval(pending: &Pending, no_open: bool) -> Result<(), Failure> {
     })
 }
 
+pub(crate) fn open_browser(url: &str) -> Result<(), Failure> {
+    #[cfg(target_os = "macos")]
+    let opener = "/usr/bin/open";
+    #[cfg(not(target_os = "macos"))]
+    let opener = "xdg-open";
+    let status = std::process::Command::new(opener)
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    if status.is_ok_and(|status| status.success()) {
+        Ok(())
+    } else {
+        Err(Failure::operational(
+            "browser_unavailable",
+            0,
+            "Open the settings URL in a browser.",
+        ))
+    }
+}
+
 pub(crate) fn login(
     origin: &str,
     expected_email: Option<&str>,
+    expected_user: Option<&str>,
     access: &str,
     web_url: Option<&str>,
     no_open: bool,
 ) -> Result<Value, Failure> {
-    let target = LoginTarget::new(origin, expected_email, Access::parse(access)?, web_url)?;
+    let mut target = LoginTarget::new(origin, expected_email, Access::parse(access)?, web_url)?;
+    target.expected_user = expected_user
+        .map(|id| {
+            Uuid::parse_str(id)
+                .map_err(|_| Failure::input("The expected workspace must be a UUID."))
+        })
+        .transpose()?;
     let _guard = system::guard()?;
     let api = Service::new(target.origin.clone())?;
     let pending = match begin_login(&system::Keychain, &api, target)? {
@@ -779,9 +825,54 @@ pub(crate) fn login(
     ))
 }
 
-pub(crate) fn status() -> Result<Value, Failure> {
+fn check_selection(
+    state: Option<&Stored>,
+    selection: crate::api::Connection,
+) -> Result<(), Failure> {
+    use crate::api::explicit_setting;
+    let origin = explicit_setting(selection.origin, "TORMIE_API_URL")?;
+    let user = explicit_setting(selection.expected_user, "TORMIE_EXPECTED_USER_ID")?
+        .map(|value| {
+            Uuid::parse_str(&value)
+                .map_err(|_| Failure::input("The expected workspace must be a UUID."))
+        })
+        .transpose()?;
+    let email = explicit_setting(selection.expected_email, "TORMIE_EXPECTED_EMAIL")?;
+    let Some(state) = state else {
+        return Ok(());
+    };
+    let (saved_origin, saved_user, saved_email) = match state {
+        Stored::Pending(pending) => (
+            pending.origin.as_str(),
+            pending.expected_user,
+            pending.expected_email.as_deref(),
+        ),
+        Stored::Connected(saved) => (
+            saved.origin.as_str(),
+            Some(saved.user_id),
+            Some(saved.email.as_str()),
+        ),
+    };
+    if origin
+        .as_deref()
+        .map(parse_origin)
+        .transpose()?
+        .is_some_and(|value| value.origin().ascii_serialization() != saved_origin)
+        || user.is_some_and(|expected| Some(expected) != saved_user)
+        || email
+            .as_deref()
+            .is_some_and(|expected| saved_email.is_none_or(|value| !same_email(expected, value)))
+    {
+        return Err(identity_error());
+    }
+    Ok(())
+}
+
+pub(crate) fn status(selection: crate::api::Connection) -> Result<Value, Failure> {
     system::require_keychain()?;
-    match system::Keychain.load()? {
+    let state = system::Keychain.load()?;
+    check_selection(state.as_ref(), selection)?;
+    match state {
         None => Ok(json!({ "status": "signed_out", "connected": false })),
         Some(Stored::Pending(pending)) => {
             let api = Service::new(parse_origin(&pending.origin)?)?;
@@ -819,9 +910,11 @@ pub(crate) fn status() -> Result<Value, Failure> {
     }
 }
 
-pub(crate) fn logout() -> Result<Value, Failure> {
+pub(crate) fn logout(selection: crate::api::Connection) -> Result<Value, Failure> {
     let _guard = system::guard()?;
-    match system::Keychain.load()? {
+    let state = system::Keychain.load()?;
+    check_selection(state.as_ref(), selection)?;
+    match state {
         None => Ok(json!({ "status": "signed_out", "revoked": true })),
         Some(Stored::Connected(saved)) => {
             let api = Service::new(parse_origin(&saved.origin)?)?;

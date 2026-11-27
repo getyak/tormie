@@ -1,13 +1,13 @@
 {
   "name": "@getyak/tormie",
-  "version": "0.1.0-beta.1",
+  "version": "0.3.0-beta.1",
   "description": "Read exact, citable Tormie notes from a terminal or local MCP host.",
   "type": "module",
   "bin": {
-    "tormie": "cli.mjs",
+    "tormie": "run.mjs",
     "tormie-mcp": "mcp.mjs"
   },
-  "files": ["cli.mjs", "mcp.mjs"],
+  "files": ["run.mjs", "mcp.mjs", "bin/"],
   "engines": {
     "node": ">=22"
   },
