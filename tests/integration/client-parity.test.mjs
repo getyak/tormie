@@ -100,8 +100,8 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
         return [selector,[style.display,style.borderRadius,style.fontSize,style.color,style.backgroundColor,style.padding]];
       })));
       assert.deepEqual(await ownership(web),await ownership(mac),width+'px shared Notes appearance');
-      await web.locator('.feed-heading .desktop-search-field').waitFor();
-      await mac.locator('.feed-heading').getByRole('button',{name:'Search Notes',exact:true}).waitFor();
+      await web.locator('.feed-heading').getByRole('searchbox',{name:'Search Notes',exact:true}).waitFor();
+      await mac.locator('.feed-heading').getByRole('searchbox',{name:'Search Notes',exact:true}).waitFor();
     }
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
   });
@@ -137,7 +137,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     const full=await api('/records/'+note.id);assert.equal(full.record.version,2);assert.equal(full.versions.find(r=>r.version===1).text,exact);assert.equal(full.record.assets[0].id,note.assets[0].id);await web.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-original-v1-web.png')});await mac.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-edit-v2-mac.png')});
   });
   await step('Notes hosts share their frame and keep their reading layouts within it',async()=>{
-    for(const page of [web,mac]){await close(page);await page.locator('[data-desktop-route="notes"]').click();if(await page.locator('[data-clear-scope]').isVisible())await page.locator('[data-clear-scope]').click();await page.locator('[data-record="'+note.id+'"] .record-body').waitFor();await page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();}
+    for(const page of [web,mac]){await close(page);await page.locator('[data-desktop-route="notes"]').click();const clearTag=page.locator('[data-clear-scope]');if(await clearTag.getAttribute('hidden')===null){await page.getByRole('button',{name:'Tormie, filter notes',exact:true}).click();await clearTag.click();}await page.locator('[data-record="'+note.id+'"] .record-body').waitFor();await page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();}
     for(const width of [1440,820,390]){
       for(const page of [web,mac]){await page.setViewportSize({width,height:1000});await page.evaluate(()=>document.fonts.ready);await page.waitForTimeout(100);}
       const metrics=async page=>page.evaluate(id=>Object.fromEntries(['.topbar','.shell','.sidebar','.workspace','.records-pane','.feed-heading','.desktop-other-drafts > summary','.capture','.capture-editor','[data-record="'+id+'"]','[data-record="'+id+'"] .record-top','[data-record="'+id+'"] .record-body','[data-record="'+id+'"] .record-body p'].map(selector=>{const node=document.querySelector(selector),box=node.getBoundingClientRect(),style=getComputedStyle(node);return [selector,{rect:['x','y','width','height'].map(key=>Math.round(box[key]*100)/100),font:style.font,fontSize:style.fontSize,lineHeight:style.lineHeight,padding:style.padding,margin:style.margin,color:style.color,background:style.backgroundColor,border:style.borderRadius,borderWidth:style.borderWidth,whiteSpace:style.whiteSpace,display:style.display}];})),note.id);
@@ -284,7 +284,22 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     await close(mac);const reject=route=>route.fulfill({status:503,json:{error:{message:'Synthetic service interruption'}}});await mac.route('**/api/shared/records?*',reject);await mac.reload();await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await mac.locator('[data-record="'+note.id+'"] .record-body').waitFor();assert.match(await mac.locator('[data-record="'+note.id+'"] .record-body').innerText(),/Mac v2/);await mac.unroute('**/api/shared/records?*',reject);await mac.evaluate(()=>window.dispatchEvent(new Event('online')));await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor({state:'hidden'});
     const menu=mac.locator('.desktop-more');if(await menu.getAttribute('open')===null)await menu.locator('summary').click();await menu.locator('[data-desktop-route="local"]').click();await mac.getByRole('button',{name:'Account workspace',exact:true}).waitFor();assert.equal(await mac.locator('[data-desktop-application]').count(),0);assert.equal(await mac.locator('#app.common-desktop-root').count(),0);await mac.getByRole('button',{name:'Account workspace',exact:true}).click();await mac.locator('[data-desktop-application]').waitFor();
   });
-  await step('Mac search opens the same original from both Notes headers',async()=>{
+  await step('Account Notes filter in place on both hosts and the local Mac search still opens originals',async()=>{
+    for(const page of [web,mac]){
+      await close(page);
+      await page.locator('#sidebar-nav-records').click();
+      const input=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+      const feed=page.getByRole('region',{name:'Saved notes'});
+      const searchRequest=page.waitForRequest(request=>new URL(request.url()).searchParams.get('match')==='keywords');
+      await input.fill('帮我找一下关于Mac v2的笔记');
+      await input.press('Enter');
+      const response=await (await searchRequest).response();
+      assert.equal(response.ok(),true);
+      assert.ok((await response.json()).records.some(record=>record.id===note.id));
+      await feed.locator('[data-record="'+note.id+'"]').getByText(/Mac v2/).first().waitFor();
+      await input.press('Escape');
+      assert.equal(await input.inputValue(),'');
+    }
     const find = async heading=>{
       await mac.locator(heading).getByRole('button',{name:'Search Notes',exact:true}).click();
       const search = mac.getByRole('region',{name:'Search notes',exact:true});
@@ -298,7 +313,6 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       await query.press('Escape');
       await search.waitFor({state:'detached'});
     };
-    await find('.feed-heading');
     const menu=mac.locator('.desktop-more');
     if(await menu.getAttribute('open')===null)await menu.locator('summary').click();
     await menu.locator('[data-desktop-route="local"]').click();
