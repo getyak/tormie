@@ -1,5 +1,6 @@
+import {compareRecordOrder,hasSortScope} from './record-order.mjs';
 const identityKey = value => value ? JSON.stringify([value.origin,value.userId,value.generation,value.workspaceKey]) : '';
-export const desktopScopeKey = ({query,tag,from,before}) => JSON.stringify([query,tag,from,before]);
+export const desktopScopeKey = ({query,tag,from,before,sort='newest'}) => JSON.stringify([query,tag,from,before,sort]);
 export const isUnfilteredDesktopScope = ({query,tag,from,before}) => !query&&!tag&&!from&&!before;
 const knownOutsideTag = (state,record) => !!state.tag&&Array.isArray(record.tags)&&
  !record.tags.some(tag=>tag===state.tag||tag.startsWith(state.tag+'/'));
@@ -13,10 +14,6 @@ function knownOutsideCaptureRange({from,before},record){
 export function hasCaptureScope(result,{from,before}){
  return !(from||before)||(result.capture_scope?.from===(from||null)&&result.capture_scope?.before===(before||null));
 }
-function newerThan(left,right){
- const first=capturedAt(left),second=capturedAt(right);
- return !!first&&!!second&&(first>second||first===second&&left.id>right.id);
-}
 
 function applyRecord(state,record,insert){
  const existing=state.records.find(note=>note.id===record.id);
@@ -26,14 +23,15 @@ function applyRecord(state,record,insert){
  }else if(existing){
   state.records=mergeDesktopRecords(state.records,state.records.map(note=>note.id===record.id?record:note));
  }else if(insert&&isUnfilteredDesktopScope(state)){
-  const index=state.records.findIndex(note=>!capturedAt(note)||!capturedAt(record)||newerThan(record,note));
+  if(state.sort==='oldest'&&(!state.pages||state.hasMore&&compareRecordOrder(record,state.records.at(-1),state.sort)>0))return;
+  const index=state.records.findIndex(note=>!capturedAt(note)||!capturedAt(record)||compareRecordOrder(record,note,state.sort)<0);
   if(index===-1)state.records=[...state.records,record];
   else state.records=[...state.records.slice(0,index),record,...state.records.slice(index)];
 
  }
 }
-const empty = ({query='',tag='',from='',before=''}={}) => ({
- records:[], query, tag, from, before, cursor:null, hasMore:false, total:null, loading:false,
+const empty = ({query='',tag='',from='',before='',sort='newest'}={}) => ({
+ records:[], query, tag, from, before, sort, cursor:null, hasMore:false, total:null, loading:false,
  requestKind:null, error:'', failedAppend:false, pages:0, cached:false, attemptedAt:null,
 });
 
@@ -105,11 +103,12 @@ export class DesktopFeed{
   this.state.requestKind=kind;
   if(!quiet){this.state.error='';this.state.failedAppend=false;}
   this.emit();
-  const {query,tag,from,before}=this.state;
-  const scope={query,tag,...(from?{from}:{}),...(before?{before}:{}),cursor:append?this.state.cursor:null,signal:abort.signal,identity};
+  const {query,tag,from,before,sort}=this.state;
+  const scope={query,tag,sort,...(from?{from}:{}),...(before?{before}:{}),cursor:append?this.state.cursor:null,signal:abort.signal,identity};
   const read=async cursor=>{
    const result=await this.read({...scope,cursor});
    if(scope.tag&&result.tag_scope!==scope.tag)throw Error('The service did not confirm this tag scope.');
+   if(!hasSortScope(result,scope.sort))throw Error('This service did not apply the selected note order.');
    if(!hasCaptureScope(result,scope))throw Error('This service did not apply the capture date range.');
    return result;
   };
@@ -123,7 +122,7 @@ export class DesktopFeed{
     const seen=new Set();
     const previous=this.state.records;
     const tail=previous.at(-1);
-    while(cursor&&(incoming.length<previous.length||newerThan(incoming.at(-1),tail))){
+    while(cursor&&(incoming.length<previous.length||compareRecordOrder(incoming.at(-1),tail,scope.sort)<0)){
      if(seen.has(cursor))throw Error('Earlier notes could not be verified.');
      seen.add(cursor);
      result=await read(cursor);
@@ -135,6 +134,10 @@ export class DesktopFeed{
    }
    const old=this.state.records;
    this.state.records=mergeDesktopRecords(old,append?[...old,...incoming]:incoming);
+   // Reconcile saves against the newly verified page boundary, including terminal pages.
+   this.state.cursor=cursor;
+   this.state.hasMore=!!cursor;
+   this.state.pages=append?this.state.pages+1:pages;
    for(const [id,write] of writes){
     if(write)applyRecord(this.state,write.record,write.insert);
     else this.state.records=this.state.records.filter(note=>note.id!==id);
@@ -145,14 +148,11 @@ export class DesktopFeed{
      if(cached){
       if(returned.has(id))this.confirmedCaptures.delete(id);
       else applyRecord(this.state,record,true);
-     }else if(!writes.has(id)&&!returned.has(id)&&(!cursor||newerThan(record,incoming.at(-1)))){
+     }else if(!writes.has(id)&&!returned.has(id)&&(!cursor||compareRecordOrder(record,incoming.at(-1),scope.sort)<0)){
       this.confirmedCaptures.delete(id);
      }
     }
    }
-   this.state.cursor=cursor;
-   this.state.hasMore=!!cursor;
-   this.state.pages=append?this.state.pages+1:pages;
    this.state.total=result.total??null;
    this.state.cached=cached;
    this.state.error='';
