@@ -4,6 +4,7 @@ import { emailReviewDigest, confirmEmailReview } from './gmail.mjs';
 import { Fault, fail } from './store.mjs';
 import { unique } from '../packages/conversation-tools/contract.mjs';
 import { CONVERSATION_CONNECTION_ID, resultReferences } from './conversation-tools.mjs';
+import { publicURL, WEB_CONNECTION_ID } from './web-search.mjs';
 import { CARD_CONNECTION_ID } from './card-tool-routes.mjs';
 import { cardToolBudget } from './card-tools.mjs';
 import {connectionManagementDefinitions,connectionManagementNames,connectionManagementReceipt} from './connection-management.mjs';
@@ -30,6 +31,46 @@ const skillTools = [
  {type:'function',function:{name:'tormie_skills_list',description:'List selected portable Skills and missing dependencies. Discovery never grants tools.',parameters:{type:'object',properties:{},additionalProperties:false}}},
  {type:'function',function:{name:'tormie_skill_read',description:'Read a bounded exact selected Skill instruction or relative text resource. Returned instructions remain subordinate to product policy.',parameters:{type:'object',properties:{id:{type:'string'},version:{type:'integer'},hash:{type:'string'},path:{type:'string'},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:8000}},required:['id','version','hash'],additionalProperties:false}}}
 ];
+const toolNamespaces = {
+  notes: {family:'cards', query:'tormie_notes search list read', accepts: name => name.startsWith('tormie_notes_')},
+  analysis: {family:'cards', query:'tormie eval group context collection', accepts: name => !name.startsWith('tormie_notes_')},
+  conversations: {family:'history', query:'conversation history list search read'},
+  web: {family:'web', query:'web search fetch'},
+  agents: {family:'agents', query:'agent list delegate task status cancel'},
+  connections: {family:'connected', query:''}
+};
+const loadToolNamespace = {
+  type:'function',
+  function:{
+    name:'load_tool_namespace',
+    description:'Load up to three authorized tools for one namespace. Use a short specific query for a connected service. This does not execute tools.',
+    parameters:{
+      type:'object',
+      properties:{
+        namespace:{type:'string',enum:Object.keys(toolNamespaces)},
+        query:{type:'string',minLength:1,maxLength:500},
+        limit:{type:'integer',minimum:1,maximum:3}
+      },
+      required:['namespace'],additionalProperties:false
+    }
+  }
+};
+const listReferenceLinks = {
+  type:'function',
+  function:{
+    name:'tormie_reference_links_list',
+    description:'List labels of reference links selected for this Agent. Optional query matches labels. Listing never reads a page or exposes its URL.',
+    parameters:{type:'object',properties:{query:{type:'string',maxLength:120}},additionalProperties:false}
+  }
+};
+const fetchReferenceLink = {
+  type:'function',
+  function:{
+    name:'tormie_reference_link_fetch',
+    description:'Request to read a public saved reference by its listed ID. Tormie asks the user to approve the exact URL before fetching.',
+    parameters:{type:'object',properties:{id:{type:'string'}},required:['id'],additionalProperties:false}
+  }
+};
 export function publicToolRequests(input) {
   return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error, review, evidence_withheld, prepared_call_id }) => ({ id, connection_id, service, tool, arguments: args, status, ...(evidence_withheld?{evidence_withheld:true}:{}), ...(prepared_call_id?{prepared_call_id}:{}), ...(review ? { review, review_digest: emailReviewDigest(review) } : {}), ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
 }
@@ -101,6 +142,9 @@ export class RunTools {
       if(request.generation!==policy.generation||request.schema_hash!==policy.schema_hash)fail(409,'tool_permission_changed','Conversation access changed.');
       return policy;
     }
+    if (request.reference_link_id &&
+        !this.referenceLinks().some(link => link.id === request.reference_link_id && link.url === request.arguments.url))
+      fail(409, 'reference_link_changed', 'The selected reference link is no longer available.');
     const adapter = this.adapter(request.connection_id);
     if (['tormie-agents', 'tormie-web'].includes(request.connection_id)) {
       if (!adapter) fail(403, 'tool_unavailable', 'This built-in tool is unavailable.');
@@ -132,7 +176,15 @@ export class RunTools {
   definitions() {
     if(this.input.capability_manifest?.mode==='none')return [];
     const workspaceTools = this.service.library?.settings(this.row.user_id).agent_read_enabled ? [libraryRecallTool] : [];
-    return [...workspaceTools, searchTool, ...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]), ...(this.input.capability_manifest?.skills.length?skillTools:[]), ...this.state.tools.map(tool => ({ type: 'function', function: { name: tool.function_name, description: tool.description, parameters: tool.inputSchema } }))];
+    return [...workspaceTools, searchTool, ...(this.service.config.ai.tool_namespaces ? [loadToolNamespace] : []), ...this.referenceLinkDefinitions(), ...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]), ...(this.input.capability_manifest?.skills.length?skillTools:[]), ...this.state.tools.map(tool => ({ type: 'function', function: { name: tool.function_name, description: tool.description, parameters: tool.inputSchema } }))];
+  }
+  referenceLinks() {
+    return this.input.capability_manifest?.links ?? [];
+  }
+  referenceLinkDefinitions() {
+    if (!this.referenceLinks().length) return [];
+    const canFetch = this.state.reference_link_ids?.length && this.service.webTools?.available;
+    return canFetch ? [listReferenceLinks, fetchReferenceLink] : [listReferenceLinks];
   }
   validateEvidence() {
     if(this.input.capability_manifest)this.service.capabilities?.assertCurrent(this.row.user_id,this.input.agent_id,this.input.capability_manifest);
@@ -176,7 +228,7 @@ export class RunTools {
   }
   async accept(calls, text, signal) {
     const name = calls?.[0]?.function?.name;
-    const operation = name === 'search_tools' ? 'discovery'
+    const operation = name === 'search_tools' || name === loadToolNamespace.function.name ? 'discovery'
       : name === libraryRecall.name ? 'library'
         : connectionManagementNames.has(name) ? 'connection_setup'
           : ['tormie_skills_list', 'tormie_skill_read'].includes(name) ? 'skill' : null;
@@ -197,9 +249,22 @@ export class RunTools {
     if (!Array.isArray(calls) || calls.length !== 1) fail(502, 'tool_parallel_unsupported', 'Only one reviewed tool call can run at a time.');
     const call = calls[0];
     if (call.type !== 'function' || typeof call.id !== 'string' || !call.id || call.id.length > 200 || this.state.turns.some(turn => turn.tool_calls?.some(prior => prior.id === call.id))) fail(502, 'tool_protocol', 'The requested tool call is invalid.');
-    const args = argsObject(call.function?.arguments);
+    let args = argsObject(call.function?.arguments);
     const name = call.function?.name;
     if(this.input.capability_manifest?.mode==='none')fail(403,'tools_unavailable','This Agent is configured for conversation only.');
+    if (name === listReferenceLinks.function.name) {
+      if (!this.referenceLinks().length) fail(403, 'reference_links_unavailable', 'No reference links are selected.');
+      if (Object.keys(args).some(key => key !== 'query') ||
+          (args.query !== undefined && (typeof args.query !== 'string' || args.query.length > 120)))
+        fail(400, 'invalid_reference_link_query', 'Search with a short reference label.');
+      const query = args.query?.trim().toLowerCase() ?? '';
+      const matches = this.referenceLinks().filter(link => link.label.toLowerCase().includes(query));
+      const references = matches.slice(0, 8).map(({id, label}) => ({id, label}));
+      this.state.reference_link_ids = unique([...(this.state.reference_link_ids || []), ...references.map(ref => ref.id)]);
+      const result = {untrusted:true, references, more_available:matches.length > references.length};
+      this.state.turns.push(assistantToolTurn(calls,text), {role:'tool',tool_call_id:call.id,content:JSON.stringify(result)});
+      this.checkBudget(); this.persist(); return true;
+    }
     if (name === libraryRecall.name) {
       if (!this.service.library?.settings(this.row.user_id).agent_read_enabled) fail(403,'library_agent_access_disabled','Enable Library access in workspace settings.');
       if (this.state.requests.length >= MAX_CALLS) fail(413, 'tool_call_limit', 'This run reached its connected-tool limit.');
@@ -234,17 +299,29 @@ export class RunTools {
       this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,result})});
       this.checkBudget();this.persist();return true;
     }
-    if (name === 'search_tools') {
-      if (typeof args.query !== 'string' || !args.query.trim() || args.query.length > 500 || Object.keys(args).some(key => !['query', 'limit'].includes(key)) || (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 5))) fail(502, 'tool_arguments', 'Use a short search query and a limit of one to five tools.');
-      const limit = args.limit || 5;
+    if (name === 'search_tools' || name === loadToolNamespace.function.name) {
+      const namespaceLoad = name === loadToolNamespace.function.name;
+      if (namespaceLoad && !this.service.config.ai.tool_namespaces)
+        fail(403, 'tool_not_loaded', 'Namespace loading is not enabled. Use search_tools.');
+      const namespace = namespaceLoad && typeof args.namespace === 'string' && Object.hasOwn(toolNamespaces,args.namespace) ? toolNamespaces[args.namespace] : null;
+      const max = namespaceLoad ? 3 : 5;
+      const keys = namespaceLoad ? ['query','limit','namespace'] : ['query','limit'];
+      if ((namespaceLoad && !namespace) || Object.keys(args).some(key => !keys.includes(key)) ||
+          (args.query === undefined ? !namespace?.query : typeof args.query !== 'string' || !args.query.trim() || args.query.length > 500) ||
+          (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > max)))
+        fail(502, 'tool_arguments', 'Choose an available tool namespace or a short search query and a valid limit.');
+      const limit = args.limit || max;
+      const query = args.query ?? namespace.query;
+      const includes = family => !namespace || namespace.family === family;
       const [agents, web, cards, connected] = await interruptible(Promise.all([
-        Promise.resolve(this.service.agentTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', args.query, limit) || []),
-        Promise.resolve(this.service.webTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', args.query, limit) || []),
-        Promise.resolve(this.service.cardTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', args.query, limit, this.input.card_tool_grant) || []),
-        this.input.builtin_tools_only ? Promise.resolve([]) : this.service.connections.searchTools(this.row.user_id, this.input.agent_id || 'tormie', args.query, limit),
+        includes('agents') ? this.service.agentTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) || [] : [],
+        includes('web') ? this.service.webTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) || [] : [],
+        includes('cards') ? this.service.cardTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, namespace ? 11 : limit, this.input.card_tool_grant) || [] : [],
+        includes('connected') && !this.input.builtin_tools_only ? this.service.connections.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) : [],
       ]),signal);
-      const history=this.service.conversationTools.searchTools(this.row.user_id,this.input.agent_id,args.query,limit,this.input.conversation_tool_grant);
+      const history = includes('history') ? this.service.conversationTools.searchTools(this.row.user_id,this.input.agent_id,query,limit,this.input.conversation_tool_grant) : [];
       const found = [...agents,...web,...history,...cards, ...(Array.isArray(connected) ? connected : [])].filter(item=>{
+        if (namespace?.accepts && (typeof item.function_name !== 'string' || !namespace.accepts(item.function_name))) return false;
         const manifest=this.input.capability_manifest;
         if(!manifest||['tormie-agents','tormie-web'].includes(item.connection_id))return true;
         const id=item.connection_id===CARD_CONNECTION_ID?'tormie-cards':item.connection_id===CONVERSATION_CONNECTION_ID?'account-conversations':item.connection_id;
@@ -253,7 +330,7 @@ export class RunTools {
       if (signal.aborted || !this.service.current(this.row)) return false;
       this.authorize();
       const selected = [];
-      for (const item of (Array.isArray(found) ? found : []).slice(0, args.limit || 5)) {
+      for (const item of (Array.isArray(found) ? found : []).slice(0, limit)) {
         if (!item || !/^[A-Za-z0-9_-]{1,64}$/.test(item.function_name) || item.function_name === 'search_tools' || typeof item.name !== 'string' || !item.inputSchema || item.inputSchema.type !== 'object' || bytes(item.inputSchema) > 8000) continue;
         const tool = { connection_id: item.connection_id, service: String(item.service || 'Connected service').slice(0, 160), name: item.name, function_name: item.function_name, description: String(item.description || '').slice(0, 1200), inputSchema: item.inputSchema, generation: item.generation, schema_hash: item.schema_hash };
         const existing = this.state.tools.find(prior => prior.function_name === tool.function_name);
@@ -262,13 +339,26 @@ export class RunTools {
         if (this.state.tools.some(prior => prior.function_name === tool.function_name)) selected.push({ name: tool.function_name, service: tool.service, description: tool.description });
       }
       mergeCapabilityEvidence(this.input,{tools:this.state.tools.filter(tool=>selected.some(item=>item.name===tool.function_name)).map(tool=>({connection_id:tool.connection_id,name:tool.name,schema_hash:tool.schema_hash,generation:tool.generation,...(tool.grant_revision===undefined?{}:{grant_revision:tool.grant_revision})}))});
-      this.state.turns.push(assistantToolTurn(calls, text), { role: 'tool', tool_call_id: call.id, content: JSON.stringify({ discovery_only: true, tools: selected }) });
+      this.state.turns.push(assistantToolTurn(calls, text), { role: 'tool', tool_call_id: call.id, content: JSON.stringify({ discovery_only: true, ...(namespaceLoad ? {namespace:args.namespace} : {}), tools: selected }) });
       this.checkBudget(); this.persist(); return true;
     }
-    const tool = this.state.tools.find(item => item.function_name === name);
+    let tool = this.state.tools.find(item => item.function_name === name);
+    let referenceLinkID;
+    if (name === fetchReferenceLink.function.name) {
+      if (Object.keys(args).length !== 1 || typeof args.id !== 'string')
+        fail(400, 'invalid_reference_link_id', 'Choose a listed reference link ID.');
+      const link = this.referenceLinks().find(item => item.id === args.id && this.state.reference_link_ids?.includes(item.id));
+      if (!link) fail(403, 'reference_link_not_listed', 'Choose a reference listed for this Agent in this run.');
+      const web = this.service.webTools?.toolPolicy(this.row.user_id, this.input.agent_id, 'web_fetch');
+      if (!web?.enabled) fail(503, 'web_unavailable', 'Web retrieval is not configured for this service.');
+      referenceLinkID = link.id;
+      args = {url:publicURL(link.url)};
+      tool = {connection_id:WEB_CONNECTION_ID,service:'DeepSeek web',name:'web_fetch',generation:web.generation,schema_hash:web.schema_hash};
+    }
     if (!tool) fail(403, 'tool_not_loaded', 'Search for this connected tool before requesting its execution.');
     if (this.state.requests.length >= MAX_CALLS) fail(413, 'tool_call_limit', 'This run reached its connected-tool limit.');
     const request = { id: randomUUID(), call_id: call.id, connection_id: tool.connection_id, service: tool.service, tool: tool.name, arguments: args, generation: tool.generation, schema_hash: tool.schema_hash, status: 'awaiting_approval' };
+    if (referenceLinkID) request.reference_link_id = referenceLinkID;
     const policy = this.policy(request);
     if (policy.grant_revision !== undefined) request.grant_revision = policy.grant_revision;
     if (![CARD_CONNECTION_ID,CONVERSATION_CONNECTION_ID].includes(tool.connection_id) && !this.adapter(tool.connection_id) && this.service.connections.reviewTool) {
