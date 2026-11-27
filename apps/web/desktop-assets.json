@@ -4,6 +4,7 @@
   "desktop-application.css",
   "desktop-application-base.css",
   "desktop-capture-controller.mjs",
+  "capture-preferences.mjs",
   "desktop-feed.mjs",
   "desktop-notes.mjs",
   "note-location.mjs",
