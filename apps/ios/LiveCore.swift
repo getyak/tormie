@@ -158,12 +158,16 @@ struct CapturePlace: Codable, Equatable, Sendable {
   }
 }
 struct RecordCaptureContext: Codable, Equatable, Sendable {
-  var format = "markdown"
-  var writingStartedAt = ISO8601DateFormatter().string(from: Date())
-  var timezone = TimeZone.current.identifier
-  var locale = Locale.current.identifier
+  var format: String? = "markdown"
+  var writingStartedAt: String? = ISO8601DateFormatter().string(from: Date())
+  var timezone: String? = TimeZone.current.identifier
+  var locale: String? = Locale.current.identifier
   var location: CaptureLocationSnapshot? = nil
   var place: CapturePlace? = nil
+
+  var hasKnownMetadata: Bool {
+    format != nil || writingStartedAt != nil || timezone != nil || locale != nil || location != nil || place != nil
+  }
 
   var savedLocationLabel: String? {
     if let label = place?.label.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty { return label }
