@@ -48,7 +48,7 @@ test('Mac account Notes filter the feed and verify dates across cloud and device
   await feed.getByText(/cloud/).waitFor();
   assert.equal(await feed.getByText(/cached/).count(),0);
   cloudMode='older';
-  await page.getByText('Capture date',{exact:true}).click();
+  await page.getByRole('button',{name:'Tormie, filter notes',exact:true}).click();
   await page.locator('.desktop-date-panel').getByLabel('From').fill('2026-11-10');
   await page.locator('.desktop-date-panel').getByRole('button',{name:'Apply'}).click();
   await feed.getByText(/cached/).waitFor();
