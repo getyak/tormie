@@ -349,18 +349,26 @@ export function createInlineCardEditor({
         : await saveRecord(draft.id,{text,expectedVersion:version});
       if(!current(draft)||draft.request!==request)return;
       if(draft.revision===revision&&!draft.composing){
-        await storage()?.remove(key(draft.id),{expectedKey:submittedKey});
+        try{
+          await storage()?.remove(key(draft.id),{expectedKey:submittedKey});
+        }catch{
+          if(current(draft)){
+            draft.expectedVersion=state.version;
+            draft.original=state.text;
+            draft.removedImages.clear();
+            draft.error='Saved. Draft cleanup could not be confirmed.';
+            onSaved(state,draft.id);
+          }
+          return;
+        }
         if(!current(draft))return;
-        if(draft.revision===revision&&!draft.composing){
-          retire(draft);
-        }
-        else{
-          draft.original=text;
-          keep(draft);
-        }
       }
-      else{
-        draft.original=text;
+      if(draft.revision===revision&&!draft.composing){
+        retire(draft);
+      }else{
+        draft.expectedVersion=state.version;
+        draft.original=state.text;
+        draft.removedImages.clear();
         keep(draft);
       }
       onSaved(state,draft.id);
@@ -438,6 +446,7 @@ export function createInlineCardEditor({
   }
   return {
     start,resume,beforeRender,attach,reset,removeSavedImage,
+    retained:()=>[...drafts.values()].filter(draft=>current(draft)&&draft.dirty).map(({id,text,expectedVersion})=>({id,text,expectedVersion})),
     visibleAssets:record=>drafts.has(record.id)?remainingAssets(drafts.get(record.id),record):record.assets||[],
     async prepareClose(){
       await Promise.all([...drafts.values()].map(async draft=>{

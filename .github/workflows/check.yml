@@ -103,3 +103,15 @@ jobs:
           python3 scripts/github-actions/linux-pool/test_pool.py
       - run: python3 scripts/ci/test_native_summary.py
       - run: python3 scripts/release/test_ios_signing.py
+      - name: Verify the public CLI package on the self-hosted Linux runner
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.environment == 'self-hosted' && runner.os == 'Linux'
+        shell: bash
+        run: bash scripts/verify-public-cli-candidate.sh "$RUNNER_TEMP/cli-candidate"
+      - name: Store the verified public CLI candidate
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.environment == 'self-hosted' && runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tormie-cli-candidate-self-hosted-linux
+          path: ${{ runner.temp }}/cli-candidate/package
+          retention-days: 3
+          if-no-files-found: error

@@ -171,7 +171,7 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
  }};
 }
 
-export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onReference=onDiscuss,onOriginal=()=>{},onShare=()=>{},onLibrary=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onTagScope=()=>{},onError=()=>{}}){
+export function createDesktopNotes({root,searchRoot,getDraftRoot=()=>null,host,onDiscuss=()=>{},onReference=onDiscuss,onOriginal=()=>{},onShare=()=>{},onLibrary=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onTagScope=()=>{},onError=()=>{}}){
  const owner=identityKey(workspaceIdentity(host.getIdentity())),identity=()=>identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,composing=false,pendingRender=false,pins={},searchTimer,scopeReturn=null,workSerial=0,workFlight=false,localRecords=new Map(),work=[];
  const current=()=>!disposed&&identity()===owner;
  const macSearch=host.noteSearch,web=host.source==='web';
@@ -182,7 +182,7 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
   </div>`;
  root.innerHTML=`<section class="desktop-notes-content">
   ${web?'<div class="desktop-search-context" hidden><strong role="status">Search results</strong><span></span></div>':''}
-  <div class="desktop-note-scope"><span data-note-scope role="status"></span><button data-clear-scope type="button" hidden>Clear tag filter</button></div>
+  <div class="desktop-note-scope"><span data-note-scope role="status"></span><span data-note-saved-status role="status" hidden></span><button data-clear-scope type="button" hidden>Clear tag filter</button><button data-view-new-note class="text-button" type="button" hidden>View note</button></div>
   <div data-desktop-feed id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0">
    <div class="records-list"></div><div data-continuation role="status"></div>
   </div>
@@ -218,14 +218,42 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
   finally{clearTimeout(timer);}
  }});
  const retainedEdits=new Map(),recoveredRecords=new Map(),libraryReceipts=new Map();
- const record=id=>feed.snapshot().records.find(r=>r.id===id)||localRecords.get(id)||recoveredRecords.get(id);
- async function refreshWork(){if(!current()||workFlight)return;const ids=[...list.querySelectorAll('[data-record]')].filter(node=>node.getBoundingClientRect().bottom>=scroller.getBoundingClientRect().top-200&&node.getBoundingClientRect().top<=scroller.getBoundingClientRect().bottom+200).map(node=>node.dataset.record).slice(0,50);if(!ids.length)return;const serial=++workSerial;workFlight=true;try{const result=await (host.workForNotes?host.workForNotes(ids):host.request('/record-work?record_ids='+ids.join(',')));if(!current()||serial!==workSerial)return;work=[...work.filter(item=>!ids.includes(item.record_id)),...(result.work||[])];render();}catch{/* Work reads never block original reading. */}finally{workFlight=false;}}
+ const draftStatus=new Map();
+ let draftLookup=null,recoveryOpen=null,draftMarkup='';
+ const positions=new Map();
+ let outboxRecords=new Map(),newNoteID=null,viewNewNoteID=null,newCapture=null;
+ const saveStatus=root.querySelector('[data-note-saved-status]');
+ const viewNewNote=root.querySelector('[data-view-new-note]');
+ let renderedScope=null,loadingTimer,showInitialLoading=false;
+ const edits=()=>new Map([...retainedEdits,...inline.retained().map(edit=>[edit.id,edit])]);
+ function forgetEdit(id){
+  retainedEdits.delete(id);
+  recoveredRecords.delete(id);
+  draftStatus.delete(id);
+  if(recoveryOpen===id)recoveryOpen=null;
+ }
+ const record=id=>feed.snapshot().records.find(r=>r.id===id)||localRecords.get(id)||outboxRecords.get(id)||recoveredRecords.get(id);
+ async function refreshWork(){if(!current()||workFlight)return;const ids=[...list.querySelectorAll('[data-record]:not([data-local-pending])')].filter(node=>node.getBoundingClientRect().bottom>=scroller.getBoundingClientRect().top-200&&node.getBoundingClientRect().top<=scroller.getBoundingClientRect().bottom+200).map(node=>node.dataset.record).slice(0,50);if(!ids.length)return;const serial=++workSerial;workFlight=true;try{const result=await (host.workForNotes?host.workForNotes(ids):host.request('/record-work?record_ids='+ids.join(',')));if(!current()||serial!==workSerial)return;work=[...work.filter(item=>!ids.includes(item.record_id)),...(result.work||[])];render();}catch{/* Work reads never block original reading. */}finally{workFlight=false;}}
  const editIntents=new Map();
- const inline=createInlineCardEditor({getIdentity:identity,getRecord:record,storage:()=>storage,editMedia:()=>host.editMedia,icon,escape:esc,onChange:()=>render(),onDiscard:id=>{retainedEdits.delete(id);},onSaved:saved=>{retainedEdits.delete(saved.id);recoveredRecords.delete(saved.id);feed.replace(saved);void feed.refresh();},saveRecord:async(id,{text,expectedVersion})=>{
+ const inline=createInlineCardEditor({getIdentity:identity,getRecord:record,storage:()=>storage,editMedia:()=>host.editMedia,icon,escape:esc,onChange:()=>render(),onDiscard:forgetEdit,onSaved:applyEdit,saveRecord:async(id,{text,expectedVersion})=>{
   const signature=JSON.stringify([id,text,expectedVersion]);if(!editIntents.has(signature))editIntents.set(signature,crypto.randomUUID());
   const value=await host.request('/records/'+id,{method:'PATCH',body:{text,expected_version:expectedVersion},idempotencyKey:editIntents.get(signature)});
   if(value.record?.id!==id||value.record.text!==text||value.record.version!==expectedVersion+1)throw Error('The saved version was not confirmed. Your edit is kept.');editIntents.delete(signature);return value.record;
  }});
+ function applyEdit(saved){
+  const card=list.querySelector('[data-record="'+CSS.escape(saved.id)+'"]');
+  const {tag}=feed.snapshot();
+  const leaving=card&&tag&&Array.isArray(saved.tags)&&!saved.tags.some(path=>path===tag||path.startsWith(tag+'/'));
+  if(inline.isEditing(saved.id)){
+   retainedEdits.delete(saved.id);
+   if(recoveryOpen===saved.id)recoveredRecords.set(saved.id,saved);
+  }else forgetEdit(saved.id);
+  if(newCapture?.id===saved.id)newCapture=saved;
+  feed.replace(saved);
+  saveStatus.hidden=!leaving;
+  saveStatus.textContent=leaving?'Edit saved. This note moved outside the current tag.':'';
+  void feed.refresh({background:true,afterCurrent:true});
+ }
  const voices=createVoiceRecords({request:host.request,getIdentity:host.getIdentity,capabilities:host.capabilities,drafts:host.drafts,loadAudio:host.assetURL,onRecord:saved=>feed.replace(saved)});
  const source=note=>({record_id:note.id,version:note.version,quote:note.text,coordinate:derivedRecordBody(note)?'derived_transcript':'original_text'});
  const menu=createCardMenu({getIdentity:identity,icon,unavailable:(action,note)=>note.pendingSync&&!['pin','share','copy-text','copy-link','export-markdown'].includes(action)?'Finish syncing this original before using this account action.':action==='floating'&&!host.platformActions?.openRecordWindow?'Floating windows require a native window host.':null,onAction:async(action,note,context)=>{
@@ -362,21 +390,147 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
   const label=organizationLabel(organization);
   return label?`<button type="button" class="record-library-status" data-desktop-library-note="${esc(note.id)}">${icon('library',14)}${esc(label)}</button>`:'';
  }
+ function renderDrafts(drafts){
+  const panel=getDraftRoot();
+  if(!panel)return;
+  const markup=drafts.size?'<h2>Unfinished note edits</h2>'+[...drafts.values()].map(edit=>{
+   const id=esc(edit.id),open=recoveryOpen===edit.id&&inline.isEditing(edit.id);
+   const preview=edit.text.trim().replace(/\s+/g,' ').slice(0,100);
+   const status=draftLookup?.id===edit.id?'Checking the saved note…':draftStatus.get(edit.id)||'';
+   const original=recoveredRecords.get(edit.id);
+   return `<article data-edit-draft="${id}"><p>${esc(preview||'Attachment edit')}</p>
+    <button type="button" data-resume-edit="${id}" ${draftLookup?.id===edit.id?'disabled':''}>Resume edit</button>
+    <button type="button" data-download-edit="${id}">Download edit</button>
+    ${status?'<p role="status">'+esc(status)+'</p>':''}${open?inline.markup(edit.id)+(original?mediaMarkup(original,true):''):''}</article>`;
+  }).join(''):'';
+  panel.hidden=!drafts.size;
+  if(markup===draftMarkup)return;
+  const focus=document.activeElement;
+  const resume=panel.contains(focus)&&focus.dataset.resumeEdit;
+  reconcileVoiceDOM(panel,markup);draftMarkup=markup;
+  if(resume)panel.querySelector('[data-resume-edit="'+CSS.escape(resume)+'"]')?.focus({preventScroll:true});
+ }
+ function retireDraftLookup(){
+  if(!draftLookup)return;
+  const {controller}=draftLookup;
+  draftLookup=null;
+  controller.abort();
+ }
+ async function resumeEdit(id,fromCard=false){
+  const edit=edits().get(id);
+  if(!edit||draftLookup?.id===id||!current())return;
+  const listed=feed.snapshot().records.find(note=>note.id===id);
+  if(listed){
+   retireDraftLookup();
+   recoveryOpen=null;
+   const details=getDraftRoot()?.closest('details');
+   if(details)details.open=false;
+   await inline.start(listed);
+   return;
+  }
+  if(fromCard)return;
+  retireDraftLookup();
+  const details=getDraftRoot()?.closest('details'),controller=new AbortController();
+  const lookup=draftLookup={id,controller};
+  const valid=()=>current()&&draftLookup===lookup&&details?.open&&!root.closest('.records-pane')?.hidden;
+  draftStatus.delete(id);
+  render();
+  try{
+   const {record:original}=await host.request('/records/'+encodeURIComponent(id),{signal:controller.signal});
+   if(!valid())return;
+   if(original?.id!==id||!Number.isInteger(original.version))throw Error('The note could not be verified.');
+   recoveredRecords.set(id,original);
+   draftStatus.delete(id);
+   recoveryOpen=id;
+   await inline.start(original);
+  }catch(error){
+   if(!valid())return;
+   recoveredRecords.delete(id);
+   if([403,404,410].includes(error.status)){
+    draftStatus.set(id,'The original is unavailable. Your edit is kept.');
+    recoveryOpen=id;
+    await inline.start({id,text:'',version:edit.expectedVersion||1});
+   }else draftStatus.set(id,'Could not check this note. Try again.');
+  }finally{
+   if(draftLookup===lookup){
+    draftLookup=null;
+    if(current())render();
+   }
+  }
+ }
+ function handleDraftAction(event){
+  const button=event.target.closest('[data-resume-edit],[data-download-edit],[data-resume-inline-edit]');
+  if(!button||!current())return;
+  const id=button.dataset.resumeEdit||button.dataset.downloadEdit||button.dataset.resumeInlineEdit;
+  if(!button.hasAttribute('data-download-edit'))return void resumeEdit(id,button.hasAttribute('data-resume-inline-edit'));
+  const edit=edits().get(id);
+  if(edit)void host.exportFile({blob:new Blob([edit.text],{type:'text/plain;charset=utf-8'}),filename:'tormie-unsent-edit.txt',isCurrent:current});
+ }
+ const draftClick=event=>{
+  if(!getDraftRoot()?.contains(event.target)||!current())return;
+  handleDraftAction(event);
+  if(event.target.closest('[data-desktop-original]'))click(event);
+  const removal=event.target.closest('[data-remove-saved-image]');
+  if(removal)inline.removeSavedImage(removal.closest('[data-edit-draft]').dataset.editDraft,removal.dataset.removeSavedImage);
+ };
+ const draftToggle=event=>{
+  if(event.target!==getDraftRoot()?.closest('details'))return;
+  if(!event.target.open)retireDraftLookup();
+  render();
+ };
+ document.addEventListener('click',draftClick);
+ document.addEventListener('toggle',draftToggle,true);
+
+ function noteMarkup(note,editing,hasDraft){
+  const stamp=note.captured_at||note.created_at,id=esc(note.id),outbox=note.version===0;
+  const syncLabel=note.pendingFailure?'Saved on this device · sync needs attention':'Saved on this device · syncing';
+  const badges=(pins[note.id]?'<span class="record-pinned">Pinned</span>':'')+
+   (note.pendingSync?'<span class="record-sync">'+esc(syncLabel)+'</span>':'')+placeMarkup(note);
+  const actions=outbox?'':desktopInsightButton(note.id)+desktopShareButton(note.id)+
+   `<button type="button" class="icon-button" data-desktop-menu="${id}" data-card-menu="${id}" aria-label="Note actions" title="Note actions">${icon('more',16)}</button>`;
+  const pendingMedia=note.pendingAttachments?`<p>${note.pendingAttachments} ${note.pendingAttachments===1?'attachment':'attachments'} saved on this device</p>`:'';
+  const content=editing?inline.markup(note.id)+`<div class="record-media desktop-edit-originals" aria-label="Saved attachments">${mediaMarkup(note,true)}</div>`:
+   `<div class="record-body note-markdown">${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${pendingMedia}${voiceRecordMarkup(note)}<div class="record-media">${readingMediaMarkup(note)}</div></div>
+    ${hasDraft?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">Resume edit</button>':''}${libraryMarkup(note)}${workMarkup(note)}`;
+  return desktopCard({id:note.id,label:'Note from '+desktopTimestamp(stamp),classes:editing?'is-editing':'',attributes:outbox?'data-local-pending':'',
+   timestamp:stamp,stampLabel:desktopTimestamp(stamp),stampTitle:outbox?'Waiting for account sync':'Version '+note.version,badges,actions,content});
+ }
  function render(){
   if(!current())return;if(composing){pendingRender=true;return;}
-  const state=feed.snapshot(),anchor=[...list.querySelectorAll('[data-record]')].find(n=>n.getBoundingClientRect().bottom>scroller.getBoundingClientRect().top),offset=anchor?anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top:0,id=anchor?.dataset.record,top=scroller.scrollTop;
+  const state=feed.snapshot();
+  const scope=JSON.stringify([state.query,state.tag]);
+  const anchor=[...list.querySelectorAll('[data-record]')].find(node=>node.getBoundingClientRect().bottom>scroller.getBoundingClientRect().top);
+  const position={id:anchor?.dataset.record,offset:anchor?anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top:0,top:scroller.scrollTop};
+  const changed=renderedScope!==scope;
+  if(changed&&renderedScope!==null){
+   saveStatus.hidden=true;saveStatus.textContent='';
+   positions.delete(renderedScope);
+   positions.set(renderedScope,position);
+   if(positions.size>7)positions.delete(positions.keys().next().value);
+  }
+  const restore=changed?(positions.get(scope)||{top:0}):position;
+  const showAtTop=!changed&&position.top<10&&!state.tag&&!state.query&&newNoteID&&list.firstElementChild?.dataset.record!==newNoteID;
+  renderedScope=scope;
   for(const note of host.pendingRecords?.()||[])localRecords.set(note.id,note);for(const note of state.records)localRecords.delete(note.id);
-  inline.beforeRender();const records=[...(!state.query&&!state.tag?[...localRecords.values()]:[]),...state.records].sort((a,b)=>Number(!!pins[b.id])-Number(!!pins[a.id]));
+  inline.beforeRender();
+  const local=new Map([...localRecords,...outboxRecords]);
+  for(const saved of state.records)local.delete(saved.id);
+  const pending=state.query||state.tag?[]:[...local.values()].sort((a,b)=>String(b.captured_at).localeCompare(String(a.captured_at)));
+  const records=[...pending,...state.records].sort((a,b)=>
+   Number(b.id===newNoteID)-Number(a.id===newNoteID)||Number(!!pins[b.id])-Number(!!pins[a.id]));
+
   const emptyTag=web&&state.tag&&!state.query?'No notes are tagged '+state.tag+'.':null;
-  const recoveries=new Map([...retainedEdits,...inline.recoveries().map(note=>[note.id,note])]);
+  const drafts=edits(),editing=id=>recoveryOpen!==id&&inline.isEditing(id);
   const emptyMarkup=state.loading||state.error?'':web&&state.query.trim()
    ?`<div class="no-records"><p role="status">No notes match “${esc(state.query.trim())}”.</p><p>Try another word or clear your search.</p><button type="button" data-empty-clear aria-label="Clear this search">Clear search</button></div>`
    :'<p class="no-records">'+esc(emptyTag||(state.tag||state.query?'No matching notes.':'A place for your first note.'))+'</p>';
-  const recoveryMarkup=[...recoveries.values()].filter(note=>!records.some(r=>r.id===note.id)).map(note=>`<article class="record-card desktop-edit-recovery" data-edit-recovery="${esc(note.id)}"><p>Original outside this view or unavailable · edit kept.</p>${inline.isEditing(note.id)?inline.markup(note.id):'<pre>'+esc(note.text)+'</pre><button type="button" data-resume-edit="'+esc(note.id)+'">Resume edit</button>'}<button type="button" data-download-edit="${esc(note.id)}">Download edit</button></article>`).join('');
-  reconcileVoiceDOM(list,records.map(note=>desktopCard({id:note.id,label:'Note from '+desktopTimestamp(note.captured_at||note.created_at),classes:inline.isEditing(note.id)?'is-editing':'',timestamp:note.captured_at||note.created_at,stampLabel:desktopTimestamp(note.captured_at||note.created_at),stampTitle:'Version '+note.version,badges:(pins[note.id]?'<span class="record-pinned">Pinned</span>':'')+(note.pendingSync?'<span class="record-sync">Saved on this Mac · syncing</span>':'')+placeMarkup(note),actions:`${desktopInsightButton(note.id)}${desktopShareButton(note.id)}<button type="button" class="icon-button" data-desktop-menu="${esc(note.id)}" data-card-menu="${esc(note.id)}" aria-label="Note actions" title="Note actions">${icon('more',16)}</button>`,content:inline.isEditing(note.id)?inline.markup(note.id)+`<div class="record-media desktop-edit-originals" aria-label="Saved attachments">${mediaMarkup(note,true)}</div>`:`<div class="record-body note-markdown">${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${voiceRecordMarkup(note)}<div class="record-media">${readingMediaMarkup(note)}</div></div>${libraryMarkup(note)}${workMarkup(note)}`})).join('')||emptyMarkup);
-  if(recoveryMarkup)list.insertAdjacentHTML('beforeend',recoveryMarkup);
+  reconcileVoiceDOM(list,records.map(note=>noteMarkup(note,editing(note.id),drafts.has(note.id))).join('')||emptyMarkup);
+  renderDrafts(drafts);
   voices.sync(list,state.records);inline.attach();
-  const next=id?list.querySelector('[data-record="'+CSS.escape(id)+'"]'):null;if(next)scroller.scrollTop+=next.getBoundingClientRect().top-scroller.getBoundingClientRect().top-offset;else scroller.scrollTop=top;
+  const next=restore.id?list.querySelector('[data-record="'+CSS.escape(restore.id)+'"]'):null;
+  if(showAtTop)scroller.scrollTop=0;
+  else if(next)scroller.scrollTop+=next.getBoundingClientRect().top-scroller.getBoundingClientRect().top-restore.offset;
+  else scroller.scrollTop=restore.top;
   updateSearchContext(state);
   const clearEmpty=list.querySelector('[data-empty-clear]');if(clearEmpty)clearEmpty.onclick=clearSearch;
   let tagLabel=state.tag;
@@ -388,7 +542,23 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
   }
   scopeLabel.textContent=[tagLabel,state.cached?'On this Mac · cached notes only':''].filter(Boolean).join(' · ');
   clear.hidden=!state.tag;
-  continuation.replaceChildren();if(state.loading)continuation.textContent='Loading notes…';else if(state.error){continuation.append(document.createTextNode(state.error+' '));const retry=document.createElement('button');retry.textContent='Try again';retry.onclick=()=>state.failedAppend?feed.next({retry:true}):feed.refresh();continuation.append(retry);}
+  viewNewNote.hidden=!viewNewNoteID;
+  if(changed||state.requestKind!=='initial'){
+   clearTimeout(loadingTimer);loadingTimer=null;showInitialLoading=false;
+  }
+  if(state.requestKind==='initial'&&!loadingTimer&&!showInitialLoading){
+   loadingTimer=setTimeout(()=>{loadingTimer=null;showInitialLoading=true;render();},180);
+  }
+  if(state.error){
+   const text=document.createTextNode(state.error+' ');
+   const retry=document.createElement('button');
+   retry.textContent='Try again';
+   retry.onclick=()=>state.failedAppend?feed.next({retry:true}):feed.refresh();
+   if(continuation.firstChild?.textContent!==text.textContent||!continuation.querySelector('button'))continuation.replaceChildren(text,retry);
+  }else{
+   const label=state.requestKind==='initial'&&showInitialLoading?'Loading notes…':state.requestKind==='append'?'Loading earlier notes…':'';
+   if(continuation.textContent!==label)continuation.textContent=label;
+  }
  }
  function autoPage(){if(!current()||root.hidden)return;if(scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<Math.max(600,scroller.clientHeight))void feed.next();}
  scroller.addEventListener('scroll',()=>{autoPage();void refreshWork();},{passive:true});
@@ -416,10 +586,9 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
  const selectTag=async tag=>{
   if(!current())return;
   clearTimeout(searchTimer);
-  if(!feed.snapshot().tag)scopeReturn={query:searchQuery(),top:scroller.scrollTop};
+  if(!feed.snapshot().tag)scopeReturn={query:searchQuery()};
   onTagScope(tag);
   await feed.open({tag,query:searchQuery()});
-  scroller.scrollTop=0;
  };
  clear.onclick=async()=>{
   const prior=scopeReturn;
@@ -430,7 +599,6 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
   onTagScope(null);
   const query=searchQuery();
   await feed.open({query});
-  scroller.scrollTop=!web||query===prior?.query?prior?.top||0:0;
  };
  const click=event=>{const button=event.target.closest('[data-desktop-work],[data-desktop-library-note],[data-desktop-share],[data-desktop-menu],[data-desktop-discuss],[data-desktop-original],[data-record-tag]');if(!button||!current())return;event.preventDefault();event.stopPropagation();if(button.dataset.desktopWork){const selected=work.find(item=>item.run_id===button.dataset.desktopWork);if(selected){const note=record(selected.record_id),ref=note?.version===selected.version?source(note):null;onWork(structuredClone(selected),ref&&(!selected.coordinate||selected.coordinate===ref.coordinate)?ref:null);}return;}if(button.dataset.recordTag){void selectTag(button.dataset.recordTag);return;}const note=record(button.dataset.desktopShare||button.dataset.desktopMenu||button.dataset.desktopDiscuss||button.dataset.desktopOriginal||button.dataset.desktopLibraryNote);if(!note)return;if(button.hasAttribute('data-desktop-share'))return onShare(note);if(button.hasAttribute('data-desktop-library-note'))return onLibrary(note);if(button.hasAttribute('data-desktop-menu'))menu.open({anchor:button,record:{...note,pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canDeleteFromAccount:host.capabilities()?.record_trash===true}});else if(button.hasAttribute('data-desktop-discuss'))onDiscuss(source(note));else onOriginal(source(note));};
  root.addEventListener('click',click);
@@ -438,9 +606,86 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
   const button=event.target.closest('[data-remove-saved-image]');
   if(button&&current())inline.removeSavedImage(button.closest('[data-record]').dataset.record,button.dataset.removeSavedImage);
  });
- root.addEventListener('click',async event=>{const button=event.target.closest('[data-resume-edit],[data-download-edit]');if(!button||!current())return;const id=button.dataset.resumeEdit||button.dataset.downloadEdit,note=inline.recoveries().find(note=>note.id===id)||retainedEdits.get(id);if(!note)return;if(button.hasAttribute('data-download-edit'))return host.exportFile({blob:new Blob([note.text],{type:'text/plain;charset=utf-8'}),filename:'tormie-unsent-edit.txt',isCurrent:current});if(inline.isEditing(id))return inline.resume(id);try{const result=await host.request('/records/'+id);if(!current())return;if(result.record?.id===id)recoveredRecords.set(id,result.record);}catch{/* A missing original never discards or rebases the edit. */}if(current())void inline.start(recoveredRecords.get(id)||{id,text:'',version:note.expectedVersion||note.version||1});});
- root.addEventListener('dblclick',event=>{if(event.target.closest('button,a,input,textarea,code,pre,.voice-player'))return;const id=event.target.closest('[data-record]')?.dataset.record;if(id)inline.start(record(id));});
+ root.addEventListener('click',handleDraftAction);
+ root.addEventListener('dblclick',event=>{if(event.target.closest('button,a,input,textarea,code,pre,.voice-player'))return;const id=event.target.closest('[data-record]')?.dataset.record;if(id&&record(id)?.version>0){recoveryOpen=null;inline.start(record(id));}});
  root.addEventListener('compositionstart',()=>composing=true);root.addEventListener('compositionend',()=>{composing=false;if(pendingRender){pendingRender=false;render();}});
- const ready=(async()=>{pins=await storage.read('desktop-pins-v1')||host.initialPins||{};for(const key of await storage.keys('account-record-edit:')){if(key.endsWith(':media'))continue;const value=await storage.read(key);if(value&&typeof value.text==='string')retainedEdits.set(key.slice('account-record-edit:'.length),{...value,id:key.slice('account-record-edit:'.length)});}if(current())await feed.open();})().catch(onError);
- return {ready,selectTag,prepareClose:inline.prepareClose,refresh:options=>feed.refresh(options),focusSearch,saved:(note,receipt)=>{if(note&&receipt?.organization){libraryReceipts.set(note.id,{version:note.version,organization:receipt.organization});if(libraryReceipts.size>50)libraryReceipts.delete(libraryReceipts.keys().next().value);}if(note&&receipt?.scope==='device'){localRecords.set(note.id,note);render();}return feed.refresh();},refreshWork,remove:id=>feed.remove(id),restored:()=>feed.refresh(),snapshot:()=>feed.snapshot(),dispose(){disposed=true;workSerial++;clearTimeout(searchTimer);window.removeEventListener('online',retryThumbnails);macSearch?.close(false);feed.dispose();voices.dispose?.();voices.reset?.();inline.reset();menu.dispose();searchRoot.replaceChildren();root.replaceChildren();}};
+ viewNewNote.onclick=async()=>{
+  const id=viewNewNoteID,note=id&&(record(id)||(newCapture?.id===id?newCapture:null));
+  if(!note||!current())return;
+  viewNewNoteID=null;
+  const card=list.querySelector('[data-record="'+CSS.escape(id)+'"]');
+  if(card){card.scrollIntoView({block:'nearest'});card.focus({preventScroll:true});render();return;}
+  if(!note.pendingSync){onOriginal(source(note));render();return;}
+  clearTimeout(searchTimer);
+  if(search){search.value='';searchClear.hidden=true;}
+  scopeReturn=null;
+  onTagScope(null);
+  const opening=feed.open();
+  list.querySelector('[data-record="'+CSS.escape(id)+'"]')?.scrollIntoView({block:'nearest'});
+  await opening;
+ };
+ async function saved(note,receipt){
+  if(!current()||!note)return;
+  if(receipt?.organization){
+   libraryReceipts.set(note.id,{version:note.version,organization:receipt.organization});
+   if(libraryReceipts.size>50)libraryReceipts.delete(libraryReceipts.keys().next().value);
+  }
+  if(receipt?.capture&&newNoteID!==note.id){
+   const {tag,query}=feed.snapshot();
+   newNoteID=note.id;
+   viewNewNoteID=tag||query||scroller.scrollTop>10?note.id:null;
+  }
+  if(note.id===newNoteID)newCapture=note;
+  if(receipt?.scope==='device'){
+   localRecords.set(note.id,note);
+   render();
+   if(note.pendingSync)return;
+  }else{
+   const matchesPending=localRecords.has(note.id)||outboxRecords.has(note.id);
+   localRecords.delete(note.id);
+   outboxRecords.delete(note.id);
+   feed.replace(note,{insert:matchesPending||receipt?.confirmedCapture||note.id===newNoteID});
+  }
+  await feed.refresh({background:true,afterCurrent:true});
+ }
+ const ready=Promise.all([
+  feed.open(),
+  (async()=>{
+   pins=await storage.read('desktop-pins-v1')||host.initialPins||{};
+   for(const key of await storage.keys('account-record-edit:')){
+    if(key.endsWith(':media'))continue;
+    const value=await storage.read(key),id=key.slice('account-record-edit:'.length);
+    if(value&&typeof value.text==='string')retainedEdits.set(id,{...value,id});
+   }
+   if(current())render();
+  })(),
+ ]).catch(onError);
+ return {
+  ready,selectTag,prepareClose:inline.prepareClose,refresh:options=>feed.refresh(options),focusSearch,saved,
+  closeDrafts(){
+   retireDraftLookup();
+   const details=getDraftRoot()?.closest('details');
+   if(details)details.open=false;
+  },
+  pending(records){
+   if(!current())return;
+   const next=new Map(records.map(note=>[note.id,note]));
+   for(const [id,note] of localRecords)if(note.version===0&&(!next.has(id)||next.get(id).pendingFailure))localRecords.delete(id);
+   outboxRecords=next;
+   render();
+  },
+  refreshWork,remove(id){
+   localRecords.delete(id);outboxRecords.delete(id);
+   if(newCapture?.id===id){newCapture=null;newNoteID=null;viewNewNoteID=null;}
+   recoveredRecords.delete(id);feed.remove(id);
+  },restored:()=>feed.refresh(),snapshot:()=>feed.snapshot(),
+  dispose(){
+   disposed=true;workSerial++;clearTimeout(searchTimer);clearTimeout(loadingTimer);
+   document.removeEventListener('click',draftClick);document.removeEventListener('toggle',draftToggle,true);
+   retireDraftLookup();
+   window.removeEventListener('online',retryThumbnails);macSearch?.close(false);
+   feed.dispose();voices.dispose?.();voices.reset?.();inline.reset();menu.dispose();searchRoot.replaceChildren();root.replaceChildren();
+  },
+ };
+
 }
