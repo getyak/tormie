@@ -143,7 +143,7 @@ for (const width of [600, 390]) {
     assert.equal(await trigger.evaluate(node=>node===document.activeElement),true);
     await trigger.press('Space');
     await panel.waitFor();
-    const search=page.getByRole('searchbox',{name:'Search your records'});
+    const search=page.getByRole('searchbox',{name:'Search Notes'});
     await search.focus();
     await panel.waitFor({state:'hidden'});
     await trigger.click();
