@@ -533,19 +533,21 @@
 #application.common-desktop-root .capture-more-tools summary:hover,
 #application.common-desktop-root .capture-more-tools[open] summary { background:var(--desktop-hover); }
 #application.common-desktop-root .capture-more-panel {
-  position:absolute;
-  inset-block-start:100%;
-  inset-inline-start:0;
-  z-index:4;
+  position:fixed;
+  inset:auto;
+  margin:0;
   display:flex;
+  flex-wrap:wrap;
+  box-sizing:border-box;
   width:max-content;
+  overflow:auto;
   padding:5px;
   border:1px solid var(--hairline);
   border-radius:8px;
   background:var(--paper);
   box-shadow:var(--desktop-popover-shadow);
 }
-#application.common-desktop-root .capture-more-tools:not([open]) > .capture-more-panel { display:none; }
+#application.common-desktop-root .capture-more-panel:not(:popover-open) { display:none; }
 #application.common-desktop-root .capture-more-panel > div { display:flex; }
 :is(#app,#application).common-desktop-root .capture-tools button {
   width:25px;

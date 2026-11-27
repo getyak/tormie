@@ -42,6 +42,8 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
   let identity = null, disposed = false, revision = 0, config = null, session = null, onboarding = null, busy = false, message = '', messageKind = '', mutation = null, storage = drafts;
   let privacy=null,privacyDraft=null,privacyLoading=false,privacyError='',privacyReviewRequired=false,deleteOpen=false,deleteError='',navigationObserver=null;
   let section='account',passwordOpen=false,guideOpen=false,loading=false,loadError='',guideReady=false;
+  let active=false,basicLoad=null,basicDirty=false,privacyLoad=null,privacyVersion=0;
+  const resourceVersions=new Map(),basicErrors=new Map();
   let captureError='';
   let libraryState={enabled:null,loading:false,error:''};
   const libraryAvailable=()=>config?.capabilities?.shared_library===true||(!config&&capabilities?.shared_library===true);
@@ -74,10 +76,10 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
   function cancelDeletion(){if(busy)return;deleteOpen=false;deleteError='';render();root.querySelector('#as-delete-open')?.focus({preventScroll:true});}
   function valid(token = revision) {
     if (disposed || token !== revision) return false;
-    if (!identity || identityKey(identity) !== identityKey(workspaceIdentity(getIdentity()))) { revision++;clearTransient();clearSecrets(); root.replaceChildren(); root.textContent = 'Account changed. Reopen Account.'; return false; }
+    if (!identity || identityKey(identity) !== identityKey(workspaceIdentity(getIdentity()))) { revision++;active=false;basicLoad=null;privacyLoad=null;privacyVersion++;session=config=onboarding=privacy=null;clearTransient();clearSecrets(); root.replaceChildren(); root.textContent = 'Account changed. Reopen Account.'; return false; }
     return true;
   }
-  const monitor = setInterval(() => { if (identity && !disposed&&valid()) updateDevice(); }, 500);
+  const monitor = setInterval(() => { if (active && !disposed&&valid()) updateDevice(); }, 500);
   const deviceMonitor=setInterval(()=>{if(identity&&!disposed&&!root.hidden&&section==='devices'&&!busy&&!confirmation&&!devicesLoading&&Date.now()-lastDeviceAttempt>=30000&&document.visibilityState!=='hidden'&&valid())void loadDevices(true);},1000);
   async function loadDevices(quiet=false) {
     if(!valid()||devicesLoading)return;
@@ -90,8 +92,14 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
   function cancelDeviceConfirmation(){const focus=confirmationFocus;confirmation=null;render();root.querySelector('#'+CSS.escape(focus))?.focus({preventScroll:true});}
   function updateDevice(){if(!deviceSettings||!valid())return;const value=deviceSettings.read();const total=root.querySelector('[data-device-total]');if(total&&Number.isFinite(value.total))total.textContent=Number(value.total).toLocaleString()+(value.total===1?' note':' notes');const sync=root.querySelector('[data-device-sync]');if(sync)sync.textContent=value.syncLabel||'Status unavailable';const review=root.querySelector('[data-device-review]');if(review){review.hidden=!value.needsReview;review.textContent='Review '+Number(value.needsReview||0)+(value.needsReview===1?' note':' notes');}const error=root.querySelector('[data-device-error]');if(error){error.textContent=value.error||'';error.hidden=!value.error;}}
   function status(text,kind='') { message=text;messageKind=kind;const node=root.querySelector('[data-settings-status]');if(node){node.textContent=text;node.classList.toggle('as-error',kind==='error');} }
+  function invalidateBasic(path){resourceVersions.set(path,(resourceVersions.get(path)||0)+1);basicDirty=true;}
   async function call(path, extra = {}, token = revision) {
     if (!valid(token)) throw new Error('Account changed. Reopen Account.');
+    if(extra.method&&extra.method!=='GET'){
+      const resource=path==='/auth/email/password'?'/auth/session':path==='/onboarding'?path:null;
+      if(resource)invalidateBasic(resource);
+      if(path==='/privacy'){privacyVersion++;privacyLoad=null;privacyLoading=false;}
+    }
     const response = await request(path, { ...extra, ...options() });
     if (!valid(token)) throw new Error('Account changed. Reopen Account.');
     return response;
@@ -116,6 +124,11 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
   function canLink() {
     const native = linkProvider?.native === true || linkProvider?.mode === 'native';
     return typeof linkProvider === 'function' && config?.auth?.[native ? 'native_identity_linking' : 'identity_linking'] === true;
+  }
+  function renderBackground(){
+    // Independent reads must not replace a form the user has already started.
+    if(busy||passwordOpen||deleteOpen||(section==='privacy'&&privacyDirty())||confirmation||developerConfirmation||developerSecret||cliDevice.code||cliDevice.pending||[...root.querySelectorAll('input:not([type=checkbox]):not([type=radio])')].some(input=>input.value))return;
+    render();
   }
   function render() {
     if (!valid()) return;
@@ -189,7 +202,12 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
           if(valid(token)&&error.status===409&&error.code==='privacy_disclosure_changed'){
             privacyDraft=null;privacy=null;privacyReviewRequired=true;await loadPrivacy();
             if(valid(token))status(privacy?'':'Privacy information changed. Retry privacy settings before saving.');
-          }else throw error;
+          }else{
+            // A lost acknowledgement may have changed server permissions. Keep
+            // explicit edits, but reread every untouched choice before retry.
+            if(valid(token))await loadPrivacy();
+            throw error;
+          }
         }
       });
     });
@@ -219,7 +237,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     bind('[data-password-toggle]','click',()=>{passwordOpen=!passwordOpen;render();if(passwordOpen)root.querySelector('[name=password]')?.focus({preventScroll:true});});
     bind('[data-password-cancel]','click',()=>{passwordOpen=false;message='';render();root.querySelector('#as-password-toggle')?.focus({preventScroll:true});});
     bind('[data-guide-details]','toggle',(_,node)=>{guideOpen=node.open;});
-    bind('[data-settings-retry]','click',()=>open({section}));
+    bind('[data-settings-retry]','click',()=>open({section,refresh:true}));
     bind('[data-device-tools]','click',()=>onDeviceTools?.());
     bind('[data-capability-settings]','click',()=>capabilitySettings.open());
     bind('[data-settings-signout]','click',()=>onSignOut?.());
@@ -229,7 +247,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     bind('[data-device-review]','click',()=>deviceSettings.review?.(deviceContext()));
     root.setAttribute('aria-busy', String(busy));
     if (busy) root.querySelectorAll('button:not([data-close-settings]),input,select').forEach(node => { node.disabled = true; });
-    bind('[data-close-settings]', 'click', () => { root.querySelectorAll('input[type=password]').forEach(input => { input.value = ''; }); clearTransient();revision++; if(onClose)onClose();else root.hidden = true; });
+    bind('[data-close-settings]', 'click', () => { root.querySelectorAll('input[type=password]').forEach(input => { input.value = ''; }); clearTransient();active=false;basicLoad=null;privacyLoad=null;privacyVersion++;revision++; if(onClose)onClose();else root.hidden = true; });
     bind('[data-password-form]', 'submit', (event, form) => {
       event.preventDefault(); if (busy) return;
       const password = form.elements.password.value, confirmation = form.elements.confirmation.value;
@@ -246,6 +264,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     bind('[data-link-provider]', 'click', (_, node) => act(async token => {
       if (!canLink()) throw new Error('Sign-in linking is unavailable here.');
       const captured = options(), email = session.user.email;
+      invalidateBasic('/auth/session');
       await linkProvider(node.dataset.linkProvider, { ...captured, email, isCurrent: () => valid(token) });
       if (!valid(token)) return;
       // Completion-only native and browser flows are verified by their host.
@@ -405,11 +424,17 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     }
     if(valid(token)&&section==='library')render();
   }
-  async function loadPrivacy(){
-    if(!valid()||privacyLoading)return;const token=revision;privacyLoading=true;privacyError='';render();
-    try{const next=validatePrivacy(await call('/privacy',{},token),identity.userId);if(valid(token)){const draft=privacyDraft,sameVersion=draft?.version===next.disclosure.version;if(draft&&!sameVersion)privacyReviewRequired=true;privacyDraft={version:next.disclosure.version,ai:sameVersion&&draft.editedAi?draft.ai:next.ai_processing,voice:sameVersion&&draft.editedVoice?draft.voice:next.voice_transcription,editedAi:!!(sameVersion&&draft.editedAi&&draft.ai!==next.ai_processing),editedVoice:!!(sameVersion&&draft.editedVoice&&draft.voice!==next.voice_transcription)};privacy=next;}}
-    catch(error){if(valid(token))privacyError=error.message||'Privacy settings could not be loaded.';}
-    finally{if(valid(token)){privacyLoading=false;if(section==='privacy')render();}}
+  function loadPrivacy(){
+    if(!valid())return Promise.resolve();
+    if(privacyLoad)return privacyLoad;
+    const token=revision,version=++privacyVersion;privacyLoading=true;privacyError='';render();
+    const current=()=>valid(token)&&version===privacyVersion;
+    const pending=(async()=>{
+      try{const next=validatePrivacy(await call('/privacy',{},token),identity.userId);if(current()){const draft=privacyDraft,sameVersion=draft?.version===next.disclosure.version;if(draft&&!sameVersion)privacyReviewRequired=true;privacyDraft={version:next.disclosure.version,ai:sameVersion&&draft.editedAi?draft.ai:next.ai_processing,voice:sameVersion&&draft.editedVoice?draft.voice:next.voice_transcription,editedAi:!!(sameVersion&&draft.editedAi&&draft.ai!==next.ai_processing),editedVoice:!!(sameVersion&&draft.editedVoice&&draft.voice!==next.voice_transcription)};privacy=next;}}
+      catch(error){if(current()){privacy=null;privacyError=error.message||'Privacy settings could not be loaded.';}}
+      finally{if(current()){privacyLoading=false;privacyLoad=null;if(section==='privacy')render();}}
+    })();
+    privacyLoad=pending;return pending;
   }
   async function updateGuide(input, token) {
     if(!guideReady)throw new Error('Guide recovery is unavailable. Retry account details before changing the guide.');
@@ -426,34 +451,85 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
       else throw error;
     }
   }
-  async function open(detail={}) {
-    if (disposed) return;
-    clearTransient();clearSecrets();
-    identity = workspaceIdentity(getIdentity()); revision++; const token = revision;
-    if (!identity) { root.replaceChildren(); root.textContent = 'Sign in to open Account.'; return; }
-    privacy=null;privacyLoading=false;privacyError='';privacyReviewRequired=false;
-    libraryState={enabled:null,loading:false,error:''};
-    devicesVersion++;devices=null;devicesLoading=false;devicesError='';confirmation=null;
-    developerTokens=null;developerPending='';developerLoading=false;
-    if(source==='web')try {const pending=sessionStorage.getItem('tormie.web.developer-pending.'+identity.userId);if(pending?.length<=99 && / · [a-f0-9-]{36}$/.test(pending))developerPending=pending;}catch{}
-    section=settingsSections(deviceSettings,libraryAvailable()||detail.section==='library',source==='web'&&(developerAvailable()||detail.section==='developer'),!!capturePreferences).some(([id])=>id===(detail.section||section))?(detail.section||section):'account';passwordOpen=false;guideOpen=false;storage = drafts.forIdentity?.(identity) || drafts; busy = false; message = '';loadError='';loading=true;guideReady=false;session = null; config = null; onboarding = null; render();
-    const [configuration,account,progress,retry,capture]=await Promise.allSettled([call('/config',{},token),call('/auth/session',{},token),call('/onboarding',{},token),storage.read('account-settings-onboarding-request'),capturePreferences?.ready]);
-    if(!valid(token))return;
-    captureError=capture.status==='rejected'?'Capture settings could not be read. Reload to try again.':'';
-    const unavailable=[];
-    if(configuration.status==='fulfilled')config=configuration.value;else unavailable.push('Sign-in configuration');
-    if(account.status==='fulfilled'){
-      try{
-        const value=account.value;
-        if(value.user?.id!==identity.userId||value.session?.realm&&new URL(value.session.realm).origin!==identity.origin)throw new Error('The service returned a different account or origin.');
-        session=value;
-      }catch{unavailable.push('Account details');}
-    }else unavailable.push('Account details');
-    if(progress.status==='fulfilled')onboarding=progress.value.onboarding;else unavailable.push('Getting started');
-    guideReady=progress.status==='fulfilled'&&retry.status==='fulfilled';
-    if(retry.status==='fulfilled')mutation=retry.value;else unavailable.push('Guide recovery');
-    if(section==='library'&&!libraryAvailable())section='account';
-    loading=false;loadError=unavailable.length?unavailable.join(', ')+' unavailable. You can retry without leaving Settings.':'';message=loadError;messageKind=loadError?'error':'';render();if(section==='devices'&&session?.user)await loadDevices();if(section==='privacy'&&session?.user)await loadPrivacy();if(section==='library'&&session?.user)await loadLibrary();if(section==='developer')await loadDeveloperTokens();
+  function loadSection(){
+    if(section==='privacy')return loadPrivacy();
+    if(section==='devices')return loadDevices();
+    if(section==='library')return loadLibrary();
+    if(section==='developer')return loadDeveloperTokens();
   }
-  return { open, refresh: open, dispose() { if (disposed) return;capabilitySettings.dispose(); disposed = true; revision++; clearInterval(monitor);clearInterval(deviceMonitor);if(source==='web')window.removeEventListener('pagehide',clearPageSecret);clearTransient();clearSecrets(); root.replaceChildren(); } };
+  function loadBasics(preserve=false){
+    const token=revision,load={session:null,pending:true};basicLoad=load;basicDirty=false;basicErrors.clear();
+    loading=true;guideReady=false;
+    if(!preserve){config=null;session=null;onboarding=null;}
+    let progressReady=false,recoveryReady=false;
+    const current=()=>valid(token)&&basicLoad===load;
+    async function read(path,label,operation,apply){
+      const version=(resourceVersions.get(path)||0)+1;resourceVersions.set(path,version);
+      try{const value=await operation();if(current()&&resourceVersions.get(path)===version)apply(value);}
+      catch{if(current()&&resourceVersions.get(path)===version){
+        basicErrors.set(path,label);
+        if(path==='/auth/session')session=null;
+        if(path==='/config')config=null;
+        if(path==='/onboarding')onboarding=null;
+      }}
+      finally{
+        if(current()){
+          if(path==='/auth/session')loading=false;
+          guideReady=progressReady&&recoveryReady;
+          const previous=loadError;loadError=basicErrors.size?[...basicErrors.values()].join(', ')+' unavailable. You can retry without leaving Settings.':'';
+          if(!message||message===previous)status(loadError,loadError?'error':'');
+          renderBackground();
+        }
+      }
+    }
+    const configuration=read('/config','Sign-in configuration',()=>call('/config',{},token),value=>{
+      config=value;
+      if(section==='library'&&!libraryAvailable()||section==='developer'&&!developerAvailable())section='account';
+      if(section==='library'&&libraryState.enabled===null&&!libraryState.loading)void loadLibrary();
+      if(section==='developer'&&developerTokens===null)void loadDeveloperTokens();
+    });
+    load.session=read('/auth/session','Account details',()=>call('/auth/session',{},token),value=>{
+      if(value.user?.id!==identity.userId||value.session?.realm&&new URL(value.session.realm).origin!==identity.origin)throw new Error('The service returned a different account or origin.');
+      session=value;
+      if(section==='developer'&&developerTokens===null)void loadDeveloperTokens();
+    });
+    const progress=read('/onboarding','Getting started',()=>call('/onboarding',{},token),value=>{onboarding=value.onboarding;progressReady=true;});
+    const recovery=read('guide-recovery','Guide recovery',()=>storage.read('account-settings-onboarding-request'),value=>{mutation=value;recoveryReady=true;});
+    load.capture=capturePreferences?.ready.then(
+      ()=>{if(current()&&section==='capture')renderBackground();},
+      ()=>{if(current()){captureError='Capture settings could not be read. Reload to try again.';if(section==='capture')renderBackground();}},
+    );
+    // The optional resources finish independently; only the selected section's
+    // identity and data are on the path to usable content.
+    load.all=Promise.all([configuration,load.session,progress,recovery,load.capture]).finally(()=>{load.pending=false;});
+    return load;
+  }
+  async function open(detail={}) {
+    if(disposed)return;
+    const nextIdentity=workspaceIdentity(getIdentity());
+    const reuse=active&&identity&&identityKey(identity)===identityKey(nextIdentity);
+    if(!reuse){
+      clearTransient();clearSecrets();identity=nextIdentity;revision++;active=!!identity;basicLoad=null;captureError='';
+      privacyVersion++;privacyLoad=null;privacy=null;privacyLoading=false;privacyError='';privacyReviewRequired=false;
+      if(!identity){root.replaceChildren();root.textContent='Sign in to open Account.';return;}
+      libraryState={enabled:null,loading:false,error:''};
+      devicesVersion++;devices=null;devicesLoading=false;devicesError='';confirmation=null;
+      developerTokens=null;developerPending='';developerLoading=false;
+      if(source==='web')try{const pending=sessionStorage.getItem('tormie.web.developer-pending.'+identity.userId);if(pending?.length<=99&&/ · [a-f0-9-]{36}$/.test(pending))developerPending=pending;}catch{}
+      passwordOpen=false;guideOpen=false;busy=false;message='';messageKind='';loadError='';
+      storage=drafts.forIdentity?.(identity)||drafts;
+    }
+    if(busy)return;
+    const next=detail.section||section;
+    const selected=settingsSections(deviceSettings,libraryAvailable()||next==='library',source==='web'&&(developerAvailable()||next==='developer'),!!capturePreferences).some(([id])=>id===next)?next:'account';
+    const sectionChanged=selected!==section;
+    if(sectionChanged){clearSecrets();passwordOpen=false;guideOpen=false;confirmation=null;deleteOpen=false;developerConfirmation=null;clearDeveloperSecret();clearCliDevice();section=selected;message='';}
+    const token=revision;
+    const load=!basicLoad||detail.refresh||basicDirty||!basicLoad.pending?loadBasics(reuse&&!detail.refresh):basicLoad;
+    if(!reuse||sectionChanged)render();else renderBackground();
+    const sectionLoad=loadSection();
+    await Promise.all([load.session,sectionLoad,section==='capture'?load.capture:undefined]);
+    if(!valid(token))return;
+  }
+  return { open, refresh: (detail={})=>open({...detail,refresh:true}), dispose() { if (disposed) return;capabilitySettings.dispose(); disposed = true; revision++; clearInterval(monitor);clearInterval(deviceMonitor);if(source==='web')window.removeEventListener('pagehide',clearPageSecret);clearTransient();clearSecrets(); root.replaceChildren(); } };
 }
