@@ -11,9 +11,24 @@ The Mac app and npm Beta use their existing binaries. Run `tormie-native help --
 
 ## Authorization
 
-Set `TORMIE_API_URL` to the intended HTTPS origin, `TORMIE_EXPECTED_USER_ID` to the approved workspace UUID, and supply `TORMIE_TOKEN` from a host credential manager. Native writes require a scoped API token with `records:write`. Native ordinary reads accept a verified session or a token with `records:read`. When no explicit credentials or account selection are supplied, ordinary reads can use the existing Mac CLI and its Keychain profile.
+On macOS, sign in through Tormie Web and store the result in Keychain.
 
-`--token-stdin` is available when stdin is free. For JSON or JSONL stdin, inject the credential through the protected environment. The native client checks the workspace and scope before sending any note. The public Beta grant and the Mac read-only profile cannot authorize writes.
+```sh
+tormie-native auth login
+tormie-native auth login --access write
+tormie-native auth status
+tormie-native auth logout
+```
+
+Choose read or write when creating the grant. Copy the terminal's one-time code into **Developer access**, then confirm the signed-in account and permissions. The default is read-only. A write grant can also update and delete notes, so approve it only on the intended terminal. Use `--expected-email` to require a particular Web account. `--no-open` prints the instructions without opening a browser. For a self-hosted service, specify `--base-url` and, if needed, `--web-url`.
+
+The command can resume the same pending approval after an interruption. Use status to check access and expiry, and logout to cancel or revoke this CLI's grant. To renew an active grant or change its scope, log out first and approve a fresh one. An active saved credential nearing expiry produces a JSON notice on stderr. The withdrawal of a grant does not sign the browser out. New device sign-in requires a Tormie service that advertises `cli_device_login`.
+
+### Explicit credentials for automation
+
+Set `TORMIE_API_URL` to the intended HTTPS origin, `TORMIE_EXPECTED_USER_ID` to the approved workspace UUID, and supply `TORMIE_TOKEN` from a host credential manager. Native writes require a scoped API token with `records:write`. Native ordinary reads accept a verified session or a token with `records:read`. The native Keychain profile is used by note commands when there is no explicit token. On a terminal without a native profile, ordinary reads can use the existing Mac CLI and its read-only Keychain profile.
+
+`--token-stdin` is available when stdin is free. For JSON or JSONL stdin, inject the credential through the protected environment. The native client checks the workspace and scope before sending any note. The public Beta grant and the legacy Mac read-only profile cannot authorize writes.
 
 ## Create
 

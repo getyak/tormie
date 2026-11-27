@@ -164,13 +164,17 @@ export class Store {
       return this.publicUser(user.id);
     });
   }
-  issueSession(user, { kind = 'session', scopes = ['*'], days = kind === 'api' ? 30 : SESSION_DAYS, name = '', device = {}, previousHash } = {}) {
-    const token = (kind === 'api' ? 'tmk_' : 'tms_') + randomBytes(32).toString('base64url');
+  issueSession(user, { kind = 'session', scopes = ['*'], days = kind === 'api' ? 30 : SESSION_DAYS, name = '', device = {}, previousHash, apiTokenHash } = {}) {
+    if (apiTokenHash !== undefined && (kind !== 'api' || typeof apiTokenHash !== 'string' || apiTokenHash.length !== 64 || !/^[0-9a-f]+$/.test(apiTokenHash))) {
+      throw new TypeError('A precommitted hash belongs only to an API token.');
+    }
+    const token = apiTokenHash === undefined ? (kind === 'api' ? 'tmk_' : 'tms_') + randomBytes(32).toString('base64url') : null;
+    const hash = apiTokenHash ?? sha(token);
     const expires_at = new Date(Date.now() + days * 86400000).toISOString();
     const createdAt=now();
-    this.db.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,?)').run(sha(token), user, kind, json(scopes), expires_at, name, createdAt);
-    if(kind==='session' && !(previousHash && this.sessionDevices.rotate(previousHash,sha(token),user)))this.sessionDevices.create(sha(token),user,createdAt,device);
-    return { token, expires_at, id: sha(token).slice(0, 24), scopes };
+    this.db.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,?)').run(hash, user, kind, json(scopes), expires_at, name, createdAt);
+    if(kind==='session' && !(previousHash && this.sessionDevices.rotate(previousHash,hash,user)))this.sessionDevices.create(hash,user,createdAt,device);
+    return { ...(token ? {token} : {}), expires_at, id: hash.slice(0, 24), scopes };
   }
   authenticate(token) {
     if (typeof token !== 'string' || !/^tm[sk]_/.test(token)) fail(401, 'unauthorized', 'Sign in to continue.');

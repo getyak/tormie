@@ -9,11 +9,11 @@ use clap::{Args, CommandFactory, Parser, Subcommand, error::ErrorKind};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::api::Connection;
-use crate::batch;
+use crate::api::{Api, Connection, explicit_setting};
 use crate::error::Failure;
 use crate::note_input::{self, NoteInput};
 use crate::note_read::{ListArgs, ReadArgs, SearchArgs};
+use crate::{auth, batch};
 
 #[derive(Parser)]
 #[command(
@@ -42,6 +42,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum RootCommand {
+    /// Sign in to Tormie, inspect the terminal grant, or revoke it.
+    Auth {
+        #[command(subcommand)]
+        command: NativeAuthCommand,
+    },
     /// Capture, import and read ordinary notes.
     Notes {
         #[command(subcommand)]
@@ -53,6 +58,23 @@ enum RootCommand {
     Help { command: Vec<String> },
     /// Print an input schema for a native write command.
     Schema { command: Vec<String> },
+}
+
+#[derive(Subcommand)]
+enum NativeAuthCommand {
+    /// Approve this terminal in Tormie Web and save its scoped grant.
+    Login {
+        #[arg(long, default_value = "read", value_parser = ["read", "write"])]
+        access: String,
+        #[arg(long)]
+        web_url: Option<String>,
+        #[arg(long)]
+        no_open: bool,
+    },
+    /// Report the saved native grant and expiration without exposing credentials.
+    Status,
+    /// Cancel a pending sign-in or revoke this terminal's saved grant.
+    Logout,
 }
 
 #[derive(Subcommand)]
@@ -151,12 +173,69 @@ impl Cli {
             token_stdin: self.token_stdin,
         };
         match self.command {
+            Some(RootCommand::Auth { command }) => {
+                if connection.token_stdin {
+                    return Err(Failure::input(
+                        "Terminal sign-in does not accept --token-stdin. Use it on an individual data command.",
+                    ));
+                }
+                match command {
+                    NativeAuthCommand::Login {
+                        access,
+                        web_url,
+                        no_open,
+                    } => {
+                        if connection.expected_user.is_some()
+                            || env::var_os("TORMIE_EXPECTED_USER_ID").is_some()
+                        {
+                            return Err(Failure::input(
+                                "For interactive sign-in, use --expected-email and review the workspace in the browser. Remove TORMIE_EXPECTED_USER_ID for this command.",
+                            ));
+                        }
+                        let origin = explicit_setting(connection.origin, "TORMIE_API_URL")?
+                            .unwrap_or_else(|| "https://api.tormie.com".into());
+                        let email =
+                            explicit_setting(connection.expected_email, "TORMIE_EXPECTED_EMAIL")?;
+                        output(auth::login(
+                            &origin,
+                            email.as_deref(),
+                            &access,
+                            web_url.as_deref(),
+                            no_open,
+                        )?)
+                    }
+                    NativeAuthCommand::Status | NativeAuthCommand::Logout => {
+                        if connection.origin.is_some()
+                            || connection.expected_user.is_some()
+                            || connection.expected_email.is_some()
+                        {
+                            return Err(Failure::input(
+                                "Status and logout apply only to the selected saved native profile. Omit origin and workspace flags.",
+                            ));
+                        }
+                        if matches!(command, NativeAuthCommand::Status) {
+                            output(auth::status()?)
+                        } else {
+                            output(auth::logout()?)
+                        }
+                    }
+                }
+            }
             Some(RootCommand::Notes { command }) => match command {
                 NoteCommand::Create(args) => args.execute(connection),
                 NoteCommand::Import(args) => args.execute(connection),
-                NoteCommand::List(args) => output(args.execute(&connection.connect(false)?)?),
-                NoteCommand::Search(args) => output(args.execute(&connection.connect(false)?)?),
-                NoteCommand::Read(args) => output(args.execute(&connection.connect(false)?)?),
+                NoteCommand::List(args) => {
+                    let api = connection.connect(false)?;
+                    output_with_notice(&api, args.execute(&api))
+                }
+                NoteCommand::Search(args) => {
+                    let api = connection.connect(false)?;
+                    output_with_notice(&api, args.execute(&api))
+                }
+                NoteCommand::Read(args) => {
+                    let api = connection.connect(false)?;
+                    output_with_notice(&api, args.execute(&api))
+                }
             },
             Some(RootCommand::Doctor) => output(json!({
                 "schema_version": 1,
@@ -190,6 +269,9 @@ impl Cli {
                     {"command": "notes list", "effect": "read", "scope": "records:read"},
                     {"command": "notes search", "effect": "read", "scope": "records:read"},
                     {"command": "notes read", "effect": "read", "scope": "records:read"},
+                    {"command": "auth login", "effect": "request_authorization", "default_access": "read"},
+                    {"command": "auth status", "effect": "observe"},
+                    {"command": "auth logout", "effect": "revoke_own_terminal_grant"},
                     {"command": "doctor", "effect": "observe"}
                 ],
                 "compatibility": {"discover_with": ["help", "legacy"], "configured": compatibility_path().is_ok()}
@@ -224,7 +306,7 @@ impl CreateArgs {
         api.check_scope("records:write")?;
         let saved = api.create(&note, &key).and_then(|response| {
             batch::validate_receipt(&response)?;
-            output(response)
+            output_with_notice(&api, Ok(response))
         });
         saved.map_err(|mut error| {
             if error.retryable {
@@ -272,6 +354,7 @@ impl ImportArgs {
             }
             return Err(failure);
         }
+        api.emit_notice();
         Ok(())
     }
 }
@@ -326,6 +409,12 @@ fn output(value: Value) -> Result<(), Failure> {
     writeln!(&mut out).map_err(|_| output_failure())
 }
 
+fn output_with_notice(api: &Api, result: Result<Value, Failure>) -> Result<(), Failure> {
+    output(result?)?;
+    api.emit_notice();
+    Ok(())
+}
+
 fn emit_error(error: Failure) -> ExitCode {
     let mut out = io::stderr().lock();
     let code = error.exit;
@@ -371,6 +460,8 @@ fn native_route(args: &[OsString]) -> bool {
     match (first, second, third) {
         (None | Some("--help" | "-h" | "--version" | "-V" | "doctor"), _, _) => true,
         (Some("help"), None | Some("--json" | "doctor"), _) => true,
+        (Some("auth"), None | Some("login" | "status" | "logout" | "--help" | "-h"), _) => true,
+        (Some("help"), Some("auth"), None | Some("login" | "status" | "logout")) => true,
         (Some("help"), Some("notes"), Some("browse")) => false,
         (Some("help"), Some("notes"), _) => true,
         (Some("schema"), Some("notes"), Some("create" | "import")) => true,
@@ -396,6 +487,7 @@ fn native_route(args: &[OsString]) -> bool {
                         ) || argument.starts_with("--expected-user-id=")
                             || argument.starts_with("--expected-email=")
                     })
+                || manages_native_auth()
         }
         (Some("notes"), Some("browse"), _) => false,
         (Some("notes"), _, _) => true,
@@ -410,6 +502,17 @@ fn native_route(args: &[OsString]) -> bool {
             _,
         ) => false,
         _ => true,
+    }
+}
+
+fn manages_native_auth() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        auth::has_saved_credentials().unwrap_or(true)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
     }
 }
 

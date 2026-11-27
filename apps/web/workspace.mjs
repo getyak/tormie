@@ -1650,7 +1650,7 @@ function account(options={}) {
   $('#accountDetails').insertAdjacentHTML('beforebegin', `<button id="accountOutbox" class="quiet-button">Device outbox</button><button id="recoverUploads" class="quiet-button">Recover unsaved uploads</button><details><summary>${identities.some(identity => identity.provider === 'email') ? 'Update email password' : 'Add email password'}</summary><form id="passwordForm"><p class="muted">Changes the password for this account. Your account ID and records stay the same.</p><label for="newPassword">New password</label><input id="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="256" required><button type="submit" id="savePassword" class="solid-button">Save password</button><p id="passwordStatus" role="status"></p></form></details>`);
   $('#accountDetails').insertAdjacentHTML('beforebegin', '<button id="productFeedbackButton" type="button" class="quiet-button">Send feedback</button>');
   $('#productFeedbackButton').onclick = () => openProductFeedback({ owner: state.user.id, dialog, request });
-  if (state.config.capabilities?.cli_knowledge_read === true) {
+  if (state.config.capabilities?.cli_knowledge_read === true || state.config.capabilities?.cli_device_login === true) {
     $('#accountDetails').insertAdjacentHTML('beforebegin', '<button type="button" id="accountDeveloper" class="quiet-button">Developer access</button>');
     $('#accountDeveloper').onclick = () => {
       $('#accountDialog').close();

@@ -1,4 +1,5 @@
 mod api;
+mod auth;
 mod batch;
 mod cli;
 mod error;
