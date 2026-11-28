@@ -388,13 +388,19 @@ def run(args):
         raise SystemExit('Below the 10 GiB resource floor; reclaim proven disposable artifacts first.')
     reserve_phase(root, args.phase)
     prepare(root, args.source_ref, args.phase)
+    ffmpeg = shutil.which(os.environ.get('TORMIE_FFMPEG_PATH') or 'ffmpeg')
+    if not ffmpeg or not pathlib.Path(ffmpeg).is_absolute():
+        raise RuntimeError('Synthetic voice checks require FFmpeg. Install it or set TORMIE_FFMPEG_PATH to its absolute path.')
     config_path = root / 'synthetic-config.json'
     if config_path.exists(): config_path.rename(root / f'synthetic-config-before-{args.phase}-{time.time_ns()}.json')
     # Every child is registered immediately, before the next operation can fail.
     # ExitStack keeps its log open until cleanup has reaped that exact process.
     with contextlib.ExitStack() as cleanup:
         server_log = cleanup.enter_context(open(root / f'service-{args.phase}.log', 'x'))
-        server = subprocess.Popen(['node', str(HERE / 'service.mjs'), str(REPO), str(root)], cwd=REPO, stdout=server_log, stderr=subprocess.STDOUT)
+        server = subprocess.Popen(
+            ['node', str(HERE / 'service.mjs'), str(REPO), str(root)], cwd=REPO,
+            env={**os.environ, 'TORMIE_FFMPEG_PATH': ffmpeg}, stdout=server_log, stderr=subprocess.STDOUT,
+        )
         cleanup.callback(finish_process, server, timeout=0, interrupt=True)
         deadline = time.monotonic() + 15
         while not config_path.exists():

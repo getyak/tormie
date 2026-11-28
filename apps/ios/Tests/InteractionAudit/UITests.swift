@@ -1800,7 +1800,8 @@ import XCTest
     let target = app.descendants(matching: .any).matching(identifier: "chat-message-" + id).firstMatch
     let input = app.textFields["Message Tormie"]
     if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
-    let draft = "SYNTHETIC GET-411 retain this body " + UUID().uuidString
+    // Keep the native restore menu anchored on a single rendered line.
+    let draft = "SYNTHETIC draft retained"
     let old = (input.value as? String).flatMap { ["Message Tormie", "Type or hold to talk"].contains($0) ? nil : $0 } ?? ""
     replaceChatDraft(input, with: draft)
     showReplyActions(target)
