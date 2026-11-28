@@ -634,7 +634,7 @@ export function createApplication({ config = configuration(), store = null, fetc
         const receiptKey=key(request);
         if(retryID&&(!receiptKey||receiptKey.length>200))fail(400,'idempotency_required','A bounded Idempotency-Key is required.');
         const run = store.receipt(user, retryID?'feedback-retry:'+retryID:'feedback:'+id, retryID?'retry':receiptKey, payload, () => {
-          if (expected && store.getRecord(user, id).record.version !== input.expected_version) fail(409, 'version_conflict', 'This record changed. Review it before requesting feedback.');
+          if (expected && store.getCurrentRecord(user, id).version !== input.expected_version) fail(409, 'version_conflict', 'This record changed. Review it before requesting feedback.');
           return runs.insert(user, { kind: 'feedback', agent_id: input.agent_id||'tormie', record_id: id, retry_run_id:retryID, include_transcript: input.include_transcript === true, include_onboarding: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') });
         });
         runs.wake(); return json(response, 202, { run });

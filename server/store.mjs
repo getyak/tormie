@@ -277,9 +277,13 @@ export class Store {
       return { imported, duplicates, record_ids };
     });
   }
-  getRecord(user, id) {
+  getCurrentRecord(user, id) {
     validateID(id); const record = this.record(this.db.prepare('SELECT * FROM records WHERE id=? AND user_id=? AND deleted_at IS NULL').get(id, user));
     if (!record) fail(404, 'not_found', 'Record not found.');
+    return record;
+  }
+  getRecord(user, id) {
+    const record = this.getCurrentRecord(user, id);
     const versions = this.db.prepare('SELECT snapshot FROM revisions WHERE record_id=? AND user_id=? ORDER BY version').all(id, user).map(row => parsed(row.snapshot));
     return { record, versions };
   }
@@ -364,7 +368,7 @@ export class Store {
   }
   updateRecord(user, id, input, key) {
     return this.receipt(user, 'records:edit:' + id, key, input, () => {
-      const { record } = this.getRecord(user, id);
+      const record = this.getCurrentRecord(user, id);
       if (input.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before saving.');
       let assets = record.assets;
       const removesImages = Object.hasOwn(input, 'remove_image_asset_ids');
@@ -435,7 +439,7 @@ export class Store {
     const payload = Object.hasOwn(input, 'expected_version') ? { expected_version: input.expected_version } : {};
     if (Object.hasOwn(payload, 'expected_version') && (!Number.isSafeInteger(payload.expected_version) || payload.expected_version < 1)) fail(400, 'invalid_version', 'Choose a saved record version.');
     const result=this.receipt(user, 'records:delete:' + id, key, payload, () => {
-      const { record } = this.getRecord(user, id);
+      const record = this.getCurrentRecord(user, id);
       if (Object.hasOwn(payload, 'expected_version') && payload.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before deleting.');
       if (this.activeRecordTranscriptions?.has(user + ':' + id)) fail(409, 'record_busy', 'Finish transcription of this original before deleting it.');
       if(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='record_voice_jobs'").get()&&this.db.prepare("SELECT 1 FROM record_voice_jobs WHERE user_id=? AND record_id=? AND status IN ('queued','processing')").get(user,id))fail(409,'record_busy','Finish transcription of this original before deleting it.');
@@ -470,7 +474,7 @@ export class Store {
     return { record, release: () => { if (!released) { released = true; this.activeRecordTranscriptions.delete(identity); } } };
   }
   voiceRecord(user, id, expectedVersion) {
-    const { record } = this.getRecord(user, id);
+    const record = this.getCurrentRecord(user, id);
     if (record.version !== expectedVersion) fail(409, 'version_conflict', 'This recording has a newer version. Open it before transcribing.');
     if (record.kind !== 'audio' || !record.assets?.length) fail(422, 'voice_required', 'Choose an original audio recording.');
     if (record.text && record.meta.text_layer !== 'derived_transcript') fail(409, 'original_caption', 'Keep the original written caption. Transcription cannot replace it.');
@@ -502,7 +506,7 @@ export class Store {
     if (!Array.isArray(sources) || sources.length > 20) fail(400, 'invalid_sources', 'Use at most 20 source references.');
     return sources.map(source => {
       this.requireAgentSource(user, source.record_id);
-      const { record } = this.getRecord(user, source.record_id);
+      const record = this.getCurrentRecord(user, source.record_id);
       const version = source.version || record.version;
       const row = this.db.prepare('SELECT snapshot,hash FROM revisions WHERE user_id=? AND record_id=? AND version=?').get(user, record.id, version);
       if (!row) fail(409, 'source_version_missing', 'The cited source version is unavailable.');

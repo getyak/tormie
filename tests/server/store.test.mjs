@@ -92,6 +92,32 @@ test('references open immutable versions and cannot quote another owner', t => {
   assert.throws(() => store.createMessage(user.id, { text: 'Bad quote.', sources: [{ record_id: record.id, version: 1, quote: 'Invented quote.' }] }, 'badquote'), /source|quote/i);
 });
 
+test('editing and sending exact references avoid a full record history read', t => {
+  const { store, user } = fixture(t);
+  const record = store.createRecord(user.id, { text: 'First synthetic version.' }, 'one');
+  const original = store.getRecord(user.id, record.id).versions[0];
+  const prepare = store.db.prepare.bind(store.db);
+  const historyReads = [];
+  t.mock.method(store.db, 'prepare', sql => {
+    if (/SELECT snapshot FROM revisions .*ORDER BY version/i.test(sql)) historyReads.push(sql);
+    return prepare(sql);
+  });
+
+  store.updateRecord(user.id, record.id, { text: 'Second synthetic version.', expected_version: 1 }, 'edit');
+  const message = store.createMessage(user.id, {
+    text: 'Compare the two decisions.',
+    sources: [{ record_id: record.id, version: 1 }, { record_id: record.id }],
+  }, 'message');
+
+  assert.deepEqual(message.sources.map(({ version, quote }) => [version, quote]), [
+    [1, 'First synthetic version.'], [2, 'Second synthetic version.'],
+  ]);
+  assert.equal(message.sources[0].source_hash, sha(JSON.stringify(original)));
+  assert.equal(historyReads.length, 0);
+  assert.deepEqual(store.getRecord(user.id, record.id).versions.map(version => version.version), [1, 2]);
+  assert.equal(historyReads.length, 1);
+});
+
 test('same-email provider linking preserves one account after email normalization', t => {
   const { store, user } = fixture(t);
   const linked = store.resolveIdentity({ provider: 'google', subject: randomUUID(), email: user.email, email_verified: true }, user.id);
