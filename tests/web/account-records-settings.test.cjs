@@ -31,7 +31,7 @@ async function fixture(t,{real=false}={}) {
   window.request=async(path,options={})=>{
    calls.push({path,options:structuredClone(options)});
    if(window.gatePath&&path.startsWith(gatePath))await window.gate;
-   if(real){const response=await fetch('/api/v1'+path,{method:options.method||'GET',credentials:'same-origin',headers:{'Content-Type':'application/json','Idempotency-Key':options.idempotencyKey||'synthetic-read','X-Tormie-User-ID':options.expectedUserID||identity.userId},body:options.body?JSON.stringify(options.body):undefined});const body=options.responseType==='blob'?await response.blob():await response.json();if(!response.ok)throw Object.assign(new Error(body.error?.message),{status:response.status});return body;}
+   if(real){const response=await fetch('/api/v1'+path,{method:options.method||'GET',credentials:'same-origin',headers:{'Content-Type':'application/json','Idempotency-Key':options.idempotencyKey||'synthetic-read','X-Tormie-User-ID':options.expectedUserID||identity.userId},body:options.body?JSON.stringify(options.body):undefined});const body=options.responseType==='blob'?await response.blob():await response.json();if(!response.ok)throw Object.assign(new Error(body.error?.message),{status:response.status,code:body.error?.code});return body;}
    if(options.method==='PATCH'){if(window.conflict)throw Object.assign(new Error('Synthetic version conflict'),{status:409});if(window.failSave)throw new Error('Synthetic offline');versions.push({...versions.at(-1),text:options.body.text,version:versions.at(-1).version+1});return {record:versions.at(-1)};}
    if(path.endsWith('/transcript')){if(window.failTranscript)throw new Error('Synthetic lost acknowledgement');const saved={...versions.find(record=>record.version===options.body.expected_version),text:'Synthetic derived transcript',version:options.body.expected_version+1};if(!versions.some(record=>record.version===saved.version))versions.push(saved);versions.sort((a,b)=>a.version-b.version);return {record:saved};}
    if(path.startsWith('/assets/'))return new Blob(['synthetic original bytes'],{type:'audio/wav'});
@@ -45,7 +45,7 @@ async function fixture(t,{real=false}={}) {
    throw new Error('Unexpected synthetic request: '+path);
   };
   window.drafts=new WorkspaceDrafts({getIdentity:()=>identity});
-  window.makeRecords=(native=false)=>window.records=createAccountRecords({root:document.querySelector('#records'),request,getIdentity:()=>identity,drafts,sharing:{shareNote:(...args)=>shares.push(args)},onReference:ref=>references.push(ref),onChanged:()=>changed++,scheduleReminder:native?async value=>nativeSchedules.push(value):undefined,cancelReminder:native?async value=>nativeCancels.push(value):undefined});
+  window.makeRecords=(native=false)=>window.records=createAccountRecords({root:document.querySelector('#records'),request,getIdentity:()=>identity,drafts,capabilities:window.recordCapabilities,sharing:{shareNote:(...args)=>shares.push(args)},onReference:ref=>references.push(ref),onChanged:()=>changed++,scheduleReminder:native?async value=>nativeSchedules.push(value):undefined,cancelReminder:native?async value=>nativeCancels.push(value):undefined});
   window.settings=createAccountSettings({root:document.querySelector('#settings'),request,getIdentity:()=>identity,drafts,linkProvider:async(provider,context)=>{links.push({provider,context});if(window.linkGate)await linkGate;},onNavigate:value=>navigations.push(value)});
   makeRecords();
  },{real,user});await setup();return {app,page,context,origin,user,setup};
@@ -105,7 +105,7 @@ test('settings shows verified service identity/session, password and provider co
 
 test('rendered record edit and tag scope round-trip against temporary real SQLite HTTP service',async t=>{
  const {page,app,user}=await fixture(t,{real:true});const record=app.store.createRecord(user.id,{text:'Synthetic actual original #proof/child',kind:'text'},'synthetic-record-create');app.store.updateRecord(user.id,record.id,{expected_version:1,text:'Synthetic actual second #proof/child'},'synthetic-record-edit');
- await page.evaluate(id=>records.open({source:{record_id:id,version:1}}),record.id);assert.equal(await page.locator('[data-record-text]').textContent(),'Synthetic actual original #proof/child');await page.getByRole('button',{name:'Edit as new version',exact:true}).click();await page.getByRole('status').filter({hasText:'Reopen the latest version'}).waitFor();assert.equal(await page.getByRole('textbox',{name:'New version text'}).count(),0);await page.getByRole('combobox',{name:'Saved version'}).selectOption('2');await page.getByRole('button',{name:'Edit as new version',exact:true}).click();await page.getByRole('textbox',{name:'New version text'}).fill('Synthetic actual third #proof/child');await page.getByRole('button',{name:'Save new version',exact:true}).click();await page.waitForFunction(()=>changed===1);const saved=app.store.getRecord(user.id,record.id);assert.equal(saved.versions.length,3);assert.equal(saved.record.version,3);assert.equal(saved.versions[0].text,'Synthetic actual original #proof/child');
+ await page.evaluate(id=>records.open({source:{record_id:id,version:1}}),record.id);assert.equal(await page.locator('[data-record-text]').textContent(),'Synthetic actual original #proof/child');assert.equal(await page.getByRole('button',{name:'Edit as new version',exact:true}).count(),0);assert.equal(await page.getByRole('textbox',{name:'New version text'}).count(),0);await page.getByRole('combobox',{name:'Saved version'}).selectOption('2');await page.getByRole('button',{name:'Edit as new version',exact:true}).click();await page.getByRole('textbox',{name:'New version text'}).fill('Synthetic actual third #proof/child');await page.getByRole('button',{name:'Save new version',exact:true}).click();await page.waitForFunction(()=>changed===1);const saved=app.store.getRecord(user.id,record.id);assert.equal(saved.versions.length,3);assert.equal(saved.record.version,3);assert.equal(saved.versions[0].text,'Synthetic actual original #proof/child');
  await page.evaluate(()=>records.open({tag:'#proof'}));await page.getByRole('button',{name:'Inspect version 3',exact:true}).waitFor();assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n,0);
 });
 
@@ -178,6 +178,90 @@ test('direct edit restores the durable draft, rejects a stale selected source, a
  assert.equal(await page.getByLabel('Reminder time',{exact:true}).evaluate(node=>node===document.activeElement),true);
  assert.equal(await page.locator('[data-record-text]').textContent(),'Synthetic original version 1');
  assert.equal(await page.evaluate(()=>calls.some(call=>call.options.method)),false);
+});
+
+test('historical wording is reviewed beside the current original and needs a confirmed versioned save', async t => {
+ const { page, app, user, context, origin } = await fixture(t, { real: true });
+ const config = await context.request.get(origin + '/api/v1/config');
+ const capabilities = (await config.json()).capabilities;
+ const record = app.store.createRecord(user.id, { text: 'Synthetic early wording.' }, 'original');
+ app.store.updateRecord(user.id, record.id, { expected_version: 1, text: 'Synthetic current wording.' }, 'edit');
+ const open = async version => page.evaluate(({ id, version, capabilities }) => {
+  window.recordCapabilities = capabilities;
+  records.dispose(); makeRecords();
+  return records.open({ record: { id, version } });
+ }, { id: record.id, version, capabilities });
+
+ await open(2);
+ await page.getByRole('button', { name: 'Edit as new version', exact: true }).click();
+ await page.getByRole('textbox', { name: 'New version text' }).fill('Synthetic retained edit.');
+ await open(1);
+ assert.equal(await page.getByRole('button', { name: 'Review text restoration', exact: true }).count(), 0);
+ assert.equal(await page.getByRole('textbox', { name: 'New version text' }).inputValue(), 'Synthetic retained edit.');
+ await page.getByRole('button', { name: 'Discard edit draft', exact: true }).click();
+ await page.getByRole('button', { name: 'Review text restoration', exact: true }).click();
+ const preview = page.getByRole('form', { name: 'Review text restoration' });
+ await preview.getByText('Synthetic early wording.', { exact: true }).waitFor();
+ await preview.getByText('Synthetic current wording.', { exact: true }).waitFor();
+ assert.equal(app.store.getCurrentRecord(user.id, record.id).version, 2);
+ await open(1);
+ await preview.getByText('Synthetic early wording.', { exact: true }).waitFor();
+ app.store.updateRecord(user.id, record.id, { expected_version: 2, text: 'Synthetic concurrent wording.' }, 'other-device');
+ await preview.getByRole('button', { name: 'Restore as new version', exact: true }).click();
+ const conflict = page.getByRole('region', { name: 'Record conflict' });
+ await conflict.getByText('Synthetic concurrent wording.', { exact: true }).waitFor();
+ assert.equal(app.store.getCurrentRecord(user.id, record.id).version, 3);
+ await conflict.getByRole('button', { name: 'Keep my draft', exact: true }).click();
+ await preview.getByText('Synthetic concurrent wording.', { exact: true }).waitFor();
+ await preview.getByRole('button', { name: 'Restore as new version', exact: true }).click();
+ await page.getByText('Version 1 text restored as version 4.', { exact: true }).waitFor();
+ const history = app.store.getRecord(user.id, record.id);
+ assert.deepEqual(history.versions.map(version => version.text), ['Synthetic early wording.', 'Synthetic current wording.', 'Synthetic concurrent wording.', 'Synthetic early wording.']);
+ assert.deepEqual(history.record.meta.text_restoration, { from_version: 1, to_version: 4 });
+ assert.equal(await page.evaluate(() => calls.filter(call => call.path.endsWith('/text-restoration')).length), 2);
+});
+
+test('historical restoration retries a lost acknowledgement and leaves a separately open manual draft intact', async t => {
+ const { page, app, user, context, origin } = await fixture(t, { real: true });
+ const capabilities = (await (await context.request.get(origin + '/api/v1/config')).json()).capabilities;
+ const original = app.store.createRecord(user.id, { text: 'Synthetic first wording.' }, 'first');
+ app.store.updateRecord(user.id, original.id, { expected_version: 1, text: 'Synthetic second wording.' }, 'second');
+ await page.evaluate(async ({ id, capabilities }) => {
+  window.recordCapabilities = capabilities;
+  records.dispose(); makeRecords();
+  await records.open({ record: { id, version: 1 } });
+  const { createAccountRecords } = await import('/account-records.mjs');
+  const root = document.body.appendChild(document.createElement('aside')); root.id = 'other-records';
+  window.otherRecords = createAccountRecords({ root, request, getIdentity: () => identity, drafts, capabilities });
+  await otherRecords.open({ record: { id, version: 2 }, edit: true });
+ }, { id: original.id, capabilities });
+ await page.locator('#other-records').getByRole('textbox', { name: 'New version text' }).fill('Synthetic separate manual draft.');
+ const manualKey = 'account-record-edit:' + original.id;
+ await page.waitForFunction(async key => (await drafts.read(key))?.text === 'Synthetic separate manual draft.', manualKey);
+ const history = page.locator('#records');
+ await history.getByRole('button', { name: 'Review text restoration', exact: true }).click();
+ const restoreURL = origin + '/api/v1/records/' + original.id + '/text-restoration';
+ await page.route(restoreURL, async route => {
+  assert.equal((await route.fetch()).status(), 200);
+  await route.abort('failed');
+ }, { times: 1 });
+ await history.getByRole('button', { name: 'Restore as new version', exact: true }).click();
+ await history.getByRole('status').filter({ hasText: /fetch|load/i }).waitFor();
+ assert.equal(app.store.getCurrentRecord(user.id, original.id).version, 3);
+ assert.equal((await page.evaluate(key => drafts.read(key), manualKey)).text, 'Synthetic separate manual draft.');
+ await page.evaluate(async id => {
+  records.dispose(); makeRecords(); await records.open({ record: { id, version: 1 } });
+ }, original.id);
+ await history.getByText('Reviewed version 2', { exact: true }).waitFor();
+ // The valid receipt alone is enough to acknowledge the write on replay.
+ await page.route(origin + '/api/v1/records/' + original.id, route => route.abort('failed'));
+ await history.getByRole('button', { name: 'Retry restoration', exact: true }).click();
+ await history.getByText('Version 1 text restored as version 3.', { exact: true }).waitFor();
+ const writes = await page.evaluate(() => calls.filter(call => call.path.endsWith('/text-restoration')));
+ assert.equal(writes.length, 2);
+ assert.equal(writes[0].options.idempotencyKey, writes[1].options.idempotencyKey);
+ assert.equal(app.store.getRecord(user.id, original.id).versions.length, 3);
+ assert.equal((await page.evaluate(key => drafts.read(key), manualKey)).text, 'Synthetic separate manual draft.');
 });
 
 test('real Account settings opens the shared Connections and Skills destination for the current owner',async t=>{

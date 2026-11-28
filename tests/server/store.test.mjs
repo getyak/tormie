@@ -40,6 +40,47 @@ test('originals, revisions and idempotency survive reopening the actual store', 
   second.close();
 });
 
+test('restoring historical wording creates one new version from the exact owned snapshot', t => {
+  const { store, user } = fixture(t);
+  const peer = store.createUser('historical-peer@synthetic.invalid', 'synthetic-password');
+  const original = store.createRecord(user.id, { text: '  Earlier #decision.\n', tags: ['pinned'], meta: { text_restoration: { from_version: 9, to_version: 1 } } }, 'original');
+  const edited = store.updateRecord(user.id, original.id, { expected_version: 1, text: 'Later #review.' }, 'edit');
+  const restore = { expected_version: edited.version, restore_text_from_version: original.version };
+  assert.throws(() => store.updateRecord(peer.id, original.id, restore, 'peer-restore'), { code: 'not_found' });
+  assert.throws(() => store.updateRecord(user.id, original.id, { ...restore, expected_version: 1 }, 'stale'), { code: 'version_conflict' });
+  assert.throws(() => store.updateRecord(user.id, original.id, { ...restore, text: 'Injected text.' }, 'mixed'), { code: 'invalid_restoration' });
+  assert.throws(() => store.updateRecord(user.id, original.id, { ...restore, restore_text_from_version: 2 }, 'current'), { code: 'invalid_restoration' });
+
+  const restored = store.updateRecord(user.id, original.id, restore, 'restore');
+  assert.equal(restored.version, 3);
+  assert.equal(restored.text, original.text);
+  assert.equal(restored.meta.text_sha256, sha(original.text));
+  assert.equal(restored.meta.source_hash, original.meta.source_hash);
+  assert.equal(restored.meta.parent_version, 2);
+  assert.deepEqual(restored.meta.text_restoration, { from_version: 1, to_version: 3 });
+  assert.equal(original.meta.text_restoration, undefined);
+  assert.deepEqual([...restored.tags].sort(), [...original.tags].sort());
+  assert.deepEqual(store.updateRecord(user.id, original.id, restore, 'restore'), restored);
+  assert.throws(() => store.updateRecord(user.id, original.id, { ...restore, expected_version: 3 }, 'restore'), { code: 'idempotency_mismatch' });
+  const next = store.updateRecord(user.id, original.id, { expected_version: 3, text: 'A new edit.' }, 'next');
+  assert.equal(next.meta.text_restoration, undefined);
+  assert.deepEqual(store.getRecord(user.id, original.id).versions.map(version => version.text), [original.text, edited.text, restored.text, next.text]);
+  assert.deepEqual(store.getRecordVersion(user.id, original.id, 3).record.meta.text_restoration, { from_version: 1, to_version: 3 });
+
+  const transcript = store.createRecord(user.id, { kind: 'audio', text: 'Derived words.', meta: { source: 'ios', transcript: { derived: true } } }, 'audio');
+  store.updateRecord(user.id, transcript.id, { expected_version: 1, text: 'Corrected derived words.' }, 'audio-edit');
+  assert.throws(() => store.updateRecord(user.id, transcript.id, restore, 'audio-restore'), { code: 'source_coordinate_missing' });
+
+  const image = store.createRecord(user.id, { kind: 'image', text: 'Written caption.', meta: { source: 'ios', transcript: { derived: true, text: 'Separate words.' } } }, 'image');
+  store.updateRecord(user.id, image.id, { expected_version: 1, text: 'Later caption.' }, 'image-edit');
+  const corrected = store.updateRecord(user.id, image.id, { expected_version: 2, transcript_text: 'Current separate words.' }, 'transcript-edit');
+  // Legacy image edits may have previously changed transcript metadata. This
+  // restoration uses the source layer and retains the current separate data.
+  const restoredImage = store.updateRecord(user.id, image.id, { ...restore, expected_version: 3 }, 'image-restore');
+  assert.equal(restoredImage.text, 'Written caption.');
+  assert.deepEqual(restoredImage.meta.transcript, corrected.meta.transcript);
+});
+
 test('account ownership and failed writes never produce sync events', t => {
   const { store, user } = fixture(t);
   const other = store.createUser('other@example.invalid', 'synthetic-password-456');

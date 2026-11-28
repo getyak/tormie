@@ -8,6 +8,7 @@ import { normalizeTag, extractTags, mergeTags } from './tags.mjs';
 import {RecordTrash} from './record-trash.mjs';
 import {SessionDevices} from './session-devices.mjs';
 import {projectCitationSources} from './citation-sources.mjs';
+import {recordTextLayer} from './record-text.mjs';
 
 export const sha = value => createHash('sha256').update(value).digest('hex');
 export class Fault extends Error {
@@ -20,6 +21,8 @@ const orderedJSON = value => Array.isArray(value) ? value.map(orderedJSON)
 const parsed = value => JSON.parse(value);
 const now = () => new Date().toISOString();
 const contentSnapshot = record => { const { voice_processing, ...content } = record; return content; };
+const hasDerivedBody = record => record.meta?.text_layer === 'derived_transcript'
+  || (!record.meta?.text_layer && record.meta?.source === 'ios' && record.meta?.transcript?.derived === true);
 const SESSION_DAYS = 400;
 const DAY_MS = 86400000;
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -243,6 +246,7 @@ export class Store {
   }
   insertRecord(user, input) {
     const value = this.validateRecord(input); const id = input.id ? validateID(input.id) : randomUUID();
+    delete value.meta.text_restoration;
     if (value.meta.source !== 'flomo') {
       value.tags = mergeTags(value.tags, extractTags(value.text, value.tags));
       if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
@@ -290,9 +294,12 @@ export class Store {
   getRecordVersion(user, id, version) {
     if (!Number.isSafeInteger(version) || version < 1) fail(400, 'invalid_version', 'Choose a saved record version.');
     const current = this.getCurrentRecord(user, id);
+    return { record: this.#savedRecordVersion(user, id, version), current };
+  }
+  #savedRecordVersion(user, id, version) {
     const revision = this.db.prepare('SELECT snapshot FROM revisions WHERE record_id=? AND user_id=? AND version=?').get(id, user, version);
     if (!revision) fail(404, 'source_version_missing', 'The cited source version is unavailable.');
-    return { record: parsed(revision.snapshot), current };
+    return parsed(revision.snapshot);
   }
   agentSourcePredicate(alias) {
     return this.library ? `NOT EXISTS(SELECT 1 FROM library_exclusions lx WHERE lx.user_id=${alias}.user_id AND lx.record_id=${alias}.id)` : '1';
@@ -378,6 +385,21 @@ export class Store {
     return this.receipt(user, 'records:edit:' + id, key, input, () => {
       const record = this.getCurrentRecord(user, id);
       if (input.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before saving.');
+      const isRestoration = Object.hasOwn(input, 'restore_text_from_version');
+      const bodyDerived = !isRestoration && hasDerivedBody(record);
+      let textRestoration;
+      if (isRestoration) {
+        const version = input.restore_text_from_version;
+        if (!Number.isSafeInteger(version) || version < 1 || version >= record.version || Object.keys(input).length !== 2) {
+          fail(400, 'invalid_restoration', 'Choose one earlier version to restore its written text.');
+        }
+        const source = this.#savedRecordVersion(user, id, version);
+        const { text } = recordTextLayer(source, 'original_text');
+        const currentText = recordTextLayer(record, 'original_text').text;
+        if (text === currentText) fail(400, 'unchanged_restoration', 'The current version already has these words.');
+        textRestoration = { from_version: version, to_version: record.version + 1 };
+        input = { text };
+      }
       let assets = record.assets;
       const removesImages = Object.hasOwn(input, 'remove_image_asset_ids');
       if (removesImages) {
@@ -417,12 +439,12 @@ export class Store {
         if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
       }
       const meta = { ...value.meta, text_sha256: sha(value.text), parent_version: record.version };
+      if (textRestoration) meta.text_restoration = textRestoration;
+      else if (value.text !== record.text || Object.hasOwn(input, 'transcript_text') && bodyDerived) delete meta.text_restoration;
       if (removesImages && input.remove_image_asset_ids.includes(meta.viewing_copy?.source_asset_id)
         && !assets.some(asset => (typeof asset === 'string' ? asset : asset.id) === meta.viewing_copy.source_asset_id)) {
         delete meta.viewing_copy;
       }
-      const bodyDerived = record.meta.text_layer === 'derived_transcript'
-        || (!record.meta.text_layer && record.meta.source === 'ios' && record.meta.transcript?.derived === true);
       if (Object.hasOwn(input, 'transcript_text')) {
         if (Object.hasOwn(input, 'text')) fail(400, 'invalid_edit', 'Edit either the original words or the transcript at a time.');
         if (typeof input.transcript_text !== 'string' || Buffer.byteLength(input.transcript_text) > 1024 * 1024) fail(413, 'transcript_too_large', 'Transcript text must be at most 1 MiB.');

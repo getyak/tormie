@@ -204,6 +204,8 @@ test('HTTP exact record versions preserve immutable sources and record read boun
   const peerToken = app.store.issueSession(peer).token;
   const readToken = app.store.issueSession(owner, { kind: 'api', scopes: ['records:read'] }).token;
   const narrowToken = app.store.issueSession(owner, { kind: 'api', scopes: ['messages:read'] }).token;
+  const writeToken = app.store.issueSession(owner, { kind: 'api', scopes: ['records:write'] }).token;
+  const readWriteToken = app.store.issueSession(owner, { kind: 'api', scopes: ['records:read', 'records:write'] }).token;
   const read = async (path, token) => {
     const response = await fetch(root + path, { headers: { Authorization: 'Bearer ' + token } });
     return { status: response.status, body: await response.json() };
@@ -213,6 +215,13 @@ test('HTTP exact record versions preserve immutable sources and record read boun
   const expected = app.store.getRecord(owner, original.id).versions[0];
   const recordPath = '/records/' + original.id;
   const versionPath = recordPath + '/versions/1';
+  const restoreText = async token => {
+    const response = await fetch(root + recordPath + '/text-restoration', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'Idempotency-Key': 'history-restore' },
+      body: JSON.stringify({ restore_text_from_version: 1, expected_version: 2 }),
+    });
+    return { status: response.status, body: await response.json() };
+  };
 
   const result = await read(versionPath, ownerToken);
   assert.equal(result.status, 200);
@@ -223,6 +232,9 @@ test('HTTP exact record versions preserve immutable sources and record read boun
   assert.equal((await read(versionPath, peerToken)).status, 404);
   assert.equal((await read(recordPath + '/versions/3', ownerToken)).status, 404);
   assert.equal((await read(recordPath + '/versions/9007199254740992', ownerToken)).status, 400);
+  assert.equal((await restoreText(readToken)).status, 403);
+  assert.equal((await restoreText(writeToken)).status, 403);
+  assert.equal((await restoreText(peerToken)).status, 404);
 
   const audio = app.store.createRecord(owner, {
     kind: 'audio', text: 'Synthetic transcript words.', meta: { source: 'ios', transcript: { derived: true } },
@@ -235,6 +247,12 @@ test('HTTP exact record versions preserve immutable sources and record read boun
   app.library.confirm(owner, exclusion.id, 'confirm');
   assert.equal((await read(versionPath, readToken)).status, 404);
   assert.equal((await read(versionPath, ownerToken)).status, 200);
-  app.store.deleteRecord(owner, original.id, { expected_version: 2 }, 'trash');
+  assert.equal((await restoreText(readWriteToken)).status, 404);
+  const restored = await restoreText(ownerToken);
+  assert.equal(restored.status, 200);
+  assert.deepEqual(restored.body.record.meta.text_restoration, { from_version: 1, to_version: 3 });
+  assert.equal(restored.body.record.text, expected.text);
+  app.store.deleteRecord(owner, original.id, { expected_version: 3 }, 'trash');
+  assert.equal((await restoreText(ownerToken)).status, 409);
   assert.equal((await read(versionPath, ownerToken)).status, 404);
 });

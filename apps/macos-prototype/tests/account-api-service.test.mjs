@@ -32,6 +32,15 @@ test('native adapter round-trips real service originals, metadata, versions, exa
  assert.ok((await request('/messages')).messages.some(message=>message.id===sent.message.id));
  for(const path of ['/agents','/agents/tormie/space','/agents/tormie/tasks','/onboarding','/auth/session','/config'])assert.ok(await request(path));
  await account.synchronize();const local=account.store.data.records.find(record=>record.id===id);assert.deepEqual(local.meta,history.record.meta);assert.equal(local.version,2);assert.equal(local.assets[0].sha256,hash);
+ const restorePath='/records/'+id+'/text-restoration', restoreBody={restore_text_from_version:1,expected_version:2};
+ assert.equal((await request('/config')).capabilities.record_text_restoration,true);
+ const restoration=await request(restorePath,'POST',restoreBody,{'idempotency-key':'synthetic-restore'});
+ assert.equal(restoration.record.text,text);
+ assert.deepEqual(restoration.record.meta.text_restoration,{from_version:1,to_version:3});
+ assert.equal(restoration.record.assets[0].sha256,hash);
+ assert.deepEqual(await request(restorePath,'POST',restoreBody,{'idempotency-key':'synthetic-restore'}),restoration);
+ await assert.rejects(request(restorePath,'POST',restoreBody),{status:409,code:'version_conflict'});
+ await assert.rejects(request(restorePath,'PATCH',restoreBody),{status:404});
  const audio=Buffer.from([0x1a,0x45,0xdf,0xa3,0,255]);let retained;
  await assert.rejects(request('/voice/transcribe','POST',audio,{'content-type':'audio/webm;codecs=opus','x-filename':'synthetic.webm'}),error=>{retained=error.asset;assert.equal(retained.mime_type,'audio/webm');assert.equal(retained.user_id,account.session.user.id);assert.equal(retained.path,undefined);return true;});
  assert.deepEqual((await request('/assets/'+retained.id)).bytes,audio);
