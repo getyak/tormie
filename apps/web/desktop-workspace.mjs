@@ -49,8 +49,9 @@ export function createDesktopWorkspace(options) {
   async function closeInspector({restore=true}={}){
     const previous=inspector,host=inspectorRoot,token=generation;
     if(!previous)return;
+    const attempt=++inspectorRequest;
     await previous.prepareClose?.();
-    if(token!==generation||inspector!==previous)return;
+    if(token!==generation||attempt!==inspectorRequest||inspector!==previous)return;
     historyAbort?.abort();historyAbort=null;
     inspector=null;previous.dispose();host?.remove();inspectorRoot=null;
     if(content)delete content.dataset.agentInspectorOpen;

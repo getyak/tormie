@@ -1032,7 +1032,13 @@ async function openAgentChat(id,threadId=null,{isCurrent=()=>true,onOpen}={}){
     if(!closed||!current())return;
   }
   const saved=threadId&&app.state.threads.find(item=>item.id===threadId&&item.direct&&item.agentId===id);
-  const result=saved?{threadId:saved.id,state:app.state}:await api('agents/'+encodeURIComponent(id)+'/chat',{});
+  let result;
+  try{
+    result=saved?{threadId:saved.id,state:app.state}:await api('agents/'+encodeURIComponent(id)+'/chat',{});
+  }catch(error){
+    if(current())throw error;
+    return;
+  }
   if(!current())return;
   onOpen?.();
   app.state=result.state;app.selectedAgent=id;app.selectedThread=result.threadId;app.page='chat';app.modal=null;app.hideInspector=true;app.newlyCreated=false;render();$('#reply')?.focus({preventScroll:true});
@@ -1566,7 +1572,7 @@ document.addEventListener('click', async event => {
     return;
   }
   const action = control.dataset.action,actionOwner=cardOwner();
-  if(['nav','account-workspace','open-tormie-conversation','open-directory-row'].includes(action))chatNavigation++;
+  if(['nav','account-workspace','open-tormie-conversation','open-directory-row','add-agent'].includes(action))chatNavigation++;
   if(control.closest?.('#sidebar-more-menu'))closeSidebarMore();
   if(action==='resume-inline'){inlineEditor.resume(control.dataset.id);return;}
   if(['nav','profile','account'].includes(action)&&!(action==='nav'&&control.dataset.page==='tags'))sidebarLayout.dismiss();
