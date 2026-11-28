@@ -70,7 +70,7 @@ test('HTTP scopes keep card administration session-only and API reads separate f
   assert.equal((await request('/agents/tormie/card-tools', 'GET', null, token.token)).status, 403);
   assert.equal((await request('/card-tools/call', 'POST', { name: 'tormie_notes_search', arguments: {}, scope: { kind: 'library' } }, token.token)).status, 200);
   assert.equal((await request('/card-tools/call', 'POST', { name: 'tormie_collection_save', arguments: { reviewed: true }, scope: { kind: 'library' }, approved: true }, token.token)).status, 403);
-  assert.equal((await request('/agents/tormie/card-tools/call', 'POST', { name: 'tormie_notes_read', arguments: { record_id: record.id, version: 1 }, scope: { kind: 'library' } })).status, 403);
+  assert.equal((await request('/agents/tormie/card-tools/call', 'POST', { name: 'tormie_notes_read', arguments: { record_id: record.id, version: 1 }, scope: { kind: 'library' } })).status, 200);
   const saved = await request('/agents/tormie/card-tools', 'PATCH', { expected_generation: 0, enabled: true, tools: ['tormie_notes_read'], scope: { kind: 'selected', refs: [{ record_id: record.id, version: 1 }] } });
   assert.equal(saved.status, 200);
   assert.equal((await request('/agents/tormie/card-tools/call', 'POST', { name: 'tormie_notes_read', arguments: { record_id: record.id, version: 1 }, scope: { kind: 'library' } })).status, 403);

@@ -72,6 +72,26 @@ test('avatar opens mounted Agent inspector; inspect and Continue preserve shared
  const sent=await page.evaluate(()=>calls.find(c=>c.path==='/messages').body);assert.equal(sent.conversation_id,'30000000-0000-4000-8000-000000000001');assert.equal(sent.agent_id,'20000000-0000-4000-8000-000000000002');assert.equal(sent.sources[0].version,2);
 });
 
+test('Notes search keeps an existing Pi draft and chooses Tormie when a search is actually inserted',async t=>{
+ const{page}=await fixture(t);
+ const input=page.getByRole('textbox',{name:'Message',exact:true});
+ await page.evaluate(()=>chat.selectAgent(roster[1]));
+ await input.fill('Synthetic Pi draft');
+ await page.evaluate(async()=>{window.chat=await desktop.open('conversation',{askNotes:'old notes'});});
+ const use=page.getByRole('button',{name:'Use search as question',exact:true});
+ await use.waitFor();
+ assert.equal(await page.getByRole('button',{name:'Open Pi Agent space',exact:true}).isVisible(),true);
+ assert.equal(await input.inputValue(),'Synthetic Pi draft');
+ await input.fill('');
+ await use.click();
+ await page.getByRole('button',{name:'Open Tormie Agent space',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Send',exact:true}).click();
+ await page.waitForFunction(()=>calls.some(c=>c.path==='/messages'&&c.body?.note_research===true));
+ const sent=await page.evaluate(()=>calls.find(c=>c.path==='/messages').body);
+ assert.equal(sent.agent_id,'tormie');
+ assert.equal(sent.note_research,true);
+});
+
 test('offline Agent remains inspectable with disabled Continue; keyboard close restores current avatar',async t=>{
  const{page}=await fixture(t);await page.getByRole('button',{name:'Open Tormie Agent space',exact:true}).click();
  await page.getByRole('button',{name:'Inspect Claude · Offline',exact:true}).click();

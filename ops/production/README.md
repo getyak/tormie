@@ -25,3 +25,14 @@ Create a runtime payload with `node scripts/ops/runtime-package.mjs create SOURC
 After transfer/extraction, run `node scripts/ops/runtime-package.mjs verify PACKAGE_DIRECTORY MANIFEST_SHA256` using the digest returned locally. The verifier has no build-tool dependency and checks every declared source file without starting the service or reading account data. Install dependencies with the packaged lockfile on the target operating system (`npm ci --omit=dev`); `node_modules` is deliberately separate from the source manifest. Unit/tunnel templates and private operator configuration remain separate deployment operations. This entry point neither uploads files nor modifies a live service.
 
 Production publication, actual provider/OAuth behavior, simulator/device acceptance and App Store distribution each require their own evidence. The source templates alone do not establish that a unit, tunnel, timer or public endpoint is active.
+
+
+## DeepSeek Harness worker
+
+The built-in Tormie insight and chat paths use the DSH engine when `TORMIE_DSH_BIN` is configured. Provision Node v24.22.1 and the pinned `@deepseek-ai/dsh@0.2.1-rc.2` in separate read-only runtime trees. The SDK tarball integrity is `sha512-tvY+yhfKRifthbqPe/OK0AYxM5ZkvqfYq/jMYgJcEUxiRRL1Vwra3Ti5TB6AXgSWQdiPHYh/Vp6SJa9yHwMNuw==`. Use an npm lockfile for that SDK installation and retain it with the deployed runtime. Set the three DSH paths from `production.env.example`. The scratch directory must be owned by `tormie` with mode 0700 and a short absolute path for the Unix socket.
+
+The Linux service needs a kernel and `/usr/bin/bwrap` that permit unprivileged user and network namespaces with `NoNewPrivileges=true`. Keep the existing systemd hardening. On Ubuntu with restricted user namespaces, verify the distro's targeted Bubblewrap AppArmor profile under the service identity. [Ubuntu AppArmor guidance](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions)
+
+The worker receives only a private per-run broker socket. The broker requests the official DeepSeek Anthropic API using the existing server credential.
+
+Before activation, run the Linux isolation and DSH insight checks with the target runtime and an isolated synthetic database under the actual service identity. Confirm the broker works and other sockets, host files and shell commands are inaccessible. Verify a synthetic real-provider reply and exact note citation during rehearsal. Only then enable the three environment settings on the live service. For rollback, turn off new DSH admission with `TORMIE_DSH_MODE=legacy` after draining or cancelling existing DSH runs. The note tool defaults are independently configurable through `TORMIE_DEFAULT_TORMIE_NOTE_ACCESS=false`. Explicit account settings take precedence.

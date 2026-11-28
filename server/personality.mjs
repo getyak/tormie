@@ -12,6 +12,7 @@ const sourceCitations = `For card-based observations and interpretations, place 
 export function personalityInstructions(budget, toolsAvailable = false, { citeSources = false, toolDiscovery = 'search' } = {}) {
   const discovery = {
     direct:'Use only the read tools supplied for this turn.',
+    dsh:'Use the supplied note search and exact read directly. Discover additional tools with search_tools or load_tool_namespace when it is available. Use tormie_call_tool to inspect a discovered schema and invoke it with the exact arguments.',
     namespaces:'Use the supplied tools. When another capability is needed, use load_tool_namespace or search_tools to discover its available functions.',
     search:'Connected tools are available through search_tools discovery. Search first and use only returned function definitions.'
   }[toolDiscovery];
