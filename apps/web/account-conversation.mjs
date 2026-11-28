@@ -25,6 +25,16 @@ const copy = value => structuredClone(value);
 const problem = (code,message) => Object.assign(new Error(message), { code });
 const hasDraftWords = draft => !!(draft?.text || draft?.references?.length || draft?.reply);
 const noteDraftPrefix = scope => 'account-note-update:' + scope + ':';
+
+function hasOtherDraftContent(draft, source, { allowEarlierVersion = false } = {}) {
+  const references = draft?.references || [];
+  return !!(draft?.text || draft?.reply || draft?.noteEditTarget || references.length > 1
+    || references.some(ref => !ref || !source || (source.coordinate && source.coordinate !== 'original_text')
+      || ref.record_id !== source.record_id
+      || (ref.version !== source.version && !(allowEarlierVersion && Number.isSafeInteger(ref.version) && ref.version > 0 && ref.version < source.version))
+      || (ref.coordinate || 'original_text') !== 'original_text' || (ref.purpose || 'reference') !== 'reference'
+      || (ref.version === source.version && source.source_hash && ref.source_hash && source.source_hash !== ref.source_hash)));
+}
 export async function readNoteUpdateDraft(storage, scope) {
   const prefix = noteDraftPrefix(scope);
   const keys = await storage.keys?.(prefix) || [];
@@ -436,7 +446,8 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     updateSend();ui.contexts.replaceChildren();
     if (retainedNoteDraft) ui.contexts.append(button('Resume note update draft', runAction(async () => {
       const owner = bound, token = epoch, pending = retainedNoteDraft;
-      const idle = () => current(owner, token) && retainedNoteDraft === pending && !sending && !captureBusy && !hasDraftWords(composer) && !capture.attachments().length;
+      const idle = () => current(owner, token) && retainedNoteDraft === pending && !sending && !captureBusy
+        && !hasOtherDraftContent(composer, pending.draft.noteEditTarget, { allowEarlierVersion: true }) && !capture.attachments().length;
       if (!idle()) throw problem('draft_occupied', 'Finish or clear the conversation draft before resuming a note update.');
       const { key, draft } = pending;
       if (await loadDraftCapture(key, idle) && current(owner, token)) { retainedNoteDraft = null; restoreComposer(draft); ui.input.focus(); }
@@ -873,7 +884,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         if (separate) {
           await capture.restore();
           if (!current(owner, token)) return;
-          if (!hasDraftWords(saved) && !capture.attachments().length) {
+          if (!hasOtherDraftContent(saved, separate.draft.noteEditTarget) && !capture.attachments().length) {
             if (await loadDraftCapture(separate.key, () => current(owner, token))) restoreComposer(separate.draft);
           } else { retainedNoteDraft = separate; restoreComposer(saved || emptyComposer()); }
           return;
@@ -938,19 +949,21 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   async function recover(item, { noteEditSource, isCurrent = () => true } = {}){
     const owner = bound, token = epoch;
     if(!current(owner,token) || !item?.deliveryBody || item.owner.userId!==owner.userId || item.owner.origin!==owner.origin)throw problem('delivery_owner','Reopen this message in its original account.');
+    const retained=(await delivery.list()).find(value=>value.id===item.id && value.key===item.key);
+    if(!retained || !['failed','withdrawn'].includes(retained.status))throw problem('delivery_active','Check the original delivery before reviewing it.');
+    const body = retained.deliveryBody;
+    const previousTarget = body.note_edit_target;
+    const update = noteEditSource && normalizedSource(noteEditSource);
+    if (update && (!previousTarget || previousTarget.record_id !== update.record_id || update.coordinate !== 'original_text'))
+      throw problem('note_edit_unavailable', 'Choose the current written version of this note.');
     const canRestore = () => {
       if (!current(owner, token) || !isCurrent()) return false;
-      if (sending || captureBusy || hasDraftWords(composer) || capture.attachments().length)
+      if (sending) throw problem('conversation_sending', 'Wait for the current message to be retained, then restore these words.');
+      if (captureBusy || hasOtherDraftContent(composer, previousTarget, { allowEarlierVersion: true }) || capture.attachments().length)
         throw problem('draft_occupied', 'Keep or finish your current draft before restoring these words.');
       return true;
     };
     if (!canRestore()) return;
-    const retained=(await delivery.list()).find(value=>value.id===item.id && value.key===item.key);
-    if(!retained || !['failed','withdrawn'].includes(retained.status))throw problem('delivery_active','Check the original delivery before reviewing it.');
-    const body = retained.deliveryBody;
-    const update = noteEditSource && normalizedSource(noteEditSource);
-    if (update && (!body.note_edit_target || body.note_edit_target.record_id !== update.record_id || update.coordinate !== 'original_text'))
-      throw problem('note_edit_unavailable', 'Choose the current written version of this note.');
     const replyID=retained.deliveryBody.reply_to_message_id;
     let reply = null;
     if(replyID){
@@ -961,7 +974,6 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if (!canRestore()) return;
     if (retained.status === 'failed') await delivery.withdraw(item.id);
     if (!canRestore()) return;
-    const previousTarget = body.note_edit_target;
     if (previousTarget && !noteDraftKey) switchNoteDraft(noteDraftPrefix(composerScope()) + crypto.randomUUID());
     composer.reply = reply;
     composer.noteEditTarget = update ? { record_id: update.record_id, version: update.version, coordinate: update.coordinate } : copy(previousTarget);
@@ -970,7 +982,9 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       composer.references = composer.references.filter(source => source.purpose === 'attachment' || source.record_id !== previousTarget.record_id || source.version !== previousTarget.version);
       composer.references.unshift(update);
     }
-    await saveDraft();if(!current(owner,token))return;ui.input.value=composer.text;renderContexts();resizeInput();ui.input.focus();announce('Restored for review. Send when you are ready.');
+    ui.input.value = composer.text; resizeInput(); renderContexts();
+    await saveDraft();
+    if (current(owner, token)) { ui.input.focus(); announce('Restored for review. Send when you are ready.'); }
   }
   async function prepareClose(){
     const owner=bound,token=epoch;
@@ -986,15 +1000,20 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   }
   async function draftNoteEdit(value, { isCurrent = () => true } = {}) {
     const owner = bound, token = epoch;
-    if (!current(owner, token) || !opened || sending || ui.input.disabled || agentID !== 'tormie' || capability('note_edit_proposals') !== true)
+    const canDraft = () => agentID === 'tormie' && capability('note_edit_proposals') === true;
+    if (!current(owner, token) || !opened || sending || ui.input.disabled || !canDraft())
       throw problem('note_edit_unavailable', 'Choose Tormie before drafting an update for this note.');
+    const source = normalizedSource(value);
+    if (source.coordinate !== 'original_text' || !source.quote.trim()) throw problem('note_edit_unavailable', 'Open the written note to draft an update.');
     const storage = pinnedDrafts(owner);
     const [draft, media] = await Promise.all([storage.read(draftKey()), storage.read(mediaKey())]);
     if (!current(owner, token) || !isCurrent()) return;
-    if (sending || captureBusy || hasDraftWords(composer) || hasDraftWords(draft) || media?.attachments?.length || capture.attachments().length)
+    if (!canDraft()) throw problem('note_edit_unavailable', 'Choose Tormie before drafting an update for this note.');
+    if (sending || captureBusy || hasOtherDraftContent(composer, source) || hasOtherDraftContent(draft, source)
+      || media?.attachments?.length || capture.attachments().length)
       throw problem('draft_occupied', 'Finish or clear the conversation draft before starting a note update.');
-    const source = normalizedSource(value);
-    if (source.coordinate !== 'original_text' || !source.quote.trim()) throw problem('note_edit_unavailable', 'Open the written note to draft an update.');
+    // A sole reference to this original can seed a new update without changing
+    // the ordinary draft or taking ownership of another window's edits.
     switchNoteDraft(noteDraftPrefix(composerScope()) + crypto.randomUUID());
     composer.noteEditTarget = { record_id: source.record_id, version: source.version, coordinate: source.coordinate };
     composer.references = [source];
@@ -1002,8 +1021,8 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     composer.prepared = null;
     composer.text = /\p{Script=Han}/u.test(source.quote)
       ? '根据刚找到的信息，帮我起草这条笔记的更新文字。' : 'Draft updated wording for this note based on what we just found.';
+    ui.input.value = composer.text; resizeInput(); renderContexts();
     await saveDraft();
-    if (current(owner, token)) { ui.input.value = composer.text; resizeInput(); renderContexts(); }
   }
   function putSearchInDraft(query) {
     if(!current()||!opened||ui.input.disabled)return false;

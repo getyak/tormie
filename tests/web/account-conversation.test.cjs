@@ -22,6 +22,49 @@ test('note update drafts recover media-only slots without reusing a sibling disc
   assert.deepEqual(await readNoteUpdateDraft(storage, legacy), { key: mediaOnly, draft: {} });
 });
 
+test('a sole exact reference can start and reopen an isolated note update without sending', async t => {
+  const { page, setup } = await fixture(t);
+  const open = () => page.evaluate(async () => {
+    const { createAccountConversation } = await import('/account-conversation.mjs');
+    window.chat = createAccountConversation({ root: document.querySelector('#chat'), drafts, request,
+      getIdentity: () => identity, capabilities: { ai: true, note_edit_proposals: true, focused_card_discussions: true } });
+    await chat.open();
+  });
+  await open();
+  await page.evaluate(async () => {
+    const source = { record_id: ids.record, version: 2, coordinate: 'original_text', quote: 'Exact old original' };
+    await chat.reference(source);
+    const { WorkspaceDrafts } = await import('/workspace-drafts.mjs');
+    const save = WorkspaceDrafts.prototype.save;
+    const gate = new Promise(resolve => { window.releaseNoteUpdate = resolve; });
+    WorkspaceDrafts.prototype.save = async function (key, value) {
+      if (key.startsWith('account-note-update:') && value.noteEditTarget) {
+        window.retainingNoteUpdate = true;
+        await gate;
+      }
+      return save.call(this, key, value);
+    };
+    window.stagingNoteUpdate = chat.draftNoteEdit(source).catch(error => { window.stagingError = error.message; });
+  });
+  await page.waitForFunction(() => window.retainingNoteUpdate || window.stagingError);
+  assert.equal(await page.evaluate(() => window.stagingError), undefined);
+  const input = page.getByRole('textbox', { name: 'Message', exact: true });
+  await page.getByText('Note update target', { exact: true }).waitFor();
+  assert.equal(await input.inputValue(), 'Draft updated wording for this note based on what we just found.');
+  assert.equal(await page.evaluate(() => calls.some(call => call.path === '/messages')), false);
+  await page.evaluate(async () => { window.releaseNoteUpdate(); await window.stagingNoteUpdate; });
+
+  await page.reload();
+  await setup();
+  await open();
+  assert.equal(await input.inputValue(), 'Draft updated wording for this note based on what we just found.');
+  const target = page.locator('.conversation-reference').filter({ hasText: 'Note update target' });
+  assert.equal(await target.locator('.sent-source').getAttribute('data-source-version'), '2');
+  const retained = await page.evaluate(async () => (await drafts.read('account-conversation:tormie')).references);
+  assert.deepEqual(retained.map(({ version, quote }) => [version, quote]), [[2, 'Exact old original']]);
+  assert.equal(await page.evaluate(() => calls.some(call => call.path === '/messages')), false);
+});
+
 test('a delayed note draft resume leaves files newly added to the ordinary draft in place', async t => {
   const { page } = await fixture(t);
   await page.evaluate(async () => {

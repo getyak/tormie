@@ -217,6 +217,9 @@ export function createConversationWorkspace(options) {
     ++panelRequest;
     panel.replaceChildren();
     delete panel.dataset.resultOrigin;
+    if (!cardPane && restore && toComposer) {
+      chat?.restoreFocus(detail.querySelector('textarea[name=message]'));
+    }
     if(cardPane){
       detail.inert=false;
       const opener=panelOpener;
@@ -250,8 +253,11 @@ export function createConversationWorkspace(options) {
   });
   async function beginNoteUpdateDraft(ref) {
     const activePanel = panelRequest;
-    await chat.draftNoteEdit(ref, { isCurrent: () => activePanel === panelRequest });
-    if (activePanel === panelRequest) { status.textContent = ''; closePanel({ toComposer: true }); }
+    const selectedChat = chat;
+    const isCurrent = () => activePanel === panelRequest && selectedChat === chat && selectedChat?.isShowingMain();
+    if (!isCurrent()) return;
+    await selectedChat.draftNoteEdit(ref, { isCurrent });
+    if (isCurrent()) { status.textContent = ''; closePanel({ toComposer: true }); }
   }
   async function sourceView(ref,back,opener=document.activeElement) {
     const ticket=++panelRequest, token=serial;
@@ -290,7 +296,7 @@ export function createConversationWorkspace(options) {
       body.append(text.slice(0,offset),mark,text.slice(offset+ref.quote.length));
     } else body.textContent = text ?? 'This source layer is unavailable.';
     const actions = [];
-    if (cardPane && options.capabilities?.note_edit_proposals === true && chat?.selectedAgent().id === 'tormie' && layer === 'original_text' && current?.version === ref.version && text?.trim()) {
+    if (options.capabilities?.note_edit_proposals === true && chat?.isShowingMain() && chat.selectedAgent().id === 'tormie' && layer === 'original_text' && current?.version === ref.version && text?.trim()) {
       actions.push(button('Draft note update', () => beginNoteUpdateDraft({
         ...exact(ref), ...(ref.source_hash ? { source_hash: ref.source_hash } : {}), coordinate: layer, quote: text,
       })));
