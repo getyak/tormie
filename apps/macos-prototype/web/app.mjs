@@ -165,7 +165,7 @@ function accountWorkspace() {
         ...(intent.reception==='rules'?{}:{recipient_agent_ids:intent.recipient_agent_ids,mentions:intent.mentions,dispatch_mode:intent.dispatch_mode})});
       return {record:{...record,captured_at:record.createdAt,pendingSync:record.syncState!=='synced'},scope:'device'};
     },
-    onLocalWork:async work=>{localDesktop=true;commonDesktop?.dispose();commonDesktop=null;app.page='records';app.selectedRecord=work.record_id;app.selectedThread=work.thread_id;app.hideInspector=false;render();},
+    onLocalWork:async work=>{localDesktop=true;disposeCommonDesktop();app.page='records';app.selectedRecord=work.record_id;app.selectedThread=work.thread_id;app.hideInspector=false;render();},
     onDeviceState:state=>updateState(state),
     onMediaChange:(_items,state)=>{app.mediaSaving=state.saving;refreshRouting();},
     onBrowseTags:path=>{if(path)selectTag(path);else{app.page='records';if(!tagNavigation.state.open)tagNavigation.toggle();else render();const shell=document.querySelector('.shell');if(shell?.dataset.sidebarMode==='drawer'&&shell.dataset.sidebarState==='closed')sidebarLayout.toggle();document.getElementById('tag-query')?.focus({preventScroll:true});}},
@@ -1083,25 +1083,43 @@ function runsTable(runs) {
   return runs.length ? '<table class="run-table"><thead><tr><th>Record</th><th>Agent</th><th>Status</th><th class="hide-small">Started</th></tr></thead><tbody>' + [...runs].reverse().map(run => '<tr data-run="' + run.id + '"><td><div class="run-title">' + esc(run.direct?'Direct conversation':app.state.records.find(item => item.id === run.recordId)?.text || 'Record') + '</div></td><td>' + esc(agent(run.agentId)?.name || 'Pi') + '</td><td>' + label(run.status) + '</td><td class="hide-small muted">' + time(run.createdAt) + '</td></tr>').join('') + '</tbody></table>' : '<p class="no-records">No runs yet. Invite an Agent from a record to begin.</p>';
 }
 
+function disposeCommonDesktop() {
+  if(!commonDesktop)return;
+  commonDesktop.dispose();commonDesktop=null;
+  delete document.documentElement.dataset.nativeWorkspaceToolbar;
+  if(native)void nativeRequest('workspaceToolbar',{enabled:false});
+}
+function enableNativeWorkspaceToolbar(desktop) {
+  if(!native)return;
+  void desktop.ready.then(async()=>{
+    if(commonDesktop!==desktop)return;
+    const result=await nativeRequest('workspaceToolbar',{enabled:true});
+    if(result?.ok&&commonDesktop===desktop)document.documentElement.dataset.nativeWorkspaceToolbar='';
+  }).catch(()=>{});
+}
+window.addEventListener('tormie-toggle-workspace-sidebar',()=>{
+  if(native&&commonDesktop)$('html[data-native-workspace-toolbar] #app #sidebar-toggle')?.click();
+});
 function render() {
   noteSearch?.reconcile();
   if(app.state?.account?.status==='signed_in'&&app.state.account.capabilities?.desktop_application&&!localDesktop){
     const owner=cardOwner();
-    if(commonDesktopOwner!==owner){commonDesktop?.dispose();commonDesktop=null;commonDesktopOwner=owner;}
+    if(commonDesktopOwner!==owner){disposeCommonDesktop();commonDesktopOwner=owner;}
     if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),onError:error=>toast(error.message),
       onLocalWorkspace:({agentID,conversation,isCurrent}={})=>{
         if(agentID&&!agent(agentID))throw new Error('This Agent is unavailable on this Mac.');
-        const enterLocalDesktop=()=>{localDesktop=true;commonDesktop?.dispose();commonDesktop=null;};
+        const enterLocalDesktop=()=>{localDesktop=true;disposeCommonDesktop();};
         if(conversation)return openAgentChat(agentID,null,{isCurrent,onOpen:enterLocalDesktop});
         enterLocalDesktop();
         if(agentID)inspectLocalAgent(agentID);else{app.page='agents';render();}
       },
       onSignOut:async()=>{await commonDesktop?.prepareClose();const result=await api('account/logout',{});await adoptWorkspace(result.account);}});
+      enableNativeWorkspaceToolbar(commonDesktop);
       void commonDesktop.ready.then(syncMacUpdateButton).catch(()=>{});
     }
     commonDesktop.hostChanged();return;
   }
-  if(commonDesktop){commonDesktop.dispose();commonDesktop=null;commonDesktopOwner=null;}
+  if(commonDesktop){disposeCommonDesktop();commonDesktopOwner=null;}
 
   reinstallPanel.observe();
   if (composing || document.querySelector('.shell')?.dataset?.sidebarDragging==='true' || document.querySelector('.workspace')?.dataset?.discussionDragging==='true') { deferredRender = true; return; }
@@ -1868,7 +1886,7 @@ function mediaMarkup(item) {
 function emptyState(account, host = app.state?.host || {}) { return { account, host, workspaceKey: account.workspaceKey, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] }; }
 function resetWorkspace(account) {
   noteSearch?.close(false);
-  commonDesktop?.dispose();commonDesktop=null;commonDesktopOwner=null;localDesktop=false;
+  disposeCommonDesktop();commonDesktopOwner=null;localDesktop=false;
   replyKeyboard.reset();inlineMediaBinding?.();inlineMediaBinding=null;inlineMediaOwner=null;app.mediaSaving=false;app.captureSaving=false;app.replySending=null;
   closeSidebarMore();
   cardCitations.reset();
