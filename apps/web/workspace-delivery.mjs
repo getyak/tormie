@@ -150,7 +150,10 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     const fingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body, media: originals.map(m => [m.id,m.key,m.filename,m.mime,m.sha256,m.transcript,m.transcriptionRequested]), askFeedback: !!input.askFeedback,...(feedbackAgents.length?{feedbackAgents}:{}),...(organizeInLibrary?{organizeInLibrary}:{}) }))));
     const legacyFingerprint=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({body,media:originals.map(m=>[m.id,m.key,m.filename,m.mime,m.sha256,m.transcript]),askFeedback:!!input.askFeedback}))));
     const key = input.key || input.idempotencyKey || uuid();
-    const item = { id: body.id, key, kind, owner: bound, body, ...(organizeInLibrary?{organizeInLibrary}:{}), ...(body.card_context && input.draftScope?{draftScope:input.draftScope}:{}), media: originals, fingerprint, askFeedback: kind === 'record' && input.askFeedback === true,...(feedbackAgents.length?{feedbackAgents}:{}), feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
+    const item = { id: body.id, key, kind, owner: bound, body,
+      ...(kind==='message'&&input.manualRetry===true?{manualRetry:true}:{}),
+      ...(kind==='message'&&body.reply_to_message_id&&typeof input.replyQuote==='string'?{replyQuote:input.replyQuote}:{}),
+      ...(organizeInLibrary?{organizeInLibrary}:{}), ...(body.card_context && input.draftScope?{draftScope:input.draftScope}:{}), media: originals, fingerprint, askFeedback: kind === 'record' && input.askFeedback === true,...(feedbackAgents.length?{feedbackAgents}:{}), feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
     const receipt = await change(bound, state => {
       ensure(bound);
       const prior = state.items.find(value => value.id === item.id);
@@ -316,14 +319,17 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
           const item=(await read(bound)).items.find(value=>value.id===snapshot.id);
           if(!item||item.status==='withdrawn'||item.stage==='transcription_review')continue;
           const conversation=item.body.conversation_id || JSON.stringify([item.body.agent_id,item.body.card_context]);
-          if(item.kind==='message'&&blocked.has(conversation))continue;
+          // A Chat message with its own Retry can be delivered alongside
+          // older retained drafts, including items from earlier app versions.
+          if(item.kind==='message'&&!item.manualRetry&&blocked.has(conversation))continue;
+          if(item.status==='failed'&&item.manualRetry)continue;
           if(item.status==='failed'&&item.error?.permanent){if(item.kind==='message')blocked.add(conversation);continue;}
           try {
             const claimed=await update(bound,item.id,value=>({...value,status:'sending'}));
             if(claimed)await deliver(bound,controller,claimed);
           } catch(error) {
             if (!current(bound) || controller.signal.aborted) break;
-            if (item.kind === 'message') blocked.add(conversation);
+            if (item.kind === 'message'&&!item.manualRetry) blocked.add(conversation);
             const failed = await update(bound, item.id, value => value.followupIntent && Number(error.status)===409 ? {...value,stage:'transcription_review',status:'failed',error:reviewError} : ({ ...value, status: 'failed', error: { code: String(error.code || 'delivery_unconfirmed').slice(0,100), permanent:permanent(error), ...(confirmedBusy(error)?{confirmed_non_admission:true}:{}), message: confirmedBusy(error) ? 'Another reply prevented this message from being admitted. Review the retained draft before sending again.' : error.code==='space_version_conflict'?'The assistant settings changed. Your original message is kept here for review.':['card_context_changed','card_version_choice_required','context_revision_conflict'].includes(error.code)?'Discussion context changed. Your words and originals are kept here. Reopen the discussion to review its selected notes before sending again.':value.stage === 'transcription' ? 'Original saved to your account. Transcription was not confirmed. Retry uses the same request.' : ['feedback','transcription_wait'].includes(value.stage) ? 'Original saved to your account. The brief response did not finish.' : permanent(error) ? 'The service rejected this unchanged item. Its words and originals remain on this device. Stop retrying to retain a local copy and continue with later messages.' : 'Saved on this device. Account delivery did not finish. Retry uses the same original.' } }));
             notify(bound, { type: 'failed', item: failed });
           }

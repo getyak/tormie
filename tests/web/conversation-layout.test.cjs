@@ -340,6 +340,80 @@ test('a delayed Back cannot replace a newer explicit conversation navigation',as
  assert.equal(await page.locator('.web-conversations-page').count(),1);
 });
 
+test('switching away during local send retention does not leave a second copy in the composer',async t=>{
+ const {page}=await fixture(t,chromium);await openAgent(page);
+ const words='Synthetic send interrupted by navigation';
+ await page.evaluate(async words=>{
+  const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+  const save=WorkspaceDrafts.prototype.save;
+  const waiting=new Promise(resolve=>{window.finishLocalRetention=resolve;});
+  WorkspaceDrafts.prototype.save=async function(key,value){
+   if(key==='workspace-delivery-v1'&&!window.localRetentionStarted&&value.items?.some(item=>item.body.text===words)){
+    window.localRetentionStarted=true;await waiting;
+   }
+   return save.call(this,key,value);
+  };
+ },words);
+ t.after(()=>page.evaluate(()=>window.finishLocalRetention?.()).catch(()=>{}));
+ const input=page.getByRole('textbox',{name:'Message',exact:true});
+ await input.fill(words);await page.getByRole('button',{name:'Send',exact:true}).click();
+ await page.waitForFunction(()=>window.localRetentionStarted);
+ await page.locator('#sidebar-nav-records').click();
+ assert.equal(await input.isVisible(),true);
+ await page.evaluate(()=>window.finishLocalRetention());
+ await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();
+ await openAgent(page);
+ await page.locator('.message-scroller .message.user').filter({hasText:words}).waitFor();
+ assert.equal(await input.inputValue(),'');
+ assert.equal(await page.locator('.message-scroller .message.user').filter({hasText:words}).count(),1);
+});
+
+test('opening chat reconciles an already delivered message with its interrupted local draft',async t=>{
+ const {page,app,user}=await fixture(t,chromium);await openAgent(page);
+ const words='Synthetic delivered message with old local draft';
+ await page.evaluate(async words=>{
+  const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+  const save=WorkspaceDrafts.prototype.save;
+  WorkspaceDrafts.prototype.save=async function(key,value){
+   if(key==='workspace-delivery-v1'&&value.items?.some(item=>item.body.text===words)){
+    window.interruptedMessage=value.items.find(item=>item.body.text===words).body;
+    return new Promise(()=>{});
+   }
+   return save.call(this,key,value);
+  };
+ },words);
+ const input=page.getByRole('textbox',{name:'Message',exact:true});
+ await input.fill(words);await page.getByRole('button',{name:'Send',exact:true}).click();
+ await page.waitForFunction(()=>window.interruptedMessage);
+ // The backend has acknowledged the original message, while the device
+ // still has the draft snapshot from before local cleanup.
+ app.store.insertMessage(user.id,await page.evaluate(()=>window.interruptedMessage));
+ await page.reload();await openAgent(page);
+ const message=page.locator('.message-scroller .message.user').filter({hasText:words});
+ await message.waitFor();
+ assert.equal(await input.inputValue(),'');
+ assert.equal(await message.count(),1);
+});
+
+test('a plain message can be sent while the main chat is generating a reply',async t=>{
+ const {page,app,user}=await fixture(t,chromium,{enableAI:true});
+ app.store.privacy.update(user.id,{ai_processing:true,voice_transcription:false,disclosure_version:app.store.privacy.disclosure().version});
+ const conversation=app.store.primaryConversation(user.id);
+ const first=app.store.insertMessage(user.id,{conversation_id:conversation.id,text:'Synthetic question still being answered'});
+ const run=app.runs.insert(user.id,{kind:'conversation',conversation_id:conversation.id,message_id:first.id});
+ app.store.db.prepare("UPDATE runs SET status='running',error=NULL,lease=? WHERE id=?").run(randomUUID(),run.id);
+ await openAgent(page);
+ await page.locator('.partial-reply').getByText('Reply in progress',{exact:true}).waitFor();
+ const input=page.getByRole('textbox',{name:'Message',exact:true});
+ const send=page.getByRole('button',{name:'Send',exact:true});
+ await input.fill('Synthetic follow-up without another reply');
+ assert.equal(await send.isDisabled(),true);
+ await page.getByRole('checkbox',{name:'Ask Tormie to reply',exact:true}).uncheck();
+ await send.click();
+ await page.locator('.message.user:not([data-delivery-state])').getByText('Synthetic follow-up without another reply',{exact:true}).waitFor();
+ assert.equal(app.store.db.prepare('SELECT count(*) n FROM runs WHERE user_id=?').get(user.id).n,1);
+});
+
 test('a blocked close preserves the conversation and Agent inspector as two readable columns',async t=>{
  const {page}=await fixture(t,chromium);await openAgent(page);
  await page.evaluate(async()=>{const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');const save=WorkspaceDrafts.prototype.save;WorkspaceDrafts.prototype.save=function(key,value){if(window.failInspectorChatWrite&&key.startsWith('account-conversation:'))return Promise.reject(Error('Synthetic inspector draft write failed'));return save.call(this,key,value);};window.failInspectorChatWrite=true;});
@@ -378,6 +452,42 @@ for(const engine of [chromium,webkit]){
   await page.getByRole('button',{name:'Close workspace',exact:true}).click();
   assert.equal(await capture.innerText(),'Synthetic writing remains while browsing menus');
  });
+ test(`${engine.name()}: sends appear in the transcript before delivery and retry in place`,async t=>{
+  const {page,app,user}=await fixture(t,engine);await openAgent(page);
+  let release;const held=new Promise(resolve=>{release=resolve;});t.after(release);
+  const sent=[];
+  await page.route('**/api/v1/messages',async route=>{
+   if(route.request().method()!=='POST')return route.continue();
+   sent.push(route.request().postDataJSON());
+   if(sent.length===1){await held;return route.fulfill({status:503,json:{error:{code:'unavailable'}}});}
+   return route.continue();
+  });
+  const input=page.getByRole('textbox',{name:'Message',exact:true});
+  const send=page.getByRole('button',{name:'Send',exact:true});
+  const first='Synthetic first outgoing message';
+  const second='Synthetic next outgoing message';
+  const bubble=page.locator('.message-scroller .message.user').filter({hasText:first});
+  const originalRequest=page.waitForRequest(request=>request.method()==='POST'&&request.url().endsWith('/api/v1/messages'));
+  await input.fill(first);await send.click();await originalRequest;
+  await bubble.waitFor({timeout:3000});
+  const row=await bubble.elementHandle();
+  assert.equal(await bubble.getAttribute('data-message-id'),sent[0].id);
+  assert.equal(await page.getByRole('region',{name:'Pending delivery'}).isVisible(),false);
+  assert.equal(await page.getByText(/waiting for account delivery|Queued on this device/i).count(),0);
+  assert.equal(await input.inputValue(),'');
+  await input.fill(second);await send.click();
+  await page.locator('.message-scroller .message.user').filter({hasText:second}).waitFor();
+  release();
+  await bubble.getByText('Couldn’t send',{exact:true}).waitFor();
+  await page.locator('.message-scroller .message.user').filter({hasText:second}).locator('.conversation-message-menu').waitFor({state:'attached'});
+  await bubble.getByRole('button',{name:'Retry',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('.message.user .conversation-message-menu').length===2);
+  assert.equal(await row.evaluate(el=>el.isConnected),true);
+  assert.deepEqual(sent.map(body=>body.text),[first,second,first]);
+  assert.equal(sent[0].id,sent[2].id);
+  const saved=app.store.db.prepare('SELECT text FROM messages WHERE user_id=?').all(user.id);
+  assert.deepEqual(saved.map(row=>row.text).sort(),[first,second].sort());
+ });
  test(`${engine.name()}: the main chat keeps side chats out of the way and retains a side-chat draft`,async t=>{
   const {page,app}=await fixture(t,engine);await openAgent(page);
   const drawer=page.locator('.conversation-directory');
@@ -406,9 +516,22 @@ for(const engine of [chromium,webkit]){
   await drawer.getByRole('button',{name:'Resume draft: A different unsent side chat',exact:true}).waitFor();
   await drawer.getByRole('button',{name:'Resume draft: Explore the field notes together',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Explore the field notes together');
+  let releaseTopic;const held=new Promise(resolve=>{releaseTopic=resolve;});t.after(releaseTopic);
+  let failTopic=true;
+  await page.route('**/api/v1/conversations',async route=>{
+   if(route.request().method()==='POST'&&failTopic){await held;failTopic=false;return route.fulfill({status:503,json:{error:{code:'unavailable'}}});}
+   await route.continue();
+  });
   await page.getByRole('button',{name:'Send',exact:true}).click();
+  const firstBubble=page.locator('.message-scroller .message.user').filter({hasText:'Explore the field notes together'});
+  await firstBubble.waitFor({timeout:3000});
+  assert.equal(app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE kind='topic'").get().n,0);
+  releaseTopic();
+  await firstBubble.getByText('Couldn’t send',{exact:true}).waitFor();
+  assert.equal(await message.inputValue(),'Explore the field notes together');
+  await firstBubble.getByRole('button',{name:'Retry',exact:true}).click();
   await page.getByRole('heading',{name:'Explore the field notes together',exact:true}).waitFor();
-  await page.locator('.message.user').getByText('Explore the field notes together',{exact:true}).waitFor();
+  await firstBubble.locator('.conversation-message-menu').waitFor({state:'attached'});
   assert.equal(app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE kind='topic'").get().n,1);
   await page.waitForLoadState('networkidle');
   await page.reload();await openAgent(page);

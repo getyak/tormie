@@ -3,6 +3,31 @@ import assert from 'node:assert/strict';
 import {WorkspaceDrafts} from '../../apps/web/workspace-drafts.mjs';
 import {WorkspaceDelivery} from '../../apps/web/workspace-delivery.mjs';
 
+test('modern chat delivery continues past older failures and only retries a failed message on request',async t=>{
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
+ const conversation=crypto.randomUUID(),values=new Map(),attempts=[];
+ const getIdentity=()=>identity;
+ const drafts=new WorkspaceDrafts({getIdentity,adapter:{read:async key=>structuredClone(values.get(key)||null),save:async(key,value)=>values.set(key,structuredClone(value))}});
+ const delivery=WorkspaceDelivery({drafts,getIdentity,request:async(path,{body})=>{
+  assert.equal(path,'/messages');
+  attempts.push(body.text);
+  if(body.text==='Older failure')throw Object.assign(Error('Invalid'),{status:400});
+  if(body.text==='Retry this message'&&attempts.filter(text=>text===body.text).length===1)throw Object.assign(Error('Unavailable'),{status:503});
+  return {message:{...body,user_id:identity.userId}};
+ }});
+ t.after(()=>delivery.dispose());
+ await delivery.enqueueMessage({body:{text:'Older failure',conversation_id:conversation}});
+ await delivery.flush();
+ const retry=await delivery.enqueueMessage({body:{text:'Retry this message',conversation_id:conversation},manualRetry:true});
+ await delivery.enqueueMessage({body:{text:'A later message',conversation_id:conversation},manualRetry:true});
+ await delivery.flush();
+ await delivery.flush();
+ assert.deepEqual(attempts,['Older failure','Retry this message','A later message']);
+ await delivery.retry(retry.id);
+ await delivery.flush();
+ assert.deepEqual(attempts,['Older failure','Retry this message','A later message','Retry this message']);
+});
+
 for(const scenario of ['handoff','shared-card'])test(`offline delivery retains the exact ${scenario} intent`,async t=>{
  const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1},values=new Map();
  const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{read:async key=>structuredClone(values.get(key)||null),save:async(key,value)=>values.set(key,structuredClone(value)),remove:async key=>values.delete(key)}});

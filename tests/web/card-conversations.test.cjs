@@ -489,7 +489,8 @@ test('the desktop note menu attaches a draft to the primary conversation without
  assert.equal(f.app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE kind='card'").get().n,0);
  await f.msg.fill('Compare both exact notes.');
  await f.page.getByRole('button',{name:'Send',exact:true}).click();
- await f.page.locator('[data-account-messages]').getByText('Compare both exact notes.',{exact:true}).waitFor();
+ await f.page.locator('[data-account-messages] .message.user:not([data-delivery-state])')
+  .getByText('Compare both exact notes.',{exact:true}).waitFor();
  assert.equal(f.writes.length,1);
  assert.equal(f.writes[0].body.conversation_id,f.app.store.primaryConversation(f.owner).id);
  assert.deepEqual(f.writes[0].body.sources.map(source=>[source.record_id,source.version]),[[f.a.id,1],[f.b.id,1]]);
