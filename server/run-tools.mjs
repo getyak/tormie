@@ -34,7 +34,7 @@ const MAX_TOOLS = 8;
 const MIN_PARALLEL_RESULT_BYTES = 900;
 export const MAX_PARALLEL_NOTE_READS = 3;
 const parallelNoteTools = new Set(['tormie_notes_search', 'tormie_notes_on_date']);
-const dshDirectNames = new Set(['tormie_notes_search','tormie_notes_read']);
+const dshDirectNames = new Set(['tormie_notes_search','tormie_notes_read','tormie_notes_stats']);
 const dshReadNames = new Set(['tormie_notes_search','tormie_notes_read','tormie_notes_compare_versions']);
 const libraryRecall = libraryToolDefinitions.find(tool => tool.name === 'tormie_library_recall');
 const libraryParameters = z.toJSONSchema(libraryRecallInput);
@@ -630,7 +630,11 @@ export class RunTools {
         if (this.state.tools.some(prior => prior.function_name === tool.function_name)) selected.push({ name: tool.function_name, service: tool.service, description: tool.description });
       }
       mergeCapabilityEvidence(this.input,{tools:this.state.tools.filter(tool=>selected.some(item=>item.name===tool.function_name)).map(tool=>({connection_id:tool.connection_id,name:tool.name,schema_hash:tool.schema_hash,generation:tool.generation,...(tool.grant_revision===undefined?{}:{grant_revision:tool.grant_revision})}))});
-      this.state.turns.push(assistantToolTurn(calls, text), { role: 'tool', tool_call_id: call.id, content: JSON.stringify({ discovery_only: true, ...(namespaceLoad ? {namespace:args.namespace} : {}), tools: selected }) });
+      const notesDisabled = namespaceLoad && args.namespace === 'notes' && !selected.length && this.input.card_tool_grant?.enabled === false;
+      this.state.turns.push(assistantToolTurn(calls, text), { role: 'tool', tool_call_id: call.id, content: JSON.stringify({
+        discovery_only: true, ...(namespaceLoad ? {namespace:args.namespace} : {}), tools: selected,
+        ...(notesDisabled ? { unavailable_reason: 'note_access_disabled', message: 'This Agent’s note tools are switched off in its capability settings.' } : {})
+      }) });
       this.checkBudget(); this.persist(); return true;
     }
     let tool = this.state.tools.find(item => item.function_name === name);

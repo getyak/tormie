@@ -35,10 +35,24 @@ export class CardToolRoutes {
       PRIMARY KEY(user_id,agent_id)
     )`);
   }
+  policyState(user, agent) {
+    const row = this.store.db.prepare('SELECT generation,policy FROM agent_card_tool_policies WHERE user_id=? AND agent_id=?').get(user, agent);
+    const { choice_version: choiceVersion, ...saved } = row ? JSON.parse(row.policy) : {};
+    // Legacy workspace projections could materialize an empty grant. Apply
+    // the current built-in baseline to old rows until a new choice is saved.
+    const usesBuiltInDefault = agent === 'tormie' && this.defaultTormieAccess && choiceVersion !== 1;
+    const generation = row ? row.generation + (usesBuiltInDefault ? 1 : 0) : 0;
+    const policy = usesBuiltInDefault || !row ? defaultCardPolicy(usesBuiltInDefault) : saved;
+    return { usesBuiltInDefault, policy: { ...policy, generation } };
+  }
+  persistPolicy(user, agent, generation, policy) {
+    const saved = agent === 'tormie' ? { ...policy, choice_version: 1 } : policy;
+    this.store.db.prepare('INSERT INTO agent_card_tool_policies VALUES(?,?,?,?,?) ON CONFLICT(user_id,agent_id) DO UPDATE SET generation=excluded.generation,policy=excluded.policy,updated_at=excluded.updated_at')
+      .run(user, agent, generation, JSON.stringify(saved), new Date().toISOString());
+  }
   snapshot(user, agent = 'tormie', { sources } = {}) {
     this.agents.resolve(user, agent);
-    const row = this.store.db.prepare('SELECT generation,policy FROM agent_card_tool_policies WHERE user_id=? AND agent_id=?').get(user, agent);
-    const policy = row ? { ...JSON.parse(row.policy), generation: row.generation } : { ...defaultCardPolicy(agent === 'tormie' && this.defaultTormieAccess), generation: 0 };
+    const { policy } = this.policyState(user, agent);
     if (Array.isArray(sources) && policy.scope.kind === 'selected' && policy.scope.refs.length === 0) {
       policy.scope = this.scope(user, { kind: 'selected', refs: sources.map(({ record_id, version }) => ({ record_id, version })) });
       policy.current_sources = true;
@@ -72,8 +86,9 @@ export class CardToolRoutes {
       const previous = this.snapshot(user, agent);
       if (previous.generation !== input.expected_generation) fail(409, 'card_policy_conflict', 'Card access changed. Review its current grant before saving.');
       const generation = previous.generation + 1;
-      this.store.db.prepare('INSERT INTO agent_card_tool_policies VALUES(?,?,?,?,?) ON CONFLICT(user_id,agent_id) DO UPDATE SET generation=excluded.generation,policy=excluded.policy,updated_at=excluded.updated_at').run(user, agent, generation, JSON.stringify(policy), new Date().toISOString());
-      this.capabilities?.legacyOverride(user,agent,'tormie-cards');
+      const previousSetup = this.capabilities?.rawAgent(user, agent);
+      this.persistPolicy(user, agent, generation, policy);
+      this.capabilities?.legacyOverride(user, agent, 'tormie-cards', previousSetup);
       return { ...policy, generation };
     });
   }
@@ -139,6 +154,7 @@ export class CardToolRoutes {
       const text = `${definition.name} ${definition.description}`.toLowerCase();
       let score = terms.reduce((count, term) => count + (text.includes(term) ? 1 : 0), 0);
       const intent=String(query).toLowerCase();
+      if(definition.name==='tormie_notes_stats'&&/\b(count|total|stats|how many)\b|统计|多少|总数/u.test(intent))score+=8;
       if(definition.name==='tormie_eval'&&/eval|calculat|comput|code|统计|计算|代码/u.test(intent))score+=4;
       if(definition.name==='tormie_notes_list'&&/list|all notes|every note|全部|所有|遍历/u.test(intent))score+=3;
       if(definition.name==='tormie_notes_on_date'&&/date|calendar|day|日期|某天/u.test(intent))score+=3;
