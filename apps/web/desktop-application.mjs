@@ -100,7 +100,7 @@ function mountDesktopApplication({root,host}){
   if(!nav.children.length){
    const destinations=[
     ['capture','Write a note','edit'],
-    ['conversation','Conversations','conversation'],
+    ['conversation','Chat','conversation'],
     ['agent','Agents','agents'],
     ['settings','Settings','settings'],
     ['trash','Trash','trash'],
@@ -108,7 +108,7 @@ function mountDesktopApplication({root,host}){
     ...(host.onLocalWorkspace?[['local','On this Mac','laptop']]:[]),
    ];
    nav.innerHTML=desktopNavItem({id:'sidebar-nav-records',label:'Notes',symbol:icon('records',18),attributes:'data-desktop-route="notes" data-card-nav="records"'})+
-    desktopNavItem({id:'sidebar-nav-conversation',label:'Conversations',symbol:icon('conversation',18),attributes:'data-desktop-route="conversation" data-card-nav="conversation"'})+
+    desktopNavItem({id:'sidebar-nav-conversation',label:'Chat',symbol:icon('conversation',18),attributes:'data-desktop-route="conversation" data-card-nav="conversation"'})+
     desktopNavItem({id:'sidebar-nav-library',label:'Library',symbol:icon('library',18),attributes:'data-desktop-route="library"'})+
     desktopNavItem({id:'sidebar-nav-tags',label:'Tags',symbol:icon('hash',18),attributes:'data-desktop-route="tags"'})+
     '<div data-desktop-tag-directory></div>'+desktopMoreMenu(destinations);

@@ -1,5 +1,7 @@
 # Tormie design baseline
 
+The shared Mac and Web Chat entrance opens Main chat. Use a single reading column for the timeline and composer, with local-date dividers and quiet source controls. Side chats, local side-chat drafts, search and archive are reachable from an on-demand panel. A side chat keeps a direct return to Main chat. Use the first submitted text to title a new side chat, and keep reply recovery with the message that triggered it.
+
 On Mac and Web, note discussions use a compact messenger layout. A single bar shows the responder, original-note access, and an action menu. Messages use quiet left and right bubbles with compact reference links. Routine draft and AI availability feedback stays out of the visual composer, with failures and blocked sends visible. The desktop Notes composer groups save mode and Save at the end of the tool row and reflows when the note column is narrow. The composer integrates its attachment, emoji, explicit AI reply and send controls. Source and Agent screens each offer a direct return to the mounted discussion and draft. The pane shares space with Notes, at the trailing edge when the workspace is wide enough and below Notes in a narrow window. Both panes keep their editors available as the window reflows.
 
 ## iPhone Memo reading and capture
