@@ -38,6 +38,50 @@ test('a shortened source cannot produce an applicable full replacement', () => {
   assert.doesNotMatch(compiled.messages[0].content, /tormie-note-edit/);
 });
 
+test('a complete chosen original can use available prompt bytes beyond the usual per-reference share', () => {
+  const source = { record_id: '40000000-0000-4000-8000-000000000001', version: 1, coordinate: 'original_text',
+    source_hash:'a'.repeat(64), quote: '早期原话。🧪\n'.repeat(475) + '正文最后一段，不应丢失。' };
+  const current = { record_id:'40000000-0000-4000-8000-000000000002', version:1, coordinate:'original_text', quote:'现在只在实际支付前审批。' };
+  const target = { record_id:source.record_id, version:source.version, coordinate:source.coordinate,
+    source_hash:source.source_hash, quote_bytes:Buffer.byteLength(source.quote) };
+  const ask = '按目前的 MVP，帮我更新这条笔记。';
+  const messages = [{ role:'assistant',text:'后来有一条不同的决定。',sources:[current] }, { role:'user',text:ask }];
+  const budget=27000;
+  assert.ok(target.quote_bytes>budget/4);
+  const options = { budget, sources:[source], messages, noteGrounded:true, toolsAvailable:true, knowledgeTools:true, toolDiscovery:'dsh' };
+  const compiled = compileContext({ ...options, noteEditTarget:target });
+  assert.equal(compiled.note_edit_target_admitted,true);
+  assert.match(compiled.messages[0].content,/tormie-note-edit/);
+  const explicit=compiled.messages.find(message=>message.content.startsWith('Explicit source snapshots'));
+  assert.equal(JSON.parse(explicit.content.split('\n').slice(1).join('\n'))[0].quote, source.quote);
+  assert.ok(compiled.messages.some(message=>message.content.includes(current.quote)));
+  assert.ok(!compiled.optional_messages.some(message=>message.content.includes(current.quote) || message.content.includes('后来有一条不同的决定。')));
+  assert.equal(compiled.messages.at(-1).content,ask);
+  assert.ok(compiled.input_bytes<=budget);
+  const ordinary = compileContext(options);
+  assert.ok(ordinary.input_bytes<compiled.input_bytes);
+  assert.doesNotMatch(ordinary.messages[0].content,/tormie-note-edit/);
+  const constrained = compileContext({ ...options, budget:16000, noteEditTarget:target });
+  assert.equal(constrained.note_edit_target_admitted,false);
+  assert.ok(constrained.messages.some(message=>message.content.includes(current.quote)));
+  assert.ok(constrained.input_bytes<=16000);
+  const changed = compileContext({ ...options, budget:64000, noteEditTarget:{...target,source_hash:'b'.repeat(64)} });
+  assert.equal(changed.note_edit_target_admitted,false);
+  assert.doesNotMatch(changed.messages[0].content,/tormie-note-edit/);
+  const distractors = Array.from({length:8},(_,index)=>({role:'user',text:'Another later note.',sources:[{
+    record_id:'later-'+index,version:1,coordinate:'original_text',quote:'Unrelated later words '+index,
+  }]}));
+  const crowded = compileContext({ ...options,budget:32000,messages:[messages[0],...distractors,messages[1]],noteEditTarget:target });
+  assert.equal(crowded.expanded_note_edit,true);
+  assert.equal(crowded.historical_sources.length,8);
+  assert.ok(crowded.historical_sources.some(item=>item.record_id===current.record_id));
+
+  const verboseEncoding = { ...source, quote:'ab\n'.repeat(2400) };
+  const escaped = compileContext({ ...options,sources:[verboseEncoding],noteEditTarget:{...target,quote_bytes:Buffer.byteLength(verboseEncoding.quote)} });
+  assert.equal(escaped.note_edit_target_admitted,false);
+  assert.notEqual(escaped.expanded_note_edit,true);
+});
+
 test('a grounded reply can propose an exact owner-selected version, with a separate human review and receipt', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-note-edit-'));
   const proposed = 'Synthetic written decision after review.';

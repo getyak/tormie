@@ -584,7 +584,11 @@ export class RunService {
     const toolDiscovery=this.dshEvaluation(row)?'direct':input.execution_engine==='dsh'?'dsh':this.config.ai.tool_namespaces?'namespaces':'search';
     const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery });
     if (input.note_edit_target) input.note_edit_target_admitted = compiled.note_edit_target_admitted === true;
-    if (input.note_research) compiled.messages[0].content += '\nThis turn was explicitly sent from Notes search. Look up the question in available notes, verify exact versions for any findings and cite the sources. If no evidence is available, say so plainly.';
+    if (input.note_research) {
+      compiled.messages[0].content += input.note_edit_target_admitted
+        ? '\nUse the complete selected original and any verified earlier decisions supplied here. Look up another note only to resolve a material evidence gap. Request short exact passages and cite the sources you inspected.'
+        : '\nThis turn was explicitly sent from Notes search. Look up the question in available notes, verify exact versions for any findings and cite the sources. If no evidence is available, say so plainly.';
+    }
     const admittedReactions = new Set(compiled.reaction_message_ids);
     const reactionDependencies=reactionTargets.filter(m=>admittedReactions.has(m.id)).map(m=>this.eligibleHistory(row,input,m));
     for(const entry of summary.dependencies||[])candidates.set(entry.id,entry);
@@ -765,6 +769,7 @@ export class RunService {
           dshTools.push({ name, description, inputSchema: parameters });
         }
         toolRuntime?.checkBudget(context, metrics, toolTurn && !input.reaction_action ? [reactionTool] : []);
+        if (context.expanded_note_edit) toolRuntime?.rememberDshPrompt(context.messages);
         const stopWorker = new AbortController();
         const result = await runDsh({
           runtime: this.config.ai.dsh, context: context.messages, model: this.config.ai.model, tools: dshTools,

@@ -8,6 +8,7 @@ import { publicURL, WEB_CONNECTION_ID } from './web-search.mjs';
 import { CARD_TOOL_NAMES } from '../packages/knowledge/card-schema.mjs';
 import { CARD_CONNECTION_ID } from './card-tool-routes.mjs';
 import { cardToolBudget } from './card-tools.mjs';
+import { dshContextWireBytes } from './dsh-prompt.mjs';
 import {connectionManagementDefinitions,connectionManagementNames,connectionManagementReceipt} from './connection-management.mjs';
 import { z } from 'zod';
 import { LIBRARY_CONNECTION_ID, libraryRecallInput, libraryToolDefinitions } from '../packages/knowledge/library-tools.mjs';
@@ -411,10 +412,17 @@ export class RunTools {
     return !this.input.terminal_read_tools && !this.dshDefinitions && !this.service.dshEvaluation(this.row);
   }
 
-  parallelResultBudget(calls, text) {
+  rememberDshPrompt(messages) {
+    this.dshPromptBytes = dshContextWireBytes(messages);
+  }
+
+  noteResultBudget(calls, text) {
+    const messages = this.context.messages;
+    const workerOverhead = this.dshDefinitions
+      ? Math.max(0, (this.dshPromptBytes ?? dshContextWireBytes(messages)) - requestInputBytes(messages, [])) : 0;
     const available = this.service.inputBudget(this.input) -
-      requestInputBytes([...this.context.messages, ...this.state.turns, assistantToolTurn(calls,text)],
-        [...this.definitions(), ...(this.extraTools || [])]);
+      requestInputBytes([...messages, ...this.state.turns, assistantToolTurn(calls,text)],
+        [...(this.dshDefinitions ?? this.definitions()), ...(this.extraTools || [])]) - workerOverhead;
     // Returned payloads are escaped inside a second JSON envelope.
     return Math.min(3000, Math.floor((available / calls.length - 400) / 2));
   }
@@ -424,7 +432,7 @@ export class RunTools {
     const aliases = new Set(this.state.tools.filter(tool => tool.connection_id === CARD_CONNECTION_ID &&
       parallelNoteTools.has(tool.name)).map(tool => tool.function_name));
     return calls.every(call => aliases.has(call?.function?.name)) &&
-      this.parallelResultBudget(calls,text) >= MIN_PARALLEL_RESULT_BYTES;
+      this.noteResultBudget(calls,text) >= MIN_PARALLEL_RESULT_BYTES;
   }
 
   async acceptParallelSearch(calls, text, signal) {
@@ -447,7 +455,7 @@ export class RunTools {
       return request;
     });
     const turn = assistantToolTurn(calls,text);
-    const resultBudget = this.parallelResultBudget(calls,text);
+    const resultBudget = this.noteResultBudget(calls,text);
     for (const request of requests) request.result_budget = resultBudget;
     this.state.turns.push(turn);
     this.state.requests.push(...requests);
@@ -654,6 +662,11 @@ export class RunTools {
     const request = { id: randomUUID(), call_id: call.id, connection_id: tool.connection_id, service: tool.service, tool: tool.name, arguments: args, generation: tool.generation, schema_hash: tool.schema_hash, status: 'awaiting_approval' };
     if (referenceLinkID) request.reference_link_id = referenceLinkID;
     const policy = this.policy(request);
+    if (this.context?.expanded_note_edit && request.connection_id === CARD_CONNECTION_ID) {
+      const budget = this.noteResultBudget(calls,text);
+      if (budget < 512) fail(413, 'context_too_large', 'The complete note and earlier evidence leave no room for another note result. Ask a narrower question.');
+      request.result_budget = budget;
+    }
     if (policy.grant_revision !== undefined) request.grant_revision = policy.grant_revision;
     if (![CARD_CONNECTION_ID,CONVERSATION_CONNECTION_ID].includes(tool.connection_id) && !this.adapter(tool.connection_id) && this.service.connections.reviewTool) {
       const review = await this.service.connections.reviewTool(this.row.user_id, this.input.agent_id || 'tormie', tool.connection_id, tool.name, structuredClone(args));

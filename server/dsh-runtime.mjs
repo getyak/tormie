@@ -12,6 +12,7 @@ import {z} from 'zod';
 import {Fault} from './store.mjs';
 import {DSH_VERSION} from './config.mjs';
 import {dshLinuxCommand, dshLinuxRelay, dshLinuxRelayPort} from './dsh-linux.mjs';
+import {dshUserPrompt} from './dsh-prompt.mjs';
 
 const deniedPlugins = [
   'session-log-deepseek','plugin-package-inventory-deepseek','deepseek-llm-api-extensions',
@@ -213,7 +214,7 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
       throw new Fault(503,'dsh_unavailable','The isolated DSH worker could not start.',true);
     });
     if(identity?.serverInfo?.name!=='deepseek-harness-sdk-runtime')throw protocolFailure();
-    const prompt='Use these admitted conversation messages and reference data for this turn. Reply to the newest user message.\n'+JSON.stringify(context.slice(1));
+    const prompt=dshUserPrompt(context);
     await worker.rpc('session/prompt',{sessionId:sessionID,contentBlocks:[{type:'text',text:prompt}]});
     await worker.rpc('session/wait',{sessionId:sessionID});
     if(gatewayError)throw gatewayError;
