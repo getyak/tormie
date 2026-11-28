@@ -65,7 +65,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   drafts ||= new WorkspaceDrafts({ getIdentity });
   let disposed = false, epoch = 0, bound = null, agentID = 'tormie', conversationID = null;
   let messages = [], selected = new Set(), nextCursor = null, cursor = null, loading = 0, sending = false, captureBusy = false;
-  let composer = emptyComposer(), saveQueue = Promise.resolve(), requestSerial = 0;
+  let composer = emptyComposer(), saveQueue = Promise.resolve(), requestSerial = 0, deliveryRevision = 0;
   let noteDraftKey = null, retainedNoteDraft = null;
   let status = '', opened = false, restoration = null, tools = null, lastPeerCheck = 0;
   let contacts = [], previousDrafts = [], recoveryNotice = '', previousEditor = null;
@@ -277,8 +277,15 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     }
     if (event.type === 'originalSaved') { try { onSaved(event.receipt,event.item); } catch {} }
     if (event.type === 'failed' && event.item?.kind==='message' && visibleItem(event.item)) announce(event.item?.error?.message || 'Saved on this device. Delivery did not finish.',true);
-    delivery.list().then(items=>{if(current())renderDelivery(items);}).catch(error=>{if(current())announce(error.message,true);});
+    void refreshDelivery(event.type === 'change' ? event.items : undefined);
   } });
+  async function refreshDelivery(items) {
+    const owner = bound, token = epoch, ticket = ++deliveryRevision;
+    try {
+      items ??= await delivery.list();
+      if (current(owner, token) && ticket === deliveryRevision) renderDelivery(items);
+    } catch (error) { if (current(owner, token) && ticket === deliveryRevision) announce(error.message, true); }
+  }
   async function recoverPreviousDrafts(owner, token) {
     if (!shared()) return;
     const storage=pinnedDrafts(owner),markerKey='account-conversation-upgrade:'+conversationID;
@@ -806,7 +813,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         // admission. Reuse their exact refs; never create them a second time.
         composer.references=copy(rejected.deliveryBody?.sources||retainedComposer.references);
         await saveDraft();if(!current(owner,token))return;
-        ui.input.value=composer.text;resizeInput();renderContexts();renderDelivery(await delivery.list());await loadMessages(cursor);
+        ui.input.value=composer.text;resizeInput();renderContexts();await refreshDelivery();await loadMessages(cursor);
         announce('Another reply is still running. Your draft is restored; send again when it finishes.');
       }
       await finishNoteDraft(owner,token);
@@ -876,14 +883,14 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       })();
     }
     try{await restoration;if(!current(owner,token))return;if(shared()&&requestedAgent)await selectAgent({id:requestedAgent,name:nextAgentName,location:nextAgentLocation});
-      if((target?.cardContext || target?.prepareTopic) && !target.conversationID){updateSend();renderDelivery(await delivery.list());return;}
+      if((target?.cardContext || target?.prepareTopic) && !target.conversationID){updateSend();await refreshDelivery();return;}
       const result=target?.conversationID?{conversation:{id:target.conversationID}}:shared()?{conversation:{id:conversationID}}:await call('/agents/'+encodeURIComponent(agentID)+'/conversation',{},owner,token);if(!current(owner,token))return;
       if(!UUID.test(result.conversation?.id||''))throw problem('conversation_missing','This Agent conversation is unavailable.');conversationID=result.conversation.id;updateSendAvailability();if(!tools)bindTools();
       const position=target?await pinnedDrafts(owner).read('conversation-reading:'+conversationID):null;
       if(!current(owner,token))return;
       await loadMessages(position?.cursor||null);if(!current(owner,token))return;
       if(position && !position.atEnd)ui.scroller.scrollTop=position.scrollTop;
-      renderDelivery(await delivery.list());
+      await refreshDelivery();
 
       // Reopening inspects only. Existing obligations require explicit retry;
       // restored originals never inherit processing consent.
@@ -918,7 +925,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   }
   async function refresh(){
     if(disposed)return;if(resetForIdentity() && target)return; if(!conversationID)return open({agentID});
-    await loadMessages(cursor);if(current()){renderDelivery(await delivery.list());for(const pending of composer.pendingRuns||[])if(pending.conversationID===conversationID)watchRun({id:pending.id,conversation_id:conversationID,status:'pending'});}
+    await loadMessages(cursor);if(current()){await refreshDelivery();for(const pending of composer.pendingRuns||[])if(pending.conversationID===conversationID)watchRun({id:pending.id,conversation_id:conversationID,status:'pending'});}
   }
   const monitor=setInterval(()=>{
     if(disposed)return;

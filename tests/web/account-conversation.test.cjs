@@ -59,6 +59,33 @@ test('a delayed note draft resume leaves files newly added to the ordinary draft
   assert.equal(await page.getByText('Earlier note original.wav', { exact: true }).count(), 0);
 });
 
+test('a picker original survives a same-blob checkpoint and a browser reload after its old slot is removed', async t => {
+  const { page, setup } = await fixture(t);
+  const bytes = Buffer.from(Array.from({ length: 65536 }, (_, index) => index % 251));
+  const sha256 = buffer => Array.from(new Uint8Array(buffer), byte => byte.toString(16).padStart(2, '0')).join('');
+  const expected = sha256(await crypto.subtle.digest('SHA-256', bytes));
+  await page.evaluate(() => {
+    const picker = document.createElement('input'); picker.type = 'file'; picker.setAttribute('aria-label', 'Synthetic checkpoint original'); document.body.append(picker);
+  });
+  await page.getByLabel('Synthetic checkpoint original', { exact: true }).setInputFiles({ name: 'synthetic-checkpoint.bin', mimeType: 'application/octet-stream', buffer: bytes });
+  await page.evaluate(async () => {
+    const original = document.querySelector('input[type="file"]').files[0];
+    await drafts.save('synthetic-original-slot', { blob: original });
+    const materialized = await drafts.read('synthetic-original-slot');
+    await drafts.save('synthetic-checkpoint-slot', { ...materialized, receipt: 'saved' });
+    await drafts.remove('synthetic-original-slot');
+  });
+  await page.reload(); await setup();
+  const result = await page.evaluate(async () => {
+    const previous = await drafts.read('synthetic-original-slot');
+    const checkpoint = await drafts.read('synthetic-checkpoint-slot');
+    const digest = await crypto.subtle.digest('SHA-256', await checkpoint.blob.arrayBuffer());
+    return { previous, receipt: checkpoint.receipt, size: checkpoint.blob.size,
+      hash: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('') };
+  });
+  assert.deepEqual(result, { previous: null, receipt: 'saved', size: bytes.length, hash: expected });
+});
+
 async function fixture(t) {
   const server = createServer(async (req,res) => {
     if(req.url === '/') return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><html lang="en"><title>Synthetic shared Conversation</title><link rel="stylesheet" href="/account-conversation.css"><main id="chat"></main></html>');

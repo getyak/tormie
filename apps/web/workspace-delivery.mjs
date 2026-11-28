@@ -79,15 +79,25 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     const next = prior.catch(() => {}).then(task); localLocks.set(key, next);
     try { return await next; } finally { if (localLocks.get(key) === next) localLocks.delete(key); }
   }
-  async function read(bound) {
-    const value = (await storage(bound).read(QUEUE)) || { version: 1, sequence: 0, items: [] };
+  function checkedQueue(bound, stored) {
+    const value = stored ?? { version: 1, sequence: 0, items: [] };
     if (value.version !== 1 || !Array.isArray(value.items) || value.items.some(item => !item.owner || ownerKey(item.owner) !== ownerKey(bound))) throw fail('delivery_owner', 'This device queue could not verify its account. Originals are retained without delivery.');
     return value;
+  }
+  async function read(bound) { return checkedQueue(bound, await storage(bound).read(QUEUE)); }
+  async function inspectQueue(bound, select) {
+    let projected = false;
+    const value = await storage(bound).read(QUEUE, { project: stored => {
+      projected = true;
+      return select(checkedQueue(bound, stored));
+    } });
+    return projected ? value : select(checkedQueue(bound, value));
   }
   async function change(bound, edit) {
     return locked(bound, async () => {
       const state = await read(bound); const result = edit(state);
-      await storage(bound).save(QUEUE, state); return result;
+      if (result !== undefined) await storage(bound).save(QUEUE, state);
+      return result;
     });
   }
   async function list() {
@@ -167,8 +177,9 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
   async function update(bound, id, edit) {
     return change(bound, state => {
       const index = state.items.findIndex(item => item.id === id);
-      if (index < 0) return null;
+      if (index < 0) return;
       const next = edit(state.items[index]);
+      if (next === undefined) return;
       if (next === null) state.items.splice(index,1); else state.items[index] = next;
       return next;
     });
@@ -312,19 +323,26 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       await locked(bound,async()=>{
         if(!current(bound)||controller.signal.aborted)return;
         const blocked = new Set();
-        const items = (await read(bound)).items.sort((a,b)=>a.sequence-b.sequence);
-        for (const snapshot of items) {
+        const ids = await inspectQueue(bound, state => [...state.items].sort((a, b) => a.sequence - b.sequence).map(item => item.id));
+        for (const id of ids) {
           if (!current(bound) || controller.signal.aborted) break;
-          const item=(await read(bound)).items.find(value=>value.id===snapshot.id);
-          if(!item||item.status==='withdrawn'||item.stage==='transcription_review')continue;
-          const conversation=item.body.conversation_id || JSON.stringify([item.body.agent_id,item.body.card_context]);
-          if(item.kind==='message'&&blocked.has(conversation))continue;
-          if(item.status==='failed'&&item.error?.permanent){if(item.kind==='message')blocked.add(conversation);continue;}
+          let item, conversation;
           try {
-            const claimed=await update(bound,item.id,value=>({...value,status:'sending'}));
+            const claimed = await update(bound, id, value => {
+              if (!current(bound) || controller.signal.aborted || value.status === 'withdrawn' || value.stage === 'transcription_review') return;
+              conversation = value.body.conversation_id || JSON.stringify([value.body.agent_id, value.body.card_context]);
+              if (value.kind === 'message' && blocked.has(conversation)) return;
+              if (value.status === 'failed' && value.error?.permanent) {
+                if (value.kind === 'message') blocked.add(conversation);
+                return;
+              }
+              item = value;
+              return { ...value, status: 'sending' };
+            });
             if(claimed)await deliver(bound,controller,claimed);
           } catch(error) {
             if (!current(bound) || controller.signal.aborted) break;
+            if (!item) throw error;
             if (item.kind === 'message') blocked.add(conversation);
             const failed = await update(bound, item.id, value => value.followupIntent && Number(error.status)===409 ? {...value,stage:'transcription_review',status:'failed',error:reviewError} : ({ ...value, status: 'failed', error: { code: String(error.code || 'delivery_unconfirmed').slice(0,100), permanent:permanent(error), ...(confirmedBusy(error)?{confirmed_non_admission:true}:{}), message: confirmedBusy(error) ? 'Another reply prevented this message from being admitted. Review the retained draft before sending again.' : error.code==='space_version_conflict'?'The assistant settings changed. Your original message is kept here for review.':['card_context_changed','card_version_choice_required','context_revision_conflict'].includes(error.code)?'Discussion context changed. Your words and originals are kept here. Reopen the discussion to review its selected notes before sending again.':value.stage === 'transcription' ? 'Original saved to your account. Transcription was not confirmed. Retry uses the same request.' : ['feedback','transcription_wait'].includes(value.stage) ? 'Original saved to your account. The brief response did not finish.' : permanent(error) ? 'The service rejected this unchanged item. Its words and originals remain on this device. Stop retrying to retain a local copy and continue with later messages.' : 'Saved on this device. Account delivery did not finish. Retry uses the same original.' } }));
             notify(bound, { type: 'failed', item: failed });
@@ -332,7 +350,16 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
         }
         if (current(bound)) notify(bound, { type: 'change', items: await list() });
       },'drain');
-    }finally{flights.delete(active);if(current(bound)&&!globalThis.document?.hidden&&(await read(bound)).items.some(item=>item.stage==='transcription_wait'&&item.status!=='withdrawn')){clearTimeout(pollTimer);pollTimer=setTimeout(()=>{pollTimer=null;if(current(bound)&&!globalThis.document?.hidden)void flush().catch(()=>{});},1500);}}
+    } finally {
+      flights.delete(active);
+      const activePage = () => current(bound) && !globalThis.document?.hidden;
+      const waiting = activePage() && await inspectQueue(bound, state => state.items.some(item => item.stage === 'transcription_wait'
+        && item.status !== 'withdrawn' && !(item.status === 'failed' && item.error?.permanent)));
+      if (waiting && activePage()) {
+        clearTimeout(pollTimer);
+        pollTimer = setTimeout(() => { pollTimer = null; if (activePage()) void flush().catch(() => {}); }, 1500);
+      }
+    }
   }
   const resume=()=>{if(globalThis.document?.hidden){clearTimeout(pollTimer);pollTimer=null;}else if(!disposed&&identity())void flush().catch(()=>{});};
   globalThis.document?.addEventListener('visibilitychange',resume);

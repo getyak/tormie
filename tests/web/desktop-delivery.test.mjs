@@ -3,6 +3,117 @@ import assert from 'node:assert/strict';
 import {WorkspaceDrafts} from '../../apps/web/workspace-drafts.mjs';
 import {WorkspaceDelivery} from '../../apps/web/workspace-delivery.mjs';
 
+test('delivery checks and claims the next durable original in one queue read', async t => {
+ const identity = { origin: 'https://synthetic.example.invalid', userId: crypto.randomUUID(), generation: 1 };
+ let queue, reads = 0, readsBeforeClaim, measuring = false;
+ const drafts = new WorkspaceDrafts({ getIdentity: () => identity, adapter: {
+  read: async () => { if (measuring) reads++; return structuredClone(queue ?? null); },
+  save: async (_, value) => {
+   if (measuring && readsBeforeClaim === undefined && value.items.some(item => item.status === 'sending')) readsBeforeClaim = reads;
+   queue = structuredClone(value);
+  },
+ } });
+ const sent = [];
+ const delivery = WorkspaceDelivery({ drafts, getIdentity: () => identity, request: async (path, { body, idempotencyKey }) => {
+  assert.equal(path, '/records');
+  assert.equal(queue.items.find(item => item.id === body.id).status, 'sending');
+  sent.push([body.text, idempotencyKey]);
+  return { record: { ...body, user_id: identity.userId, version: 1 } };
+ } });
+ t.after(() => delivery.dispose());
+ const first = await delivery.enqueueRecord({ body: { text: 'Synthetic first.' } });
+ const second = await delivery.enqueueRecord({ body: { text: 'Synthetic second.' } });
+ measuring = true;
+ await delivery.flush();
+ assert.equal(readsBeforeClaim, 2);
+ assert.deepEqual(sent, [['Synthetic first.', first.key], ['Synthetic second.', second.key]]);
+ assert.deepEqual(await delivery.list(), []);
+});
+
+test('a projected durable draft read leaves the attachment bytes available for a later full read', async () => {
+ const identity = { origin: 'https://synthetic.example.invalid', userId: crypto.randomUUID(), generation: 1 };
+ const original = new Blob(['Synthetic retained bytes.'], { type: 'text/plain' });
+ const drafts = new WorkspaceDrafts({ getIdentity: () => identity, adapter: {
+  read: async () => ({ title: 'Synthetic title', media: [original] }),
+ } });
+ let materialized = 0;
+ const arrayBuffer = original.arrayBuffer.bind(original);
+ original.arrayBuffer = async () => { materialized++; return arrayBuffer(); };
+ const title = await drafts.read('synthetic-draft', { project: value => value.title });
+ assert.equal(title, 'Synthetic title');
+ assert.equal(materialized, 0);
+ const full = await drafts.read('synthetic-draft');
+ assert.equal(await full.media[0].text(), 'Synthetic retained bytes.');
+ assert.equal(materialized, 1);
+});
+
+test('a draft can checkpoint an owned immutable blob without reading its bytes twice', async () => {
+ const identity = { origin: 'https://synthetic.example.invalid', userId: crypto.randomUUID(), generation: 1 };
+ let value = { blob: new Blob(['Synthetic immutable bytes.']) };
+ const drafts = new WorkspaceDrafts({ getIdentity: () => identity, adapter: {
+  read: async () => value, save: async (_, snapshot) => { value = snapshot; },
+ } });
+ const initialBlob = value.blob;
+ const first = await drafts.read('synthetic-attachment');
+ assert.notEqual(first.blob, initialBlob);
+ const materialize = first.blob.arrayBuffer.bind(first.blob);
+ let copied = 0;
+ first.blob.arrayBuffer = async () => { copied++; return materialize(); };
+ await drafts.save('synthetic-attachment', { ...first, receipt: 'synthetic-checkpoint' });
+ assert.equal(copied, 0);
+ assert.equal(await value.blob.text(), 'Synthetic immutable bytes.');
+ assert.equal(value.receipt, 'synthetic-checkpoint');
+});
+
+test('a late transcript poll from an old account keeps the active poll and a permanent error stops it', async t => {
+ const create = () => {
+  const owner = { origin: 'https://synthetic.example.invalid', userId: crypto.randomUUID(), generation: 1 };
+  const id = crypto.randomUUID(), job = crypto.randomUUID(), asset = crypto.randomUUID();
+  const followupIntent = { record_id: id, job_id: job, expected_version: 1, asset_ids: [asset] };
+  const item = { owner, id, kind: 'record', sequence: 1, status: 'queued', stage: 'transcription_wait', body: {}, media: [], deliveryBody: { id }, receipt: { record: { id } }, followupIntent };
+  const receipt = { record: { id, version: 1, user_id: owner.userId }, job: { id: job, record_id: id, expected_version: 1, asset_ids: [asset], status: 'queued' } };
+  return { owner, item, receipt };
+ };
+ const first = create(), second = create();
+ let identity = first.owner, unavailable = false, firstReads = 0;
+ const queues = new Map([first, second].map(entry => [entry.owner.userId, { version: 1, sequence: 1, items: [entry.item] }]));
+ let entered, release;
+ const blocked = new Promise(resolve => { entered = resolve; });
+ const gate = new Promise(resolve => { release = resolve; });
+ const drafts = new WorkspaceDrafts({ getIdentity: () => identity, adapter: {
+  read: async key => {
+   const owner = JSON.parse(key)[2], value = structuredClone(queues.get(owner));
+   if (owner === first.owner.userId && ++firstReads === 5) { entered(); await gate; }
+   return value;
+  },
+  save: async (key, value) => { queues.set(JSON.parse(key)[2], structuredClone(value)); },
+ } });
+ const timers = new Map(), set = globalThis.setTimeout, clear = globalThis.clearTimeout;
+ let timerID = 0;
+ t.mock.method(globalThis, 'setTimeout', (fn, delay, ...args) => {
+  if (delay !== 1500) return set(fn, delay, ...args);
+  const id = ++timerID; timers.set(id, fn); return id;
+ });
+ t.mock.method(globalThis, 'clearTimeout', timer => { if (typeof timer === 'number') timers.delete(timer); else clear(timer); });
+ const delivery = WorkspaceDelivery({ drafts, getIdentity: () => identity, request: async (_, { expectedUserID }) => {
+  if (unavailable) throw Object.assign(new Error('Synthetic permanent failure'), { status: 404, code: 'not_found' });
+  return expectedUserID === first.owner.userId ? first.receipt : second.receipt;
+ } });
+ t.after(() => { release(); delivery.dispose(); });
+ const firstFlush = delivery.flush();
+ await blocked;
+ identity = second.owner;
+ await delivery.flush();
+ const active = [...timers.keys()];
+ assert.equal(active.length, 1);
+ release(); await firstFlush;
+ assert.deepEqual([...timers.keys()], active);
+ unavailable = true;
+ await delivery.flush();
+ assert.equal(timers.size, 0);
+ assert.equal((await delivery.list())[0].error.permanent, true);
+});
+
 for(const scenario of ['handoff','shared-card'])test(`offline delivery retains the exact ${scenario} intent`,async t=>{
  const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1},values=new Map();
  const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{read:async key=>structuredClone(values.get(key)||null),save:async(key,value)=>values.set(key,structuredClone(value)),remove:async key=>values.delete(key)}});

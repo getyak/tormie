@@ -1,6 +1,7 @@
 // Unsent originals only. Never a credential, history or model-response cache.
 const DATABASE = 'tormie-workspace-drafts-v1';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const ownedBlobs = new WeakSet();
 export class DraftError extends Error {
   constructor(code, message) { super(message); this.name = 'DraftError'; this.code = code; }
 }
@@ -75,17 +76,19 @@ export class WorkspaceDrafts {
     const scope=JSON.parse(context.key);return raw.flatMap(value=>{try{const key=JSON.parse(value);return key.length===5&&key[0]===scope[0]&&key[1]===scope[1]&&key[2]===scope[2]&&key[4]===scope[4]&&typeof key[3]==='string'&&key[3].startsWith(prefix)?[key[3]]:[];}catch{return [];}});
   }
   prepareRetention(key) { return this.read(key, { retain: true }); }
-  async read(key, { retain = false } = {}) {
+  async read(key, { retain = false, project } = {}) {
     const context = this.context(key);
     let value;
     try { value = this.adapter ? await (retain && this.adapter.prepareRetention ? this.adapter.prepareRetention(context.key) : this.adapter.read(context.key)) : await this.execute('readonly', store => store.get(context.key)); }
     catch (error) { if (error instanceof DraftError) throw error; throw storageFailure(); }
     this.check(context.identity);
+    const selected = project ? project(value ?? null) : value ?? null;
     // IndexedDB's Blob may reference a temporary WebKit backing file. Materialize
     // owned bytes before previews or subsequent saves can outlive that handle.
-    try { value = await cloneOriginals(value ?? null); } catch { throw storageFailure(); }
+    let materialized;
+    try { materialized = await cloneOriginals(selected); } catch { throw storageFailure(); }
     this.check(context.identity);
-    return value;
+    return materialized;
   }
   async save(key, value) {
     const context = this.context(key);
@@ -116,7 +119,15 @@ export class WorkspaceDrafts {
   async close() { if (this.database) (await this.database).close(); this.database = null; }
 }
 async function cloneOriginals(value) {
-  if (value instanceof Blob) return new Blob([await value.arrayBuffer()], { type: value.type });
+  if (value instanceof Blob) {
+    if (ownedBlobs.has(value)) return value;
+    // A new Blob made from an ArrayBuffer owns its immutable bytes. The same
+    // object can be checkpointed without copying it again. Storage reads and
+    // picker-backed Files still need their own materialization.
+    const materialized = new Blob([await value.arrayBuffer()], { type: value.type });
+    ownedBlobs.add(materialized);
+    return materialized;
+  }
   if (Array.isArray(value)) return Promise.all(value.map(cloneOriginals));
   if (value && Object.getPrototypeOf(value) === Object.prototype) {
     const entries = await Promise.all(Object.entries(value).map(async ([key, item]) => [key, await cloneOriginals(item)]));
