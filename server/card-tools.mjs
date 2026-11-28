@@ -10,6 +10,30 @@ import { relatedNoteTerms } from '../apps/web/note-filter-terms.mjs';
 
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
 const points = value => [...value];
+const surrogatePair = /[\uD800-\uDBFF][\uDC00-\uDFFF]/;
+function pointWidth(text, unit) {
+  const high = text.charCodeAt(unit);
+  if (high < 0xd800 || high > 0xdbff) return 1;
+  const low = text.charCodeAt(unit + 1);
+  return low >= 0xdc00 && low <= 0xdfff ? 2 : 1;
+}
+function measureCodePoints(text) {
+  if (!surrogatePair.test(text)) return { total: text.length, supplementary: false };
+  let total = 0;
+  for (let unit = 0; unit < text.length; unit += pointWidth(text, unit)) total++;
+  return { total, supplementary: true };
+}
+function codeUnitAfter(text, unit, count) {
+  for (let point = 0; point < count; point++) unit += pointWidth(text, unit);
+  return unit;
+}
+function boundedExcerpt(text, offset, length, supplementary) {
+  if (!supplementary) return count => text.slice(offset, offset + count);
+  const start = codeUnitAfter(text, 0, offset);
+  const end = codeUnitAfter(text, start, length);
+  const selection = points(text.slice(start, end));
+  return count => selection.slice(0, count).join('');
+}
 const fold = value => String(value).normalize('NFKC').toLowerCase();
 const recordIdentity = value => `${value.record_id}:${value.version}`;
 const identity = value => `${recordIdentity(value)}:${value.coordinate ?? 'default'}`;
@@ -380,23 +404,24 @@ export class CardTools {
     return { ref: resolved.ref, preview: chars.slice(0, length).join(''), coordinate: resolved.coordinate, range_codepoints: [0, Math.min(chars.length, length)], text_truncated: chars.length > length, captured_at: resolved.record.captured_at, matched_terms: words.filter(word => fold(resolved.text).includes(word) || resolved.record.tags.some(tag => fold(tag).includes(word))), match_kind: 'literal' };
   }
   shortenPreview(item, length) { item.preview = points(item.preview).slice(0, length).join(''); item.range_codepoints[1] = item.range_codepoints[0] + points(item.preview).length; item.text_truncated = true; }
-  chunk(resolved, args, budget, { metadataOnly = false, batch = false, includeAttachments = true } = {}) {
-    const chars = points(resolved.text);
-    const offset = integer(args.offset ?? args.offset_codepoints, 0, 0, chars.length), length = integer(args.length ?? args.limit_codepoints, 4000, 1, MAX_TEXT_POINTS);
+  chunk(resolved, args, budget, { metadataOnly = false, batch = false, includeAttachments = true, measure = measureCodePoints(resolved.text) } = {}) {
+    const { total, supplementary } = measure;
+    const offset = integer(args.offset ?? args.offset_codepoints, 0, 0, total), length = integer(args.length ?? args.limit_codepoints, 4000, 1, MAX_TEXT_POINTS);
     const result = { ref: resolved.ref, coordinate: resolved.coordinate, metadata: cardMetadata(resolved.record, undefined, includeAttachments) };
     if (metadataOnly) {
       return requireFits(result, budget);
     }
-    Object.assign(result, { text: '', range_codepoints: [offset, offset], total_codepoints: chars.length });
+    Object.assign(result, { text: '', range_codepoints: [offset, offset], total_codepoints: total });
+    const maximum = Math.min(length, total - offset);
+    const excerpt = boundedExcerpt(resolved.text, offset, maximum, supplementary);
     const apply = count => {
-      result.text = chars.slice(offset, offset + count).join('');
+      result.text = excerpt(count);
       result.range_codepoints[1] = offset + count;
-      result.next_offset = offset + count < chars.length ? offset + count : null;
+      result.next_offset = offset + count < total ? offset + count : null;
       result.text_truncated = offset > 0 || result.next_offset !== null;
       if (!batch && result.next_offset !== null && !result.omitted_fields?.includes('next_read')) result.next_read = { ...resolved.ref, offset: result.next_offset, length };
       else delete result.next_read;
     };
-    const maximum = Math.min(length, chars.length - offset);
     apply(Math.min(maximum, 16));
     while (bytes(result) > budget && omitCardDetails(result)) apply(Math.min(maximum, 16));
     let low = 0, high = maximum;
@@ -405,7 +430,9 @@ export class CardTools {
       if (bytes(result) <= budget) low = middle; else high = middle - 1;
     }
     apply(low);
-    if (offset < chars.length && !result.text.length) fail(413, 'card_budget_too_small', 'A source reference and text do not fit this budget.');
+    // Retained tool receipts must not hold the backing string of a large note.
+    if (!supplementary) result.text = points(result.text).join('');
+    if (offset < total && !result.text.length) fail(413, 'card_budget_too_small', 'A source reference and text do not fit this budget.');
     return requireFits(result, budget);
   }
   read(user, args, scope, budget) {
@@ -418,13 +445,14 @@ export class CardTools {
     // Validate ALL refs and chunk ranges before any budget-based omission.
     const sources = args.requests.map(request => {
       const resolved = this.resolve(user, request, scope);
-      integer(request.offset, 0, 0, points(resolved.text).length);
+      const measure = measureCodePoints(resolved.text);
+      integer(request.offset, 0, 0, measure.total);
       integer(request.length, 4000, 1, MAX_TEXT_POINTS);
       if (request.metadata_only !== undefined && typeof request.metadata_only !== 'boolean') fail(400, 'invalid_card_arguments', 'metadata_only must be boolean.');
-      return resolved;
+      return { resolved, measure };
     });
     const result = { items: [], next_requests: [], coverage: { requested: sources.length, returned: 0, omitted: sources.length }, truncated: false };
-    const next = args.requests.map((request, index) => ({ ...sources[index].ref, offset: request.offset ?? 0, length: request.length ?? 4000, ...(args.metadata_only === true || request.metadata_only === true ? { metadata_only: true } : {}) }));
+    const next = args.requests.map((request, index) => ({ ...sources[index].resolved.ref, offset: request.offset ?? 0, length: request.length ?? 4000, ...(args.metadata_only === true || request.metadata_only === true ? { metadata_only: true } : {}) }));
     result.next_requests = next;
     requireFits(result, budget);
     const fairShare = Math.max(512, Math.floor((budget - bytes(result) - 256) / Math.min(sources.length, 4)));
@@ -436,8 +464,9 @@ export class CardTools {
       if (available < 512) break;
       let item;
       try {
-        item = this.chunk(sources[index], request, available, {
-          metadataOnly: request.metadata_only === true, batch: true, includeAttachments: scope.includeAttachments,
+        const { resolved, measure } = sources[index];
+        item = this.chunk(resolved, request, available, {
+          metadataOnly: request.metadata_only === true, batch: true, includeAttachments: scope.includeAttachments, measure,
         });
       }
       catch (error) { if (error.code === 'card_budget_too_small') break; throw error; }
