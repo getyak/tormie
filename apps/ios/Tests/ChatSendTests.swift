@@ -52,6 +52,47 @@ extension WorkspaceDisk {
   let response=try await URLSession.shared.data(from:url.appendingPathComponent("qa-counts")).0
   let counts=try JSONSerialization.jsonObject(with:response) as! [String:Int]
   check(counts["uploads"]==2 && counts["records"]==1 && counts["messages"]==1 && counts["feedback"]==0,"Original plus derived copy upload once; retries never trigger capture feedback")
+  let conversationID = "12345678-1234-4234-8234-123456789013"
+  store.state?.primaryConversationID = conversationID
+  store.state?.sharedConversationID = conversationID
+  let epoch = store.connectionOwnerEpoch!
+  let question = "What did I write about travel?"
+  store.syncing = true
+  do {
+   try await store.queueNoteSearchQuestion(question, epoch: epoch)
+   check(false, "A service without note research cannot admit a question")
+  } catch { check(store.pendingMessages.isEmpty, "An unsupported service leaves the queue unchanged") }
+  store.config = ServiceConfig(auth: .init(mode: "server", providers: [:]),
+    capabilities: .init(ai: true, voice: false, sync: true, sharedAgentConversation: true, noteResearch: true))
+  do {
+   try await store.queueNoteSearchQuestion(question, epoch: epoch)
+   check(false, "AI processing consent is required")
+  } catch { check(store.pendingMessages.isEmpty, "Missing consent leaves the queue unchanged") }
+  store.processingPrivacy = ProcessingPrivacy(userId: user.id, aiProcessing: true, voiceTranscription: false,
+    disclosure: .init(version: "synthetic-permission-v1",
+      ai: .init(provider: "Synthetic fixture", model: "synthetic", description: "Synthetic text only."),
+      voice: .init(provider: "Synthetic fixture", model: "synthetic", description: "Synthetic audio only."),
+      terms: "Synthetic local fixture.", policyUrl: "https://tormie.com/app-privacy/"))
+  do {
+   try await store.queueNoteSearchQuestion(question, epoch: UUID())
+   check(false, "A retired search cannot send into another account")
+  } catch { check(store.pendingMessages.isEmpty, "A retired search leaves the queue unchanged") }
+  try await store.queueNoteSearchQuestion(question, epoch: epoch)
+  let queued = store.pendingMessages.first!
+  check(store.pendingMessages.count == 1 && queued.text == question && queued.agentID == "tormie"
+    && queued.conversationID == conversationID && queued.sources.isEmpty && queued.noteResearch == true
+    && queued.requestAI, "One explicit question targets Tormie with library research enabled")
+  check(store.messageDraft == "New words typed while saving" && store.chatMedia.first?.id == media.id,
+    "Search sends leave the ordinary chat draft and attachments in place")
+  check(try await disk.load(identity: owner)?.pendingMessages == [queued], "The queued question survives reopening")
+  store.syncing = false
+  await store.flush()
+  let wire = try JSONSerialization.jsonObject(with: store.pendingMessages.first!.wireBody!) as! [String: Any]
+  check(wire["note_research"] as? Bool == true && wire["id"] as? String == queued.id.uuidString.lowercased(),
+    "Lost acknowledgement retains the exact research request")
+  await store.flush()
+  check(store.pendingMessages.isEmpty && store.messages.filter { $0.text == question }.count == 1,
+    "Question retry acknowledges one message without duplication")
   print("\(checks) chat send checks, 0 failures")
  }
 }

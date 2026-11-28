@@ -77,6 +77,7 @@ struct ServiceConfig: Decodable, Sendable {
     var focusedCardDiscussions: Bool? = nil
     var conversationRunRetry: Bool? = nil
     var feedbackQuotation: Bool? = nil
+    var noteResearch: Bool? = nil
   }
   var auth: Auth
   var capabilities: Capabilities
@@ -1015,7 +1016,7 @@ struct ServiceClient: Sendable {
       method: "PUT", body: json(payload), idempotency: id.uuidString)
     return result.message
   }
-  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil) throws -> Data {
+  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false) throws -> Data {
     let refs = sources.map {
       var value: [String: Any] = ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote]
       if let purpose = $0.purpose { value["purpose"] = purpose }
@@ -1029,6 +1030,7 @@ struct ServiceClient: Sendable {
     if let replyTo { value["reply_to_message_id"] = replyTo }
     if analyzeImages { value["analyze_images"] = true }
     if allowReaction { value["allow_reaction"] = true }
+    if noteResearch { value["note_research"] = true }
     return try json(value)
   }
   func send(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, frozenBody: Data? = nil, agentID: String? = nil, conversationID: String? = nil) async throws -> SendResponse {

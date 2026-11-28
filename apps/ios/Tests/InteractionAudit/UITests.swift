@@ -565,6 +565,49 @@ import XCTest
     XCTAssertTrue(current.contains { $0["event"] as? String == "press-state" && $0["pressed"] as? Bool == true }, "Explicit expansion must use its Button press feedback")
     XCTAssertFalse(current.contains { $0["event"] as? String == "single-tap" }, "Explicit button must not wait for the card double-tap recognizer")
   }
+  func testNotesAskAIRequiresExplicitSend() async throws {
+    launch()
+    conversation()
+    let draft = "SYNTHETIC ordinary chat draft"
+    let chatInput = app.textFields["Message Tormie"]
+    chatInput.tap()
+    chatInput.typeText(draft)
+    browseChatHistory()
+    records()
+    let before = try await setupStatus()
+    let search = app.buttons["workspace-search"]
+    search.tap()
+    let query = app.textFields["record-search-query"]
+    XCTAssertTrue(query.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["record-search-ask-ai"].exists)
+    let question = "SYNTHETIC GET-366 SHORT"
+    query.tap()
+    query.typeText(question)
+    let ask = app.buttons["record-search-ask-ai"]
+    XCTAssertTrue(ask.waitForExistence(timeout: 10))
+    ask.tap()
+    XCTAssertTrue(app.navigationBars["Ask Tormie"].waitForExistence(timeout: 5))
+    let editor = app.descendants(matching: .any)["record-search-ai-question"].firstMatch
+    XCTAssertEqual(editor.value as? String, question)
+    let prepared = try await setupStatus()
+    XCTAssertEqual(prepared["messages"] as? Int, before["messages"] as? Int)
+    XCTAssertEqual(prepared["runs"] as? Int, before["runs"] as? Int)
+    snapshot("notes-ask-ai-question")
+
+    let send = app.buttons["record-search-ai-send"]
+    XCTAssertTrue(send.isEnabled)
+    send.tap()
+    waitPage("Conversation", target: chatInput)
+    XCTAssertEqual(chatInput.value as? String, draft)
+    let sent = app.staticTexts["You: " + question]
+    let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: sent)
+    XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 10), .completed,
+      "Explicit send returns to the latest message even after browsing chat history")
+    let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Synthetic reply")).firstMatch
+    XCTAssertTrue(reply.waitForExistence(timeout: 15))
+    let submitted = try await setupStatus()
+    XCTAssertEqual(submitted["runs"] as? Int, (before["runs"] as? Int ?? -1) + 1)
+  }
   func control(_ route: String, _ body: [String: Any]) {
     var request = URLRequest(url: URL(string: (config["origin"] as! String) + "/qa/" + route)!)
     request.httpMethod = "POST"; request.httpBody = try! JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type")

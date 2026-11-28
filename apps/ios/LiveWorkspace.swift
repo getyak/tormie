@@ -369,6 +369,7 @@ struct AccountWorkspace: View {
   @State private var remindedRecord: RecordReminder?
   private var tab: Int { store.onboarding.page ?? 0 }
   @State private var sheet: WorkspaceSheet?
+  @State private var chatLatestRequest = 0
   @State private var editingRecord: ServiceRecord?
   @State private var focusedRecord: RecordCardItem?
   @State private var focusedIdentity: WorkspaceIdentity?
@@ -449,7 +450,7 @@ struct AccountWorkspace: View {
       WorkspacePager(selection: Binding(get: { tab }, set: { changePage($0) }), reduceMotion: reduceMotion) {
         recordsPage
       } conversation: {
-        LiveConversation(store: store, setupAssistant: setupAssistant, isActive: tab == 1, onCapture: { action in
+        LiveConversation(store: store, setupAssistant: setupAssistant, isActive: tab == 1, latestRequest: chatLatestRequest, onCapture: { action in
           switch action {
           case .text: sheet = .capture
           case .voice: openShortcut(.voice)
@@ -629,6 +630,10 @@ struct AccountWorkspace: View {
       LiveSearch(store: store, epoch: store.connectionOwnerEpoch, destination: .browse { record in
         sheet = nil
         reference(record)
+      }, onSearchQuestionSent: {
+        sheet = nil
+        chatLatestRequest &+= 1
+        changePage(1)
       })
     }
   }
@@ -1372,6 +1377,7 @@ struct LiveConversation: View {
   @Bindable var store: WorkspaceStore
   @Bindable var setupAssistant: SetupAssistantModel
   var isActive = true
+  var latestRequest = 0
   var onCapture: (OnboardingCaptureAction) -> Void = { _ in }
   var onConnections: () -> Void = {}
   @State private var tracker = ConversationScrollTracker()
@@ -1622,6 +1628,7 @@ struct LiveConversation: View {
       tracker.active = false
       tracker.interactionRevision &+= 1
     }
+    .onChange(of: latestRequest) { _, _ in resumeFollowing(proxy) }
     .onChange(of:setupAssistant.active){_,active in
       if active, isActive {
         tracker.interactionRevision &+= 1
@@ -1641,22 +1648,14 @@ struct LiveConversation: View {
     .onChange(of: store.replyRevision) { _, _ in settleViewport(proxy) }
     .onChange(of: store.messages.last?.id) { _, _ in settleViewport(proxy) }
     .onChange(of: store.conversationPendingMessages.count) { old, new in
-      if new > old, tracker.active {
-        tracker.interactionRevision &+= 1
-        tracker.policy.resume()
-        following = true
-        settleViewport(proxy)
-      }
+      if new > old, tracker.active { resumeFollowing(proxy) }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if showsLatest && !rows.isEmpty && !selecting {
         HStack {
           Spacer()
           Button {
-            tracker.interactionRevision &+= 1
-            tracker.policy.resume()
-            following = true
-            settleViewport(proxy)
+            resumeFollowing(proxy)
           } label: {
             Label("Latest", systemImage: "arrow.down").font(.footnote.weight(.semibold))
               .padding(.horizontal, 14).padding(.vertical, 8)
@@ -1737,6 +1736,12 @@ struct LiveConversation: View {
   private func cancelSettlement() {
     tracker.settlement?.cancel()
     tracker.settlement = nil
+  }
+  private func resumeFollowing(_ proxy: ScrollViewProxy) {
+    tracker.interactionRevision &+= 1
+    tracker.policy.resume()
+    following = true
+    settleViewport(proxy)
   }
   private func settleViewport(_ proxy: ScrollViewProxy) {
     guard tracker.active, tracker.policy.mayFollow, !rows.isEmpty else { return }
