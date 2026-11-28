@@ -159,10 +159,14 @@ import XCTest
     return try JSONSerialization.jsonObject(with: data) as! [String: Any]
   }
   func test42ConnectAppsAndSetupDraft() async throws {
+    control("setup-without-notes", [:])
     launch(requireFirstFixture: false); conversation()
     let before = try await setupStatus()
     let input = app.textFields["Message Tormie"]
-    input.tap(); input.typeText("SYNTHETIC unsent ordinary draft")
+    let draftMarker = "SYNTHETIC unsent ordinary draft " + UUID().uuidString
+    input.tap(); input.typeText(draftMarker)
+    let draft = try XCTUnwrap(input.value as? String)
+    XCTAssertTrue(draft.contains(draftMarker))
     openSettingsHome(); settingsControl("settings-connect-apps").tap()
     XCTAssertTrue(app.buttons["connect-setup-assistant"].waitForExistence(timeout: 10))
     snapshot("connect-for-you")
@@ -203,7 +207,7 @@ import XCTest
     XCTAssertEqual(applied["messages"] as? Int, before["messages"] as? Int)
     app.buttons["settings-done"].tap(); app.buttons["Close"].tap()
     XCTAssertTrue(input.waitForExistence(timeout: 5))
-    XCTAssertEqual(input.value as? String, "SYNTHETIC unsent ordinary draft")
+    XCTAssertEqual(input.value as? String, draft)
     snapshot("setup-draft-restored")
   }
 
@@ -566,14 +570,16 @@ import XCTest
     XCTAssertFalse(current.contains { $0["event"] as? String == "single-tap" }, "Explicit button must not wait for the card double-tap recognizer")
   }
   func testNotesAskAIRequiresExplicitSend() async throws {
-    launch()
+    launch(requireFirstFixture: false)
     conversation()
-    let draft = "SYNTHETIC ordinary chat draft"
+    let draftMarker = "SYNTHETIC ordinary chat draft " + UUID().uuidString
     let chatInput = app.textFields["Message Tormie"]
     chatInput.tap()
-    chatInput.typeText(draft)
+    chatInput.typeText(draftMarker)
+    let draft = try XCTUnwrap(chatInput.value as? String)
+    XCTAssertTrue(draft.contains(draftMarker))
     browseChatHistory()
-    records()
+    records(requireFirstFixture: false)
     let before = try await setupStatus()
     let search = app.buttons["workspace-search"]
     search.tap()
@@ -603,7 +609,10 @@ import XCTest
     let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: sent)
     XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 10), .completed,
       "Explicit send returns to the latest message even after browsing chat history")
-    let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Synthetic reply")).firstMatch
+    // The synthetic provider supplies no note-tool results. The note-access
+    // message confirms that the explicit send finished.
+    let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@",
+      "I couldn't look up notes for this search. Try again or check Tormie's note access.")).firstMatch
     XCTAssertTrue(reply.waitForExistence(timeout: 15))
     let submitted = try await setupStatus()
     XCTAssertEqual(submitted["runs"] as? Int, (before["runs"] as? Int ?? -1) + 1)

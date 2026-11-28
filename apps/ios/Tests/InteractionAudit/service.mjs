@@ -119,6 +119,14 @@ const server = createServer(async (req, res) => {
       const agent = app.capabilities.getAgent(user.id, 'tormie');
       res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({setupProviderRequests, messages: count('messages'), runs: count('runs'), agent})); return;
     }
+    if (req.method === 'POST' && req.url === '/qa/setup-without-notes') {
+      req.resume();
+      const { generation } = app.cardTools.snapshot(user.id, 'tormie');
+      app.cardTools.save(user.id, 'tormie', {
+        expected_generation: generation, enabled: false, tools: [],
+        scope: { kind: 'selected', refs: [] }, allow_collection_save: false,
+      }, randomUUID());
+    }
     if (req.url === '/qa/reference-status') {
       const count = table => store.db.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE user_id=?`).get(user.id).count;
       const source = store.db.prepare('SELECT id,version,text FROM records WHERE user_id=? AND id=?').get(user.id, fixtures.find(item => item.index === 0).id);
