@@ -8,6 +8,76 @@ function element(tag,text) {
   if(text!==undefined)node.textContent=text;
   return node;
 }
+function changedNoteEditLines(current, suggested) {
+  if (current.length + suggested.length < 1200) return;
+  const before = current.split('\n');
+  const after = suggested.split('\n');
+  const shorter = Math.min(before.length, after.length);
+  let start = 0;
+  let offset = 0;
+  while (start < shorter && before[start] === after[start]) {
+    offset += before[start].length + 1;
+    start++;
+  }
+  let tail = 0;
+  while (start + tail < shorter && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+  const beforeEnd = before.length - tail;
+  const afterEnd = after.length - tail;
+  if (start + tail < 3 || Math.max(beforeEnd, afterEnd) - start > 5) return;
+  const previous = before.slice(start, beforeEnd);
+  const next = after.slice(start, afterEnd);
+  // Full text stays visible when a compact view could obscure blank-line changes.
+  if ([...previous, ...next].some(line => !line.trim())) return;
+  const words = [previous.join('\n'), next.join('\n')];
+  if (Math.max(words[0].length, words[1].length) <= 240 && words[0].trim() !== words[1].trim()) {
+    return { line: start + 1, offset, words };
+  }
+}
+
+function noteEditWording(text, { focused, excerpt, offset }) {
+  if (focused && text === '') {
+    const empty = element('span', 'No text at this position');
+    empty.className = 'discussion-note-edit-empty';
+    return empty;
+  }
+  if (focused || !excerpt) return element('pre', text);
+  const content = element('pre');
+  content.append(text.slice(0, offset), element('mark', excerpt), text.slice(offset + excerpt.length));
+  return content;
+}
+
+function noteEditComparison(proposal, change, focused = false) {
+  const comparison = element('div');
+  comparison.className = 'discussion-note-edit-comparison';
+  const [before, after] = focused ? change.words : [proposal.current_text, proposal.text];
+  const [oldExcerpt, newExcerpt] = change?.words ?? [];
+  const offset = change?.offset;
+  const current = element('section');
+  const suggested = element('section');
+  current.append(element('h4', 'Current version ' + proposal.current_version), noteEditWording(before, { focused, excerpt: oldExcerpt, offset }));
+  suggested.append(element('h4', 'Suggested wording'), noteEditWording(after, { focused, excerpt: newExcerpt, offset }));
+  comparison.append(current, suggested);
+  return comparison;
+}
+
+function noteEditReview(proposal, heading) {
+  const change = changedNoteEditLines(proposal.current_text, proposal.text);
+  if (!change) return [heading, noteEditComparison(proposal)];
+
+  const title = element('div');
+  title.className = 'discussion-note-edit-heading';
+  title.append(heading, element('span', 'Changes from line ' + change.line));
+  const comparison = noteEditComparison(proposal, change, true);
+  comparison.classList.add('discussion-note-edit-focused');
+  const full = element('details');
+  full.className = 'discussion-note-edit-full';
+  full.append(element('summary', 'Full current and suggested text'));
+  full.addEventListener('toggle', () => {
+    if (full.open && full.childElementCount === 1) full.append(noteEditComparison(proposal, change));
+  });
+  return [title, comparison, full];
+}
+
 const coordinate=record=>record.meta?.text_layer==='derived_transcript' || (!record.meta?.text_layer && record.kind==='audio' && record.meta?.source==='ios' && record.meta?.transcript?.derived===true)?'derived_transcript':'original_text';
 function layerText(record,layer) {
   if(!record)return;
@@ -237,11 +307,6 @@ export function createConversationWorkspace(options) {
     if (ticket !== panelRequest) return;
     status.textContent = '';
     if (cardPane && !panel.firstChild && detail.contains(opener)) panelOpener = opener;
-    const current = element('section');
-    current.append(element('h4', 'Current version ' + proposal.current_version), element('pre', proposal.current_text));
-    const proposed = element('section');
-    proposed.append(element('h4', 'Suggested wording'), element('pre', proposal.text));
-    const comparison = element('div'); comparison.className = 'discussion-note-edit-comparison'; comparison.append(current, proposed);
     const heading = element('h3', 'Review note update');
     if (proposal.applied_version) {
       showPanel(heading, element('p', 'Saved as note version ' + proposal.applied_version + '.'));
@@ -251,11 +316,11 @@ export function createConversationWorkspace(options) {
       const actions = chat?.selectedAgent().id === 'tormie' && proposal.current_text.trim() ? [button('Draft update for current version', () => beginNoteUpdateDraft({
         record_id: proposal.record_id, version: proposal.current_version, coordinate: 'original_text', quote: proposal.current_text,
       }))] : [];
-      showPanel(heading, comparison, element('p', 'This suggestion was drafted for version ' + proposal.base_version + '. Request a new update for the current version.'), ...actions);
+      showPanel(heading, element('p', 'This suggestion was drafted for version ' + proposal.base_version + '. Request a new update for the current version.'), ...actions, noteEditComparison(proposal));
       return;
     }
     if (proposal.current_text === proposal.text) {
-      showPanel(heading, comparison, element('p', 'The current version already has these words.'));
+      showPanel(heading, noteEditComparison(proposal), element('p', 'The current version already has these words.'));
       return;
     }
     const save = button('Save note version', async () => {
@@ -277,7 +342,7 @@ export function createConversationWorkspace(options) {
       } finally { save.disabled = false; }
     });
     save.classList.add('discussion-note-edit-save');
-    showPanel(heading, comparison, save);
+    showPanel(...noteEditReview(proposal, heading), save);
   }
   async function reviewNoteTarget(item) {
     const ticket = ++panelRequest;
