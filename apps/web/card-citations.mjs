@@ -56,16 +56,18 @@ export function createCardCitations({ root = document, getOwner, resolveSource, 
     const source = trusted(value.anchor);
     return source && citationKey(source) === citationKey(value.source) && source.source_hash === value.source.source_hash;
   }
+  function restoreFocus(target) {
+    if (!target?.isConnected) return;
+    restoringFocus = true;
+    try { target.focus({ preventScroll: true }); } finally { restoringFocus = false; }
+  }
   function close({ focus = false } = {}) {
     clearTimeout(showTimer); clearTimeout(closeTimer); sequence++;
     const previous = current; current = null;
     if (!previous) return;
     previous.controller.abort(); previous.panel.remove();
     previous.anchor.removeAttribute('aria-controls'); previous.anchor.removeAttribute('aria-expanded');
-    if (focus && previous.anchor.isConnected) {
-      restoringFocus = true;
-      try { previous.anchor.focus({ preventScroll: true }); } finally { restoringFocus = false; }
-    }
+    if (focus) restoreFocus(previous.anchor);
   }
   function position(value) {
     if (!valid(value)) { close(); return; }
@@ -184,6 +186,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource, 
   observer.observe(root === doc ? doc.documentElement : root, { childList: true, subtree: true });
   return {
     reset: () => close(),
+    restoreFocus,
     reconcile: () => { if (current && !valid()) close(); },
     dispose: () => { disposed = true; close(); observer.disconnect(); for (const remove of listeners) remove(); }
   };

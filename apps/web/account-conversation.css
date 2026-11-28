@@ -81,6 +81,9 @@
 .conversation-tools:empty{display:none}.account-conversation .chat-tool-event{max-width:720px;margin:16px auto;padding:14px 16px;border:1px solid var(--conversation-line);border-radius:12px;background:#f5f7f5;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
 .account-conversation .chat-tool-event h3{font-size:16px;margin:4px 0 8px}.account-conversation .chat-tool-eyebrow,.account-conversation .chat-tool-state{margin:0 0 8px;color:#66736b;font-size:13px}.account-conversation .chat-tool-event pre{max-height:280px;overflow:auto;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}.account-conversation .chat-tool-event details{margin:12px 0}.account-conversation .chat-tool-actions,.account-conversation .chat-tool-sources{display:flex;flex-wrap:wrap;gap:8px}.account-conversation .chat-tool-actions button{min-height:44px}
 
+.account-conversation .chat-note-activity{max-width:720px;margin:12px auto;color:#52675a;font-size:13px}
+.account-conversation .chat-note-activity>summary{width:fit-content;padding:6px 0;cursor:pointer}
+
 /* Keep the accessible label without making chat look like an administration form. */
 .account-conversation .conversation-fields>.conversation-input-label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .account-conversation .conversation-attachments>summary{font-size:13px;line-height:1.5;padding:7px 10px;border-radius:8px;list-style:none;cursor:pointer}

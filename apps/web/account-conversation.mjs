@@ -565,7 +565,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   function bindTools(){
     const owner=bound,token=epoch,conversation=conversationID;
     const valid=()=>current(owner,token)&&conversationID===conversation;
-    tools=createChatTools({root:ui.tools,isCurrent:valid,
+    tools=createChatTools({root:ui.tools,isCurrent:valid,compactNoteReads:Boolean(contextBar),
       request:async(path,options)=>{const result=await call(path,options,owner,token);if(result.run?.conversation_id&&result.run.conversation_id!==conversation)throw problem('conversation_scope','This tool decision belongs to a different conversation.');return result;},
       getDecisionKey:async(run,item,approved)=>{
         if(!valid())throw problem('conversation_identity','The account changed. Reopen this tool request.');
@@ -863,5 +863,5 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     ui.input.dispatchEvent(new Event('input',{bubbles:true}));
     return true;
   }
-  return {open,quote,reference,refresh,dispose,putSearchInDraft,prepareClose,recover,selectAgent,isShowingMain:()=>!previousEditor,selectedAgent:()=>({id:agentID,name:agentName}),focusAgent:()=>ui.avatar.focus(),visibleReply:()=>current()?copy(messages.findLast(message=>message.role==='assistant')||null):null};
+  return {open,quote,reference,refresh,dispose,putSearchInDraft,prepareClose,recover,selectAgent,restoreFocus:citations.restoreFocus,isShowingMain:()=>!previousEditor,selectedAgent:()=>({id:agentID,name:agentName}),focusAgent:()=>ui.avatar.focus(),visibleReply:()=>current()?copy(messages.findLast(message=>message.role==='assistant')||null):null};
 }

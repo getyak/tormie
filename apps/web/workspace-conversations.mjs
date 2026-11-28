@@ -150,7 +150,8 @@ export function createConversationWorkspace(options) {
       if(restore){
         const destination=toComposer?detail.querySelector('textarea[name=message]'):
           opener?.isConnected?opener:detail.querySelector('.conversation-agent-avatar');
-        destination?.focus({preventScroll:true});
+        if(chat)chat.restoreFocus(destination);
+        else destination?.focus({preventScroll:true});
       }
     }
   }
