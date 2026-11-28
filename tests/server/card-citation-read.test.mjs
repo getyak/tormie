@@ -31,4 +31,15 @@ test('browser previews use the actual service scope contract while pinning layer
     assert.equal(requests.at(-1).arguments.source_hash, source.source_hash);
     await assert.rejects(readCitationSource(request, { ...source, source_hash: 'incorrect' }), error => error.code === 'source_hash_mismatch');
   }
+  const quote = '重复段落🧪', lead = quote + '\n' + '旧的日期间隔🧪\n'.repeat(300);
+  const repeated = store.createRecord(user, { text: lead + quote + '\n尾部', captured_at:'2026-09-02T00:00:00Z' }, 'repeated-source');
+  const [start, end] = [[...lead].length, [...lead + quote].length];
+  const exact = tools.execute(user, 'tormie_notes_read', { record_id: repeated.id, version: 1, offset: start, length: end-start }, { scope: { kind:'library' } });
+  const source = { ...exact.ref, quote, range_codepoints: [start, end] };
+  const result = await readCitationSource(request, source);
+  assert.equal(requests.at(-1).arguments.offset, start);
+  assert.deepEqual(requests.at(-1).scope, { kind:'selected', refs:[{record_id:repeated.id,version:1}] });
+  assert.equal(result.text, quote + '\n尾部');
+  assert.equal(result.captured_at, repeated.captured_at);
+  await assert.rejects(readCitationSource(request, { ...source, range_codepoints: [start-1, end-1] }), /passage could not be verified/);
 });

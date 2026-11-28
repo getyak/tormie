@@ -150,6 +150,10 @@ test('the account bridge limits shared citation previews to one exact owned sour
  const body={name:'tormie_notes_read',arguments:{...ref,coordinate:'original_text',offset:0,length:3000},scope:{kind:'selected',refs:[ref]}};
  await handleAccountAPI({...f,path,method,body});
  assert.deepEqual(f.calls[0].options.body,body);
+ const laterPassage={...body,arguments:{...body.arguments,offset:3147}};
+ await handleAccountAPI({...f,path,method,body:laterPassage});
+ assert.deepEqual(f.calls[1].options.body,laterPassage);
+ await assert.rejects(handleAccountAPI({...f,path,method,body:laterPassage,epoch:8}),{status:409});
  for(const rejected of [
   {...body,name:'tormie_collection_save',approved:true},
   {...body,scope:{kind:'library'}},
@@ -158,8 +162,11 @@ test('the account bridge limits shared citation previews to one exact owned sour
   {...body,scope:{...body.scope,includeAttachments:true}},
   {...body,arguments:{...body.arguments,requests:[ref]}},
   {...body,arguments:{...body.arguments,length:3001}},
+  {...body,arguments:{...body.arguments,offset:-1}},
+  {...body,arguments:{...body.arguments,offset:1.5}},
+  {...body,arguments:{...body.arguments,offset:1024*1024+1}},
  ])await assert.rejects(handleAccountAPI({...f,path,method,body:rejected}),{status:400});
- assert.equal(f.calls.length,1);
+ assert.equal(f.calls.length,2);
 });
 
 test('note update review and confirmation cross the pinned Mac account with a stable receipt', async () => {

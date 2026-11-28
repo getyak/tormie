@@ -24,6 +24,18 @@ const now = () => new Date().toISOString();
 const contentSnapshot = record => { const { voice_processing, ...content } = record; return content; };
 const hasDerivedBody = record => record.meta?.text_layer === 'derived_transcript'
   || (!record.meta?.text_layer && record.meta?.source === 'ios' && record.meta?.transcript?.derived === true);
+function matchesSourceRange(text, quote, range) {
+  if (!Array.isArray(range) || range.length !== 2 || !range.every(Number.isSafeInteger)) return false;
+  const [start, end] = range;
+  if (start < 0 || end > text.length || !quote || end - start !== [...quote].length) return false;
+  let points = 0, offset = 0;
+  for (const char of text) {
+    if (points === start) break;
+    points++;
+    offset += char.length;
+  }
+  return points === start && text.startsWith(quote, offset);
+}
 const SESSION_DAYS = 400;
 const DAY_MS = 86400000;
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -600,7 +612,7 @@ export class Store {
     return row;
   }
   conversation(user, id) { const row = id ? this.db.prepare('SELECT * FROM conversations WHERE user_id=? AND id=?').get(user, id) : this.primaryConversation(user); if (!row) fail(404, 'not_found', 'Conversation not found.'); return row; }
-  validateSources(user, sources = []) {
+  validateSources(user, sources = [], { includeInspectedRange = false } = {}) {
     if (!Array.isArray(sources) || sources.length > 20) fail(400, 'invalid_sources', 'Use at most 20 source references.');
     return sources.map(source => {
       this.requireAgentSource(user, source.record_id);
@@ -613,7 +625,9 @@ export class Store {
       const derived = bodyDerived || source.coordinate === 'derived_transcript';
       const sourceText = derived && !bodyDerived ? original.meta?.transcript?.text : original.text;
       const quote = source.quote ?? sourceText;
-      if (typeof sourceText !== 'string' || typeof quote !== 'string' || !sourceText.includes(quote)) fail(400, 'invalid_source_quote', 'A source quote must match the cited version.');
+      const range = includeInspectedRange ? source.range_codepoints : undefined;
+      if (typeof sourceText !== 'string' || typeof quote !== 'string' || (range === undefined && !sourceText.includes(quote))) fail(400, 'invalid_source_quote', 'A source quote must match the cited version.');
+      if (range !== undefined && !matchesSourceRange(sourceText, quote, range)) fail(409, 'invalid_source_range', 'The inspected passage does not match this saved version.');
       const purpose = source.purpose || 'reference';
       if (!['reference', 'attachment'].includes(purpose)) fail(400, 'invalid_source_purpose', 'Unknown source purpose.');
       if (purpose === 'attachment' && !original.assets?.length) fail(400, 'invalid_attachment', 'An attachment needs an original media file.');
@@ -623,6 +637,7 @@ export class Store {
         const {path, ...ownedView} = this.asset(user, view.asset_id); viewingAsset = ownedView;
       }
       return { ...(viewingAsset ? {viewing_asset: viewingAsset} : {}), record_id: record.id, version, quote, source_hash: row.hash, coordinate: derived ? 'derived_transcript' : 'original_text',
+        ...(range === undefined ? {} : { range_codepoints: range.slice(), captured_at: original.captured_at }),
         kind: original.kind, purpose, ...(original.assets?.length ? { assets: original.assets.map(({path, ...asset}) => asset) } : {}) };
     });
   }
@@ -667,9 +682,9 @@ export class Store {
     this.event(user,'message',id,message);
     return {message,action:{type:emoji === null ? 'message.reaction.remove':'message.reaction.set',message_id:id,actor,emoji,updated_at:date}};
   }
-  insertMessage(user, input, role = 'user', reply = null) {
+  insertMessage(user, input, role = 'user', reply = null, { includeInspectedRange = false } = {}) {
     const text = input.text ?? ''; if (typeof text !== 'string' || Buffer.byteLength(text) > 256000 || (!text.trim() && !input.sources?.length)) fail(400, 'invalid_message', 'A message needs bounded text or a reference.');
-    const conversation = this.conversation(user, input.conversation_id); const sources = this.validateSources(user, input.sources);
+    const conversation = this.conversation(user, input.conversation_id); const sources = this.validateSources(user, input.sources, { includeInspectedRange });
     const id = input.id ? validateID(input.id) : randomUUID(); const created_at = now();
     this.db.prepare('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?)').run(id, user, conversation.id, role, text, json(sources), created_at, 'complete');
     if(role==='assistant'&&typeof input.agent_id==='string'&&typeof input.agent_name==='string'&&input.agent_name.trim()&&Buffer.byteLength(input.agent_name)<=120) {

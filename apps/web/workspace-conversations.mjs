@@ -1,6 +1,7 @@
 import {createAccountConversation, readNoteUpdateDraft} from './account-conversation.mjs';
 import {workspaceIdentity,identityKey} from './workspace-drafts.mjs';
 import {icon} from './desktop-icons.mjs';
+import {citationPassageOffset} from './card-citations.mjs';
 
 function element(tag,text) {
   const node=document.createElement(tag);
@@ -26,8 +27,11 @@ async function digest(value){
 function exact(source) {
   return {record_id:source.record_id,version:source.version,...(source.coordinate?{coordinate:source.coordinate}:{})};
 }
-function snapshot(result,version) {
-  return result.record?.version===version ? result.record : result.versions?.map(row=>row.snapshot||row).find(row=>row.version===version);
+function snapshot(result,version,preferRevision=false) {
+  const current=result.record?.version===version ? result.record : undefined;
+  if(current&&!preferRevision)return current;
+  const revision=result.versions?.find(row=>(row.snapshot||row).version===version);
+  return revision?.snapshot||revision||current;
 }
 
 // All network mutations use the captured account and view. The existing account
@@ -79,7 +83,7 @@ export function createConversationWorkspace(options) {
     const path = '/records/' + encodeURIComponent(ref.record_id);
     if (options.capabilities?.exact_record_versions !== true) {
       const result = await call(path, {}, token);
-      return { saved: snapshot(result, ref.version), current: { version: result.record.version, coordinate: coordinate(result.record) } };
+      return { saved: snapshot(result, ref.version, !!ref.range_codepoints), current: { version: result.record.version, coordinate: coordinate(result.record) } };
     }
     try {
       const { record, current } = await call(path + '/versions/' + encodeURIComponent(ref.version), {}, token);
@@ -155,19 +159,20 @@ export function createConversationWorkspace(options) {
       }
     }
   }
-  function showPanel(...nodes){
+  function renderPanel(nodes, heading){
     ++panelRequest;
     const fromNote=panel.dataset.resultOrigin==='notes';
     const back=button('Close details',()=>fromNote?options.onClose():closePanel());
-    if(!cardPane){panel.replaceChildren(back,...nodes);return;}
+    if(!cardPane){panel.replaceChildren(back,...(heading?[heading]:[]),...nodes);return;}
     if(!panel.firstChild&&!panelOpener&&detail.contains(document.activeElement))panelOpener=document.activeElement;
     back.innerHTML=icon('left',16);back.append(fromNote?'Back to note':'Back to discussion');
     const header=element('header');header.append(back);
     const body=element('div');body.className='discussion-inspection-body';body.append(...nodes);
-    panel.replaceChildren(header,body);
+    panel.replaceChildren(header,...(heading?[heading]:[]),body);
     detail.inert=true;
     back.focus({preventScroll:true});
   }
+  const showPanel=(...nodes)=>renderPanel(nodes);
   panel.addEventListener('keydown',event=>{
     if(!cardPane||event.key!=='Escape'||event.isComposing||event.keyCode===229)return;
     event.preventDefault();event.stopPropagation();
@@ -179,15 +184,17 @@ export function createConversationWorkspace(options) {
     if (activePanel === panelRequest) { status.textContent = ''; closePanel({ toComposer: true }); }
   }
   async function sourceView(ref,back,opener=document.activeElement) {
-    const ticket=++panelRequest;
+    const ticket=++panelRequest, token=serial;
     let old,current;
-    try{({saved:old,current}=await readSnapshot(ref));}
+    try{({saved:old,current}=await readSnapshot(ref,token));}
     catch(error){
-      if(ticket!==panelRequest)return;
+      if(ticket!==panelRequest||!live(token))return;
       if(error.status!==404 && error.code!=='not_found')throw error;
     }
-    const verified = !old || !ref.source_hash || options.capabilities?.exact_record_versions !== true || await digest(JSON.stringify(old)) === ref.source_hash;
-    if(ticket!==panelRequest)return;
+    const checkHash = ref.source_hash && (options.capabilities?.exact_record_versions === true || ref.range_codepoints);
+    const verified = !old || old.id === ref.record_id && old.version === ref.version
+      && (!checkHash || await digest(JSON.stringify(old)) === ref.source_hash);
+    if(ticket!==panelRequest||!live(token))return;
     if(cardPane&&!panel.firstChild&&detail.contains(opener))panelOpener=opener;
     if (!verified) {
       showPanel(element('h3', 'Source · version ' + ref.version), element('p', 'This saved source no longer matches the citation.'));
@@ -195,13 +202,32 @@ export function createConversationWorkspace(options) {
     }
     const layer=ref.coordinate||(old&&coordinate(old));
     const text = layerText(old, layer);
+    const heading = element('div');
+    heading.className = 'discussion-source-heading';
+    const label = element('small',layer==='derived_transcript'?'Derived transcript':'Original text');
+    if (Number.isFinite(Date.parse(old?.captured_at))) {
+      const time = element('time',new Date(old.captured_at).toLocaleDateString([], {year:'numeric',month:'short',day:'numeric'}));
+      time.dateTime = old.captured_at;
+      label.append(' · ',time);
+    }
+    heading.append(element('h3','Source · version '+ref.version),label);
+    const body = element('p');
+    body.className = 'discussion-source-text';
+    const offset = typeof text === 'string' ? citationPassageOffset(text,ref) : -1;
+    let mark;
+    if (offset >= 0) {
+      mark = element('mark', ref.quote);
+      body.append(text.slice(0,offset),mark,text.slice(offset+ref.quote.length));
+    } else body.textContent = text ?? 'This source layer is unavailable.';
     const actions = [];
     if (cardPane && options.capabilities?.note_edit_proposals === true && chat?.selectedAgent().id === 'tormie' && layer === 'original_text' && current?.version === ref.version && text?.trim()) {
       actions.push(button('Draft note update', () => beginNoteUpdateDraft({
         ...exact(ref), ...(ref.source_hash ? { source_hash: ref.source_hash } : {}), coordinate: layer, quote: text,
       })));
     }
-    showPanel(element('h3','Source · version '+ref.version),element('small',layer==='derived_transcript'?'Derived transcript':'Original text'),element('p',text??'This source layer is unavailable.'),...actions,...(back?[button('Back',back)]:[]));
+    renderPanel([body,...actions,...(back?[button('Back',back)]:[])],heading);
+    const scroller = mark?.closest('.discussion-inspection-body');
+    if (scroller) scroller.scrollTop += mark.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16;
   }
   async function reviewNoteEdit(message, opener) {
     const ticket = ++panelRequest;

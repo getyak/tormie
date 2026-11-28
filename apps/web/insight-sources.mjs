@@ -1,14 +1,19 @@
-import { normalizeCitation, citationKey } from './card-citations.mjs';
+import { normalizeCitation, citationKey, citationPassage } from './card-citations.mjs';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
-const excerpt = value => typeof value === 'string' ? [...value].slice(0, 16000).join('') : undefined;
 
 function source(value, detail = value) {
   const ref = normalizeCitation(value);
   if (!ref) return null;
-  const raw = detail?.quote ?? detail?.text ?? detail?.preview, quote = excerpt(raw);
-  const quote_truncated = detail?.quote_truncated === true || detail?.text_truncated === true || (detail?.preview !== undefined && detail?.text_truncated !== false) || typeof raw === 'string' && [...raw].length > 16000;
-  return { ...ref, ...(quote !== undefined ? { quote, quote_truncated } : {}), ...(typeof detail?.captured_at === 'string' ? { captured_at: detail.captured_at } : {}) };
+  const raw = detail?.quote ?? detail?.text ?? detail?.preview;
+  const points = typeof raw === 'string' ? [...raw] : null;
+  const quote = points?.length > 16000 ? points.slice(0, 16000).join('') : typeof raw === 'string' ? raw : undefined;
+  const quote_truncated = detail?.quote_truncated === true || detail?.text_truncated === true || (detail?.preview !== undefined && detail?.text_truncated !== false) || points?.length > 16000;
+  const passage = citationPassage({ ...ref, quote: raw, range_codepoints: detail?.range_codepoints });
+  const range = passage?.range_codepoints;
+  return { ...ref, ...(quote !== undefined ? { quote, quote_truncated } : {}),
+    ...(range ? { range_codepoints: [range[0], Math.min(range[1], range[0] + 16000)] } : {}),
+    ...(typeof detail?.captured_at === 'string' ? { captured_at: detail.captured_at } : {}) };
 }
 
 function toolData(value) {
@@ -32,8 +37,15 @@ export function collectInspectedSources(sources = [], receipts = []) {
     const key = citationKey(item), previous = admitted.get(key);
     if (conflicts.has(key)) return;
     if (previous?.source_hash && item.source_hash && previous.source_hash !== item.source_hash) { admitted.delete(key); conflicts.add(key); return; }
-    const keepQuote = previous?.quote !== undefined && (item.quote === undefined || !previous.quote_truncated && item.quote_truncated || previous.quote.length > item.quote.length);
-    admitted.set(key, { ...previous, ...item, ...(keepQuote ? {quote:previous.quote,quote_truncated:previous.quote_truncated} : {}) });
+    const located = !!item.range_codepoints, previousLocated = !!previous?.range_codepoints;
+    const keepQuote = previousLocated && !located || located === previousLocated && previous?.quote !== undefined
+      && (item.quote === undefined || !previous.quote_truncated && item.quote_truncated || previous.quote.length > item.quote.length);
+    const selected = keepQuote ? previous : item;
+    const merged = { ...previous, ...item, quote: selected.quote, quote_truncated: selected.quote_truncated };
+    if (selected.range_codepoints) merged.range_codepoints = selected.range_codepoints;
+    else delete merged.range_codepoints;
+    if (selected.quote === undefined) { delete merged.quote; delete merged.quote_truncated; }
+    admitted.set(key, merged);
   };
   for (const item of Array.isArray(sources) ? sources : []) admit(item, item);
   for (const receipt of Array.isArray(receipts) ? receipts : []) {

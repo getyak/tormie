@@ -418,6 +418,11 @@
 .card-discussion-pane .discussion-inspection-body h3+small { display: block; color: #566456; }
 .card-discussion-pane .discussion-inspection-body p { font-size: var(--writing-size,15px); line-height: var(--writing-leading,1.65); }
 .card-discussion-pane .discussion-inspection-body button { max-width: 100%; overflow-wrap: anywhere; margin: 4px; }
+.card-discussion-pane .discussion-source-heading { padding: 14px 16px 10px; border-bottom: 1px solid #e5e9e3; }
+.card-discussion-pane .discussion-source-heading h3 { margin: 0 0 4px; font-size: 18px; }
+.card-discussion-pane .discussion-source-heading small { color: #566456; }
+.discussion-source-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.discussion-source-text mark { background: #e5eee2; color: inherit; }
 .discussion-note-edit-comparison {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));

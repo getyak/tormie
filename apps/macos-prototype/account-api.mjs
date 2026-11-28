@@ -105,7 +105,7 @@ function validateCitationRead(body) {
       typeof args.record_id !== 'string' || !recordID.test(args.record_id) ||
       !Number.isSafeInteger(args.version) || args.version < 1 ||
       ref.record_id !== args.record_id || ref.version !== args.version ||
-      args.offset !== 0 || args.length !== 3000 ||
+      !Number.isSafeInteger(args.offset) || args.offset < 0 || args.offset > 1024 * 1024 || args.length !== 3000 ||
       (args.coordinate !== undefined && !['original_text', 'derived_transcript'].includes(args.coordinate)) ||
       (args.source_hash !== undefined && (typeof args.source_hash !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(args.source_hash)))) {
     throw fail('Choose one exact source to preview.');

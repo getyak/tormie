@@ -22,13 +22,18 @@ const acknowledgements=new Set([
  '你好！想聊点什么？','你好！我在。想聊点什么？',
 ].map(acknowledgementKey));
 function briefAcknowledgement(text){return typeof text==='string'&&text.length<=180&&acknowledgements.has(acknowledgementKey(text));}
-function quotedRefs(value,refs=[],depth=0){
+function quotedRefs(value,refs=[],depth=0,includeReadRange=false){
  if(depth>40)fail(400,'invalid_note_evidence','The note evidence is too deeply nested.');
- if(Array.isArray(value)){for(const item of value)quotedRefs(item,refs,depth+1);return refs;}
+ if(Array.isArray(value)){for(const item of value)quotedRefs(item,refs,depth+1,includeReadRange);return refs;}
  if(!object(value))return refs;
  const ref=object(value.ref)?value.ref:value;
- if(typeof ref.record_id==='string'&&Number.isSafeInteger(ref.version))refs.push({record_id:ref.record_id,version:ref.version,...(ref.source_hash?{source_hash:ref.source_hash}:{}),...(ref.coordinate?{coordinate:ref.coordinate}:{}),quote:typeof value.quote==='string'?value.quote:typeof value.text==='string'?value.text:typeof value.preview==='string'?value.preview:''});
- for(const [name,item]of Object.entries(value))if(name!=='ref'&&item&&typeof item==='object')quotedRefs(item,refs,depth+1);
+ if(typeof ref.record_id==='string'&&Number.isSafeInteger(ref.version)){
+  const quote=typeof value.quote==='string'?value.quote:typeof value.text==='string'?value.text:typeof value.preview==='string'?value.preview:'';
+  const range=includeReadRange&&value.text===quote&&quote?value.range_codepoints:undefined;
+  refs.push({record_id:ref.record_id,version:ref.version,...(ref.source_hash?{source_hash:ref.source_hash}:{}),...(ref.coordinate?{coordinate:ref.coordinate}:{}),quote,
+   ...(range===undefined?{}:{range_codepoints:range})});
+ }
+ for(const [name,item]of Object.entries(value))if(name!=='ref'&&item&&typeof item==='object')quotedRefs(item,refs,depth+1,includeReadRange);
  return refs;
 }
 function prefix(value,budget){let result='',used=0;for(const char of value){const size=Buffer.byteLength(char);if(used+size>budget)break;result+=char;used+=size;}return result;}
@@ -61,7 +66,7 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
   cardTools.validateEvidence(user,input.agent_id||'tormie',input.card_tool_grant,{arguments:request.arguments,result:request.result});
   retrieved=true;
   if(input.note_research && candidates.has(request.tool))continue;
-  const current=quotedRefs(request.result);refs.push(...current);currentSources+=current.length;
+  const current=quotedRefs(request.result,[],0,request.tool==='tormie_notes_read');refs.push(...current);currentSources+=current.length;
  }
  const chosenEditSource = input.note_edit_target_admitted === true
   && refs.some(ref => sameNoteEditTarget(input.note_edit_target, ref) && ref.source_hash === input.note_edit_target.source_hash);
@@ -69,16 +74,25 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
   return {text:retrieved?"I couldn't verify supporting notes for this search. Try another date or wording.":"I couldn't look up notes for this search. Try again or check Tormie's note access.",
     sources:[],receipt:{state:retrieved?'empty':'unavailable',checked_sources:0,included_sources:0,omitted_sources:0,truncated_quotes:0,retrieved}};
  const unique=new Map();
- for(const ref of refs){const old=unique.get(key(ref));if(!old||ref.quote.length>old.quote.length)unique.set(key(ref),ref);}
+ for(const ref of refs){
+  const old=unique.get(key(ref));
+  const located=ref.range_codepoints!==undefined, oldLocated=old?.range_codepoints!==undefined;
+  if(!old||(located&&!oldLocated)||(located===oldLocated&&ref.quote.length>old.quote.length))unique.set(key(ref),ref);
+ }
  if(unique.size>100)fail(413,'note_evidence_limit','This answer reached its source budget. Narrow the question.');
  const validated=[];
  for(const ref of unique.values()){
-  const checked=store.validateSources(user,[ref])[0];
+  const checked=store.validateSources(user,[ref],{includeInspectedRange:true})[0];
   if(ref.source_hash&&checked.source_hash!==ref.source_hash)fail(409,'source_hash_mismatch','The inspected note version could not be verified.');
   validated.push({...checked,quote:ref.quote});
  }
  let quoteBudget=12000,truncatedQuotes=0;
- const sources=validated.slice(0,20).map(ref=>{const quote=prefix(ref.quote,Math.min(2000,quoteBudget));if(quote!==ref.quote)truncatedQuotes++;quoteBudget-=Buffer.byteLength(quote);return {...ref,quote};});
+ const sources=validated.slice(0,20).map(({range_codepoints:range,...ref})=>{
+  const quote=prefix(ref.quote,Math.min(2000,quoteBudget));
+  if(quote!==ref.quote)truncatedQuotes++;
+  quoteBudget-=Buffer.byteLength(quote);
+  return {...ref,quote,...(range&&quote?{range_codepoints:[range[0],range[0]+[...quote].length]}:{})};
+ });
  const receipt={state:sources.length?'verified_sources':metadataResults?'verified_metadata':retrieved?'empty':'unavailable',checked_sources:validated.length,included_sources:sources.length,omitted_sources:Math.max(0,validated.length-sources.length),truncated_quotes:truncatedQuotes,retrieved,...(metadataResults?{metadata_results:metadataResults}:{})};
  const setupReceipts=input.tools_authorized===true?input.tool_state?.setup_receipts:[];
  if(setupReceipts?.length){

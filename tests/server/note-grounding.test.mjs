@@ -55,6 +55,28 @@ test('tool evidence keeps only admitted excerpts and revoked permissions withhol
  f.cardTools.save(f.user,'tormie',{expected_generation:1,enabled:false,tools:[],scope:{kind:'selected',refs}},'revoke');
  assert.throws(()=>prepareGroundedReply({...f,input,text:'A stale answer.'}),e=>e.code==='tool_permission_changed'||e.code==='card_tool_denied');
 });
+test('grounded note reads retain the exact repeated passage coordinate within the citation byte budget',async t=>{
+ const f=fixture(t),passage='段🧪'.repeat(500),lead=passage+'\n间隔\n';
+ const note=f.store.createRecord(f.user,{text:lead+passage+'\n未读',captured_at:'2026-09-02T00:00:00Z'},'note');
+ const refs=[{record_id:note.id,version:1}];
+ const grant=f.cardTools.save(f.user,'tormie',{expected_generation:0,enabled:true,tools:['tormie_notes_read'],scope:{kind:'selected',refs}},'grant');
+ const args={...refs[0],offset:[...lead].length,length:[...passage].length};
+ const result=await f.cardTools.invokeTool({user:f.user,agent:'tormie',name:'tormie_notes_read',arguments:args,frozen:grant});
+ const request={connection_id:CARD_CONNECTION_ID,tool:'tormie_notes_read',status:'complete',arguments:args,result};
+ const sources=f.store.validateSources(f.user,refs);
+ const input={note_grounding:true,note_research:true,agent_id:'tormie',sources,card_tool_grant:grant,tool_state:{requests:[request]}};
+ f.store.updateRecord(f.user,note.id,{expected_version:1,text:'这里是更新后的不同内容。'},'edit');
+ const [source]=prepareGroundedReply({...f,input,text:'Inspect the evidence.'}).sources;
+ assert.equal(source.captured_at,note.captured_at);
+ assert.equal(source.version,1);
+ assert.equal(source.range_codepoints[0],args.offset);
+ assert.equal(source.range_codepoints[1],args.offset+[...source.quote].length);
+ assert.equal(source.quote,[...(lead+passage)].slice(...source.range_codepoints).join(''));
+ assert.ok(Buffer.byteLength(source.quote)<=2000);
+ assert.ok(source.quote.length<passage.length);
+ request.result={...result,range_codepoints:result.range_codepoints.map(offset=>offset+1)};
+ assert.throws(()=>prepareGroundedReply({...f,input,text:'A mismatched location.'}),{code:'invalid_source_range'});
+});
 test('an empty successful search has an explicit empty-evidence response rather than invented history',t=>{
  const f=fixture(t),grant=f.cardTools.save(f.user,'tormie',{expected_generation:0,enabled:true,tools:['tormie_notes_search'],scope:{kind:'library'}},'grant');
  const input={note_grounding:true,agent_id:'tormie',sources:[],card_tool_grant:grant,tool_state:{requests:[{connection_id:CARD_CONNECTION_ID,tool:'tormie_notes_search',status:'complete',arguments:{query:'Synthetic absent term'},result:{items:[],next_cursor:null}}]}};
