@@ -92,7 +92,7 @@ export function createDesktopWorkspace(options) {
       inspector=createAgentWorkspace({root:mount,capabilities:options.capabilities,request,getIdentity,drafts,onOriginal:source=>open('records',{source}),onPreviousConversation:previousConversation,getSelectedAgent:()=>conversation.selectedAgent(),onConversation:async(id,agent)=>{await conversation.selectAgent(agent||{id});await closeInspector();}});
     }
     historyAbort?.abort();historyAbort=null;inspectorRoot?.querySelector('[data-agent-history]')?.remove();const settings=inspectorRoot?.querySelector('.agent-workspace');if(settings){settings.hidden=false;settings.inert=false;}
-    const opened=inspector;inspectorLayout();inspectorRoot?.querySelector('.agent-inspector-close')?.focus({preventScroll:true});await opened.open({agentID:detail.agentID||conversation.selectedAgent().id});
+    const opened=inspector;inspectorLayout();inspectorRoot?.querySelector('.agent-inspector-close')?.focus({preventScroll:true});await opened.open({agentID:detail.agentID||conversation.selectedAgent().id,tab:detail.tab,taskSource:detail.taskSource});
     if(token!==generation||expected!==owner||conversation!==controller||opened!==inspector)return;
     inspectorRoot?.querySelector('[data-inspect-agent][aria-pressed="true"]')?.focus({preventScroll:true});return inspector;
     }catch(error){if(token!==generation||expected!==owner||conversation!==controller)return;throw error;}

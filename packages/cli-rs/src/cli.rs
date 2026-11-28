@@ -45,6 +45,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum RootCommand {
+    /// Open an interactive terminal conversation with Tormie Agent.
+    #[command(visible_alias = "tui")]
+    Chat(crate::chat::ChatArgs),
     /// Sign in to Tormie, inspect the terminal grant, or revoke it.
     Auth {
         #[command(subcommand)]
@@ -102,18 +105,27 @@ enum NativeAuthCommand {
         token_stdout: bool,
     },
     /// Report the saved native grant and expiration without exposing credentials.
-    Status,
+    Status {
+        #[arg(long, value_enum, default_value = "read")]
+        access: mac_account::Access,
+    },
     /// Cancel a pending sign-in or revoke this terminal's saved grant.
     Logout,
     /// Inspect an explicitly supplied session or a saved scoped grant.
     Session,
-    /// Link the verified Mac app account to a separate read-only grant.
+    /// Link the verified Mac app account to a read or Agent chat grant.
+    /// Chat can also use an interactive account session supplied via --token-stdin.
     Connect {
         #[arg(long)]
         app: Option<PathBuf>,
+        #[arg(long, value_enum, default_value = "read")]
+        access: mac_account::Access,
     },
     /// Revoke the linked Mac account grant without signing the app out.
-    Disconnect,
+    Disconnect {
+        #[arg(long, value_enum, default_value = "read")]
+        access: mac_account::Access,
+    },
 }
 
 impl NativeAuthCommand {
@@ -153,7 +165,10 @@ impl NativeAuthCommand {
                 let api = connection.connect(false)?;
                 output_with_notice(&api, Ok(api.session().clone()))
             }
-            Self::Status | Self::Logout
+            Self::Status {
+                access: mac_account::Access::Chat,
+            } => output(mac_account::status(connection, mac_account::Access::Chat)?),
+            Self::Status { .. } | Self::Logout
                 if connection.token_stdin || env::var_os("TORMIE_TOKEN").is_some() =>
             {
                 let api = connection.connect(false)?;
@@ -185,16 +200,18 @@ impl NativeAuthCommand {
                     )
                 }
             }
-            Self::Status => {
+            Self::Status { access } => {
                 if auth::has_saved_credentials()? {
                     output(auth::status(connection)?)
                 } else {
-                    output(mac_account::status(connection)?)
+                    output(mac_account::status(connection, access)?)
                 }
             }
             Self::Logout => output(auth::logout(connection)?),
-            Self::Connect { app } => output(mac_account::connect(connection, app.as_deref())?),
-            Self::Disconnect => output(mac_account::disconnect(connection)?),
+            Self::Connect { app, access } => {
+                output(mac_account::connect(connection, app.as_deref(), access)?)
+            }
+            Self::Disconnect { access } => output(mac_account::disconnect(connection, access)?),
         }
     }
 }
@@ -310,6 +327,11 @@ fn mcp_config() -> Result<(), Failure> {
 pub(crate) fn discovery() -> Value {
     let mut commands = knowledge::catalog();
     for (command, effect, scopes) in [
+        (
+            "chat",
+            "interactive_provider_run",
+            &["agent:run", "messages:write", "messages:read"][..],
+        ),
         ("notes create", "write", &["records:write"][..]),
         ("notes import", "preview_or_write", &["records:write"][..]),
         ("notes list", "read", &["records:read"][..]),
@@ -467,6 +489,7 @@ impl Cli {
             token_stdin: self.token_stdin,
         };
         match self.command {
+            Some(RootCommand::Chat(args)) => args.execute(connection, self.json),
             Some(RootCommand::Auth { command }) => command.execute(connection),
             Some(RootCommand::Notes { command }) => match command {
                 NoteCommand::Create(args) => args.execute(connection),

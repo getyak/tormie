@@ -3,6 +3,37 @@ import assert from 'node:assert/strict';
 import {WorkspaceDrafts} from '../../apps/web/workspace-drafts.mjs';
 import {WorkspaceDelivery} from '../../apps/web/workspace-delivery.mjs';
 
+for(const scenario of ['handoff','shared-card'])test(`offline delivery retains the exact ${scenario} intent`,async t=>{
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1},values=new Map();
+ const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{read:async key=>structuredClone(values.get(key)||null),save:async(key,value)=>values.set(key,structuredClone(value)),remove:async key=>values.delete(key)}});
+ const conversation=crypto.randomUUID(),agent=crypto.randomUUID(),target=crypto.randomUUID();
+ const anchor={record_id:crypto.randomUUID(),version:1,coordinate:'original_text'};
+ const body={text:'Continue with this evidence.',agent_id:agent,
+  ...(scenario==='handoff'?{conversation_id:conversation,reply_to_message_id:target,card_handoff:true}:
+   {card_context:{...anchor,reuse_across_agents:true}})};
+ let supported=false,dispatches=0;
+ const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,supportsTypedReplies:()=>true,request:async(path,{body:sent}={})=>{
+  if(path==='/config')return {capabilities:{typed_replies:true,card_handoff:supported}};
+  assert.equal(path,'/messages');dispatches++;
+  assert.deepEqual(scenario==='handoff'?sent.card_handoff:sent.card_context,scenario==='handoff'?true:body.card_context);
+  return {message:{...sent,conversation_id:conversation,user_id:identity.userId},
+   conversation:{id:conversation,user_id:identity.userId,agent_id:'tormie',kind:scenario==='handoff'?'main':'card',anchor},
+   run:{id:crypto.randomUUID(),conversation_id:conversation,agent_id:agent}};
+ }});
+ t.after(()=>delivery.dispose());
+ const item=await delivery.enqueueMessage({body});
+ if(scenario==='handoff'){
+  await delivery.flush();
+  assert.equal(dispatches,0);
+  assert.equal((await delivery.list())[0].body.card_handoff,true);
+  supported=true;
+  await delivery.retry(item.id);
+ }
+ await delivery.flush();
+ assert.equal(dispatches,1);
+ assert.deepEqual(await delivery.list(),[]);
+});
+
 test('selected feedback keeps post-ASR version and independent receipts through restart',async t=>{
  const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1},values=new Map(),calls=[],agents=[crypto.randomUUID(),crypto.randomUUID()];
  const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{read:async key=>structuredClone(values.get(key)||null),save:async(key,value)=>values.set(key,structuredClone(value)),remove:async key=>values.delete(key)}});

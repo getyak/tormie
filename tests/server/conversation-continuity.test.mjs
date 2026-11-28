@@ -92,6 +92,25 @@ test('shared greetings publish only after the complete reply passes grounding',t
  }
 });
 
+test('retry preserves the exact user turn after equal-sequence scheduled replies fill the recent page',t=>{
+ const f=fixture(t),conversation=f.agents.sharedConversation(f.user);
+ const original=f.store.createMessage(f.user,{conversation_id:conversation.id,text:'SYNTHETIC_EXACT_RETRY_PROMPT'},'retry-with-schedules');
+ const first=f.runs.insert(f.user,{kind:'conversation',message_id:original.id,conversation_id:conversation.id});
+ f.runs.cancel(f.user,first.id);
+ for(let index=0;index<21;index++){
+  const scheduled=f.runs.insert(f.user,{kind:'scheduled',conversation_id:conversation.id,task_id:randomUUID(),
+   task_title:'Synthetic scheduled activity',task_prompt:'Provide a brief synthetic reminder.'});
+  f.store.db.prepare("UPDATE runs SET status='running',lease=? WHERE id=?").run(randomUUID(),scheduled.id);
+  const row=f.runs.owned(f.user,scheduled.id);
+  f.runs.complete(row,JSON.parse(row.input),`Scheduled response ${index}.`,{});
+ }
+ const retry=f.runs.retry(f.user,first.id);
+ const row=f.runs.owned(f.user,retry.id);
+ const context=f.runs.context(row,JSON.parse(row.input));
+ assert.deepEqual(context.messages.at(-1),{role:'user',content:'SYNTHETIC_EXACT_RETRY_PROMPT'});
+ assert.ok(!context.optional_messages.includes(context.messages.at(-1)));
+});
+
 test('shared admission keeps later remote or cloud sends from overtaking an existing turn',t=>{
  const f=fixture(t),session=sha(f.store.issueSession(f.user).token),host=randomUUID(),local=randomUUID();
  f.hosts.registerHost(f.user,session,{host_id:host,name:'Synthetic Mac',agents:[{id:local,name:'Pi',kind:'pi',revision:1,enabled:true,ready:true,busy:false}]});
