@@ -3,7 +3,7 @@ import { fail, sha, validateID } from './store.mjs';
 import { normalizeTag } from './tags.mjs';
 import { recordTextLayer } from './record-text.mjs';
 import {evaluateNotes} from './note-eval.mjs';
-import { prepareCardQuery, matchCardLayer, cardExcerpt, conceptQuery, matchConceptLayer, rankCardMatch, noteFilterTerms } from './card-search.mjs';
+import { prepareCardQuery, matchCardLayer, cardExcerpt, conceptQuery, matchConceptLayer, rankCardMatch, noteFilterTerms, partialCardQueryTerms } from './card-search.mjs';
 import { flushNoteIndex, noteIndexMatch } from './note-index.mjs';
 import { cardMetadata, omitCardDetails } from './card-evidence.mjs';
 
@@ -275,18 +275,19 @@ export class CardTools {
     const excluded = { self: 0, duplicates: 0 };
     const relaxed = effectiveMode === 'hybrid' && !concept && plan.terms.length >= 2 &&
       (/[?？]/u.test(rawQuery) || plan.terms.length >= 5);
-    const partialPlan = { literal: plan.terms, segmented: false };
+    const partialTerms = relaxed ? partialCardQueryTerms(rawQuery, plan.terms) : [];
+    const partialPlan = { literal: partialTerms, segmented: false };
     const matchLayer = (text, tags) => {
       const lexical = effectiveMode === 'semantic' ? null : matchCardLayer(text, tags, plan, extra.any === true);
       const expanded = lexical ? null : matchConceptLayer(text, tags, concept);
       const partial = !lexical && !expanded && relaxed ? matchCardLayer(text, tags, partialPlan, true) : null;
-      const acceptable = partial?.matches.length >= 2 && partial.matches.length >= Math.ceil(plan.terms.length / 2);
+      const acceptable = partial?.matches.length >= 2 && partial.matches.length >= Math.ceil(partialTerms.length / 2);
       return rankCardMatch(lexical || expanded || (acceptable ? { ...partial, kind: 'partial', score: 1600 + partial.matches.length * 100 } : null), plan, text);
     };
     const lexicalBranches = effectiveMode === 'semantic' ? [] : [plan.literal, ...(plan.segmented ? [plan.terms] : [])];
     // A concept branch is an OR of candidate aliases. Exact matching of all
     // concept/entity groups runs against an individual frozen layer below.
-    if (relaxed) lexicalBranches.push(...plan.terms.map(term => [term]));
+    if (relaxed) lexicalBranches.push(...partialTerms.map(term => [term]));
     if (concept) lexicalBranches.push(...concept.groups[0].map(alias => [alias]));
     const useIndex = scope.kind === 'library' && !extra.any &&
       (!plan.fuzzy || !plan.terms.some(term => /^[a-z][a-z0-9_-]{3,63}$/u.test(term)));
