@@ -45,6 +45,7 @@ const routes = [
   ['GET', /^records$/, [...page, 'q', 'tag', 'match', 'captured_from', 'captured_before', 'sort', 'include_replies']],
   ['PUT', /^onboarding$/],
   ['GET', new RegExp(`^records/${uuid}$`, 'i')],
+  ['GET', new RegExp(`^records/${uuid}/versions/[0-9]+$`, 'i')],
   ['PATCH|DELETE', new RegExp(`^records/${uuid}$`, 'i')],
   ['POST', new RegExp(`^records/${uuid}/(?:feedback|transcript)$`, 'i')],
   ['GET', new RegExp(`^assets/${uuid}$`, 'i'), [], { binary: true }],

@@ -89,7 +89,9 @@ for(const engine of [chromium,webkit]){
   assert.equal(await source.getAttribute('title'),'Synthetic note for a separate discussion · v1');
   assert.equal(await pane.locator('.discussion-reply-availability').evaluate(node=>getComputedStyle(node).position),'absolute');
   await pane.locator('.conversation-status.discussion-sr-only').getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
+  const exactRead=page.waitForRequest(req=>req.method()==='GET'&&/\/api\/v1\/records\/[0-9a-f-]+\/versions\/1$/.test(new URL(req.url()).pathname));
   await source.click();
+  await exactRead;
   await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
   assert.equal(await message.isVisible(),false);
   if(evidence)await pane.screenshot({path:join(evidence,engine.name()+'-source.png')});

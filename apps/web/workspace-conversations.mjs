@@ -75,6 +75,21 @@ export function createConversationWorkspace(options) {
     const result=await request(path,{...opts,identity:owner,expectedOrigin:owner.origin,expectedGeneration:owner.generation,expectedUserID:owner.userId});
     assertLive(token);return result;
   }
+  async function readSnapshot(ref, token = serial) {
+    const path = '/records/' + encodeURIComponent(ref.record_id);
+    if (options.capabilities?.exact_record_versions !== true) {
+      const result = await call(path, {}, token);
+      return { saved: snapshot(result, ref.version), current: { version: result.record.version, coordinate: coordinate(result.record) } };
+    }
+    try {
+      const { record, current } = await call(path + '/versions/' + encodeURIComponent(ref.version), {}, token);
+      return { saved: record?.id === ref.record_id && record.version === ref.version ? record : null, current };
+    } catch (error) {
+      assertLive(token);
+      if (error.status === 404 && error.code === 'source_version_missing') return { saved: null };
+      throw error;
+    }
+  }
   const write=(path,method,body,key=crypto.randomUUID())=>call(path,{method,body,idempotencyKey:key});
   const remembered='conversation-last-selection';
   async function choose(row) {
@@ -160,7 +175,7 @@ export function createConversationWorkspace(options) {
   async function sourceView(ref,back,opener=document.activeElement) {
     const ticket=++panelRequest;
     let old;
-    try{old=snapshot(await call('/records/'+encodeURIComponent(ref.record_id)),ref.version);}
+    try{({saved:old}=await readSnapshot(ref));}
     catch(error){if(error.status!==404 && error.code!=='not_found')throw error;}
     if(cardPane&&ticket!==panelRequest)return;
     if(cardPane&&!panel.firstChild&&detail.contains(opener))panelOpener=opener;
@@ -303,9 +318,9 @@ export function createConversationWorkspace(options) {
       showPanel(result.source,loading);
     }
     const requestedPanel=panelRequest;
-    if(result&&!preview)void call('/records/'+row.record_id,{},token).then(data=>{
+    if(result&&!preview)void readSnapshot(row,token).then(({saved})=>{
       if(!live(token)||!panel.contains(result.source))return;
-      const saved=snapshot(data,row.version),original=layerText(saved,row.coordinate);
+      const original=layerText(saved,row.coordinate);
       if(original?.trim())result.source.querySelector('p').textContent=original.trim().slice(0,320);
     }).catch(()=>{});
     try{
@@ -526,12 +541,12 @@ export function createConversationWorkspace(options) {
     const ref=context?.anchor||card;
     if(ref){
       let original;
-      try{original=await call('/records/'+ref.record_id,{},token);}
+      try{original=await readSnapshot(ref,token);}
       catch(error){
         assertLive(token);
         if(!conversation || !(error.status===404||error.code==='not_found'))throw error;
       }
-      const snap=original&&snapshot(original,ref.version);
+      const snap=original?.saved;
       if(!snap || layerText(snap,ref.coordinate)===undefined){
         target.sourceUnavailable=true;tools.append(element('p','The discussion source is unavailable.'));
       }else{
@@ -547,7 +562,7 @@ export function createConversationWorkspace(options) {
           source.title=preview?preview+' · v'+ref.version:'View source · v'+ref.version;
           headerTools.prepend(source);
         }else tools.append(source);
-        if(original.record.version!==ref.version)tools.append(element('span','Based on an earlier version'),button('Discuss latest',()=>open({card:{record_id:ref.record_id,version:original.record.version,coordinate:coordinate(original.record)},agentID})));
+        if(original.current.version!==ref.version)tools.append(element('span','Based on an earlier version'),button('Discuss latest',()=>open({card:{record_id:ref.record_id,version:original.current.version,coordinate:original.current.coordinate},agentID})));
         try{
           const {work}=await call('/record-work?record_ids='+ref.record_id,{},token);
           for(const row of work.filter(row=>row.version===ref.version && row.agent_id===agentID &&

@@ -15,6 +15,11 @@ test('native adapter round-trips real service originals, metadata, versions, exa
  const text='  Exact original\n\n保留\u2028  ';const created=await request('/records','POST',{text,kind:'image',assets:[asset.id],meta});const id=created.record.id;
  await request('/records/'+id,'PATCH',{text:'An explicit later version',expected_version:1,tags:[]});
  const history=await request('/records/'+id);assert.equal(history.record.version,2);assert.equal(history.versions.find(v=>v.version===1).text,text);assert.deepEqual(history.versions.find(v=>v.version===1).meta,created.record.meta);
+ const exact=await request('/records/'+id+'/versions/1');
+ assert.deepEqual(exact.record,history.versions.find(v=>v.version===1));
+ assert.deepEqual(exact.current,{version:2,coordinate:'original_text'});
+ await assert.rejects(request('/records/'+id+'/versions/1','PATCH',{text:'Must remain immutable'}),{status:404});
+ await assert.rejects(request('/records/'+id+'/versions/1?owner=other'),{status:400});
  const citationRequest=(path,{method,body})=>handleAccountAPI({account,store:account.store,epoch:account.epoch,path,method,body});
  const citation=await readCitationSource(citationRequest,{record_id:id,version:1,coordinate:'original_text'});
  assert.equal(citation.text,text);

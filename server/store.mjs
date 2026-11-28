@@ -287,6 +287,13 @@ export class Store {
     const versions = this.db.prepare('SELECT snapshot FROM revisions WHERE record_id=? AND user_id=? ORDER BY version').all(id, user).map(row => parsed(row.snapshot));
     return { record, versions };
   }
+  getRecordVersion(user, id, version) {
+    if (!Number.isSafeInteger(version) || version < 1) fail(400, 'invalid_version', 'Choose a saved record version.');
+    const current = this.getCurrentRecord(user, id);
+    const revision = this.db.prepare('SELECT snapshot FROM revisions WHERE record_id=? AND user_id=? AND version=?').get(id, user, version);
+    if (!revision) fail(404, 'source_version_missing', 'The cited source version is unavailable.');
+    return { record: parsed(revision.snapshot), current };
+  }
   agentSourcePredicate(alias) {
     return this.library ? `NOT EXISTS(SELECT 1 FROM library_exclusions lx WHERE lx.user_id=${alias}.user_id AND lx.record_id=${alias}.id)` : '1';
   }

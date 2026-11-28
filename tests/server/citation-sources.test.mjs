@@ -185,3 +185,56 @@ test('HTTP citation metadata preserves source-bound conversation and sync scope 
  const sync=await request('/sync?cursor=0',['messages:read','records:read']);assert.equal(sync.status,200);
  assert.ok(sync.body.changes.some(change=>change.entity==='message'&&change.data.citation_sources?.[0]?.quote===original.text));
 });
+
+test('HTTP exact record versions preserve immutable sources and record read boundaries', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-exact-record-http-'));
+  const app = createApplication({ config: configuration({ TORMIE_DATA_DIR: directory }) });
+  const server = createServer(app.handle);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await app.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const root = `http://127.0.0.1:${server.address().port}/api/v1`;
+  const owner = app.store.createUser('exact-record-owner@synthetic.invalid', 'synthetic-password').id;
+  const peer = app.store.createUser('exact-record-peer@synthetic.invalid', 'synthetic-password').id;
+  const ownerToken = app.store.issueSession(owner).token;
+  const peerToken = app.store.issueSession(peer).token;
+  const readToken = app.store.issueSession(owner, { kind: 'api', scopes: ['records:read'] }).token;
+  const narrowToken = app.store.issueSession(owner, { kind: 'api', scopes: ['messages:read'] }).token;
+  const read = async (path, token) => {
+    const response = await fetch(root + path, { headers: { Authorization: 'Bearer ' + token } });
+    return { status: response.status, body: await response.json() };
+  };
+  const original = app.store.createRecord(owner, { text: 'Synthetic original words.' }, 'original');
+  app.store.updateRecord(owner, original.id, { text: 'Synthetic revised words.', expected_version: 1 }, 'update');
+  const expected = app.store.getRecord(owner, original.id).versions[0];
+  const recordPath = '/records/' + original.id;
+  const versionPath = recordPath + '/versions/1';
+
+  const result = await read(versionPath, ownerToken);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, { record: expected, current: { version: 2, coordinate: 'original_text' } });
+  assert.equal((await read(recordPath, ownerToken)).body.versions.length, 2);
+  assert.equal((await read(versionPath, readToken)).status, 200);
+  assert.equal((await read(versionPath, narrowToken)).status, 403);
+  assert.equal((await read(versionPath, peerToken)).status, 404);
+  assert.equal((await read(recordPath + '/versions/3', ownerToken)).status, 404);
+  assert.equal((await read(recordPath + '/versions/9007199254740992', ownerToken)).status, 400);
+
+  const audio = app.store.createRecord(owner, {
+    kind: 'audio', text: 'Synthetic transcript words.', meta: { source: 'ios', transcript: { derived: true } },
+  }, 'legacy-transcript');
+  const derived = await read('/records/' + audio.id + '/versions/1', ownerToken);
+  assert.equal(derived.status, 200);
+  assert.equal(derived.body.current.coordinate, 'derived_transcript');
+
+  const exclusion = app.library.propose(owner, { operation: 'exclude_source', target_id: original.id, expected_revision: 2 }, 'exclude');
+  app.library.confirm(owner, exclusion.id, 'confirm');
+  assert.equal((await read(versionPath, readToken)).status, 404);
+  assert.equal((await read(versionPath, ownerToken)).status, 200);
+  app.store.deleteRecord(owner, original.id, { expected_version: 2 }, 'trash');
+  assert.equal((await read(versionPath, ownerToken)).status, 404);
+});
