@@ -66,3 +66,33 @@ for(const scenario of ['removed target','edited target','preceding row removed']
  const memories=await page.evaluate(async()=>(await drafts.read('agent-space:tormie')).document.memory);
  if(scenario==='edited target'){assert.equal(memories[0].text,'Changed while source lookup pending');assert.deepEqual(memories[0].sources,[]);assert.deepEqual(memories[1].sources,[]);}else{assert.equal(memories.length,1);assert.equal(memories[0].id,'20000000-0000-4000-8000-000000000002');assert.equal(memories[0].sources.length,scenario==='preceding row removed'?1:0);}
 });
+
+test('profile opens while the directory is pending and loads schedules only on demand', async t => {
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  workspace.dispose();
+  calls.length=0;
+  const {createAgentWorkspace}=await import('/agent-workspace.mjs');
+  const realRequest=request;
+  const directory=new Promise(resolve=>window.releaseDirectory=resolve);
+  window.failTasks=true;
+  workspace=createAgentWorkspace({root:document.querySelector('#root'),getIdentity:()=>identity,drafts,
+   request:async(path,options)=>{
+    if(path==='/agents')await directory;
+    if(path.endsWith('/tasks')&&window.failTasks)throw new Error('Synthetic task error');
+    return realRequest(path,options);
+   }});
+  window.opening=workspace.open();
+ });
+ await page.getByRole('textbox',{name:'Soul',exact:true}).waitFor({timeout:1500});
+ assert.equal(await page.evaluate(()=>calls.some(call=>call.path.endsWith('/tasks'))),false);
+ await page.getByRole('textbox',{name:'Soul',exact:true}).fill('Synthetic draft before directory');
+ await page.evaluate(()=>releaseDirectory());
+ await page.getByRole('button',{name:'Inspect Synthetic Tormie · Available',exact:true}).waitFor();
+ assert.equal(await page.getByRole('textbox',{name:'Soul',exact:true}).inputValue(),'Synthetic draft before directory');
+ await page.getByRole('button',{name:'Tasks',exact:true}).click();
+ await page.getByText('Could not load scheduled tasks.',{exact:true}).waitFor();
+ await page.evaluate(()=>window.failTasks=false);
+ await page.getByRole('button',{name:'Retry tasks',exact:true}).click();
+ await page.getByRole('button',{name:'New task',exact:true}).waitFor();
+});

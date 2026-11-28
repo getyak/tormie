@@ -144,7 +144,7 @@ function mountDesktopApplication({root,host}){
   closeMore();
   const serial=++navigationSerial;if(!current())return;try{if(next!=='notes'&&next!=='tags')await capture.prepareClose();if(!current()||serial!==navigationSerial)return;const closed=await workspace.close();if(!closed||!current()||serial!==navigationSerial)return;trash.close();if(page==='library'&&next!=='library'){library.close();page='notes';}if(['notes','trash','library'].includes(next))page=next;
   renderPage();
-  if(next==='notes'){}else if(next==='library')library.open(detail);else if(next==='trash')await trash.open({root:pageRoot});else if(next==='local'){await host.onLocalWorkspace?.(detail);return;}else if(next==='recovery')await host.onRecovery?.();else if(next==='tags'){page='notes';tags.toggle();}else {await workspace.open(next,next==='conversation'&&host.source==='web'?{resumeRecent:recentConversation}:undefined);if(!current()||serial!==navigationSerial)return;}
+  if(next==='notes'){}else if(next==='library')library.open(detail);else if(next==='trash')await trash.open({root:pageRoot});else if(next==='local'){await host.onLocalWorkspace?.({...detail,isCurrent:()=>current()&&serial===navigationSerial});return;}else if(next==='recovery')await host.onRecovery?.();else if(next==='tags'){page='notes';tags.toggle();}else {await workspace.open(next,next==='conversation'&&host.source==='web'?{resumeRecent:recentConversation}:undefined);if(!current()||serial!==navigationSerial)return;}
   if(current()&&serial===navigationSerial){renderPage();renderNavigation();layout.dismiss();}
   }catch(error){if(current()&&serial===navigationSerial)throw error;}
  }
@@ -213,7 +213,12 @@ function mountDesktopApplication({root,host}){
   }
   const route=event.target.closest('[data-desktop-route]'),agent=event.target.closest('[data-desktop-agent]'),tag=event.target.closest('[data-action]');
   if(route){event.preventDefault();event.stopPropagation();closeMore(!!route.closest('.desktop-more'));const next=route.dataset.desktopRoute;if(next==='sidebar')layout.toggle();else void navigate(next).catch(report);}
-  else if(agent){event.preventDefault();event.stopPropagation();const contact=shortcuts().find(a=>a.id===agent.dataset.desktopAgent);if(contact?.local)void navigate('local',{agentID:contact.id}).catch(report);else if(contact)void open('agent',{agentID:contact.id});}
+  else if(agent){
+   event.preventDefault();event.stopPropagation();
+   const contact=shortcuts().find(a=>a.id===agent.dataset.desktopAgent);
+   if(contact?.local)void navigate('local',{agentID:contact.id,conversation:true}).catch(report);
+   else if(contact)void open('conversation',{shortcutAgent:contact});
+  }
   else if(tag&&tag.closest('.sidebar')){event.preventDefault();event.stopPropagation();if(tag.dataset.action==='select-tag')void tags.select(tag.dataset.tag);else if(tag.dataset.action==='tag-branch')tags.branch(tag.dataset.tag);else if(tag.dataset.action==='retry-tags')void tags.catalog();}
  };
  root.addEventListener('click',click,eventOptions);

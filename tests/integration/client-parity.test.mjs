@@ -322,7 +322,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     await mac.getByRole('button',{name:'Account workspace',exact:true}).click();
     await mac.locator('[data-desktop-application]').waitFor();
   });
-  await step('the signed-in Mac opens an owned local Agent profile before starting its local conversation',async()=>{
+  await step('the signed-in Mac opens an owned local Agent conversation directly and keeps details reachable',async()=>{
     const {account}=await mac.request.get(helperURL+'/api/account/status').then(response=>response.json());
     const headers={Origin:helperURL,'X-Tormie-Prototype':'1','X-Tormie-Workspace':account.workspaceKey,'X-Tormie-Epoch':String(account.generation)};
     await waitUntil(async()=>mac.request.get(helperURL+'/api/state',{headers}).then(response=>response.json()),state=>state.host?.connected===true,'Synthetic Pi connection');
@@ -336,14 +336,13 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     mac.on('request',observe);
     try {
       await shortcut.click();
-      const profile=mac.locator('.profile-header');
-      await profile.getByRole('heading',{name:'Synthetic local Pi',exact:true}).waitFor();
-      assert.equal(await mac.locator('[data-workspace-kind=conversation],.agent-chat').count(),0);
-      assert.equal(requests.some(path=>path===`/api/agents/${agentId}/chat`||path.startsWith('/api/shared/conversation')),false);
-      await profile.getByRole('button',{name:'Open local conversation',exact:true}).click();
       await mac.getByRole('textbox',{name:'Reply to Synthetic local Pi',exact:true}).waitFor();
+      const profile=mac.locator('.profile-header');
+      assert.equal(await profile.count(),0);
       assert.equal(requests.filter(path=>path===`/api/agents/${agentId}/chat`).length,1);
-      assert.equal(requests.some(path=>path.startsWith('/api/shared/conversation')),false);
+      assert.equal(requests.some(path=>path==='/api/shared/conversation'),false);
+      await mac.getByRole('button',{name:'Agent details',exact:true}).click();
+      await profile.getByRole('heading',{name:'Synthetic local Pi',exact:true}).waitFor();
     } finally {mac.off('request',observe);}
     await mac.getByRole('button',{name:'Account workspace',exact:true}).click();
     await mac.locator('[data-desktop-application]').waitFor();

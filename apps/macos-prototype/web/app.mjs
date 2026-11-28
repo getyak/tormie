@@ -689,7 +689,7 @@ function sidebar() {
   const contacts=app.state.agents.map(item=>{
     const work=app.state.runs.findLast(run=>run.agentId===item.id&&active(run));
     const subtitle=!item.enabled?'Paused':work?agentReadiness(item,localConnection(item,app.state),app.state.runs).text:item.kind==='tormie'?'Your account':'On this Mac';
-    return `<button id="sidebar-agent-${esc(item.id)}" class="agent-nav ${['profile','chat'].includes(app.page)&&item.id===app.selectedAgent?'selected':''} ${app.page==='records'&&activeRecipientIds().includes(item.id)?'recipient-current':''}" data-action="profile" data-id="${esc(item.id)}" aria-label="${esc(item.name)}" title="${esc(item.name)} · ${esc(subtitle)}"><span class="agent-nav-avatar">${localAgentPortrait(item)}</span><span class="agent-nav-copy"><span class="name">${esc(item.name)}</span><span class="agent-nav-caption agent-nav-state">${esc(subtitle)}</span></span><span class="local-glyph">${icon(item.kind==='tormie'?'agents':'laptop',13)}</span></button>`;
+    return `<button id="sidebar-agent-${esc(item.id)}" class="agent-nav ${['profile','chat'].includes(app.page)&&item.id===app.selectedAgent?'selected':''} ${app.page==='records'&&activeRecipientIds().includes(item.id)?'recipient-current':''}" data-action="${item.kind==='tormie'?(app.state.account?.status==='signed_in'?'open-tormie-conversation':'profile'):'agent-chat'}" data-id="${esc(item.id)}" aria-label="${esc(item.name)}" title="${esc(item.name)} · ${esc(subtitle)}"><span class="agent-nav-avatar">${localAgentPortrait(item)}</span><span class="agent-nav-copy"><span class="name">${esc(item.name)}</span><span class="agent-nav-caption agent-nav-state">${esc(subtitle)}</span></span><span class="local-glyph">${icon(item.kind==='tormie'?'agents':'laptop',13)}</span></button>`;
   }).join('');
   return desktopSidebar({navigation,contacts,addition:`<button id="sidebar-add-agent" class="agent-nav add-agent" data-action="add-agent" aria-label="Add an Agent" title="Add an Agent">${icon('plus',16)}<span>Add an Agent</span></button>`,footer:accountRow(app.state.account)});
 }
@@ -1024,11 +1024,17 @@ function inspectLocalAgent(id){
   render();
   const heading=$('.profile-header h1');heading?.setAttribute('tabindex','-1');heading?.focus({preventScroll:true});
 }
-async function openAgentChat(id,threadId=null){
+async function openAgentChat(id,threadId=null,{isCurrent=()=>true,onOpen}={}){
   const request=++chatNavigation,owner=cardOwner();
+  const current=()=>request===chatNavigation&&owner===cardOwner()&&isCurrent();
+  if(!onOpen&&sharedWorkspaceHost){
+    const closed=await sharedWorkspaceHost.close();
+    if(!closed||!current())return;
+  }
   const saved=threadId&&app.state.threads.find(item=>item.id===threadId&&item.direct&&item.agentId===id);
   const result=saved?{threadId:saved.id,state:app.state}:await api('agents/'+encodeURIComponent(id)+'/chat',{});
-  if(request!==chatNavigation||owner!==cardOwner())return;
+  if(!current())return;
+  onOpen?.();
   app.state=result.state;app.selectedAgent=id;app.selectedThread=result.threadId;app.page='chat';app.modal=null;app.hideInspector=true;app.newlyCreated=false;render();$('#reply')?.focus({preventScroll:true});
 }
 function directChatPage(){
@@ -1077,9 +1083,11 @@ function render() {
     const owner=cardOwner();
     if(commonDesktopOwner!==owner){commonDesktop?.dispose();commonDesktop=null;commonDesktopOwner=owner;}
     if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),onError:error=>toast(error.message),
-      onLocalWorkspace:({agentID}={})=>{
+      onLocalWorkspace:({agentID,conversation,isCurrent}={})=>{
         if(agentID&&!agent(agentID))throw new Error('This Agent is unavailable on this Mac.');
-        localDesktop=true;commonDesktop?.dispose();commonDesktop=null;
+        const enterLocalDesktop=()=>{localDesktop=true;commonDesktop?.dispose();commonDesktop=null;};
+        if(conversation)return openAgentChat(agentID,null,{isCurrent,onOpen:enterLocalDesktop});
+        enterLocalDesktop();
         if(agentID)inspectLocalAgent(agentID);else{app.page='agents';render();}
       },
       onSignOut:async()=>{await commonDesktop?.prepareClose();const result=await api('account/logout',{});await adoptWorkspace(result.account);}});
@@ -1558,6 +1566,7 @@ document.addEventListener('click', async event => {
     return;
   }
   const action = control.dataset.action,actionOwner=cardOwner();
+  if(['nav','account-workspace','open-tormie-conversation','open-directory-row'].includes(action))chatNavigation++;
   if(control.closest?.('#sidebar-more-menu'))closeSidebarMore();
   if(action==='resume-inline'){inlineEditor.resume(control.dataset.id);return;}
   if(['nav','profile','account'].includes(action)&&!(action==='nav'&&control.dataset.page==='tags'))sidebarLayout.dismiss();
@@ -1649,7 +1658,7 @@ document.addEventListener('click', async event => {
     if (action === 'nav' && ['conversation','account-agent'].includes(control.dataset.page)) {await openAccountWorkspace(control.dataset.page==='conversation'?'conversation':control.dataset.page==='account-agent'?'agent':'records');return;}
     if(action==='nav'&&control.dataset.page==='library'&&app.state.account?.capabilities?.unified_capabilities){await openUnifiedSettings();return;}
     if (action === 'nav') { await sharedWorkspaceHost?.close(); if (control.dataset.page === 'records') { tagNavigation.state.open=false; clearRecordFilter(); app.hideInspector = true; } app.page = control.dataset.page; app.modal = null; app.newlyCreated = false; render(); }
-    if(action==='open-tormie-conversation')await openAccountWorkspace('conversation',{agentID:'tormie'});
+    if(action==='open-tormie-conversation')await openAccountWorkspace('conversation',{shortcutAgent:{id:'tormie',name:'Tormie',location:'cloud'}});
     if(action==='agent-chat')await openAgentChat(control.dataset.id||app.selectedAgent);
     if(action==='connect-harness')startSetup(null,control.dataset.kind);
     if(action==='profile')inspectLocalAgent(control.dataset.id||app.selectedAgent);

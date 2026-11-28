@@ -271,3 +271,20 @@ test('reopening keeps the composer disabled while Agent discovery precedes retai
  assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).isDisabled(),false);
  assert.equal(await page.evaluate(()=>calls.some(call=>call.path==='/messages')),false);
 });
+
+test('cold Mac shortcut keeps sending disabled when the contact directory cannot confirm availability', async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  await desktop.close();
+  calls.length=0;
+  window.rosterGate=new Promise((resolve,reject)=>window.failShortcutRoster=reject);
+  window.directOpening=desktop.open('conversation',{shortcutAgent:roster[1]});
+ });
+ await page.waitForFunction(()=>window.rosterRequested);
+ await page.evaluate(async()=>{failShortcutRoster(new Error('Synthetic directory unavailable'));await directOpening;});
+ await page.getByRole('heading',{name:'With Pi',exact:true}).waitFor();
+ await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic words for Pi');
+ assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);
+ await page.getByText('This Mac Agent is not available to reply.',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>calls.some(call=>call.path.endsWith('/space'))),false);
+});
