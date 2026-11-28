@@ -73,6 +73,51 @@ test('background refresh leaves the retry and records of a failed continuation i
  assert.equal(feed.snapshot().records[0].id, 'first');
 });
 
+test('background refresh recovers loaded notes after a transient refresh failure', async () => {
+ let reads = 0;
+ const feed = new DesktopFeed({
+  getIdentity: () => owner,
+  read: async () => {
+   reads++;
+   if (reads === 2) throw Error('Notes temporarily unavailable');
+   if (reads === 3) throw Error('Notes are still unavailable');
+   return {records: [note('first', reads === 1 ? 1 : 2)]};
+  },
+ });
+ await feed.open();
+ await feed.refresh();
+ assert.equal(feed.snapshot().error, 'Notes temporarily unavailable');
+ assert.equal(feed.snapshot().records[0].version, 1);
+ await feed.refresh({background:true,afterCurrent:true});
+ assert.equal(reads, 3);
+ assert.equal(feed.snapshot().error, 'Notes temporarily unavailable');
+ assert.equal(feed.snapshot().records[0].version, 1);
+ await feed.refresh({background:true,afterCurrent:true});
+ assert.equal(reads, 4);
+ assert.equal(feed.snapshot().error, '');
+ assert.equal(feed.snapshot().records[0].version, 2);
+});
+
+test('background refresh leaves an unsuccessful first read available for explicit retry', async () => {
+ let reads = 0;
+ const feed = new DesktopFeed({
+  getIdentity: () => owner,
+  read: async () => {
+   if (++reads === 1) throw Error('First read unavailable');
+   return {records: [note('first')]};
+  },
+ });
+ await feed.open();
+ await feed.refresh({background:true,afterCurrent:true});
+ assert.equal(reads, 1);
+ assert.equal(feed.snapshot().error, 'First read unavailable');
+ assert.deepEqual(feed.snapshot().records, []);
+ await feed.refresh();
+ assert.equal(reads, 2);
+ assert.equal(feed.snapshot().error, '');
+ assert.equal(feed.snapshot().records[0].id, 'first');
+});
+
 test('clearing a long keyword search restores the loaded tag and date scope', async () => {
  const filters={tag:'#Trip',from:'2026-11-01T00:00:00.000Z',before:'2026-12-01T00:00:00.000Z'};
  const retainScope=desktopScopeKey({...filters,query:''});
