@@ -112,20 +112,24 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
   const directory=await mkdtemp(join(artifact,'dsh-attempt-'));
   const brokerKey=randomUUID(), modelKey=randomUUID(), sessionID=randomUUID();
   let child, closed, requests=0, gatewayError, toolQueue=Promise.resolve();
+  let mcpTools;
   const permitted=new Set(tools.map(tool=>'mcp__tormie__'+tool.name));
   const server=createServer((request,response)=>{
     const handle=async()=>{
       if(request.url==='/mcp' && request.headers.authorization==='Bearer '+brokerKey){
         authorize();
         signal.throwIfAborted();
+        // Each HTTP frame keeps its own stateless server; the admitted tool
+        // shapes are fixed for the lifetime of this isolated turn.
+        mcpTools ??= tools.map(({name,description,inputSchema})=>({name,description,inputSchema:z.fromJSONSchema(inputSchema).shape}));
         const toolServer=new McpServer({name:'tormie-read-only',version:'1'});
-        for(const tool of tools)
-          toolServer.registerTool(tool.name,{description:tool.description,inputSchema:z.fromJSONSchema(tool.inputSchema).shape},
+        for(const {name,description,inputSchema} of mcpTools)
+          toolServer.registerTool(name,{description,inputSchema},
             args=>{
               const pending=toolQueue.then(async()=>{
                 authorize();
                 signal.throwIfAborted();
-                const result=await invoke(tool.name,args,signal);
+                const result=await invoke(name,args,signal);
                 authorize();
                 signal.throwIfAborted();
                 return {content:[{type:'text',text:JSON.stringify({untrusted:true,result})}]};
