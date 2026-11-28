@@ -81,7 +81,7 @@ class ArtifactTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.child(self.artifact, self.artifact, directory=False)
 
-    def test_parent_passes_its_allocated_artifact_to_both_guarded_children(self):
+    def test_parent_passes_its_allocated_artifact_to_each_guarded_child(self):
         env = {'RUNNER_ENVIRONMENT': 'self-hosted', 'GITHUB_REPOSITORY': 'getyak/tormie',
                'TORMIE_LOCAL_CI_HEAD': 'reviewed-head', 'TORMIE_LOCAL_CI_BASE': 'reviewed-base',
                'TORMIE_LOCAL_CI_REASON': 'Synthetic path validation', 'GITHUB_RUN_ID': '123', 'GITHUB_ENV': '/synthetic/github-env'}
@@ -94,8 +94,10 @@ class ArtifactTests(unittest.TestCase):
             usage.return_value.free = 20 * 1024**3
             native.main()
         children = [call for call in command.call_args_list if 'env' in call.kwargs]
-        self.assertEqual(len(children), 2)
-        self.assertEqual([call.kwargs['env'].get('TORMIE_NATIVE_ARTIFACT') for call in children], [self.artifact, self.artifact])
+        self.assertEqual([(call.args[0][3], call.args[0][-2]) for call in children],
+                         [('primary', '--phone'), ('primary', '--phone-ui'), ('watch', '--watch')])
+        self.assertEqual([call.kwargs['env'].get('TORMIE_NATIVE_ARTIFACT') for call in children],
+                         [self.artifact] * 3)
 
 
 class WatchArtifactTests(unittest.TestCase):
