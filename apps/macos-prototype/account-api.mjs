@@ -1,17 +1,23 @@
 // Only explicit shared-workspace routes can cross the native credential boundary.
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const id = `(?:${uuid}|tormie)`;
+const recordID = new RegExp(`^${uuid}$`, 'i');
+const page = ['limit', 'cursor'];
+const imageSize = { size: value => ['480', '960', '1600'].includes(value) };
+const skillVersion = { version: value => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value)) };
 const routes = [
   ['GET', /^records\/share-stats$/],
   ['GET|PUT', /^privacy$/],
   ['GET|PATCH', /^library\/settings$/],
   ['POST', /^library\/(?:captures|search|recall|changes)$/],
-  ['GET', new RegExp(`^library/(?:entities/${uuid}|records/${uuid}/organization|changes/${uuid})$`, 'i')],
+  ['GET', new RegExp(`^library/entities/${uuid}$`, 'i'), page],
+  ['GET', new RegExp(`^library/(?:records/${uuid}/organization|changes/${uuid})$`, 'i')],
   ['POST', new RegExp(`^library/changes/${uuid}/confirm$`, 'i')],
   ['GET', /^capability-library$/],
   ['GET|PATCH', /^workspace-setup$/],
   ['GET|POST', /^skills$/],
-  ['GET|PATCH', new RegExp(`^skills/${uuid}$`, 'i')],
+  ['GET', new RegExp(`^skills/${uuid}$`, 'i'), ['version'], { values: skillVersion, error: 'Use an exact positive Skill version.' }],
+  ['PATCH', new RegExp(`^skills/${uuid}$`, 'i')],
   ['POST', new RegExp(`^skills/${uuid}/read$`, 'i')],
   ['GET', /^capability-migrations$/],
   ['POST', /^capability-migrations\/(?:skills|links)$/],
@@ -24,23 +30,31 @@ const routes = [
   ['GET', /^auth\/devices$/],
   ['POST', /^auth\/devices\/sign-out-others$/],
   ['DELETE', new RegExp(`^auth/devices/${uuid}$`, 'i')],
-  ['GET', /^(config|auth\/session|tags|sync|assets|conversation|conversation-agents|conversations|messages|agents|onboarding)$/],
+  ['GET', /^(config|auth\/session|tags|conversation|conversation-agents|agents|onboarding)$/],
+  ['GET', /^sync$/, page],
+  ['GET', /^assets$/, [...page, 'unattached']],
+  ['GET', /^conversations$/, [...page, 'q', 'view', 'archived', 'activity']],
+  ['GET', /^messages$/, [...page, 'conversation_id', 'around']],
   ['POST', /^(records|assets|messages|agent\/run|conversations|agents|auth\/email\/password|auth\/link\/native(?:\/complete)?|voice\/transcribe)$/],
-  ['GET', /^records\/trash$/],
+  ['GET', /^records\/trash$/, page],
   ['POST', new RegExp(`^records/${uuid}/restore$`, 'i')],
-  ['GET', /^record-work$/], ['GET', /^conversations\/card-context$/],
+  ['GET', /^record-work$/, ['record_ids']],
+  ['GET', /^conversations\/card-context$/, ['record_id', 'version', 'coordinate', 'agent_id', 'space_version', 'reuse_across_agents']],
   ['GET|PATCH', new RegExp(`^conversations/${uuid}(?:/context)?$`, 'i')],
   ['GET', new RegExp(`^messages/${uuid}/(?:inspection|memory)$`, 'i')],
-  ['GET', /^records$/], ['PUT', /^onboarding$/],
+  ['GET', /^records$/, [...page, 'q', 'tag', 'match', 'captured_from', 'captured_before', 'sort', 'include_replies']],
+  ['PUT', /^onboarding$/],
   ['GET', new RegExp(`^records/${uuid}$`, 'i')],
   ['PATCH|DELETE', new RegExp(`^records/${uuid}$`, 'i')],
   ['POST', new RegExp(`^records/${uuid}/(?:feedback|transcript)$`, 'i')],
-  ['GET', new RegExp(`^assets/${uuid}(?:/preview)?$`, 'i')],
+  ['GET', new RegExp(`^assets/${uuid}$`, 'i'), [], { binary: true }],
+  ['GET', new RegExp(`^assets/${uuid}/preview$`, 'i'), ['size'], { binary: true, values: imageSize, error: 'Choose a supported image preview size.' }],
   ['GET|POST', new RegExp(`^records/${uuid}/transcription$`, 'i')],
-  ['GET', new RegExp(`^assets/${uuid}/waveform$`, 'i')],
+  ['GET', new RegExp(`^assets/${uuid}/waveform$`, 'i'), ['start', 'end'], { checkQuery: validateWaveformRange }],
   ['PUT', new RegExp(`^messages/${uuid}/reaction$`, 'i')],
   ['GET', new RegExp(`^agents/${id}(?:/conversation)?$`, 'i')],
   ['GET|PATCH', new RegExp(`^agents/${id}/card-tools$`, 'i')],
+  ['POST', /^card-tools\/call$/, [], { checkBody: validateCitationRead }],
   ['GET', new RegExp(`^agents/${id}/connection-presets$`, 'i')],
   ['GET|POST', new RegExp(`^agents/${id}/connections$`, 'i')],
   ['DELETE', new RegExp(`^agents/${id}/connections/${uuid}$`, 'i')],
@@ -57,6 +71,39 @@ const routes = [
 ];
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 export const MAX_ACCOUNT_ASSET_BYTES = 32 * 1024 * 1024;
+
+function validateWaveformRange(params) {
+  if (!params.size) return;
+  const start = Number(params.get('start')), end = Number(params.get('end'));
+  if (!params.has('start') || !params.has('end') || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) {
+    throw fail('Choose a valid audio region.');
+  }
+}
+
+function onlyKeys(value, keys) {
+  return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => keys.includes(key));
+}
+
+// The shared citation viewer can read one version. The upstream tool route
+// also serves Agent tools and collection writes under other host policies.
+function validateCitationRead(body) {
+  const { name, arguments: args, scope } = body ?? {};
+  if (!onlyKeys(body, ['name', 'arguments', 'scope']) || name !== 'tormie_notes_read' ||
+      !onlyKeys(args, ['record_id', 'version', 'coordinate', 'source_hash', 'offset', 'length']) ||
+      !onlyKeys(scope, ['kind', 'refs']) || scope.kind !== 'selected' ||
+      !Array.isArray(scope.refs) || scope.refs.length !== 1) throw fail('Choose one exact source to preview.');
+  const [ref] = scope.refs;
+  if (!onlyKeys(ref, ['record_id', 'version']) ||
+      typeof args.record_id !== 'string' || !recordID.test(args.record_id) ||
+      !Number.isSafeInteger(args.version) || args.version < 1 ||
+      ref.record_id !== args.record_id || ref.version !== args.version ||
+      args.offset !== 0 || args.length !== 3000 ||
+      (args.coordinate !== undefined && !['original_text', 'derived_transcript'].includes(args.coordinate)) ||
+      (args.source_hash !== undefined && (typeof args.source_hash !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(args.source_hash)))) {
+    throw fail('Choose one exact source to preview.');
+  }
+}
+
 export async function handleAccountAPI({ account, store, epoch, path, method = 'GET', body, headers = {} }) {
   const session = account.session;
   const pinned = () => session && account.session === session && account.current(epoch, store) && account.store === store;
@@ -66,22 +113,17 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
   const separator = path.indexOf('?');
   const pathname = separator < 0 ? path : path.slice(0, separator);
   const query = separator < 0 ? '' : path.slice(separator + 1);
-  if (!routes.some(([methods, expression]) => methods.split('|').includes(method) && expression.test(pathname))) throw fail('This shared account route is unavailable.', 404);
+  const route = routes.find(([methods, expression]) => methods.split('|').includes(method) && expression.test(pathname));
+  if (!route) throw fail('This shared account route is unavailable.', 404);
+  const [, , allowedQuery = [], policy = {}] = route;
   const params = new URLSearchParams(query), seen = new Set();
-  const imagePreview=new RegExp(`^assets/${uuid}/preview$`,'i').test(pathname);
-  const exactSkill=new RegExp(`^skills/${uuid}$`,'i').test(pathname);
-  const contextParams=imagePreview?['size']:pathname==='conversations/card-context'?['record_id','version','coordinate','space_version']:pathname==='conversations'?['view','archived','activity']:pathname==='record-work'?['record_ids']:pathname==='records'&&method==='GET'?['match','captured_from','captured_before','sort']:exactSkill?['version']:[];
-  for (const [name] of params) {
-    if(imagePreview&&name!=='size')throw fail('This image preview query is unavailable.');
-    if (![...contextParams,'limit','cursor','q','tag','conversation_id','agent_id','before','after','unattached','start','end'].includes(name) || seen.has(name)) throw fail('This account query is unavailable.');
+  for (const [name, value] of params) {
+    if (!allowedQuery.includes(name) || seen.has(name)) throw fail('This account query is unavailable.');
+    const validate = policy.values?.[name];
+    if (validate && !validate(value)) throw fail(policy.error);
     seen.add(name);
   }
-  if(imagePreview&&params.has('size')&&!['480','960','1600'].includes(params.get('size')))throw fail('Choose a supported image preview size.');
-  if(exactSkill&&params.has('version')&&(!/^[1-9]\d*$/.test(params.get('version'))||!Number.isSafeInteger(Number(params.get('version')))))throw fail('Use an exact positive Skill version.');
-  if(params.has('start')||params.has('end')){
-    const start=Number(params.get('start')),end=Number(params.get('end'));
-    if(!pathname.endsWith('/waveform')||!params.has('start')||!params.has('end')||!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start)throw fail('Choose a valid audio region.');
-  }
+  policy.checkQuery?.(params);
   path = pathname + (params.size ? '?' + params.toString() : '');
   const safeHeaders = Object.fromEntries(Object.entries(headers).map(([key,value])=>[key.toLowerCase(),value]));
   for (const name of ['authorization','x-tormie-user-id']) if (safeHeaders[name] !== undefined) throw fail('Account authority cannot be supplied by this request.');
@@ -100,7 +142,8 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
     for (const name of ['user_id','owner','account_id','access_token','token','origin']) if (Object.hasOwn(body,name)) throw fail('Account authority cannot be overridden.');
     if (Buffer.byteLength(JSON.stringify(body)) > 2 * 1024 * 1024) throw fail('This account request is too large.', 413);
   }
-  if (new RegExp(`^assets/${uuid}(?:/preview)?$`, 'i').test(pathname) && method === 'GET') options.binary = true;
+  policy.checkBody?.(body);
+  if (policy.binary) options.binary = true;
   const result = await account.signedInRequest(path, options, epoch);
   if (!pinned()) throw fail('The account changed before this request finished.', 409);
   if (pathname === 'auth/link/native/complete') {
