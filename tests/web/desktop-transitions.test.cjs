@@ -347,14 +347,15 @@ for(const engine of [chromium,webkit]){
   tasksResponse.release();
   const editor=page.locator('[data-task]');
   await editor.getByRole('heading',{name:'New paused task',exact:true}).waitFor();
+  const mode=editor.getByRole('combobox');
   assert.equal(await editor.getByText('Transcript · version 7',{exact:true}).count(),1);
-  assert.equal(await editor.getByLabel('When to run',{exact:true}).inputValue(),'watch');
+  assert.equal(await mode.inputValue(),'watch');
   await editor.getByLabel('Task title',{exact:true}).fill('Synthetic existing draft');
-  await editor.getByLabel('When to run',{exact:true}).selectOption('exact');
+  await mode.selectOption('exact');
   await page.evaluate(taskSource=>window.workspace.open('agent',{tab:'tasks',taskSource}),{...source,version:8});
   await page.getByText('Finish the existing task draft before starting a new note watch.',{exact:true}).waitFor();
   assert.equal(await editor.getByLabel('Task title',{exact:true}).inputValue(),'Synthetic existing draft');
-  assert.equal(await editor.getByLabel('When to run',{exact:true}).inputValue(),'exact');
+  assert.equal(await mode.inputValue(),'exact');
   assert.equal(await editor.getByText('Transcript · version 7',{exact:true}).count(),1);
   assert.equal(await editor.getByText('Transcript · version 8',{exact:true}).count(),0);
   await page.evaluate(async()=>{
