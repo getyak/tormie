@@ -115,3 +115,31 @@ test('the signed-in Mac sidebar opens the local thread and ignores a superseded 
  assert.equal(await page.locator('.profile-header').count(),0);
  assert.deepEqual(errors,[]);
 });
+
+for(const [name,engine] of [['chromium',chromium],['webkit',webkit]])test(name+': Add an Agent supersedes a pending local conversation',async t=>{
+ const {page,state,errors}=await fixture(t,engine);
+ const id=state.agents[0].id;
+ const thread={id:'synthetic-pending-direct',direct:true,recordId:null,recordVersion:null,agentId:id,agentRevision:1,messages:[]};
+ state.threads.push(thread);
+ let arrived,release;
+ const requested=new Promise(resolve=>{arrived=resolve;});
+ const pending=new Promise(resolve=>{release=resolve;});
+ t.after(()=>release());
+ await page.route('**/api/agents/*/chat',async route=>{
+  arrived();
+  await pending;
+  await route.fulfill({json:{threadId:thread.id,state}});
+ });
+ await page.locator('#sidebar-agent-one').click();
+ await requested;
+ await page.locator('#sidebar-add-agent').click();
+ const discovery=page.getByRole('dialog',{name:'Add an Agent',exact:true});
+ await discovery.waitFor();
+ const response=page.waitForResponse(reply=>new URL(reply.url()).pathname.endsWith('/agents/'+id+'/chat'));
+ release();
+ await (await response).finished();
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ assert.equal(await discovery.isVisible(),true);
+ assert.equal(await page.locator('.agent-chat').count(),0);
+ assert.deepEqual(errors,[]);
+});

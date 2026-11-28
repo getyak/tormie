@@ -282,6 +282,38 @@ for(const engine of [chromium,webkit]){
   assert.equal(await f.page.locator('[data-workspace-kind=settings]').count(),1,'newest navigation remains selected');
   await f.page.evaluate(()=>window.workspace.retire());
  });
+ test(`${engine.name()}: reopening Agent settings supersedes a close waiting for its draft`,async t=>{
+  const f=await fixture(t,engine,{entry:'/inspector-harness',before:async(page,identity)=>{
+   await page.route('**/inspector-harness',route=>route.fulfill({contentType:'text/html; charset=utf-8',body:harnessHTML(identity,{initial:'conversation'})}));
+  }});
+  const {page}=f;
+  await page.locator('body[data-harness-ready=true]').waitFor({state:'attached'});
+  await page.evaluate(async()=>{await window.workspace.open('agent');});
+  const inspector=page.locator('[data-agent-inspector]');
+  const name=inspector.getByRole('textbox',{name:'Name',exact:true});
+  await name.waitFor();
+  await page.evaluate(async()=>{
+   const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+   const save=WorkspaceDrafts.prototype.save;
+   const heldWrite=new Promise(resolve=>{window.releaseAgentSettingsWrite=resolve;});
+   WorkspaceDrafts.prototype.save=async function(key,value){
+    if(key==='agent-space:tormie'){window.agentSettingsWritePending=true;await heldWrite;}
+    return save.call(this,key,value);
+   };
+  });
+  await name.fill('Synthetic retained Agent name');
+  await page.waitForFunction(()=>window.agentSettingsWritePending);
+  await inspector.getByRole('button',{name:'Close Agent space',exact:true}).click();
+  await page.evaluate(async()=>{
+   const reopened=window.workspace.open('agent');
+   window.releaseAgentSettingsWrite();
+   await reopened;
+  });
+  assert.equal(await inspector.count(),1);
+  assert.equal(await name.inputValue(),'Synthetic retained Agent name');
+  await page.evaluate(()=>window.workspace.retire());
+ });
+
  test(`${engine.name()}: a departed Inspector ignores a late module failure`,async t=>{
   const held=gate(),release=gate();t.after(()=>release.release());
   const f=await fixture(t,engine,{entry:'/inspector-harness',before:async(page,identity)=>{
