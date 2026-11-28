@@ -614,32 +614,37 @@ export class Store {
   conversation(user, id) { const row = id ? this.db.prepare('SELECT * FROM conversations WHERE user_id=? AND id=?').get(user, id) : this.primaryConversation(user); if (!row) fail(404, 'not_found', 'Conversation not found.'); return row; }
   validateSources(user, sources = [], { includeInspectedRange = false } = {}) {
     if (!Array.isArray(sources) || sources.length > 20) fail(400, 'invalid_sources', 'Use at most 20 source references.');
-    return sources.map(source => {
-      this.requireAgentSource(user, source.record_id);
-      const record = this.getCurrentRecord(user, source.record_id);
-      const version = source.version || record.version;
-      const row = this.db.prepare('SELECT snapshot,hash FROM revisions WHERE user_id=? AND record_id=? AND version=?').get(user, record.id, version);
-      if (!row) fail(409, 'source_version_missing', 'The cited source version is unavailable.');
-      const original = parsed(row.snapshot);
-      const bodyDerived = original.meta?.text_layer === 'derived_transcript' || (original.meta?.source === 'ios' && original.kind === 'audio' && original.meta?.transcript?.derived && !original.meta?.text_layer);
-      const derived = bodyDerived || source.coordinate === 'derived_transcript';
-      const sourceText = derived && !bodyDerived ? original.meta?.transcript?.text : original.text;
-      const quote = source.quote ?? sourceText;
-      const range = includeInspectedRange ? source.range_codepoints : undefined;
-      if (typeof sourceText !== 'string' || typeof quote !== 'string' || (range === undefined && !sourceText.includes(quote))) fail(400, 'invalid_source_quote', 'A source quote must match the cited version.');
-      if (range !== undefined && !matchesSourceRange(sourceText, quote, range)) fail(409, 'invalid_source_range', 'The inspected passage does not match this saved version.');
-      const purpose = source.purpose || 'reference';
-      if (!['reference', 'attachment'].includes(purpose)) fail(400, 'invalid_source_purpose', 'Unknown source purpose.');
-      if (purpose === 'attachment' && !original.assets?.length) fail(400, 'invalid_attachment', 'An attachment needs an original media file.');
-      let viewingAsset;
-      const view = original.meta?.viewing_copy;
-      if (view?.derived === true && original.assets?.some(asset => asset.id === view.source_asset_id)) {
-        const {path, ...ownedView} = this.asset(user, view.asset_id); viewingAsset = ownedView;
-      }
-      return { ...(viewingAsset ? {viewing_asset: viewingAsset} : {}), record_id: record.id, version, quote, source_hash: row.hash, coordinate: derived ? 'derived_transcript' : 'original_text',
-        ...(range === undefined ? {} : { range_codepoints: range.slice(), captured_at: original.captured_at }),
-        kind: original.kind, purpose, ...(original.assets?.length ? { assets: original.assets.map(({path, ...asset}) => asset) } : {}) };
-    });
+    return sources.map(source => this.#validatedSource(user, source, includeInspectedRange).reference);
+  }
+  readAgentSourceRevision(user, recordID, version) {
+    return this.#validatedSource(user, { record_id: recordID, version, quote: '' }, false);
+  }
+  #validatedSource(user, source, includeInspectedRange) {
+    this.requireAgentSource(user, source.record_id);
+    const record = this.getCurrentRecord(user, source.record_id);
+    const version = source.version || record.version;
+    const row = this.db.prepare('SELECT snapshot,hash FROM revisions WHERE user_id=? AND record_id=? AND version=?').get(user, record.id, version);
+    if (!row) fail(409, 'source_version_missing', 'The cited source version is unavailable.');
+    const original = parsed(row.snapshot);
+    const bodyDerived = original.meta?.text_layer === 'derived_transcript' || (original.meta?.source === 'ios' && original.kind === 'audio' && original.meta?.transcript?.derived && !original.meta?.text_layer);
+    const derived = bodyDerived || source.coordinate === 'derived_transcript';
+    const sourceText = derived && !bodyDerived ? original.meta?.transcript?.text : original.text;
+    const quote = source.quote ?? sourceText;
+    const range = includeInspectedRange ? source.range_codepoints : undefined;
+    if (typeof sourceText !== 'string' || typeof quote !== 'string' || (range === undefined && !sourceText.includes(quote))) fail(400, 'invalid_source_quote', 'A source quote must match the cited version.');
+    if (range !== undefined && !matchesSourceRange(sourceText, quote, range)) fail(409, 'invalid_source_range', 'The inspected passage does not match this saved version.');
+    const purpose = source.purpose || 'reference';
+    if (!['reference', 'attachment'].includes(purpose)) fail(400, 'invalid_source_purpose', 'Unknown source purpose.');
+    if (purpose === 'attachment' && !original.assets?.length) fail(400, 'invalid_attachment', 'An attachment needs an original media file.');
+    let viewingAsset;
+    const view = original.meta?.viewing_copy;
+    if (view?.derived === true && original.assets?.some(asset => asset.id === view.source_asset_id)) {
+      const {path, ...ownedView} = this.asset(user, view.asset_id); viewingAsset = ownedView;
+    }
+    const reference = { ...(viewingAsset ? {viewing_asset: viewingAsset} : {}), record_id: record.id, version, quote, source_hash: row.hash, coordinate: derived ? 'derived_transcript' : 'original_text',
+      ...(range === undefined ? {} : { range_codepoints: range.slice(), captured_at: original.captured_at }),
+      kind: original.kind, purpose, ...(original.assets?.length ? { assets: original.assets.map(({path, ...asset}) => asset) } : {}) };
+    return { original, reference };
   }
   message(row) {
     if (!row) return null;

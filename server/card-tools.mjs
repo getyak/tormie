@@ -149,16 +149,14 @@ export class CardTools {
   resolve(user, value, scope) {
     const requested = reference(value);
     if (scope.kind === 'selected' && !scope.refs.some(item => recordIdentity(item) === recordIdentity(requested))) fail(403, 'card_out_of_scope', 'This exact card version is outside the granted scope.');
-    // validateSources checks current ownership/deletion and then the immutable
-    // revision. An edit preserves that revision; deletion never resurrects it.
-    const checked = this.store.validateSources(user, [{ record_id: requested.record_id, version: requested.version, quote: '' }])[0];
+    // The checked snapshot already has owned current-row and viewing-copy
+    // validation. Consume that immutable revision without reading it again.
+    const { original: record, reference: checked } = this.store.readAgentSourceRevision(user, requested.record_id, requested.version);
     if (requested.source_hash !== undefined && requested.source_hash !== checked.source_hash) fail(409, 'source_hash_mismatch', 'The source hash does not match this saved revision.');
     const grant = scope.kind === 'selected' && scope.refs.find(item => recordIdentity(item) === recordIdentity(requested));
     if (grant?.source_hash !== undefined && grant.source_hash !== checked.source_hash) fail(409, 'source_hash_mismatch', 'The granted source hash no longer matches.');
-    const row = this.store.db.prepare('SELECT snapshot,hash FROM revisions WHERE user_id=? AND record_id=? AND version=?').get(user, requested.record_id, requested.version);
-    if (!row) fail(409, 'source_version_missing', 'The cited source version is unavailable.');
-    const record = JSON.parse(row.snapshot), layer = recordTextLayer(record, requested.coordinate);
-    return { record, text: layer.text, ref: { record_id: requested.record_id, version: requested.version, source_hash: row.hash, coordinate: layer.coordinate }, coordinate: layer.coordinate };
+    const layer = recordTextLayer(record, requested.coordinate);
+    return { record, text: layer.text, ref: { record_id: requested.record_id, version: requested.version, source_hash: checked.source_hash, coordinate: layer.coordinate }, coordinate: layer.coordinate };
   }
   resolveMany(user, values, scope, options) {
     const resolved = referenceList(values, options).map(value => this.resolve(user, value, scope));

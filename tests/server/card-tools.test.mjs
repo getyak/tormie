@@ -75,6 +75,27 @@ test('exact reads preserve codepoint offsets, source hashes and derived coordina
   assert.equal(run('tormie_notes_read', ref(transcript)).coordinate, 'derived_transcript');
 });
 
+test('exact card reads reuse the owned revision selected for validation', t => {
+  const { store, user, add, run } = fixture(t);
+  const original = add('第一版原文。🧪');
+  store.updateRecord(user.id, original.id, { text: 'Second version.', expected_version: 1 }, 'later');
+  const prepare = store.db.prepare.bind(store.db);
+  let snapshotReads = 0;
+  store.db.prepare = sql => {
+    const statement = prepare(sql);
+    if (/^SELECT snapshot,\s*hash FROM revisions\b/u.test(sql)) {
+      const get = statement.get.bind(statement);
+      statement.get = (...args) => { snapshotReads++; return get(...args); };
+    }
+    return statement;
+  };
+  const scope = { kind: 'selected', refs: [ref(original)] };
+  const read = run('tormie_notes_read', ref(original), { scope });
+  assert.equal(read.text, original.text);
+  assert.equal(read.ref.version, 1);
+  assert.equal(snapshotReads, 1);
+});
+
 test('literal filters handle normalized multilingual terms, metacharacters and historical tags', t => {
   const { store, user, add, run } = fixture(t);
   const own = add('ＡＧＥＮＴ café 100%_ permission 原文', { tags: ['#Research/Agent'], kind: 'text' });
