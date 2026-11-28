@@ -1,13 +1,13 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {fixture} from './helpers/mac-surface.mjs';
 import {chromium,webkit} from 'playwright';
-test('Agent shortcuts inspect profiles and explicit local chat preserves separate drafts',async t=>{
+test('Agent shortcuts open local conversations directly and preserve separate drafts',async t=>{
  const {page,state,errors}=await fixture(t);for(const item of state.agents)Object.assign(item,{tools:[],skills:[],tags:[],workspaceLabel:'Synthetic',workspace:'/synthetic',routing:'manual'});const calls=[];
  await page.route('**/api/agents/*/chat',route=>{const id=new URL(route.request().url()).pathname.split('/')[3];calls.push(id);let thread=state.threads.find(x=>x.direct&&x.agentId===id);if(!thread){thread={id:'direct-'+id,direct:true,recordId:null,recordVersion:null,agentId:id,agentRevision:1,messages:[]};state.threads.push(thread);}return route.fulfill({json:{threadId:thread.id,state}});});
- await page.locator('#sidebar-agent-one').click();await page.getByRole('heading',{name:'Pi',exact:true}).waitFor();assert.deepEqual(calls,[]);await page.getByRole('button',{name:'Open local conversation',exact:true}).click();await page.getByRole('textbox',{name:'Reply to Pi',exact:true}).waitFor();assert.equal(await page.locator('.agent-chat').count(),1);assert.equal(state.runs.length,2);
+ await page.locator('#sidebar-agent-one').click();await page.getByRole('textbox',{name:'Reply to Pi',exact:true}).waitFor();assert.equal(await page.locator('.agent-chat').count(),1);assert.equal(state.runs.length,2);
  await page.locator('#reply').fill('An unsent thought for Pi');
- await page.locator('#sidebar-agent-two').click();await page.getByRole('button',{name:'Open local conversation',exact:true}).click();await page.getByRole('textbox',{name:'Reply to Review companion',exact:true}).waitFor();assert.equal(await page.locator('#reply').inputValue(),'');await page.locator('#reply').fill('A different draft');
- await page.locator('#sidebar-agent-one').click();await page.getByRole('button',{name:'Open local conversation',exact:true}).click();await page.getByRole('textbox',{name:'Reply to Pi',exact:true}).waitFor();assert.equal(await page.locator('#reply').inputValue(),'An unsent thought for Pi');assert.equal(state.runs.length,2);assert.deepEqual(errors,[]);assert.deepEqual(calls,['one','two','one']);
+ await page.locator('#sidebar-agent-two').click();await page.getByRole('textbox',{name:'Reply to Review companion',exact:true}).waitFor();assert.equal(await page.locator('#reply').inputValue(),'');await page.locator('#reply').fill('A different draft');
+ await page.locator('#sidebar-agent-one').click();await page.getByRole('textbox',{name:'Reply to Pi',exact:true}).waitFor();assert.equal(await page.locator('#reply').inputValue(),'An unsent thought for Pi');assert.equal(state.runs.length,2);assert.deepEqual(errors,[]);assert.deepEqual(calls,['one','two','one']);
  let sent=0;await page.route('**/api/threads/direct-one/messages',route=>{sent++;assert.equal(route.request().postDataJSON().text,'An unsent thought for Pi');return route.fulfill({json:{threadId:'direct-one',state}});});
  await page.locator('#reply').press('Meta+Enter');await page.waitForTimeout(100);assert.equal(sent,1,JSON.stringify({errors,toast:await page.locator('#toast').innerText(),disabled:await page.locator('[data-action=send-reply]').isDisabled()}));assert.equal(await page.locator('#reply').inputValue(),'');assert.equal(sent,1);
  await page.getByRole('button',{name:'Agent details',exact:true}).click();await page.getByRole('heading',{name:'Pi',exact:true}).waitFor();
@@ -71,7 +71,7 @@ for(const engine of [chromium,webkit])test(engine.name()+': an active local repl
  const {page,state,errors}=await fixture(t,engine);const thread={id:'direct-one',direct:true,agentId:'one',agentRevision:1,messages:[{id:'ask',role:'user',text:'How many notes?',at:'2026-11-14T09:23:00Z',runId:'local-working'},{id:'reply',role:'assistant',text:'',at:'2026-11-14T09:23:00Z',runId:'local-working'}]};
  state.threads.push(thread);state.runs.push({id:'local-working',threadId:thread.id,agentId:'one',status:'running',activity:[],artifacts:[]});
  await page.route('**/api/agents/one/chat',route=>route.fulfill({json:{threadId:thread.id,state}}));
- await page.locator('#sidebar-agent-one').click();await page.getByRole('button',{name:'Open local conversation',exact:true}).click();await page.locator('.agent-chat').waitFor();
+ await page.locator('#sidebar-agent-one').click();await page.locator('.agent-chat').waitFor();
  const input=page.getByRole('textbox',{name:'Reply to Pi',exact:true});assert.equal(await input.isEnabled(),true);
  await input.fill('Please also show the latest note.');let sent=0;
  await page.route('**/api/threads/direct-one/messages',route=>{sent++;assert.equal(route.request().postDataJSON().text,'Please also show the latest note.');return route.fulfill({json:{threadId:thread.id,state}});});
@@ -87,5 +87,59 @@ for(const engine of [chromium,webkit])test(engine.name()+': an active local repl
  if(process.env.TORMIE_CHAT_SCREENSHOT)await page.screenshot({path:process.env.TORMIE_CHAT_SCREENSHOT+'-desktop-'+engine.name()+'.png'});
  await page.setViewportSize({width:380,height:500});assert.equal(await input.isEnabled(),true);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  if(process.env.TORMIE_CHAT_SCREENSHOT)await page.screenshot({path:process.env.TORMIE_CHAT_SCREENSHOT+'-'+engine.name()+'.png'});
+ assert.deepEqual(errors,[]);
+});
+
+test('the signed-in Mac sidebar opens the local thread and ignores a superseded opening', async t=>{
+ const {page,state,errors}=await fixture(t,webkit,{signedIn:true,desktop:true});
+ const pi=page.locator('[data-desktop-agent="one"]');
+ let entered,release,returned;
+ const requested=new Promise(resolve=>entered=resolve);
+ const blocked=new Promise(resolve=>release=resolve);
+ const settled=new Promise(resolve=>returned=resolve);
+ const thread={id:'direct-one',direct:true,recordId:null,recordVersion:null,agentId:'one',agentRevision:1,messages:[]};
+ state.threads.push(thread);
+ let opened=0;
+ await page.route('**/api/agents/one/chat',async route=>{
+  if(++opened===1){entered();await blocked;}
+  await route.fulfill({json:{threadId:thread.id,state}});
+  returned();
+ });
+ await pi.click();
+ await requested;
+ await page.locator('#sidebar-nav-records').click();
+ release();await settled;
+ await pi.click();
+ await page.getByRole('textbox',{name:'Reply to Pi',exact:true}).waitFor();
+ assert.equal(opened,2);
+ assert.equal(await page.locator('.profile-header').count(),0);
+ assert.deepEqual(errors,[]);
+});
+
+for(const [name,engine] of [['chromium',chromium],['webkit',webkit]])test(name+': Add an Agent supersedes a pending local conversation',async t=>{
+ const {page,state,errors}=await fixture(t,engine);
+ const id=state.agents[0].id;
+ const thread={id:'synthetic-pending-direct',direct:true,recordId:null,recordVersion:null,agentId:id,agentRevision:1,messages:[]};
+ state.threads.push(thread);
+ let arrived,release;
+ const requested=new Promise(resolve=>{arrived=resolve;});
+ const pending=new Promise(resolve=>{release=resolve;});
+ t.after(()=>release());
+ await page.route('**/api/agents/*/chat',async route=>{
+  arrived();
+  await pending;
+  await route.fulfill({json:{threadId:thread.id,state}});
+ });
+ await page.locator('#sidebar-agent-one').click();
+ await requested;
+ await page.locator('#sidebar-add-agent').click();
+ const discovery=page.getByRole('dialog',{name:'Add an Agent',exact:true});
+ await discovery.waitFor();
+ const response=page.waitForResponse(reply=>new URL(reply.url()).pathname.endsWith('/agents/'+id+'/chat'));
+ release();
+ await (await response).finished();
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ assert.equal(await discovery.isVisible(),true);
+ assert.equal(await page.locator('.agent-chat').count(),0);
  assert.deepEqual(errors,[]);
 });
