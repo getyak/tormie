@@ -580,7 +580,10 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   const content=editing?inline.markup(note.id)+`<div class="record-media desktop-edit-originals" aria-label="Saved attachments">${mediaMarkup(note,true)}</div>`:
    `<div class="record-body note-markdown">${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${pendingMedia}${voiceRecordMarkup(note)}<div class="record-media">${readingMediaMarkup(note)}</div></div>
     ${hasDraft?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">Resume edit</button>':''}${libraryMarkup(note)}${workMarkup(note)}`;
-  return desktopCard({id:note.id,label:'Note from '+desktopTimestamp(stamp),classes:editing?'is-editing':'',attributes:outbox?'data-local-pending':'',
+  const canSwipe = !editing && !note.pendingSync && Number.isSafeInteger(note.version) && note.version > 0
+   && host.capabilities?.()?.focused_card_discussions === true;
+  const attributes = outbox ? 'data-local-pending' : canSwipe ? 'data-note-reference-swipe="' + note.version + '"' : '';
+  return desktopCard({id:note.id,label:'Note from '+desktopTimestamp(stamp),classes:editing?'is-editing':'',attributes,
    timestamp:stamp,stampLabel:desktopTimestamp(stamp),stampTitle:outbox?'Waiting for account sync':'Version '+note.version,badges,actions,content});
  }
  function readingPosition(){
@@ -737,6 +740,71 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   void openFilters('');
  };
  const click=event=>{const button=event.target.closest('[data-desktop-work],[data-desktop-library-note],[data-desktop-share],[data-desktop-menu],[data-desktop-discuss],[data-desktop-original],[data-record-tag]');if(!button||!current())return;event.preventDefault();event.stopPropagation();if(button.dataset.desktopWork){const selected=work.find(item=>item.run_id===button.dataset.desktopWork);if(selected){const note=record(selected.record_id),ref=note?.version===selected.version?source(note):null;onWork(structuredClone(selected),ref&&(!selected.coordinate||selected.coordinate===ref.coordinate)?ref:null);}return;}if(button.dataset.recordTag){void selectTag(button.dataset.recordTag);return;}const note=record(button.dataset.desktopShare||button.dataset.desktopMenu||button.dataset.desktopDiscuss||button.dataset.desktopOriginal||button.dataset.desktopLibraryNote);if(!note)return;if(button.hasAttribute('data-desktop-share'))return onShare(note);if(button.hasAttribute('data-desktop-library-note'))return onLibrary(note);if(button.hasAttribute('data-desktop-menu'))menu.open({anchor:button,record:{...note,pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canDeleteFromAccount:host.capabilities()?.record_trash===true}});else if(button.hasAttribute('data-desktop-discuss'))onDiscuss(source(note));else onOriginal(source(note));};
+
+ const referenceSwipeStart = '.card-record-header,.note-markdown > :is(p,h1,h2,h3,h4,h5,h6)';
+ const swipeEvents = new AbortController();
+ let swipe;
+ function clearReferenceSwipe() {
+  swipe?.hint?.remove();
+  swipe = null;
+ }
+ function referenceSwipeDistance(event, gesture) {
+  return { horizontal: (event.clientX - gesture.x) * gesture.direction, vertical: Math.abs(event.clientY - gesture.y) };
+ }
+ document.addEventListener('pointerdown', event => {
+  if (swipe && event.pointerType === 'touch' && event.pointerId !== swipe.id) clearReferenceSwipe();
+ }, { capture: true, signal: swipeEvents.signal });
+ list.addEventListener('pointerdown', event => {
+  if (event.pointerType !== 'touch') return;
+  if (swipe) clearReferenceSwipe();
+  if (!event.isPrimary || !current() || getSelection()?.isCollapsed === false) return;
+  const target = event.target;
+  if (!target.closest(referenceSwipeStart) || target.closest('a,button,input,textarea,[contenteditable],summary')) return;
+  const card = target.closest('[data-note-reference-swipe]');
+  const note = card && record(card.dataset.record);
+  const version = Number(card?.dataset.noteReferenceSwipe);
+  if (!note || note.version !== version) return;
+  swipe = {
+   id: event.pointerId, card, recordID: note.id, version, x: event.clientX, y: event.clientY,
+   direction: getComputedStyle(card).direction === 'rtl' ? -1 : 1, startedAt: performance.now(), hint: null,
+  };
+ });
+ list.addEventListener('pointermove', event => {
+  if (event.pointerId !== swipe?.id) return;
+  const { horizontal, vertical } = referenceSwipeDistance(event, swipe);
+  if (!current() || !swipe.card.isConnected || getSelection()?.isCollapsed === false || horizontal < -12 || (vertical > 12 && horizontal <= vertical)
+    || (!swipe.hint?.isConnected && performance.now() - swipe.startedAt > 500)) return clearReferenceSwipe();
+  if (horizontal < 18 || horizontal < vertical * 1.5) {
+   swipe.hint?.remove();
+   swipe.hint = null;
+   return;
+  }
+  if (!swipe.hint?.isConnected) {
+   const hint = document.createElement('span');
+   hint.className = 'desktop-note-swipe-hint';
+   hint.setAttribute('aria-hidden', 'true');
+   hint.textContent = 'Reference';
+   swipe.card.append(hint);
+   swipe.hint = hint;
+  }
+  swipe.hint.toggleAttribute('data-armed', horizontal >= 80 && horizontal >= vertical * 2);
+ });
+ list.addEventListener('pointerup', event => {
+  if (event.pointerId !== swipe?.id) return;
+  const gesture = swipe;
+  const { horizontal, vertical } = referenceSwipeDistance(event, gesture);
+  const armed = gesture.hint?.isConnected && gesture.hint.hasAttribute('data-armed');
+  clearReferenceSwipe();
+  if (!current() || !armed || horizontal < 80 || horizontal < vertical * 2 || getSelection()?.isCollapsed === false) return;
+  if (!gesture.card.isConnected || Number(gesture.card.dataset.noteReferenceSwipe) !== gesture.version) return;
+  const note = record(gesture.recordID);
+  if (note?.version !== gesture.version || note.pendingSync) return;
+  Promise.resolve().then(() => current() && onReference(source(note))).catch(error => { if (current()) onError(error); });
+ });
+ const cancelReferencePointer = event => { if (event.pointerId === swipe?.id) clearReferenceSwipe(); };
+ list.addEventListener('pointercancel', cancelReferencePointer);
+ list.addEventListener('lostpointercapture', cancelReferencePointer);
+ list.addEventListener('contextmenu', clearReferenceSwipe);
  root.addEventListener('click',click);
  root.addEventListener('click',event=>{
   const button=event.target.closest('[data-remove-saved-image]');
@@ -835,6 +903,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    recoveredRecords.delete(id);feed.remove(id);
   },restored:()=>feed.refresh(),snapshot:()=>feed.snapshot(),
   dispose(){
+   clearReferenceSwipe();swipeEvents.abort();
    closeFilters();filterEvents.abort();heading.replaceChildren();root.querySelector('.desktop-pending-receipt')?.remove();
    disposed=true;workSerial++;clearTimeout(searchTimer);clearTimeout(loadingTimer);
    document.removeEventListener('click',draftClick);document.removeEventListener('toggle',draftToggle,true);
