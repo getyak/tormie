@@ -176,8 +176,11 @@ export function createConversationWorkspace(options) {
     const ticket=++panelRequest;
     let old;
     try{({saved:old}=await readSnapshot(ref));}
-    catch(error){if(error.status!==404 && error.code!=='not_found')throw error;}
-    if(cardPane&&ticket!==panelRequest)return;
+    catch(error){
+      if(ticket!==panelRequest)return;
+      if(error.status!==404 && error.code!=='not_found')throw error;
+    }
+    if(ticket!==panelRequest)return;
     if(cardPane&&!panel.firstChild&&detail.contains(opener))panelOpener=opener;
     const layer=ref.coordinate||(old&&coordinate(old));
     showPanel(element('h3','Source · version '+ref.version),element('small',layer==='derived_transcript'?'Derived transcript':'Original text'),element('p',layerText(old,layer)??'This source layer is unavailable.'),...(back?[button('Back',back)]:[]));

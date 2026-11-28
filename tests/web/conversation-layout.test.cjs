@@ -284,6 +284,34 @@ test('a failed card draft blocks promotion to a full conversation without changi
  assert.equal(await page.locator('.account-conversation-heading').getByRole('button',{name:'Context',exact:true}).isVisible(),true);
 });
 
+test('a delayed original cannot replace a later source in the full conversation', async t => {
+ const {page,app,user}=await fixture(t,chromium);
+ const first=app.store.createRecord(user.id,{text:'Synthetic slower original.'},'first-source');
+ const second=app.store.createRecord(user.id,{text:'Synthetic latest selection.'},'second-source');
+ const conversation_id=app.agents.sharedConversation(user.id).id;
+ for(const record of [first,second])app.store.createMessage(user.id,{conversation_id,text:'Inspect this source.',sources:[{record_id:record.id,version:1}]},randomUUID());
+ let release, arrived;
+ const gate=new Promise(resolve=>{release=resolve;});
+ const requested=new Promise(resolve=>{arrived=resolve;});
+ t.after(release);
+ const versionRoute='/api/v1/records/'+first.id+'/versions/1';
+ await page.route('**'+versionRoute,async route=>{arrived();await gate;await route.continue();});
+ await openAgent(page);
+ const slower=page.locator('.sent-source[data-source-record="'+first.id+'"]');
+ const newer=page.locator('.sent-source[data-source-record="'+second.id+'"]');
+ const panel=page.locator('.web-conversations-page .discussion-inspection');
+ for(const source of [slower,newer])await page.locator('details.message-sources').filter({has:source}).locator('summary').click();
+ await slower.click();await requested;
+ await newer.click();
+ await panel.getByText(second.text,{exact:true}).waitFor();
+ const olderResponse=page.waitForResponse(response=>new URL(response.url()).pathname===versionRoute);
+ release();
+ const response=await olderResponse;
+ await response.finished();
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ assert.equal(await panel.locator('p').textContent(),second.text);
+});
+
 test('a delayed Back cannot replace a newer explicit conversation navigation',async t=>{
  const {page}=await fixture(t,chromium);await openAgent(page);await page.setViewportSize({width:390,height:760});
  await page.locator('.web-conversations-page').evaluate(node=>window.previousConversationPage=node);
