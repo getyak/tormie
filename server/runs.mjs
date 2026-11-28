@@ -1,5 +1,6 @@
 import { createAiTracing } from './ai-tracing.mjs';
 import {prepareGroundedReply} from './note-grounding.mjs';
+import {sameNoteEditTarget} from './note-edit-proposal.mjs';
 import {messageCitationSources,projectCitationSources} from './citation-sources.mjs';
 import {replyExcerpt} from '../apps/web/reply-excerpt.mjs';
 import { reactionTool, ReactionToolTurn, ReactionToolError, reactionToolInstruction, modelInputCost, reactionToolReserve } from './reaction-tool.mjs';
@@ -82,7 +83,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, note_research = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, conversation_id, message_id, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, note_research = false, note_edit_target, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     let responder=this.agents.resolve(user,agent_id);
@@ -148,6 +149,19 @@ export class RunService {
     if (this.config.ai?.dsh && agent_id === 'tormie' && !terminal_read_tools &&
       ['conversation', 'feedback'].includes(kind)) input.execution_engine = 'dsh';
     if (kind === 'conversation' && note_research) input.note_research = true;
+    if (note_edit_target !== undefined) {
+      const target = note_edit_target;
+      if (!input.note_research || agent_id !== 'tormie' || !target || typeof target !== 'object' || Array.isArray(target)
+        || Object.keys(target).length !== 3 || target.coordinate !== 'original_text' || !Number.isSafeInteger(target.version) || target.version < 1) {
+        fail(400, 'invalid_note_edit', 'Choose one exact written note version for the suggested update.');
+      }
+      const record = this.store.getCurrentRecord(user, target.record_id);
+      if (record.version !== target.version) fail(409, 'note_edit_target_changed', 'Review the newest version before requesting a suggested update.');
+      const original = recordTextLayer(record, 'original_text').text;
+      const source = input.sources.find(source => sameNoteEditTarget(target, source) && source.quote === original && source.purpose === 'reference');
+      if (!source || !original.trim()) fail(400, 'invalid_note_edit', 'Attach the complete written note to request a suggested update.');
+      input.note_edit_target = { ...target, source_hash: source.source_hash, quote_bytes: Buffer.byteLength(original) };
+    }
     input.note_grounding = kind==='conversation' && (note_research || this.agents.isSharedConversation?.(user,conversation.id)===true);
     if (kind === 'conversation' && tools_authorized === true && this.connections) Object.assign(input, { tools_authorized: true,...(terminal_read_tools===true?{terminal_read_tools:true}:{}),builtin_tools_only:builtin_tools_only===true, tool_session_hash, tool_origin, conversation_tool_grant:this.conversationTools.snapshot(user,agent_id), card_tool_grant: this.cardTools?.snapshot(user, agent_id, {sources: input.sources || sources}) });
     if(input.tools_authorized&&this.capabilities)input.capability_manifest=this.capabilities.resolve(user,agent_id);
@@ -568,7 +582,8 @@ export class RunService {
     const mode=row.kind==='feedback'?'feedback':input.conversation_mode??
       (row.kind==='conversation'?(input.context_anchor?'card':this.store.conversation(row.user_id,row.conversation_id).is_primary?'main':'conversation'):row.kind);
     const toolDiscovery=this.dshEvaluation(row)?'direct':input.execution_engine==='dsh'?'dsh':this.config.ai.tool_namespaces?'namespaces':'search';
-    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery });
+    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery });
+    if (input.note_edit_target) input.note_edit_target_admitted = compiled.note_edit_target_admitted === true;
     if (input.note_research) compiled.messages[0].content += '\nThis turn was explicitly sent from Notes search. Look up the question in available notes, verify exact versions for any findings and cite the sources. If no evidence is available, say so plainly.';
     const admittedReactions = new Set(compiled.reaction_message_ids);
     const reactionDependencies=reactionTargets.filter(m=>admittedReactions.has(m.id)).map(m=>this.eligibleHistory(row,input,m));

@@ -1,6 +1,7 @@
 import {fail} from './store.mjs';
 import {CARD_CONNECTION_ID} from './card-tool-routes.mjs';
 import {LIBRARY_CONNECTION_ID} from '../packages/knowledge/library-tools.mjs';
+import {sameNoteEditTarget} from './note-edit-proposal.mjs';
 
 const key=ref=>`${ref.record_id}:${ref.version}:${ref.coordinate||'original_text'}`;
 const reading=new Set(['tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_related','tormie_notes_terms','tormie_context_build','tormie_eval','tormie_notes_compare_versions']);
@@ -62,7 +63,9 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
   if(input.note_research && candidates.has(request.tool))continue;
   const current=quotedRefs(request.result);refs.push(...current);currentSources+=current.length;
  }
- if(input.note_research&&!currentSources&&!metadataResults&&!ambiguity)
+ const chosenEditSource = input.note_edit_target_admitted === true
+  && refs.some(ref => sameNoteEditTarget(input.note_edit_target, ref) && ref.source_hash === input.note_edit_target.source_hash);
+ if(input.note_research&&!chosenEditSource&&!currentSources&&!metadataResults&&!ambiguity)
   return {text:retrieved?"I couldn't verify supporting notes for this search. Try another date or wording.":"I couldn't look up notes for this search. Try again or check Tormie's note access.",
     sources:[],receipt:{state:retrieved?'empty':'unavailable',checked_sources:0,included_sources:0,omitted_sources:0,truncated_quotes:0,retrieved}};
  const unique=new Map();

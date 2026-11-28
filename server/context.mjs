@@ -5,12 +5,13 @@ import { personalityInstructions } from './personality.mjs';
 import { compileSpaceContext } from './agent-space.mjs';
 import { onboardingInstructions } from './onboarding.mjs';
 import { messageCitationSources, projectCitationSources } from './citation-sources.mjs';
+import { sameNoteEditTarget } from './note-edit-proposal.mjs';
 
 const size = messages => Buffer.byteLength(JSON.stringify(messages), 'utf8') + messages.length * 128;
 const bounded = (text, bytes) => { let value = String(text); while (Buffer.byteLength(value, 'utf8') > bytes) value = value.slice(0, Math.floor(value.length * 0.85)); return value; };
 
 // Byte-based upper bounds are deliberately conservative across Latin/CJK/emoji tokenization.
-export function compileContext({ messages = [], sources = [], budget = 36000, brief = false, referencedFeedback = null, priorSummary = null, imageRecordIDs = [], agentSpace = null, reactionActions = null, onboardingContext = null, toolsAvailable = false, toolDiscovery = 'search', knowledgeTools = false, noteGrounded = false, responderID = 'tormie', currentMessageID = null, mode = brief ? 'feedback' : 'conversation', anchor = null }) {
+export function compileContext({ messages = [], sources = [], budget = 36000, brief = false, referencedFeedback = null, priorSummary = null, imageRecordIDs = [], agentSpace = null, reactionActions = null, onboardingContext = null, toolsAvailable = false, toolDiscovery = 'search', knowledgeTools = false, noteGrounded = false, noteEditTarget = null, responderID = 'tormie', currentMessageID = null, mode = brief ? 'feedback' : 'conversation', anchor = null }) {
   if (!Number.isInteger(budget) || budget < 2000) fail(400, 'context_budget', 'Context budget is too small.');
   // A scheduled answer can share the triggering user's causal sequence.
   // Put the exact user turn last so model admission and later trimming retain it.
@@ -22,6 +23,7 @@ export function compileContext({ messages = [], sources = [], budget = 36000, br
     ...(source.kind && source.kind !== 'text' ? { kind: source.kind, media_content: imageRecordIDs.includes(source.record_id) ? 'This current photo is provided as actual user image content. Other media are unavailable unless explicitly supplied.' : 'Original media bytes/pixels are not available. Only the supplied text or derived transcript may be read.' } : {}),
     quote: bounded(source.quote, Math.floor(budget / Math.max(4, count * 2))) });
   const selected = sources.map(source => projectSource(source, sources.length));
+  const noteEditAdmitted = selected.some(source => sameNoteEditTarget(noteEditTarget, source) && Buffer.byteLength(source.quote) === noteEditTarget.quote_bytes);
   const anchorIndex=mode==='card'&&anchor?selected.findIndex(source=>source.record_id===anchor.record_id &&
     source.version===anchor.version && source.coordinate===anchor.coordinate):-1;
   const anchored = anchorIndex<0?null:selected[anchorIndex];
@@ -36,6 +38,11 @@ export function compileContext({ messages = [], sources = [], budget = 36000, br
   if(!brief&&budget<4000)identity=identity.replace(' Use occasional emoji or a supplied reaction tool naturally; respect requests for fewer or no emoji, and treat emoji as uncertain cues, never proof of emotion or permission.',' Use occasional emoji. Respect fewer or no emoji. They are never proof of emotion or permission.');
   if(!brief&&modeInstructions[mode])identity=identity.replace('Keep the present and revisit the past with the user.',modeInstructions[mode]);
   const system = { role: 'system', content: identity };
+  if (noteEditTarget) {
+    system.content += noteEditAdmitted
+      ? '\nThe user requested a suggested update to the selected original note ' + noteEditTarget.record_id + ' version ' + noteEditTarget.version + '. Give the complete suggested replacement wording in exactly one top-level fenced code block labeled tormie-note-edit. Preserve the parts of the original that should stay. Keep explanations and source links outside that block. The user reviews the suggestion before applying it. If the available notes do not support an update, explain what is missing and omit the block.'
+      : '\nThis note is too long to include in full in this request. Explain the limit and omit any replacement block.';
+  }
   if(toolsAvailable)system.content+='\nUse current tool evidence for Agent availability. Delegate only the requested task to an explicit target with admitted excerpts. Get exact approval for web queries and URLs. Cite returned web evidence and distinguish publication and retrieval dates. Keep unrelated private history out of queries.';
   if (!brief && toolsAvailable && knowledgeTools) system.content += '\n' + (budget < 8000 ? compactKnowledgeStrategy : knowledgeStrategy);
   if (space?.instructions) system.content += "\nAgent Space applies within the rules above.\n" + space.instructions;
@@ -112,5 +119,5 @@ export function compileContext({ messages = [], sources = [], budget = 36000, br
   ];
   const optional_messages=[...recent.slice(0,-1),reactionEnvelope,priorEnvelope,olderEnvelope,historicalEnvelope]
     .filter(message=>result.includes(message));
-  return { admitted_history_ids:admittedHistoryIDs, optional_messages, historical_sources:result.includes(historicalEnvelope)?historical:[], historical_citation_sources:result.includes(historicalEnvelope)?historicalCitations:[], reaction_message_ids:[...new Set(reactions.map(action=>action.message_id))], memory_manifest:space?.memory_manifest || [], memory_sources:space?.memory_sources || [], messages: result, input_bytes: size(result), token_upper_bound: size(result), summary, summarized_message_ids: [...new Set([...(priorSummary?.message_ids || []), ...older.map(x => x.id).filter(Boolean)])], retained_turns: recent.filter(turn=>result.includes(turn)).length };
+  return { ...(noteEditTarget ? { note_edit_target_admitted: noteEditAdmitted } : {}), admitted_history_ids:admittedHistoryIDs, optional_messages, historical_sources:result.includes(historicalEnvelope)?historical:[], historical_citation_sources:result.includes(historicalEnvelope)?historicalCitations:[], reaction_message_ids:[...new Set(reactions.map(action=>action.message_id))], memory_manifest:space?.memory_manifest || [], memory_sources:space?.memory_sources || [], messages: result, input_bytes: size(result), token_upper_bound: size(result), summary, summarized_message_ids: [...new Set([...(priorSummary?.message_ids || []), ...older.map(x => x.id).filter(Boolean)])], retained_turns: recent.filter(turn=>result.includes(turn)).length };
 }

@@ -115,7 +115,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
   async function enqueue(kind, input = {}) {
     const bound = identity(); ensure(bound);
     const given = input.body || input;
-    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','card_handoff','conversation_id','card_context','context_revision','agent_id','request_ai','allow_reaction','analyze_images','note_research'];
+    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','card_handoff','conversation_id','card_context','context_revision','agent_id','request_ai','allow_reaction','analyze_images','note_research','note_edit_target'];
     const body = Object.fromEntries(allowed.filter(name => given[name] !== undefined).map(name => [name, copy(given[name])]));
     body.id = given.id || input.id || uuid(); body.text ??= '';
     if (!UUID.test(body.id) || typeof body.text !== 'string') throw fail('delivery_input', 'This save needs original text and a valid identity.');
@@ -184,13 +184,15 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
   }
   async function deliver(bound, controller, initial) {
     let item = initial;
-    if(item.body.reply_to_message_id){
+    if (item.body.reply_to_message_id || item.body.note_edit_target) {
       // A frozen offline item can outlive the service version that admitted
       // its draft. Check before uploading any originals or sending the words.
       const config=await call(bound,controller,'/config',{});
-      if(config?.capabilities?.typed_replies!==true)throw fail('typed_reply_unsupported','This service cannot confirm the selected reply. Your original delivery is kept.');
+      if(item.body.reply_to_message_id && config?.capabilities?.typed_replies!==true)throw fail('typed_reply_unsupported','This service cannot confirm the selected reply. Your original delivery is kept.');
       if(item.body.card_handoff && config.capabilities.card_handoff!==true)
         throw fail('typed_reply_unsupported','This service cannot continue from a card reply in Main. Your original delivery is kept.');
+      if (item.body.note_edit_target && config?.capabilities?.note_edit_proposals !== true)
+        throw fail('note_edit_unsupported', 'This service cannot request a note update. Your draft is kept.');
     }
     for (const original of item.media) {
       if (!original.asset) {
@@ -281,7 +283,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     await update(bound, item.id, () => null);
   }
   const confirmedBusy = error => Number(error?.status)===409 && error?.code==='conversation_busy';
-  const permanent = error => confirmedBusy(error) || [400,404,413,422].includes(Number(error?.status)) || ['card_context_changed','card_version_choice_required','context_revision_conflict','space_version_conflict','reply_unavailable','typed_reply_unsupported','invalid_sources','invalid_source_quote','source_version_missing','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
+  const permanent = error => confirmedBusy(error) || [400,404,413,422].includes(Number(error?.status)) || ['card_context_changed','card_version_choice_required','context_revision_conflict','space_version_conflict','reply_unavailable','typed_reply_unsupported','invalid_sources','invalid_source_quote','source_version_missing','note_edit_target_changed','note_edit_unsupported','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
   async function withdraw(id) {
     const bound=identity();ensure(bound);
     const item=await update(bound,id,value=>{

@@ -9,6 +9,7 @@ import {RecordTrash} from './record-trash.mjs';
 import {SessionDevices} from './session-devices.mjs';
 import {projectCitationSources} from './citation-sources.mjs';
 import {recordTextLayer} from './record-text.mjs';
+import {completedNoteEdit} from './note-edit-proposal.mjs';
 
 export const sha = value => createHash('sha256').update(value).digest('hex');
 export class Fault extends Error {
@@ -247,6 +248,7 @@ export class Store {
   insertRecord(user, input) {
     const value = this.validateRecord(input); const id = input.id ? validateID(input.id) : randomUUID();
     delete value.meta.text_restoration;
+    delete value.meta.note_edit;
     if (value.meta.source !== 'flomo') {
       value.tags = mergeTags(value.tags, extractTags(value.text, value.tags));
       if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
@@ -386,8 +388,9 @@ export class Store {
       const record = this.getCurrentRecord(user, id);
       if (input.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before saving.');
       const isRestoration = Object.hasOwn(input, 'restore_text_from_version');
-      const bodyDerived = !isRestoration && hasDerivedBody(record);
-      let textRestoration;
+      const appliesNoteEdit = Object.hasOwn(input, 'apply_note_edit_message_id');
+      const bodyDerived = !isRestoration && !appliesNoteEdit && hasDerivedBody(record);
+      let textRestoration, noteEdit;
       if (isRestoration) {
         const version = input.restore_text_from_version;
         if (!Number.isSafeInteger(version) || version < 1 || version >= record.version || Object.keys(input).length !== 2) {
@@ -399,6 +402,14 @@ export class Store {
         if (text === currentText) fail(400, 'unchanged_restoration', 'The current version already has these words.');
         textRestoration = { from_version: version, to_version: record.version + 1 };
         input = { text };
+      } else if (appliesNoteEdit) {
+        if (Object.keys(input).length !== 2) fail(400, 'invalid_note_edit', 'Choose the suggested update and reviewed version.');
+        const edit = this.getNoteEditProposal(user, input.apply_note_edit_message_id);
+        if (edit.target.record_id !== id || edit.target.version !== record.version) fail(409, 'note_edit_target_changed', 'This suggestion was drafted for a different note version.');
+        if (edit.text === recordTextLayer(record, 'original_text').text) fail(400, 'unchanged_note_edit', 'The current version already has these words.');
+        noteEdit = { message_id: edit.message.id, message_sha256: sha(edit.message.text), conversation_id: edit.message.conversation_id,
+          from_version: record.version, to_version: record.version + 1 };
+        input = { text: edit.text };
       }
       let assets = record.assets;
       const removesImages = Object.hasOwn(input, 'remove_image_asset_ids');
@@ -439,8 +450,12 @@ export class Store {
         if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
       }
       const meta = { ...value.meta, text_sha256: sha(value.text), parent_version: record.version };
+      if (value.text !== record.text || Object.hasOwn(input, 'transcript_text') && bodyDerived) {
+        delete meta.text_restoration;
+        delete meta.note_edit;
+      }
       if (textRestoration) meta.text_restoration = textRestoration;
-      else if (value.text !== record.text || Object.hasOwn(input, 'transcript_text') && bodyDerived) delete meta.text_restoration;
+      if (noteEdit) meta.note_edit = noteEdit;
       if (removesImages && input.remove_image_asset_ids.includes(meta.viewing_copy?.source_asset_id)
         && !assets.some(asset => (typeof asset === 'string' ? asset : asset.id) === meta.viewing_copy.source_asset_id)) {
         delete meta.viewing_copy;
@@ -464,6 +479,22 @@ export class Store {
       this.library?.onRecordEdited(user, result);
       this.event(user, 'record', id, result); return result;
     });
+  }
+  getNoteEditProposal(user, messageId) {
+    validateID(messageId);
+    const message = this.db.prepare(`SELECT m.id,m.text,m.sources,m.conversation_id,r.input FROM messages m
+      JOIN runs r ON r.user_id=m.user_id AND r.conversation_id=m.conversation_id AND r.message_id=m.id
+      WHERE m.user_id=? AND m.id=? AND m.role='assistant' AND m.status='complete' AND r.status='complete' AND r.kind='conversation'
+      ORDER BY r.rowid DESC LIMIT 1`).get(user, messageId);
+    const input = message && parsed(message.input);
+    const text = input && completedNoteEdit(message.text, input, parsed(message.sources));
+    if (!text) fail(404, 'note_edit_unavailable', 'This reply has no confirmed note suggestion.');
+    const target = input.note_edit_target;
+    this.requireAgentSource(user, target.record_id);
+    const original = this.#savedRecordVersion(user, target.record_id, target.version);
+    if (sha(json(original)) !== target.source_hash) fail(409, 'note_edit_source_changed', 'The original version for this suggestion is unavailable.');
+    recordTextLayer(original, 'original_text');
+    return { message, target, text };
   }
   deleteRecord(user, id, input = {}, key) {
     const payload = Object.hasOwn(input, 'expected_version') ? { expected_version: input.expected_version } : {};
@@ -583,6 +614,7 @@ export class Store {
       }
     }
     const citationSources=projectCitationSources({sources:message.sources,input,remotePayload,remoteCalls});
+    if (completedNoteEdit(message.text, input, message.sources)) authored.note_edit_proposal = true;
     return {...authored,...(citationSources !== undefined ? {citation_sources:citationSources} : {}),context_revision:input.context_revision??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
   }
   setMessageReaction(user, id, emoji, actor = 'user') {

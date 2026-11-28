@@ -312,7 +312,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if(method==='GET'&&/^\/connection-requests\/[0-9a-f-]{36}\/review$/.test(path))return connectionManagement.reviewPage(response);
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true, card_handoff: true, terminal_read_tools: true, deepseek_harness: !!config.ai.dsh, conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true, record_tags: true, exact_record_versions: true, record_text_restoration: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, note_research: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true, card_handoff: true, terminal_read_tools: true, deepseek_harness: !!config.ai.dsh, conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true, record_tags: true, exact_record_versions: true, record_text_restoration: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, note_research: true, note_edit_proposals: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -634,6 +634,31 @@ export function createApplication({ config = configuration(), store = null, fetc
       agentSource(id);
       return json(response, 200, { record: store.updateRecord(user, id, input, key(request)) });
     }
+    const noteEditPath = path.match(/^\/records\/([0-9a-f-]+)\/note-edit$/i);
+    if (noteEditPath && method === 'POST') {
+      sessionOnly(session);
+      const { message_id, expected_version, ...rest } = await data(request);
+      if (Object.keys(rest).length) fail(400, 'invalid_note_edit', 'Choose the suggested update and reviewed version.');
+      return json(response, 200, { record: store.updateRecord(user, validateID(noteEditPath[1]), {
+        apply_note_edit_message_id: validateID(message_id), expected_version,
+      }, key(request)) });
+    }
+    const noteEditPreviewPath = path.match(/^\/messages\/([0-9a-f-]+)\/note-edit$/i);
+    if (noteEditPreviewPath && method === 'GET') {
+      sessionOnly(session);
+      const edit = store.getNoteEditProposal(user, validateID(noteEditPreviewPath[1]));
+      const current = store.getCurrentRecord(user, edit.target.record_id);
+      const original = recordTextLayer(current, 'original_text');
+      let applied_version;
+      if (current.version > edit.target.version) {
+        const { record } = store.getRecordVersion(user, current.id, edit.target.version + 1);
+        if (record.meta.note_edit?.message_id === edit.message.id && record.meta.note_edit.to_version === record.version) applied_version = record.version;
+      }
+      return json(response, 200, { proposal: {
+        record_id: current.id, base_version: edit.target.version, current_version: current.version, current_text: original.text, text: edit.text,
+        ...(applied_version ? { applied_version } : {}),
+      } });
+    }
     const recordPath = path.match(/^\/records\/([0-9a-f-]+)(\/feedback)?$/i);
     if (recordPath) {
       const id = validateID(recordPath[1]);
@@ -666,7 +691,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       if (method === 'PATCH') {
         scope(session, 'records:write'); const input = await data(request);
         agentSource(id);
-        if (Object.hasOwn(input, 'restore_text_from_version')) fail(400, 'invalid_edit', 'Use the text restoration endpoint to restore a saved version.');
+        if (['restore_text_from_version', 'apply_note_edit_message_id'].some(field => Object.hasOwn(input, field))) fail(400, 'invalid_edit', 'Use the dedicated version update endpoint.');
         if (['transcript_text', 'append_asset_ids', 'remove_image_asset_ids'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
         if (Object.hasOwn(input, 'append_asset_ids')) checkAssetReferences([{ assets: input.append_asset_ids }]);
         return json(response, 200, { record: store.updateRecord(user, id, input, key(request)) });
@@ -861,6 +886,12 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if (['/messages', '/agent/run'].includes(path) && method === 'POST') {
       scope(session, 'messages:write'); const input = await data(request); const useAI = path === '/agent/run' || input.request_ai !== false; if(useAI)privacy.require(user,'ai_processing');
+      if (Object.hasOwn(input, 'note_edit_target')) {
+        sessionOnly(session);
+        if (!useAI || input.note_research !== true || (input.agent_id ?? 'tormie') !== 'tormie' || !input.note_edit_target) {
+          fail(400, 'invalid_note_edit', 'Choose a written note and request an update from Tormie.');
+        }
+      }
       if(Object.hasOwn(input,'card_context') && Object.hasOwn(input,'conversation_id')) fail(400,'ambiguous_context','Choose a card or an existing conversation.');
       if(input.card_context && Object.hasOwn(input.card_context,'space_version'))scope(session,'space:read');
       const requested=input.conversation_id?contexts.get(user,input.conversation_id):null;
@@ -905,7 +936,7 @@ export function createApplication({ config = configuration(), store = null, fetc
         const run=useAI?runs.insert(user,{
           kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,
           sources:message.sources,reply_to_message_id:input.reply_to_message_id,
-          note_research:input.note_research===true,analyze_images:input.analyze_images===true,allow_reaction:!terminalReadTools&&input.allow_reaction===true,
+          note_research:input.note_research===true,note_edit_target:input.note_edit_target,analyze_images:input.analyze_images===true,allow_reaction:!input.note_edit_target&&!terminalReadTools&&input.allow_reaction===true,
           tools_authorized:terminalReadTools||signedIn&&request.headers['x-tormie-chat-tools']==='1',terminal_read_tools:terminalReadTools,
           builtin_tools_only:input.builtin_tools_only===true,
           tool_session_hash:signedIn||terminalReadTools?session.hash:null,tool_origin:origin,include_onboarding:signedIn,

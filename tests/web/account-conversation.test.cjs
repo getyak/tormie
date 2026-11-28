@@ -7,6 +7,58 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { chromium, webkit } = require('playwright');
 const rootPath = join(__dirname, '../..');
+
+test('note update drafts recover media-only slots without reusing a sibling discussion branch', async () => {
+  const { readNoteUpdateDraft } = await import('../../apps/web/account-conversation.mjs');
+  const legacy = 'tormie:card:synthetic-card';
+  const branch = legacy + ':branch:10000000-0000-4000-8000-000000000001';
+  const branchDraft = 'account-note-update:' + branch + ':10000000-0000-4000-8000-000000000002';
+  const mediaOnly = 'account-note-update:' + legacy + ':10000000-0000-4000-8000-000000000003';
+  const entries = new Map([[branchDraft, { text: 'Synthetic independent branch.' }]]);
+  const storage = { keys: async prefix => [...entries.keys()].filter(key => key.startsWith(prefix)), read: async key => entries.get(key) ?? null };
+  assert.equal(await readNoteUpdateDraft(storage, legacy), null);
+  assert.deepEqual(await readNoteUpdateDraft(storage, branch), { key: branchDraft, draft: { text: 'Synthetic independent branch.' } });
+  entries.set(mediaOnly + ':media', { attachments: [{ id: 'synthetic-media' }] });
+  assert.deepEqual(await readNoteUpdateDraft(storage, legacy), { key: mediaOnly, draft: {} });
+});
+
+test('a delayed note draft resume leaves files newly added to the ordinary draft in place', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    const [{ createAccountConversation }, { WorkspaceDrafts }] = await Promise.all([
+      import('/account-conversation.mjs'), import('/workspace-drafts.mjs'),
+    ]);
+    const note = 'account-note-update:tormie:10000000-0000-4000-8000-000000000003';
+    await drafts.save('account-conversation:tormie', { text: 'Synthetic ordinary words.' });
+    await drafts.save(note, { text: 'Synthetic note update words.' });
+    const noteMedia = { ...media(), filename: 'Earlier note original.wav', transcriptionKey: crypto.randomUUID() };
+    await drafts.save(note + ':media', { attachments: [noteMedia] });
+    const read = WorkspaceDrafts.prototype.read;
+    const gate = new Promise(resolve => { window.releaseNoteMedia = resolve; });
+    WorkspaceDrafts.prototype.read = async function (key, ...options) {
+      const value = await read.call(this, key, ...options);
+      if (key === note + ':media') { window.noteMediaReading = true; await gate; window.noteMediaResumed = true; }
+      return value;
+    };
+    window.chat = createAccountConversation({ root: document.querySelector('#chat'), drafts, request, getIdentity: () => identity,
+      capabilities: { ai: true, note_edit_proposals: true } });
+    await chat.open();
+  });
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('');
+  const resume = page.getByRole('button', { name: 'Resume note update draft', exact: true });
+  await resume.click();
+  await page.waitForFunction(() => window.noteMediaReading === true);
+  await page.getByLabel('Choose original files', { exact: true }).setInputFiles({ name: 'New ordinary original.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic new bytes.') });
+  await page.waitForFunction(async () => (await drafts.read('account-conversation-media:tormie'))?.attachments?.[0]?.filename === 'New ordinary original.txt');
+  await page.evaluate(() => window.releaseNoteMedia());
+  await page.waitForFunction(() => window.noteMediaResumed === true);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await resume.count(), 1);
+  assert.equal(await page.getByRole('textbox', { name: 'Message', exact: true }).inputValue(), '');
+  assert.equal(await page.getByText('New ordinary original.txt', { exact: true }).count(), 1);
+  assert.equal(await page.getByText('Earlier note original.wav', { exact: true }).count(), 0);
+});
+
 async function fixture(t) {
   const server = createServer(async (req,res) => {
     if(req.url === '/') return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><html lang="en"><title>Synthetic shared Conversation</title><link rel="stylesheet" href="/account-conversation.css"><main id="chat"></main></html>');

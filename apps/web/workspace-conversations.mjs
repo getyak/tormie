@@ -1,4 +1,4 @@
-import {createAccountConversation} from './account-conversation.mjs';
+import {createAccountConversation, readNoteUpdateDraft} from './account-conversation.mjs';
 import {workspaceIdentity,identityKey} from './workspace-drafts.mjs';
 import {icon} from './desktop-icons.mjs';
 
@@ -173,18 +173,105 @@ export function createConversationWorkspace(options) {
     event.preventDefault();event.stopPropagation();
     if(panel.dataset.resultOrigin==='notes')void options.onClose();else closePanel();
   });
+  async function beginNoteUpdateDraft(ref) {
+    const activePanel = panelRequest;
+    await chat.draftNoteEdit(ref, { isCurrent: () => activePanel === panelRequest });
+    if (activePanel === panelRequest) { status.textContent = ''; closePanel({ toComposer: true }); }
+  }
   async function sourceView(ref,back,opener=document.activeElement) {
     const ticket=++panelRequest;
-    let old;
-    try{({saved:old}=await readSnapshot(ref));}
+    let old,current;
+    try{({saved:old,current}=await readSnapshot(ref));}
     catch(error){
       if(ticket!==panelRequest)return;
       if(error.status!==404 && error.code!=='not_found')throw error;
     }
+    const verified = !old || !ref.source_hash || options.capabilities?.exact_record_versions !== true || await digest(JSON.stringify(old)) === ref.source_hash;
     if(ticket!==panelRequest)return;
     if(cardPane&&!panel.firstChild&&detail.contains(opener))panelOpener=opener;
+    if (!verified) {
+      showPanel(element('h3', 'Source · version ' + ref.version), element('p', 'This saved source no longer matches the citation.'));
+      return;
+    }
     const layer=ref.coordinate||(old&&coordinate(old));
-    showPanel(element('h3','Source · version '+ref.version),element('small',layer==='derived_transcript'?'Derived transcript':'Original text'),element('p',layerText(old,layer)??'This source layer is unavailable.'),...(back?[button('Back',back)]:[]));
+    const text = layerText(old, layer);
+    const actions = [];
+    if (cardPane && options.capabilities?.note_edit_proposals === true && chat?.selectedAgent().id === 'tormie' && layer === 'original_text' && current?.version === ref.version && text?.trim()) {
+      actions.push(button('Draft note update', () => beginNoteUpdateDraft({
+        ...exact(ref), ...(ref.source_hash ? { source_hash: ref.source_hash } : {}), coordinate: layer, quote: text,
+      })));
+    }
+    showPanel(element('h3','Source · version '+ref.version),element('small',layer==='derived_transcript'?'Derived transcript':'Original text'),element('p',text??'This source layer is unavailable.'),...actions,...(back?[button('Back',back)]:[]));
+  }
+  async function reviewNoteEdit(message, opener) {
+    const ticket = ++panelRequest;
+    let proposal;
+    try { ({ proposal } = await call('/messages/' + encodeURIComponent(message.id) + '/note-edit')); }
+    catch (error) { if (ticket === panelRequest) throw error; return; }
+    if (ticket !== panelRequest) return;
+    status.textContent = '';
+    if (cardPane && !panel.firstChild && detail.contains(opener)) panelOpener = opener;
+    const current = element('section');
+    current.append(element('h4', 'Current version ' + proposal.current_version), element('pre', proposal.current_text));
+    const proposed = element('section');
+    proposed.append(element('h4', 'Suggested wording'), element('pre', proposal.text));
+    const comparison = element('div'); comparison.className = 'discussion-note-edit-comparison'; comparison.append(current, proposed);
+    const heading = element('h3', 'Review note update');
+    if (proposal.applied_version) {
+      showPanel(heading, element('p', 'Saved as note version ' + proposal.applied_version + '.'));
+      return;
+    }
+    if (proposal.current_version !== proposal.base_version) {
+      const actions = chat?.selectedAgent().id === 'tormie' && proposal.current_text.trim() ? [button('Draft update for current version', () => beginNoteUpdateDraft({
+        record_id: proposal.record_id, version: proposal.current_version, coordinate: 'original_text', quote: proposal.current_text,
+      }))] : [];
+      showPanel(heading, comparison, element('p', 'This suggestion was drafted for version ' + proposal.base_version + '. Request a new update for the current version.'), ...actions);
+      return;
+    }
+    if (proposal.current_text === proposal.text) {
+      showPanel(heading, comparison, element('p', 'The current version already has these words.'));
+      return;
+    }
+    const save = button('Save note version', async () => {
+      const savingPanel = panelRequest;
+      save.disabled = true;
+      try {
+        const response = await write('/records/' + encodeURIComponent(proposal.record_id) + '/note-edit', 'POST', {
+          message_id: message.id, expected_version: proposal.base_version,
+        }, 'note-edit:' + message.id);
+        const record = response.record;
+        if (record?.id !== proposal.record_id || record.version !== proposal.base_version + 1 || record.text !== proposal.text
+          || record.meta?.note_edit?.message_id !== message.id) throw new Error('The new version was not confirmed. Try again.');
+        options.onSaved?.(response, { kind: 'record', id: record.id });
+        if (savingPanel === panelRequest) showPanel(heading, element('p', 'Saved as note version ' + record.version + '.'));
+      } catch (error) {
+        if (savingPanel !== panelRequest) return;
+        if (error.status === 409 && error.code === 'version_conflict') return reviewNoteEdit(message, opener);
+        throw error;
+      } finally { save.disabled = false; }
+    });
+    save.classList.add('discussion-note-edit-save');
+    showPanel(heading, comparison, save);
+  }
+  async function reviewNoteTarget(item) {
+    const ticket = ++panelRequest;
+    const target = item.deliveryBody?.note_edit_target;
+    if (!target) throw new Error('Reopen the retained message to choose its note.');
+    const first = await readSnapshot(target);
+    if (ticket !== panelRequest) return;
+    const next = { ...target, version: first.current?.version, coordinate: 'original_text' };
+    if (!next.version || first.current?.coordinate !== 'original_text') throw new Error('The current written note is unavailable.');
+    const latest = next.version === target.version ? first : await readSnapshot(next);
+    if (ticket !== panelRequest) return;
+    const text = layerText(latest.saved, 'original_text');
+    if (!text?.trim() || latest.current?.version !== next.version || latest.current.coordinate !== 'original_text') throw new Error('The note changed while opening it. Review the updated note again.');
+    status.textContent = '';
+    showPanel(element('h3', 'Review updated note'), element('h4', 'Current version ' + next.version), element('p', text),
+      button('Use current version in draft', async () => {
+        const activePanel = panelRequest;
+        await chat.recover(item, { noteEditSource: { ...next, quote: text }, isCurrent: () => activePanel === panelRequest });
+        if (activePanel === panelRequest) { status.textContent = ''; closePanel({ toComposer: true }); }
+      }));
   }
   function sourceButton(ref,back) {
     return button((ref.quote?.slice(0,65)||'View source')+' · v'+ref.version,()=>sourceView(ref,back));
@@ -420,7 +507,10 @@ export function createConversationWorkspace(options) {
     const local=await drafts.read('account-conversation:'+suffix);assertLive(token);
     if(local?.text || local?.references?.length || local?.reply)return true;
     const media=await drafts.read('account-conversation-media:'+suffix);assertLive(token);
-    return !!media?.attachments?.length;
+    if (media?.attachments?.length) return true;
+    const noteDraft = options.capabilities?.note_edit_proposals === true && await readNoteUpdateDraft(drafts, suffix);
+    assertLive(token);
+    return !!noteDraft;
   }
   async function open(detailOptions={}) {
     const token=++serial;
@@ -592,7 +682,7 @@ export function createConversationWorkspace(options) {
     root.dataset.composedHeader=String(composedHeader);
     chat=createAccountConversation({...options,root:detail,target,headerActions:cardPane||composedHeader?headerTools:null,contextBar:cardPane?tools:null,onBack:cardPane?options.onClose:composedHeader?options.onBack:null,
       getIdentity:()=>identityKey(workspaceIdentity(getIdentity()))===ownerKey?owner:null,
-      onOriginal:(source,opener)=>sourceView(source,null,opener),onInspect:inspectResult,onReviewContext:reviewChanged,onResolved:resolved});
+      onOriginal:(source,opener)=>sourceView(source,null,opener),onInspect:inspectResult,onReviewContext:reviewChanged,onReviewNoteEdit:reviewNoteEdit,onReviewNoteTarget:reviewNoteTarget,onResolved:resolved});
     // A daily conversation's nominal owner is not a request to replace this
     // device's retained next responder. Only an explicit Agent choice does that.
     const sharedDaily=sharedMain && !target.draftScope && !target.cardContext && !target.prepareTopic;

@@ -418,3 +418,15 @@
 .card-discussion-pane .discussion-inspection-body h3+small { display: block; color: #566456; }
 .card-discussion-pane .discussion-inspection-body p { font-size: var(--writing-size,15px); line-height: var(--writing-leading,1.65); }
 .card-discussion-pane .discussion-inspection-body button { max-width: 100%; overflow-wrap: anywhere; margin: 4px; }
+.discussion-note-edit-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.discussion-note-edit-comparison section { min-width: 0; padding: 12px; background: #f5f7f4; border: 1px solid #e5e9e3; border-radius: 8px; }
+.discussion-note-edit-comparison h4 { margin: 0 0 8px; font-size: 13px; }
+.discussion-note-edit-comparison pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.conversation-note-edit { align-self: flex-start; margin-block: 6px; }
+.discussion-inspection button.discussion-note-edit-save { min-height: 44px; margin-inline: 0; padding-inline: 14px; background: #345342; color: #fff; }
+.discussion-inspection button.discussion-note-edit-save:disabled { opacity: .55; }
