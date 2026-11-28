@@ -37,9 +37,10 @@ export function createConversationWorkspace(options) {
   const owner=workspaceIdentity(getIdentity()), ownerKey=identityKey(owner);
   const managed=options.capabilities?.conversation_context_management===true;
   const focused=options.capabilities?.focused_card_discussions===true;
+  const sharedMain=options.capabilities?.shared_agent_conversation===true;
   const cardPane=options.cardPane===true;
   let panelOpener=null,panelRequest=0,discussionSource=null;
-  let serial=0,listSerial=0,chat=null,disposed=false,target=null,context=null,selection={},search='',filter='All',cursor=null,directoryTouched=false;
+  let serial=0,listSerial=0,chat=null,chatReady=false,disposed=false,target=null,context=null,selection={},search='',filter='All',cursor=null,directoryTouched=false;
   const live=token=>!disposed && token===serial && identityKey(workspaceIdentity(getIdentity()))===ownerKey;
   const assertLive=token=>{if(!live(token))throw new Error('This conversation changed. Open it again.');};
   const status=element('p');status.setAttribute('role','status');
@@ -78,7 +79,7 @@ export function createConversationWorkspace(options) {
   const remembered='conversation-last-selection';
   async function choose(row) {
     const value=row?.is_primary?{daily:true}:row?{conversationID:row.id,agentID:row.agent_id}: {daily:true};
-    await drafts.save(remembered,value);await open(value);
+    await open({...value,rememberSelection:true});
   }
   async function list(more=false) {
     const ticket=++listSerial,view=serial;
@@ -403,9 +404,12 @@ export function createConversationWorkspace(options) {
     return !!media?.attachments?.length;
   }
   async function open(detailOptions={}) {
-    const token=++serial;await chat?.prepareClose?.();if(!live(token))return;++listSerial;chat?.dispose();chat=null;target=null;context=null;discussionSource=null;
+    const token=++serial;
+    chatReady=false;
+    await chat?.prepareClose?.();if(!live(token))return;
+    ++listSerial;chat?.dispose();chat=null;target=null;context=null;discussionSource=null;
     tools.replaceChildren();headerTools.replaceChildren();root.insertBefore(tools,status);closePanel({restore:false});detail.replaceChildren();directory.replaceChildren();shelf.open=false;shelf.hidden=cardPane||!managed||!!options.hasConversationDirectory?.();status.textContent='';directoryTouched=false;
-    const {resumeRecent,...explicit}=detailOptions;
+    const {resumeRecent,rememberSelection,...explicit}=detailOptions;
     let value=explicit,rememberRecent=false;
     if(managed&&!Object.keys(value).length){
       const saved=await drafts.read(remembered);
@@ -499,7 +503,7 @@ export function createConversationWorkspace(options) {
       agentID=conversation.agent_id;selection={...value,agentID};
       context=(await call('/conversations/'+conversation.id+'/context',{},token)).context;
       target={draftScope:conversation.is_primary?'':'id:'+conversation.id,draftAgentID:conversation.is_primary?undefined:agentID,title:conversation.title,kind:conversation.kind};
-    }else target={title:agentID==='tormie'?'With Tormie':'Agent conversation'};
+    }else target={title:value.agentName?'With '+value.agentName:agentID==='tormie'?'With Tormie':'Agent conversation'};
     if(['card','topic'].includes(conversation?.kind)){
       const alias=await drafts.read('conversation-draft-scope:'+conversation.id);assertLive(token);
       if(alias?.scope){target.draftScope=alias.scope;if(alias.agentID)target.draftAgentID=alias.agentID;}
@@ -516,7 +520,7 @@ export function createConversationWorkspace(options) {
       if(conversation.anchor)target.anchor=exact(conversation.anchor);
     }
     if(conversation){target.conversationID=conversation.id;target.revision=context?.revision;target.archived=!!conversation.archived_at;}
-    if(managed && !card && !conversation && !value.topic){conversation=(await call(focused?'/conversation':'/agents/'+encodeURIComponent(agentID)+'/conversation',{},token)).conversation;target.conversationID=conversation.id;context=(await call('/conversations/'+conversation.id+'/context',{},token)).context;target.revision=context.revision;target.kind=conversation.is_primary?'daily':conversation.kind;}
+    if(managed && !card && !conversation && !value.topic){conversation=(await call(focused||sharedMain?'/conversation':'/agents/'+encodeURIComponent(agentID)+'/conversation',{},token)).conversation;target.conversationID=conversation.id;context=(await call('/conversations/'+conversation.id+'/context',{},token)).context;target.revision=context.revision;target.kind=conversation.is_primary?'daily':conversation.kind;}
     toolbar();
     if(!card && !shelf.hidden && matchMedia('(min-width:1120px)').matches)shelf.open=true;
     const ref=context?.anchor||card;
@@ -572,8 +576,9 @@ export function createConversationWorkspace(options) {
       onOriginal:(source,opener)=>sourceView(source,null,opener),onInspect:inspectResult,onReviewContext:reviewChanged,onResolved:resolved});
     // A daily conversation's nominal owner is not a request to replace this
     // device's retained next responder. Only an explicit Agent choice does that.
-    const sharedDaily=options.capabilities?.shared_agent_conversation===true && !target.draftScope && !target.cardContext && !target.prepareTopic;
-    await chat.open(sharedDaily?(value.agentID?{agentID:value.agentID}:{}):{agentID:conversation?.agent_id||agentID});
+    const sharedDaily=sharedMain && !target.draftScope && !target.cardContext && !target.prepareTopic;
+    const namedAgent={agentName:value.agentName,agentLocation:value.agentLocation};
+    await chat.open(sharedDaily?(value.agentID?{agentID:value.agentID,...namedAgent}:{}):{agentID:conversation?.agent_id||agentID,...namedAgent});
     assertLive(token);
     if(value.askNotes&&!chat.putSearchInDraft(value.askNotes)){
       const use=button('Use search as question',()=>{
@@ -592,6 +597,14 @@ export function createConversationWorkspace(options) {
     if(value.work)await workView(value.work);
     if(value.recoveryItem)showPanel(element('h3','Retained message'),
       button('Restore words and attachments',async()=>{await chat.recover(value.recoveryItem);closePanel({toComposer:true});}));
+    assertLive(token);
+    if(rememberSelection){
+      await drafts.save(remembered,value.daily?{daily:true}:{conversationID:value.conversationID,agentID:value.agentID});
+      assertLive(token);
+    }
+    chatReady=true;
   }
-  return {open,selectedAgent:()=>chat?.selectedAgent?.()||{id:selection.agentID||'tormie',name:'Tormie'},focusAgent:()=>chat?.focusAgent?.(),selectAgent:agent=>focused && (target?.conversationID || target?.cardContext) ?chat?.selectAgent?.(agent):context?.anchor?open({card:context.anchor,agentID:agent.id}):target?.kind==='topic'?open({agentID:agent.id,topic:{id:crypto.randomUUID(),title:target.title,sources:context?.sources||[]}}):chat?.selectAgent?.(agent),newTopic:()=>managed&&pickSources(true),prepareClose:()=>chat?.prepareClose?.(),async reference(...args){if(!chat)await open({daily:true});return chat?.reference(...args);},refresh:()=>chat?.refresh(),dispose(){disposed=true;serial++;directoryWidth.removeEventListener('change',resizeDirectory);chat?.dispose();root.replaceChildren();}};
+  return {open,canSwitchMainResponder:()=>sharedMain && chatReady && chat?.isShowingMain() && !!target && !target.draftScope && !target.cardContext && !target.prepareTopic,
+    switchMainResponder(agent){closePanel({restore:false});return chat.selectAgent(agent);},
+    selectedAgent:()=>chat?.selectedAgent?.()||{id:selection.agentID||'tormie',name:'Tormie'},focusAgent:()=>chat?.focusAgent?.(),selectAgent:agent=>focused && (target?.conversationID || target?.cardContext) ?chat?.selectAgent?.(agent):context?.anchor?open({card:context.anchor,agentID:agent.id}):target?.kind==='topic'?open({agentID:agent.id,topic:{id:crypto.randomUUID(),title:target.title,sources:context?.sources||[]}}):chat?.selectAgent?.(agent),newTopic:()=>managed&&pickSources(true),prepareClose:()=>chat?.prepareClose?.(),async reference(...args){if(!chat)await open({daily:true});return chat?.reference(...args);},refresh:()=>chat?.refresh(),dispose(){disposed=true;serial++;directoryWidth.removeEventListener('change',resizeDirectory);chat?.dispose();root.replaceChildren();}};
 }
