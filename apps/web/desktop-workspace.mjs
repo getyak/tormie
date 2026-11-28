@@ -35,7 +35,7 @@ export function loadWorkspaceStyles(files=cssFiles,attribute='workspaceStyle') {
 export function createDesktopWorkspace(options) {
   const {request,getIdentity,drafts,sharing,onSaved,onQueued,onSignOut,onMoreSettings,onBrowseTags,linkProvider,scheduleReminder,cancelReminder,openExternal,getLocation,liveCaptions,source,deviceSettings}=options;
   let dialog=null,content=null,controller=null,controllerKey=null,generation=0,closed=false,monitor=null,owner='',opener=null,restoreView=null,frameObserver=null;
-  let inspector=null,inspectorRoot=null,historyAbort=null;
+  let inspector=null,inspectorRoot=null,historyAbort=null,inspectorRequest=0;
   const narrow=matchMedia('(max-width:760px)');
   function alignFrame(frame) {
     if(!dialog)return;
@@ -46,7 +46,18 @@ export function createDesktopWorkspace(options) {
   }
   function inspectorLayout(){if(!content)return;const main=content.querySelector('.workspace-conversation-panel');if(main){main.inert=!!inspector&&(narrow.matches||dialog?.classList.contains('card-discussion-pane'));if(main.inert)main.setAttribute('aria-hidden','true');else main.removeAttribute('aria-hidden');}}
   narrow.addEventListener('change',inspectorLayout);
-  async function closeInspector({restore=true}={}){const previous=inspector;if(!previous)return;await previous.prepareClose?.();historyAbort?.abort();historyAbort=null;inspector=null;previous.dispose();inspectorRoot?.remove();inspectorRoot=null;if(content)delete content.dataset.agentInspectorOpen;inspectorLayout();if(restore)controller?.focusAgent?.();}
+  async function closeInspector({restore=true}={}){
+    const previous=inspector,host=inspectorRoot,token=generation;
+    if(!previous)return;
+    const attempt=++inspectorRequest;
+    await previous.prepareClose?.();
+    if(token!==generation||attempt!==inspectorRequest||inspector!==previous)return;
+    historyAbort?.abort();historyAbort=null;
+    inspector=null;previous.dispose();host?.remove();inspectorRoot=null;
+    if(content)delete content.dataset.agentInspectorOpen;
+    inspectorLayout();
+    if(restore)controller?.focusAgent?.();
+  }
   async function previousConversation(agent){
     if(!inspectorRoot)return;const host=inspectorRoot,expected=owner,identity=structuredClone(getIdentity()),mount=host.querySelector('.agent-workspace');
     historyAbort?.abort();const abort=new AbortController();historyAbort=abort;host.querySelector('[data-agent-history]')?.remove();
@@ -72,10 +83,12 @@ export function createDesktopWorkspace(options) {
   async function openInspector(detail={}){
     if(!controllerKey?.startsWith('conversation:'))return;
     const returnToDiscussion=controllerKey==='conversation:card';
-    const expected=owner,conversation=controller,token=generation;
+    const expected=owner,conversation=controller,token=generation,attempt=++inspectorRequest;
+    const current=()=>token===generation&&attempt===inspectorRequest&&expected===owner&&expected===fingerprint(getIdentity())&&conversation===controller;
+    if(!current())return;
     try{
     if(!inspector){
-      const {createAgentWorkspace}=await import('./agent-workspace.mjs');if(token!==generation||expected!==owner||conversation!==controller)return;
+      const {createAgentWorkspace}=await import('./agent-workspace.mjs');if(!current())return;
       inspectorRoot=document.createElement('aside');inspectorRoot.dataset.agentInspector='';inspectorRoot.setAttribute('aria-label','Agent space');
       const closeButton=document.createElement('button');closeButton.type='button';closeButton.className='agent-inspector-close';closeButton.textContent=returnToDiscussion?'Back to discussion':'Close';if(!returnToDiscussion)closeButton.setAttribute('aria-label','Close Agent space');closeButton.addEventListener('click',()=>void closeInspector());
       const mount=document.createElement('section');
@@ -89,13 +102,15 @@ export function createDesktopWorkspace(options) {
       }else inspectorRoot.append(closeButton);
       inspectorRoot.append(mount);content.append(inspectorRoot);content.dataset.agentInspectorOpen='true';
       inspectorRoot.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();event.stopPropagation();void closeInspector();}});
-      inspector=createAgentWorkspace({root:mount,capabilities:options.capabilities,request,getIdentity,drafts,onOriginal:source=>open('records',{source}),onPreviousConversation:previousConversation,getSelectedAgent:()=>conversation.selectedAgent(),onConversation:async(id,agent)=>{await conversation.selectAgent(agent||{id});await closeInspector();}});
+      inspector=createAgentWorkspace({root:mount,capabilities:options.capabilities,request,getIdentity,drafts,onOriginal:source=>open('records',{source}),onPreviousConversation:previousConversation,getSelectedAgent:()=>conversation.selectedAgent(),onConversation:async(id,agent)=>{if(conversation.selectedAgent()?.id!==id)await conversation.selectAgent(agent||{id});if(inspectorRoot?.contains(mount))await closeInspector();}});
     }
     historyAbort?.abort();historyAbort=null;inspectorRoot?.querySelector('[data-agent-history]')?.remove();const settings=inspectorRoot?.querySelector('.agent-workspace');if(settings){settings.hidden=false;settings.inert=false;}
-    const opened=inspector;inspectorLayout();inspectorRoot?.querySelector('.agent-inspector-close')?.focus({preventScroll:true});await opened.open({agentID:detail.agentID||conversation.selectedAgent().id,tab:detail.tab,taskSource:detail.taskSource});
-    if(token!==generation||expected!==owner||conversation!==controller||opened!==inspector)return;
-    inspectorRoot?.querySelector('[data-inspect-agent][aria-pressed="true"]')?.focus({preventScroll:true});return inspector;
-    }catch(error){if(token!==generation||expected!==owner||conversation!==controller)return;throw error;}
+    const opened=inspector;inspectorLayout();inspectorRoot?.querySelector('.agent-inspector-close')?.focus({preventScroll:true});await opened.open({agentID:detail.agentID||conversation.selectedAgent().id,tab:detail.tab,taskSource:detail.taskSource,isCurrent:current});
+    if(!current()||opened!==inspector)return;
+    if([document.body,inspectorRoot?.querySelector('.agent-inspector-close')].includes(document.activeElement))
+      inspectorRoot?.querySelector('[data-inspect-agent][aria-pressed="true"]')?.focus({preventScroll:true});
+    return inspector;
+    }catch(error){if(!current())return;throw error;}
   }
   const reminders=createWorkspaceReminders({getIdentity,drafts,scheduleReminder,cancelReminder,onOpenSource:source=>open('records',{source}).catch(showError),onError:error=>options.onError?options.onError(error):showError(error)});
   void reminders.refresh().catch(error=>options.onError?options.onError(error):showError(error));
@@ -129,6 +144,8 @@ export function createDesktopWorkspace(options) {
     if(closed)return;
     const identity=getIdentity();if(!identity)throw new Error('Sign in to open your shared workspace.');
     const expected=fingerprint(identity);
+    const shortcut=next==='conversation'&&detail.shortcutAgent;
+    if(shortcut)detail={daily:true,agentID:shortcut.id,agentName:shortcut.name,agentLocation:shortcut.location,rememberSelection:true};
     if(next==='agent'&&controllerKey?.startsWith('conversation:')&&controller)return openInspector(detail);
     if(next==='records'&&!detail.source&&!detail.record&&typeof onBrowseTags==='function'){const committed=await close();if(committed&&expected===fingerprint(getIdentity()))await onBrowseTags(detail.tag??null);return;}
     let annotationSource=null;
@@ -140,8 +157,21 @@ export function createDesktopWorkspace(options) {
     const nextKey=annotationSource?'note-annotation:'+annotationSource.record_id+':'+annotationSource.version:next==='conversation'?'conversation:'+(detail.card?'card':detail.askNotes?'ask-notes':'page'):next;
     const token=++generation;
     try{
-    if(controllerKey!==nextKey){
+    if(shortcut&&controllerKey===nextKey&&controller?.canSwitchMainResponder()){
+      const conversation=controller;
+      await closeInspector({restore:false});
+      if(token!==generation||expected!==fingerprint(getIdentity())||controller!==conversation)return;
+      if(conversation.canSwitchMainResponder()){
+        await conversation.switchMainResponder(shortcut);
+        if(token!==generation||expected!==fingerprint(getIdentity())||controller!==conversation)return;
+        dialog.setAttribute('aria-busy','false');
+        return conversation;
+      }
+    }
+    if(controllerKey!==nextKey||shortcut&&inspector){
       await inspector?.prepareClose?.();await controller?.prepareClose?.();
+      if(token!==generation||expected!==fingerprint(getIdentity()))return;
+      if(controllerKey===nextKey)await closeInspector({restore:false});
       if(token!==generation||expected!==fingerprint(getIdentity()))return;
     }
     await loadWorkspaceStyles();if(token!==generation||expected!==fingerprint(getIdentity()))return;
