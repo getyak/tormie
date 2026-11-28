@@ -2,11 +2,13 @@ import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {appendFile, readFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {verifyPublicCliArchive} from './verify-public-cli-archive.mjs';
 
 const registry = 'https://registry.npmjs.org/';
 const name = '@getyak/tormie';
 const manifest = new URL('../packages/public-cli/package.json', import.meta.url);
-const {version, tormiePlatforms} = JSON.parse(await readFile(manifest, 'utf8'));
+const packageManifest = JSON.parse(await readFile(manifest, 'utf8'));
+const {version, tormiePlatforms} = packageManifest;
 const [candidate] = process.argv.slice(2);
 
 function betaVersion(value) {
@@ -27,6 +29,9 @@ if (!process.env.ACTIONS_ID_TOKEN_REQUEST_URL || !process.env.ACTIONS_ID_TOKEN_R
 }
 const releaseVersion = betaVersion(version);
 const tarball = join(candidate, `getyak-tormie-${version}.tgz`);
+if (process.env.VERIFIED_CANDIDATE_SHA256) {
+  await verifyPublicCliArchive(tarball, packageManifest, process.env.VERIFIED_CANDIDATE_SHA256);
+}
 const {integrity, platforms} = JSON.parse(await readFile(join(candidate, 'pack.json'), 'utf8'));
 for (const target of tormiePlatforms) {
   if (!platforms?.includes(target)) throw new Error(`The public candidate lacks the Rust executable for ${target}`);
@@ -51,8 +56,9 @@ if (existing) {
 } else {
   if (beta && isOlder(releaseVersion, beta)) throw new Error(`The beta tag already points to a newer version (${beta})`);
   const config = await fetch('https://api.tormie.com/api/v1/config', {signal: AbortSignal.timeout(20000)});
-  if (!config.ok || (await config.json()).capabilities?.cli_knowledge_read !== true) {
-    throw new Error('The production API does not report CLI read support');
+  const capabilities = config.ok ? (await config.json()).capabilities : null;
+  if (capabilities?.cli_knowledge_read !== true || capabilities.terminal_read_tools !== true) {
+    throw new Error('The production API does not report CLI knowledge and terminal read support');
   }
   const result = spawnSync('npm', ['publish', tarball, '--access=public', '--tag=beta', '--ignore-scripts', `--registry=${registry}`], {stdio: 'inherit'});
   if (result.error) throw result.error;
