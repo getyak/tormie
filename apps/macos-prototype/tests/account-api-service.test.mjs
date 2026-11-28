@@ -21,6 +21,11 @@ test('native adapter round-trips real service originals, metadata, versions, exa
  const exact=await request('/records/'+id+'/versions/1');
  assert.deepEqual(exact.record,history.versions.find(v=>v.version===1));
  assert.deepEqual(exact.current,{version:2,coordinate:'original_text'});
+ const sibling=await request('/records','POST',{text:'A synthetic exact original sibling.'});
+ const related=await request('/records/'+id+'/related?version=1&coordinate=original_text');
+ assert.ok(related.items.some(item=>item.ref.record_id===sibling.record.id&&item.ref.version===1));
+ await assert.rejects(request('/records/'+id+'/related?version=1&version=2'),{status:400});
+ await assert.rejects(request('/records/'+id+'/related?version=1&coordinate=other'),{status:400});
  await assert.rejects(request('/records/'+id+'/versions/1','PATCH',{text:'Must remain immutable'}),{status:404});
  await assert.rejects(request('/records/'+id+'/versions/1?owner=other'),{status:400});
  const citationRequest=(path,{method,body})=>handleAccountAPI({account,store:account.store,epoch:account.epoch,path,method,body});

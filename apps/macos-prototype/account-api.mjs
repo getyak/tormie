@@ -45,6 +45,9 @@ const routes = [
   ['GET', /^records$/, [...page, 'q', 'tag', 'match', 'captured_from', 'captured_before', 'sort', 'include_replies']],
   ['PUT', /^onboarding$/],
   ['GET', new RegExp(`^records/${uuid}$`, 'i')],
+  ['GET', new RegExp(`^records/${uuid}/related$`, 'i'), ['version', 'coordinate'], { values: {
+    version: skillVersion.version, coordinate: value => ['original_text', 'derived_transcript'].includes(value),
+  }, error: 'Choose an exact saved note version.' }],
   ['GET', new RegExp(`^records/${uuid}/versions$`, 'i'), ['before_version']],
   ['GET', new RegExp(`^records/${uuid}/versions/[0-9]+$`, 'i')],
   ['POST', new RegExp(`^records/${uuid}/(?:text-restoration|note-edit)$`, 'i')],

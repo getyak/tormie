@@ -172,7 +172,7 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
  }};
 }
 
-export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>null,host,onDiscuss=()=>{},onAskAI=()=>{},onReference=onDiscuss,onOriginal=()=>{},onShare=()=>{},onLibrary=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onTagScope=()=>{},onError=()=>{}}){
+export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>null,host,onDiscuss=()=>{},onAskAI=()=>{},onReference=onDiscuss,onOriginal=()=>{},onRelated=()=>{},onShare=()=>{},onLibrary=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onTagScope=()=>{},onError=()=>{}}){
  const owner=identityKey(workspaceIdentity(host.getIdentity())),identity=()=>identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,composing=false,pendingRender=false,pins={},searchTimer,workSerial=0,workFlight=false,localRecords=new Map(),work=[];
  const current=()=>!disposed&&identity()===owner;
  searchRoot.innerHTML=`
@@ -342,6 +342,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    if(action==='share')return onShare(note);
    if(action==='library')return onLibrary(note);
    if(action==='original')return onOriginal(source(note));
+   if(action==='related')return onRelated({source:source(note),nearby:()=>feed.snapshot().records});
    if(action==='annotate')return onAnnotate(source(note));
    if(action==='reminder')return onReminder(source(note));
    if(action==='delete'){if(inline.isEditing(note.id))throw Error('Save or discard this edit before deleting it.');return host.trash.remove(note);}
@@ -350,13 +351,6 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    if(action==='copy-link')return host.copyText(host.recordURL(note));
    if(action==='export-markdown')return host.exportFile({blob:new Blob([note.text],{type:'text/markdown;charset=utf-8'}),filename:'tormie-note-v'+note.version+'.md',isCurrent:current});
    if(action==='open-window'||action==='floating')return host.platformActions?.openRecordWindow?host.platformActions.openRecordWindow(note,action==='floating'):window.open(host.recordURL(note),'_blank','noopener,noreferrer');
-   if(action==='related'){
-    const terms=new Set((note.text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)||[]).slice(0,30)),tags=new Set(note.tags||[]);
-    const matches=feed.snapshot().records.filter(r=>r.id!==note.id).map(r=>({record:r,score:(r.tags||[]).filter(t=>tags.has(t)).length*5+(r.text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)||[]).filter(w=>terms.has(w)).length})).filter(r=>r.score).sort((a,b)=>b.score-a.score).slice(0,8);
-    const dialog=document.createElement('dialog');dialog.className='desktop-related';const heading=document.createElement('h2');heading.textContent='Related notes';const explanation=document.createElement('p');explanation.textContent='Matching tags and words in the notes loaded on this device.';dialog.append(heading,explanation);
-    for(const match of matches){const button=document.createElement('button');button.textContent=match.record.text.slice(0,180);button.onclick=()=>{if(current())onOriginal(source(match.record));dialog.close();};dialog.append(button);}
-    if(!matches.length)dialog.append(document.createTextNode('No matching notes in this view.'));const close=document.createElement('button');close.textContent='Close';close.onclick=()=>dialog.close();dialog.append(close);dialog.addEventListener('close',()=>dialog.remove());root.append(dialog);dialog.showModal();
-   }
   }catch(error){if(current())onError(error);}
  }});
  function mediaMarkup(note,editing=false){

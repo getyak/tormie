@@ -813,6 +813,94 @@ test('common note actions keep pin and related available and retain exact editin
  await page.waitForFunction(id=>document.querySelector('[data-record="'+id+'"] .record-body')?.textContent.includes('Synthetic exact common edit'),records[0].id);
  assert.equal(records[0].text,'  Synthetic exact common edit\n\n#Ideas  ');assert.equal(records[0].version,2);
 });
+
+test('related notes stays beside the feed, rejects a stale seed response and opens the exact returned version', async t => {
+ const { page, context, records, calls } = await current(t, { count: 3 });
+ const [first, second, candidate] = records;
+ const snapshot = { ...candidate, version: 1, text: '保存的支付审批旧版本。' };
+ candidate.version = 2; candidate.text = '最新改为一份不同的决定。';
+ await context.route('**/api/v1/config', route => route.fulfill({ json: { auth: { providers: { email: true } },
+  capabilities: { desktop_application: true, shared_workspace: true, related_note_sources: true, exact_record_versions: true, record_version_pages: true },
+ } }));
+ const endpoint = record => '**/api/v1/records/' + record.id + '/related?*';
+ let release, started, finished;
+ const latching = new Promise(resolve => { release = resolve; });
+ const firstStarted = new Promise(resolve => { started = resolve; });
+ t.after(release);
+ const firstResponse = new Promise(resolve => { finished = resolve; });
+ await context.route(endpoint(first), async route => {
+   started(); await latching;
+   await route.fulfill({ json: { items: [{ ref: { record_id: candidate.id, version: 1, coordinate: 'original_text' }, preview: 'Retired first seed result' }] } }).catch(() => {});
+   finished();
+ });
+ let exactQuery;
+ await context.route(endpoint(second), route => {
+  exactQuery = Object.fromEntries(new URL(route.request().url()).searchParams);
+  return route.fulfill({ json: { items: [{ ref: { record_id: candidate.id, version: 1, coordinate: 'original_text' },
+   captured_at: '2026-02-01T05:00:00Z', preview: snapshot.text, matched_terms: ['审批', '支付'],
+  }] } });
+ });
+ await context.route('**/api/v1/records/' + candidate.id + '/versions', route => route.fulfill({ json: {
+  record: candidate, current_version: 2, versions: [2, 1], next_before_version: null,
+ } }));
+ await context.route('**/api/v1/records/' + candidate.id + '/versions/1', route => route.fulfill({ json: { record: snapshot, current: { version: 2 } } }));
+ await page.reload();
+ const feed = page.getByRole('region', { name: 'Saved notes' });
+ const relatedAction = async note => {
+  await feed.locator('[data-record="' + note.id + '"] [data-desktop-menu]').click();
+  await page.getByRole('menuitem', { name: 'Related notes', exact: true }).click();
+ };
+ await relatedAction(first); await firstStarted;
+ const pane = page.getByRole('dialog', { name: 'Related notes', exact: true });
+ await pane.getByRole('status').filter({ hasText: 'Looking for related notes' }).waitFor();
+ assert.equal(await feed.isVisible(), true);
+ await relatedAction(second);
+ const old = pane.getByRole('button', { name: /保存的支付审批旧版本/ });
+ await old.waitFor();
+ assert.deepEqual(exactQuery, { version: String(second.version), coordinate: 'original_text' });
+ release(); await firstResponse;
+ assert.equal(await pane.getByText('Retired first seed result').count(), 0);
+ await old.click();
+ await page.getByRole('heading', { name: 'Original and versions', exact: true }).waitFor();
+ assert.equal(await page.getByRole('combobox', { name: 'Saved version' }).inputValue(), '1');
+ assert.equal(await page.locator('[data-record-text]').textContent(), snapshot.text);
+ assert.equal(calls.some(call => call.endpoint === '/messages' && call.method === 'POST'), false);
+});
+
+test('related notes fallback resolves the current feed after a delayed service failure', async t => {
+ const { page, context, records } = await current(t, { count: 2 });
+ const [seed, candidate] = records;
+ seed.text = '支付审批需要核对。'; candidate.text = '支付出现新情况。';
+ await context.route('**/api/v1/config', route => route.fulfill({ json: { auth: { providers: { email: true } },
+  capabilities: { desktop_application: true, shared_workspace: true, related_note_sources: true },
+ } }));
+ let began, release, requests = 0;
+ const pending = new Promise(resolve => { release = resolve; });
+ const started = new Promise(resolve => { began = resolve; });
+ t.after(release);
+ await context.route('**/api/v1/records/' + seed.id + '/related?*', async route => {
+  if (++requests === 2) { began(); await pending; }
+  await route.fulfill({ status: 503, json: { error: { message: 'Synthetic offline.' } } }).catch(() => {});
+ });
+ await page.reload();
+ const feed = page.getByRole('region', { name: 'Saved notes' });
+ const open = async () => {
+  await feed.locator('[data-record="' + seed.id + '"] [data-desktop-menu]').click();
+  await page.getByRole('menuitem', { name: 'Related notes', exact: true }).click();
+ };
+ await open();
+ const pane = page.getByRole('dialog', { name: 'Related notes', exact: true });
+ await pane.getByText('From loaded notes', { exact: true }).waitFor();
+ await pane.getByRole('button', { name: /支付出现新情况/ }).waitFor();
+ await pane.getByRole('button', { name: 'Back to note', exact: true }).click();
+ await open(); await started;
+ records.splice(records.indexOf(candidate), 1);
+ await page.evaluate(() => window.dispatchEvent(new Event('online')));
+ await feed.locator('[data-record="' + candidate.id + '"]').waitFor({ state: 'detached' });
+ release();
+ await pane.getByText('No related notes in the loaded view.', { exact: true }).waitFor();
+ assert.equal(await pane.getByText(candidate.text, { exact: true }).count(), 0);
+});
 test('a late edit receipt keeps newer typing ready to save as the next version',async t=>{
  const {page,context,records,calls}=await current(t,{count:1});
  const note=records[0],card=page.locator('[data-record="'+note.id+'"]');

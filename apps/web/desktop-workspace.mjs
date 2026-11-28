@@ -203,8 +203,8 @@ export function createDesktopWorkspace(options) {
       dialog.addEventListener('keydown',event=>{if(event.key==='Escape' && !event.isComposing && event.keyCode!==229 && !event.defaultPrevented && !dialog.matches(':modal')){event.preventDefault();void close().catch(()=>{});}});
       monitor=setInterval(()=>{if(owner!==fingerprint(getIdentity()))void close().catch(()=>{});},100);
     }
-    const asking=next==='conversation'&&!!detail.askNotes;
-    const side=next==='conversation' && (!!detail.card||asking);dialog.classList.toggle('card-discussion-pane',side);
+    const asking=next==='conversation'&&!!detail.askNotes, related=next==='related';
+    const side=related || next==='conversation' && (!!detail.card||asking);dialog.classList.toggle('card-discussion-pane',side);
     const available=typeof options.capabilities==='function'?options.capabilities():options.capabilities;
     const workspacePage=next==='conversation' && !side && (source==='web'||options.presentation==='desktop') && available?.conversation_context_management;dialog.classList.toggle('web-conversations-page',!!workspacePage);
     dialog.querySelector('[data-workspace-close]').hidden=!!workspacePage&&options.hostNavigation!==true;
@@ -222,7 +222,7 @@ export function createDesktopWorkspace(options) {
     if(side){back.innerHTML=icon('left',16);back.append(asking?'Back to Notes':'Back to note');}else back.textContent='Close';
     back.setAttribute('aria-label',side?(asking?'Back to Notes':'Back to note'):'Close workspace');
     if(owner!==expected){close();throw new Error('The account changed. Reopen your workspace.');}
-    dialog.setAttribute('aria-busy','true');dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':side?(asking?'Ask AI':'Note discussion'):'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':workspacePage?'Conversations':'Tormie';dialog.querySelector('nav').hidden=options.hostNavigation===true||next==='settings'||side||workspacePage&&innerWidth>=700;
+    dialog.setAttribute('aria-busy','true');dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':related?'Related notes':side?(asking?'Ask AI':'Note discussion'):'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':workspacePage?'Conversations':'Tormie';dialog.querySelector('nav').hidden=options.hostNavigation===true||next==='settings'||side||workspacePage&&innerWidth>=700;
     if(controllerKey!==nextKey){disposeController();controllerKey=nextKey;content.innerHTML='<p role="status">Opening…</p>';}
     dialog.querySelectorAll('[data-workspace-page]').forEach(button=>button.setAttribute('aria-current',button.dataset.workspacePage===next?'page':'false'));
     dialog.querySelector('[data-workspace-signout]').hidden=true;
@@ -244,6 +244,7 @@ export function createDesktopWorkspace(options) {
       else if(next==='conversation'){module=await import('./workspace-conversations.mjs');create=module.createConversationWorkspace;}
       else if(next==='agent'){module=await import('./agent-workspace.mjs');create=module.createAgentWorkspace;}
       else if(next==='records'){module=await import('./account-records.mjs');create=module.createAccountRecords;}
+      else if(next==='related'){module=await import('./related-notes.mjs');create=module.createRelatedNotes;}
       else if(next==='settings'){module=await import('./account-settings.mjs');create=module.createAccountSettings;}
       else if(next==='onboarding'){module=await import('./account-onboarding.mjs');create=module.createAccountOnboarding;}
       else throw new Error('Choose an available workspace.');
@@ -255,7 +256,8 @@ export function createDesktopWorkspace(options) {
     await controller.open(next==='annotation'?{}:detail);
     if(token!==generation||owner!==fingerprint(getIdentity()))return;
     dialog.setAttribute('aria-busy','false');
-    if(side&&[document.body,back].includes(document.activeElement))
+    if(related&&document.activeElement===document.body)back.focus({preventScroll:true});
+    else if(side&&[document.body,back].includes(document.activeElement))
       content.querySelector('.account-conversation-heading .conversation-back')?.focus({preventScroll:true});
     return controller;
     }catch(error){if(token!==generation||expected!==fingerprint(getIdentity()))return;throw error;}

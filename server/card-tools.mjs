@@ -6,6 +6,7 @@ import {evaluateNotes} from './note-eval.mjs';
 import { prepareCardQuery, matchCardLayer, cardExcerpt, conceptQuery, matchConceptLayer, rankCardMatch, noteFilterTerms, partialCardQueryTerms } from './card-search.mjs';
 import { flushNoteIndex, noteIndexMatch } from './note-index.mjs';
 import { cardMetadata, omitCardDetails } from './card-evidence.mjs';
+import { relatedNoteTerms } from '../apps/web/note-filter-terms.mjs';
 
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
 const points = value => [...value];
@@ -284,12 +285,13 @@ export class CardTools {
       const acceptable = partial?.matches.length >= 2 && partial.matches.length >= Math.ceil(partialTerms.length / 2);
       return rankCardMatch(lexical || expanded || (acceptable ? { ...partial, kind: 'partial', score: 1600 + partial.matches.length * 100 } : null), plan, text);
     };
-    const lexicalBranches = effectiveMode === 'semantic' ? [] : [plan.literal, ...(plan.segmented ? [plan.terms] : [])];
+    const lexicalPlans = effectiveMode === 'semantic' ? [] : [plan.literal, ...(plan.segmented ? [plan.terms] : [])];
+    const lexicalBranches = extra.any ? lexicalPlans.flatMap(terms => terms.map(term => [term])) : lexicalPlans;
     // A concept branch is an OR of candidate aliases. Exact matching of all
     // concept/entity groups runs against an individual frozen layer below.
     if (relaxed) lexicalBranches.push(...partialTerms.map(term => [term]));
     if (concept) lexicalBranches.push(...concept.groups[0].map(alias => [alias]));
-    const useIndex = scope.kind === 'library' && !extra.any &&
+    const useIndex = scope.kind === 'library' &&
       (!plan.fuzzy || !plan.terms.some(term => /^[a-z][a-z0-9_-]{3,63}$/u.test(term)));
     const indexMatch = useIndex ? noteIndexMatch(user, lexicalBranches) : null;
     const base = `WITH eligible AS (${eligible.sql}) SELECT * FROM eligible`;
@@ -303,7 +305,10 @@ export class CardTools {
     let candidates = cached?.until > Date.now() ? cached.candidates : null;
     if (!candidates) {
       candidates = [];
-      if (indexMatch) flushNoteIndex(this.store, user);
+      // Related lookups keep the click read-only. Its fallback already
+      // includes every pending owned row, so warming a large index can wait
+      // for the normal search path without losing newly saved notes.
+      if (indexMatch && !extra.any) flushNoteIndex(this.store, user);
       const sql = base + condition + (indexMatch ? (condition ? ' AND' : ' WHERE') +
         ' (id IN (SELECT record_id FROM note_fulltext WHERE note_fulltext MATCH ? AND user_id=?)' +
         ' OR id IN (SELECT record_id FROM note_fulltext_pending WHERE user_id=?))' : '');
@@ -329,7 +334,8 @@ export class CardTools {
     const rows = extra.seedRefs ? candidates.filter(row => { if (duplicates.has(row.text_hash)) { excluded.duplicates++; return false; } duplicates.add(row.text_hash); return true; }) : candidates;
     const position = after ? rows.findIndex(row => row.id === after.i && row.version === after.v && row.score === after.r && row.captured_at === after.t) : -1;
     if (after && position < 0) fail(409, 'invalid_card_cursor', 'The cursor position is unavailable. Restart this search.');
-    const remaining = rows.slice(position + 1), eligibleCount = this.store.db.prepare(`SELECT count(*) AS count FROM (${eligible.sql})`).get(...eligible.parameters).count;
+    const remaining = rows.slice(position + 1), eligibleCount = condition
+      ? this.store.db.prepare(`SELECT count(*) AS count FROM (${eligible.sql})`).get(...eligible.parameters).count : filteredCount;
     const result = { items: [], next_cursor: null, effective_mode: effectiveMode, semantic_available: hybrid, ...(hybrid ? { semantic_method: 'local_concepts' } : {}),
       query_info: { terms: (plan.segmented ? plan.terms : plan.literal).slice(0, 20).map(term => points(term).slice(0, 80).join('')), ...((plan.segmented ? plan.terms : plan.literal).some(term => points(term).length > 80) ? { terms_truncated: true } : {}), sort, ...(effectiveMode === 'literal' && mode === 'semantic' ? { fallback_reason: 'no_supported_concept' } : {}) },
       coverage: { eligible_revisions: eligibleCount, filtered_revisions: filteredCount, matched_revisions: rows.length, indexed_revisions: indexMatch ? filteredCount : 0, exhaustive: false },
@@ -472,15 +478,25 @@ export class CardTools {
     while (bytes(result) > budget && result.terms.length) { result.terms.pop(); result.coverage.omitted_terms++; result.truncated = true; }
     return requireFits(result, budget);
   }
-  related(user, args, scope, budget) {
+  related(user, args, scope, budget, { allowEmpty = false } = {}) {
     const sources = this.resolveMany(user, args.seeds ?? args.seed_refs ?? args.refs, scope);
     const expansions = args.expansions ?? args.query_expansions ?? [];
     if (!Array.isArray(expansions) || expansions.length > 10) fail(400, 'invalid_card_arguments', 'Use at most 10 explicit query expansions.');
     for (const expansion of expansions) boundedText(expansion, 'Query expansion', 100, false);
     const query = args.query ?? args.task ?? '';
     let words = queryWords(query);
-    if (!words.length) words = [...new Set(sources.flatMap(source => (fold(points(source.text).slice(0, MAX_TEXT_POINTS).join('')).match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]+/gu) || []).slice(0, 8)))].slice(0, 10);
+    if (!words.length) {
+      const bySource = sources.map(({ text, record }) => {
+        const topics = relatedNoteTerms(text);
+        const tags = (record.tags || []).slice(0, 3).map(normalizeTag).filter(Boolean).map(fold);
+        return [...topics, ...tags];
+      });
+      // Each selected version contributes before deeper terms from a long seed.
+      const byRank = Array.from({ length: 11 }, (_, rank) => bySource.flatMap(terms => terms[rank] ? [terms[rank]] : []));
+      words = [...new Set(byRank.flat())].slice(0, 10);
+    }
     words = [...new Set([...words, ...expansions.map(fold)])].slice(0, 20);
+    if (!words.length && allowEmpty) return { items: [] };
     if (!words.length) fail(400, 'invalid_card_arguments', 'Add a literal query for seeds without extractable words.');
     return this.query(user, args, scope, budget, { words, any: true, seedRefs: sources.map(source => source.ref), seedTexts: sources.map(source => source.text) });
   }

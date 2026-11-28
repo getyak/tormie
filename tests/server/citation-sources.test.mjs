@@ -267,3 +267,48 @@ test('HTTP exact record versions preserve immutable sources and record read boun
   assert.equal((await read(versionPath, ownerToken)).status, 404);
   assert.equal((await read(versionsPath, ownerToken)).status, 404);
 });
+
+test('HTTP related notes admits an explicit owned version and returns bounded read-only source excerpts', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-related-http-'));
+  const app = createApplication({ config: configuration({ TORMIE_DATA_DIR: directory }), startBackgroundWork: false });
+  const server = createServer(app.handle);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
+    await app.close(); rmSync(directory, { recursive: true, force: true });
+  });
+  const user = app.store.createUser('related-http@synthetic.invalid', 'synthetic-password').id;
+  const peer = app.store.createUser('related-peer@synthetic.invalid', 'synthetic-password').id;
+  const token = app.store.issueSession(user).token;
+  const peerToken = app.store.issueSession(peer).token;
+  const apiToken = app.store.issueSession(user, { kind: 'api', scopes: ['records:read'] }).token;
+  const add = (user, text, key) => app.store.createRecord(user, { text }, key);
+  const seed = add(user, 'Agent金额审批旧方案：先审批再支付，避免账单风险。', 'seed');
+  const related = add(user, 'MVP只在转账或支付前要求人工审批，金额计算不用审批。', 'related');
+  const excluded = add(user, '不应显示的合成金额审批和支付。', 'excluded');
+  add(peer, '另外一个账号的金额审批。', 'peer');
+  app.store.db.prepare('INSERT INTO library_exclusions VALUES(?,?,?)').run(user, excluded.id, new Date().toISOString());
+  app.store.updateRecord(user, seed.id, { expected_version: 1, text: '新版本只讨论室内盆栽。' }, 'edit-seed');
+  const status = app.store.db.prepare('SELECT count(*) n FROM changes').get().n;
+  const request = async (suffix, authorization = token) => {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/v1' + suffix,
+      { headers: { Authorization: 'Bearer ' + authorization } });
+    return { status: response.status, body: await response.json() };
+  };
+  const path = '/records/' + seed.id + '/related';
+  const explicit = path + '?version=1&coordinate=original_text';
+  assert.equal((await request('/config')).body.capabilities.related_note_sources, true);
+  const result = await request(explicit);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.items.map(item => [item.ref.record_id, item.ref.version, item.preview]), [[related.id, 1, related.text]]);
+  assert.match(result.body.items[0].ref.source_hash, /^[a-f0-9]{64}$/);
+  assert.deepEqual(result.body.items[0].matched_terms.sort(), ['审批', '支付', '金额'].sort());
+  assert.equal((await request(explicit, peerToken)).status, 404);
+  assert.equal((await request(explicit, apiToken)).status, 403);
+  assert.equal((await request(path + '?version=1&version=2')).status, 400);
+  assert.equal((await request(path + '?version=1&coordinate=other')).status, 400);
+  assert.equal((await request(path + '?version=99')).status, 409);
+  assert.equal((await request('/records/' + excluded.id + '/related?version=1')).status, 404);
+  assert.equal(app.store.db.prepare('SELECT count(*) n FROM changes').get().n, status);
+  assert.equal(app.store.db.prepare('SELECT count(*) n FROM runs').get().n, 0);
+});
