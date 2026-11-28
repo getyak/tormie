@@ -11,6 +11,8 @@ use crate::{batch, error::Failure};
 
 use self::connections::{ConnectionsCommand, ToolsCommand};
 use self::conversations::{ConversationsCommand, MessagesCommand};
+pub(crate) use self::conversations::{create_conversation, message_page};
+pub(crate) use self::workspace::send_agent_message;
 use self::workspace::{AgentCommand, TokensCommand};
 
 #[derive(Subcommand)]
@@ -105,10 +107,14 @@ impl SyncArgs {
 impl RunsCommand {
     fn execute(self, api: &Api) -> Result<Value, Failure> {
         let Self::Read { id } = self;
-        api.check_scope("agent:run")?;
-        api.check_scope("messages:read")?;
-        api.get(&format!("/runs/{id}"), &[])
+        read_run(api, id)
     }
+}
+
+pub(crate) fn read_run(api: &Api, id: Uuid) -> Result<Value, Failure> {
+    api.check_scope("agent:run")?;
+    api.check_scope("messages:read")?;
+    api.get(&format!("/runs/{id}"), &[])
 }
 
 fn with_workspace(

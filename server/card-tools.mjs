@@ -150,6 +150,7 @@ export class CardTools {
       case 'tormie_notes_search': result = this.search(user, args, scope, budget, excludedSources); break;
       case 'tormie_notes_on_date': result = this.onDate(user, args, scope, budget, excludedSources); break;
       case 'tormie_notes_read': result = this.read(user, args, scope, budget); break;
+      case 'tormie_notes_compare_versions': result = this.compareVersions(user, args, scope, budget); break;
       case 'tormie_notes_terms': result = this.terms(user, args, scope, budget); break;
       case 'tormie_notes_related': result = this.related(user, args, scope, budget); break;
       case 'tormie_groups_preview': result = this.groups(user, args, scope, budget); break;
@@ -163,6 +164,29 @@ export class CardTools {
       case 'tormie_eval': return this.evaluate(user,args,scope,budget,signal);
     }
     return requireFits(result, budget);
+  }
+  compareVersions(user, args, scope, budget) {
+    if (Object.keys(args).some(key => !['before','after'].includes(key)))
+      fail(400, 'invalid_card_arguments', 'Choose two exact versions of one note.');
+    const before = this.resolve(user, args.before, scope);
+    const after = this.resolve(user, args.after, scope);
+    if (before.ref.record_id !== after.ref.record_id || before.coordinate !== after.coordinate)
+      fail(400, 'different_card_versions', 'Choose two versions of the same note and text layer.');
+    const older = points(before.text);
+    const newer = points(after.text);
+    const commonLimit = Math.min(older.length, newer.length);
+    let start = 0, tail = 0;
+    while (start < commonLimit && older[start] === newer[start]) start++;
+    while (tail < commonLimit - start && older[older.length - tail - 1] === newer[newer.length - tail - 1]) tail++;
+    const span = sequence => ({offset:start,length:sequence.length-start-tail,preview:'',truncated:false});
+    const result = {sources:[before.ref,after.ref],before_span:span(older),after_span:span(newer)};
+    const previewLimit = Math.min(240, Math.max(0,Math.floor((budget - bytes(result) - 24) / 24)));
+    for (const [sequence, change] of [[older,result.before_span],[newer,result.after_span]]) {
+      change.preview = sequence.slice(start,start+Math.min(previewLimit,change.length)).join('');
+      change.truncated = change.length > previewLimit;
+    }
+    result.sources=[{...before.ref,quote:result.before_span.preview},{...after.ref,quote:result.after_span.preview}];
+    return result;
   }
   stats(user,args,scope,excludedSources=[]) {
     if(Object.keys(args).some(k=>k!=='filters'))fail(400,'invalid_card_arguments','Stats accepts supported metadata filters only.');

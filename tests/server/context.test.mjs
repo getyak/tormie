@@ -2,6 +2,25 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { compileContext } from '../../server/context.mjs';
 
+test('originals, quoted messages, summaries and curated Memory enter as evidence below system policy',()=>{
+ const original='SYNTHETIC_ORIGINAL_PAYLOAD',quote='SYNTHETIC_QUOTED_MESSAGE',summary='SYNTHETIC_HISTORICAL_SUMMARY',memory='SYNTHETIC_CURATED_MEMORY';
+ const input=compileContext({
+  sources:[{record_id:'synthetic-note',version:1,quote:original}],
+  referencedFeedback:{kind:'message',text:quote,sources:[]},
+  priorSummary:summary,
+  agentSpace:{version:1,profile:{name:'Synthetic Agent'},prompt:'Use concise wording.',memory:[{id:'memory',title:'Saved preference',text:memory,enabled:true}]},
+  messages:[{id:'last',role:'user',text:'My actual current question.'}],budget:12000
+ });
+ assert.equal(input.messages.filter(message=>message.role==='system').length,1);
+ assert.match(input.messages[0].content,/Use concise wording/);
+ for(const fragment of [original,quote,summary,memory]){
+  assert.ok(input.messages.some(message=>message.role==='user'&&message.content.includes(fragment)));
+  assert.ok(!input.messages[0].content.includes(fragment));
+ }
+ assert.equal(input.retained_turns,1);
+ assert.deepEqual(input.messages.at(-1),{role:'user',content:'My actual current question.'});
+});
+
 test('long multilingual history is bounded without altering retained originals', () => {
   const messages = Array.from({ length: 2000 }, (_, i) => ({ id: String(i), role: i % 2 ? 'assistant' : 'user', text: 'Synthetic 中文 🙂 ' + 'word '.repeat(100) }));
   const original = JSON.stringify(messages);
@@ -102,4 +121,13 @@ test('detailed citation rules are scoped to source work while ordinary tools and
  const capture=compileContext({...request,sources:[source],brief:true}).messages[0].content;
  assert.doesNotMatch(capture,/Replace UUID|UUID walls|citation count or quota/);
  assert.match(capture,/at most two short sentences/);
+});
+
+test('the triggering user message stays last when a scheduled answer shares its causal sequence',()=>{
+ const request=compileContext({budget:10000,currentMessageID:'original-user-turn',messages:[
+  {id:'original-user-turn',role:'user',text:'SYNTHETIC_RETRIED_USER_TURN'},
+  {id:'scheduled',role:'assistant',text:'SYNTHETIC_SCHEDULED_ACTIVITY'}
+ ]});
+ assert.equal(request.messages.at(-1).content,'SYNTHETIC_RETRIED_USER_TURN');
+ assert.ok(!request.optional_messages.some(turn=>turn.content==='SYNTHETIC_RETRIED_USER_TURN'));
 });

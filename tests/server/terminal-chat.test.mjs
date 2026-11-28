@@ -1,0 +1,336 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {createApplication} from '../../server/http.mjs';
+import {configuration} from '../../server/config.mjs';
+import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
+
+const terminalScopes=['messages:write','messages:read','agent:run','records:read','space:read'];
+const response=message=>Response.json({choices:[{message,finish_reason:message.tool_calls?'tool_calls':'stop'}]});
+const call=(name,args)=>response({tool_calls:[{id:randomUUID(),type:'function',function:{name,arguments:JSON.stringify(args)}}]});
+
+async function fixture(t,provider,intercept){
+ const directory=await mkdtemp(join(tmpdir(),'tormie-terminal-chat-'));
+ const config=configuration({TORMIE_DATA_DIR:directory,TORMIE_TOOL_NAMESPACES_ENABLED:'1',
+  TORMIE_WEB_SEARCH_ENABLED:'1',DEEPSEEK_API_KEY:'synthetic-web-key'});
+ Object.assign(config.ai,{enabled:true,key:'synthetic',model:'synthetic',base_url:'https://model.invalid'});
+ const app=createApplication({config,fetchImpl:async(url,{body})=>{
+  assert.ok(['https://model.invalid/chat/completions','https://api.deepseek.com/v1/tools/fetch'].includes(String(url)));
+  return provider(JSON.parse(body),String(url));
+ }});
+ const server=createServer((request,response)=>{
+  if(!intercept?.(request,response))return app.handle(request,response);
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await app.close();await rm(directory,{recursive:true,force:true});});
+ const user=app.store.createUser('terminal-eval@example.invalid','synthetic-password').id;
+ grantSyntheticProcessing(app,user);
+ const issue=(scopes=terminalScopes,kind='api')=>app.store.issueSession(user,{kind,scopes}).token;
+ const token=issue(),main=app.agents.sharedConversation(user).id;
+ async function request(path,{credential=token,method='GET',body,tools,key=randomUUID()}={}){
+  const result=await fetch('http://127.0.0.1:'+server.address().port+'/api/v1'+path,{method,
+   headers:{Authorization:'Bearer '+credential,'X-Tormie-User-ID':user,'Content-Type':'application/json',
+    'Idempotency-Key':key,...(tools?{'X-Tormie-Chat-Tools':tools}:{})},body:body?JSON.stringify(body):undefined});
+  return {status:result.status,...await result.json()};
+ }
+ async function wait(id,accept,credential=token){
+  for(let i=0;i<600;i++){
+   const result=await request('/runs/'+id,{credential});
+   assert.equal(result.status,200,JSON.stringify(result.error));
+   if(accept(result.run))return result.run;
+   await new Promise(resolve=>setTimeout(resolve,8));
+  }
+  assert.fail('Synthetic terminal run did not settle.');
+ }
+ return {app,user,main,token,issue,request,wait,origin:'http://127.0.0.1:'+server.address().port};
+}
+
+test('a scoped terminal run survives sixteen exact reads, emits citations and remains discoverable after reopening',async t=>{
+ let note,count=0;
+ let reached,release;
+ const running=new Promise(resolve=>{reached=resolve;});
+ const resume=new Promise(resolve=>{release=resolve;});
+ const f=await fixture(t,async message=>{
+  ++count;
+  assert.ok(message.tools.every(tool=>['search_tools','load_tool_namespace','tormie_notes_read'].includes(tool.function.name)));
+  if(count===1){reached();await resume;return call('load_tool_namespace',{namespace:'notes',query:'tormie_notes_read'});}
+  if(count<=17)return call('tormie_notes_read',{record_id:note.id,version:1});
+  assert.match(JSON.stringify(message.messages),/SYNTHETIC_TERMINAL_NOTE/);
+  return response({content:`Exact original. [Read the note](#tormie-source/${note.id}/1/original_text)`});
+ });
+ t.after(release);
+ note=f.app.store.createRecord(f.user,{text:'SYNTHETIC_TERMINAL_NOTE'},'terminal-note');
+ f.app.cardTools.save(f.user,'tormie',{expected_generation:0,enabled:true,tools:['tormie_notes_read','tormie_collection_save'],
+  scope:{kind:'selected',refs:[{record_id:note.id,version:1}]},allow_collection_save:true},'terminal-grant');
+ const body={conversation_id:f.main,text:'Check the selected note.',allow_reaction:true};
+ const limited=f.issue(['messages:read','messages:write','agent:run']);
+ const denied=await f.request('/agent/run',{method:'POST',credential:limited,tools:'read',body});
+ assert.equal(denied.error?.code,'scope_denied');
+ const start=await f.request('/agent/run',{method:'POST',tools:'read',body,key:'start-terminal'});
+ assert.equal(start.status,201,JSON.stringify(start.error));
+ const runID=start.run.id;
+ assert.equal((await f.request('/agent/run',{method:'POST',tools:'read',body,key:'start-terminal'})).run.id,runID);
+ await running;
+ const path='/messages?include_runs=true&conversation_id='+f.main;
+ assert.ok((await f.request(path)).runs.some(run=>run.id===runID && run.status==='running'));
+ assert.ok(!(await f.request(path,{credential:limited})).runs.some(run=>run.id===runID));
+ assert.equal((await f.request('/runs/'+runID,{credential:limited})).error.code,'scope_denied');
+ release();
+ const done=await f.wait(runID,run=>['complete','failed'].includes(run.status));
+ assert.equal(done.status,'complete',JSON.stringify(done.error));
+ assert.equal(done.metrics.provider_requests,18);
+ assert.equal(done.grounding.state,'verified_sources');
+ assert.equal(done.tool_requests.length,16);
+ assert.ok(done.tool_requests.every(tool=>tool.tool==='tormie_notes_read'&&tool.status==='complete'));
+ assert.ok((await f.request(path)).messages.some(message=>message.id===done.message_id&&message.citation_sources?.some(source=>source.record_id===note.id)));
+});
+
+test('scoped terminal reads cannot invoke write, delegation or external tools',async t=>{
+ const f=await fixture(t,()=>call('tormie_collection_save',{title:'Forbidden synthetic write'}));
+ const start=await f.request('/agent/run',{method:'POST',tools:'read',body:{conversation_id:f.main,text:'Synthetic draft.'}});
+ assert.equal(start.status,201,JSON.stringify(start.error));
+ const done=await f.wait(start.run.id,run=>run.status==='failed');
+ assert.equal(done.error.code,'tool_scope_denied');
+ assert.deepEqual(done.tool_requests,[]);
+ assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM card_collections').get().n,0);
+});
+
+test('revoking a terminal history review releases Main for the next send',async t=>{
+ const name='tormie_conversations_list';
+ let calls=0;
+ const f=await fixture(t,()=>{
+  switch(++calls){
+   case 1:return call('load_tool_namespace',{namespace:'conversations',query:name});
+   case 2:return call(name,{limit:1});
+   default:return response({content:'Synthetic next answer.'});
+  }
+ });
+ const grant=f.app.conversationTools.save(f.user,'tormie',{expected_generation:0,enabled:true,tools:[name]},'ask-history');
+ const initial=await f.request('/agent/run',{method:'POST',tools:'read',body:{conversation_id:f.main,text:'Look up my conversation.'}});
+ assert.equal(initial.status,201);
+ const pending=await f.wait(initial.run.id,run=>run.status==='awaiting_approval');
+ assert.equal(pending.tool_requests[0].status,'awaiting_approval');
+ f.app.conversationTools.save(f.user,'tormie',{expected_generation:grant.generation,enabled:false,tools:[]},'revoke-history');
+ const next=await f.request('/agent/run',{method:'POST',body:{conversation_id:f.main,text:'A new question.'}});
+ assert.equal(next.status,201,JSON.stringify(next.error));
+ const stale=await f.wait(initial.run.id,run=>run.status==='failed');
+ assert.ok(['capability_permission_changed','tool_permission_changed'].includes(stale.error.code));
+ assert.equal(stale.tool_requests[0].status,'cancelled');
+ assert.equal((await f.wait(next.run.id,run=>run.status==='complete')).message_id!==null,true);
+});
+
+const ptyDriver=String.raw`
+import errno, fcntl, os, pty, select, struct, subprocess, sys, termios
+master, slave = pty.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 120, 0, 0))
+child = subprocess.Popen(sys.argv[1:], stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+os.close(slave)
+try:
+    while True:
+        readers, _, _ = select.select([master, sys.stdin], [], [], .1)
+        if master in readers:
+            try: data = os.read(master, 65536)
+            except OSError as error:
+                if error.errno == errno.EIO: break
+                raise
+            if not data: break
+            sys.stdout.buffer.write(data)
+            sys.stdout.buffer.flush()
+        if sys.stdin in readers:
+            data = os.read(sys.stdin.fileno(), 65536)
+            if not data: break
+            os.write(master, data)
+finally:
+    if child.poll() is None:
+        try: child.wait(timeout=.5)
+        except subprocess.TimeoutExpired: child.terminate()
+    os.close(master)
+sys.exit(child.wait(timeout=2))
+`;
+const cli=process.env.TORMIE_CHAT_SMOKE_BIN;
+async function until(predicate,description,{attempts=200,delay=25}={}){
+ for(let i=0;i<attempts;i++){
+  const value=await predicate();
+  if(value)return value;
+  await new Promise(resolve=>setTimeout(resolve,delay));
+ }
+ assert.fail('Timed out waiting for '+description);
+}
+function terminal(t,fixture,options=[]){
+ const conversation=options.includes('--new')?[]:['--conversation-id',fixture.main];
+ const process=spawn('python3',['-c',ptyDriver,cli,'chat',...conversation,...options],{
+  env:{PATH:'/usr/bin:/bin:/opt/homebrew/bin',TERM:'xterm-256color',
+   TORMIE_API_URL:fixture.origin,TORMIE_EXPECTED_USER_ID:fixture.user,TORMIE_TOKEN:fixture.token},
+  stdio:['pipe','pipe','ignore']
+ });
+ let screen='';
+ const exited=once(process,'exit');
+ process.stdin.on('error',()=>{});
+ process.stdout.setEncoding('utf8').on('data',chunk=>{
+  screen=(screen+chunk.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'')).slice(-65536);
+ });
+ t.after(()=>{if(process.exitCode===null && process.signalCode===null)process.stdin.end();});
+ return {key:sequence=>process.stdin.write(sequence),send:text=>process.stdin.write(text+'\r'),
+  visible:text=>until(()=>screen.includes(text),text),
+  async exit(){process.stdin.write('/exit\r');assert.deepEqual(await exited,[0,null]);}};
+}
+
+test('the built terminal CLI reopens a long run, recovers a poll failure and cancels the next run',
+ {skip:!cli,timeout:30000},async t=>{
+  let note,modelCalls=0,injectPollFailure=false;
+  const terminalPolls=[];
+  let resumeFirst,finishCancelled;
+  const firstGate=new Promise(resolve=>{resumeFirst=resolve;});
+  const cancelGate=new Promise(resolve=>{finishCancelled=resolve;});
+  const fixtureApp=await fixture(t,async body=>{
+   ++modelCalls;
+   if(modelCalls===1){await firstGate;return call('load_tool_namespace',{namespace:'notes',query:'tormie_notes_read'});}
+   if(modelCalls<=17)return call('tormie_notes_read',{record_id:note.id,version:1});
+   if(modelCalls===18)return response({content:`SYNTHETIC_TERMINAL_REPLY [Note](#tormie-source/${note.id}/1/original_text)`});
+   await cancelGate;
+   return response({content:'SYNTHETIC_LATE_REPLY'});
+  },(request,response)=>{
+   if(!/^\/api\/v1\/runs\/[^/]+$/.test(request.url)||request.headers.accept!=='application/json')return false;
+   terminalPolls.push(request.url.split('/').at(-1));
+   if(!injectPollFailure)return false;
+   injectPollFailure=false;
+   response.writeHead(503,{'Content-Type':'application/json'});
+   response.end(JSON.stringify({error:{code:'synthetic_transient',message:'Synthetic poll failure.',retryable:true}}));
+   return true;
+  });
+  t.after(()=>{resumeFirst();finishCancelled();});
+  note=fixtureApp.app.store.createRecord(fixtureApp.user,{text:'SYNTHETIC_PTY_NOTE'},'pty-note');
+  fixtureApp.app.cardTools.save(fixtureApp.user,'tormie',{expected_generation:0,enabled:true,tools:['tormie_notes_read'],
+   scope:{kind:'selected',refs:[{record_id:note.id,version:1}]}},'pty-tools');
+  const listing=()=>fixtureApp.request('/messages?include_runs=true&conversation_id='+fixtureApp.main);
+  const first=terminal(t,fixtureApp,['--tools']);
+  await first.visible('Ready');
+  first.send('Run the long synthetic note task.');
+  await until(()=>modelCalls===1,'initial model request');
+  const original=(await listing()).runs[0];
+  assert.equal(original.status,'running');
+  await first.exit();
+
+  injectPollFailure=true;
+  const previousPolls=terminalPolls.length;
+  const reopened=terminal(t,fixtureApp,['--tools']);
+  await until(()=>terminalPolls.length>=previousPolls+2,'poll recovery without refresh');
+  assert.deepEqual(terminalPolls.slice(previousPolls,previousPolls+2),[original.id,original.id]);
+  resumeFirst();
+  const done=await fixtureApp.wait(original.id,run=>['complete','failed'].includes(run.status));
+  assert.equal(done.status,'complete',JSON.stringify(done.error));
+  assert.equal(done.metrics.provider_requests,18);
+  await reopened.visible('SYNTHETIC_TERMINAL_REPLY');
+
+  reopened.send('Start the cancel verification.');
+  await until(()=>modelCalls===19,'the cancellable model request');
+  const active=(await listing()).runs.find(run=>run.status==='running');
+  assert.ok(active);
+  await reopened.visible('Tormie is replying');
+  reopened.send('/stop');
+  await fixtureApp.wait(active.id,run=>run.status==='cancelled');
+  finishCancelled();
+  assert.ok(!(await listing()).messages.some(message=>message.text.includes('SYNTHETIC_LATE_REPLY')));
+  await reopened.exit();
+});
+
+test('the built terminal CLI resumes after exact approval in the interactive workspace',
+ {skip:!cli,timeout:30000},async t=>{
+  let calls=0,lookups=0;
+  const visited=[],polled=[];
+  const exact='https://example.com/synthetic-terminal-approval';
+  const f=await fixture(t,(body,url)=>{
+   if(url.endsWith('/fetch')){
+    ++lookups;assert.deepEqual(body,{url:exact});
+    return Response.json({title:'Synthetic reviewed page',content:'SYNTHETIC_APPROVED_PAGE'});
+   }
+   switch(++calls){
+    case 1:return call('load_tool_namespace',{namespace:'web',query:'web_fetch'});
+    case 2:return call('web_fetch',{url:exact});
+    default:
+     assert.match(JSON.stringify(body.messages),/SYNTHETIC_APPROVED_PAGE/);
+     return response({content:'SYNTHETIC_APPROVED_RESULT'});
+   }
+  },request=>{
+   const url=new URL(request.url,'http://127.0.0.1');
+   if(url.pathname==='/api/v1/messages' && request.headers.accept==='application/json')
+    visited.push(url.searchParams.get('conversation_id'));
+   if(url.pathname.startsWith('/api/v1/runs/') && request.method==='GET' && request.headers.accept==='application/json')
+    polled.push(url.pathname.split('/').at(-1));
+   return false;
+  });
+  const interactive=f.issue(undefined,'session');
+  const session=terminal(t,{...f,token:interactive},['--tools','--new']);
+  await session.visible('Ready');
+  session.send('Fetch one approved synthetic page.');
+  const conversation=await until(()=>f.app.store.db.prepare('SELECT id FROM conversations WHERE user_id=? AND id<>?').get(f.user,f.main),'fresh conversation');
+  const row=await until(()=>f.app.store.db.prepare("SELECT id FROM runs WHERE conversation_id=? AND status='awaiting_approval'").get(conversation.id),'exact approval');
+  await until(()=>polled.includes(row.id),'terminal polling the suspended run');
+  assert.equal(lookups,0);
+  assert.equal((await f.request('/runs/'+row.id)).error.code,'session_required');
+  const pending=await f.wait(row.id,run=>run.status==='awaiting_approval',interactive);
+  assert.deepEqual(pending.tool_requests[0].arguments,{url:exact});
+  const decision='/runs/'+row.id+'/tools/'+pending.tool_requests[0].id+'/decision';
+  assert.equal((await f.request(decision,{method:'POST',body:{approved:true}})).error.code,'session_required');
+  const approval={credential:interactive,method:'POST',body:{approved:true},key:'pty-approve'};
+  assert.equal((await f.request(decision,approval)).status,200);
+  const completed=await f.wait(row.id,run=>run.status==='complete',interactive);
+  assert.equal(completed.tool_requests[0].status,'complete');
+  assert.equal((await f.request(decision,approval)).status,200);
+  await session.visible('SYNTHETIC_APPROVED_RESULT');
+  assert.equal(lookups,1);
+  session.send('/rename Synthetic reviewed conversation');
+  await until(()=>f.app.store.db.prepare('SELECT title FROM conversations WHERE id=?').get(conversation.id).title==='Synthetic reviewed conversation','saved rename');
+  const before=visited.length;
+  session.send('/main');
+  await until(()=>visited.slice(before).includes(f.main),'return to the exact Main conversation');
+  session.send('/resume '+conversation.id);
+  await until(()=>visited.at(-1)===conversation.id,'resume the exact saved conversation');
+  await session.exit();
+});
+
+test('terminal refresh reconciles a run that ended while status polling was unavailable',
+ {skip:!cli,timeout:30000},async t=>{
+  let calls=0,unreachable,refused=0,refreshes=0,release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const f=await fixture(t,async()=>{
+   if(++calls===1)await gate;
+   return response({content:'SYNTHETIC_REFRESH_CONTINUATION'});
+  },(request,response)=>{
+   if(request.url.startsWith('/api/v1/messages?')&&request.headers.accept==='application/json')
+    response.once('finish',()=>{refreshes++;});
+   if(!unreachable||request.url!=='/api/v1/runs/'+unreachable||request.headers.accept!=='application/json')return false;
+   refused++;
+   response.writeHead(403,{'Content-Type':'application/json'});
+   response.end(JSON.stringify({error:{code:'synthetic_run_poll_denied',retryable:false}}));
+   return true;
+  });
+  t.after(release);
+  const session=terminal(t,f);
+  await session.visible('Ready');
+  session.send('Start a synthetic pending turn.');
+  await until(()=>calls===1,'initial turn');
+  const rows=await f.request('/messages?include_runs=true&conversation_id='+f.main);
+  unreachable=rows.runs[0].id;
+  await until(()=>refused>0,'blocked terminal run polling');
+  assert.equal((await f.request('/runs/'+unreachable+'/cancel',{method:'POST',body:{}})).run.status,'cancelled');
+  release();
+  const priorRefreshes=refreshes;
+  session.key('\x1b[15~');
+  await until(()=>refreshes>priorRefreshes,'F5 fetching the durable conversation status');
+  await new Promise(resolve=>setTimeout(resolve,100));
+  session.send('Send after the manual refresh.');
+  await until(()=>calls===2,'next turn after manual refresh');
+  const next=(await f.request('/messages?include_runs=true&conversation_id='+f.main)).runs.find(run=>run.id!==unreachable);
+  assert.ok(next);
+  const finished=await f.wait(next.id,run=>['complete','failed'].includes(run.status));
+  assert.equal(finished.status,'complete',JSON.stringify(finished.error));
+  assert.ok(finished.message_id);
+  await session.exit();
+});
