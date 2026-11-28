@@ -756,6 +756,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const retained=messageRows.get(item.id);
     if(retained?.outgoing&&retained.signature===signature)return retained.row;
     const row=retained?.outgoing?retained.row:node('article',undefined,'message user');
+    if(!retained&&stagingMessage?.id===item.id)row.classList.add('chat-message-enter');
     const restoreFocus=row.contains(document.activeElement);
     for(const url of retained?.downloads||[])URL.revokeObjectURL(url);
     const downloads=new Set();

@@ -1968,7 +1968,10 @@ async function adoptWorkspace(account) {
   if(app.state.account.status==='signed_in'&&!app.capture){try{const saved=await accountWorkspace().restoreWritingDraft();if(saved&&!app.capture){app.capture=saved.text||'';if(saved.envelope)app.captureEnvelope=saved.envelope;}}catch(error){toast(error.message);}}
   if(!app.capture&&app.state.reinstallDraft?.text){app.capture=app.state.reinstallDraft.text;app.captureEnvelope=app.state.reinstallDraft.envelope||app.captureEnvelope;}
   if(initialSearch&&['signed_in','demo'].includes(app.state.account.status)){app.search=initialSearch;initialSearch='';}
-  connectEvents();render();if(app.search)void searchRecords();
+  connectEvents();render();
+  const readyAccount=app.state.account;
+  window.webkit?.messageHandlers?.tormie?.postMessage({kind:'installationWorkspaceReady',workspaceKey:readyAccount.workspaceKey,generation:readyAccount.generation,id:crypto.randomUUID()});
+  if(app.search)void searchRecords();
 }
 async function searchRecords(more = false) {
   if(tagNavigation.state.scope){await tagNavigation.load(more);return;}

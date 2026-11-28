@@ -449,6 +449,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
               body["generation"] as? Int == workspaceGeneration, isCurrentWebView(sender, owner: recordWindowOwner) else {
             reply(id, values: ["cancelled": true], to: sender); return
         }
+        if kind == "installationWorkspaceReady" {
+            if sender === webView { InstallationLifecycle.markWorkspaceReady() }
+            return
+        }
         let epoch = nativeEpoch, owner = recordWindowOwner
         let document = sender.url
         let isCurrent = { self.nativeEpoch == epoch && self.isCurrentWebView(sender, owner: owner) && sender.url == document }
@@ -656,6 +660,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         else { if navigationAction.navigationType == .linkActivated && ["https", "http"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }; decisionHandler(.cancel) }
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if InstallationLifecycle.isInstalling { return .terminateCancel }
         #if canImport(Sparkle)
         return macUpdateTerminationReply(sender)
         #else
