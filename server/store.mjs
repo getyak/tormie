@@ -249,6 +249,17 @@ export class Store {
     const value = this.validateRecord(input); const id = input.id ? validateID(input.id) : randomUUID();
     delete value.meta.text_restoration;
     delete value.meta.note_edit;
+    if (Object.hasOwn(value.meta.transcript || {}, 'cues')) {
+      const { cues, ...transcript } = value.meta.transcript;
+      value.meta.transcript = transcript;
+    }
+    if (value.meta.transcripts && typeof value.meta.transcripts === 'object' && !Array.isArray(value.meta.transcripts)) {
+      value.meta.transcripts = Object.fromEntries(Object.entries(value.meta.transcripts).map(([id, original]) => {
+        if (!Object.hasOwn(original || {}, 'cues')) return [id, original];
+        const { cues, ...transcript } = original;
+        return [id, transcript];
+      }));
+    }
     if (value.meta.source !== 'flomo') {
       value.tags = mergeTags(value.tags, extractTags(value.text, value.tags));
       if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
@@ -482,6 +493,10 @@ export class Store {
         meta.text_sha256 = sha(value.text);
       } else if (Object.hasOwn(input, 'text') && bodyDerived && record.meta.transcript?.derived) {
         meta.transcript = { ...record.meta.transcript, text: value.text, edited: true };
+      }
+      if (meta.transcript?.edited && meta.transcript.cues) {
+        const { cues, ...correctedTranscript } = meta.transcript;
+        meta.transcript = correctedTranscript;
       }
       if (Buffer.byteLength(json(meta)) > 1024 * 1024) fail(400, 'invalid_meta', 'Record metadata is invalid or too large.');
       this.db.prepare('UPDATE records SET text=?,tags=?,meta=?,assets=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(value.text, json(value.tags), json(meta), json(assets), version, updated_at, id, user);

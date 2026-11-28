@@ -21,7 +21,7 @@ import { terminalToolScopes } from './run-tools.mjs';
 import {configurationHash} from './agent-space.mjs';
 import { AgentModule } from './agents.mjs';
 import { personalityVersion } from './personality.mjs';
-import { transcribeAudio } from './voice.mjs';
+import { supportsSentenceTiming, transcribeAudio } from './voice.mjs';
 import { VoiceJobService } from './voice-jobs.mjs';
 import { AudioWaveformService } from './audio-waveform.mjs';
 import { sendAsset } from './asset-stream.mjs';
@@ -125,7 +125,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     let released = false;
     return () => { if (!released) { released = true; voiceActive.delete(kind);if(user)voiceOwners.set(user,Math.max(0,(voiceOwners.get(user)||0)-1)); } };
   }
-  async function recognize(user, asset, { signal } = {}) {
+  async function recognize(user, asset, { signal, includeTimestamps } = {}) {
     const controller = new AbortController();
     const activeControllers=voiceControllers.get(user)||new Set();
     const allowed = () => !voiceShutdown.signal.aborted && !signal?.aborted && !controller.signal.aborted;
@@ -142,7 +142,7 @@ export function createApplication({ config = configuration(), store = null, fetc
         requireActive();
         return fetchImpl(url, { ...options, signal: AbortSignal.any([voiceShutdown.signal, controller.signal, signal, options.signal].filter(Boolean)) });
       };
-      const result = await transcribeAudio({ bytes, filename: asset.filename, mime: asset.mime_type, userId: user }, config.voice, providerFetch);
+      const result = await transcribeAudio({ bytes, filename: asset.filename, mime: asset.mime_type, userId: user, includeTimestamps }, config.voice, providerFetch);
       requireActive();return result;
     } finally { activeControllers.delete(controller);if(!activeControllers.size)voiceControllers.delete(user);release(); }
   }
@@ -312,7 +312,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if(method==='GET'&&/^\/connection-requests\/[0-9a-f-]{36}\/review$/.test(path))return connectionManagement.reviewPage(response);
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true, card_handoff: true, terminal_read_tools: true, deepseek_harness: !!config.ai.dsh, conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true, record_tags: true, exact_record_versions: true, record_version_pages: true, record_text_restoration: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, note_research: true, note_edit_proposals: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true, card_handoff: true, terminal_read_tools: true, deepseek_harness: !!config.ai.dsh, conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, voice_sentence_timing: supportsSentenceTiming(config.voice), record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true, record_tags: true, exact_record_versions: true, record_version_pages: true, record_text_restoration: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, note_research: true, note_edit_proposals: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -581,8 +581,9 @@ export function createApplication({ config = configuration(), store = null, fetc
       if(session.kind==='api')result.record_ids=result.record_ids.filter(id=>!library.isExcluded(user,id));
       return json(response, 200, result);
     }
-    const transcriptionPath = path.match(/^\/records\/([0-9a-f-]+)\/transcription$/i);
-    if (transcriptionPath && ['GET', 'POST'].includes(method)) {
+    const transcriptionPath = path.match(/^\/records\/([0-9a-f-]+)\/(transcription|timed-transcription)$/i);
+    const includeTimestamps = transcriptionPath?.[2].toLowerCase() === 'timed-transcription';
+    if (transcriptionPath && (method === 'POST' || method === 'GET' && !includeTimestamps)) {
       scope(session, 'records:read');
       const id = validateID(transcriptionPath[1]);
       agentSource(id);
@@ -590,7 +591,12 @@ export function createApplication({ config = configuration(), store = null, fetc
       scope(session, 'records:write'); scope(session, 'agent:run');
       const input = await data(request);
       agentSource(id);
-      privacy.require(user,'voice_transcription'); return json(response, 202, voiceJobs.submit(user, id, input, key(request)));
+      if (!includeTimestamps) privacy.require(user, 'voice_transcription');
+      const authorizeTimedAdmission = () => {
+        if (!supportsSentenceTiming(config.voice)) fail(503, 'voice_sentence_timing_unavailable', 'Sentence timing is unavailable for the configured transcription service.');
+        privacy.require(user, 'voice_transcription');
+      };
+      return json(response, 202, voiceJobs.submit(user, id, input, key(request), { includeTimestamps, authorizeTimedAdmission }));
     }
     const transcriptPath = path.match(/^\/records\/([0-9a-f-]+)\/transcript$/i);
     if (transcriptPath && method === 'POST') {

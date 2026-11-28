@@ -36,10 +36,32 @@ test('Doubao flash uses official headers, resource and inline original bytes wit
   assert.deepEqual(Buffer.from(body.audio.data, 'base64'), input.bytes);
   assert.equal(body.audio.url, undefined);
   assert.equal(body.request.model_name, 'bigmodel');
+  assert.equal(body.request.show_utterances, undefined);
   assert.ok(!JSON.stringify(seen).includes(doubao.doubao.secret_key));
   assert.ok(!seen.options.body.includes(input.userId));
   assert.ok(!seen.options.body.includes(input.filename));
   assert.deepEqual(Object.keys(body).sort(), ['audio', 'request', 'user']);
+});
+
+test('explicit sentence timing retains compact exact offsets and drops unverified provider detail', async () => {
+  const recognized = '第一句。  👋第二句。 第三句。 末句。';
+  const utterances = [
+    { text: '第一句。', start_time: 200, end_time: 900, words: [{ text: 'RAW_WORD_DATA' }] },
+    { text: '👋第二句。', start_time: 1200, end_time: 1950 },
+    { text: '第三句。', start_time: 1800, end_time: 2300 },
+    { text: '末句。', start_time: 2300, end_time: '3000' },
+  ];
+  const raw = { result: { text: recognized, utterances } };
+  const result = await transcribeAudio({ ...input, includeTimestamps: true }, doubao, async (_url, options) => {
+    assert.equal(JSON.parse(options.body).request.show_utterances, true);
+    return response(raw);
+  });
+  assert.deepEqual(result, { text: recognized, provider: 'doubao', derived: true, cues: [[0, 4, 200, 900], [6, 12, 1200, 1950]] });
+  assert.doesNotMatch(JSON.stringify(result), /RAW_WORD_DATA/);
+  assert.equal((await transcribeAudio(input, doubao, async () => response(raw))).cues, undefined);
+  const missing = await transcribeAudio({ ...input, includeTimestamps: true }, doubao, async () => response({ result: { text: 'Words without verified timing.', utterances: [{ text: 'Other words', start_time: 10, end_time: 20 }] } }));
+  assert.equal(missing.text, 'Words without verified timing.');
+  assert.equal(missing.cues, undefined);
 });
 
 test('Whisper is used only when selected, keeps multipart bytes and never receives Doubao credentials', async () => {
@@ -147,6 +169,46 @@ test('conversion failures, oversized output and timeouts retain no stderr detail
 });
 
 const ffmpegPath = [process.env.TORMIE_FFMPEG_PATH, '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'].filter(Boolean).find(existsSync);
+test('timed conversion keeps a WebM audio track aligned to the start of the original video', { skip: !ffmpegPath }, async () => {
+  const video = spawnSync(ffmpegPath, [
+    '-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i', 'color=c=black:s=64x64:r=10:d=5',
+    '-itsoffset', '3', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=2',
+    '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'libvpx', '-c:a', 'libopus', '-threads', '1', '-f', 'webm', 'pipe:1',
+  ], { timeout: 5000, maxBuffer: 1024 * 1024, shell: false });
+  assert.equal(video.status, 0);
+  const timedInput = { ...input, bytes: video.stdout, includeTimestamps: true, filename: 'synthetic.webm', mime: 'video/webm' };
+  const measurements = [];
+  for (const includeTimestamps of [false, true]) {
+    await transcribeAudio({ ...timedInput, includeTimestamps }, { ...doubao, ffmpeg_path: ffmpegPath }, async (_url, options) => {
+      const wav = Buffer.from(JSON.parse(options.body).audio.data, 'base64');
+      let offset = 12;
+      while (offset + 8 < wav.length && wav.toString('ascii', offset, offset + 4) !== 'data') {
+        const length = wav.readUInt32LE(offset + 4);
+        offset += 8 + length + length % 2;
+      }
+      assert.equal(wav.toString('ascii', offset, offset + 4), 'data');
+      const data = wav.subarray(offset + 8);
+      let first = 0;
+      while (first + 2 <= data.length && Math.abs(data.readInt16LE(first)) < 100) first += 2;
+      measurements.push({ firstSignal: first / 32000, duration: data.length / 32000 });
+      return response();
+    });
+  }
+  assert.ok(measurements[0].firstSignal < 0.1);
+  assert.ok(measurements[1].firstSignal >= 2.9 && measurements[1].firstSignal <= 3.1, JSON.stringify(measurements));
+  assert.ok(measurements[1].duration >= 4.9 && measurements[1].duration <= 5.1);
+});
+test('timed conversion declines a multitrack container before recognition can use a different track', { skip: !ffmpegPath }, async () => {
+  const audio = spawnSync(ffmpegPath, [
+    '-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'wav', '-i', 'pipe:0',
+    '-map', '0:a:0', '-map', '0:a:0', '-c:a', 'libopus', '-threads', '1', '-f', 'webm', 'pipe:1',
+  ], { input: wave(), timeout: 5000, maxBuffer: 1024 * 1024, shell: false });
+  assert.equal(audio.status, 0);
+  const source = { ...input, bytes: audio.stdout, mime: 'audio/webm' };
+  const config = { ...doubao, ffmpeg_path: ffmpegPath };
+  await assert.rejects(transcribeAudio({ ...source, includeTimestamps: true }, config, async () => assert.fail('No recognition for an ambiguous audio track.')), { code: 'voice_conversion_failed' });
+  assert.equal((await transcribeAudio(source, config, async () => response())).provider, 'doubao');
+});
 test('actual local FFmpeg converts synthetic WebM and M4A to mono 16kHz PCM WAV before the mocked Doubao call', { skip: !ffmpegPath }, async () => {
   for (const container of ['webm', 'm4a']) {
     const flags = container === 'webm' ? ['-c:a', 'libopus', '-f', 'webm'] : ['-c:a', 'aac', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4'];

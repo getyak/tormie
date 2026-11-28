@@ -7,9 +7,9 @@ const {join,resolve}=require('node:path');
 const {tmpdir}=require('node:os');
 const {chromium,webkit}=require('playwright');
 
-async function fixture(t,{real=false}={}) {
+async function fixture(t,{real=false,voiceProvider=null}={}) {
  let app,directory;
- if(real){const [{createApplication},{configuration}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs')]);directory=await mkdtemp(join(tmpdir(),'tormie-record-account-'));app=createApplication({config:configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'})});}
+ if(real){const [{createApplication},{configuration}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs')]);directory=await mkdtemp(join(tmpdir(),'tormie-record-account-'));app=createApplication({config:configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none',...(voiceProvider?{TORMIE_TRANSCRIPTION_PROVIDER:'doubao',DOUBAO_ASR_APP_ID:'synthetic',DOUBAO_ASR_ACCESS_TOKEN:'synthetic'}:{})}),...(voiceProvider?{fetchImpl:voiceProvider}:{})});}
  const server=createServer(async(req,res)=>{
   if(req.url.startsWith('/api/v1/')&&app)return app.handle(req,res);
   if(req.url==='/')return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><html lang="en"><title>Synthetic record and account proof</title><link rel="stylesheet" href="/account-records.css"><link rel="stylesheet" href="/account-settings.css"><main id="records"></main><aside id="settings"></aside></html>');
@@ -45,7 +45,7 @@ async function fixture(t,{real=false}={}) {
    throw new Error('Unexpected synthetic request: '+path);
   };
   window.drafts=new WorkspaceDrafts({getIdentity:()=>identity});
-  window.makeRecords=(native=false)=>window.records=createAccountRecords({root:document.querySelector('#records'),request,getIdentity:()=>identity,drafts,capabilities:window.recordCapabilities,sharing:{shareNote:(...args)=>shares.push(args)},onReference:ref=>references.push(ref),onChanged:()=>changed++,scheduleReminder:native?async value=>nativeSchedules.push(value):undefined,cancelReminder:native?async value=>nativeCancels.push(value):undefined});
+  window.makeRecords=(native=false,assetURL)=>window.records=createAccountRecords({root:document.querySelector('#records'),request,assetURL,getIdentity:()=>identity,drafts,capabilities:window.recordCapabilities,sharing:{shareNote:(...args)=>shares.push(args)},onReference:ref=>references.push(ref),onChanged:()=>changed++,scheduleReminder:native?async value=>nativeSchedules.push(value):undefined,cancelReminder:native?async value=>nativeCancels.push(value):undefined});
   window.settings=createAccountSettings({root:document.querySelector('#settings'),request,getIdentity:()=>identity,drafts,linkProvider:async(provider,context)=>{links.push({provider,context});if(window.linkGate)await linkGate;},onNavigate:value=>navigations.push(value)});
   makeRecords();
  },{real,user});await setup();return {app,page,context,origin,user,setup};
@@ -60,6 +60,89 @@ test('inspector fetches authoritative full versions, keeps exact cited version a
  await page.getByRole('button',{name:'Reference in conversation',exact:true}).click();assert.equal(await page.evaluate(()=>references[0].version),1);assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages')),false);
  await page.getByRole('button',{name:'Share note',exact:true}).click();assert.equal(await page.evaluate(()=>shares[0][0].text),'Synthetic original version 1');
  await page.evaluate(()=>records.open({source:{record_id:id,version:99}}));await page.getByText('Version 99 is unavailable.',{exact:false}).waitFor();assert.equal(await page.locator('[data-record-text]').count(),0);
+});
+
+test('exact saved transcript timestamps seek a real original without dispatch on open or playing automatically', async t => {
+  const { grantSyntheticProcessing } = await import('../helpers/privacy.mjs');
+  let providerCalls = 0;
+  const wave = Buffer.alloc(44 + 16000 * 2 * 4);
+  wave.write('RIFF', 0); wave.writeUInt32LE(wave.length - 8, 4); wave.write('WAVEfmt ', 8);
+  wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20); wave.writeUInt16LE(1, 22);
+  wave.writeUInt32LE(16000, 24); wave.writeUInt32LE(32000, 28); wave.writeUInt16LE(2, 32); wave.writeUInt16LE(16, 34);
+  wave.write('data', 36); wave.writeUInt32LE(wave.length - 44, 40);
+  const voiceProvider = async (_url, options) => {
+    providerCalls++;
+    const body = JSON.parse(options.body);
+    assert.equal(body.request.show_utterances, true);
+    assert.deepEqual(Buffer.from(body.audio.data, 'base64'), wave);
+    return Response.json({ audio_info: { duration: 4000 }, result: {
+      text: '第一句。 第二句。', utterances: [
+        { text: '第一句。', start_time: 200, end_time: 1000 }, { text: '第二句。', start_time: 1400, end_time: 2350 },
+      ],
+    } }, { headers: { 'X-Api-Status-Code': '20000000' } });
+  };
+  const { app, context, page, origin, user } = await fixture(t, { real: true, voiceProvider });
+  grantSyntheticProcessing(app, user);
+  const headers = key => ({ 'Idempotency-Key': key, 'X-Tormie-User-ID': user.id });
+  const upload = await context.request.post(origin + '/api/v1/assets', { data: wave, headers: { 'Content-Type': 'audio/wav', ...headers('timing-browser-audio') } });
+  assert.equal(upload.status(), 201);
+  const { asset } = await upload.json();
+  const create = await context.request.post(origin + '/api/v1/records', { data: { kind: 'audio', text: 'A saved caption.', assets: [asset.id] }, headers: headers('timing-browser-record') });
+  assert.equal(create.status(), 201);
+  const { record } = await create.json();
+  const assetRequests = [];
+  page.on('request', request => { if (new URL(request.url()).pathname === '/api/v1/assets/' + asset.id) assetRequests.push(request); });
+  await page.evaluate(async record => {
+    recordCapabilities = (await request('/config')).capabilities;
+    records.dispose();
+    makeRecords(false, asset => '/api/v1/assets/' + asset.id + '?owner=' + identity.userId);
+    await records.open({ record: { id: record.id } });
+  }, record);
+  assert.equal(providerCalls, 0);
+  assert.equal(assetRequests.length, 0);
+  await page.getByRole('button', { name: 'Transcribe with timestamps', exact: true }).click();
+  await page.getByText('Transcript timestamps', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('combobox', { name: 'Saved version' }).inputValue(), '2');
+  await page.getByText('Transcript timestamps', { exact: true }).click();
+  assert.equal(assetRequests.length, 0);
+  await page.getByRole('button', { name: /0:01.*第二句/ }).click();
+  const overlay = page.getByRole('dialog', { name: 'Original file viewer' });
+  await overlay.getByText('Original at 0:01.', { exact: true }).waitFor();
+  await page.waitForFunction(() => Math.abs(document.querySelector('.ar-media-viewer audio')?.currentTime - 1.4) < 0.01);
+  assert.equal(await overlay.locator('audio').evaluate(audio => audio.paused), true);
+  assert.ok(assetRequests.length >= 1);
+  await overlay.getByRole('button', { name: 'Close original' }).click();
+  assert.equal(await page.locator('.ar-media-viewer audio').count(), 0);
+  const correction = await context.request.patch(origin + '/api/v1/records/' + record.id, { data: { expected_version: 2, transcript_text: 'A corrected transcript.' }, headers: headers('timing-browser-correction') });
+  assert.equal(correction.status(), 200);
+  await page.evaluate(() => records.refresh());
+  assert.equal(await page.getByText('Transcript timestamps', { exact: true }).count(), 0);
+  await page.getByRole('combobox', { name: 'Saved version' }).selectOption('2');
+  await page.getByText('Transcript timestamps', { exact: true }).click();
+  await page.getByRole('button', { name: /0:01.*第二句/ }).waitFor();
+  assert.equal(providerCalls, 1);
+});
+
+test('an older ordinary transcription receipt leaves a newer timed retry in durable storage', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    const baseRequest = request, record = versions.at(-1);
+    window.recordCapabilities = { voice_jobs: true, voice_sentence_timing: true };
+    window.request = async (path, options = {}) => {
+      if (options.method !== 'POST' || !path.endsWith('/transcription')) return baseRequest(path, options);
+      await new Promise(resolve => { window.receiveOrdinary = resolve; });
+      return { record, job: { id: 'ordinary-receipt', record_id: record.id, expected_version: record.version, asset_ids: [assetID] } };
+    };
+    records.dispose(); makeRecords(); await records.open({ record: { id } });
+  });
+  await page.getByRole('button', { name: 'Transcribe audio', exact: true }).click();
+  await page.waitForFunction(() => !!window.receiveOrdinary);
+  await page.evaluate(async () => {
+    await drafts.save('account-record-transcript:' + id, { key: 'newer-timed-key', expected_version: 4, asset_id: assetID, include_timestamps: true });
+    receiveOrdinary();
+  });
+  await page.waitForFunction(() => changed === 1);
+  assert.equal(await page.evaluate(async () => (await drafts.read('account-record-transcript:' + id)).key), 'newer-timed-key');
 });
 
 test('dirty edit survives failure and reopen; conflict compares latest before explicit rebase',async t=>{

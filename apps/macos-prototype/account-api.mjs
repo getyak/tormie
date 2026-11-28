@@ -49,7 +49,7 @@ const routes = [
   ['GET', new RegExp(`^records/${uuid}/versions/[0-9]+$`, 'i')],
   ['POST', new RegExp(`^records/${uuid}/(?:text-restoration|note-edit)$`, 'i')],
   ['PATCH|DELETE', new RegExp(`^records/${uuid}$`, 'i')],
-  ['POST', new RegExp(`^records/${uuid}/(?:feedback|transcript)$`, 'i')],
+  ['POST', new RegExp(`^records/${uuid}/(?:feedback|transcript|timed-transcription)$`, 'i')],
   ['GET', new RegExp(`^assets/${uuid}$`, 'i'), [], { binary: true }],
   ['GET', new RegExp(`^assets/${uuid}/preview$`, 'i'), ['size'], { binary: true, values: imageSize, error: 'Choose a supported image preview size.' }],
   ['GET|POST', new RegExp(`^records/${uuid}/transcription$`, 'i')],
