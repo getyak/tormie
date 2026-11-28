@@ -280,14 +280,15 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   scroller.setAttribute('aria-busy',String(searching));
  }
  const storage=host.drafts.forIdentity?.(workspaceIdentity(host.getIdentity()))||host.drafts;
- const feed=new DesktopFeed({getIdentity:host.getIdentity,onChange:state=>{render();if(!state.loading)void refreshWork();},async read({query,tag,from,before,sort,cursor,signal,identity}){
-  if(host.readNotes)return host.readNotes({query,tag,from,before,sort,cursor,signal,identity});
+ const feed=new DesktopFeed({getIdentity:host.getIdentity,onChange:state=>{render();if(!state.loading)void refreshWork();},onRefreshUnchanged:()=>void refreshWork(),async read({query,tag,from,before,sort,cursor,signal,identity,knownRevision}){
+  if(host.readNotes)return host.readNotes({query,tag,from,before,sort,cursor,signal,identity,knownRevision});
   const params=new URLSearchParams({limit:'50',sort});
   if(query){params.set('q',query);params.set('match','keywords');}
   if(from)params.set('captured_from',from);
   if(before)params.set('captured_before',before);
   if(tag)params.set('tag',tag);
   if(cursor)params.set('cursor',cursor);
+  if(knownRevision)params.set('if_revision',knownRevision);
   const deadline=new AbortController();
   const timer=setTimeout(()=>deadline.abort(),20_000);
   try{return await host.request('/records?'+params,{signal:AbortSignal.any([signal,deadline.signal]),identity});}
@@ -310,7 +311,23 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   if(recoveryOpen===id)recoveryOpen=null;
  }
  const record=id=>feed.snapshot().records.find(r=>r.id===id)||localRecords.get(id)||outboxRecords.get(id)||recoveredRecords.get(id);
- async function refreshWork(){if(!current()||workFlight)return;const ids=[...list.querySelectorAll('[data-record]:not([data-local-pending])')].filter(node=>node.getBoundingClientRect().bottom>=scroller.getBoundingClientRect().top-200&&node.getBoundingClientRect().top<=scroller.getBoundingClientRect().bottom+200).map(node=>node.dataset.record).slice(0,50);if(!ids.length)return;const serial=++workSerial;workFlight=true;try{const result=await (host.workForNotes?host.workForNotes(ids):host.request('/record-work?record_ids='+ids.join(',')));if(!current()||serial!==workSerial)return;work=[...work.filter(item=>!ids.includes(item.record_id)),...(result.work||[])];render();}catch{/* Work reads never block original reading. */}finally{workFlight=false;}}
+ async function refreshWork(){
+  if(!current()||workFlight)return;
+  const bounds=scroller.getBoundingClientRect();
+  const ids=[...list.querySelectorAll('[data-record]:not([data-local-pending])')].filter(node=>{
+   const card=node.getBoundingClientRect();return card.bottom>=bounds.top-200&&card.top<=bounds.bottom+200;
+  }).map(node=>node.dataset.record).slice(0,50);
+  if(!ids.length)return;
+  const serial=++workSerial, visible=new Set(ids);workFlight=true;
+  try{
+   const result=await (host.workForNotes?host.workForNotes(ids):host.request('/record-work?record_ids='+ids.join(',')));
+   if(!current()||serial!==workSerial)return;
+   const incoming=result.work||[];
+   if(JSON.stringify(work.filter(item=>visible.has(item.record_id)))===JSON.stringify(incoming))return;
+   work=[...work.filter(item=>!visible.has(item.record_id)),...incoming];render();
+  }catch{/* Work reads never block original reading. */}
+  finally{workFlight=false;}
+ }
  const editIntents=new Map();
  const inline=createInlineCardEditor({getIdentity:identity,getRecord:record,storage:()=>storage,editMedia:()=>host.editMedia,icon,escape:esc,onChange:()=>render(),onDiscard:forgetEdit,onSaved:applyEdit,saveRecord:async(id,{text,expectedVersion})=>{
   const signature=JSON.stringify([id,text,expectedVersion]);if(!editIntents.has(signature))editIntents.set(signature,crypto.randomUUID());

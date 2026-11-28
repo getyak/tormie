@@ -355,7 +355,7 @@ export class Store {
     const row = this.db.prepare('SELECT count(*) AS total, min(captured_at) AS first_captured_at FROM records WHERE user_id=? AND deleted_at IS NULL').get(user);
     return { ...row, as_of: now() };
   }
-  listRecords(user, { limit = 60, cursor = null, q = '', tag = '', match = '', captured_from, captured_before, sort = 'newest' } = {}, { agent = false } = {}) {
+  listRecords(user, { limit = 60, cursor = null, q = '', tag = '', match = '', captured_from, captured_before, sort = 'newest', if_revision } = {}, { agent = false, revisionEpoch } = {}) {
     if (!['newest', 'oldest'].includes(sort)) fail(400, 'invalid_record_order', 'Choose newest or oldest record order.');
     const direction = sort === 'oldest' ? 'ASC' : 'DESC';
     const comparison = sort === 'oldest' ? '>' : '<';
@@ -387,6 +387,15 @@ export class Store {
       args.push(captureBounds[name]);
     }
     if (captureBounds.captured_from >= captureBounds.captured_before) fail(400, 'invalid_record_date', 'Choose a positive capture range.');
+    const responseScope = { tag_scope: tagScope, sort_scope: sort,
+      ...(captured_from || captured_before ? { capture_scope: { from: captureBounds.captured_from ?? null, before: captureBounds.captured_before ?? null } } : {}) };
+    let notesRevision;
+    if (revisionEpoch) {
+      if (if_revision !== undefined && !/^[a-f0-9]{64}$/u.test(if_revision)) fail(400, 'invalid_notes_revision', 'Use a confirmed Notes revision.');
+      const { seq } = this.db.prepare('SELECT max(seq) AS seq FROM changes WHERE user_id=?').get(user);
+      notesRevision = sha(json([revisionEpoch, user, seq, limit, q, match === 'keywords', responseScope]));
+      if (!cursor && if_revision === notesRevision) return { unchanged: true, notes_revision: notesRevision, server_time: now(), ...responseScope };
+    }
     if (q && match === 'keywords') {
       const filter = noteFeedTextFilter(this, user, q);
       where.push(...filter.where);
@@ -404,8 +413,8 @@ export class Store {
     const rows = this.db.prepare(`SELECT * FROM records WHERE ${where.join(' AND ')} ORDER BY captured_at ${direction},id ${direction} LIMIT ?`).all(...args, limit + 1);
     const has = rows.length > limit; const records = rows.slice(0, limit).map(row => this.record(row)); const last = records.at(-1);
     const nextCursor = has ? Buffer.from(json([last.captured_at, last.id, ...(sort === 'oldest' ? [sort] : [])])).toString('base64url') : null;
-    return { records, total, next_cursor: nextCursor, server_time: now(), tag_scope: tagScope, sort_scope: sort,
-      ...(captured_from || captured_before ? { capture_scope: { from: captureBounds.captured_from ?? null, before: captureBounds.captured_before ?? null } } : {}) };
+    return { records, total, next_cursor: nextCursor, server_time: now(), ...responseScope,
+      ...(notesRevision ? { notes_revision: notesRevision } : {}) };
   }
   updateRecord(user, id, input, key) {
     return this.receipt(user, 'records:edit:' + id, key, input, () => {

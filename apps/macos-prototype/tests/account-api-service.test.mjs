@@ -22,6 +22,11 @@ test('native adapter round-trips real service originals, metadata, versions, exa
  assert.deepEqual(exact.record,history.versions.find(v=>v.version===1));
  assert.deepEqual(exact.current,{version:2,coordinate:'original_text'});
  const sibling=await request('/records','POST',{text:'A synthetic exact original sibling.'});
+ const feed=await request('/records?limit=1&sort=newest');
+ assert.match(feed.notes_revision,/^[a-f0-9]{64}$/);
+ const unchanged=await request('/records?limit=1&sort=newest&if_revision='+feed.notes_revision);
+ assert.equal(unchanged.unchanged,true);assert.equal(unchanged.notes_revision,feed.notes_revision);assert.equal(unchanged.records,undefined);
+ await assert.rejects(request('/records?if_revision=incorrect'),{status:400});
  const related=await request('/records/'+id+'/related?version=1&coordinate=original_text');
  assert.ok(related.items.some(item=>item.ref.record_id===sibling.record.id&&item.ref.version===1));
  await assert.rejects(request('/records/'+id+'/related?version=1&version=2'),{status:400});

@@ -42,7 +42,9 @@ const routes = [
   ['GET', /^conversations\/card-context$/, ['record_id', 'version', 'coordinate', 'agent_id', 'space_version', 'reuse_across_agents']],
   ['GET|PATCH', new RegExp(`^conversations/${uuid}(?:/context)?$`, 'i')],
   ['GET', new RegExp(`^messages/${uuid}/(?:inspection|memory|note-edit)$`, 'i')],
-  ['GET', /^records$/, [...page, 'q', 'tag', 'match', 'captured_from', 'captured_before', 'sort', 'include_replies']],
+  ['GET', /^records$/, [...page, 'q', 'tag', 'match', 'captured_from', 'captured_before', 'sort', 'include_replies', 'if_revision'], {
+    values: { if_revision: value => /^[a-f0-9]{64}$/u.test(value) }, error: 'Use a confirmed Notes revision.',
+  }],
   ['PUT', /^onboarding$/],
   ['GET', new RegExp(`^records/${uuid}$`, 'i')],
   ['GET', new RegExp(`^records/${uuid}/related$`, 'i'), ['version', 'coordinate'], { values: {
