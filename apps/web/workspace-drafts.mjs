@@ -76,10 +76,16 @@ export class WorkspaceDrafts {
     const scope=JSON.parse(context.key);return raw.flatMap(value=>{try{const key=JSON.parse(value);return key.length===5&&key[0]===scope[0]&&key[1]===scope[1]&&key[2]===scope[2]&&key[4]===scope[4]&&typeof key[3]==='string'&&key[3].startsWith(prefix)?[key[3]]:[];}catch{return [];}});
   }
   prepareRetention(key) { return this.read(key, { retain: true }); }
-  async read(key, { retain = false, project } = {}) {
+  async read(key, { retain = false, project, metadataOnly = false } = {}) {
     const context = this.context(key);
     let value;
-    try { value = this.adapter ? await (retain && this.adapter.prepareRetention ? this.adapter.prepareRetention(context.key) : this.adapter.read(context.key)) : await this.execute('readonly', store => store.get(context.key)); }
+    try {
+      if (this.adapter) {
+        const read = retain && this.adapter.prepareRetention ? this.adapter.prepareRetention
+          : metadataOnly && project && this.adapter.readMetadata ? this.adapter.readMetadata : this.adapter.read;
+        value = await read.call(this.adapter, context.key);
+      } else value = await this.execute('readonly', store => store.get(context.key));
+    }
     catch (error) { if (error instanceof DraftError) throw error; throw storageFailure(); }
     this.check(context.identity);
     const selected = project ? project(value ?? null) : value ?? null;

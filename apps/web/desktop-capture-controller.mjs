@@ -9,11 +9,26 @@ import {icon} from './desktop-icons.mjs';
 import {organizationLabel} from './library-status.mjs';
 import {findMentionQuery,selectMention,reconcileMentions,validateMentionEnvelope,mentionPickerMarkup} from './desktop-mentions.mjs';
 
+function draftTextSummary(value) {
+ const text=typeof value?.text==='string'?value.text:'';
+ return {preview:text.slice(0,160),updatedAt:value?.updatedAt??null,submission:!!value?.submission,
+  stamp:value?.key??[value?.revision??null,text,value?.submission?.key??null]};
+}
+
+function draftMediaSummary(value) {
+ const attachments=Array.isArray(value?.attachments)?value.attachments:[];
+ return {count:attachments.length,updatedAt:value?.updatedAt??null,
+  stamp:value?.key??attachments.map(item=>[item?.id,item?.key,item?.transcriptionKey,item?.filename,item?.transcript?.text??null])};
+}
+
+const attachmentIntent = item => [item.id,item.transcriptionRequested===true,item.transcript?.text];
+const mediaIntent = items => JSON.stringify(items.map(attachmentIntent));
+
 /** Persistent authoring surface: neither routing nor a feed update remounts it. */
 export function createDesktopCapture({root,draftRoot=root,host,capturePreferences,onSaved=()=>{},onPending=()=>{},onDiscuss=()=>{},onError=()=>{}}){
  const identity=workspaceIdentity(host.getIdentity()),owner=identityKey(identity),key='desktop-capture-v1:'+(host.composerID||'main');
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
- let disposed=false,text='',revision=0,writes=Promise.resolve(),writeToken=0,submission=null,saving=false,recovering=false,ready=false,recipients=[],mediaState={},sourceMode=true,mentionQuery=null,mentionIndex=0,composing=false,recipient='',mediaSignature='[]',attachmentCount=0;
+ let disposed=false,text='',revision=0,writes=Promise.resolve(),writeToken=0,submission=null,saving=false,recovering=false,ready=false,recipients=[],mediaState={},sourceMode=true,mentionQuery=null,mentionIndex=0,composing=false,recipient='',mediaSignature=mediaIntent([]),attachmentCount=0;
  const web=host.source==='web';
  const preferences=capturePreferences||createCapturePreferences({drafts:host.drafts,getIdentity:host.getIdentity,receivingRules:!!host.receivingRules,web});
  let routingOverride=false;
@@ -131,27 +146,38 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
   recoveryStatus.textContent=message;
   recoveryStatus.scrollIntoView({block:'nearest'});
  }
+ let recoveryScan=0;
  findDrafts.onclick=async()=>{
+  if(recovering)return;
+  const scan=++recoveryScan;
   try{
    recoveryRoot.open=true;
    recoveryStatus.textContent='';
    recoveryItems.replaceChildren();
-   for(const draftKey of await store.keys('desktop-capture-v1:')){
-    if(draftKey===key||draftKey.endsWith(':media'))continue;
-    const value=await store.read(draftKey),originals=await store.read(draftKey+':media');
-    if(!current())return;
-    if(!value?.text&&!value?.submission&&!originals?.attachments?.length)continue;
+   const keys=await store.keys('desktop-capture-v1:');
+   const draftKeys=new Set(keys.map(storedKey=>storedKey.endsWith(':media')?storedKey.slice(0,-':media'.length):storedKey));
+   for(const draftKey of draftKeys){
+    if(!current()||scan!==recoveryScan)return;
+    if(draftKey===key)continue;
+    const [description, files]=await Promise.all([
+     store.read(draftKey,{metadataOnly:true,project:draftTextSummary}),
+     store.read(draftKey+':media',{metadataOnly:true,project:draftMediaSummary}),
+    ]);
+    if(!current()||scan!==recoveryScan)return;
+    if(!description.preview&&!description.submission&&!files.count)continue;
+    const listed=JSON.stringify([description,files]);
     const composer=draftKey.slice('desktop-capture-v1:'.length);
     const active=await host.isComposerActive?.(composer);
-    if(!current())return;
+    if(!current()||scan!==recoveryScan)return;
     const row=document.createElement('article'),words=document.createElement('p'),recover=document.createElement('button');
-    const date=value?.updatedAt?new Date(value.updatedAt).toLocaleString()+' · ':'';
-    words.textContent=date+(value?.text||'Original files')+' · '+(originals?.attachments?.length||0)+' files'+(active?' · Open in another tab':'');
+    const date=description.updatedAt||files.updatedAt;
+    const fileCount=files.count===1?'1 file':files.count+' files';
+    words.textContent=(date?new Date(date).toLocaleString()+' · ':'')+(description.preview||'Original files')+' · '+fileCount+(active?' · Open in another tab':'');
     recover.type='button';
     recover.textContent='Recover this draft';
     recover.disabled=!!active;
     recover.onclick=async()=>{
-     if(!updateReady())return;
+     if(scan!==recoveryScan||!updateReady())return;
      recovering=true;
      root.inert=true;
      updateSaveState();
@@ -163,6 +189,15 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
       if(text||submission||media.attachments().length)throw Error('Keep or save this draft before recovering another one.');
       if(await host.isComposerActive?.(composer))throw Error('This draft is open in another tab.');
       if(!current())return;
+      const [value, originals]=await Promise.all([store.read(draftKey),store.read(draftKey+':media')]);
+      if(!current())return;
+      if(await host.isComposerActive?.(composer))throw Error('This draft is open in another tab.');
+      if(!current())return;
+      if(JSON.stringify([draftTextSummary(value),draftMediaSummary(originals)])!==listed)throw Error('This draft changed. Find other drafts again.');
+      const savedDraft=await store.save(key+':media',originals||{version:1,attachments:[]});
+      if(!current())return;
+      await media.restore({savedDraft,strict:true});
+      if(!current())return;
       text=value?.text||'';
       selectedTags=Array.isArray(value?.selectedTags)?value.selectedTags:[];
       revision++;
@@ -170,13 +205,13 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
       recipient=value?.recipient||'';
       routingOverride=restoredOverride(value,!!originals?.attachments?.length);
       if(!routingOverride)applyDefault();
-      submission=value?.submission||null;
-      await store.save(key+':media',originals||{version:1,attachments:[]});
-      await persist();
-      if(!current())return;
+      const pending=value?.submission;
+      // Keep the original receipt identity, but compare edits in the receiving composer.
+      const sameTextRevision=Number.isSafeInteger(value?.revision)&&value.revision===pending?.targetRevision;
+      submission=pending?{...pending,targetRevision:sameTextRevision?revision:null}:null;
       mountEditor(text);
       setAgents(recipients);
-      await media.restore();
+      await persist();
       if(!current())return;
       announce('Recovered copy on this device · not sent. The earlier draft is kept.');
       recoveryStatus.textContent='';
@@ -190,8 +225,8 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
     row.append(words,recover);
     recoveryItems.append(row);
    }
-   if(current()&&!recoveryItems.children.length)recoveryItems.textContent='No other unfinished drafts for this account.';
-  }catch(error){announceRecovery(error.message);}
+   if(current()&&scan===recoveryScan&&!recoveryItems.children.length)recoveryItems.textContent='No other unfinished drafts for this account.';
+  }catch(error){if(scan===recoveryScan)announceRecovery(error.message);}
  };
  function announce(value){if(current())status.textContent=value;}
  function persist({coalesce=false,afterSave=false}={}){
@@ -205,7 +240,7 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
  function commitComposition(){if(!current()||!ready)return;const next=editor.read()??text;envelope=reconcileMentions(text,next,envelope);text=next;mentionQuery=null;updateTagCompletion(editor.selectionInfo());renderPicker();revision++;void persist();}
  slot.addEventListener('compositionstart',()=>{composing=true;updateSaveState();});
  slot.addEventListener('compositionend',()=>{composing=false;queueMicrotask(()=>{commitComposition();if(current())updateSaveState();});});
- const media=createCaptureMedia({getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,readPastedImage:host.readPastedImage,draftKey:key+':media',toolbar:{root:mediaTools,secondaryRoot:secondaryMedia,recordingSetup:web,icon},deferTranscription:true,exportFile:host.exportFile,liveCaptions:typeof host.liveCaptions==='function'?host.liveCaptions():host.liveCaptions,onChange:(_items,state)=>{mediaState=state;attachmentCount=_items.length;updateSaveState();const signature=JSON.stringify(_items.map(item=>[item.id,item.transcriptionRequested===true,item.transcript?.text]));if(ready&&signature!==mediaSignature)revision++;mediaSignature=signature;},onError:error=>{announce(error.message);onError(error);}});
+ const media=createCaptureMedia({getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,readPastedImage:host.readPastedImage,draftKey:key+':media',toolbar:{root:mediaTools,secondaryRoot:secondaryMedia,recordingSetup:web,icon},deferTranscription:true,exportFile:host.exportFile,liveCaptions:typeof host.liveCaptions==='function'?host.liveCaptions():host.liveCaptions,onChange:(_items,state)=>{mediaState=state;attachmentCount=_items.length;updateSaveState();const signature=mediaIntent(_items);if(ready&&signature!==mediaSignature)revision++;mediaSignature=signature;},onError:error=>{announce(error.message);onError(error);}});
  media.mount(mediaRoot);const unbind=media.bindInput(slot);
  function pendingNote(item){
   return {...item.body,version:0,assets:[],pendingSync:true,
@@ -253,7 +288,7 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
   envelope={recipient_agent_ids:recipient&&recipient!=='rules'?[recipient]:[],mentions:[],dispatch_mode:recipient&&recipient!=='rules'?'single':'none'};
  }
  const unsubscribePreference=preferences.subscribe(()=>{
-  if(!current()||!ready||routingOverride||submission||saving)return;
+  if(!current()||!ready||routingOverride||submission||saving||recovering)return;
   applyDefault();updateLabel();revision++;void persist();
  });
  function updateTagCompletion(info) {
@@ -343,8 +378,23 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
    if(host.captureSubmit&&!frozen.media.length){localReceipt=await host.captureSubmit(frozen);if(!current())return;if(!localReceipt?.record?.id||localReceipt.record.text!==frozen.body.text)throw Error('The original save was not confirmed. Retry this unchanged save.');}
    else {await delivery.enqueueRecord(frozen);queued=true;}
    if(!current())return;
-   if(revision===frozen.targetRevision&&text===frozen.body.text){text='';selectedTags=[];editor.setTagCatalog(selectedTags);editor.clear();routingOverride=false;applyDefault();mentionQuery=null;tagQuery=null;renderPicker();updateLabel();}
-   if(frozen.media.length){await media.removeMany(frozen.media.map(original=>original.id));if(!current())return;}
+   // Media has its own checkpoint, so its newer intent may survive a stale text revision.
+   let retainedMedia=media.attachments();
+   const consumed=revision===frozen.targetRevision&&text===frozen.body.text&&mediaIntent(retainedMedia)===mediaIntent(frozen.media);
+   if(consumed){
+    text='';selectedTags=[];editor.setTagCatalog(selectedTags);editor.clear();routingOverride=false;applyDefault();mentionQuery=null;tagQuery=null;renderPicker();updateLabel();
+    if(frozen.media.length){
+     // Keep the same retry receipt until both the caption and the media are retired.
+     await persist({afterSave:true});
+     if(!current())return;
+     retainedMedia=media.attachments();
+    }
+   }
+   if(frozen.media.length){
+    const submitted=new Set(frozen.media.map(item=>JSON.stringify(attachmentIntent(item))));
+    const remove=retainedMedia.filter(item=>submitted.has(JSON.stringify(attachmentIntent(item)))).map(item=>item.id);
+    if(remove.length){await media.removeMany(remove);if(!current())return;}
+   }
    submission=null;if(!routingOverride){applyDefault();updateLabel();}const checkpoint=persist({afterSave:true});
    const localLabel=organizationLabel(localReceipt?.organization);
    announce(localLabel?'Saved to your account. '+localLabel:localReceipt?.record.pendingSync===false?'Saved to your account.':'Saved on this device.');

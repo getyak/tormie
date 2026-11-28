@@ -107,6 +107,10 @@ export function createMacDraftAdapter({getIdentity}) {
       async keys(){const identity=pinned||getIdentity();if(!active(identity))throw changed();return (await hostRequest('/api/client-drafts?keys=1',{identity,getIdentity})).keys;},
       forIdentity(identity){const owner=Object.freeze({...identity});if(!active(owner)&&!owners.has(bound(owner)))throw changed();return view(owner);},
       prepareRetention(key){const identity=pinned||getIdentity();if(!active(identity))throw changed();return this.read(key,{retain:true});},
+      async readMetadata(key){
+        const identity=pinned||getIdentity();keyFor(key,identity);if(!active(identity))throw changed();
+        return (await hostRequest(query(key),{identity,getIdentity})).value;
+      },
       async read(key,{retain=false}={}){
         const identity=pinned||getIdentity();keyFor(key,identity);const state=ownerState(identity);
         if(!active(identity)){if(!state.drafts.has(key))throw changed();return structuredClone(state.drafts.get(key).value);}
