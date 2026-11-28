@@ -157,7 +157,10 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     ui.input.style.height='auto';
     // A container can be widthless during mounting; wrapped placeholder text
     // must not turn an empty composer into a permanently tall input.
-    ui.input.style.height=(ui.input.value?Math.min(ui.input.scrollHeight,Math.max(44,Math.min(180,innerHeight*.24))):44)+'px';
+    const minimum=chatPage?42:44;
+    const limit=chatPage?Math.min(200,innerHeight*.28):Math.min(180,innerHeight*.24);
+    const height=ui.input.value?Math.min(ui.input.scrollHeight,Math.max(minimum,limit)):minimum;
+    ui.input.style.height=height+'px';
   }
   function edited() { updateSend();resizeInput();composer.prepared = null; saveDraft().then(()=>{ if(current()) announce('Draft kept on this device · not sent.',false,{quiet:true}); }).catch(error=>{if(current())announce(error.message,true);}); }
   async function call(path, options = {}, owner = bound, token = epoch) {
@@ -284,7 +287,23 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   function updateJumpToLatest(){
     if(!ui.jumpToLatest)return;
     const {scrollHeight,clientHeight,scrollTop}=ui.scroller;
-    ui.jumpToLatest.hidden=!cursor&&scrollHeight-clientHeight-scrollTop<80;
+    ui.jumpToLatest.hidden=!cursor&&scrollHeight-clientHeight-scrollTop<=48;
+    if(ui.jumpToLatest.hidden)return;
+    const bottom=ui.scroller.getBoundingClientRect().top+clientHeight;
+    let below=0;
+    if(!cursor)for(let row=ui.list.lastElementChild;row;row=row.previousElementSibling){
+      if(row.getBoundingClientRect().top<bottom)break;
+      if(row.dataset.messageId)below++;
+    }
+    const label=below?`${below} below`:'Latest messages';
+    if(ui.jumpLabel.textContent!==label)ui.jumpLabel.textContent=label;
+  }
+  async function jumpToLatest(){
+    const owner=bound,token=epoch;
+    if(cursor)await loadMessages(null);
+    if(!current(owner,token)||cursor)return;
+    ui.scroller.scrollTop=ui.scroller.scrollHeight;
+    ui.scroller.focus({preventScroll:true});updateJumpToLatest();
   }
   function mount() {
     root.replaceChildren(); root.classList.add('account-conversation'); root.setAttribute('aria-label','Account conversation');
@@ -352,7 +371,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     ui.media = node('div',undefined,'conversation-media');attachmentPanel.append(ui.media);ui.attachments.append(ui.attachmentsLabel,attachmentPanel);mountCapture();
     const options = node('div',undefined,'conversation-send-options');
     const askLabel = node('label'); ui.ask = node('input'); ui.ask.type='checkbox'; ui.ask.checked = capability('ai') !== false;
-    ui.askText=document.createTextNode(contextBar?'AI reply':'Ask Tormie to reply');
+    ui.askText=document.createTextNode(contextBar||chatPage?'AI reply':'Ask Tormie to reply');
     askLabel.append(ui.ask,ui.askText); options.append(askLabel);
     ui.replyAvailability=node('small',undefined,contextBar?'discussion-reply-availability':undefined);
     if(contextBar){
@@ -367,23 +386,41 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     ui.emoji = node('div',undefined,'conversation-emoji');ui.emoji.hidden=true;ui.emoji.setAttribute('aria-label','Insert emoji');
     for(const emoji of EMOJI)ui.emoji.append(button(emoji,()=>insertEmoji(emoji)));
     ui.send = node('button','Send','solid-button');ui.send.type='submit';ui.send.disabled=true;
-    if(contextBar)iconControl(ui.send,'send','Send');
+    if(contextBar||chatPage)iconControl(ui.send,chatPage?'upArrow':'send','Send');
     actions.append(ui.attachments,ui.emojiToggle,options,ui.send);
     ui.status=node('p','', 'conversation-status');ui.status.setAttribute('role','status');
     ui.fields=node('fieldset',undefined,'conversation-fields');ui.fields.append(ui.contexts,label,ui.input,actions,ui.emoji);ui.form.append(ui.fields,...(contextBar?[ui.replyAvailability]:[]),ui.status);
     ui.form.addEventListener('submit',event=>{event.preventDefault();runAction(send)();});
+    if(chatPage){
+      let editorWidth=0,viewportHeight=0;
+      const fitEditor=()=>{
+        const width=ui.form.clientWidth;
+        if(!width||(width===editorWidth&&innerHeight===viewportHeight))return;
+        editorWidth=width;viewportHeight=innerHeight;resizeInput();
+      };
+      let resizeFrame=0;
+      function scheduleEditorFit(){
+        if(!resizeFrame)resizeFrame=requestAnimationFrame(()=>{resizeFrame=0;fitEditor();});
+      }
+      const editorResize=new ResizeObserver(scheduleEditorFit);editorResize.observe(ui.form);
+      window.addEventListener('resize',scheduleEditorFit,{signal:messageMenuEvents.signal});
+      messageMenuEvents.signal.addEventListener('abort',()=>{editorResize.disconnect();cancelAnimationFrame(resizeFrame);},{once:true});
+    }
     let history=ui.scroller;
     if(chatPage){
       history=node('div',undefined,'chat-history');
-      ui.jumpToLatest=button('Jump to latest',runAction(async()=>{
-        if(cursor)await loadMessages(null);
-        if(current()){
-          ui.scroller.scrollTop=ui.scroller.scrollHeight;
-          ui.scroller.focus({preventScroll:true});updateJumpToLatest();
-        }
-      }),'chat-jump');
-      ui.jumpToLatest.innerHTML=icon('down',15);ui.jumpToLatest.append('Latest');ui.jumpToLatest.setAttribute('aria-label','Jump to latest');
+      ui.jumpToLatest=button('',runAction(jumpToLatest),'chat-jump');
+      ui.jumpToLatest.setAttribute('aria-label','Jump to latest');
+      ui.jumpToLatest.setAttribute('aria-keyshortcuts','Meta+ArrowDown Control+End');
+      ui.jumpToLatest.title='Jump to latest messages';
+      ui.jumpToLatest.innerHTML=icon('downArrow',16);
+      ui.jumpLabel=node('span','Latest messages');ui.jumpToLatest.append(ui.jumpLabel);
       ui.jumpToLatest.hidden=true;ui.scroller.tabIndex=0;
+      ui.scroller.addEventListener('keydown',event=>{
+        const shortcut=(event.metaKey&&event.key==='ArrowDown')||(event.ctrlKey&&event.key==='End');
+        if(event.target!==ui.scroller||!shortcut||event.altKey||event.shiftKey||event.isComposing)return;
+        event.preventDefault();void runAction(jumpToLatest)();
+      });
       ui.runAnnouncement=node('div',undefined,'discussion-sr-only');
       ui.runAnnouncement.setAttribute('role','status');
       history.append(ui.scroller,ui.jumpToLatest,ui.runAnnouncement);
@@ -495,7 +532,9 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       if(retained?.signature===signature){retained.row.classList.toggle('is-continuation',continuation);retained.row.querySelector('input[type="checkbox"]').checked=selected.has(message.id);ordered.push(retained.row);continue;}
       const row=node('article',undefined,'message '+(message.role==='assistant'?'assistant':'user'));row.dataset.messageId=message.id;
       if(continuation)row.classList.add('is-continuation');
-      const byline=node('div',undefined,'conversation-byline');byline.append(node('strong',authorOf(message)+(message.role==='assistant'?' · AI':''),'author'));
+      const byline=node('div',undefined,'conversation-byline');
+      if(chatPage)row.setAttribute('aria-label',message.role==='assistant'?'Reply from '+authorOf(message):'Your message');
+      else byline.append(node('strong',authorOf(message)+(message.role==='assistant'?' · AI':''),'author'));
       const menu=node('details',undefined,'conversation-message-menu'),more=node('summary');more.innerHTML=icon('more',15);more.setAttribute('aria-label','Message actions for '+authorOf(message));menu.append(more);byline.append(menu);
       const closeMenu=()=>{menu.open=false;more.focus({preventScroll:true});};
       menu.addEventListener('keydown',event=>{if(event.key==='Escape'&&menu.open){event.preventDefault();event.stopPropagation();closeMenu();}});
@@ -503,7 +542,14 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       const body=node('div',undefined,'message-body');body.innerHTML=markdown(textOf(message),{preserveLineBreaks:message.role!=='assistant',sources:trustedSources});
       row.append(byline);if(message.reply_to?.quote)row.append(node('blockquote',message.reply_to.quote));row.append(body);renderSources(row,message.sources||message.references);renderSources(row,message.memory_sources,true);
       if(message.status==='failed')row.append(node('p','The reply did not finish. Your message was saved.','inline-error'));
-      const reactions=node('div',undefined,'conversation-reactions');for(const reaction of message.reactions||[])reactions.append(node('span',(reaction.actor==='user'?'You':'Tormie')+' reacted '+reaction.emoji));row.append(reactions);
+      const reactions=node('div',undefined,'conversation-reactions');
+      for(const reaction of message.reactions||[]){
+        const label=(reaction.actor==='user'?'You':'Tormie')+' reacted '+reaction.emoji;
+        const badge=node('span',chatPage?reaction.emoji:label);
+        if(chatPage){badge.setAttribute('role','img');badge.setAttribute('aria-label',label);badge.title=label;}
+        reactions.append(badge);
+      }
+      row.append(reactions);
       const actions=node('div',undefined,'conversation-message-actions');
       const palette=node('div',undefined,'conversation-reaction-palette');palette.hidden=true;palette.setAttribute('aria-label','Choose a reaction');
       const menuButton=(label,symbol,action)=>{
@@ -679,7 +725,8 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       const label={failed:'Reply interrupted. Your message is saved.',awaiting_approval:'Waiting for explicit tool approval',waiting_for_agent:'Waiting for the Agent',cancelled:'Reply cancelled'}[run.status]||'Reply in progress';
       const status=retrying?'Retrying reply…':label;
       if(slot&&announcedRunStatuses.get(run.id)!==status){announcedRunStatuses.set(run.id,status);announcement=authorOf({...run,role:'assistant'})+'. '+status;}
-      if(!slot||chatPage&&run.partial_text)row.append(node('strong',authorOf({...run,role:'assistant'})+' · AI'));
+      if(!chatPage)row.append(node('strong',authorOf({...run,role:'assistant'})+' · AI'));
+      else row.setAttribute('aria-label','Reply from '+authorOf({...run,role:'assistant'}));
       row.append(node('small',status));
       const body=node('div',undefined,'message-body');body.innerHTML=markdown(run.partial_text||'',{sources:sourcesFor(null,run)});
       row.append(body);renderSources(row,run.memory_sources,true);
@@ -780,7 +827,8 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   }
   function updateAgentIdentity(){
     ui.title.textContent=shared()||!target?.title?'With '+agentName:target.title;if(ui.agentName)ui.agentName.textContent=agentName;ui.avatar.innerHTML=agentPortrait(selectedContact()||{id:agentID,name:agentName});ui.avatar.setAttribute('aria-label','Open '+agentName+' Agent space');ui.input.placeholder='Write to '+agentName+'…';const ask='Ask '+agentName+' to reply';
-    if(!contextBar)ui.askText.textContent=ask;
+    if(chatPage)ui.ask.setAttribute('aria-label',ask);
+    else if(!contextBar)ui.askText.textContent=ask;
     updateReplyAvailability();
   }
   async function selectAgent(agent){

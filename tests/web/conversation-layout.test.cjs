@@ -224,17 +224,58 @@ for(const engine of [chromium,webkit]){
   await page.getByText('Synthetic attachment.txt',{exact:true}).waitFor();
   for(const width of [999,760,390,1318]){
    await page.setViewportSize({width,height:760});
-   await page.waitForFunction(()=>{const r=document.querySelector('.web-conversations-page').getBoundingClientRect();return r.right<=innerWidth+1&&r.bottom<=innerHeight+1;});
+   await page.waitForFunction(()=>{
+    const frame=document.querySelector('.web-conversations-page').getBoundingClientRect();
+    const send=document.querySelector('[data-chat-page] .conversation-composer .solid-button').getBoundingClientRect();
+    return frame.right<=innerWidth+1&&frame.bottom<=innerHeight+1&&send.left>=0&&send.top>=0&&send.right<=innerWidth+1&&send.bottom<=innerHeight+1;
+   });
    assert.equal(await page.locator('.web-conversations-page').evaluate(node=>node.matches(':modal')),false);
    const send=await page.getByRole('button',{name:'Send',exact:true}).boundingBox();assert.ok(send.x>=0&&send.x+send.width<=width+1&&send.y>=0&&send.y+send.height<=761);
    assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic draft across window sizes');
-   const controls=await page.locator('.conversation-composer').evaluate(node=>({width:node.clientWidth-parseFloat(getComputedStyle(node).paddingLeft)-parseFloat(getComputedStyle(node).paddingRight),option:node.querySelector('.conversation-send-options').getBoundingClientRect().toJSON(),send:node.querySelector('.solid-button').getBoundingClientRect().toJSON()}));assert.ok(controls.option.x>=0&&controls.option.right<=width+1);if(controls.width>=600)assert.ok(Math.abs((controls.option.y+controls.option.height/2)-(controls.send.y+controls.send.height/2))<2,'wide conversation uses one tool row');else assert.ok(controls.option.y>=controls.send.bottom,'narrow conversation keeps readable separate options');
+   const controls=await page.locator('.conversation-composer').evaluate(node=>({option:node.querySelector('.conversation-send-options label').getBoundingClientRect().toJSON(),send:node.querySelector('.solid-button').getBoundingClientRect().toJSON()}));
+   assert.ok(controls.option.x>=0&&controls.option.right<=width+1);
+   assert.ok(Math.abs((controls.option.y+controls.option.height/2)-(controls.send.y+controls.send.height/2))<2,'the AI choice and Send stay on the same tool row');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    if(width===390)assert.equal(await page.getByRole('button',{name:'Back to notes',exact:true}).isVisible(),true);
   }
   const out=resolve('.local/conversation-layout');await mkdir(out,{recursive:true});await page.screenshot({path:join(out,engine.name()+'-desktop.png')});
   await page.setViewportSize({width:390,height:760});await page.screenshot({path:join(out,engine.name()+'-mobile.png')});
   await page.getByRole('button',{name:'Back to notes',exact:true}).click();await page.getByRole('textbox',{name:'New record',exact:true}).waitFor().catch(async error=>{throw Error(error.message+'\nSynthetic return: '+await page.locator('body').innerText());});
+ });
+ test(`${engine.name()}: desktop chat has a framed transcript, clean bubbles and direct access to the latest message`,async t=>{
+  const {page,app,user}=await fixture(t,engine,{enableAI:true});
+  const primary=app.store.primaryConversation(user.id);
+  for(let index=0;index<24;index++){
+   app.store.insertMessage(user.id,{conversation_id:primary.id,text:`Synthetic chat message ${index} with enough words to test a long transcript.`,agent_id:'tormie',agent_name:'Tormie'},index%2?'assistant':'user');
+  }
+  await openAgent(page);
+  const chat=page.locator('[data-chat-page]');
+  const transcript=chat.locator('.message-scroller');
+  const frame=chat.locator('.discussion-detail');
+  const incoming=await chat.locator('.message.assistant').first().evaluate(row=>getComputedStyle(row).backgroundColor);
+  const outgoing=await chat.locator('.message.user').first().evaluate(row=>getComputedStyle(row).backgroundColor);
+  assert.notEqual(incoming,'rgba(0, 0, 0, 0)');assert.notEqual(outgoing,incoming);
+  assert.equal(await frame.evaluate(node=>parseFloat(getComputedStyle(node).borderTopWidth)>0),true);
+  assert.equal(await chat.locator('.conversation-byline .author:visible').count(),0);
+  await chat.getByRole('article',{name:'Reply from Tormie',exact:true}).first().waitFor();
+  const composer=chat.getByRole('textbox',{name:'Message',exact:true});
+  const initial=await composer.boundingBox();
+  const draft='First line\nSecond line\nThird line';await composer.fill(draft);
+  assert.ok((await composer.boundingBox()).height>initial.height);
+  const send=chat.getByRole('button',{name:'Send',exact:true});
+  assert.equal(await send.locator('svg').count(),1);
+  const jump=chat.getByRole('button',{name:'Jump to latest',exact:true});
+  await transcript.evaluate(node=>{node.scrollTop=0;});await jump.waitFor();
+  assert.match(await jump.innerText(),/\d+ below/);
+  await jump.click();await jump.waitFor({state:'hidden'});
+  await transcript.evaluate(node=>{node.scrollTop=0;});await jump.waitFor();
+  await transcript.press('Control+End');await jump.waitFor({state:'hidden'});
+  assert.equal(await composer.inputValue(),draft);
+  await page.setViewportSize({width:390,height:650});
+  await composer.fill('A long unsent first line that should wrap naturally when the window is narrow.');
+  await page.setViewportSize({width:320,height:650});
+  await page.waitForFunction(()=>{const editor=document.querySelector('[data-chat-page] textarea');return editor.scrollHeight<=editor.clientHeight+1;});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  });
 }
 
