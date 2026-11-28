@@ -1,4 +1,5 @@
 import {grantSyntheticProcessing} from '../../../tests/helpers/privacy.mjs';
+import {readCitationSource} from '../../web/card-citation-read.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createServer} from 'node:http';import {createHash} from 'node:crypto';
 import {createApplication} from '../../../server/http.mjs';import {configuration} from '../../../server/config.mjs';import {AccountSync} from '../account-sync.mjs';import {handleAccountAPI} from '../account-api.mjs';
 test('native adapter round-trips real service originals, metadata, versions, exact sources and reactions without model dispatch',async t=>{
@@ -14,6 +15,12 @@ test('native adapter round-trips real service originals, metadata, versions, exa
  const text='  Exact original\n\n保留\u2028  ';const created=await request('/records','POST',{text,kind:'image',assets:[asset.id],meta});const id=created.record.id;
  await request('/records/'+id,'PATCH',{text:'An explicit later version',expected_version:1,tags:[]});
  const history=await request('/records/'+id);assert.equal(history.record.version,2);assert.equal(history.versions.find(v=>v.version===1).text,text);assert.deepEqual(history.versions.find(v=>v.version===1).meta,created.record.meta);
+ const citationRequest=(path,{method,body})=>handleAccountAPI({account,store:account.store,epoch:account.epoch,path,method,body});
+ const citation=await readCitationSource(citationRequest,{record_id:id,version:1,coordinate:'original_text'});
+ assert.equal(citation.text,text);
+ const other=app.store.createUser('other-synthetic@example.test','synthetic-pass');
+ const unrelated=app.store.createRecord(other.id,{text:'An unrelated synthetic source'},'unrelated-record');
+ await assert.rejects(readCitationSource(citationRequest,{record_id:unrelated.id,version:1,coordinate:'original_text'}));
  const downloaded=await request('/assets/'+asset.id);assert.deepEqual(downloaded.bytes,bytes);
  const sent=await request('/messages','POST',{text:'Synthetic explicit reference',request_ai:false,sources:[{record_id:id,version:1}]});assert.equal(sent.message.sources[0].quote,text);assert.equal(sent.run.status,'not_requested');
  const reaction=await request('/messages/'+sent.message.id+'/reaction','PUT',{emoji:'👍'});assert.equal(reaction.action.actor,'user');
@@ -59,6 +66,14 @@ test('Mac shared admission preserves primary and owned synthetic originals acros
  assert.deepEqual((await account.signedInRequest('conversations?view=workspace')).conversations.map(c=>c.id),[primary.id]);
  const first=await send(threads[0],'human'),second=await send(threads[1],'human');
  assert.equal(new Set([primary.id,feedback.remoteConversationId,first.remoteConversationId,second.remoteConversationId]).size,4);
+ const other=app.agents.create(user.id,{name:'Synthetic other responder'},randomUUID());
+ const cardQuery=new URLSearchParams({record_id:notes[0].id,version:1,coordinate:'original_text',agent_id:other.id});
+ const lookup=()=>handleAccountAPI({account,store,epoch,path:'/conversations/card-context?'+cardQuery});
+ assert.equal((await lookup()).conversation,null);
+ cardQuery.set('reuse_across_agents','true');
+ const context=await lookup();
+ assert.equal(context.conversation.id,first.remoteConversationId);
+ assert.equal(context.anchor.version,1);
  assert.equal((await send(threads[0],'human')).remoteConversationId,first.remoteConversationId);
  const daily=(await account.signedInRequest('messages?conversation_id='+primary.id)).messages;assert.deepEqual(daily.map(m=>m.id),[before.id]);
  const accountNotes=(await account.signedInRequest('records?limit=20')).records;
