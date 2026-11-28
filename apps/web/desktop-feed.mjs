@@ -83,7 +83,8 @@ export class DesktopFeed{
  }
  async refresh({background=false,maxAge=0,afterCurrent=false}={}){
   if(this.disposed||this.owner!==identityKey(this.getIdentity()))return;
-  if(background&&(this.state.error||this.state.attemptedAt!==null&&Date.now()-this.state.attemptedAt<maxAge))return;
+  const explicitRetryPending=this.state.error&&(!this.state.pages||this.state.failedAppend);
+  if(background&&(explicitRetryPending||this.state.attemptedAt!==null&&Date.now()-this.state.attemptedAt<maxAge))return;
   if(this.state.loading){
    if(!background||afterCurrent)this.refreshQueued=true;
    return;
