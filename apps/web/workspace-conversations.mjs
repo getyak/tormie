@@ -577,6 +577,10 @@ export function createConversationWorkspace(options) {
   }
   async function open(detailOptions={}) {
     const token=++serial;
+    try{await openView(detailOptions,token);}
+    catch(error){if(live(token))throw error;}
+  }
+  async function openView(detailOptions,token) {
     chatReady=false;
     await chat?.prepareClose?.();if(!live(token))return;
     ++listSerial;chat?.dispose();chat=null;target=null;context=null;discussionSource=null;

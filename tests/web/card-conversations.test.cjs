@@ -435,8 +435,7 @@ test('desktop reply recovery keeps one saved message after a provider timeout an
  await page.locator('[data-desktop-menu="'+f.a.id+'"]').click();
  await page.getByRole('menuitem',{name:'Reference in conversation',exact:true}).click();
  await f.msg.fill('Synthetic message awaiting retry');
- const ask=viewport.getByRole('checkbox',{name:'Ask Tormie to reply',exact:true});
- await ask.check();
+ assert.equal(await viewport.getByRole('checkbox',{name:'Ask Tormie to reply',exact:true}).count(),0);
  await viewport.getByRole('button',{name:'Send',exact:true}).click();
  const original=viewport.locator('[data-account-messages]').getByText('Synthetic message awaiting retry',{exact:true});
  await original.waitFor();

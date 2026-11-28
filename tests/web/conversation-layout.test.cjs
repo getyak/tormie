@@ -232,9 +232,9 @@ for(const engine of [chromium,webkit]){
    assert.equal(await page.locator('.web-conversations-page').evaluate(node=>node.matches(':modal')),false);
    const send=await page.getByRole('button',{name:'Send',exact:true}).boundingBox();assert.ok(send.x>=0&&send.x+send.width<=width+1&&send.y>=0&&send.y+send.height<=761);
    assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic draft across window sizes');
-   const controls=await page.locator('.conversation-composer').evaluate(node=>({option:node.querySelector('.conversation-send-options label').getBoundingClientRect().toJSON(),send:node.querySelector('.solid-button').getBoundingClientRect().toJSON()}));
-   assert.ok(controls.option.x>=0&&controls.option.right<=width+1);
-   assert.ok(Math.abs((controls.option.y+controls.option.height/2)-(controls.send.y+controls.send.height/2))<2,'the AI choice and Send stay on the same tool row');
+   const controls=await page.locator('.conversation-composer').evaluate(node=>({emoji:node.querySelector('[aria-label="Emoji"]').getBoundingClientRect().toJSON(),send:node.querySelector('button[type=submit]').getBoundingClientRect().toJSON()}));
+   assert.ok(controls.emoji.x>=0&&controls.emoji.right<controls.send.x);
+   assert.ok(Math.abs((controls.emoji.y+controls.emoji.height/2)-(controls.send.y+controls.send.height/2))<2,'Emoji and Send stay on the same tool row');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    if(width===390)assert.equal(await page.getByRole('button',{name:'Back to notes',exact:true}).isVisible(),true);
   }
@@ -395,7 +395,7 @@ test('opening chat reconciles an already delivered message with its interrupted 
  assert.equal(await message.count(),1);
 });
 
-test('a plain message can be sent while the main chat is generating a reply',async t=>{
+test('main chat sends directly to the Agent and keeps the next draft while a reply is in progress',async t=>{
  const {page,app,user}=await fixture(t,chromium,{enableAI:true});
  app.store.privacy.update(user.id,{ai_processing:true,voice_transcription:false,disclosure_version:app.store.privacy.disclosure().version});
  const conversation=app.store.primaryConversation(user.id);
@@ -403,15 +403,21 @@ test('a plain message can be sent while the main chat is generating a reply',asy
  const run=app.runs.insert(user.id,{kind:'conversation',conversation_id:conversation.id,message_id:first.id});
  app.store.db.prepare("UPDATE runs SET status='running',error=NULL,lease=? WHERE id=?").run(randomUUID(),run.id);
  await openAgent(page);
- await page.locator('.partial-reply').getByText('Reply in progress',{exact:true}).waitFor();
+ await page.locator('.partial-reply').getByText('Working…',{exact:true}).waitFor();
  const input=page.getByRole('textbox',{name:'Message',exact:true});
  const send=page.getByRole('button',{name:'Send',exact:true});
- await input.fill('Synthetic follow-up without another reply');
- assert.equal(await send.isDisabled(),true);
- await page.getByRole('checkbox',{name:'Ask Tormie to reply',exact:true}).uncheck();
+ const stop=page.getByRole('button',{name:'Stop reply',exact:true});
+ assert.equal(await page.getByRole('checkbox',{name:'Ask Tormie to reply'}).count(),0);
+ await input.fill('Synthetic follow-up for the Agent');
+ assert.equal(await send.isVisible(),false);
+ await stop.click();
+ await send.waitFor();
+ assert.equal(await input.inputValue(),'Synthetic follow-up for the Agent');
+ const outgoing=page.waitForRequest(request=>request.method()==='POST'&&request.url().endsWith('/api/v1/messages'));
  await send.click();
- await page.locator('.message.user:not([data-delivery-state])').getByText('Synthetic follow-up without another reply',{exact:true}).waitFor();
- assert.equal(app.store.db.prepare('SELECT count(*) n FROM runs WHERE user_id=?').get(user.id).n,1);
+ assert.equal((await outgoing).postDataJSON().request_ai,true);
+ await page.locator('.message.user:not([data-delivery-state])').getByText('Synthetic follow-up for the Agent',{exact:true}).waitFor();
+ assert.equal(app.store.db.prepare('SELECT count(*) n FROM runs WHERE user_id=?').get(user.id).n,2);
 });
 
 test('a blocked close preserves the conversation and Agent inspector as two readable columns',async t=>{
@@ -525,6 +531,7 @@ for(const engine of [chromium,webkit]){
   await page.getByRole('button',{name:'Send',exact:true}).click();
   const firstBubble=page.locator('.message-scroller .message.user').filter({hasText:'Explore the field notes together'});
   await firstBubble.waitFor({timeout:3000});
+  assert.equal(await message.inputValue(),'');
   assert.equal(app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE kind='topic'").get().n,0);
   releaseTopic();
   await firstBubble.getByText('Couldn’t send',{exact:true}).waitFor();
@@ -534,7 +541,9 @@ for(const engine of [chromium,webkit]){
   await firstBubble.locator('.conversation-message-menu').waitFor({state:'attached'});
   assert.equal(app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE kind='topic'").get().n,1);
   await page.waitForLoadState('networkidle');
-  await page.reload();await openAgent(page);
+  await page.reload();
+  await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
+  await openAgent(page);
   await toggle.click();await drawer.getByRole('button',{name:'Explore the field notes together',exact:true}).click();
   await page.getByRole('heading',{name:'Explore the field notes together',exact:true}).waitFor();
   assert.equal(await drawer.isVisible(),false);
