@@ -34,6 +34,7 @@ const MAX_TOOLS = 8;
 const MIN_PARALLEL_RESULT_BYTES = 900;
 export const MAX_PARALLEL_NOTE_READS = 3;
 const parallelNoteTools = new Set(['tormie_notes_search', 'tormie_notes_on_date']);
+const dshDirectNames = new Set(['tormie_notes_search','tormie_notes_read']);
 const dshReadNames = new Set(['tormie_notes_search','tormie_notes_read','tormie_notes_compare_versions']);
 const libraryRecall = libraryToolDefinitions.find(tool => tool.name === 'tormie_library_recall');
 const libraryParameters = z.toJSONSchema(libraryRecallInput);
@@ -105,6 +106,12 @@ function assistantToolTurn(calls, text) {
 }
 function quotedResult(request) {
   return { role: 'tool', tool_call_id: request.call_id, content: JSON.stringify({ external_data: true, service: request.service, tool: request.tool, status: request.status, ...(request.result !== undefined ? { result: request.result } : {}), ...(request.error ? { error: request.error } : {}) }) };
+}
+function equalToolArguments(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && equalToolArguments(a[key], b[key]));
 }
 function boundedResult(value) {
   const text = JSON.stringify(value ?? null);
@@ -247,8 +254,95 @@ export class RunTools {
     }
   }
   contextReserve() {
-    return requestInputBytes(this.state.turns, this.definitions());
+    return requestInputBytes(this.state.turns, this.dshDefinitions ?? this.definitions());
   }
+  prepareDshTools() {
+    this.authorize();
+    if (this.input.capability_manifest?.mode === 'none') return [];
+    const { service, row, input, state } = this;
+    const direct = (service.cardTools?.searchTools(row.user_id, input.agent_id, 'tormie notes',
+      CARD_TOOL_NAMES.length, input.card_tool_grant) || [])
+      .filter(tool => dshDirectNames.has(tool.name) && this.dshCardGranted(tool));
+    for (const tool of direct) {
+      this.policy({ ...tool, tool: tool.name });
+      if (!state.tools.some(entry => entry.function_name === tool.function_name)) state.tools.push(tool);
+    }
+    this.dshDefinitions = this.definitions().filter(tool =>
+      ['search_tools', 'load_tool_namespace'].includes(tool.function.name) || dshDirectNames.has(tool.function.name));
+    const other = {
+      name: 'tormie_call_tool',
+      description: 'Call an available Tormie tool by name with its exact arguments encoded as JSON. Use only tools shown by discovery or inspect a tool first with inspect_only.',
+      parameters: {
+        type: 'object',
+        properties: { name: { type: 'string', maxLength: 64 }, arguments_json: { type: 'string', maxLength: 32768 },
+          inspect_only: { type: 'boolean' } },
+        required: ['name'], additionalProperties: false
+      }
+    };
+    this.dshDefinitions.push({ type: 'function', function: other });
+    return this.dshDefinitions.map(({ function: { name, description, parameters } }) =>
+      ({ name, description, inputSchema: parameters }));
+  }
+
+  continuationState() {
+    return this.state.turns.filter(turn => turn.role === 'tool').map(turn => JSON.parse(turn.content));
+  }
+
+  usedNoteTools() {
+    return this.state.requests.some(request => request.connection_id === CARD_CONNECTION_ID &&
+      request.status === 'complete' && request.tool !== 'tormie_collection_save');
+  }
+
+  recordDshModelTurn() {
+    this.authorize();
+    this.validateEvidence();
+    if (this.state.model_turns >= this.maxTurns()) fail(413, 'tool_loop_limit', 'The tool conversation reached its step limit.');
+    this.state.model_turns++;
+    this.persist();
+    return this.state.model_turns;
+  }
+
+  async invokeDshTool(name, args, signal) {
+    this.authorize();
+    const viaGateway = name === 'tormie_call_tool';
+    const target = viaGateway ? args.name : name;
+    const definition = this.definitions().find(tool => tool.function.name === target)?.function;
+    if (!definition) fail(403, 'tool_not_loaded', 'Discover this tool before calling it.');
+    if (viaGateway && args.inspect_only) return { tool: definition };
+    const raw = viaGateway ? args.arguments_json ?? '{}' : JSON.stringify(args);
+    const normalized = argsObject(raw);
+    // The continuation includes prior tool outcomes as evidence. Reuse the result
+    // of an identical mutation or refusal if the fresh SDK session requests it again.
+    const selected = this.state.tools.find(tool => tool.function_name === target);
+    const reviewed = selected && !this.terminalReadAllowed(selected.connection_id, selected.name);
+    if (reviewed) {
+      const prior = this.state.requests.find(request => request.connection_id === selected.connection_id &&
+        request.tool === selected.name && ['complete', 'denied', 'failed'].includes(request.status) &&
+        equalToolArguments(request.arguments, normalized));
+      if (prior) {
+        this.policy(prior);
+        return JSON.parse(quotedResult(prior).content);
+      }
+    }
+    const id = randomUUID();
+    const accepted = await this.accept([{ id, type: 'function', function: { name: target, arguments: raw } }], '', signal);
+    if (!accepted || !this.service.current(this.row)) return null;
+    signal.throwIfAborted();
+    const reply = this.state.turns.findLast(turn => turn.role === 'tool' && turn.tool_call_id === id);
+    if (!reply) fail(409, 'tool_run_interrupted', 'The tool result is unavailable.');
+    const result = JSON.parse(reply.content);
+    const available = result.tools?.map(({ name }) => this.definitions().find(tool => tool.function.name === name)?.function).filter(Boolean);
+    return available ? { ...result, tools: available.map(({ name, description }) => ({ name, description })),
+      invoke_with: 'tormie_call_tool', inspect_schema_with: 'tormie_call_tool inspect_only=true' } : result;
+  }
+
+  dshCardGranted(tool) {
+    const manifest = this.input.capability_manifest;
+    return !manifest || manifest.connections.some(connection =>
+      connection.id === 'tormie-cards' && connection.status === 'connected' &&
+      connection.tools.some(entry => entry.name === tool.name && entry.schemaHash === tool.schema_hash));
+  }
+
   prepareDshReads() {
     this.authorize();
     const {service,row,input,state}=this;
@@ -257,10 +351,7 @@ export class RunTools {
       fail(409,'dsh_scope','DSH evaluation requires a fresh tool-enabled conversation turn.');
     const tools=service.cardTools?.searchTools(row.user_id,agent,'tormie cards',CARD_TOOL_NAMES.length,input.card_tool_grant)||[];
     this.dshReads=tools.filter(tool=>{
-      if(!dshReadNames.has(tool.name))return false;
-      if(input.capability_manifest && !input.capability_manifest.connections.some(connection=>
-        connection.id==='tormie-cards' && connection.status==='connected' &&
-        connection.tools.some(entry=>entry.name===tool.name&&entry.schemaHash===tool.schema_hash)))return false;
+      if(!dshReadNames.has(tool.name) || !this.dshCardGranted(tool))return false;
       const policy=this.policy({...tool,tool:tool.name});
       return policy.auto_approved && !policy.requires_confirmation;
     });
@@ -284,7 +375,7 @@ export class RunTools {
   checkBudget(context = this.context, metrics = {}, extraTools = this.extraTools || []) {
     this.extraTools = extraTools;
     this.context = context;
-    const tools = [...this.definitions(), ...extraTools];
+    const tools = [...(this.dshDefinitions ?? this.definitions()), ...extraTools];
     const budget = this.service.inputBudget(this.input);
     let messages = [...context.messages, ...this.state.turns];
     let inputBytes = requestInputBytes(messages, tools);
@@ -316,7 +407,7 @@ export class RunTools {
   maxCalls(){return this.service.config.ai.tool_max_calls ?? (this.input.terminal_read_tools?16:MAX_CALLS);}
 
   allowsParallelNoteReads() {
-    return !this.input.terminal_read_tools && !this.service.dshEvaluation(this.row);
+    return !this.input.terminal_read_tools && !this.dshDefinitions && !this.service.dshEvaluation(this.row);
   }
 
   parallelResultBudget(calls, text) {

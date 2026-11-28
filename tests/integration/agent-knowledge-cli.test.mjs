@@ -183,6 +183,9 @@ test('ergonomic flags, stdin batches, context budgets and explicit Agent policie
  assert.equal(found.semantic_available,true);assert.equal(found.effective_mode,'hybrid');assert.equal(found.semantic_method,'local_concepts');
  const partial=await runCli(['context','build','--refs',JSON.stringify([found.items[0].ref]),'--byte-budget','1000'],{client:f.client});
  assert.ok(Buffer.byteLength(JSON.stringify(partial))<=1000);assert.ok(partial.truncated);
+ const available=await runCli(['search','--query','工作','--agent','tormie'],{client:f.client});
+ assert.equal(available.items[0].ref.record_id,f.record.id);
+ f.app.cardTools.save(f.user.id,'tormie',{expected_generation:0,enabled:false,tools:[],scope:{kind:'selected',refs:[]}},'synthetic-revoke-default-notes');
  await assert.rejects(runCli(['search','--query','工作','--agent','tormie'],{client:f.client}),e=>e.status===403);
  const offline={session(){throw Error('Unexpected network access');}};
  for(const args of [['search','--filters','{}','--tag','Work'],['read','--input',JSON.stringify({requests:[{record_id:f.record.id,version:1}],offset:5})],['search','--input-stdin','--token-stdin']])await assert.rejects(runCli(args,{client:offline}),e=>e.code==='invalid_arguments');

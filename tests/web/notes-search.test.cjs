@@ -79,6 +79,18 @@ for (const width of [1440, 390]) {
     await page.getByRole('button', { name: 'Ask AI', exact: true }).click();
     await assistant.getByRole('button', { name: 'Use search as question' }).waitFor();
     assert.equal(await prompt.inputValue(), 'Synthetic existing chat draft.');
+    await prompt.fill('');
+    await assistant.getByRole('button', { name: 'Use search as question' }).click();
+    const posted = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/messages');
+    await assistant.getByRole('button', { name: 'Send', exact: true }).click();
+    const sent = (await posted).postDataJSON();
+    assert.equal(sent.note_research, true);
+    assert.match(sent.text, /北京旅行/);
+    assert.deepEqual(sent.sources, []);
+    await page.waitForFunction(() => {
+      const input = document.querySelector('dialog[aria-label="Ask AI"] textarea');
+      return input && !input.matches(':disabled');
+    });
     await prompt.press('Escape');
     await assistant.waitFor({ state: 'hidden' });
     await find.press('Escape');

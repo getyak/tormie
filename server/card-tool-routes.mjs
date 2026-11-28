@@ -6,6 +6,9 @@ import { z } from 'zod';
 export const CARD_CONNECTION_ID = 'tormie_cards';
 const WRITE_TOOL = 'tormie_collection_save';
 const emptyScope = () => ({ kind: 'selected', refs: [] });
+const defaultCardPolicy = enabled => enabled
+  ? { enabled, tools: [...CARD_TOOL_NAMES], scope: { kind: 'library' }, allow_collection_save: true }
+  : { enabled, tools: [], scope: emptyScope(), allow_collection_save: false };
 const schemaHash = definition => sha(JSON.stringify(definition.inputSchema));
 const definitionFor = name => cardToolDefinitions.find(item => item.name === name);
 const validObject = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -20,11 +23,12 @@ function evidenceRefs(value, result = []) {
   return result;
 }
 
-/** Per-Agent grants are separate from the original archive and start empty.
+/** Per-Agent grants are separate from the original archive.
  * This registry does not scan, index, send or copy historical records. */
 export class CardToolRoutes {
-  constructor({ store, agents, executor = new CardTools(store) }) {
+  constructor({ store, agents, executor = new CardTools(store), defaultTormieAccess = false }) {
     this.store = store; this.agents = agents; this.executor = executor;
+    this.defaultTormieAccess = defaultTormieAccess;
     store.db.exec(`CREATE TABLE IF NOT EXISTS agent_card_tool_policies (
       user_id TEXT NOT NULL REFERENCES users(id), agent_id TEXT NOT NULL,
       generation INTEGER NOT NULL, policy TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -34,7 +38,7 @@ export class CardToolRoutes {
   snapshot(user, agent = 'tormie', { sources } = {}) {
     this.agents.resolve(user, agent);
     const row = this.store.db.prepare('SELECT generation,policy FROM agent_card_tool_policies WHERE user_id=? AND agent_id=?').get(user, agent);
-    const policy = row ? { ...JSON.parse(row.policy), generation: row.generation } : { enabled: false, tools: [], scope: emptyScope(), allow_collection_save: false, generation: 0 };
+    const policy = row ? { ...JSON.parse(row.policy), generation: row.generation } : { ...defaultCardPolicy(agent === 'tormie' && this.defaultTormieAccess), generation: 0 };
     if (Array.isArray(sources) && policy.scope.kind === 'selected' && policy.scope.refs.length === 0) {
       policy.scope = this.scope(user, { kind: 'selected', refs: sources.map(({ record_id, version }) => ({ record_id, version })) });
       policy.current_sources = true;
@@ -82,7 +86,8 @@ export class CardToolRoutes {
     const current = this.currentPolicy(user, agent, frozen);
     const definition = definitionFor(name);
     if (!definition || this.capabilities&&!this.capabilities.allowsTool(user,agent,'tormie-cards',name,schemaHash(definition)) || !current.enabled || !frozen.enabled || !current.tools.includes(name) || !frozen.tools.includes(name) || (name === WRITE_TOOL && (!current.allow_collection_save || !frozen.allow_collection_save))) fail(403, 'card_tool_denied', 'This Agent has no grant for that card tool.');
-    const scope = frozen.current_sources === true && current.scope.kind === 'selected' && current.scope.refs.length === 0 ? frozen.scope : current.scope;
+    const scope = frozen.current_sources === true && current.scope.kind === 'selected' && current.scope.refs.length === 0
+      ? frozen.scope : this.narrowedScope(user, current.scope, frozen.scope, { validateSources: false });
     return { enabled: true, auto_approved: name !== WRITE_TOOL, generation: current.generation, schema_hash: schemaHash(definition), scope };
   }
   validateReferences(user, rawScope, refs) {

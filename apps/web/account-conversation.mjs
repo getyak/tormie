@@ -327,7 +327,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const label = node('label','Message','conversation-input-label'); const inputID = 'conversation-'+crypto.randomUUID(); label.htmlFor = inputID;
     ui.input = node('textarea'); ui.input.id = inputID; ui.input.rows = 1; ui.input.name = 'message'; ui.input.placeholder = 'Write to Tormie…';
     ui.input.setAttribute('aria-keyshortcuts','Enter Meta+Enter Control+Enter');ui.input.title='Enter to send. Shift+Enter for a new line.';
-    ui.input.addEventListener('input',()=>{if(!current()){resetForIdentity();return;}composer.text=ui.input.value;edited();});
+    ui.input.addEventListener('input',()=>{if(!current()){resetForIdentity();return;}composer.text=ui.input.value;if(!composer.text.trim())delete composer.noteResearch;edited();});
     ui.input.addEventListener('compositionstart',()=>{chatKeyboard.compositionStart();updateSend();});
     ui.input.addEventListener('compositionend',event=>{chatKeyboard.compositionEnd(event);updateSend();});
     ui.input.addEventListener('keydown',chatKeyboard.keyDown);
@@ -700,7 +700,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         frozen.cardContext.space_version=lookup.latest_space_version;
       }
       if(!frozen.conversationID && target?.prepareTopic){frozen.conversationID=await target.prepareTopic();if(!current(owner,token))return;conversationID=frozen.conversationID;frozen.revision=target.revision;bindTools();}
-      const body={id:retainedComposer.prepared.id,text:retainedComposer.text,...(retainedComposer.reply?{reply_to_message_id:retainedComposer.reply.messageID}:{}),...(retainedComposer.reply?.cardHandoff?{card_handoff:true}:{}),sources:copy(retainedComposer.references),...(frozen.conversationID&&!frozen.activateSettings?{conversation_id:frozen.conversationID,...(frozen.revision?{context_revision:frozen.revision}:{})}:{card_context:frozen.cardContext,...(frozen.revision?{context_revision:frozen.revision}:{})}),agent_id:recipient,request_ai:frozen.ask&&(hasText||retainedComposer.references.some(source=>source.purpose!=='attachment')),allow_reaction:frozen.ask&&hasText,analyze_images:frozen.vision&&hasText};
+      const body={id:retainedComposer.prepared.id,text:retainedComposer.text,...(retainedComposer.reply?{reply_to_message_id:retainedComposer.reply.messageID}:{}),...(retainedComposer.reply?.cardHandoff?{card_handoff:true}:{}),sources:copy(retainedComposer.references),...(frozen.conversationID&&!frozen.activateSettings?{conversation_id:frozen.conversationID,...(frozen.revision?{context_revision:frozen.revision}:{})}:{card_context:frozen.cardContext,...(frozen.revision?{context_revision:frozen.revision}:{})}),agent_id:recipient,request_ai:frozen.ask&&(hasText||retainedComposer.references.some(source=>source.purpose!=='attachment')),allow_reaction:frozen.ask&&hasText,analyze_images:frozen.vision&&hasText,...(retainedComposer.noteResearch===true&&recipient==='tormie'&&frozen.ask&&hasText?{note_research:true}:{})};
       await saveDraft();if(!current(owner,token))return;
       const queued=await delivery.enqueueMessage({body,draftScope:target?.draftScope,media:attachments,key});if(!current(owner,token))return;
       composer={...emptyComposer(),responder:composer.responder,replyPreferences:composer.replyPreferences,pendingRuns:composer.pendingRuns,reactionIntents:composer.reactionIntents,toolDecisions:composer.toolDecisions};await saveDraft();if(!current(owner,token))return;
@@ -834,7 +834,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       if(!current()||quoted?.id!==replyID)throw problem('conversation_reply','Reopen the original reply before restoring this draft.');
       composer.reply={messageID:replyID,quote:replyExcerpt(textOf(quoted)),author:authorOf(quoted),...(retained.deliveryBody.card_handoff?{cardHandoff:true}:{})};
     }
-    composer.text=retained.deliveryBody.text;composer.references=copy(retained.deliveryBody.sources||[]);composer.prepared=null;
+    composer.text=retained.deliveryBody.text;composer.noteResearch=retained.deliveryBody.note_research===true;composer.references=copy(retained.deliveryBody.sources||[]);composer.prepared=null;
     await saveDraft();if(!current())return;ui.input.value=composer.text;renderContexts();resizeInput();ui.input.focus();announce('Restored for review. Send when you are ready.');
   }
   async function prepareClose(){
@@ -852,8 +852,13 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   function putSearchInDraft(query) {
     if(!current()||!opened||ui.input.disabled)return false;
     if(composer.text||composer.references.length||composer.reply||capture.attachments().length)return false;
+    if(agentID!=='tormie'){
+      if(!shared())return false;
+      void selectAgent({id:'tormie',name:'Tormie',location:'cloud'}).catch(error=>announce(error.message,true));
+    }
     const question=/[?？]$/u.test(query)||/^(?:请|帮我|我想|找一下|查找|总结|回顾|what\b|where\b|when\b|how\b|find\b|show\b|please\b)/iu.test(query);
     const text=question?query:/\p{Script=Han}/u.test(query)?'我的笔记里有哪些内容和「'+query+'」相关？':'What do my notes say about “'+query+'”?';
+    composer.noteResearch=true;
     ui.input.value=text;
     ui.input.dispatchEvent(new Event('input',{bubbles:true}));
     return true;

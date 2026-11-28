@@ -10,6 +10,8 @@ import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {z} from 'zod';
 import {Fault} from './store.mjs';
+import {DSH_VERSION} from './config.mjs';
+import {dshLinuxCommand, dshLinuxRelay, dshLinuxRelayPort} from './dsh-linux.mjs';
 
 const deniedPlugins = [
   'session-log-deepseek','plugin-package-inventory-deepseek','deepseek-llm-api-extensions',
@@ -46,6 +48,8 @@ async function modelBody(request,cap){
   try{return JSON.parse(Buffer.concat(chunks));}
   catch{throw protocolFailure();}
 }
+
+const namespaceFailure = error => ['ENOENT', 'EACCES', 'EPERM', 'ENAMETOOLONG'].includes(error?.code);
 
 function workerTransport(child, signal, sessionID){
   const lines=createInterface({input:child.stdout});
@@ -96,37 +100,38 @@ function workerTransport(child, signal, sessionID){
   };
 }
 
-/** An experimental, single-attempt macOS worker. All upstream requests and tool grants belong to its caller. */
-export async function runDshReadOnly({runtime, context, model, tools, invoke, authorize, dispatch, signal, inputBudget, maxTokens}){
-  if(process.platform!=='darwin')throw new Fault(503,'dsh_platform','The DSH worker needs a verified macOS sandbox.');
+/** One isolated SDK session. Tormie owns all provider requests and tool decisions. */
+export async function runDsh({runtime, context, model, tools, invoke, authorize, dispatch, signal, inputBudget, maxTokens, maxRequests = 12}){
+  const linux = process.platform === 'linux';
+  if(!linux && process.platform!=='darwin')throw new Fault(503,'dsh_platform','The isolated DSH worker is unavailable on this platform.');
   signal=AbortSignal.any([signal,AbortSignal.timeout(120000)]);
   const [node,bin,artifact]=await Promise.all([realpath(runtime.node),realpath(runtime.bin),realpath(runtime.artifact)]);
   const manifest=JSON.parse(await readFile(join(dirname(dirname(bin)),'package.json'),'utf8'));
-  if(manifest.name!=='@deepseek-ai/dsh' || manifest.version!==runtime.version)
+  if(manifest.name!=='@deepseek-ai/dsh' || manifest.version!==(runtime.version ?? DSH_VERSION))
     throw new Fault(403,'dsh_version','The DSH package does not match its approved version.');
   const directory=await mkdtemp(join(artifact,'dsh-attempt-'));
   const brokerKey=randomUUID(), modelKey=randomUUID(), sessionID=randomUUID();
-  let child, closed, requests=0, gatewayError, invoking=false;
+  let child, closed, requests=0, gatewayError, toolQueue=Promise.resolve();
   const permitted=new Set(tools.map(tool=>'mcp__tormie__'+tool.name));
   const server=createServer((request,response)=>{
     const handle=async()=>{
-      authorize();
-      signal.throwIfAborted();
       if(request.url==='/mcp' && request.headers.authorization==='Bearer '+brokerKey){
+        authorize();
+        signal.throwIfAborted();
         const toolServer=new McpServer({name:'tormie-read-only',version:'1'});
         for(const tool of tools)
           toolServer.registerTool(tool.name,{description:tool.description,inputSchema:z.fromJSONSchema(tool.inputSchema).shape},
-            async args=>{
-              authorize();
-              signal.throwIfAborted();
-              if(invoking)throw new Fault(409,'tool_parallel_unsupported','Wait for the current read to finish.');
-              invoking=true;
-              try{
-                const result=await invoke(tool.name,args);
+            args=>{
+              const pending=toolQueue.then(async()=>{
+                authorize();
+                signal.throwIfAborted();
+                const result=await invoke(tool.name,args,signal);
                 authorize();
                 signal.throwIfAborted();
                 return {content:[{type:'text',text:JSON.stringify({untrusted:true,result})}]};
-              }finally{invoking=false;}
+              });
+              toolQueue=pending.catch(()=>{});
+              return pending;
             });
         const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
         response.once('close',()=>{void toolServer.close().catch(()=>{});});
@@ -138,7 +143,9 @@ export async function runDshReadOnly({runtime, context, model, tools, invoke, au
          (request.headers['x-api-key']!==modelKey && request.headers.authorization!=='Bearer '+modelKey)){
         response.writeHead(404).end();return;
       }
-      if(++requests>12)throw new Fault(413,'tool_loop_limit','The DSH turn exceeded the model step limit.');
+      authorize();
+      signal.throwIfAborted();
+      if(++requests>maxRequests)throw new Fault(413,'tool_loop_limit','The DSH turn exceeded the model step limit.');
       const body=await modelBody(request,inputBudget);
       if(body.model!==model || body.stream!==true || !Array.isArray(body.messages) ||
         (body.tools||[]).some(tool=>!permitted.has(tool.name)))
@@ -149,9 +156,15 @@ export async function runDshReadOnly({runtime, context, model, tools, invoke, au
       const upstream=await dispatch(outbound,signal);
       try{signal.throwIfAborted();authorize();}
       catch(error){await upstream.body?.cancel().catch(()=>{});throw error;}
-      if(!upstream.ok || !upstream.body)throw protocolFailure();
+      if (!upstream.ok || !upstream.body) {
+        await upstream.body?.cancel().catch(()=>{});
+        throw protocolFailure();
+      }
       response.writeHead(200,{'content-type':'text/event-stream'});
-      Readable.fromWeb(upstream.body).on('error',()=>response.destroy()).pipe(response);
+      const stream=Readable.fromWeb(upstream.body);
+      stream.on('error', error=>{gatewayError=error;response.destroy();});
+      response.once('close',()=>stream.destroy());
+      stream.pipe(response);
     };
     void handle().catch(error=>{
       gatewayError=error;
@@ -160,9 +173,13 @@ export async function runDshReadOnly({runtime, context, model, tools, invoke, au
     });
   });
   try{
-    server.listen(0,'127.0.0.1');
+    const namespace = linux ? dshLinuxCommand({ node, bin, directory }) : null;
+    if (namespace) {
+      await writeFile(join(directory, 'relay.mjs'), dshLinuxRelay, { mode: 0o600 });
+      server.listen(namespace.socket);
+    } else server.listen(0,'127.0.0.1');
     await once(server,'listening',{signal});
-    const port=server.address().port;
+    const port=namespace ? dshLinuxRelayPort : server.address().port;
     const base='http://127.0.0.1:'+port;
     const patch=join(directory,'profile.json');
     await writeFile(patch,JSON.stringify([
@@ -173,15 +190,24 @@ export async function runDshReadOnly({runtime, context, model, tools, invoke, au
         headers:{Authorization:'Bearer '+brokerKey},failOnStartupError:true,reconnect:{enabled:false}
       }}]}
     ]),{mode:0o600});
-    const sandbox=dshSandboxProfile({node,bin,directory,port});
-    child=spawn('/usr/bin/sandbox-exec',['-p',sandbox,node,bin,'--profile','sdk-minimal','--patch',patch],{
+    signal.throwIfAborted();
+    authorize();
+    const inside = namespace?.directory ?? directory;
+    const command = namespace?.command ?? '/usr/bin/sandbox-exec';
+    const args = namespace?.args ?? ['-p',dshSandboxProfile({node,bin,directory,port}),
+      node,bin,'--profile','sdk-minimal','--patch',patch];
+    child=spawn(command,args,{
       cwd:directory,stdio:['pipe','pipe','ignore'],
-      env:{PATH:'/usr/bin:/bin',HOME:directory,DSH_HOME:directory,TMPDIR:directory,
+      env:{PATH:namespace ? '/runtime' : '/usr/bin:/bin',HOME:inside,DSH_HOME:inside,TMPDIR:inside,
         DSH_SYSTEM_PROMPT:context[0].content,DEEPSEEK_API_KEY:modelKey}
     });
     closed=once(child,'close').catch(()=>{});
     const worker=workerTransport(child,signal,sessionID);
-    const identity=await worker.rpc('initialize',{cwd:directory,provider:'deepseek-official',model,maxTokens});
+    const identity=await worker.rpc('initialize',{cwd:inside,provider:'deepseek-official',model,maxTokens}).catch(()=>{
+      if (gatewayError) throw gatewayError;
+      signal.throwIfAborted();
+      throw new Fault(503,'dsh_unavailable','The isolated DSH worker could not start.',true);
+    });
     if(identity?.serverInfo?.name!=='deepseek-harness-sdk-runtime')throw protocolFailure();
     const prompt='Use these admitted conversation messages and reference data for this turn. Reply to the newest user message.\n'+JSON.stringify(context.slice(1));
     await worker.rpc('session/prompt',{sessionId:sessionID,contentBlocks:[{type:'text',text:prompt}]});
@@ -192,7 +218,9 @@ export async function runDshReadOnly({runtime, context, model, tools, invoke, au
     await worker.rpc('shutdown');
     return {text,requests};
   }catch(error){
-    throw gatewayError||error;
+    if (gatewayError) throw gatewayError;
+    if (namespaceFailure(error)) throw new Fault(503,'dsh_unavailable','The isolated DSH runtime could not start.');
+    throw error;
   }finally{
     if(child && child.exitCode===null && child.signalCode===null)child.kill('SIGKILL');
     await closed;
@@ -200,4 +228,29 @@ export async function runDshReadOnly({runtime, context, model, tools, invoke, au
     await new Promise(resolve=>server.close(resolve));
     await rm(directory,{recursive:true,force:true});
   }
+}
+
+// Observe visible deltas without changing the bytes consumed by the pinned SDK.
+// The SDK still parses and validates the complete Anthropic response.
+export function observeDshResponse(response, observe) {
+  if (!response.body) return response;
+  const decoder = new TextDecoder();
+  let partial = '';
+  const stream = response.body.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      controller.enqueue(chunk);
+      partial += decoder.decode(chunk, { stream: true });
+      let newline;
+      while ((newline = partial.indexOf('\n')) !== -1) {
+        const line = partial.slice(0, newline);
+        partial = partial.slice(newline + 1);
+        if (!line.startsWith('data: ')) continue;
+        let event;
+        try { event = JSON.parse(line.slice(6)); } catch { continue; }
+        observe(event);
+      }
+      if (Buffer.byteLength(partial) > 1024 * 1024) throw protocolFailure();
+    }
+  }));
+  return new Response(stream, { status: response.status, headers: response.headers });
 }
