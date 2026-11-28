@@ -156,9 +156,16 @@ print(server.server_port,flush=True);server.serve_forever()
       && typedWire["request_ai"] as? Bool == true && typedSource?["version"] as? Int == 2
       && typedSource?["coordinate"] as? String == "derived_transcript"
       && typedSource?["source_hash"] as? String == transcript.sourceHash, "Explicit feedback and transcript reuse freezes the quote and exact layer")
+    let searchBody = try client.messageBody(text: "What did I write about travel?", sources: [],
+      requestAI: true, id: messageID, agentID: "tormie", conversationID: conversationID, noteResearch: true)
+    let searchWire = try JSONSerialization.jsonObject(with: searchBody) as! [String: Any]
+    check(searchWire["note_research"] as? Bool == true && searchWire["request_ai"] as? Bool == true
+      && searchWire["agent_id"] as? String == "tormie" && (searchWire["sources"] as? [[String: String]])?.isEmpty == true,
+      "Explicit Notes search reaches Tormie as a source-backed question, without attaching search results")
     let legacyBody = try client.messageBody(text: "Synthetic primary", sources: [], requestAI: false, id: UUID())
     let legacyWire = try JSONSerialization.jsonObject(with: legacyBody) as! [String: Any]
-    check(legacyWire["agent_id"] == nil && legacyWire["conversation_id"] == nil, "Legacy request omits routes")
+    check(legacyWire["agent_id"] == nil && legacyWire["conversation_id"] == nil && legacyWire["note_research"] == nil,
+      "An ordinary message omits explicit route and research flags")
     let frozen = Data(#" { "text" : "Synthetic frozen", "agent_id" : "11111111-1111-4111-8111-111111111111", "conversation_id" : "22222222-2222-4222-8222-222222222222" } "#.utf8)
     var queued = QueuedMessage(id: messageID, text: "Synthetic editable", sources: [], requestAI: false, createdAt: "2026-11-11T00:00:00Z", wireBody: frozen, agentID: agentID, conversationID: conversationID)
     queued = try JSONDecoder().decode(QueuedMessage.self, from: JSONEncoder().encode(queued))

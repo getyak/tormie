@@ -4,6 +4,7 @@ import {LIBRARY_CONNECTION_ID} from '../packages/knowledge/library-tools.mjs';
 
 const key=ref=>`${ref.record_id}:${ref.version}:${ref.coordinate||'original_text'}`;
 const reading=new Set(['tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_related','tormie_notes_terms','tormie_context_build','tormie_eval','tormie_notes_compare_versions']);
+const candidates=new Set(['tormie_notes_search','tormie_notes_list','tormie_notes_on_date','tormie_notes_related']);
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
 const acknowledgementKey=text=>text.trim().toLowerCase().replace(/[’‘]/gu,"'").replace(/\s+/gu,' ').replace(/[.!?。！？]+$/u,'');
 // Only complete, source-independent phrases qualify. A greeting prefix, length
@@ -38,7 +39,7 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
  const refs=quotedRefs(input.sources||[]);
  refs.push(...quotedRefs(input.context_sources||[]),...quotedRefs(input.history_sources||[]),...quotedRefs(input.conversation_record_sources||[]));
  refs.push(...quotedRefs(input.tool_state?.memory_sources||[]).filter(ref=>ref.quote));
- let retrieved=false,metadataResults=0;
+ let retrieved=false,metadataResults=0,currentSources=0;
  let ambiguity;
  for(const request of input.tool_state?.requests||[]){
   if(request.connection_id!==CARD_CONNECTION_ID||request.tool!=='tormie_notes_stats'||request.status!=='complete')continue;
@@ -50,15 +51,20 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
  }
  for(const request of input.tool_state?.requests||[]){
   if(request.connection_id===LIBRARY_CONNECTION_ID&&request.status==='complete'){
-   refs.push(...quotedRefs(request.result));retrieved=true;
+   const current=quotedRefs(request.result);refs.push(...current);currentSources+=current.length;retrieved=true;
    if(!ambiguity&&request.result?.ambiguous?.length)ambiguity={match:request.result.ambiguous[0],question:request.arguments.question};
    continue;
   }
   if(request.connection_id!==CARD_CONNECTION_ID||request.status!=='complete'||!reading.has(request.tool))continue;
   if(!cardTools)fail(403,'card_tools_unavailable','The note evidence cannot be verified.');
   cardTools.validateEvidence(user,input.agent_id||'tormie',input.card_tool_grant,{arguments:request.arguments,result:request.result});
-  refs.push(...quotedRefs(request.result));retrieved=true;
+  retrieved=true;
+  if(input.note_research && candidates.has(request.tool))continue;
+  const current=quotedRefs(request.result);refs.push(...current);currentSources+=current.length;
  }
+ if(input.note_research&&!currentSources&&!metadataResults&&!ambiguity)
+  return {text:retrieved?"I couldn't verify supporting notes for this search. Try another date or wording.":"I couldn't look up notes for this search. Try again or check Tormie's note access.",
+    sources:[],receipt:{state:retrieved?'empty':'unavailable',checked_sources:0,included_sources:0,omitted_sources:0,truncated_quotes:0,retrieved}};
  const unique=new Map();
  for(const ref of refs){const old=unique.get(key(ref));if(!old||ref.quote.length>old.quote.length)unique.set(key(ref),ref);}
  if(unique.size>100)fail(413,'note_evidence_limit','This answer reached its source budget. Narrow the question.');

@@ -40,11 +40,13 @@ struct LiveSearch: View {
   }
 
   let destination: Destination
+  var onSearchQuestionSent: () -> Void = {}
   @Environment(\.dismiss) private var dismiss
   @Environment(\.calendar) private var calendar
   @Environment(\.timeZone) private var timeZone
   @FocusState private var searchFocused: Bool
   @State private var query = ""
+  @State private var questionSeed: String?
   @State private var filter = RecordSearchFilter()
   @State private var showingFilters = false
   @State private var selected: NoteSearchSelection?
@@ -90,6 +92,11 @@ struct LiveSearch: View {
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showingFilters) {
           RecordSearchFilters(filter: $filter, currentTag: visibleTag)
+        }
+        .navigationDestination(item: $questionSeed) { seed in
+          if let epoch {
+            NoteSearchQuestion(store: store, epoch: epoch, question: seed, onSent: onSearchQuestionSent)
+          }
         }
         .navigationDestination(item: $selected) { selection in
           if case .browse(let onReference) = destination {
@@ -184,6 +191,18 @@ struct LiveSearch: View {
             .accessibilityLabel("Remove tag filter \(tag)")
         }
         Spacer(minLength: 8)
+        if !choosingSource, !request.query.isEmpty, store.noteResearchAvailable {
+          Button {
+            searchFocused = false
+            questionSeed = request.query
+          } label: {
+            Label("Ask AI", systemImage: "sparkles")
+              .font(.subheadline.weight(.semibold))
+              .frame(minHeight: 44).padding(.horizontal, 8)
+              .contentShape(Rectangle())
+          }.buttonStyle(.plain).foregroundStyle(liveGreen)
+            .accessibilityIdentifier("record-search-ask-ai")
+        }
         Button("Done") { dismiss() }.font(.subheadline.weight(.semibold))
           .frame(minHeight: 44).foregroundStyle(liveGreen)
           .accessibilityIdentifier("record-search-done")
@@ -407,6 +426,63 @@ struct LiveSearch: View {
       } catch {
         if current(next, id: id) { remoteIssue = true }
         return
+      }
+    }
+  }
+}
+
+private struct NoteSearchQuestion: View {
+  let store: WorkspaceStore
+  let epoch: UUID
+  @State var question: String
+  let onSent: () -> Void
+  @State private var sending = false
+  @State private var errorMessage: String?
+
+  private var isBlank: Bool { question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+  var body: some View {
+    Form {
+      Section {
+        TextField("Ask about your notes", text: $question, axis: .vertical)
+          .lineLimit(3...8)
+          .accessibilityIdentifier("record-search-ai-question")
+      } footer: {
+        Text("Tormie searches your notes for relevant sources and replies in Chat.")
+      }
+      if !store.aiProcessingAllowed {
+        Section {
+          NavigationLink("Review AI processing") {
+            PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false)
+          }.accessibilityIdentifier("record-search-ai-privacy")
+        }
+      }
+      if let errorMessage {
+        Section { Text(errorMessage).foregroundStyle(.secondary) }
+      }
+    }
+    .navigationTitle("Ask Tormie")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar(.visible, for: .navigationBar)
+    .navigationBarBackButtonHidden(sending)
+    .interactiveDismissDisabled(sending)
+    .toolbar {
+      ToolbarItem(placement: .confirmationAction) {
+        Button("Send") {
+          sending = true
+          errorMessage = nil
+          Task {
+            do {
+              try await store.queueNoteSearchQuestion(question, epoch: epoch)
+              onSent()
+            } catch {
+              errorMessage = error.localizedDescription
+              sending = false
+            }
+          }
+        }
+        .disabled(sending || isBlank || !store.aiProcessingAllowed || !store.noteResearchAvailable)
+        .accessibilityIdentifier("record-search-ai-send")
       }
     }
   }

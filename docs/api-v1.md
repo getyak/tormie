@@ -1,5 +1,11 @@
 # Tormie API v1 implementation contract
 
+## Built-in Tormie insights and chat
+
+When `GET /config.capabilities.deepseek_harness` is enabled, new built-in Tormie conversation and card feedback Runs use the isolated DSH SDK. Existing Run, context, approval, source and retry endpoints are unchanged. Completed DSH runs report `metrics.execution_engine: "dsh"`. A saved tool decision resumes the same run with its admitted receipts.
+
+`POST /messages` accepts optional `note_research: true` for an explicitly sent Notes Ask AI draft. An API token must also carry `records:read`. The request keeps the conversation ID and exact supplied sources. Note retrieval uses the built-in Agent's owned-library default or the Agent's saved policy. Date scoping, card versions, consent, exclusions and collection review still apply.
+
 ## Agent connection setup and external tool reviews
 
 Service and scoped external Agents share the owned connection library. The

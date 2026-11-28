@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,realpath,rm,writeFile} from 'node:fs/promises';
+import {access,mkdtemp,realpath,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {execFile} from 'node:child_process';
 import {createServer} from 'node:http';
@@ -16,7 +16,7 @@ const {TORMIE_EVAL_DSH_NODE:node,TORMIE_EVAL_DSH_BIN:bin,TORMIE_EVAL_DSH_ARTIFAC
 const exec=promisify(execFile);
 
 test('the macOS DSH profile admits its broker and blocks a different port, sibling data and shell execution',
- {skip:!(node&&bin&&artifact)},async()=>{
+ {skip:process.platform!=='darwin'||!(node&&bin&&artifact)},async()=>{
  const {dshSandboxProfile}=await import('../../server/dsh-runtime.mjs');
  const [nodePath,binPath,root]=await Promise.all([realpath(node),realpath(bin),realpath(artifact)]);
  const directory=await mkdtemp(join(root,'dsh-canary-'));
@@ -56,6 +56,47 @@ test('the macOS DSH profile admits its broker and blocks a different port, sibli
  }
 });
 
+test('the Linux worker reaches only its Unix broker and its own scratch tree',
+ {skip:process.platform!=='linux'||!artifact},async()=>{
+  const {dshLinuxCommand,dshLinuxRelay,dshLinuxRelayPort}=await import('../../server/dsh-linux.mjs');
+  await access('/usr/bin/bwrap');
+  const directory=await mkdtemp(join(artifact,'dsh-worker-'));
+  const privateDirectory=await mkdtemp(join(artifact,'dsh-sibling-'));
+  const dependencies=await mkdtemp(join(artifact,'dsh-deps-'));
+  const sibling=join(privateDirectory,'synthetic.txt');
+  const canary=createServer((_request,response)=>response.end('owned broker'));
+  const other=createServer((_request,response)=>response.end('host socket'));
+  try {
+    const shellProgram=`
+      import { readFileSync, writeFileSync } from 'node:fs';
+      import { spawnSync } from 'node:child_process';
+      const fail = fn => { try { fn(); return false; } catch { return true; } };
+      const allowed = await fetch('http://127.0.0.1:${dshLinuxRelayPort}').then(r => r.text());
+      const hostPort = await fetch('http://127.0.0.1:' + process.argv[2], {signal:AbortSignal.timeout(1000)}).then(()=>false,()=>true);
+      console.log(JSON.stringify({allowed, hostPort, sibling:fail(()=>readFileSync(process.argv[3])),
+        scratch:!fail(()=>writeFileSync('/attempt/owned.txt','ok')),
+        write:fail(()=>writeFileSync('/runtime/separate.txt','x')), shell:!!spawnSync('/bin/sh',['-c','true']).error}));
+    `;
+    await Promise.all([writeFile(sibling,'SYNTHETIC_DSH_CANARY'),
+      writeFile(join(directory,'relay.mjs'),dshLinuxRelay),writeFile(join(directory,'canary.mjs'),shellProgram)]);
+    const command=dshLinuxCommand({node:await realpath(node||process.execPath),
+      bin:join(dependencies,'@deepseek-ai','dsh','lib','bin.js'),directory});
+    canary.listen(command.socket);
+    other.listen(0,'127.0.0.1');
+    await Promise.all([once(canary,'listening'),once(other,'listening')]);
+    const args=command.args.slice(0,command.args.indexOf('--')+1);
+    const {stdout}=await exec(command.command,[...args,'/runtime/node','--import','/attempt/relay.mjs','/attempt/canary.mjs',
+      String(other.address().port),sibling],{timeout:5000,env:{HOME:'/attempt',PATH:'/runtime'}});
+    assert.deepEqual(JSON.parse(stdout),{allowed:'owned broker',hostPort:true,sibling:true,scratch:true,write:true,shell:true});
+  } finally {
+    for(const server of [canary,other]){
+      server.closeAllConnections();
+      await new Promise(resolve=>server.close(resolve));
+    }
+    await Promise.all([directory,privateDirectory,dependencies].map(path=>rm(path,{recursive:true,force:true})));
+  }
+});
+
 function anthropic(content,stop_reason){
  const block=content.type==='text'?{type:'text',text:''}:{...content,input:{}};
  const delta=content.type==='text'
@@ -70,10 +111,10 @@ function anthropic(content,stop_reason){
 }
 
 test('the pinned DSH runner gives a synthetic provider exactly one permitted MCP read', {skip:!(node&&bin&&artifact)},async()=>{
- const {runDshReadOnly}=await import('../../server/dsh-runtime.mjs');
+ const {runDsh}=await import('../../server/dsh-runtime.mjs');
  const requests=[];
  const calls=[];
- const reply=await runDshReadOnly({
+ const reply=await runDsh({
   runtime:{node,bin,artifact,version:'0.2.1-rc.2'},model:'deepseek-v4-flash',
   context:[{role:'system',content:'Stay within supplied evidence.'},{role:'user',content:'Read the synthetic note.'}],
   tools:[{name:'read_note',description:'Read a synthetic note',inputSchema:{type:'object',properties:{id:{type:'string'}},required:['id'],additionalProperties:false}}],

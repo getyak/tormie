@@ -119,3 +119,45 @@ test('pinned Mac account bridge forwards keyword and date filters only to record
  await assert.rejects(handleAccountAPI({...f,path:'/records?'+params+'&captured_from=2026-11-24T00%3A00%3A00Z'}),{status:400});
  assert.equal(f.calls.length,1);
 });
+
+test('account query fields belong to the exact route and method that consume them', async () => {
+ const f=fixture();
+ const discussion='/conversations/card-context?record_id='+id+'&version=1&coordinate=original_text&agent_id=tormie';
+ await handleAccountAPI({...f,path:discussion+'&reuse_across_agents=true'});
+ assert.equal(f.calls[0].path,discussion.slice(1)+'&reuse_across_agents=true');
+ await handleAccountAPI({...f,path:'/messages?conversation_id='+id+'&around='+id+'&limit=50'});
+ for(const [path,method] of [
+  [discussion+'&reuse_across_agents=true&reuse_across_agents=false','GET'],
+  ['/conversations?reuse_across_agents=true','GET'],
+  ['/records?include_replies=true','POST'],
+  ['/auth/session?limit=1','GET'],
+  ['/records?agent_id=tormie','GET'],
+ ])await assert.rejects(handleAccountAPI({...f,path,method}),{status:400});
+ assert.equal(f.calls.length,2);
+});
+
+test('Library entities keep their first and subsequent pages through the Mac bridge', async () => {
+ const f=fixture();
+ const path='/library/entities/'+id;
+ for(const query of ['limit=24','limit=24&cursor=next-page'])await handleAccountAPI({...f,path:path+'?'+query});
+ assert.deepEqual(f.calls.map(call=>call.path),[path.slice(1)+'?limit=24',path.slice(1)+'?limit=24&cursor=next-page']);
+});
+
+test('the account bridge limits shared citation previews to one exact owned source', async () => {
+ const f=fixture();
+ const path='/card-tools/call', method='POST';
+ const ref={record_id:id,version:2};
+ const body={name:'tormie_notes_read',arguments:{...ref,coordinate:'original_text',offset:0,length:3000},scope:{kind:'selected',refs:[ref]}};
+ await handleAccountAPI({...f,path,method,body});
+ assert.deepEqual(f.calls[0].options.body,body);
+ for(const rejected of [
+  {...body,name:'tormie_collection_save',approved:true},
+  {...body,scope:{kind:'library'}},
+  {...body,scope:{kind:'selected',refs:[ref,{...ref,version:3}]}},
+  {...body,scope:{kind:'selected',refs:[{...ref,version:3}]}},
+  {...body,scope:{...body.scope,includeAttachments:true}},
+  {...body,arguments:{...body.arguments,requests:[ref]}},
+  {...body,arguments:{...body.arguments,length:3001}},
+ ])await assert.rejects(handleAccountAPI({...f,path,method,body:rejected}),{status:400});
+ assert.equal(f.calls.length,1);
+});

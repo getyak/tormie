@@ -438,6 +438,7 @@ struct QueuedMessage: Codable, Equatable, Identifiable, Sendable {
   var agentID: String? = nil
   var conversationID: String? = nil
   var feedbackReplyID: String? = nil
+  var noteResearch: Bool? = nil
   func canUndo(at now: Date) -> Bool { notBefore.map { $0 != .distantFuture && now < $0 } == true && wireBody == nil }
 }
 

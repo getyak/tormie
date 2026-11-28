@@ -189,6 +189,9 @@ private struct SavedVoiceTextKey: Hashable {
   func messageRecoveryDisabledReason(_ message: QueuedMessage, text: String) -> String? {
     guard messageBelongsToSelection(message) else { return "Open this Agent’s conversation before sending." }
     let saved = conversationUnsentMessageDrafts.first { $0.id == message.id } ?? message
+    if saved.noteResearch == true {
+      return noteResearchAvailable ? nil : "Ask AI is unavailable on this service."
+    }
     return conversationMessageDisabledReason(text: text, sources: saved.sources,
       hasAttachments: !(saved.attachments ?? []).isEmpty, analyzeImages: saved.analyzeImages == true)
   }
@@ -1940,6 +1943,41 @@ private struct SavedVoiceTextKey: Hashable {
         coordinate: $0.coordinate, sourceHash: $0.sourceHash)
     }
   }
+  var noteResearchAvailable: Bool {
+    config?.capabilities.noteResearch == true && config?.capabilities.ai == true
+      && config?.capabilities.sharedAgentConversation == true
+  }
+  func queueNoteSearchQuestion(_ text: String, epoch: UUID) async throws {
+    guard connectionOwnerEpoch == epoch, hasCurrentComposer else { throw WorkspaceError.notAuthenticated }
+    guard noteResearchAvailable else { throw WorkspaceError.server("Ask AI is unavailable on this service.") }
+    guard aiProcessingAllowed else { throw WorkspaceError.server("Allow AI processing to ask Tormie about your notes.") }
+    guard let conversationID = state?.sharedConversationID else {
+      throw WorkspaceError.server("Wait for the conversation to sync, then try again.")
+    }
+    guard !conversationWaitingForReply, !savingMessage else {
+      throw WorkspaceError.server("Wait for the current reply before sending another message.")
+    }
+    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 256_000 else {
+      throw WorkspaceError.server("Enter a question under 256 KB.")
+    }
+    let item = QueuedMessage(text: text, sources: [], requestAI: true, createdAt: Self.timestamp(),
+      agentID: "tormie", conversationID: conversationID, noteResearch: true)
+    guard try await persistChatAdmission(item, generation: epoch) else { throw WorkspaceError.notAuthenticated }
+    committingMessages.remove(item.id)
+    Task { await flush() }
+  }
+  private func persistChatAdmission(_ item: QueuedMessage, generation stamp: UUID) async throws -> Bool {
+    committingMessages.insert(item.id)
+    state?.pendingMessages.append(item)
+    do { try await persist() } catch {
+      if generation == stamp {
+        state?.pendingMessages.removeAll { $0.id == item.id }
+        committingMessages.remove(item.id)
+      }
+      throw WorkspaceError.storage
+    }
+    return generation == stamp
+  }
   func sendMessage(undoWindow: TimeInterval? = nil, deliveryInBackground: Bool = false) async {
     updateConversationPresence()
     guard !savingMessage, !preparingChatMedia, canSendChat else { return }
@@ -1960,17 +1998,14 @@ private struct SavedVoiceTextKey: Hashable {
       createdAt: Self.timestamp(), attachments: selectedMedia.isEmpty ? nil : selectedMedia, analyzeImages: shareImages,
       notBefore: undoWindow.map { _ in .distantFuture }, agentID: selectedConversationAgentID, conversationID: selectedConversationID,
       feedbackReplyID: selectedFeedbackReplyID)
-    committingMessages.insert(item.id)
-    state?.pendingMessages.append(item)
-    do { try await persist() } catch {
+    do {
+      guard try await persistChatAdmission(item, generation: stamp) else { return }
+    } catch {
       guard generation == stamp else { return }
       savingMessage = false
-      state?.pendingMessages.removeAll { $0.id == item.id }
-      committingMessages.remove(item.id)
-      self.error = WorkspaceError.storage.localizedDescription
+      self.error = error.localizedDescription
       return
     }
-    guard generation == stamp else { return }
     if let undoWindow { armMessageWindow(item.id, generation: stamp, duration: undoWindow) }
     else { committingMessages.remove(item.id) }
     // Release local-save exclusion before network delivery; offline sync must not block a new draft.
@@ -2013,7 +2048,7 @@ private struct SavedVoiceTextKey: Hashable {
   func resendMessage(_ draft: QueuedMessage, text: String) async -> Bool {
     updateConversationPresence()
     guard hasCurrentComposer, let owner = state?.identity, let saved = conversationUnsentMessageDrafts.first(where: { $0.id == draft.id }),
-      conversationMessageDisabledReason(text: text, sources: saved.sources, hasAttachments: !(saved.attachments ?? []).isEmpty, analyzeImages: saved.analyzeImages == true) == nil,
+      messageRecoveryDisabledReason(saved, text: text) == nil,
       text.utf8.count <= 256_000, (saved.attachments ?? []).allSatisfy({ $0.owner == owner }),
       (saved.attachments ?? []).allSatisfy({ ($0.transcript?.text.utf8.count ?? 0) <= 256_000 }),
       !committingMessages.contains(draft.id), !pendingMessages.contains(where: { $0.id == draft.id }), !messages.contains(where: { $0.id == draft.id.uuidString.lowercased() }) else { return false }
@@ -2022,9 +2057,11 @@ private struct SavedVoiceTextKey: Hashable {
     let wantsReply = message.analyzeImages == true || !message.sources.isEmpty
       || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       || (message.attachments ?? []).contains { !($0.transcript?.text ?? "").isEmpty }
-    let requestAI = wantsReply && selectedConversationCanReply
+    let isNoteResearch = saved.noteResearch == true
+    if isNoteResearch && !wantsReply { return false }
+    let requestAI = isNoteResearch || (wantsReply && selectedConversationCanReply)
     if requestAI && !aiProcessingAllowed { requestedProcessingPrivacy = true; return false }
-    if selectedConversationAgentIsMac {
+    if selectedConversationAgentIsMac && !isNoteResearch {
       guard (message.attachments ?? []).isEmpty, message.analyzeImages != true else { return false }
       message.sources = macTextReferences(message.sources)
     }
@@ -2289,6 +2326,12 @@ private struct SavedVoiceTextKey: Hashable {
         throw WorkspaceError.server("Shared conversation delivery is unavailable. This message stays on this device.")
       }
     }
+    if item.noteResearch == true {
+      guard noteResearchAvailable else {
+        throw WorkspaceError.server("Ask AI is unavailable on this service. Your question stays on this device.")
+      }
+      guard aiProcessingAllowed else { throw WorkspaceError.server("Allow AI processing to send this question.") }
+    }
     let targetIdentity = conversationAgents.first { $0.id == item.agentID } ?? item.agentID.flatMap { state?.agentChats?[$0]?.agentIdentity }
     if targetIdentity?.isMac == true {
       guard (item.attachments ?? []).isEmpty, item.analyzeImages != true,
@@ -2421,7 +2464,7 @@ private struct SavedVoiceTextKey: Hashable {
       let quote = ChatReplyText.split(item.text)
       let replyID = quote?.messageID == item.feedbackReplyID ? item.feedbackReplyID : nil
       let words = replyID == nil ? item.text : quote?.body ?? item.text
-      item.wireBody = try client.messageBody(text: words, sources: sources, requestAI: item.requestAI, id: item.id, analyzeImages: item.analyzeImages == true, allowReaction: config?.capabilities.messageReactions == true, agentID: item.agentID, conversationID: item.conversationID, replyTo: replyID)
+      item.wireBody = try client.messageBody(text: words, sources: sources, requestAI: item.requestAI, id: item.id, analyzeImages: item.analyzeImages == true, allowReaction: config?.capabilities.messageReactions == true, agentID: item.agentID, conversationID: item.conversationID, replyTo: replyID, noteResearch: item.noteResearch == true)
       try await checkpointChatMessage(item)
     }
     try await checkpointChatMessage(item)

@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-28 — One harness for Tormie insights and chat
+
+The owner requested the DeepSeek Harness integration for Notes search Ask AI, saved-card insights and conversation, and the built-in Tormie sidebar chat. The built-in Agent defaults to all first-party note tools and access to the owner's library. Explicitly saved permissions take precedence. AI processing still requires its account consent and a deliberate request or the existing capture preference. A collection write keeps exact review and receipts. Search drafts remain editable before sending, and card threads retain their original saved versions. See the [runtime and acceptance plan](superpowers/plans/2026-11-28-tormie-harness-rebuild.md).
+
 ## 2026-11-16 — Connect Apps and conversational setup
 
 The owner selected a quiet app directory combined with AI setup in the existing conversation. For You starts with curated use cases rather than claiming inferred habits. Built-in notes and Skills remain separate from provider connections. An explicit goal produces a temporary, metadata-only draft; it never grants access or sends an ordinary message. Exact tools and immutable Skill versions are reviewed through existing Agent access settings, preserving existing grants. See [the approved direction](superpowers/specs/2026-11-16-connect-for-you-design.md). Implementation checks, service deployment and native distribution remain separate evidence.

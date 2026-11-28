@@ -57,3 +57,20 @@ Muse's public prompt archive informed progressive discovery. Tormie applies that
 ## Reproduction
 
 Run static checks with `node scripts/check.mjs`. Run the server regression with `node --test --test-concurrency=2 tests/server/*.test.mjs tests/web/desktop-delivery.test.mjs`. Run `tests/server/dsh-runtime.test.mjs` separately with `TORMIE_EVAL_DSH_NODE`, `TORMIE_EVAL_DSH_BIN` and `TORMIE_EVAL_DSH_ARTIFACT` set to the verified runtime and task artifact directory. The pinned local Eval runtime is `0.2.1-rc.2`. DSH model replies and all Eval records are synthetic. Quality, production worker isolation and native client acceptance remain release gates.
+
+
+## Default engine for Tormie insights
+
+The built-in account Agent uses the same durable Run boundary for ordinary sidebar chat, the Notes Ask AI turn and version-anchored card discussions. Explicit and capture-triggered card feedback uses the same engine with the existing short output budget and the saved source only. Opening a card or search draft remains passive.
+
+- Freeze the selected engine and exact card versions when creating the Run. The Notes composer sends an explicit research intent only when the user sends the search draft.
+- Default the built-in Tormie Agent to all first-party note tools and owner-library scope. Stored Agent or workspace choices take precedence. Existing processing consent and token scopes still govern execution. Derived collection saves keep exact confirmation.
+- Launch the pinned SDK-minimal worker for each attempt. Give it direct note search and exact reads and access to the existing discovery and tool approval ledger. While an action waits for a human or delegated result, release the worker. Start a fresh worker on resume and include the bounded recorded outcomes, with identical approved or declined actions resolved from their receipts.
+- Keep current image bytes in Tormie's provider broker. Translate only the explicitly admitted viewing copies to the [official Anthropic format](https://api-docs.deepseek.com/guides/anthropic_api/). Keep reaction commits atomic with the reply.
+- Verify the normal HTTP paths and browser send, current grants and owner isolation, worker restart after approval, revoked access and both platform sandboxes. Treat SDK runs with synthetic provider responses separately from live DeepSeek verification and deployment.
+
+## iOS Notes search
+
+An eligible Notes search shows **Ask AI** next to the search filters. The current search text seeds an editable question. Opening or leaving this screen does not create a chat message or start a Run. The search filters apply to the results list. The question can use notes within the account's current Tormie grant.
+
+**Send** checks the account's AI processing consent and saves the question to the same durable queue as Chat. It targets the built-in Tormie Agent in the shared conversation without replacing the current Chat draft, attachments, or selected responder. The request carries `note_research: true` and retains that intent on retry. Chat renders the resulting answer and source references using its existing evidence views. Older servers that do not advertise note research keep the ordinary search experience.
