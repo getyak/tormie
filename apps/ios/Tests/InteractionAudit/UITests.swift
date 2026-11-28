@@ -2898,6 +2898,15 @@ import XCTest
     XCTAssertTrue(photo.waitForExistence(timeout: 8))
     let caption = app.textViews["record-edit-draft"]
     XCTAssertTrue(caption.waitForExistence(timeout: 5))
+    let source = app.buttons["writing-source-mode"]
+    XCTAssertTrue(source.isHittable)
+    XCTAssertGreaterThan(source.frame.minY, caption.frame.midY, "Both writing screens keep formatting tools below the text")
+    let original = caption.value as? String
+    source.tap()
+    XCTAssertEqual(caption.value as? String, original)
+    source.tap()
+    XCTAssertEqual(caption.value as? String, original)
+    XCTAssertFalse(app.buttons["record-edit-save"].isEnabled, "Switching Markdown modes does not create a change")
     caption.tap()
     caption.typeText(" Edited.")
     XCTAssertTrue(photo.isHittable)

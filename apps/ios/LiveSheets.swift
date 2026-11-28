@@ -4,6 +4,39 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct RecordWritingSurface<Content: View, Footer: View>: View {
+  @ViewBuilder let content: (CGFloat) -> Content
+  @ViewBuilder let toolbar: () -> Footer
+
+  var body: some View {
+    VStack(spacing: 0) {
+      GeometryReader { geometry in
+        ScrollView { content(geometry.size.height) }
+          .scrollDismissesKeyboard(.interactively)
+          .clipped()
+      }
+      VStack(alignment: .leading, spacing: 0) {
+        Divider()
+        toolbar()
+      }.background(Color(.systemBackground))
+    }
+  }
+}
+
+private struct RecordWritingToolbar<ExtraTools: View>: View {
+  let control: WritingEditorControl
+  @Binding var sourceMode: Bool
+  @ViewBuilder let extraTools: () -> ExtraTools
+
+  var body: some View {
+    HStack(spacing: 8) {
+      WritingTools(control: control, sourceMode: $sourceMode, compact: true)
+      extraTools()
+      Spacer(minLength: 0)
+    }.buttonStyle(.plain).padding(.horizontal, 20)
+  }
+}
+
 struct LiveCaptureSheet: View {
   @Bindable var store: WorkspaceStore
   var startWithAttachment = false
@@ -32,14 +65,9 @@ struct LiveCaptureSheet: View {
   private var writingIsCurrent: Bool { pickerOwner != nil && pickerOwner == store.identity && writingSession == store.writingSessionID }
   var body: some View {
     NavigationStack {
-      VStack(spacing: 0) {
-        GeometryReader { geometry in
-          ScrollView {
-            writingContent(height: geometry.size.height)
-          }
-          .scrollDismissesKeyboard(.interactively)
-          .clipped()
-        }
+      RecordWritingSurface { height in
+        writingContent(height: height)
+      } toolbar: {
         writingToolbar
       }
       .navigationTitle("New Record").navigationBarTitleDisplayMode(.inline).toolbar {
@@ -211,38 +239,33 @@ struct LiveCaptureSheet: View {
       .accessibilityLabel(media.kind == "image" ? "Remove photo \(index + 1)" : "Remove attachment")
   }
 
-  private var writingToolbar: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Divider()
-      placeRow.padding(.horizontal, 20)
-      HStack(spacing: 8) {
-        WritingTools(control: editorControl, sourceMode: $sourceMode, compact: true)
-        Button { focused = false; choosePhoto = true } label: {
-          Image(systemName: "photo").frame(width: 44, height: 44).contentShape(Rectangle())
-        }.disabled(!canChoosePhotos).accessibilityLabel("Insert image").accessibilityIdentifier("record-insert-image")
-          .accessibilityHint(remainingPhotos == 0 ? "Photo limit reached" : "Select one or more photos")
-        Menu {
-          Button("Files", systemImage: "folder") { focused = false; chooseFile = true }
-        } label: {
-          Image(systemName: "paperclip").frame(width: 44, height: 44).contentShape(Rectangle())
-        }.disabled(stagedAttachment != nil).accessibilityLabel("Insert file").accessibilityIdentifier("record-attach")
-        Button {
-          let owner = store.identity, session = store.writingSessionID
-          location.request { place in
-            guard owner != nil, owner == pickerOwner, owner == store.identity, session == store.writingSessionID else { return }
-            store.recordContext.place = place
-          }
-        } label: {
-          Image(systemName: "location").frame(width: 44, height: 44).contentShape(Rectangle())
-        }.disabled(location.requesting).accessibilityLabel("Add current location")
-          .accessibilityIdentifier("record-insert-location")
-        Spacer(minLength: 0)
-      }.buttonStyle(.plain).disabled(saving || importing || removingAttachment).padding(.horizontal, 20)
-      if let error = location.error {
-        Text(error).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("record-location-error")
-          .padding(.horizontal, 20).padding(.bottom, 8)
-      }
-    }.background(Color(.systemBackground))
+  @ViewBuilder private var writingToolbar: some View {
+    placeRow.padding(.horizontal, 20)
+    RecordWritingToolbar(control: editorControl, sourceMode: $sourceMode) {
+      Button { focused = false; choosePhoto = true } label: {
+        Image(systemName: "photo").frame(width: 44, height: 44).contentShape(Rectangle())
+      }.disabled(!canChoosePhotos).accessibilityLabel("Insert image").accessibilityIdentifier("record-insert-image")
+        .accessibilityHint(remainingPhotos == 0 ? "Photo limit reached" : "Select one or more photos")
+      Menu {
+        Button("Files", systemImage: "folder") { focused = false; chooseFile = true }
+      } label: {
+        Image(systemName: "paperclip").frame(width: 44, height: 44).contentShape(Rectangle())
+      }.disabled(stagedAttachment != nil).accessibilityLabel("Insert file").accessibilityIdentifier("record-attach")
+      Button {
+        let owner = store.identity, session = store.writingSessionID
+        location.request { place in
+          guard owner != nil, owner == pickerOwner, owner == store.identity, session == store.writingSessionID else { return }
+          store.recordContext.place = place
+        }
+      } label: {
+        Image(systemName: "location").frame(width: 44, height: 44).contentShape(Rectangle())
+      }.disabled(location.requesting).accessibilityLabel("Add current location")
+        .accessibilityIdentifier("record-insert-location")
+    }.disabled(saving || importing || removingAttachment)
+    if let error = location.error {
+      Text(error).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("record-location-error")
+        .padding(.horizontal, 20).padding(.bottom, 8)
+    }
   }
 
   private func cancelImport() { importSession.cancel(); importTask?.cancel(); importing = false }
@@ -995,37 +1018,57 @@ struct LiveRecordEditor: View {
         .accessibilityLabel("Saved photos")
     }
   }
+  private func writingContent(height: CGFloat) -> some View {
+    let attachmentSpace: CGFloat = photos.isEmpty ? 0 : 72 + 16
+    return VStack(alignment: .leading, spacing: 16) {
+      MarkdownEditor(text: $draft, focused: $focused, sourceMode: sourceMode, control: editorControl,
+        accessibilityName: "Edit original record", accessibilityID: "record-edit-draft")
+        .padding(.horizontal, 4)
+        .frame(height: max(120, height - attachmentSpace - 24))
+        .disabled(saving)
+      savedPhotos
+    }.padding(.horizontal, 20).padding(.vertical, 12)
+  }
+
+  private var editStatus: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      if let failure {
+        Text(failure).font(.footnote).foregroundStyle(.red)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("record-edit-error")
+      }
+      if failure != nil {
+        Button(loadingLatest ? "Loading latest version…" : "Compare latest version") {
+          guard isCurrent, let client = store.client else { return }
+          loadingLatest = true
+          Task {
+            defer { loadingLatest = false }
+            do {
+              let loaded = try await client.record(record.id).record
+              guard isCurrent else { return }
+              latest = loaded; comparing = true
+            } catch {
+              if isCurrent { failure = "The latest version couldn’t load. Your draft is still here." }
+            }
+          }
+        }.font(.footnote).frame(minHeight: 44).disabled(loadingLatest || saving)
+      }
+      Text("Saving keeps version \(base.version) in your history.")
+        .font(.footnote).foregroundStyle(.secondary)
+    }.padding(.horizontal, 20).padding(.top, 8)
+  }
+
   var body: some View {
     NavigationStack {
-      VStack(alignment: .leading, spacing: 12) {
-        WritingTools(control: editorControl, sourceMode: $sourceMode)
-        savedPhotos
-        MarkdownEditor(text: $draft, focused: $focused, sourceMode: sourceMode, control: editorControl,
-          accessibilityName: "Edit original record", accessibilityID: "record-edit-draft").disabled(saving)
-        if let failure {
-          Text(failure).font(.footnote).foregroundStyle(.red)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityIdentifier("record-edit-error")
-        }
-        if failure != nil {
-          Button(loadingLatest ? "Loading latest version…" : "Compare latest version") {
-            guard isCurrent, let client = store.client else { return }
-            loadingLatest = true
-            Task {
-              defer { loadingLatest = false }
-              do {
-                let loaded = try await client.record(record.id).record
-                guard isCurrent else { return }
-                latest = loaded; comparing = true
-              } catch {
-                if isCurrent { failure = "The latest version couldn’t load. Your draft is still here." }
-              }
-            }
-          }.font(.footnote).frame(minHeight: 44).disabled(loadingLatest || saving)
-        }
-        Text("Saving keeps version \(base.version) in your history.")
-          .font(.footnote).foregroundStyle(.secondary)
-      }.padding(20).navigationTitle("Edit record").navigationBarTitleDisplayMode(.inline)
+      RecordWritingSurface { height in
+        writingContent(height: height)
+      } toolbar: {
+        editStatus
+        RecordWritingToolbar(control: editorControl, sourceMode: $sourceMode) {
+          EmptyView()
+        }.disabled(saving)
+      }
+      .navigationTitle("Edit record").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
             Button("Cancel") { if changed { confirmDiscard = true } else { dismiss() } }
@@ -1040,8 +1083,9 @@ struct LiveRecordEditor: View {
                 saving = false
               }
             } label: {
-              if saving { ProgressView() } else { Text("Save") }
+              if saving { ProgressView() } else { Text("Save changes") }
             }.disabled(!isCurrent || saving || !changed || !OriginalText.canSaveEdit(draft, hasSavedAttachment: base.assets?.isEmpty == false))
+              .buttonStyle(.borderedProminent).tint(liveGreen)
               .accessibilityIdentifier("record-edit-save")
           }
         }.confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {

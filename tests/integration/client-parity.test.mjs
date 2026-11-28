@@ -130,7 +130,10 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   });
   await step('Mac scoped Notes edits inline to v2; Web inspector retains exact v1 and original bytes',async()=>{
     assert.ok(note,'capture prerequisite');await close(mac);await mac.getByRole('button',{name:'Tags',exact:true}).click();await mac.getByRole('button',{name:'#parity, 1 notes',exact:true}).click();
-    const card=mac.locator('[data-record="'+note.id+'"]');await card.locator('.record-body').dblclick();const editor=card.getByRole('textbox',{name:'Edit note',exact:true});await editor.waitFor();assert.equal(await editor.inputValue(),exact);assert.equal(await common(mac).count(),0);await editor.fill(edited);await editor.press('Meta+Enter');
+    const card=mac.locator('[data-record="'+note.id+'"]');await card.locator('.record-body').dblclick();
+    const source=card.getByRole('button',{name:'Markdown source',exact:true});await source.waitFor();
+    if(await source.getAttribute('aria-pressed')==='false')await source.click();
+    const editor=card.getByRole('textbox',{name:'Edit note Markdown source',exact:true});await editor.waitFor();assert.equal(await editor.inputValue(),exact);assert.equal(await common(mac).count(),0);await editor.fill(edited);await editor.press('Meta+Enter');
     await waitUntil(async()=>(await api('/records/'+note.id)).record,r=>r.version===2,'Mac v2');
     await close(web);await web.reload();await web.locator('[data-record="'+note.id+'"]').waitFor();await close(web);await web.locator('[data-record="'+note.id+'"] [data-card-menu]').click();await web.getByRole('menuitem',{name:'More',exact:true}).click();await web.getByRole('menuitem',{name:'Original and versions',exact:true}).click();
     assert.equal(await common(web).locator('[data-record-text]').textContent(),edited);await common(web).getByRole('combobox',{name:'Saved version'}).selectOption('1');assert.equal(await common(web).locator('[data-record-text]').textContent(),exact);

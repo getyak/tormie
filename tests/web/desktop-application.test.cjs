@@ -360,6 +360,14 @@ async function sourceInput(page){
  if(!await raw.isVisible()){await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();await captureSourceToggle(page);}
  return raw;
 }
+async function editSource(container){
+ const source=container.getByRole('button',{name:'Markdown source',exact:true});
+ await source.waitFor();
+ if(await source.getAttribute('aria-pressed')==='false')await source.click();
+ const input=container.getByRole('textbox',{name:'Edit note Markdown source',exact:true});
+ await input.waitFor();
+ return input;
+}
 test('a compact Notes workspace keeps Save, media and search reachable without changing the draft',async t=>{
  const {page}=await current(t,{count:3,viewport:{width:320,height:640},hasTouch:true});
  const save=page.locator('[data-capture-save]'),draft=await sourceInput(page);
@@ -667,7 +675,7 @@ test('attached photos stay compact while writing and remain visible while editin
  const card=page.locator('[data-record="'+original.id+'"]');
  await card.getByText('Synthetic City · North District',{exact:true}).waitFor();
  await card.getByText(original.text,{exact:true}).dblclick();
- const edit=card.getByRole('textbox',{name:'Edit note',exact:true});
+ const edit=await editSource(card);
  await edit.waitFor();
  await card.getByRole('img',{name:'Saved.png',exact:true}).waitFor();
  await edit.fill('Synthetic caption revision');
@@ -680,7 +688,7 @@ test('attached photos stay compact while writing and remain visible while editin
  });
  assert.deepEqual(place,['','Synthetic City · North District']);
  await edit.fill('');
- await card.getByRole('button',{name:'Save edit',exact:true}).click({timeout:2500});
+ await card.getByRole('button',{name:'Save changes',exact:true}).click({timeout:2500});
  await edit.waitFor({state:'hidden'});
  assert.equal(original.text,'');
  assert.equal(original.version,2);
@@ -803,12 +811,76 @@ test('a final composing input is committed before saving or recovering Chinese t
  await page.locator('[data-capture-save]').click();await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');
  assert.equal(records.filter(record=>record.text==='  最终的中文原文  ').length,1);
 });
+test('inline editing shares live Markdown and keeps the exact document through mode changes',async t=>{
+ const {page,records,calls}=await current(t,{count:1});
+ const original='## Imported **中文**\n\n- one\n- two';
+ records[0].text=original;
+ await page.reload();
+ const card=page.locator('[data-record]');
+ await card.locator('.record-body').dblclick();
+ const live=card.getByRole('textbox',{name:'Edit note',exact:true});
+ await live.locator('h2').waitFor({timeout:5000});
+ assert.match(await live.locator('h2').innerText(),/Imported/);
+ const source=card.getByRole('button',{name:'Markdown source',exact:true});
+ const save=card.getByRole('button',{name:'Save changes',exact:true});
+ assert.equal(await save.isEnabled(),false);
+ await source.click();
+ const raw=card.getByRole('textbox',{name:'Edit note Markdown source',exact:true});
+ assert.equal(await raw.inputValue(),original);
+ await source.click();
+ await live.locator('h2').waitFor();
+ await source.click();
+ assert.equal(await raw.inputValue(),original);
+ assert.equal(await save.isEnabled(),false);
+ assert.equal(calls.filter(call=>call.method==='PATCH').length,0);
+ const draft=original+'\n\nAdded **text** here';
+ await raw.fill(draft);
+ await source.click();
+ await live.locator('strong').last().waitFor();
+ await source.click();
+ assert.equal(await raw.inputValue(),draft);
+ await source.click();
+ await live.evaluate(editor=>{
+  const text=document.createTreeWalker(editor,NodeFilter.SHOW_TEXT);
+  let tail;
+  while(text.nextNode()){
+   if(text.currentNode.data.endsWith(' here'))tail=text.currentNode;
+  }
+  if(!tail)throw new Error('Could not locate the final paragraph’s text');
+  editor.focus();
+  window.getSelection().collapse(tail,tail.length);
+ });
+ await page.keyboard.type(' updated');
+ await save.click();
+ await card.locator('.record-body').waitFor();
+ assert.equal(records[0].version,2);
+ assert.equal(records[0].text,draft+' updated');
+});
+
+test('an inexact live projection keeps historical Markdown editable in source',async t=>{
+ const {page,records,calls}=await current(t,{count:1});
+ const original='First\n\n1) one\n4) two  \n\n\nLast';
+ records[0].text=original;
+ await page.reload();
+ const card=page.locator('[data-record]');
+ await card.locator('.record-body').dblclick();
+ const raw=await editSource(card);
+ const source=card.getByRole('button',{name:'Markdown source',exact:true});
+ assert.equal(await source.isDisabled(),true);
+ assert.equal(await raw.inputValue(),original);
+ assert.equal(calls.filter(call=>call.method==='PATCH').length,0);
+ await raw.fill(original+' updated');
+ await card.getByRole('button',{name:'Save changes',exact:true}).click();
+ await raw.waitFor({state:'detached'});
+ assert.equal(records[0].text,original+' updated');
+});
+
 test('common note actions keep pin and related available and retain exact editing',async t=>{
  const {page,records}=await current(t,{count:3});await page.locator('[data-desktop-application]').waitFor({timeout:5000});
  const card=page.locator('[data-record="'+records[0].id+'"]');await card.locator('[data-desktop-menu]').click();
  assert.equal(await page.getByRole('menuitem',{name:'Pin',exact:true}).isEnabled(),true);
  assert.equal(await page.getByRole('menuitem',{name:'Related notes',exact:true}).isEnabled(),true);
- await page.getByRole('menuitem',{name:'Edit',exact:true}).click();const edit=card.getByRole('textbox',{name:'Edit note',exact:true});await edit.waitFor();
+ await page.getByRole('menuitem',{name:'Edit',exact:true}).click();const edit=await editSource(card);await edit.waitFor();
  await edit.fill('  Synthetic exact common edit\n\n#Ideas  ');await edit.press('Meta+Enter');
  await page.waitForFunction(id=>document.querySelector('[data-record="'+id+'"] .record-body')?.textContent.includes('Synthetic exact common edit'),records[0].id);
  assert.equal(records[0].text,'  Synthetic exact common edit\n\n#Ideas  ');assert.equal(records[0].version,2);
@@ -826,8 +898,8 @@ test('a late edit receipt keeps newer typing ready to save as the next version',
   await route.fallback();
  });
  await card.locator('.record-body').dblclick();
- const input=card.getByRole('textbox',{name:'Edit note',exact:true});
- const save=card.getByRole('button',{name:'Save edit',exact:true});
+ const input=await editSource(card);
+ const save=card.getByRole('button',{name:'Save changes',exact:true});
  await input.fill('Synthetic edit one');
  await save.click();
  await request;
@@ -843,7 +915,7 @@ test('the Notes feed leaves an unavailable edit in Drafts across reload',async t
  const {page,context,records,user}=await current(t,{count:1});
  const id=records[0].id,card=page.locator('[data-record="'+id+'"]'),text='  Synthetic unsent edit 中文  ';
  await card.locator('.record-body').dblclick();
- await card.getByRole('textbox',{name:'Edit note',exact:true}).fill(text);
+ await (await editSource(card)).fill(text);
  await page.waitForFunction(async ({id,user})=>{
   const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
   const drafts=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:user.id,generation:1})});
@@ -858,10 +930,10 @@ test('the Notes feed leaves an unavailable edit in Drafts across reload',async t
  await page.locator('.desktop-other-drafts > summary').click();
  const drafts=page.locator('[data-inline-edit-drafts]');
  await drafts.getByRole('button',{name:'Resume edit',exact:true}).click();
- const edit=drafts.getByRole('textbox',{name:'Edit note',exact:true});
+ const edit=await editSource(drafts);
  await edit.waitFor();
  assert.equal(await edit.inputValue(),text);
- assert.equal(await drafts.getByRole('button',{name:'Save edit',exact:true}).isDisabled(),true);
+ assert.equal(await drafts.getByRole('button',{name:'Save changes',exact:true}).isDisabled(),true);
  assert.equal(await drafts.getByRole('button',{name:'Download edit',exact:true}).isEnabled(),true);
 });
 test('a superseded draft lookup cannot take focus from a second off-page edit',async t=>{
@@ -889,13 +961,13 @@ test('a superseded draft lookup cannot take focus from a second off-page edit',a
  await first.getByRole('button',{name:'Resume edit',exact:true}).click();
  await requested;
  await second.getByRole('button',{name:'Resume edit',exact:true}).click();
- const edit=second.getByRole('textbox',{name:'Edit note',exact:true});
+ const edit=await editSource(second);
  await edit.fill('Synthetic latest off-page edit 中文');
  release();
  await first.getByRole('button',{name:'Resume edit',exact:true}).waitFor();
  assert.equal(await edit.evaluate(node=>document.activeElement===node),true);
  assert.equal(await edit.inputValue(),'Synthetic latest off-page edit 中文');
- await second.getByRole('button',{name:'Save edit',exact:true}).click();
+ await second.getByRole('button',{name:'Save changes',exact:true}).click();
  await edit.waitFor({state:'detached'});
  assert.equal(records[51].text,'Synthetic latest off-page edit 中文');
 });
@@ -932,12 +1004,12 @@ test('double-clicking rendered code edits the exact note while capture and expli
   await card.locator(selector).click();
   assert.equal(await card.getByRole('textbox',{name:'Edit note',exact:true}).count(),0);
   await card.locator(selector).dblclick();
-  const edit=card.getByRole('textbox',{name:'Edit note',exact:true});
+  const edit=await editSource(card);
   await edit.waitFor();
   assert.equal(await edit.inputValue(),original);
   await edit.fill(original+'\nSynthetic cancelled edit');
   await edit.press('Escape');
-  await card.locator(selector).waitFor();
+  await card.locator('.record-body').locator(selector).waitFor();
   assert.equal(note.text,original);
   assert.equal(note.version,1);
  }
@@ -945,7 +1017,7 @@ test('double-clicking rendered code edits the exact note while capture and expli
  // document handler must not create a second, invisible local editor.
  await page.evaluate(()=>{window.unhandledNoteDoubleClicks=0;document.addEventListener('dblclick',()=>window.unhandledNoteDoubleClicks++);});
  await card.locator('pre code').dblclick();
- const edit=card.getByRole('textbox',{name:'Edit note',exact:true});
+ const edit=await editSource(card);
  await edit.waitFor();
  assert.equal(await page.evaluate(()=>window.unhandledNoteDoubleClicks),0);
  const changed=original+'\nSynthetic saved edit 中文';
