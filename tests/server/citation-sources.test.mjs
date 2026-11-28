@@ -85,10 +85,10 @@ test('known grounded runs return an explicit empty allowlist; legacy unknown run
 });
 
 test('canonical cloud receipts and rich read batches project only text actually returned',()=>{
- const sources=Array.from({length:6},(_,index)=>ref(index+1));
+ const sources=Array.from({length:7},(_,index)=>ref(index+1));
  const input={note_grounding:true,tool_state:{requests:[
   receipt('tormie_notes_read',{structuredContent:{data:{ref:ref(1),text:'Cloud inspected original.'}}},{connection_id:'tormie_cards'}),
-  receipt('tormie_notes_read',{items:[{ref:ref(2),text:'Inspected batch member.'},{ref:ref(3),metadata:{}},{ref:ref(4),text:'Failed member.',error:'unavailable'},{ref:ref(5),coordinate:'derived_transcript',text:'Conflicting layer.'}],next_requests:[ref(6)]},{connection_id:'tormie_cards'})
+  receipt('tormie_notes_read',{items:[{ref:ref(2),text:'Inspected batch member.'},{ref:ref(3),metadata:{}},{ref:ref(4),text:'Failed member.',error:'unavailable'},{ref:ref(5),coordinate:'derived_transcript',text:'Conflicting layer.'},{ref:ref(7),text:' \n'}],next_requests:[ref(6)]},{connection_id:'tormie_cards'})
  ]}};
  assert.deepEqual(projectCitationSources({sources,input}),sources.slice(0,2));
  assert.deepEqual(projectCitationSources({sources,input:{remote_chat:true},remoteCalls:[{name:'tormie_notes_read',status:'complete',result:{items:[{ref:ref(2),text:'Remote inspected batch.'}],next_requests:[ref(3)]}}]}),[sources[1]]);

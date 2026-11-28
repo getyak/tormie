@@ -2,6 +2,7 @@ import {fail} from './store.mjs';
 import {CARD_CONNECTION_ID} from './card-tool-routes.mjs';
 import {LIBRARY_CONNECTION_ID} from '../packages/knowledge/library-tools.mjs';
 import {sameNoteEditTarget} from './note-edit-proposal.mjs';
+import {inspectedNoteReads} from './citation-sources.mjs';
 
 const key=ref=>`${ref.record_id}:${ref.version}:${ref.coordinate||'original_text'}`;
 const reading=new Set(['tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_related','tormie_notes_terms','tormie_context_build','tormie_eval','tormie_notes_compare_versions']);
@@ -22,18 +23,16 @@ const acknowledgements=new Set([
  '你好！想聊点什么？','你好！我在。想聊点什么？',
 ].map(acknowledgementKey));
 function briefAcknowledgement(text){return typeof text==='string'&&text.length<=180&&acknowledgements.has(acknowledgementKey(text));}
-function quotedRefs(value,refs=[],depth=0,includeReadRange=false){
+function quotedRefs(value,refs=[],depth=0){
  if(depth>40)fail(400,'invalid_note_evidence','The note evidence is too deeply nested.');
- if(Array.isArray(value)){for(const item of value)quotedRefs(item,refs,depth+1,includeReadRange);return refs;}
+ if(Array.isArray(value)){for(const item of value)quotedRefs(item,refs,depth+1);return refs;}
  if(!object(value))return refs;
  const ref=object(value.ref)?value.ref:value;
  if(typeof ref.record_id==='string'&&Number.isSafeInteger(ref.version)){
   const quote=typeof value.quote==='string'?value.quote:typeof value.text==='string'?value.text:typeof value.preview==='string'?value.preview:'';
-  const range=includeReadRange&&value.text===quote&&quote?value.range_codepoints:undefined;
-  refs.push({record_id:ref.record_id,version:ref.version,...(ref.source_hash?{source_hash:ref.source_hash}:{}),...(ref.coordinate?{coordinate:ref.coordinate}:{}),quote,
-   ...(range===undefined?{}:{range_codepoints:range})});
+  refs.push({record_id:ref.record_id,version:ref.version,...(ref.source_hash?{source_hash:ref.source_hash}:{}),...(ref.coordinate?{coordinate:ref.coordinate}:{}),quote});
  }
- for(const [name,item]of Object.entries(value))if(name!=='ref'&&item&&typeof item==='object')quotedRefs(item,refs,depth+1,includeReadRange);
+ for(const [name,item]of Object.entries(value))if(name!=='ref'&&item&&typeof item==='object')quotedRefs(item,refs,depth+1);
  return refs;
 }
 function prefix(value,budget){let result='',used=0;for(const char of value){const size=Buffer.byteLength(char);if(used+size>budget)break;result+=char;used+=size;}return result;}
@@ -66,7 +65,9 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
   cardTools.validateEvidence(user,input.agent_id||'tormie',input.card_tool_grant,{arguments:request.arguments,result:request.result});
   retrieved=true;
   if(input.note_research && candidates.has(request.tool))continue;
-  const current=quotedRefs(request.result,[],0,request.tool==='tormie_notes_read');refs.push(...current);currentSources+=current.length;
+  const current=request.tool==='tormie_notes_read'
+   ? inspectedNoteReads(request.result).map(({ref,...passage})=>({...ref,...passage})) : quotedRefs(request.result);
+  refs.push(...current);currentSources+=current.length;
  }
  const chosenEditSource = input.note_edit_target_admitted === true
   && refs.some(ref => sameNoteEditTarget(input.note_edit_target, ref) && ref.source_hash === input.note_edit_target.source_hash);

@@ -58,7 +58,7 @@ export function collectInspectedSources(sources = [], receipts = []) {
       // Rich reads return only inspected members in items; metadata and
       // continuation references do not prove that their text was supplied.
       for (const item of Array.isArray(result.items) ? result.items : [result]) {
-        if (object(item) && !item.error && item.isError !== true && typeof item.text === 'string' && !(item.ref?.coordinate && item.coordinate && item.ref.coordinate !== item.coordinate)) admit({ ...item.ref, coordinate: item.ref?.coordinate ?? item.coordinate }, item);
+        if (object(item) && !item.error && item.isError !== true && typeof item.text === 'string' && item.text.trim() && !(item.ref?.coordinate && item.coordinate && item.ref.coordinate !== item.coordinate)) admit({ ...item.ref, coordinate: item.ref?.coordinate ?? item.coordinate }, item);
       }
     }
     if (name === 'tormie_context_build' && Array.isArray(result.evidence)) {
