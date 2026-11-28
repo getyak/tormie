@@ -685,6 +685,10 @@ export class RunTools {
       const history=request.connection_id===CONVERSATION_CONNECTION_ID;
       const firstParty = history||request.connection_id === CARD_CONNECTION_ID;
       const invocation = { user: this.row.user_id, agent: this.input.agent_id || 'tormie', connection_id: request.connection_id, name: request.tool, arguments: structuredClone(request.arguments), key: `${this.row.id}:${request.id}`, session_hash: this.input.tool_session_hash, origin: this.input.tool_origin, signal, excludedSources:structuredClone(this.input.excluded_sources||[]), expected_generation: request.generation, expected_schema_hash: request.schema_hash, require_auto_approved: request.automatic === true, reviewed_call: { run_id: this.row.id, request_id: request.id }, check_context: () => { this.authorize(); this.policy(request); } };
+      if (this.input.note_research && request.connection_id === CARD_CONNECTION_ID &&
+          request.tool === 'tormie_notes_search' && invocation.arguments.mode === undefined) {
+        invocation.arguments.mode = 'hybrid';
+      }
       const adapter = this.adapter(request.connection_id);
       if(!firstParty&&!adapter)invocation.on_confirmed=value=>{
         request.confirmed_result=boundedResult(value);request.status='complete';request.evidence_withheld=true;
