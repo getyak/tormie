@@ -314,6 +314,66 @@ for(const engine of [chromium,webkit]){
   await page.evaluate(()=>window.workspace.retire());
  });
 
+ test(`${engine.name()}: an Inspector note watch keeps its exact version and existing paused draft`,{timeout:30000},async t=>{
+  const spaceReads=Array.from({length:2},()=>({started:gate(),response:gate()}));
+  const tasksRequested=gate(),tasksResponse=gate();
+  let spaceRead=0,taskReads=0,writes=0;
+  t.after(()=>{spaceReads.forEach(read=>read.response.release());tasksResponse.release();});
+  const f=await fixture(t,engine,{entry:'/note-watch-harness',before:async(page,identity)=>{
+   await page.route('**/note-watch-harness',route=>route.fulfill({contentType:'text/html; charset=utf-8',body:harnessHTML(identity,{initial:'conversation'})}));
+  }});
+  const {page}=f;
+  await page.locator('body[data-harness-ready=true]').waitFor({state:'attached'});
+  await page.route('**/api/v1/agents/tormie/space',async route=>{
+   const read=spaceReads[spaceRead++];
+   if(read){read.started.release();await read.response.promise;}
+   await route.continue();
+  });
+  await page.route('**/api/v1/agents/tormie/tasks',async route=>{
+   if(route.request().method()!=='GET')writes++;
+   else if(++taskReads===1){tasksRequested.release();await tasksResponse.promise;}
+   await route.continue();
+  });
+  const source={record_id:randomUUID(),version:7,coordinate:'derived_transcript'};
+  await page.evaluate(taskSource=>{window.watchOpen=window.workspace.open('agent',{tab:'tasks',taskSource});},source);
+  await spaceReads[0].started.promise;
+  await page.locator('[data-refresh]').click();
+  await spaceReads[1].started.promise;
+  spaceReads[0].response.release();
+  await page.evaluate(()=>window.watchOpen);
+  spaceReads[1].response.release();
+  await tasksRequested.promise;
+  await page.getByText('Loading scheduled tasks…',{exact:true}).waitFor();
+  tasksResponse.release();
+  const editor=page.locator('[data-task]');
+  await editor.getByRole('heading',{name:'New paused task',exact:true}).waitFor();
+  assert.equal(await editor.getByText('Transcript · version 7',{exact:true}).count(),1);
+  assert.equal(await editor.getByLabel('When to run',{exact:true}).inputValue(),'watch');
+  await editor.getByLabel('Task title',{exact:true}).fill('Synthetic existing draft');
+  await editor.getByLabel('When to run',{exact:true}).selectOption('exact');
+  await page.evaluate(taskSource=>window.workspace.open('agent',{tab:'tasks',taskSource}),{...source,version:8});
+  await page.getByText('Finish the existing task draft before starting a new note watch.',{exact:true}).waitFor();
+  assert.equal(await editor.getByLabel('Task title',{exact:true}).inputValue(),'Synthetic existing draft');
+  assert.equal(await editor.getByLabel('When to run',{exact:true}).inputValue(),'exact');
+  assert.equal(await editor.getByText('Transcript · version 7',{exact:true}).count(),1);
+  assert.equal(await editor.getByText('Transcript · version 8',{exact:true}).count(),0);
+  await page.evaluate(async()=>{
+   const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+   const read=WorkspaceDrafts.prototype.read;
+   WorkspaceDrafts.prototype.read=async function(key){
+    if(key==='agent-space:tormie'){WorkspaceDrafts.prototype.read=read;throw new Error('Synthetic draft read error');}
+    return read.call(this,key);
+   };
+  });
+  await page.evaluate(taskSource=>window.workspace.open('agent',{tab:'tasks',taskSource}),{...source,version:9});
+  await page.getByText('The saved draft could not be read. Reopen Agent space to try again.',{exact:true}).waitFor();
+  assert.equal(await editor.count(),0);
+  await page.evaluate(taskSource=>window.workspace.open('agent',{tab:'tasks',taskSource}),{...source,version:10});
+  assert.equal(await editor.getByLabel('Task title',{exact:true}).inputValue(),'Synthetic existing draft');
+  assert.equal(await editor.getByText('Transcript · version 7',{exact:true}).count(),1);
+  assert.equal(writes,0);
+  await page.evaluate(()=>window.workspace.retire());
+ });
  test(`${engine.name()}: a departed Inspector ignores a late module failure`,async t=>{
   const held=gate(),release=gate();t.after(()=>release.release());
   const f=await fixture(t,engine,{entry:'/inspector-harness',before:async(page,identity)=>{

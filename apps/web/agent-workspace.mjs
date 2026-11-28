@@ -12,9 +12,21 @@ function safeLink(value) {
 }
 export function createAgentWorkspace({root,request,getIdentity,drafts,onConversation=()=>{},getSelectedAgent=()=>null,onPreviousConversation=()=>{},capabilities={},onOriginal=()=>{},openExternal=url=>window.open(url,'_blank','noopener,noreferrer')}) {
  let disposed=false,revision=0,owner='',agentID='tormie',tab='overview',baseline=null,document=null,incoming=null,runtime=null,agents=[],tasks=[],taskDraft=null,taskIncoming=null,history=[],spaceHistory=null,connections=[],presets=[],message='',busy=false,keys={},writeQueue=Promise.resolve(),readRevision=0;
- let rosterRead=0,rosterError=false,spaceError=false,taskRead=0,taskStatus='idle';
+ let rosterRead=0,rosterError=false,spaceError=false,taskRead=0,taskStatus='idle',pendingTaskSource=null,draftReadError='';
  let pendingUpdate=null,cardGrant=null,cardDefinitions=[],policyDraft=null,policyConflict=false;
  const volatileKeys=new Map();
+ const newTask=source=>({
+  id:uuid(),version:0,title:'',prompt:'',timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',
+  hour:9,minute:0,weekdays:[1,2,3,4,5],enabled:false,
+  ...(source?{source_mode:'watch',sources:[{record_id:source.record_id,version:source.version,coordinate:source.coordinate}]}:{})
+ });
+ function taskSources(){
+  const labels=taskDraft.sources?.map(source=>`<li>${source.coordinate==='derived_transcript'?'Transcript':'Original'} · version ${esc(source.version)}</li>`).join('');
+  if(!labels)return '';
+  return `<fieldset><legend>Selected note versions</legend><ul>${labels}</ul><label>When to run
+   <select name="source_mode"><option value="watch" ${taskDraft.source_mode==='watch'?'selected':''}>When selected notes change</option>
+   <option value="exact" ${taskDraft.source_mode!=='watch'?'selected':''}>On schedule with these exact versions</option></select></label></fieldset>`;
+ }
  const unifiedSettings=createCapabilitySettings({request,getIdentity,openExternal});
  const capability=name=>(typeof capabilities==='function'?capabilities():capabilities)?.[name];
  const remote=()=>runtime?.location==='mac';
@@ -44,7 +56,7 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,onConversa
  function sourceFields(item,index) {return `<details><summary>Original sources (${item.sources.length})</summary>${item.sources.map((ref,i)=>`<div class="aw-source"><p>Version ${ref.version} · ${esc(ref.quote)}</p><button type="button" data-inspect="${index}:${i}">Inspect original version ${ref.version}</button><button type="button" data-remove-source="${index}:${i}">Remove source</button></div>`).join('')}<div data-source-editor="${index}">${field('Original record ID','record_id','')}${field('Exact version','version',1,{type:'number',extra:'min="1" step="1"'})}${field('Exact excerpt (optional)','quote','',{area:true})}<button type="button" data-add-source="${index}" ${item.sources.length>=4?'disabled':''}>Link exact original</button></div></details>`;}
  function overview(){if(remote())return `<form data-remote-space><h2>${esc(document.profile.name)}</h2><p class="aw-note">${esc(availabilityLabel(selected()))} · ${esc(selected()?.host_name||'Mac')}${runtime.last_seen_at?' · Last seen '+esc(new Date(runtime.last_seen_at).toLocaleString()):''}</p>${field('Name','name',document.profile.name,{extra:runtime.editable_fields?.includes('profile.name')?'maxlength="120" required':'readonly'})}${field('Prompt','prompt',document.prompt,{area:true,extra:runtime.editable_fields?.includes('prompt')?'':'readonly'})}<p class="aw-note">Other settings are managed on Mac.</p><div class="aw-actions"><button type="submit" ${busy||incoming||!runtime.editable_fields?.length||['queued','applying'].includes(pendingUpdate?.status)?'disabled':''}>Save space</button><span>Confirmed version ${baseline.version}</span></div></form>`;return `<form data-space><h2>Identity</h2><div class="aw-grid">${field('Name','name',document.profile.name,{extra:'required maxlength="120"'})}${field('Tagline','tagline',document.profile.tagline)}</div>${field('Role','role',document.profile.role,{area:true})}<label>Pose<select name="pose">${['idle','wave','rest','thinking'].map(x=>`<option ${document.profile.pose===x?'selected':''}>${x}</option>`).join('')}</select></label>${field('Soul','soul',document.soul,{area:true})}${field('Prompt','prompt',document.prompt,{area:true})}<h2>Curated Memory</h2><p class="aw-note">Your interpretation stays separate from its original sources.</p>${document.memory.map((item,i)=>`<fieldset data-memory="${i}"><legend>Memory ${i+1}</legend>${field('Memory title','title',item.title)}${field('Memory text','text',item.text,{area:true})}${check('Use this Memory','enabled',item.enabled)}${item.source_available===false?'<p>Original unavailable. This Memory will not be used until reviewed.</p>':''}${sourceFields(item,i)}<button type="button" data-remove="memory:${i}">Remove Memory</button></fieldset>`).join('')}<button type="button" data-add="memory">Add Memory</button><h2>Instruction Skills</h2><p class="aw-note">These instructions shape future replies. Local Pi Skills and connections are configured separately.</p>${document.skills.map((item,i)=>`<fieldset data-skills="${i}"><legend>Skill ${i+1}</legend>${field('Skill name','name',item.name)}${field('Instructions','instructions',item.instructions,{area:true})}${check('Enable instruction Skill','enabled',item.enabled)}<button type="button" data-remove="skills:${i}">Remove Skill</button></fieldset>`).join('')}<button type="button" data-add="skills">Add instruction Skill</button><h2>Links</h2>${document.links.map((item,i)=>`<fieldset data-links="${i}"><legend>Link ${i+1}</legend>${field('Link label','label',item.label)}${field('HTTPS link','url',item.url,{type:'url'})}<button type="button" data-open-link="${i}">Open link</button><button type="button" data-remove="links:${i}">Remove link</button></fieldset>`).join('')}<button type="button" data-add="links">Add link</button><div class="aw-actions"><button type="submit" ${busy||incoming?'disabled':''}>Save space</button><span>Version ${baseline.version}</span></div></form>`;}
  function comparison(){return incoming?`<section class="aw-conflict" aria-label="Space conflict"><h2>Space changed on another device</h2><div class="aw-grid"><div><h3>Your draft</h3><pre>${esc(JSON.stringify(document,null,2))}</pre></div><div><h3>Latest saved version ${incoming.version}</h3><pre>${esc(JSON.stringify(incoming,null,2))}</pre></div></div><button type="button" data-latest>Use latest</button><button type="button" data-keep>Keep my draft</button></section>`:'';}
- function taskEditor(){if(!taskDraft)return '';return `<form data-task><h2>${taskDraft.version?'Edit scheduled task':'New paused task'}</h2>${field('Task title','title',taskDraft.title,{extra:'required maxlength="100"'})}${field('Task prompt','prompt',taskDraft.prompt,{area:true,extra:'required'})}${field('Time zone','timezone',taskDraft.timezone,{extra:'required'})}<div class="aw-grid">${field('Hour','hour',taskDraft.hour,{type:'number',extra:'min="0" max="23" required'})}${field('Minute','minute',taskDraft.minute,{type:'number',extra:'min="0" max="59" required'})}</div><fieldset><legend>Weekdays</legend>${['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'].map((d,i)=>check(d,'day'+(i+1),taskDraft.weekdays.includes(i+1))).join('')}</fieldset>${taskDraft.version?check('Enable scheduled task','enabled',taskDraft.enabled):'<p>New tasks are saved paused. Enable after reviewing the saved schedule.</p>'}${taskIncoming?`<section class="aw-conflict"><h3>Task changed on another device</h3><p>Latest: ${esc(taskIncoming.title)} · version ${taskIncoming.version}</p><pre>${esc(JSON.stringify(taskIncoming,null,2))}</pre><button type="button" data-task-latest>Use latest task</button><button type="button" data-task-keep>Keep my task draft</button></section>`:''}<button type="submit" ${busy||taskIncoming?'disabled':''}>Save task</button><button type="button" data-task-close>Close task editor</button></form>`;}
+ function taskEditor(){if(!taskDraft)return '';return `<form data-task><h2>${taskDraft.version?'Edit scheduled task':'New paused task'}</h2>${field('Task title','title',taskDraft.title,{extra:'required maxlength="100"'})}${field('Task prompt','prompt',taskDraft.prompt,{area:true,extra:'required'})}${field('Time zone','timezone',taskDraft.timezone,{extra:'required'})}<div class="aw-grid">${field('Hour','hour',taskDraft.hour,{type:'number',extra:'min="0" max="23" required'})}${field('Minute','minute',taskDraft.minute,{type:'number',extra:'min="0" max="59" required'})}</div><fieldset><legend>Weekdays</legend>${['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'].map((d,i)=>check(d,'day'+(i+1),taskDraft.weekdays.includes(i+1))).join('')}</fieldset>${taskSources()}${taskDraft.version?check('Enable scheduled task','enabled',taskDraft.enabled):'<p>New tasks are saved paused. Enable after reviewing the saved schedule.</p>'}${taskIncoming?`<section class="aw-conflict"><h3>Task changed on another device</h3><p>Latest: ${esc(taskIncoming.title)} · version ${taskIncoming.version}</p><pre>${esc(JSON.stringify(taskIncoming,null,2))}</pre><button type="button" data-task-latest>Use latest task</button><button type="button" data-task-keep>Keep my task draft</button></section>`:''}<button type="submit" ${busy||taskIncoming?'disabled':''}>Save task</button><button type="button" data-task-close>Close task editor</button></form>`;}
  function tasksView(){
   if(spaceError||runtime?.scheduled_tasks===false)return '<h2>Scheduled tasks</h2><p>Scheduled tasks are unavailable for this Agent.</p>';
   if(taskStatus==='error')return '<h2>Scheduled tasks</h2><p role="alert">Could not load scheduled tasks.</p><button type="button" data-retry-tasks>Retry tasks</button>';
@@ -151,9 +163,10 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,onConversa
   bind('[data-latest]','click',async()=>{document=copy(incoming);baseline=copy(incoming);incoming=null;await persist();render();});
   bind('[data-keep]','click',async()=>{baseline=copy(incoming);document.version=incoming.version;incoming=null;await persist();render();});
   bind('[data-version]','submit',async(event,form)=>{event.preventDefault();const token=revision,result=await request(path()+'/space/versions/'+Number(form.elements.version.value));if(valid(token)){spaceHistory=result.space;render();}});
-  bind('[data-new-task]','click',()=>{taskDraft={id:uuid(),version:0,title:'',prompt:'',timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',hour:9,minute:0,weekdays:[1,2,3,4,5],enabled:false};taskIncoming=null;changed();render();});
+  bind('[data-new-task]','click',()=>{taskDraft=newTask();taskIncoming=null;changed();render();});
   bind('[data-edit-task]','click',(_,node)=>{taskDraft=copy(tasks[Number(node.dataset.editTask)]);taskIncoming=null;changed();render();});
   bind('[data-task]','input',(_,form)=>{for(const key of ['title','prompt','timezone'])taskDraft[key]=form.elements[key].value;for(const key of ['hour','minute'])taskDraft[key]=Number(form.elements[key].value);taskDraft.weekdays=[1,2,3,4,5,6,7].filter(day=>form.elements['day'+day].checked);taskDraft.enabled=!!form.elements.enabled?.checked;changed();});
+  bind('[data-task] select[name="source_mode"]','change',(_,input)=>{taskDraft.source_mode=input.value;changed();});
   bind('[data-task]','submit',event=>{event.preventDefault();if(!taskDraft.weekdays.length)throw new Error('Choose at least one weekday.');return saveTask(taskDraft);});
   bind('[data-task-close]','click',async()=>{taskDraft=null;taskIncoming=null;await persist();render();});
   bind('[data-task-latest]','click',async()=>{taskDraft=copy(taskIncoming);taskIncoming=null;await persist();render();});
@@ -227,19 +240,31 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,onConversa
    }
    runtime=response.runtime;pendingUpdate=response.pending_update||null;
    if(remote()&&['tasks','connections'].includes(tab))tab='overview';
-   spaceError=false;message='';
+   spaceError=false;message=draftReadError;
   }catch(error){
    if(!valid(token)||read!==readRevision)return;
    runtime=null;spaceError=true;
    message='Agent space could not be reached. Local edits stay here. '+error.message;
   }
+  if(!spaceError&&pendingTaskSource){
+   const {source,isCurrent}=pendingTaskSource;
+   pendingTaskSource=null;
+   if(tab==='tasks'&&runtime?.scheduled_tasks===true&&!remote()&&isCurrent?.()!==false){
+    if(taskDraft)message='Finish the existing task draft before starting a new note watch.';
+    else{
+     taskDraft=newTask(source);
+     await persist().catch(()=>{});
+     if(!valid(token)||read!==readRevision)return;
+    }
+   }
+  }
   render();
   if(!poll&&tab==='tasks')await loadTasks({reload:true});
  }
  async function open(options={}){
-  if(disposed)return;
+  if(disposed||options.isCurrent?.()===false)return;
   await writeQueue.catch(()=>{});
-  if(disposed)return;
+  if(disposed||options.isCurrent?.()===false)return;
   revision++;
   const nextOwner=stamp(getIdentity());
   if(owner!==nextOwner)agents=[];
@@ -248,23 +273,27 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,onConversa
   agentID=options.agentID||'tormie';tab=options.tab||'overview';
   baseline=null;document=null;incoming=null;runtime=null;pendingUpdate=null;spaceError=false;rosterError=false;
   cardGrant=null;cardDefinitions=[];policyDraft=null;policyConflict=false;
-  tasks=[];taskStatus='idle';taskDraft=null;taskIncoming=null;history=[];spaceHistory=null;
+  tasks=[];taskStatus='idle';taskDraft=null;taskIncoming=null;pendingTaskSource=null;draftReadError='';history=[];spaceHistory=null;
   connections=[];presets=[];keys={};volatileKeys.clear();busy=false;message='';
   const token=revision;
   render();
   try{
    const saved=await drafts.read(draftKey());
-   if(!valid(token))return;
+   if(!valid(token)||options.isCurrent?.()===false)return;
    if(saved?.document&&saved?.baseline){
     baseline=saved.baseline;document=saved.document;taskDraft=saved.taskDraft;keys=saved.keys||{};policyDraft=saved.policyDraft||null;
     render();
    }
   }catch(error){
-   if(valid(token))status(error.message||'The local draft could not be opened.');
+   if(valid(token)){
+    if(options.taskSource)draftReadError='The saved draft could not be read. Reopen Agent space to try again.';
+    status(draftReadError||error.message||'The local draft could not be opened.');
+   }
   }
-  if(!valid(token))return;
+  if(!valid(token)||options.isCurrent?.()===false)return;
+  if(options.taskSource&&!draftReadError)pendingTaskSource={source:options.taskSource,isCurrent:options.isCurrent};
   await refresh();
-  if(valid(token)&&tab!=='tasks')await loadSection();
+  if(valid(token)&&options.isCurrent?.()!==false&&tab!=='tasks')await loadSection();
  }
  const poll=setInterval(()=>{
   if(!disposed&&valid()&&['queued','applying','uncertain'].includes(pendingUpdate?.status)&&!busy&&root.isConnected&&root.getClientRects().length)void refresh({poll:true});

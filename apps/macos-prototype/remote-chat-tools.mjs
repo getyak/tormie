@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import { sourceCitationInstructions } from './pi-environment.mjs';
 
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
-const noteReads=new Set(['tormie_notes_stats','tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_terms','tormie_notes_related','tormie_groups_preview','tormie_context_build','tormie_eval']);
+const noteReads=new Set(['tormie_notes_stats','tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_terms','tormie_notes_related','tormie_groups_preview','tormie_context_build','tormie_eval','tormie_notes_compare_versions']);
 const skillReads=new Set(['tormie_skills_list','tormie_skill_read']);
 const validCall=(value,fields)=>object(value)&&Object.keys(value).every(key=>fields.includes(key))&&typeof value.call_id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(value.call_id)&&typeof value.name==='string'&&object(value.arguments);
 function batchReadonly(tool){

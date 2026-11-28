@@ -84,9 +84,11 @@ export function createDesktopWorkspace(options) {
     if(!controllerKey?.startsWith('conversation:'))return;
     const returnToDiscussion=controllerKey==='conversation:card';
     const expected=owner,conversation=controller,token=generation,attempt=++inspectorRequest;
+    const current=()=>token===generation&&attempt===inspectorRequest&&expected===owner&&expected===fingerprint(getIdentity())&&conversation===controller;
+    if(!current())return;
     try{
     if(!inspector){
-      const {createAgentWorkspace}=await import('./agent-workspace.mjs');if(token!==generation||attempt!==inspectorRequest||expected!==owner||conversation!==controller)return;
+      const {createAgentWorkspace}=await import('./agent-workspace.mjs');if(!current())return;
       inspectorRoot=document.createElement('aside');inspectorRoot.dataset.agentInspector='';inspectorRoot.setAttribute('aria-label','Agent space');
       const closeButton=document.createElement('button');closeButton.type='button';closeButton.className='agent-inspector-close';closeButton.textContent=returnToDiscussion?'Back to discussion':'Close';if(!returnToDiscussion)closeButton.setAttribute('aria-label','Close Agent space');closeButton.addEventListener('click',()=>void closeInspector());
       const mount=document.createElement('section');
@@ -103,12 +105,12 @@ export function createDesktopWorkspace(options) {
       inspector=createAgentWorkspace({root:mount,capabilities:options.capabilities,request,getIdentity,drafts,onOriginal:source=>open('records',{source}),onPreviousConversation:previousConversation,getSelectedAgent:()=>conversation.selectedAgent(),onConversation:async(id,agent)=>{if(conversation.selectedAgent()?.id!==id)await conversation.selectAgent(agent||{id});if(inspectorRoot?.contains(mount))await closeInspector();}});
     }
     historyAbort?.abort();historyAbort=null;inspectorRoot?.querySelector('[data-agent-history]')?.remove();const settings=inspectorRoot?.querySelector('.agent-workspace');if(settings){settings.hidden=false;settings.inert=false;}
-    const opened=inspector;inspectorLayout();inspectorRoot?.querySelector('.agent-inspector-close')?.focus({preventScroll:true});await opened.open({agentID:detail.agentID||conversation.selectedAgent().id});
-    if(token!==generation||attempt!==inspectorRequest||expected!==owner||conversation!==controller||opened!==inspector)return;
+    const opened=inspector;inspectorLayout();inspectorRoot?.querySelector('.agent-inspector-close')?.focus({preventScroll:true});await opened.open({agentID:detail.agentID||conversation.selectedAgent().id,tab:detail.tab,taskSource:detail.taskSource,isCurrent:current});
+    if(!current()||opened!==inspector)return;
     if([document.body,inspectorRoot?.querySelector('.agent-inspector-close')].includes(document.activeElement))
       inspectorRoot?.querySelector('[data-inspect-agent][aria-pressed="true"]')?.focus({preventScroll:true});
     return inspector;
-    }catch(error){if(token!==generation||attempt!==inspectorRequest||expected!==owner||conversation!==controller)return;throw error;}
+    }catch(error){if(!current())return;throw error;}
   }
   const reminders=createWorkspaceReminders({getIdentity,drafts,scheduleReminder,cancelReminder,onOpenSource:source=>open('records',{source}).catch(showError),onError:error=>options.onError?options.onError(error):showError(error)});
   void reminders.refresh().catch(error=>options.onError?options.onError(error):showError(error));

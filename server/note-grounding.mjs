@@ -3,7 +3,7 @@ import {CARD_CONNECTION_ID} from './card-tool-routes.mjs';
 import {LIBRARY_CONNECTION_ID} from '../packages/knowledge/library-tools.mjs';
 
 const key=ref=>`${ref.record_id}:${ref.version}:${ref.coordinate||'original_text'}`;
-const reading=new Set(['tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_related','tormie_notes_terms','tormie_context_build','tormie_eval']);
+const reading=new Set(['tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_related','tormie_notes_terms','tormie_context_build','tormie_eval','tormie_notes_compare_versions']);
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
 const acknowledgementKey=text=>text.trim().toLowerCase().replace(/[’‘]/gu,"'").replace(/\s+/gu,' ').replace(/[.!?。！？]+$/u,'');
 // Only complete, source-independent phrases qualify. A greeting prefix, length
@@ -37,6 +37,7 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
  if(!input.note_grounding)return {text,sources:input.sources||[],receipt:{state:'not_required'}};
  const refs=quotedRefs(input.sources||[]);
  refs.push(...quotedRefs(input.context_sources||[]),...quotedRefs(input.history_sources||[]),...quotedRefs(input.conversation_record_sources||[]));
+ refs.push(...quotedRefs(input.tool_state?.memory_sources||[]).filter(ref=>ref.quote));
  let retrieved=false,metadataResults=0;
  let ambiguity;
  for(const request of input.tool_state?.requests||[]){
