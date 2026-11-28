@@ -15,6 +15,9 @@ test('native adapter round-trips real service originals, metadata, versions, exa
  const text='  Exact original\n\n保留\u2028  ';const created=await request('/records','POST',{text,kind:'image',assets:[asset.id],meta});const id=created.record.id;
  await request('/records/'+id,'PATCH',{text:'An explicit later version',expected_version:1,tags:[]});
  const history=await request('/records/'+id);assert.equal(history.record.version,2);assert.equal(history.versions.find(v=>v.version===1).text,text);assert.deepEqual(history.versions.find(v=>v.version===1).meta,created.record.meta);
+ assert.deepEqual(await request('/records/'+id+'/versions'),{record:history.record,current_version:2,versions:[2,1],next_before_version:null});
+ assert.deepEqual(await request('/records/'+id+'/versions?before_version=2'),{current_version:2,versions:[1],next_before_version:null});
+ await assert.rejects(request('/records/'+id+'/versions?before_version=2&before_version=1'),{status:400});
  const exact=await request('/records/'+id+'/versions/1');
  assert.deepEqual(exact.record,history.versions.find(v=>v.version===1));
  assert.deepEqual(exact.current,{version:2,coordinate:'original_text'});

@@ -293,6 +293,19 @@ export class Store {
     const versions = this.db.prepare('SELECT snapshot FROM revisions WHERE record_id=? AND user_id=? ORDER BY version').all(id, user).map(row => parsed(row.snapshot));
     return { record, versions };
   }
+  getRecordVersionPage(user, id, before = null) {
+    validateID(id);
+    if (before !== null && (!Number.isSafeInteger(before) || before < 1)) fail(400, 'invalid_version', 'Choose a saved record version.');
+    const record = before === null ? this.getCurrentRecord(user, id) : null;
+    const currentVersion = record?.version ?? this.db.prepare('SELECT version FROM records WHERE id=? AND user_id=? AND deleted_at IS NULL').get(id, user)?.version;
+    if (currentVersion === undefined) fail(404, 'not_found', 'Record not found.');
+    const pageSize = 100;
+    const rows = before === null
+      ? this.db.prepare('SELECT version FROM revisions WHERE record_id=? AND user_id=? ORDER BY version DESC LIMIT ?').all(id, user, pageSize + 1)
+      : this.db.prepare('SELECT version FROM revisions WHERE record_id=? AND user_id=? AND version<? ORDER BY version DESC LIMIT ?').all(id, user, before, pageSize + 1);
+    const versions = rows.slice(0, pageSize).map(row => row.version);
+    return { ...(record ? { record } : {}), current_version: currentVersion, versions, next_before_version: rows.length > pageSize ? versions.at(-1) : null };
+  }
   getRecordVersion(user, id, version) {
     if (!Number.isSafeInteger(version) || version < 1) fail(400, 'invalid_version', 'Choose a saved record version.');
     const current = this.getCurrentRecord(user, id);

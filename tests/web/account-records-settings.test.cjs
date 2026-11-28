@@ -109,6 +109,138 @@ test('rendered record edit and tag scope round-trip against temporary real SQLit
  await page.evaluate(()=>records.open({tag:'#proof'}));await page.getByRole('button',{name:'Inspect version 3',exact:true}).waitFor();assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n,0);
 });
 
+test('a version page opens old originals on demand and ignores a late response from a previous selection', async t => {
+ const { page, app, user, context, origin } = await fixture(t, { real: true });
+ const capabilities = (await (await context.request.get(origin + '/api/v1/config')).json()).capabilities;
+ const original = app.store.createRecord(user.id, { text: 'Synthetic first saved wording.' }, 'first');
+ for (let version = 2; version <= 103; version++) {
+  app.store.updateRecord(user.id, original.id, { expected_version: version - 1, text: `Synthetic wording at version ${version}.` }, `v${version}`);
+ }
+ const path = '/records/' + original.id;
+ await page.evaluate(async ({ id, capabilities }) => {
+  window.recordCapabilities = capabilities;
+  records.dispose(); makeRecords();
+  await records.open({ source: { record_id: id, version: 1 } });
+ }, { id: original.id, capabilities });
+ await page.getByText(original.text, { exact: true }).waitFor();
+ assert.deepEqual(await page.evaluate(path => calls.filter(call => call.path.startsWith(path)).map(call => call.path), path), [path + '/versions', path + '/versions/1']);
+ const versions = page.getByLabel('Saved version', { exact: true });
+ assert.equal(await versions.locator('option').count(), 101);
+ await page.getByRole('button', { name: 'More versions', exact: true }).click();
+ await page.waitForFunction(() => document.querySelectorAll('select[aria-label="Saved version"] option').length === 103);
+
+ let release, started;
+ const hold = new Promise(resolve => { release = resolve; });
+ const received = new Promise(resolve => { started = resolve; });
+ t.after(release);
+ await page.route('**/api/v1' + path + '/versions/2', async route => { started(); await hold; await route.continue(); });
+ await versions.selectOption('2');
+ await received;
+ await versions.selectOption('3');
+ await page.getByText('Synthetic wording at version 3.', { exact: true }).waitFor();
+ const oldResponse = page.waitForResponse('**/api/v1' + path + '/versions/2');
+ release(); await (await oldResponse).finished();
+ await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+ assert.equal(await page.locator('[data-record-text]').textContent(), 'Synthetic wording at version 3.');
+
+ await versions.selectOption('103');
+ await page.getByRole('button', { name: 'Edit as new version', exact: true }).click();
+ await page.getByRole('textbox', { name: 'New version text' }).fill('Synthetic reviewed version 104.');
+ let releaseReceipt, written;
+ const waitForReceipt = new Promise(resolve => { releaseReceipt = resolve; });
+ const patchWritten = new Promise(resolve => { written = resolve; });
+ t.after(releaseReceipt);
+ await page.route('**/api/v1' + path, async route => {
+  const response = await route.fetch();
+  assert.equal(response.status(), 200); written();
+  await waitForReceipt; await route.fulfill({ response });
+ }, { times: 1 });
+ let releaseIndex, requestedIndex;
+ const holdIndex = new Promise(resolve => { releaseIndex = resolve; });
+ const requestedLatest = new Promise(resolve => { requestedIndex = resolve; });
+ t.after(releaseIndex);
+ await page.route('**/api/v1' + path + '/versions', async route => { requestedIndex(); await holdIndex; await route.continue(); }, { times: 1 });
+ await page.getByRole('button', { name: 'Save new version', exact: true }).click();
+ await patchWritten;
+ app.store.updateRecord(user.id, original.id, { expected_version: 104, text: 'Synthetic concurrent version 105.' }, 'v105');
+ releaseReceipt();
+ await page.getByText('New version saved. Previous versions retained.', { exact: true }).waitFor();
+ assert.equal(await page.locator('[data-record-text]').textContent(), 'Synthetic reviewed version 104.');
+ await requestedLatest;
+ const reminder = page.getByLabel('Reminder time', { exact: true });
+ await reminder.fill('2027-01-15T12:00');
+ releaseIndex();
+ await versions.locator('option').filter({ hasText: 'Version 105 · latest' }).waitFor({ state: 'attached' });
+ assert.equal(await reminder.inputValue(), '2027-01-15T12:00');
+ await versions.selectOption('105');
+ await page.locator('[data-record-text]').getByText('Synthetic concurrent version 105.', { exact: true }).waitFor();
+ assert.equal(await page.evaluate(path => calls.filter(call => call.path === path && !call.options.method).length, path), 0);
+});
+
+test('use latest after a restore conflict keeps the newest source when an older request is still loading', async t => {
+ const { page, app, user, context, origin } = await fixture(t, { real: true });
+ const capabilities = (await (await context.request.get(origin + '/api/v1/config')).json()).capabilities;
+ const original = app.store.createRecord(user.id, { text: 'Synthetic version one.' }, 'original');
+ app.store.updateRecord(user.id, original.id, { expected_version: 1, text: 'Synthetic version two.' }, 'edit-2');
+ app.store.updateRecord(user.id, original.id, { expected_version: 2, text: 'Synthetic version three.' }, 'edit-3');
+ await page.evaluate(async ({ id, capabilities }) => {
+  window.recordCapabilities = capabilities;
+  records.dispose(); makeRecords(); await records.open({ record: { id, version: 1 } });
+ }, { id: original.id, capabilities });
+ await page.getByRole('button', { name: 'Review text restoration', exact: true }).click();
+ app.store.updateRecord(user.id, original.id, { expected_version: 3, text: 'Synthetic version four.' }, 'edit-4');
+ await page.getByRole('button', { name: 'Restore as new version', exact: true }).click();
+ const conflict = page.getByRole('region', { name: 'Record conflict' });
+ await conflict.getByText('Synthetic version four.', { exact: true }).waitFor();
+ let release, requested;
+ const hold = new Promise(resolve => { release = resolve; });
+ const received = new Promise(resolve => { requested = resolve; });
+ t.after(release);
+ const routePath = '**/api/v1/records/' + original.id + '/versions/2';
+ await page.route(routePath, async route => { requested(); await hold; await route.continue(); });
+ await page.getByLabel('Saved version', { exact: true }).selectOption('2');
+ await received;
+ await conflict.getByRole('button', { name: 'Use latest', exact: true }).click();
+ await page.locator('[data-record-text]').getByText('Synthetic version four.', { exact: true }).waitFor();
+ const prior = page.waitForResponse(routePath);
+ release(); await (await prior).finished();
+ await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+ assert.equal(await page.locator('[data-record-text]').textContent(), 'Synthetic version four.');
+ assert.equal(await page.getByLabel('Saved version', { exact: true }).inputValue(), '4');
+ await page.getByRole('button', { name: 'Reference in conversation', exact: true }).click();
+ assert.equal(await page.evaluate(() => references.at(-1).version), 4);
+});
+
+test('an audio polling jump by more than a page leaves intervening versions reachable', async t => {
+ const { page } = await fixture(t);
+ await page.clock.install();
+ await page.evaluate(async () => {
+  window.recordCapabilities = { voice_jobs: true, record_version_pages: true, exact_record_versions: true };
+  let advanced = false;
+  const original = { ...versions.at(-1), version: 200, text: 'Synthetic audio version 200.', voice_processing: { status: 'queued' } };
+  const newest = { ...original, version: 305, text: 'Synthetic audio version 305.', voice_processing: { status: 'complete' } };
+  const base = request;
+  const numbered = from => Array.from({ length: 100 }, (_, index) => from - index);
+  request = async (path, options = {}) => {
+   if (!path.startsWith('/records/' + id)) return base(path, options);
+   calls.push({ path, options });
+   if (path.endsWith('/transcription')) { advanced = true; return { record: newest }; }
+   if (path.endsWith('/versions')) {
+    const record = advanced ? newest : original;
+    return { record, current_version: record.version, versions: numbered(record.version), next_before_version: record.version - 99 };
+   }
+   const before = Number(new URL(path, location.origin).searchParams.get('before_version'));
+   return { current_version: 305, versions: numbered(before - 1), next_before_version: before - 100 };
+  };
+  records.dispose(); makeRecords(); await records.open({ record: { id } });
+ });
+ await page.clock.fastForward(2100);
+ await page.getByLabel('Saved version', { exact: true }).locator('option').filter({ hasText: 'Version 206' }).waitFor({ state: 'attached' });
+ await page.getByRole('button', { name: 'More versions', exact: true }).click();
+ await page.getByLabel('Saved version', { exact: true }).locator('option').filter({ hasText: 'Version 205' }).waitFor({ state: 'attached' });
+ assert.equal(await page.evaluate(() => calls.filter(call => call.path.includes('before_version=')).at(-1).path.endsWith('before_version=206')), true);
+});
+
 test('original media loads only on explicit inspection, uses authenticated Blob and releases viewer on account switch',async t=>{
  const {page}=await fixture(t);await page.evaluate(async()=>{
   const base=request;window.blobExports=[];window.copied=[];

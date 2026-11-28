@@ -40,6 +40,22 @@ test('originals, revisions and idempotency survive reopening the actual store', 
   second.close();
 });
 
+test('history version pages contain only identifiers, with a stable exclusive cursor', t => {
+  const { store, user } = fixture(t);
+  const created = store.createRecord(user.id, { text: 'Original historical words.' }, 'history');
+  for (let version = 2; version <= 106; version++) {
+    store.updateRecord(user.id, created.id, { expected_version: version - 1, text: `Revision ${version}.` }, `revision-${version}`);
+  }
+  const first = store.getRecordVersionPage(user.id, created.id);
+  assert.equal(first.record.version, 106);
+  assert.deepEqual(first.versions, Array.from({ length: 100 }, (_, index) => 106 - index));
+  assert.equal(first.next_before_version, 7);
+  store.updateRecord(user.id, created.id, { expected_version: 106, text: 'A concurrent new version.' }, 'revision-107');
+  const last = store.getRecordVersionPage(user.id, created.id, first.next_before_version);
+  assert.deepEqual(last, { current_version: 107, versions: [6, 5, 4, 3, 2, 1], next_before_version: null });
+  assert.equal(store.getRecordVersion(user.id, created.id, 1).record.text, created.text);
+});
+
 test('restoring historical wording creates one new version from the exact owned snapshot', t => {
   const { store, user } = fixture(t);
   const peer = store.createUser('historical-peer@synthetic.invalid', 'synthetic-password');

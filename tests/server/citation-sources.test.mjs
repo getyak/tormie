@@ -215,6 +215,7 @@ test('HTTP exact record versions preserve immutable sources and record read boun
   const expected = app.store.getRecord(owner, original.id).versions[0];
   const recordPath = '/records/' + original.id;
   const versionPath = recordPath + '/versions/1';
+  const versionsPath = recordPath + '/versions';
   const restoreText = async token => {
     const response = await fetch(root + recordPath + '/text-restoration', {
       method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'Idempotency-Key': 'history-restore' },
@@ -232,6 +233,14 @@ test('HTTP exact record versions preserve immutable sources and record read boun
   assert.equal((await read(versionPath, peerToken)).status, 404);
   assert.equal((await read(recordPath + '/versions/3', ownerToken)).status, 404);
   assert.equal((await read(recordPath + '/versions/9007199254740992', ownerToken)).status, 400);
+  const index = await read(versionsPath, ownerToken);
+  assert.equal(index.status, 200);
+  assert.deepEqual(index.body, { record: (await read(recordPath, ownerToken)).body.record, current_version: 2, versions: [2, 1], next_before_version: null });
+  assert.deepEqual((await read(versionsPath + '?before_version=2', readToken)).body, { current_version: 2, versions: [1], next_before_version: null });
+  assert.equal((await read(versionsPath + '?before_version=0', ownerToken)).status, 400);
+  assert.equal((await read(versionsPath + '?before_version=2&before_version=1', ownerToken)).status, 400);
+  assert.equal((await read(versionsPath, narrowToken)).status, 403);
+  assert.equal((await read(versionsPath, peerToken)).status, 404);
   assert.equal((await restoreText(readToken)).status, 403);
   assert.equal((await restoreText(writeToken)).status, 403);
   assert.equal((await restoreText(peerToken)).status, 404);
@@ -246,6 +255,7 @@ test('HTTP exact record versions preserve immutable sources and record read boun
   const exclusion = app.library.propose(owner, { operation: 'exclude_source', target_id: original.id, expected_revision: 2 }, 'exclude');
   app.library.confirm(owner, exclusion.id, 'confirm');
   assert.equal((await read(versionPath, readToken)).status, 404);
+  assert.equal((await read(versionsPath, readToken)).status, 404);
   assert.equal((await read(versionPath, ownerToken)).status, 200);
   assert.equal((await restoreText(readWriteToken)).status, 404);
   const restored = await restoreText(ownerToken);
@@ -255,4 +265,5 @@ test('HTTP exact record versions preserve immutable sources and record read boun
   app.store.deleteRecord(owner, original.id, { expected_version: 3 }, 'trash');
   assert.equal((await restoreText(ownerToken)).status, 409);
   assert.equal((await read(versionPath, ownerToken)).status, 404);
+  assert.equal((await read(versionsPath, ownerToken)).status, 404);
 });
