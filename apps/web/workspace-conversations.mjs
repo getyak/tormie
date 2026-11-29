@@ -351,13 +351,13 @@ export function createConversationWorkspace(options) {
     if(chatPage&&shelf.open&&event.key==='Escape'&&!event.isComposing&&event.keyCode!==229){
       event.preventDefault();event.stopPropagation();setDrawer(false,{restoreFocus:true});return;
     }
-    if(!managed || event.isComposing || event.key.toLowerCase()!=='k'  || !(event.metaKey||event.ctrlKey))return;
+    if(chatPage||!managed||event.isComposing||event.key.toLowerCase()!=='k'||!(event.metaKey||event.ctrlKey))return;
     const notesSearch=document.getElementById('searchRecordsButton');
-    if(!chatPage && options.source==='web' && notesSearch){event.preventDefault();notesSearch.click();return;}
+    if(options.source==='web'&&notesSearch){event.preventDefault();notesSearch.click();return;}
     if(shelf.hidden)return;
     event.preventDefault();
     if(shelf.open&&directory.querySelector('input[type=search]'))directory.querySelector('input[type=search]').focus();
-    else {shelf.dataset.focusSearch='true';if(chatPage)openDrawer();else shelf.open=true;}
+    else {shelf.dataset.focusSearch='true';shelf.open=true;}
   });
   shelf.ontoggle=()=>{
     const token=serial;

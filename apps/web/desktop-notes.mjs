@@ -721,8 +721,10 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    event.preventDefault();clearTimeout(searchTimer);
    if(searchQuery()!==feed.summary().query)void openFilters();
   }
-  if(event.key==='Escape'&&search.value){
-   event.preventDefault();event.stopPropagation();clearSearch();
+  if(event.key==='Escape'){
+   event.preventDefault();event.stopPropagation();
+   if(search.value)clearSearch();
+   search.blur();
   }
  });
  const focusSearch=()=>search.focus({preventScroll:true});

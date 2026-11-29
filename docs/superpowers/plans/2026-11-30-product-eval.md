@@ -210,3 +210,22 @@ bridge from the shared page.
 
 The results, exported synthetic PNG, menu screenshot and checksums are archived
 at `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-07-20261130`.
+
+## Case 9 implementation
+
+- [x] Route Command+K to the same Notes search from the account workspace and the Mac local Agent page.
+- [x] Preserve draft checkpoints and dialogue menus, and defer to IME and focused text controls during composition.
+- [x] Confirm continuous typing, Backspace, repeating Command+K, and leaving search with Escape.
+- [x] Verify focus while the initial Notes request remains held and restore both unsent Chat drafts on return.
+
+The baseline failed to open search from Library in Chromium and from a local
+Pi chat in the Mac WebKit harness. The shared workspace now uses its existing
+Notes search from Library and the main Chat page. Mac also reuses its normal
+return-to-account transition. Search receives focus once its DOM mounts, even
+with the initial Notes read still pending. Escape clears the keyword and
+leaves search focus. Date, tag, sort, and unsent draft state are preserved.
+
+The final shortcut and nearby regression suites passed 56 checks with zero
+failures and zero skips. The Mac checks drive its shipping WebKit page and
+local Agent view. `npm run check` passed. Logs and checksums are archived at
+`/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-09-20261130`.

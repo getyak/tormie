@@ -1091,6 +1091,15 @@ function disposeCommonDesktop() {
   delete document.documentElement.dataset.nativeWorkspaceToolbar;
   if(native)void nativeRequest('workspaceToolbar',{enabled:false});
 }
+async function returnToAccountDesktop(owner,navigation) {
+  if(await sharedWorkspaceHost?.close()===false||owner!==cardOwner()||navigation!==chatNavigation)return;
+  await inlineEditor.prepareClose();
+  if(owner!==cardOwner()||navigation!==chatNavigation)return;
+  noteSearch?.close(false);
+  localDesktop=false;
+  render();
+  return commonDesktop;
+}
 function enableNativeWorkspaceToolbar(desktop) {
   if(!native)return;
   void desktop.ready.then(async()=>{
@@ -1618,14 +1627,8 @@ document.addEventListener('click', async event => {
     if(action==='save-only'){app.captureEnvelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.recipient='none';app.mentionQuery=null;refreshRouting();refreshMentionPicker();return;}
     const accountNotesRoute=action==='nav'&&localDesktop&&hasAccountDesktop()&&['records','tags'].includes(control.dataset.page);
     if(action==='account-workspace'||accountNotesRoute){
-      const navigation=chatNavigation;
-      if(await sharedWorkspaceHost?.close()===false||actionOwner!==cardOwner()||navigation!==chatNavigation)return;
-      await inlineEditor.prepareClose();
-      if(actionOwner!==cardOwner()||navigation!==chatNavigation)return;
-      noteSearch?.close(false);
-      localDesktop=false;
-      render();
-      if(accountNotesRoute&&control.dataset.page==='tags')await commonDesktop?.navigate('tags');
+      const desktop=await returnToAccountDesktop(actionOwner,chatNavigation);
+      if(accountNotesRoute&&control.dataset.page==='tags')await desktop?.navigate('tags');
       return;
     }
     if(action==='prepare-reinstall'){app.sidebarMoreOpen=false;render();void reinstallPanel.open();return;}
@@ -1861,8 +1864,13 @@ document.addEventListener('keydown', event => {
   }
   if(event.target.id==='reply'&&replyKeyboard.keyDown(event))return;
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-    // The account desktop owns its Notes shortcut, including refusals in Ask AI.
-    if(commonDesktop||event.repeat||event.altKey||event.shiftKey||event.metaKey&&event.ctrlKey||app.page!=='records'||app.modal||event.target.closest('dialog,[role=dialog],[role=menu],#reply,.discussion-pane'))return;
+    if(commonDesktop||event.repeat||event.altKey||event.shiftKey||event.metaKey&&event.ctrlKey||app.modal||event.target.closest('dialog,[role=dialog],[role=menu]'))return;
+    if(localDesktop&&hasAccountDesktop()&&app.page!=='records'){
+      event.preventDefault();
+      void returnToAccountDesktop(cardOwner(),++chatNavigation).then(desktop=>desktop?.focusSearch()).catch(error=>toast(error.message));
+      return;
+    }
+    if(app.page!=='records'||event.target.closest('#reply,.discussion-pane'))return;
     event.preventDefault();
     const focusSearch=()=>{if(usesHeaderSearch())openLocalSearch();else $('#search')?.focus();};
     if(app.quickNote)void changeWindow('expand').then(focusSearch);else focusSearch();
