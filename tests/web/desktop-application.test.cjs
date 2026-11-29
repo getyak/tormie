@@ -739,8 +739,12 @@ test('a closed tab draft recovers exact words and original bytes in a new tab',a
  const panel=reopened.locator('.desktop-draft-panel');
  const recover=panel.getByRole('button',{name:'Recover this draft',exact:true});
  await draft.fill('Synthetic current draft');
+ await reopened.evaluate(()=>{window.draftListBytes=0;window.checkDraftListBytes=true;const read=Blob.prototype.arrayBuffer;Blob.prototype.arrayBuffer=function(...args){if(window.checkDraftListBytes)window.draftListBytes+=this.size;return read.apply(this,args);};});
  await trigger.click();
  await panel.getByRole('button',{name:'Find other drafts',exact:true}).click();
+ await recover.waitFor();
+ const listingBytes=await reopened.evaluate(()=>{window.checkDraftListBytes=false;return window.draftListBytes;});
+ assert.equal(listingBytes,0);
  await recover.click();
  await panel.getByRole('status').filter({hasText:'Keep or save this draft before recovering another one.'}).waitFor();
  assert.equal(await draft.inputValue(),'Synthetic current draft');
@@ -803,6 +807,145 @@ test('a final composing input is committed before saving or recovering Chinese t
  await page.locator('[data-capture-save]').click();await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');
  assert.equal(records.filter(record=>record.text==='  最终的中文原文  ').length,1);
 });
+test('recovering an old listing asks for a new selection when the saved draft changed', async t => {
+ const { page } = await current(t, { count: 0 });
+ const editor = await sourceInput(page);
+ await page.evaluate(async () => {
+  const { WorkspaceDrafts } = await import('/workspace-drafts.mjs');
+  const { user } = await (await fetch('/api/v1/auth/session')).json();
+  const drafts = new WorkspaceDrafts({ getIdentity: () => ({ origin: location.origin, userId: user.id, generation: 1 }) });
+  const source = 'desktop-capture-v1:' + crypto.randomUUID();
+  window.replaceListedDraft = text => drafts.save(source, { text, key: crypto.randomUUID(), updatedAt: new Date().toISOString() });
+  await replaceListedDraft('Synthetic listed wording');
+ });
+ await page.locator('.desktop-other-drafts > summary').click();
+ const panel = page.locator('.desktop-draft-panel');
+ const find = panel.getByRole('button', { name: 'Find other drafts', exact: true });
+ await find.click();
+ const recover = panel.getByRole('button', { name: 'Recover this draft', exact: true });
+ await recover.waitFor();
+ await page.evaluate(() => replaceListedDraft('Synthetic newer checkpoint'));
+ await recover.click();
+ await panel.getByText('This draft changed. Find other drafts again.', { exact: true }).waitFor();
+ assert.equal(await editor.inputValue(), '');
+ await find.click();
+ await panel.getByText(/Synthetic newer checkpoint/).waitFor();
+ await recover.click();
+ await page.getByText('Recovered copy on this device · not sent. The earlier draft is kept.', { exact: true }).waitFor();
+ assert.equal(await (await sourceInput(page)).inputValue(), 'Synthetic newer checkpoint');
+});
+
+test('other drafts find an original that was checkpointed before any text existed', async t => {
+ const { page, context } = await current(t, { count: 0, persistent: true });
+ await sourceInput(page);
+ await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'media-only.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,255,7])});
+ await page.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
+ const url=page.url();await page.close();
+ const reopened=await context.newPage();await reopened.goto(url);await sourceInput(reopened);
+ await reopened.locator('.desktop-other-drafts > summary').click();
+ const panel = reopened.locator('.desktop-draft-panel');
+ await panel.getByRole('button', { name: 'Find other drafts', exact: true }).click();
+ await panel.getByText(/Original files · 1 file/).waitFor();
+ await panel.getByRole('button', { name: 'Recover this draft', exact: true }).click();
+ await reopened.getByText('Recovered copy on this device · not sent. The earlier draft is kept.', { exact: true }).waitFor();
+ await reopened.getByText('media-only.bin', { exact: false }).first().waitFor();
+ assert.equal(await (await sourceInput(reopened)).inputValue(), '');
+});
+
+test('recovering an unchanged pending save reuses the original identity and consumes the copied draft', async t => {
+ const { page, records } = await current(t, { count: 0 });
+ const input = await sourceInput(page);
+ const text = 'Synthetic earlier pending submission';
+ const recordID = await page.evaluate(async text => {
+  const { WorkspaceDrafts } = await import('/workspace-drafts.mjs');
+  const { user } = await (await fetch('/api/v1/auth/session')).json();
+  const store = new WorkspaceDrafts({ getIdentity: () => ({ origin: location.origin, userId: user.id, generation: 1 }) });
+  const id = crypto.randomUUID();
+  await store.save('desktop-capture-v1:' + crypto.randomUUID(), { key: crypto.randomUUID(), text, revision: 73,
+   submission: { body: { id, text, meta: { source: 'web' } }, key: crypto.randomUUID(), media: [], targetRevision: 73 },
+  });
+  return id;
+ }, text);
+ await page.locator('.desktop-other-drafts > summary').click();
+ const panel = page.locator('.desktop-draft-panel');
+ await panel.getByRole('button', { name: 'Find other drafts', exact: true }).click();
+ await panel.getByRole('button', { name: 'Recover this draft', exact: true }).click();
+ await page.getByText('Recovered copy on this device · not sent. The earlier draft is kept.', { exact: true }).waitFor();
+ assert.equal(await input.inputValue(), text);
+ await page.getByRole('button', { name: 'Save', exact: true }).click();
+ await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');
+ assert.equal(records.find(note => note.text === text).id, recordID);
+ assert.equal(await (await sourceInput(page)).inputValue(), '');
+});
+
+test('retrying a recovered save keeps the caption and any original added after that save', async t => {
+ const { page, records } = await current(t, { count: 0 });
+ await sourceInput(page);
+ const text = 'Synthetic caption for recovered originals';
+ const recordID = await page.evaluate(async text => {
+  const { WorkspaceDrafts } = await import('/workspace-drafts.mjs');
+  const { user } = await (await fetch('/api/v1/auth/session')).json();
+  const store = new WorkspaceDrafts({ getIdentity: () => ({ origin: location.origin, userId: user.id, generation: 1 }) });
+  const key = 'desktop-capture-v1:' + crypto.randomUUID(), id = crypto.randomUUID();
+  const file = (filename, octet) => ({ id: crypto.randomUUID(), key: crypto.randomUUID(), transcriptionKey: crypto.randomUUID(),
+   filename, mime: 'application/octet-stream', blob: new Blob([Uint8Array.of(octet)], { type: 'application/octet-stream' }),
+  });
+  const earlier = file('submitted.bin', 7), later = file('added-later.bin', 42);
+  await store.save(key, { key: crypto.randomUUID(), text, revision: 73,
+   submission: { body: { id, text, meta: { source: 'web' } }, key: crypto.randomUUID(), media: [earlier], targetRevision: 73 },
+  });
+  await store.save(key + ':media', { version: 1, key: crypto.randomUUID(), attachments: [earlier, later] });
+  return id;
+ }, text);
+ await page.locator('.desktop-other-drafts > summary').click();
+ const panel = page.locator('.desktop-draft-panel');
+ await panel.getByRole('button', { name: 'Find other drafts', exact: true }).click();
+ await panel.getByRole('button', { name: 'Recover this draft', exact: true }).click();
+ await page.getByText('Recovered copy on this device · not sent. The earlier draft is kept.', { exact: true }).waitFor();
+ await page.getByRole('button', { name: 'Save', exact: true }).click();
+ await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');
+ assert.equal(records.find(note => note.text === text).id, recordID);
+ assert.equal(records.find(note => note.id === recordID).assets.length, 1);
+ assert.equal(await (await sourceInput(page)).inputValue(), text);
+ const media = page.locator('[data-capture-media]');
+ assert.equal(await media.getByText('submitted.bin', { exact: false }).count(), 0);
+ await media.getByText('added-later.bin', { exact: false }).first().waitFor();
+ const retained = await page.evaluate(async () => {
+  const { WorkspaceDrafts } = await import('/workspace-drafts.mjs');
+  const { user } = await (await fetch('/api/v1/auth/session')).json();
+  const store = new WorkspaceDrafts({ getIdentity: () => ({ origin: location.origin, userId: user.id, generation: 1 }) });
+  const { attachments } = await store.read('desktop-capture-v1:' + sessionStorage.getItem('tormie.desktop.composer') + ':media');
+  return Promise.all(attachments.map(async item => ({ name: item.filename, bytes: [...new Uint8Array(await item.blob.arrayBuffer())] })));
+ });
+ assert.deepEqual(retained, [{ name: 'added-later.bin', bytes: [42] }]);
+});
+
+test('attachment save checkpoints the consumed caption before retiring the saved original', async t => {
+ const { page, records } = await current(t, { count: 0 });
+ const input = await sourceInput(page);
+ await page.evaluate(() => {
+  window.captureCheckpoints = [];
+  const key = 'desktop-capture-v1:' + sessionStorage.getItem('tormie.desktop.composer');
+  const put = IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put = function (value, storageKey) {
+   const request = put.apply(this, arguments);
+   const name = typeof storageKey === 'string' ? JSON.parse(storageKey)[3] : null;
+   const checkpoint = name === key && value.submission && value.text === '' ? 'caption-consumed'
+    : name === key + ':media' && value.attachments.length === 0 ? 'original-retired' : null;
+   if (checkpoint) this.transaction.addEventListener('complete', () => captureCheckpoints.push(checkpoint), { once: true });
+   return request;
+  };
+ });
+ const text = 'Synthetic safely retired caption';
+ await input.fill(text);
+ await page.getByLabel('Choose original files', { exact: true }).setInputFiles({name:'retire.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,255,7])});
+ await page.getByText('Draft kept on this device · not sent.', { exact: true }).waitFor();
+ await page.getByRole('button', { name: 'Save', exact: true }).click();
+ await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');
+ assert.equal(records.find(note => note.text === text).assets.length, 1);
+ assert.deepEqual(await page.evaluate(() => captureCheckpoints), ['caption-consumed', 'original-retired']);
+});
+
 test('common note actions keep pin and related available and retain exact editing',async t=>{
  const {page,records}=await current(t,{count:3});await page.locator('[data-desktop-application]').waitFor({timeout:5000});
  const card=page.locator('[data-record="'+records[0].id+'"]');await card.locator('[data-desktop-menu]').click();
@@ -812,6 +955,94 @@ test('common note actions keep pin and related available and retain exact editin
  await edit.fill('  Synthetic exact common edit\n\n#Ideas  ');await edit.press('Meta+Enter');
  await page.waitForFunction(id=>document.querySelector('[data-record="'+id+'"] .record-body')?.textContent.includes('Synthetic exact common edit'),records[0].id);
  assert.equal(records[0].text,'  Synthetic exact common edit\n\n#Ideas  ');assert.equal(records[0].version,2);
+});
+
+test('related notes stays beside the feed, rejects a stale seed response and opens the exact returned version', async t => {
+ const { page, context, records, calls } = await current(t, { count: 3 });
+ const [first, second, candidate] = records;
+ const snapshot = { ...candidate, version: 1, text: '保存的支付审批旧版本。' };
+ candidate.version = 2; candidate.text = '最新改为一份不同的决定。';
+ await context.route('**/api/v1/config', route => route.fulfill({ json: { auth: { providers: { email: true } },
+  capabilities: { desktop_application: true, shared_workspace: true, related_note_sources: true, exact_record_versions: true, record_version_pages: true },
+ } }));
+ const endpoint = record => '**/api/v1/records/' + record.id + '/related?*';
+ let release, started, finished;
+ const latching = new Promise(resolve => { release = resolve; });
+ const firstStarted = new Promise(resolve => { started = resolve; });
+ t.after(release);
+ const firstResponse = new Promise(resolve => { finished = resolve; });
+ await context.route(endpoint(first), async route => {
+   started(); await latching;
+   await route.fulfill({ json: { items: [{ ref: { record_id: candidate.id, version: 1, coordinate: 'original_text' }, preview: 'Retired first seed result' }] } }).catch(() => {});
+   finished();
+ });
+ let exactQuery;
+ await context.route(endpoint(second), route => {
+  exactQuery = Object.fromEntries(new URL(route.request().url()).searchParams);
+  return route.fulfill({ json: { items: [{ ref: { record_id: candidate.id, version: 1, coordinate: 'original_text' },
+   captured_at: '2026-02-01T05:00:00Z', preview: snapshot.text, matched_terms: ['审批', '支付'],
+  }] } });
+ });
+ await context.route('**/api/v1/records/' + candidate.id + '/versions', route => route.fulfill({ json: {
+  record: candidate, current_version: 2, versions: [2, 1], next_before_version: null,
+ } }));
+ await context.route('**/api/v1/records/' + candidate.id + '/versions/1', route => route.fulfill({ json: { record: snapshot, current: { version: 2 } } }));
+ await page.reload();
+ const feed = page.getByRole('region', { name: 'Saved notes' });
+ const relatedAction = async note => {
+  await feed.locator('[data-record="' + note.id + '"] [data-desktop-menu]').click();
+  await page.getByRole('menuitem', { name: 'Related notes', exact: true }).click();
+ };
+ await relatedAction(first); await firstStarted;
+ const pane = page.getByRole('dialog', { name: 'Related notes', exact: true });
+ await pane.getByRole('status').filter({ hasText: 'Looking for related notes' }).waitFor();
+ assert.equal(await feed.isVisible(), true);
+ await relatedAction(second);
+ const old = pane.getByRole('button', { name: /保存的支付审批旧版本/ });
+ await old.waitFor();
+ assert.deepEqual(exactQuery, { version: String(second.version), coordinate: 'original_text' });
+ release(); await firstResponse;
+ assert.equal(await pane.getByText('Retired first seed result').count(), 0);
+ await old.click();
+ await page.getByRole('heading', { name: 'Original and versions', exact: true }).waitFor();
+ assert.equal(await page.getByRole('combobox', { name: 'Saved version' }).inputValue(), '1');
+ assert.equal(await page.locator('[data-record-text]').textContent(), snapshot.text);
+ assert.equal(calls.some(call => call.endpoint === '/messages' && call.method === 'POST'), false);
+});
+
+test('related notes fallback resolves the current feed after a delayed service failure', async t => {
+ const { page, context, records } = await current(t, { count: 2 });
+ const [seed, candidate] = records;
+ seed.text = '支付审批需要核对。'; candidate.text = '支付出现新情况。';
+ await context.route('**/api/v1/config', route => route.fulfill({ json: { auth: { providers: { email: true } },
+  capabilities: { desktop_application: true, shared_workspace: true, related_note_sources: true },
+ } }));
+ let began, release, requests = 0;
+ const pending = new Promise(resolve => { release = resolve; });
+ const started = new Promise(resolve => { began = resolve; });
+ t.after(release);
+ await context.route('**/api/v1/records/' + seed.id + '/related?*', async route => {
+  if (++requests === 2) { began(); await pending; }
+  await route.fulfill({ status: 503, json: { error: { message: 'Synthetic offline.' } } }).catch(() => {});
+ });
+ await page.reload();
+ const feed = page.getByRole('region', { name: 'Saved notes' });
+ const open = async () => {
+  await feed.locator('[data-record="' + seed.id + '"] [data-desktop-menu]').click();
+  await page.getByRole('menuitem', { name: 'Related notes', exact: true }).click();
+ };
+ await open();
+ const pane = page.getByRole('dialog', { name: 'Related notes', exact: true });
+ await pane.getByText('From loaded notes', { exact: true }).waitFor();
+ await pane.getByRole('button', { name: /支付出现新情况/ }).waitFor();
+ await pane.getByRole('button', { name: 'Back to note', exact: true }).click();
+ await open(); await started;
+ records.splice(records.indexOf(candidate), 1);
+ await page.evaluate(() => window.dispatchEvent(new Event('online')));
+ await feed.locator('[data-record="' + candidate.id + '"]').waitFor({ state: 'detached' });
+ release();
+ await pane.getByText('No related notes in the loaded view.', { exact: true }).waitFor();
+ assert.equal(await pane.getByText(candidate.text, { exact: true }).count(), 0);
 });
 test('a late edit receipt keeps newer typing ready to save as the next version',async t=>{
  const {page,context,records,calls}=await current(t,{count:1});

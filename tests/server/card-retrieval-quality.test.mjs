@@ -266,6 +266,27 @@ test('hybrid reranks exact wording before bilingual concepts and returns exact s
   assert.doesNotThrow(() => f.run('tormie_notes_search', { query: long, mode: 'hybrid' }));
 });
 
+test('Chinese why questions retrieve both dated approval decisions with exact sources', t => {
+  const f = fixture(t);
+  const old = f.add('Agent 审批：任何涉及金额的操作都必须审批。', { captured_at: '2026-09-02T00:00:00Z' });
+  const current = f.add('Agent 审批：MVP 只要求在实际支付或转账前审批。金额计算直接执行。', { captured_at: '2026-10-02T00:00:00Z' });
+  f.add('我之前为什么决定要继续读书？');
+  f.add('请审批办公室装修颜色。');
+  f.add('Agent 审批：所有金额仍要审批。', {}, f.other.id);
+  for (const query of ['我之前为什么决定涉及金额的操作要人工审批？', '我上次为什么决定金额相关操作要审批？']) {
+    const found = f.run('tormie_notes_search', { query, mode: 'hybrid' });
+    assert.deepEqual(new Set(found.items.map(item => item.ref.record_id)), new Set([old.id, current.id]));
+    assert.ok(found.coverage.indexed_revisions > 0);
+    for (const item of found.items) {
+      const original = item.ref.record_id === old.id ? old : current;
+      assert.equal(item.match_kind, 'partial');
+      assert.equal(item.ref.version, 1);
+      assert.equal(f.run('tormie_notes_read', item.read_args).text, original.text);
+    }
+    assert.equal(f.run('tormie_notes_search', { query, mode: 'literal' }).items.length, 0);
+  }
+});
+
 test('cached searches reapply grant exclusions and live data on replay', t => {
   const f = fixture(t);
   const work = f.add('Synthetic alpha work note.');

@@ -102,6 +102,8 @@ try {
   assert.deepEqual(status.account, { id: owner.id, email: owner.email });
   assert.deepEqual(status.effective_scopes, scopes);
   assert.equal(status.capabilities.ai, false);
+  assert.equal(status.capabilities.note_edit_proposals, true);
+  assert.equal(status.capabilities_truncated, false);
   assert.equal(status.authentication.kind, 'api');
   assert.ok(status.authentication.expires_at);
   assert.equal((await run(['agent', 'status'], session)).effective_scopes, null);

@@ -60,16 +60,22 @@ import Foundation
     check(Date().timeIntervalSince(start) < 0.3, "Voice handoff cannot wait for the deliberately slow provider")
     check(store.chatMedia.isEmpty && !store.savingMessage, "The next composer is available before ASR finishes")
     check(store.pendingMessages.first?.notBefore == nil, "New content has no Undo delay")
+    guard let pendingVoiceID = store.pendingMessages.first?.id else {
+      fatalError("The voice handoff must retain the pending message")
+    }
+    func isTranscribingPendingVoice() -> Bool {
+      store.pendingMessages.first?.id == pendingVoiceID
+        && store.deliveryStatus(pendingVoiceID) == VoiceDeliveryStage.transcribing.label
+    }
     var observedTranscription = false
     for _ in 0..<100 {
-      if store.deliveryActivity?.stage == .transcribing { break }
+      observedTranscription = isTranscribingPendingVoice()
+      if observedTranscription { break }
       try await Task.sleep(for: .milliseconds(10))
     }
     for _ in 0..<100 {
+      observedTranscription = observedTranscription || isTranscribingPendingVoice()
       if !store.syncing { await store.flush() }
-      if store.deliveryActivity?.stage == .transcribing {
-        observedTranscription = store.deliveryActivity?.id == store.pendingMessages.first?.id
-      }
       if store.pendingMessages.isEmpty { break }
       try await Task.sleep(for: .milliseconds(20))
     }

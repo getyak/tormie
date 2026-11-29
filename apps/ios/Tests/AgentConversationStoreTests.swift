@@ -55,7 +55,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
   if p=='/qa/release-selection':hold_selection=False;selection_release.set();return self.reply({})
   if p=='/qa/hold-primary':hold_primary=True;primary_fetch.clear();primary_release.clear();return self.reply({})
   if p=='/qa/release-primary':hold_primary=False;primary_release.set();return self.reply({})
-  if p=='/qa/hold-send':hold_send=True;send.clear();send_release.clear();return self.reply({})
+  if p=='/qa/hold-send':hold_send=q.get('agent',[True])[0];send.clear();send_release.clear();return self.reply({})
   if p=='/qa/release-send':hold_send=False;send_release.set();return self.reply({})
   if p=='/qa/hold-beta':hold_beta=True;beta_status=200;beta_history.clear();beta_release.clear();return self.reply({})
   if p=='/qa/release-beta':hold_beta=False;beta_status=int(q.get('status',['200'])[0]);beta_release.set();return self.reply({})
@@ -104,7 +104,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
   value=json.loads(self.rfile.read(int(self.headers.get('Content-Length',0))));p=urllib.parse.urlsplit(self.path).path
   if p=='/api/v1/messages':
    sent.append(value)
-   if hold_send:send.set();send_release.wait(10)
+   if hold_send is True or hold_send==value.get('agent_id'):send.set();send_release.wait(10)
    status=beta_send_status if value.get('agent_id')==B and beta_send_status!=200 else message_status
    if status!=200:return self.reply({'error':{'code':'synthetic_delivery_rejected','message':'Synthetic queued delivery rejected'}},status)
    a=value.get('agent_id','tormie');c=value.get('conversation_id',IDS[a]);m=dict(id=value['id'],conversation_id=c,agent_id=a,role='user',text=value['text'],sources=[],created_at='2026-11-11T00:02:00Z',status='complete');HISTORY[a].append(m)
@@ -158,8 +158,11 @@ print(server.server_port,flush=True);server.serve_forever()
     store.setChatVoiceActive(true)
     func control(_ route: String) async throws { _ = try await URLSession.shared.data(from: URL(string: route, relativeTo: fixture.baseURL)!) }
     struct Probe: Decodable { var betaStarted: Bool; var syncReads: Int; var selectionStarted: Bool; var sendStarted: Bool; var primaryStarted: Bool; var decisions: Int; var sent: [[String: WireValue]] }
-    enum WireValue: Decodable { case string(String), other
-      init(from decoder: Decoder) throws { let c = try decoder.singleValueContainer(); self = (try? c.decode(String.self)).map(Self.string) ?? .other }
+    enum WireValue: Decodable, Equatable { case string(String), bool(Bool), other
+      init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        self = (try? c.decode(String.self)).map(Self.string) ?? (try? c.decode(Bool.self)).map(Self.bool) ?? .other
+      }
       var text: String? { if case let .string(value) = self { return value }; return nil }
     }
     func probe() async throws -> Probe {
@@ -352,18 +355,40 @@ print(server.server_port,flush=True);server.serve_forever()
     try await control("/qa/hold-send")
     let unavailableSend = Task { await delivery.flush() }
     try await waitUntil { try await probe().sendStarted }
+    delivery.messageDraft = "Beta follows the failing request"; await delivery.sendMessage(deliveryInBackground: true)
+    let waitingBeta = delivery.pendingMessages.last!.id
     check(await delivery.selectConversationAgent(alpha), "Service-wide failure is checked after switching away from its request")
-    delivery.messageDraft = "Alpha waits for the same service"; await delivery.sendMessage()
-    let waitingAlpha = delivery.pendingMessages.last!.id
     try await control("/qa/message-status?value=503"); try await control("/qa/release-send"); await unavailableSend.value
     let outageAttempts = try await probe().sent
-    check(!outageAttempts.contains { $0["id"]?.text == waitingAlpha.uuidString.lowercased() } && delivery.pendingMessages.count == 2,
-      "An account-wide 503 stops the pass before the other Agent's head")
+    check(!outageAttempts.contains { $0["id"]?.text == waitingBeta.uuidString.lowercased() } && delivery.pendingMessages.count == 2,
+      "An account-wide 503 stops the pass before the failed conversation's next message")
     check(delivery.syncDeliveryIssue == "Synthetic queued delivery rejected" && delivery.error == nil && delivery.deliveryFailures.isEmpty,
       "Actual service unavailability stays account-wide rather than becoming an Agent rejection")
     try await control("/qa/message-status?value=200"); await delivery.flush()
     check(delivery.pendingMessages.isEmpty && delivery.syncDeliveryIssue == nil && delivery.error == nil && delivery.notice == nil,
       "A recovered account-wide delivery clears its own error and retry notice")
+
+    check(await delivery.selectConversationAgent(beta), "Held request test opens Beta")
+    try await control("/qa/hold-send?agent=" + beta)
+    delivery.messageDraft = "Held Beta request"; await delivery.sendMessage(deliveryInBackground: true)
+    try await waitUntil { try await probe().sendStarted }
+    delivery.messageDraft = "Beta still follows its predecessor"; await delivery.sendMessage(deliveryInBackground: true)
+    let heldBeta = delivery.pendingMessages.map(\.id)
+    check(await delivery.selectConversationAgent(alpha), "A held Beta request permits switching to Alpha")
+    delivery.messageDraft = "Alpha sent while Beta is held"; await delivery.sendMessage(deliveryInBackground: true)
+    for _ in 0..<100 {
+      if delivery.messages.contains(where: { $0.text == "Alpha sent while Beta is held" }) { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let independentAttempts = try await probe().sent
+    let alphaAcknowledged = delivery.messages.contains { $0.text == "Alpha sent while Beta is held" }
+    let betaStillQueued = delivery.pendingMessages.map(\.id) == heldBeta
+    try await control("/qa/release-send")
+    check(alphaAcknowledged && betaStillQueued,
+      "An independent conversation acknowledges its message before the held request is released")
+    check(heldBeta.count == 2 && !independentAttempts.contains { $0["id"]?.text == heldBeta[1].uuidString.lowercased() },
+      "The held conversation never sends its second message ahead of its first acknowledgement")
+    try await waitUntil { !delivery.syncing && delivery.pendingMessages.isEmpty }
     // Beta stays rejected on every retry. A later Beta must stay behind its head while Alpha progresses.
     delivery.syncing = true
     check(await delivery.selectConversationAgent(beta), "Independent queue test opens Beta")
@@ -519,9 +544,10 @@ print(server.server_port,flush=True);server.serve_forever()
     check(await reload.selectConversationAgent(beta) && reload.conversationTimelineRows.first { $0.id == "run:" + betaRun }?.failure == "The Agent couldn’t finish this reply.",
       "The secondary failed bubble retains its own fallback after both runs are reconciled")
     reload.pause()
-    // A revoked session stops the whole outbox with both frozen routes intact on disk.
+    // A revoked session retires the outbox and keeps unfinished routes on disk.
     reload.config?.capabilities.ai = false; reload.syncing = true
     reload.messageDraft = "Beta detects revoked session"; await reload.sendMessage()
+    reload.messageDraft = "The Beta follower cannot use a retired session"; await reload.sendMessage()
     check(await reload.selectConversationAgent(alpha), "Authentication boundary queues a second owned route")
     reload.messageDraft = "Alpha stays local after revocation"; await reload.sendMessage()
     let authIDs = reload.pendingMessages.map(\.id)
@@ -529,9 +555,9 @@ print(server.server_port,flush=True);server.serve_forever()
     reload.syncing = false; await reload.flush()
     let authCache = try await refreshDisk.load(identity: owner)
     let authAttempts = try await probe().sent
-    check(reload.session == nil && authCache?.pendingMessages.map(\.id) == authIDs && authIDs.count == 2
+    check(reload.session == nil && authCache?.pendingMessages.map(\.id) == authIDs && authIDs.count == 3
       && !authAttempts.contains { $0["id"]?.text == authIDs[1].uuidString.lowercased() },
-      "An HTTP 401 retires the session before contacting Alpha and retains both queued messages")
+      "An HTTP 401 retires the session before a lane can send its next message and retains the full queue")
     let correctionStore = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("correction-cache"))))
     correctionStore.serverAddress = fixture.baseURL.absoluteString; correctionStore.session = session
     grantSyntheticProcessing(correctionStore)
@@ -625,6 +651,18 @@ print(server.server_port,flush=True);server.serve_forever()
       try await control("/qa/remote?status=" + status); await remote.refreshConversationAgents()
       check(!remote.canSendChat && remote.conversationSendDisabledReason != nil, "\(status) Mac cannot accept a second request")
     }
+    remote.config?.capabilities.continuousChat = true
+    try await control("/qa/remote?status=busy"); await remote.refreshConversationAgents()
+    check(remote.canSendChat && remote.selectedConversationCanReply,
+      "Continuous chat keeps a busy Mac's text composer available for a follow-up")
+    await remote.sendMessage()
+    let busyMacSend = try await probe().sent.last
+    check(busyMacSend?["agent_id"]?.text == beta && busyMacSend?["accept_while_replying"] == .bool(true),
+      "The follow-up to a busy Mac requests its reply through the continuous admission contract")
+    remote.messageDraft = "New Mac draft"
+    try await control("/qa/remote?status=offline"); await remote.refreshConversationAgents()
+    check(!remote.canSendChat && !remote.selectedConversationCanReply,
+      "Continuous chat still keeps an offline Mac's new draft local")
     try await control("/qa/remote?status=online")
     await remote.refreshConversationAgents()
     remote.updateConversationPresence(at: Date().addingTimeInterval(46))
@@ -672,6 +710,31 @@ print(server.server_port,flush=True);server.serve_forever()
       && recoveryStore.messageDraft == oversizedRecoveryText,
       "Valid recovery uses its own payload even when the unrelated current composer is oversized")
     recoveryStore.pause()
+
+    let continuous = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("continuous-chat-cache"))))
+    continuous.serverAddress = fixture.baseURL.absoluteString; continuous.session = session
+    continuous.state = CachedWorkspace(identity: owner, primaryConversationID: primary, sharedConversationID: primary)
+    grantSyntheticProcessing(continuous)
+    try await control("/qa/mode?value=partial")
+    continuous.config = ServiceConfig(auth: .init(mode: "server", providers: [:]),
+      capabilities: .init(ai: true, voice: false, sync: true, sharedAgentConversation: true))
+    continuous.messageDraft = "Shared first message starts a reply"
+    await continuous.sendMessage()
+    check(continuous.conversationActiveRuns.count == 1, "Shared chat fixture has an unfinished reply")
+    continuous.messageDraft = "Shared next message during a reply"
+    check(!continuous.canSendChat, "A legacy shared service still waits for its current reply")
+    let configJSON = #"{"auth":{"mode":"server","providers":{}},"capabilities":{"ai":true,"voice":false,"sync":true,"shared_agent_conversation":true,"continuous_chat":true}}"#
+    let configDecoder = JSONDecoder()
+    configDecoder.keyDecodingStrategy = .convertFromSnakeCase
+    continuous.config = try configDecoder.decode(ServiceConfig.self, from: Data(configJSON.utf8))
+    check(continuous.canSendChat, "Continuous chat keeps the composer sendable during an unfinished reply")
+    await continuous.sendMessage()
+    let sentContinuously = try await probe().sent.suffix(2)
+    check(continuous.pendingMessages.isEmpty && continuous.conversationActiveRuns.count == 2
+      && sentContinuously.first?["accept_while_replying"] == nil
+      && sentContinuously.last?["accept_while_replying"] == .bool(true),
+      "The fresh follow-up is admitted with the negotiated flag while legacy requests omit it")
+    continuous.pause()
     delivery.pause(); store.pause(); reopened.pause()
     print("\(checks) Agent conversation controller checks, 0 failures")
   }

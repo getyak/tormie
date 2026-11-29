@@ -48,7 +48,7 @@ async function fixture(t, seed = {}) {
   }
   if(seed.existingShared) {await drafts.save('account-conversation:'+sharedID,{text:'Synthetic newer shared draft',references:[]});await drafts.save('account-conversation-media:'+sharedID,{version:1,attachments:[]});}
   if(seed.copyFailure){const proto=Object.getPrototypeOf(drafts),save=proto.save;proto.save=async function(key,value){if(key==='account-conversation-media:'+sharedID)throw new Error('Synthetic copy failure');return save.call(this,key,value);};}
-  window.desktop=createDesktopWorkspace({request,getIdentity:()=>identity,drafts,capabilities:{ai:cloudAI,vision:seed.vision===true,shared_agent_conversation:true,remote_agent_chat:true,typed_replies:true}});
+  window.desktop=createDesktopWorkspace({request,getIdentity:()=>identity,drafts,capabilities:{ai:cloudAI,vision:seed.vision===true,continuous_chat:seed.continuous===true,shared_agent_conversation:true,remote_agent_chat:true,typed_replies:true}});
   window.chat=await desktop.open('conversation');
  },seed);return{page};
 }
@@ -165,6 +165,7 @@ test('note permissions use returned definitions and require an explicit library 
  assert.equal(await page.getByRole('checkbox',{name:'Enable note tools',exact:true}).isChecked(),false);
  await page.getByRole('checkbox',{name:'Enable note tools',exact:true}).check();await page.getByRole('checkbox',{name:'tormie_eval',exact:true}).check();await page.getByRole('button',{name:'Save note permissions',exact:true}).click();
  await page.waitForFunction(()=>calls.some(c=>c.method==='PATCH'));let patch=await page.evaluate(()=>calls.find(c=>c.method==='PATCH'));assert.deepEqual(patch.body.scope,{kind:'selected',refs:[]});assert.deepEqual(patch.body.tools,['tormie_eval']);assert.equal(patch.body.expected_generation,1);assert.ok(patch.key);
+ await page.getByText('Note permissions saved.',{exact:true}).waitFor();
  await page.getByRole('combobox',{name:'Note access',exact:true}).selectOption('library');await page.getByRole('button',{name:'Save note permissions',exact:true}).click();await page.waitForFunction(()=>calls.filter(c=>c.method==='PATCH').length===2);patch=await page.evaluate(()=>calls.filter(c=>c.method==='PATCH')[1]);assert.deepEqual(patch.body.scope,{kind:'library'});assert.equal(patch.body.expected_generation,2);
 });
 
@@ -227,7 +228,7 @@ test('conversation roster follows the real cloud-only agents and combined conver
 
 test('online owned Mac responder can reply when the cloud AI capability is false',async t=>{
  const{page}=await fixture(t,{cloudAI:false});await page.evaluate(()=>chat.selectAgent(roster[1]));
- const ask=page.getByRole('checkbox',{name:'Ask Pi to reply',exact:true});assert.equal(await ask.isDisabled(),false);assert.equal(await ask.isChecked(),true);
+ assert.equal(await page.locator('.account-conversation').getByRole('checkbox',{name:/reply/i}).count(),0);
  await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic Mac question');await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>calls.some(c=>c.path==='/messages'));
  assert.equal(await page.evaluate(()=>calls.find(c=>c.path==='/messages').body.request_ai),true);
  await page.getByRole('button',{name:'Open Pi Agent space',exact:true}).click();await page.getByRole('textbox',{name:'Prompt',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Inspect Tormie · Unavailable',exact:true}).count(),1);
@@ -244,6 +245,21 @@ test('a cloud reply in progress freezes author and blocks the next Mac send with
  await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic next Mac question');assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);
  await page.getByRole('textbox',{name:'Message',exact:true}).press('Control+Enter');assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages')),false);assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic next Mac question');await page.getByText('Original Cloud Name · AI',{exact:true}).waitFor();
  await page.evaluate(()=>{currentRuns[0].status='complete';});await page.waitForFunction(()=>!document.querySelector('.conversation-composer button[type=submit]').disabled);await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>calls.some(c=>c.path==='/messages'));assert.equal(await page.evaluate(()=>calls.find(c=>c.path==='/messages').body.agent_id),'20000000-0000-4000-8000-000000000002');
+});
+
+test('current chat sends a follow-up directly during an active reply', async t=>{
+ const {page}=await fixture(t,{continuous:true});
+ await page.evaluate(async()=>{
+  window.currentRuns=[{id:'70000000-0000-4000-8000-000000000001',conversation_id:sharedID,agent_id:'tormie',agent_name:'Tormie',status:'running',partial_text:'Synthetic working reply'}];
+  await chat.refresh();
+ });
+ await page.getByText('Synthetic working reply',{exact:true}).waitFor();
+ await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic direct follow-up');
+ await page.getByRole('button',{name:'Send',exact:true}).click({timeout:2500});
+ await page.waitForFunction(()=>calls.some(call=>call.path==='/messages' && call.body.text==='Synthetic direct follow-up'));
+ const sent=await page.evaluate(()=>calls.find(call=>call.path==='/messages').body);
+ assert.equal(sent.request_ai,true);
+ assert.equal(sent.accept_while_replying,true);
 });
 
 test('cross-device conversation_busy restores the frozen draft and requires an explicit retry',async t=>{

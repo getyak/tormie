@@ -12,15 +12,25 @@ use std::path::Path;
 use std::time::SystemTime;
 use uuid::Uuid;
 
-pub(super) fn execute(api: &Api, output: &Path) -> Result<Value, Failure> {
+pub(super) fn execute(
+    api: &Api,
+    output: &Path,
+    notes: bool,
+    text_only: bool,
+) -> Result<Value, Failure> {
     api.check_scope("records:read")?;
-    api.check_scope("messages:read")?;
+    if !notes {
+        api.check_scope("messages:read")?;
+    }
     let user = identifier(&api.session()["user"]["id"])?;
     let destination = private_path(output).map_err(|_| output_unavailable())?;
     let output = destination.to_str().ok_or_else(output_unavailable)?;
     let parent = destination.parent().ok_or_else(output_unavailable)?;
     ensure_directory(parent).map_err(|_| output_unavailable())?;
     make_directory(&destination).map_err(|_| output_unavailable())?;
+    if notes {
+        return export_notes(api, &destination, user, text_only);
+    }
 
     let mut asset_info = BTreeMap::new();
     let mut records = 0;
@@ -127,7 +137,48 @@ pub(super) fn execute(api: &Api, output: &Path) -> Result<Value, Failure> {
     Ok(manifest)
 }
 
-fn each_page(
+fn export_notes(
+    api: &Api,
+    destination: &Path,
+    user: &str,
+    text_only: bool,
+) -> Result<Value, Failure> {
+    let mut asset_info = BTreeMap::new();
+    let mut ids = HashSet::new();
+    let mut record_file = output_file(destination, "records.jsonl")?;
+    each_page(api, "/records", &[], "records", |page| {
+        for record in page {
+            let id = identifier(&record["id"])?;
+            if !ids.insert(id.to_owned()) || record["user_id"] != user {
+                return Err(invalid_response());
+            }
+            for asset in checked_array(record, "assets")? {
+                collect_asset(&mut asset_info, asset)?;
+            }
+            write_line(&mut record_file, &json!({"record": record}))?;
+        }
+        Ok(())
+    })?;
+    record_file.flush().map_err(|_| write_failed())?;
+    if !text_only {
+        let assets = destination.join("assets");
+        make_directory(&assets).map_err(|_| write_failed())?;
+        for (id, asset) in &asset_info {
+            save_asset(api, &assets, id, asset)?;
+        }
+    }
+    let mut manifest = json!({
+        "format": "tormie-notes-export-v1", "realm": api.origin(), "user_id": user,
+        "created_at": DateTime::<Utc>::from(SystemTime::now()).to_rfc3339_opts(SecondsFormat::Millis, true),
+        "records": ids.len(), "assets": asset_info.len(), "media_included": !text_only,
+    });
+    publish_manifest(destination, &manifest)?;
+    manifest["exported"] = json!(true);
+    manifest["output"] = json!(destination);
+    Ok(manifest)
+}
+
+pub(super) fn each_page(
     api: &Api,
     path: &str,
     filters: &[(&str, &str)],
