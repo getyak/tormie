@@ -299,3 +299,38 @@ test('PRODUCT-17 DSH receives every exact match when the full Notes corpus fits'
  assert.equal(completed.grounding.state,'verified_sources');
  assert.match(completed.partial_text,new RegExp(records[20].id));
 });
+
+test('PRODUCT-19 DSH measures escaped passage evidence before sending a large scoped analysis', {skip:!ready}, async t=>{
+ const saved=[],wire=[];
+ const fact='The rollback threshold is eleven attempts.';
+ const {app,user,request}=await fixture(t,async(_url,{body})=>{
+  const input=JSON.parse(body);
+  const bytes=Buffer.byteLength(body);
+  const content=JSON.stringify(input.messages);
+  wire.push({bytes,fact:content.includes(fact),tools:input.tools?.length||0});
+  return events({type:'text',text:fact+' [Threshold](#tormie-source/'+saved[44].id+'/1/original_text)'},'end_turn');
+ });
+ app.config.ai.input_budget=13500;
+ for(let i=0;i<50;i++)saved.push(app.store.createRecord(user,{
+  text:'agent '+ ('Quotation \\" and \\\\ unicode 证据. '.repeat(28)) +(i===44?fact:''),
+  captured_at:new Date(Date.UTC(2026,10,20,0,i)).toISOString()
+ },randomUUID()));
+ const sent=await request('/messages',{text:'Find the rollback threshold across this search.',note_research:true,
+  note_research_scope:{q:'agent',sort:'oldest'}});
+ assert.equal(sent.status,201);
+ let complete;
+ for(let attempt=0;attempt<200;attempt++){
+  ({run:complete}=await request('/runs/'+sent.run.id));
+  if(['complete','failed'].includes(complete.status))break;
+  await new Promise(resolve=>setTimeout(resolve,30));
+ }
+ assert.equal(complete.status,'complete',JSON.stringify(complete.error));
+ assert.equal(complete.metrics.execution_engine,'dsh');
+ assert.equal(complete.analysis_coverage.inspected_records,50);
+ assert.equal(complete.analysis_coverage.excerpted,true);
+ assert.equal(complete.grounding.state,'verified_sources');
+ assert.equal(wire.length,1);
+ assert.equal(wire[0].fact,true);
+ assert.equal(wire[0].tools,0);
+ assert.ok(wire[0].bytes<=13500);
+});

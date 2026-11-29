@@ -738,8 +738,12 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       const body=node('div',undefined,'message-body');body.innerHTML=markdown(textOf(message),{preserveLineBreaks:message.role!=='assistant',sources:trustedSources});
       row.append(byline);if(message.reply_to?.quote)row.append(node('blockquote',message.reply_to.quote));row.append(body);renderSources(row,message.sources||message.references);renderSources(row,message.memory_sources,true);
       const coverage=message.analysis_coverage;
-      if(Number.isSafeInteger(coverage?.inspected_records) && Number.isSafeInteger(coverage?.matched_records))
-        row.append(node('small',`Analyzed ${coverage.inspected_records} of ${coverage.matched_records} matching notes`,'conversation-analysis-coverage'));
+      if(Number.isSafeInteger(coverage?.inspected_records) && Number.isSafeInteger(coverage?.matched_records)){
+        const label=coverage.excerpted
+          ? `Reviewed ${coverage.inspected_records} of ${coverage.matched_records} matching notes. Included passages from ${coverage.supplied_records} notes.`
+          : `Analyzed ${coverage.inspected_records} of ${coverage.matched_records} matching notes`;
+        row.append(node('small',label,'conversation-analysis-coverage'));
+      }
       if (onReviewNoteEdit && message.note_edit_proposal === true && capability('note_edit_proposals') === true)
         row.append(button('Review note update', runAction(event => onReviewNoteEdit(message, event.currentTarget)), 'quiet-button conversation-note-edit'));
       if(message.status==='failed')row.append(node('p','The reply did not finish. Your message was saved.','inline-error'));

@@ -398,3 +398,27 @@ The reviewed service and pinned DSH suite passed 115 checks. The Chromium
 suite passed five checks. Both finished with zero failures and zero skips,
 and `npm run check` passed. Logs and checksums are archived at
 `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-17-20261130`.
+
+## Case 19 implementation
+
+- [x] Review 2,000 matching short notes within a fixed model input budget.
+- [x] Verify a passage near the end of a single oversized original.
+- [x] Exercise a long Main conversation and a separate Main conversation
+  with five large tool results before asking about a fresh scoped search.
+- [x] Recover from an unavailable revision during one batch and report
+  the verified subset. Cancel a long local scan before model dispatch.
+- [x] Verify the actual DSH wire size with escaping and Unicode.
+
+For an oversized search, the service reviews the authorized exact versions
+locally in groups of fifty. It selects exact passages for the question,
+checks the provider-specific wire budget, and sends one synthesis request.
+The reply exposes matching, locally reviewed, and model-supplied record
+counts. An unavailable revision yielded 99/100 locally reviewed with one
+affected batch, and the reply retained the supporting surviving source.
+Coverage identifies the excerpt strategy and any incomplete scan.
+
+The reviewed host and pinned DSH suite passed 143 checks. Chromium passed
+five nearby checks, with zero failures and zero skips. The seven targeted
+scenarios include cancellation, which completed with zero provider calls.
+`npm run check` passed. Logs and checksums are archived at
+`/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-19-20261130`.

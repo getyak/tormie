@@ -18,7 +18,7 @@ import { connectionManagementNames } from '../packages/capabilities/connection-m
 import { LIBRARY_CONNECTION_ID } from '../packages/knowledge/library-tools.mjs';
 import {observeDshResponse, runDsh} from './dsh-runtime.mjs';
 import {dshContextWireBytes} from './dsh-prompt.mjs';
-import {prepareScopedNotes} from './scoped-notes-analysis.mjs';
+import {extractScopedPassages, prepareScopedNotes} from './scoped-notes-analysis.mjs';
 
 const now = () => new Date().toISOString();
 const usedLibrary = input => input.tool_state?.requests?.some(request => request.connection_id === LIBRARY_CONNECTION_ID && request.status === 'complete');
@@ -619,7 +619,7 @@ export class RunService {
       anchorMetadata={kind,captured_at,...(Buffer.byteLength(json(tags||[]))<=Math.min(4096,budget/8)
         ? {tags:tags||[]} : {tags_omitted:true})};
     }
-    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: !scopedAnalysis && input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery, searchEvidence:scopedAnalysis?.message });
+    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: !scopedAnalysis && input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery, searchEvidence:scopedAnalysis });
     if(scopedAnalysis){
       if(input.execution_engine==='dsh' && dshContextWireBytes(compiled.messages)>budget)
         fail(413,'context_too_large','The selected Notes search exceeds the current model budget.');
@@ -744,7 +744,9 @@ export class RunService {
       if (controller.signal.aborted || !this.current(row)) return;
       if(input.tool_state||input.memory_manifest?.length||input.conversation_sources?.length) this.sources(row,input);
       const budget = this.inputBudget(input);
-      const canPrepareScopedNotes = !input.tool_state || !!input.scoped_analysis;
+      const toolState = input.tool_state;
+      const canPrepareScopedNotes = !!input.scoped_analysis ||
+        !(toolState?.model_turns || toolState?.turns?.length || toolState?.requests?.length);
       let toolRuntime = input.tools_authorized === true && row.kind === 'conversation' && this.connections
         ? new RunTools(this, row, input) : null;
       const dsh=this.dshEvaluation(row);
@@ -758,9 +760,22 @@ export class RunService {
         ['tormie_notes_list','tormie_notes_read'].every(name=>input.card_tool_grant?.enabled && input.card_tool_grant.tools.includes(name))){
         toolRuntime.authorize();
         try {
-          const analysis=prepareScopedNotes({store:this.store,cards:this.cardTools,user:row.user_id,input,budget});
-          if(analysis){
-            context=this.context(row,input,[],0,analysis);
+          const plan=prepareScopedNotes({store:this.store,cards:this.cardTools,user:row.user_id,input,budget});
+          if(plan){
+            if(plan.message){
+              try {context=this.context(row,input,[],0,plan);}
+              catch(error){if(!(error instanceof Fault) || error.code!=='context_too_large')throw error;}
+            }
+            if(!context){
+              const base=this.context(row,input);
+              const measure=productionDsh?dshContextWireBytes:modelInputCost;
+              const overhead=measure(base.messages);
+              const analysis=await extractScopedPassages({store:this.store,user:row.user_id,plan,
+                question:base.messages.at(-1).content,budget:Math.max(0,budget-overhead-1024),signal:controller.signal,
+                measure:content=>measure([...base.messages,{role:'user',content}])-overhead,
+                authorize:()=>{if(!this.current(row))throw failure('aborted','The run was interrupted.');toolRuntime.authorize();}});
+              context=this.context(row,input,[],0,analysis);
+            }
             toolRuntime=null;
           }
         } catch(error) {

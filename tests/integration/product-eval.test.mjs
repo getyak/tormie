@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import sharp from 'sharp';
 import {createApplication} from '../../server/http.mjs';
 import {configuration} from '../../server/config.mjs';
+import {Fault} from '../../server/store.mjs';
 import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 
 async function fixture(t, {fetchImpl, configOverrides = {}} = {}) {
@@ -402,4 +403,228 @@ test('PRODUCT-17 an analysis from a 20-card feed inspects all 120 exact matching
  assert.equal(modelInputs.length,2);
  const next=JSON.stringify(modelInputs[1]);
  for(const fact of Object.values(facts))assert.equal(next.includes(fact),false);
+});
+
+test('PRODUCT-19 a bounded analysis covers 2,000 short notes', {timeout:30000}, async t=>{
+ const inputs=[],facts={45:'Rollback is automatic after five incidents.',845:'The budget cap is twelve teams.',2000:'Keep a twelve-minute response deadline.'};
+ const notes=[];
+ const f=await fixture(t,{configOverrides:{TORMIE_CONTEXT_INPUT_BYTES:'16000'},fetchImpl:async(_url,init)=>{
+  const input=JSON.parse(init.body);inputs.push(input);
+  const packet=JSON.stringify(input.messages);
+  const found=Object.entries(facts).filter(([,fact])=>packet.includes(fact));
+  return say(found.length?found.map(([position,fact])=>fact+' [Evidence '+position+'](#tormie-source/'+
+   notes[Number(position)-1].id+'/1/original_text)').join('\n'):'The relevant evidence did not reach the provider.');
+ }});
+ const main=f.app.agents.sharedConversation(f.owner);
+ f.app.store.transaction(()=>{
+  for(let i=1;i<=2000;i++)notes.push(f.app.store.insertRecord(f.owner,{text:'agent synthetic note '+i+'. '+
+   (facts[i]||'Routine timestamp and housekeeping.'),captured_at:new Date(Date.UTC(2026,10,20,0,i)).toISOString()}));
+ });
+ const policy='/agents/tormie/card-tools';
+ const {grant}=await f.request(policy);
+ const granted=await f.request(policy,{method:'PATCH',body:{enabled:true,expected_generation:grant.generation,
+  tools:['tormie_notes_list','tormie_notes_read'],scope:{kind:'library'}}});
+ assert.equal(granted.status,200);
+ const sent=await f.post('/messages',{text:'Compare the rollback incidents, budget cap and response deadline.',
+  conversation_id:main.id,note_research:true,note_research_scope:{q:'agent',sort:'oldest'}});
+ assert.equal(sent.status,201,JSON.stringify(sent.error));
+ const run=await f.waitForRun(sent.run.id);
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(run.analysis_coverage?.matched_records,2000);
+ assert.equal(run.analysis_coverage?.inspected_records,2000);
+ assert.equal(run.analysis_coverage?.complete,true);
+ assert.ok(run.analysis_coverage.batches>1);
+ assert.equal(inputs.length,1);
+ assert.equal(inputs[0].tools,undefined);
+ const packet=inputs[0].messages.find(message=>message.content.startsWith('Selected passages'));
+ const supplied=new Set(JSON.parse(packet.content.split('\n')[1]).map(row=>row[0])).size;
+ assert.equal(run.analysis_coverage.supplied_records,supplied);
+ assert.ok(supplied>=3&&supplied<2000);
+ assert.ok(run.metrics.context_input_bytes<=f.app.config.ai.input_budget);
+ for(const [position,fact] of Object.entries(facts)){
+  assert.ok(run.partial_text.includes(fact));
+  assert.ok(run.partial_text.includes(notes[Number(position)-1].id));
+ }
+});
+
+test('PRODUCT-19 an oversized original yields a verified exact passage near its end', {timeout:20000}, async t=>{
+ const expected='The rollback threshold is seven consecutive failures.';
+ let record;
+ const f=await fixture(t,{configOverrides:{TORMIE_CONTEXT_INPUT_BYTES:'12000'},fetchImpl:async(_url,init)=>{
+  const input=JSON.parse(init.body);
+  return say(JSON.stringify(input.messages).includes(expected)?expected+' [Threshold](#tormie-source/'+record.id+
+   '/1/original_text)':'The threshold was unavailable.');
+ }});
+ record=f.app.store.createRecord(f.owner,{text:'agent\n'+ 'Synthetic general background. '.repeat(4800)+'\n'+expected},'large-single');
+ const policy='/agents/tormie/card-tools';
+ const {grant}=await f.request(policy);
+ const granted=await f.request(policy,{method:'PATCH',body:{enabled:true,expected_generation:grant.generation,
+  tools:['tormie_notes_list','tormie_notes_read'],scope:{kind:'library'}}});
+ assert.equal(granted.status,200);
+ const sent=await f.post('/messages',{text:'What is the rollback threshold?',
+  note_research:true,note_research_scope:{q:'agent',sort:'oldest'}});
+ assert.equal(sent.status,201);
+ const run=await f.waitForRun(sent.run.id);
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(run.analysis_coverage?.matched_records,1);
+ assert.equal(run.analysis_coverage?.inspected_records,1);
+ assert.equal(run.analysis_coverage?.complete,true);
+ assert.ok(run.metrics.context_input_bytes<=f.app.config.ai.input_budget);
+ assert.ok(run.partial_text.includes(expected));
+ const history=await f.request('/messages?conversation_id='+sent.conversation.id);
+ const answer=history.messages.find(message=>message.id===run.message_id);
+ const source=answer.sources.find(reference=>reference.record_id===record.id);
+ assert.ok(source.range_codepoints[0]>100000);
+ assert.ok(source.quote.includes(expected));
+});
+
+test('PRODUCT-19 reports an incomplete scan when one batch loses an exact revision',async t=>{
+ const expected='The surviving recovery threshold is nine attempts.';
+ const missing='A missing revision cannot supply the recovery threshold.';
+ const inputs=[];
+ let records;
+ const f=await fixture(t,{configOverrides:{TORMIE_CONTEXT_INPUT_BYTES:'14000'},fetchImpl:async(_url,init)=>{
+  const input=JSON.parse(init.body);inputs.push(input);
+  return say(expected+' [Recovery](#tormie-source/'+records[98].id+'/1/original_text)');
+ }});
+ records=Array.from({length:100},(_,index)=>f.app.store.createRecord(f.owner,{
+  text:'agent '+(index===98?expected:index===60?missing:'Ordinary synthetic material. '.repeat(20)),
+  captured_at:new Date(Date.UTC(2026,10,20,0,index)).toISOString()
+ },'partial-'+index));
+ const load=f.app.store.readAgentSourceRevision.bind(f.app.store);
+ f.app.store.readAgentSourceRevision=(owner,id,version)=>{
+  if(id===records[60].id)throw new Fault(404,'source_version_missing','Synthetic revision became unavailable.');
+  return load(owner,id,version);
+ };
+ const policy='/agents/tormie/card-tools';
+ const {grant}=await f.request(policy);
+ assert.equal((await f.request(policy,{method:'PATCH',body:{enabled:true,expected_generation:grant.generation,
+  tools:['tormie_notes_list','tormie_notes_read'],scope:{kind:'library'}}})).status,200);
+ const sent=await f.post('/messages',{text:'What is the recovery threshold?',
+  note_research:true,note_research_scope:{q:'agent',sort:'oldest'}});
+ assert.equal(sent.status,201);
+ const run=await f.waitForRun(sent.run.id);
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ const {supplied_records,...coverage}=run.analysis_coverage;
+ assert.ok(supplied_records>0&&supplied_records<99);
+ assert.deepEqual(coverage,{matched_records:100,inspected_records:99,batches:2,complete:false,
+  excerpted:true,failed_batches:1});
+ assert.equal(inputs.length,1);
+ const request=JSON.stringify(inputs[0]);
+ assert.ok(request.includes(expected));
+ assert.equal(request.includes(missing),false);
+ assert.equal(request.includes(records[60].id),false);
+ assert.ok(run.partial_text.includes(expected));
+ assert.ok(run.metrics.context_input_bytes<=f.app.config.ai.input_budget);
+});
+
+test('PRODUCT-19 a fresh scoped request stays bounded after a conversation with large tool results',async t=>{
+ const oldNotes=[],inputs=[];
+ let expectedNote,priorResults=0;
+ const expected='The new incident escalation deadline is fourteen minutes.';
+ const f=await fixture(t,{configOverrides:{TORMIE_CONTEXT_INPUT_BYTES:'65000'},fetchImpl:async(_url,init)=>{
+  const input=JSON.parse(init.body);inputs.push(input);
+  const packet=JSON.stringify(input.messages);
+  if(packet.includes('Summarize the selected incident deadlines.')){
+   assert.equal(input.tools,undefined);
+   return say(expected+' [Incident decision](#tormie-source/'+expectedNote.id+'/1/original_text)');
+  }
+  const tools=input.messages.filter(message=>message.role==='tool').map(message=>JSON.parse(message.content));
+  if(!tools.length)return toolReply('search_tools',{query:'tormie_notes_read'});
+  priorResults=tools.filter(item=>item.tool==='tormie_notes_read'&&item.status==='complete').length;
+  if(priorResults<oldNotes.length)return toolReply('tormie_notes_read',{record_id:oldNotes[priorResults].id,version:1,length:2800});
+  return say('The earlier materials were read. [Prior](#tormie-source/'+oldNotes[0].id+'/1/original_text)');
+ }});
+ for(let i=0;i<5;i++)oldNotes.push(f.app.store.createRecord(f.owner,{
+  text:'SYNTHETIC PRIOR TOOL RESULT '+i+' '+ 'Earlier historical material. '.repeat(110)
+ },'older-'+i));
+ for(let i=0;i<30;i++){
+  const saved=f.app.store.createRecord(f.owner,{text:'agent '+(i===23?expected:'Routine incident timing observation. '.repeat(23))},'incident-'+i);
+  if(i===23)expectedNote=saved;
+ }
+ const policy='/agents/tormie/card-tools';
+ const {grant}=await f.request(policy);
+ assert.equal((await f.request(policy,{method:'PATCH',body:{enabled:true,expected_generation:grant.generation,
+  tools:['tormie_notes_list','tormie_notes_read'],scope:{kind:'library'}}})).status,200);
+ const previous=await f.post('/messages',{text:'Read the five synthetic historical records.'});
+ assert.equal(previous.status,201);
+ const prior=await f.waitForRun(previous.run.id);
+ assert.equal(prior.status,'complete',JSON.stringify(prior.error));
+ assert.equal(priorResults,5);
+ const past=inputs.at(-1).messages.filter(message=>message.role==='tool');
+ assert.ok(Buffer.byteLength(JSON.stringify(past))>12000);
+ f.app.config.ai.input_budget=12000;
+ const current=await f.post('/messages',{text:'Summarize the selected incident deadlines.',conversation_id:previous.conversation.id,
+  note_research:true,note_research_scope:{q:'agent',sort:'oldest'}});
+ assert.equal(current.status,201);
+ const run=await f.waitForRun(current.run.id);
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(run.analysis_coverage.inspected_records,30);
+ assert.ok(run.partial_text.includes(expected));
+ assert.ok(run.metrics.context_input_bytes<=12000);
+ assert.equal(inputs.at(-1).messages.some(message=>message.role==='tool'),false);
+ assert.equal(JSON.stringify(inputs.at(-1)).includes('SYNTHETIC PRIOR TOOL RESULT'),false);
+});
+
+test('PRODUCT-19 a search remains grounded with a prior conversation larger than the model budget',async t=>{
+ const inputs=[];
+ const expected='The recovery pilot lasts seven days.';
+ let source;
+ const f=await fixture(t,{configOverrides:{TORMIE_CONTEXT_INPUT_BYTES:'14000'},fetchImpl:async(_url,init)=>{
+  const input=JSON.parse(init.body);inputs.push(input);
+  return say(expected+' [Pilot](#tormie-source/'+source.id+'/1/original_text)');
+ }});
+ const main=f.app.agents.sharedConversation(f.owner);
+ const outside='SYNTHETIC HISTORY OUTSIDE THIS SEARCH';
+ for(let i=0;i<30;i++)f.app.store.createMessage(f.owner,{conversation_id:main.id,
+  text:outside+' '+i+' '+ 'x'.repeat(4500)},'long-history-'+i);
+ for(let index=0;index<24;index++){
+  const note=f.app.store.createRecord(f.owner,{text:'agent '+(index===23?expected:'Synthetic pilot update '+index+'.')},'pilot-'+index);
+  if(index===23)source=note;
+ }
+ const policy='/agents/tormie/card-tools';
+ const {grant}=await f.request(policy);
+ assert.equal((await f.request(policy,{method:'PATCH',body:{enabled:true,expected_generation:grant.generation,
+  tools:['tormie_notes_list','tormie_notes_read'],scope:{kind:'library'}}})).status,200);
+ const sent=await f.post('/messages',{text:'How long does the recovery pilot last?',conversation_id:main.id,
+  note_research:true,note_research_scope:{q:'agent',sort:'oldest'}});
+ assert.equal(sent.status,201);
+ const run=await f.waitForRun(sent.run.id);
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(run.analysis_coverage.inspected_records,24);
+ assert.ok(run.partial_text.includes(expected));
+ assert.equal(inputs.length,1);
+ assert.equal(JSON.stringify(inputs).includes(outside),false);
+ assert.ok(run.metrics.context_input_bytes<=f.app.config.ai.input_budget);
+});
+
+test('PRODUCT-19 a long local passage scan can be cancelled before any model request', {timeout:15000}, async t=>{
+ let calls=0;
+ const f=await fixture(t,{configOverrides:{TORMIE_CONTEXT_INPUT_BYTES:'12000'},fetchImpl:async()=>{
+  calls++;return say('This result should never be requested.');
+ }});
+ const large=f.app.store.createRecord(f.owner,{text:'agent '+ 'Unrelated synthetic wording. '.repeat(26000)},'cancel-large-note');
+ const read=f.app.store.readAgentSourceRevision.bind(f.app.store);
+ const started=Promise.withResolvers();
+ let loads=0;
+ f.app.store.readAgentSourceRevision=(owner,id,version)=>{
+  const revision=read(owner,id,version);
+  if(id===large.id && ++loads===2)started.resolve();
+  return revision;
+ };
+ const policy='/agents/tormie/card-tools';
+ const {grant}=await f.request(policy);
+ assert.equal((await f.request(policy,{method:'PATCH',body:{enabled:true,expected_generation:grant.generation,
+  tools:['tormie_notes_list','tormie_notes_read'],scope:{kind:'library'}}})).status,200);
+ const sent=await f.post('/messages',{text:'Check escalation periods and commitments.',
+  note_research:true,note_research_scope:{q:'agent',sort:'oldest'}});
+ assert.equal(sent.status,201);
+ await started.promise;
+ const cancelled=await f.post('/runs/'+sent.run.id+'/cancel',{});
+ assert.equal(cancelled.status,200);
+ assert.equal(cancelled.run.status,'cancelled');
+ const result=await f.request('/runs/'+sent.run.id);
+ assert.equal(result.run.status,'cancelled');
+ assert.equal(result.run.partial_text,'');
+ assert.equal(calls,0);
 });

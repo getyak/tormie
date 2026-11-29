@@ -15,6 +15,14 @@ The run and the saved reply expose `analysis_coverage` with `matched_records`,
 passages used in the reply to their saved versions. The same Notes list and
 read grants govern reuse of the answer as conversation context.
 
+When the full text exceeds the context budget, the service reads the matching
+versions in bounded groups and selects exact passages for the question. Its
+coverage includes `excerpted: true` and counts the notes supplying passages in
+`supplied_records`. A scan with an unavailable revision
+records the affected `failed_batches` and reports the reviewed subset.
+One scan can review up to 2,000 records and 64 MiB of saved text. The wire
+budget for each supported model transport is applied before sending excerpts.
+
 ## Agent connection setup and external tool reviews
 
 Service and scoped external Agents share the owned connection library. The
