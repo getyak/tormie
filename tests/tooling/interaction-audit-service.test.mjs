@@ -74,4 +74,32 @@ test('native interaction fixture is ready for an explicitly authorized synthetic
  const cardReply=await waitForReply(cardOnly);
  assert.match(cardReply.partial_text,/^SYNTHETIC reply to your card\./);
  assert.ok(cardReply.partial_text.includes(`#tormie-source/${source.record_id}/${source.version}/${source.coordinate}`));
+
+ const setup=async()=>{
+  const response=await fetch(config.origin+'/qa/setup-status');
+  assert.ok(response.ok);
+  return (await response.json()).agent;
+ };
+ const isolate=async value=>{
+  const response=await fetch(config.origin+'/qa/setup-baseline',{method:'POST',
+   headers:{'Content-Type':'application/json'},body:JSON.stringify({isolate:value})});
+  assert.ok(response.ok);
+ };
+ const originalSetup=await setup();
+ await isolate(true);
+ const disabledSetup=await setup();
+ assert.equal(disabledSetup.mode,'none');
+ assert.deepEqual(disabledSetup.setup.connections,[]);
+ await isolate(false);
+ const restoredSetup=await setup();
+ assert.equal(restoredSetup.mode,originalSetup.mode);
+ assert.deepEqual(restoredSetup.setup,originalSetup.setup);
+
+ const shortNote=config.fixtures.find(fixture=>fixture.index===2);
+ const research=await request('/messages',{conversation_id:shared.id,text:'SYNTHETIC GET-366 SHORT',request_ai:true,note_research:true});
+ const answer=await waitForReply(research);
+ assert.match(answer.partial_text,/^Synthetic reply about the short note\./);
+ assert.equal(answer.grounding.state,'verified_sources');
+ const savedResearch=(await request('/messages?conversation_id='+shared.id)).messages.find(message=>message.id===answer.message_id);
+ assert.ok(savedResearch.sources.some(ref=>ref.record_id===shortNote.id && ref.version===1));
 });

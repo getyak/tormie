@@ -159,10 +159,13 @@ import XCTest
     return try JSONSerialization.jsonObject(with: data) as! [String: Any]
   }
   func test42ConnectAppsAndSetupDraft() async throws {
+    control("setup-baseline", ["isolate": true])
+    defer { control("setup-baseline", ["isolate": false]) }
     launch(requireFirstFixture: false); conversation()
     let before = try await setupStatus()
+    XCTAssertEqual((before["agent"] as? [String: Any])?["mode"] as? String, "none")
     let input = app.textFields["Message Tormie"]
-    input.tap(); input.typeText("SYNTHETIC unsent ordinary draft")
+    replaceChatDraft(input, with: "SYNTHETIC unsent ordinary draft")
     openSettingsHome(); settingsControl("settings-connect-apps").tap()
     XCTAssertTrue(app.buttons["connect-setup-assistant"].waitForExistence(timeout: 10))
     snapshot("connect-for-you")
@@ -185,7 +188,10 @@ import XCTest
     XCTAssertEqual(proposed["runs"] as? Int, before["runs"] as? Int)
     XCTAssertEqual(proposed["setupProviderRequests"] as? Int, (before["setupProviderRequests"] as! Int) + 1)
     app.buttons["Review setup"].tap()
-    settingsControl("capability-review").tap()
+    let review = settingsControl("capability-review")
+    let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: review)
+    XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed, "The proposed access is ready to review")
+    review.tap()
     let apply = app.buttons["capability-apply"]
     XCTAssertTrue(apply.waitForExistence(timeout: 5))
     XCTAssertTrue(apply.isHittable)
@@ -566,12 +572,11 @@ import XCTest
     XCTAssertFalse(current.contains { $0["event"] as? String == "single-tap" }, "Explicit button must not wait for the card double-tap recognizer")
   }
   func testNotesAskAIRequiresExplicitSend() async throws {
-    launch()
+    launch(requireFirstFixture: false)
     conversation()
     let draft = "SYNTHETIC ordinary chat draft"
     let chatInput = app.textFields["Message Tormie"]
-    chatInput.tap()
-    chatInput.typeText(draft)
+    replaceChatDraft(chatInput, with: draft)
     browseChatHistory()
     records()
     let before = try await setupStatus()
@@ -603,7 +608,7 @@ import XCTest
     let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: sent)
     XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 10), .completed,
       "Explicit send returns to the latest message even after browsing chat history")
-    let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Synthetic reply")).firstMatch
+    let reply = app.staticTexts["Synthetic reply about the short note."]
     XCTAssertTrue(reply.waitForExistence(timeout: 15))
     let submitted = try await setupStatus()
     XCTAssertEqual(submitted["runs"] as? Int, (before["runs"] as? Int ?? -1) + 1)

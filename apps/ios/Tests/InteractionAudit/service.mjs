@@ -61,6 +61,7 @@ function releasePhotos() {
   for (const release of photoResponses) release();
 }
 let spaceQAAgent;
+let setupBaseline;
 let captureGate = false;
 let captureTexts = [];
 let heldCaptures = [];
@@ -85,6 +86,24 @@ const server = createServer(async (req, res) => {
     providerRequests++;
 
     const latest = messages.findLast(message => message.role === 'user');
+    if (latest?.content === 'SYNTHETIC GET-366 SHORT') {
+      const readCall = 'synthetic-short-note-read';
+      const discoveryCall = 'synthetic-short-note-discovery';
+      const note = fixtures.find(item => item.index === 2);
+      const available = (input.tools ?? []).map(tool => tool.function.name);
+      const read = available.find(name => name === 'tormie_notes_read' || name.endsWith('_tormie_notes_read'));
+      const receivedNote = messages.some(message => message.role === 'tool' && message.tool_call_id === readCall);
+      const discovered = messages.some(message => message.role === 'tool' && message.tool_call_id === discoveryCall);
+      let message = {content: 'Synthetic reply about the short note.'};
+      if (!receivedNote && (read || !discovered && available.includes('search_tools'))) {
+        const args = read ? {record_id: note.id, version: 1} : {query: 'notes read', limit: 5};
+        message = {content: null, tool_calls: [{id: read ? readCall : discoveryCall, type: 'function',
+          function: {name: read ?? 'search_tools', arguments: JSON.stringify(args)}}]};
+      }
+      res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({choices: [{message,
+        finish_reason: message.tool_calls ? 'tool_calls' : 'stop'}]}));
+      return;
+    }
     const marker = JSON.stringify(latest?.content ?? '').match(/TAIL-[0-9a-f-]{36}/i)?.[0];
     res.writeHead(200, {'Content-Type': 'text/event-stream'});
     let index = 0;
@@ -118,6 +137,20 @@ const server = createServer(async (req, res) => {
       const count = table => store.db.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE user_id=?`).get(user.id).count;
       const agent = app.capabilities.getAgent(user.id, 'tormie');
       res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({setupProviderRequests, messages: count('messages'), runs: count('runs'), agent})); return;
+    }
+    if (req.method === 'POST' && req.url === '/qa/setup-baseline') {
+      let body = ''; for await (const chunk of req) body += chunk;
+      const isolate = JSON.parse(body).isolate === true;
+      const current = app.capabilities.getAgent(user.id, 'tormie');
+      if (isolate && !setupBaseline) {
+        app.capabilities.saveAgent(user.id, 'tormie', {expected_revision: current.revision, mode: 'none'});
+        setupBaseline = current;
+      } else if (!isolate && setupBaseline) {
+        app.capabilities.saveAgent(user.id, 'tormie', {expected_revision: current.revision,
+          expected_workspace_revision: app.capabilities.getWorkspace(user.id).revision,
+          mode: setupBaseline.mode, setup: setupBaseline.setup});
+        setupBaseline = undefined;
+      }
     }
     if (req.url === '/qa/reference-status') {
       const count = table => store.db.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE user_id=?`).get(user.id).count;
