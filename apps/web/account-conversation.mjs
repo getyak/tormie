@@ -59,6 +59,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   let unbindCaptureInput;
   let agentName = 'Tormie';
   const shared = () => capability('shared_agent_conversation') === true && !target?.draftScope && !target?.cardContext && !target?.prepareTopic;
+  const noteDiscussion = target?.kind === 'card';
   const focused = () => capability('focused_card_discussions')===true && !!(target?.conversationID || target?.cardContext) &&
     !target.activateSettings && ['card','topic'].includes(target.kind);
   const draftSuffix = () => (target?.draftAgentID||agentID) + (target?.draftScope ? ':' + target.draftScope : '');
@@ -104,15 +105,17 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   const activeReply = () => shared() && [...runs.values()].some(run => (!run.conversation_id || run.conversation_id === conversationID) && !['complete','failed','cancelled','not_requested'].includes(run.status));
   function updateSendAvailability() { if (ui.send) ui.send.disabled = sending || chatKeyboard.composing || ui.input.disabled || ui.fields?.disabled || !canSend() || !hasContent() || captureBusy || activeReply() || (remoteSelected() && !replyAvailable()); }
   function updateReplyAvailability({restorePreference=true}={}) {
-    if (!ui.ask) return;
-    const available=replyAvailable(),changed=ui.ask.disabled===available;
-    ui.ask.disabled=!available;
-    if(restorePreference||changed)ui.ask.checked=available && composer.replyPreferences?.[agentID]!==false;
+    const available=replyAvailable();
+    if(ui.ask){
+      const changed=ui.ask.disabled===available;
+      ui.ask.disabled=!available;
+      if(restorePreference||changed)ui.ask.checked=available && composer.replyPreferences?.[agentID]!==false;
+    }
     ui.replyAvailability.textContent = activeReply() ? 'Waiting for the current reply · your next draft stays here.' : available ? '' : remoteSelected() ? 'This Mac Agent is not available to reply.' : 'AI replies unavailable · messages still save';
     ui.replyAvailability.hidden = !ui.replyAvailability.textContent;
     if(contextBar){
-      ui.replyAvailability.classList.toggle('discussion-sr-only',!activeReply()&&(!remoteSelected()||available));
-      ui.ask.parentElement.title=ui.replyAvailability.textContent||'Ask '+agentName+' to reply';
+      ui.replyAvailability.classList.toggle('discussion-sr-only',!noteDiscussion&&!activeReply()&&(!remoteSelected()||available));
+      if(ui.ask)ui.ask.parentElement.title=ui.replyAvailability.textContent||'Ask '+agentName+' to reply';
     }
     updateSendAvailability();
   }
@@ -336,15 +339,17 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const attachmentPanel=node('div',undefined,'conversation-attachment-panel');
     ui.media = node('div',undefined,'conversation-media');attachmentPanel.append(ui.media);ui.attachments.append(ui.attachmentsLabel,attachmentPanel);mountCapture();
     const options = node('div',undefined,'conversation-send-options');
-    const askLabel = node('label'); ui.ask = node('input'); ui.ask.type='checkbox'; ui.ask.checked = capability('ai') !== false;
-    ui.askText=document.createTextNode(contextBar?'AI reply':'Ask Tormie to reply');
-    askLabel.append(ui.ask,ui.askText); options.append(askLabel);
+    if(!noteDiscussion){
+      const askLabel = node('label'); ui.ask = node('input'); ui.ask.type='checkbox'; ui.ask.checked = capability('ai') !== false;
+      ui.askText=document.createTextNode(contextBar?'AI reply':'Ask Tormie to reply');
+      askLabel.append(ui.ask,ui.askText); options.append(askLabel);
+      ui.ask.addEventListener('change',()=>{if(!current())return;composer.replyPreferences||={};composer.replyPreferences[agentID]=ui.ask.checked;composer.prepared=null;edited();});
+    }
     ui.replyAvailability=node('small',undefined,contextBar?'discussion-reply-availability':undefined);
     if(contextBar){
       ui.replyAvailability.id=inputID+'-reply-status';
-      ui.ask.setAttribute('aria-describedby',ui.replyAvailability.id);
+      ui.ask?.setAttribute('aria-describedby',ui.replyAvailability.id);
     }else options.append(ui.replyAvailability);
-    ui.ask.addEventListener('change',()=>{if(!current())return;composer.replyPreferences||={};composer.replyPreferences[agentID]=ui.ask.checked;composer.prepared=null;edited();});
     if(capability('vision')){const visionLabel=node('label',undefined,'conversation-vision-option');ui.vision=node('input');ui.vision.type='checkbox';visionLabel.append(ui.vision,document.createTextNode('Let Tormie inspect these attached images'));ui.media.after(visionLabel);}
     const actions = node('div',undefined,'conversation-composer-actions');
     ui.emojiToggle=button('Emoji',()=>{if(current())ui.emoji.hidden=!ui.emoji.hidden;});
@@ -353,7 +358,8 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     for(const emoji of EMOJI)ui.emoji.append(button(emoji,()=>insertEmoji(emoji)));
     ui.send = node('button','Send','solid-button');ui.send.type='submit';ui.send.disabled=true;
     if(contextBar)iconControl(ui.send,'send','Send');
-    actions.append(ui.attachments,ui.emojiToggle,options,ui.send);
+    if(contextBar&&noteDiscussion)ui.send.setAttribute('aria-describedby',ui.replyAvailability.id);
+    actions.append(ui.attachments,ui.emojiToggle,...(options.childNodes.length?[options]:[]),ui.send);
     ui.status=node('p','', 'conversation-status');ui.status.setAttribute('role','status');
     ui.fields=node('fieldset',undefined,'conversation-fields');ui.fields.append(ui.contexts,label,ui.input,actions,ui.emoji);ui.form.append(ui.fields,...(contextBar?[ui.replyAvailability]:[]),ui.status);
     ui.form.addEventListener('submit',event=>{event.preventDefault();runAction(send)();});
@@ -692,7 +698,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       // Freeze the entire send intent before storage yields. Choosing the next
       // responder may change live form controls while this draft is committing.
       const hasText=!!retainedComposer.text.trim(),key=retainedComposer.prepared.key;
-      const frozen={conversationID,revision:target?.revision,cardContext:copy(target?.cardContext),activateSettings:target?.activateSettings,ask:!!ui.ask.checked,vision:!!ui.vision?.checked};
+      const frozen={conversationID,revision:target?.revision,cardContext:copy(target?.cardContext),activateSettings:target?.activateSettings,ask:noteDiscussion?replyAvailable():!!ui.ask.checked,vision:!!ui.vision?.checked};
       if(!frozen.conversationID && focused() && frozen.cardContext && target?.draftAgentID!==recipient){
         const {record_id,version,coordinate}=frozen.cardContext;
         const lookup=await call('/conversations/card-context?'+new URLSearchParams({record_id,version,coordinate,agent_id:recipient}),{},owner,token);
@@ -725,7 +731,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   }
   function updateAgentIdentity(){
     ui.title.textContent=shared()||!target?.title?'With '+agentName:target.title;if(ui.agentName)ui.agentName.textContent=agentName;ui.avatar.innerHTML=agentPortrait(selectedContact()||{id:agentID,name:agentName});ui.avatar.setAttribute('aria-label','Open '+agentName+' Agent space');ui.input.placeholder='Write to '+agentName+'…';const ask='Ask '+agentName+' to reply';
-    if(!contextBar)ui.askText.textContent=ask;
+    if(!contextBar&&ui.askText)ui.askText.textContent=ask;
     updateReplyAvailability();
   }
   async function selectAgent(agent){

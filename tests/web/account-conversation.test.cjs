@@ -51,7 +51,7 @@ async function fixture(t) {
     };
     window.drafts=new WorkspaceDrafts({getIdentity:()=>identity});
     window.delivery=WorkspaceDelivery({drafts,request,getIdentity:()=>identity,onChange:e=>events.push(e)});
-    window.makeChat=()=>{window.chat=createAccountConversation({root:document.querySelector('#chat'),drafts,request,getIdentity:()=>identity,sharing:{shareMessages:(messages,selected)=>shared.push({messages,selected:[...selected]}),exportFile:window.exportOriginal},onOriginal:(...args)=>originals.push(args),onInspect:window.inspectResult,capabilities:{ai:true,message_reactions:true,typed_replies:true}});return chat;};
+    window.makeChat=(options={})=>{window.chat=createAccountConversation({root:document.querySelector('#chat'),drafts,request,getIdentity:()=>identity,sharing:{shareMessages:(messages,selected)=>shared.push({messages,selected:[...selected]}),exportFile:window.exportOriginal},onOriginal:(...args)=>originals.push(args),onInspect:window.inspectResult,capabilities:{ai:true,message_reactions:true,typed_replies:true},...options});return chat;};
     window.media=()=>({id:crypto.randomUUID(),key:crypto.randomUUID(),filename:'Synthetic original.wav',mime:'audio/wav',blob:new Blob([new Uint8Array([0,255,17,30])],{type:'audio/wav'}),transcript:null});
   });
   await setup();return{page,setup};
@@ -78,6 +78,24 @@ test('shared chat Enter sends while Shift Enter, IME and held Enter preserve the
  await input.fill('Synthetic compatible shortcut');await input.press('Control+Enter');
  await page.waitForFunction(()=>calls.filter(c=>c.path==='/messages').length===2,{},{timeout:2000});
  assert.equal(await input.inputValue(),'');
+});
+
+test('reopened note discussions request an Agent reply even with an older saved opt-out',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  await drafts.save('account-conversation:tormie:id:'+ids.conversation,{
+   text:'Synthetic follow-up',references:[],replyPreferences:{tormie:false},
+  });
+  await makeChat({target:{kind:'card',conversationID:ids.conversation,draftScope:'id:'+ids.conversation}}).open();
+ });
+ const input=page.getByRole('textbox',{name:'Message',exact:true});
+ assert.equal(await input.inputValue(),'Synthetic follow-up');
+ assert.equal(await page.evaluate(()=>calls.filter(call=>call.path==='/messages').length),0);
+ await input.press('Enter');
+ await page.waitForFunction(()=>calls.some(call=>call.path==='/messages'));
+ const [sent]=await page.evaluate(()=>calls.filter(call=>call.path==='/messages').map(call=>call.body));
+ assert.equal(sent.request_ai,true);
+ assert.equal(sent.text,'Synthetic follow-up');
 });
 
 test('shared chat keyboard cannot bypass loading or disabled input gates',async t=>{

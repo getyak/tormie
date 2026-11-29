@@ -87,7 +87,9 @@ for(const engine of [chromium,webkit]){
   assert.equal(await pane.locator('.desktop-workspace-heading').isVisible(),false);
   const source=pane.getByRole('button',{name:'View source',exact:true});
   assert.equal(await source.getAttribute('title'),'Synthetic note for a separate discussion · v1');
-  assert.equal(await pane.locator('.discussion-reply-availability').evaluate(node=>getComputedStyle(node).position),'absolute');
+  const unavailable=pane.getByText('AI replies unavailable · messages still save',{exact:true});
+  await unavailable.waitFor();
+  assert.equal(await unavailable.evaluate(node=>node.classList.contains('discussion-sr-only')),false);
   await pane.locator('.conversation-status.discussion-sr-only').getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
   await source.click();
   await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
