@@ -103,7 +103,15 @@ export function createSidebarLayout({ getIdentity = () => null, defaultWidth = D
     if (!shell) return;
     syncMode(); if (mode === 'hidden') return;
     clearTimers(); settle(); peek = false;
-    if (mode === 'drawer') { if (!open) { trigger = toggleControl() || shell.ownerDocument.activeElement; triggerOwner = identity(); } open = !open; paint(); if (open) sidebar.querySelector('button:not([disabled]),a[href]')?.focus({ preventScroll: true }); }
+    if (mode === 'drawer') {
+      if (!open) {
+        const control = toggleControl();
+        trigger = control?.getClientRects().length ? control : shell.ownerDocument.activeElement;
+        triggerOwner = identity();
+      }
+      open = !open; paint();
+      if (open) sidebar.querySelector('button:not([disabled]),a[href]')?.focus({ preventScroll: true });
+    }
     else { collapsed = !collapsed; persist(); paint(); }
   }
   const compactControl = target => target?.closest?.('.sidebar-more,.sidebar-bottom');

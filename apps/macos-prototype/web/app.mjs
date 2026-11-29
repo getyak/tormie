@@ -152,6 +152,7 @@ window.addEventListener('tormie-prepare-reinstall',()=>void reinstallPanel.open(
 
 let commonDesktop=null,commonDesktopOwner=null,localDesktop=false;
 let noteSearch;
+const hasAccountDesktop=()=>app.state?.account?.status==='signed_in'&&app.state.account.capabilities?.desktop_application===true;
 const usesHeaderSearch=()=>native || app.state?.account?.capabilities?.desktop_application===true;
 let sharedWorkspaceHost=null;
 let inlineMediaBinding=null,inlineMediaOwner=null;
@@ -165,7 +166,7 @@ function accountWorkspace() {
         ...(intent.reception==='rules'?{}:{recipient_agent_ids:intent.recipient_agent_ids,mentions:intent.mentions,dispatch_mode:intent.dispatch_mode})});
       return {record:{...record,captured_at:record.createdAt,pendingSync:record.syncState!=='synced'},scope:'device'};
     },
-    onLocalWork:async work=>{localDesktop=true;commonDesktop?.dispose();commonDesktop=null;app.page='records';app.selectedRecord=work.record_id;app.selectedThread=work.thread_id;app.hideInspector=false;render();},
+    onLocalWork:async work=>{localDesktop=true;disposeCommonDesktop();app.page='records';app.selectedRecord=work.record_id;app.selectedThread=work.thread_id;app.hideInspector=false;render();},
     onDeviceState:state=>updateState(state),
     onMediaChange:(_items,state)=>{app.mediaSaving=state.saving;refreshRouting();},
     onBrowseTags:path=>{if(path)selectTag(path);else{app.page='records';if(!tagNavigation.state.open)tagNavigation.toggle();else render();const shell=document.querySelector('.shell');if(shell?.dataset.sidebarMode==='drawer'&&shell.dataset.sidebarState==='closed')sidebarLayout.toggle();document.getElementById('tag-query')?.focus({preventScroll:true});}},
@@ -679,7 +680,7 @@ function localAgentPortrait(agent) {
 }
 
 function sidebar() {
-  const selected=app.page==='records'&&(tagNavigation.state.open||tagNavigation.state.scope)?'tags':app.page==='setup'||app.page==='profile'?'agents':app.page;
+  const selected=app.page==='records'&&localDesktop&&hasAccountDesktop()?'':app.page==='records'&&(tagNavigation.state.open||tagNavigation.state.scope)?'tags':app.page==='setup'||app.page==='profile'?'agents':app.page;
   const pages=['records',...(app.state.account.status==='signed_in'?['tags']:[])];
   const names={records:'Notes',conversations:'Conversations',conversation:'Conversation','account-agent':'Account Agent',tags:'Tags',agents:'Agents',library:'Library',activity:'Activity',trash:'Trash'};
   const symbols={conversations:'conversation',trash:'trash',conversation:'conversation','account-agent':'agentSpace',tags:'hash'};
@@ -901,7 +902,8 @@ function closeNoteFilter(focus=false) {
 }
 function noteFilterMarkup() {
   const scope=app.reviewMode?'review':'all';
-  return `<div class="note-filter"><h1><button id="note-filter-toggle" class="feed-title-button" data-action="toggle-note-filter" aria-label="Tormie" aria-haspopup="menu" aria-controls="note-filter-menu" aria-expanded="${Boolean(app.noteFilterOpen)}"><span class="wordmark" data-brand>Tormie</span>${icon('down',14)}</button></h1>${app.reviewMode||app.search?`<span class="note-filter-context">${app.reviewMode?'Needs review':'Search results'}</span>`:''}<div id="note-filter-menu" class="note-filter-menu" role="menu" aria-label="Filter notes" ${app.noteFilterOpen?'':'hidden'}>${[{id:'all',title:'All notes',detail:'Every saved note'},{id:'review',title:'Needs review',detail:'Sync and edit conflicts'}].map(item=>`<button id="note-filter-${item.id}" role="menuitemradio" aria-checked="${scope===item.id}" data-action="filter-notes" data-filter="${item.id}"><span><strong>${item.title}</strong><span>${item.detail}</span></span><span class="note-filter-check">${scope===item.id?icon('check',14):''}</span></button>`).join('')}</div></div>`;
+  const title=localDesktop&&hasAccountDesktop()?'Local notes':'Tormie';
+  return `<div class="note-filter"><h1><button id="note-filter-toggle" class="feed-title-button" data-action="toggle-note-filter" aria-label="${title}" aria-haspopup="menu" aria-controls="note-filter-menu" aria-expanded="${Boolean(app.noteFilterOpen)}"><span class="wordmark" data-brand>${title}</span>${icon('down',14)}</button></h1>${app.reviewMode||app.search?`<span class="note-filter-context">${app.reviewMode?'Needs review':'Search results'}</span>`:''}<div id="note-filter-menu" class="note-filter-menu" role="menu" aria-label="Filter notes" ${app.noteFilterOpen?'':'hidden'}>${[{id:'all',title:'All notes',detail:'Every saved note'},{id:'review',title:'Needs review',detail:'Sync and edit conflicts'}].map(item=>`<button id="note-filter-${item.id}" role="menuitemradio" aria-checked="${scope===item.id}" data-action="filter-notes" data-filter="${item.id}"><span><strong>${item.title}</strong><span>${item.detail}</span></span><span class="note-filter-check">${scope===item.id?icon('check',14):''}</span></button>`).join('')}</div></div>`;
 }
 
 
@@ -1083,25 +1085,48 @@ function runsTable(runs) {
   return runs.length ? '<table class="run-table"><thead><tr><th>Record</th><th>Agent</th><th>Status</th><th class="hide-small">Started</th></tr></thead><tbody>' + [...runs].reverse().map(run => '<tr data-run="' + run.id + '"><td><div class="run-title">' + esc(run.direct?'Direct conversation':app.state.records.find(item => item.id === run.recordId)?.text || 'Record') + '</div></td><td>' + esc(agent(run.agentId)?.name || 'Pi') + '</td><td>' + label(run.status) + '</td><td class="hide-small muted">' + time(run.createdAt) + '</td></tr>').join('') + '</tbody></table>' : '<p class="no-records">No runs yet. Invite an Agent from a record to begin.</p>';
 }
 
+function disposeCommonDesktop() {
+  if(!commonDesktop)return;
+  commonDesktop.dispose();commonDesktop=null;
+  delete document.documentElement.dataset.nativeWorkspaceToolbar;
+  if(native)void nativeRequest('workspaceToolbar',{enabled:false});
+}
+function enableNativeWorkspaceToolbar(desktop) {
+  if(!native)return;
+  void desktop.ready.then(async()=>{
+    if(commonDesktop!==desktop)return;
+    const result=await nativeRequest('workspaceToolbar',{enabled:true});
+    if(result?.ok&&commonDesktop===desktop)document.documentElement.dataset.nativeWorkspaceToolbar='';
+  }).catch(()=>{});
+}
+window.addEventListener('tormie-toggle-workspace-sidebar',()=>{
+  if(native&&commonDesktop)$('html[data-native-workspace-toolbar] #app #sidebar-toggle')?.click();
+});
 function render() {
   noteSearch?.reconcile();
-  if(app.state?.account?.status==='signed_in'&&app.state.account.capabilities?.desktop_application&&!localDesktop){
+  if(hasAccountDesktop()&&!localDesktop){
     const owner=cardOwner();
-    if(commonDesktopOwner!==owner){commonDesktop?.dispose();commonDesktop=null;commonDesktopOwner=owner;}
+    if(commonDesktopOwner!==owner){disposeCommonDesktop();commonDesktopOwner=owner;}
     if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),onError:error=>toast(error.message),
-      onLocalWorkspace:({agentID,conversation,isCurrent}={})=>{
+      onLocalWorkspace:({agentID,conversation,archive,isCurrent}={})=>{
         if(agentID&&!agent(agentID))throw new Error('This Agent is unavailable on this Mac.');
-        const enterLocalDesktop=()=>{localDesktop=true;commonDesktop?.dispose();commonDesktop=null;};
+        const enterLocalDesktop=()=>{localDesktop=true;disposeCommonDesktop();};
         if(conversation)return openAgentChat(agentID,null,{isCurrent,onOpen:enterLocalDesktop});
         enterLocalDesktop();
-        if(agentID)inspectLocalAgent(agentID);else{app.page='agents';render();}
+        if(agentID)inspectLocalAgent(agentID);
+        else{
+          app.page=archive?'records':'agents';
+          if(archive){app.hideInspector=true;app.modal=null;}
+          render();
+        }
       },
       onSignOut:async()=>{await commonDesktop?.prepareClose();const result=await api('account/logout',{});await adoptWorkspace(result.account);}});
+      enableNativeWorkspaceToolbar(commonDesktop);
       void commonDesktop.ready.then(syncMacUpdateButton).catch(()=>{});
     }
     commonDesktop.hostChanged();return;
   }
-  if(commonDesktop){commonDesktop.dispose();commonDesktop=null;commonDesktopOwner=null;}
+  if(commonDesktop){disposeCommonDesktop();commonDesktopOwner=null;}
 
   reinstallPanel.observe();
   if (composing || document.querySelector('.shell')?.dataset?.sidebarDragging==='true' || document.querySelector('.workspace')?.dataset?.discussionDragging==='true') { deferredRender = true; return; }
@@ -1591,7 +1616,18 @@ document.addEventListener('click', async event => {
     if(action==='ask-separately'){app[control.dataset.composer+'Envelope'].dispatch_mode='separate';if(control.dataset.composer==='reply')retainReply(currentThread(),app.reply,app.replyEnvelope);refreshRouting();return;}
     if(action==='remove-mention'){const composer=control.dataset.composer;app[composer+'Envelope']=removeMentionRecipient(app[composer+'Envelope'],control.dataset.id);if(composer==='capture'&&!app.captureEnvelope.recipient_agent_ids.length)app.recipient='none';if(composer==='reply')retainReply(currentThread(),app.reply,app.replyEnvelope);refreshRouting();return;}
     if(action==='save-only'){app.captureEnvelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.recipient='none';app.mentionQuery=null;refreshRouting();refreshMentionPicker();return;}
-    if(action==='account-workspace'){const owner=cardOwner();if(await sharedWorkspaceHost?.close()===false||owner!==cardOwner())return;localDesktop=false;render();return;}
+    const accountNotesRoute=action==='nav'&&localDesktop&&hasAccountDesktop()&&['records','tags'].includes(control.dataset.page);
+    if(action==='account-workspace'||accountNotesRoute){
+      const navigation=chatNavigation;
+      if(await sharedWorkspaceHost?.close()===false||actionOwner!==cardOwner()||navigation!==chatNavigation)return;
+      await inlineEditor.prepareClose();
+      if(actionOwner!==cardOwner()||navigation!==chatNavigation)return;
+      noteSearch?.close(false);
+      localDesktop=false;
+      render();
+      if(accountNotesRoute&&control.dataset.page==='tags')await commonDesktop?.navigate('tags');
+      return;
+    }
     if(action==='prepare-reinstall'){app.sidebarMoreOpen=false;render();void reinstallPanel.open();return;}
     if(action==='assistant-settings'){app.modal={type:'assistant-settings',returnFocus:control.id};renderModal();document.querySelector('#overlay [data-action=close-modal]')?.focus({preventScroll:true});return;}
     if(action==='nav'&&control.dataset.page==='conversations'){
@@ -1868,7 +1904,7 @@ function mediaMarkup(item) {
 function emptyState(account, host = app.state?.host || {}) { return { account, host, workspaceKey: account.workspaceKey, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] }; }
 function resetWorkspace(account) {
   noteSearch?.close(false);
-  commonDesktop?.dispose();commonDesktop=null;commonDesktopOwner=null;localDesktop=false;
+  disposeCommonDesktop();commonDesktopOwner=null;localDesktop=false;
   replyKeyboard.reset();inlineMediaBinding?.();inlineMediaBinding=null;inlineMediaOwner=null;app.mediaSaving=false;app.captureSaving=false;app.replySending=null;
   closeSidebarMore();
   cardCitations.reset();
@@ -1950,7 +1986,10 @@ async function adoptWorkspace(account) {
   if(app.state.account.status==='signed_in'&&!app.capture){try{const saved=await accountWorkspace().restoreWritingDraft();if(saved&&!app.capture){app.capture=saved.text||'';if(saved.envelope)app.captureEnvelope=saved.envelope;}}catch(error){toast(error.message);}}
   if(!app.capture&&app.state.reinstallDraft?.text){app.capture=app.state.reinstallDraft.text;app.captureEnvelope=app.state.reinstallDraft.envelope||app.captureEnvelope;}
   if(initialSearch&&['signed_in','demo'].includes(app.state.account.status)){app.search=initialSearch;initialSearch='';}
-  connectEvents();render();if(app.search)void searchRecords();
+  connectEvents();render();
+  const readyAccount=app.state.account;
+  window.webkit?.messageHandlers?.tormie?.postMessage({kind:'installationWorkspaceReady',workspaceKey:readyAccount.workspaceKey,generation:readyAccount.generation,id:crypto.randomUUID()});
+  if(app.search)void searchRecords();
 }
 async function searchRecords(more = false) {
   if(tagNavigation.state.scope){await tagNavigation.load(more);return;}

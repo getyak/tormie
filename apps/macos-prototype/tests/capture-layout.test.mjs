@@ -42,7 +42,7 @@ async function fixture(page, { legacy = false } = {}) {
       </script>` });
     const file = path.startsWith('/vendor/vditor/')
       ? new URL('../../../node_modules/vditor/' + path.slice('/vendor/vditor/'.length), import.meta.url)
-      : path === '/writing-editor.mjs' || path.startsWith('/desktop-')
+      : ['/writing-editor.mjs','/record-tags.mjs'].includes(path) || path.startsWith('/desktop-')
         ? new URL('../../web/'+path.slice(1), import.meta.url)
         : new URL('../web/' + path.slice(1), import.meta.url);
     try {
