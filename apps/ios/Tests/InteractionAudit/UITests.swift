@@ -1352,16 +1352,23 @@ import XCTest
     launch(); conversation()
     openChatAttachments(expectingPhotoPrompt: true)
     app.buttons["Photos"].tap()
-    let cancel = app.buttons["Cancel"].firstMatch
+    let picker = app.navigationBars["Photos"].firstMatch
+    XCTAssertTrue(picker.waitForExistence(timeout: 10))
+    let cancel = picker.buttons["Cancel"]
     XCTAssertTrue(cancel.waitForExistence(timeout: 10), "The system Photos picker must remain usable after denying full-library access")
     cancel.tap()
-    XCTAssertTrue(app.buttons["chat-attach"].waitForExistence(timeout: 5))
-    app.buttons["chat-attach"].tap()
+    XCTAssertTrue(picker.waitForNonExistence(timeout: 8), "Cancel must dismiss the system Photos picker")
+    let attach = app.buttons["chat-attach"]
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: attach)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+    attach.tap()
+    let panel = app.navigationBars["Add to message"]
+    XCTAssertTrue(panel.waitForExistence(timeout: 5))
     let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
     XCTAssertFalse(alert.waitForExistence(timeout: 2), "Denied access must not prompt repeatedly")
     XCTAssertFalse(app.buttons["chat-enable-recent-photos"].exists)
     XCTAssertTrue(app.buttons["Photos"].exists)
-    app.navigationBars["Add to message"].buttons["Done"].tap()
+    panel.buttons["Done"].tap()
   }
 
   func test23ShareCardFormatsAndSystemCancellation() {
@@ -1731,13 +1738,17 @@ import XCTest
     return nil
   }
 
+  func composerDraftValue(_ input: XCUIElement) -> String? {
+    guard input.exists, let value = input.value as? String else { return nil }
+    return ["Message Tormie", "Type or hold to talk"].contains(value) ? "" : value
+  }
+
   func replaceChatDraft(_ input: XCUIElement, with text: String, exerciseWordSelection: Bool = false) {
     // Forced word-selection setup has its own bounded test-only preparation.
     // Ordinary calls keep one eight-second budget from entry through selection.
     let setupDeadline = ProcessInfo.processInfo.systemUptime + 8
     func body() -> String? {
-      guard input.exists, let value = input.value as? String else { return nil }
-      return ["Message Tormie", "Type or hold to talk"].contains(value) ? "" : value
+      composerDraftValue(input)
     }
     func evidence(_ reason: String) {
       let label = "draft-selection-" + reason + "-" + UUID().uuidString
@@ -1875,9 +1886,8 @@ import XCTest
     let target = app.descendants(matching: .any).matching(identifier: "chat-message-" + id).firstMatch
     let input = app.textFields["Message Tormie"]
     if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
-    // Keep the native restore menu anchored on a single rendered line.
     let draft = "SYNTHETIC draft retained"
-    let old = (input.value as? String).flatMap { ["Message Tormie", "Type or hold to talk"].contains($0) ? nil : $0 } ?? ""
+    let old = try XCTUnwrap(composerDraftValue(input))
     replaceChatDraft(input, with: draft)
     showReplyActions(target)
     let before = try await referenceStatus()
@@ -1909,7 +1919,14 @@ import XCTest
     XCTAssertTrue(app.buttons["chat-remove-quote"].waitForExistence(timeout: 4))
     try await assertNoReferenceDispatch(since: before)
     app.buttons["chat-remove-quote"].tap()
-    replaceChatDraft(input, with: old)
+    try assertComposerBytes(input, draft)
+    let caret = "marked=false;focused=true;exact=true;selection=\(draft.utf16.count):0"
+    let atEnd = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", caret),
+      object: app.staticTexts["chat-input-state"])
+    XCTAssertEqual(XCTWaiter.wait(for: [atEnd], timeout: 5), .completed, "Cleanup requires the exact draft and terminal caret")
+    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count) + old)
+    let restored = try XCTUnwrap(composerDraftValue(input))
+    XCTAssertEqual(Data(restored.utf8), Data(old.utf8), "Cleanup must restore the original draft bytes")
   }
 
   func test31LongChatReplyWithLargeTextAndReducedMotion() async throws {
