@@ -746,7 +746,12 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   if(!dates.start&&!dates.end&&!feed.summary().tag)return;
   clearTimeout(searchTimer);dates={start:'',end:''};updateDates();onTagScope(null);void openFilters('');
  };
- ask.onclick=()=>{const query=searchQuery();if(query)onAskAI(query);};
+ ask.onclick=()=>{
+  const q=searchQuery();
+  if(!q)return;
+  const {tag}=feed.summary(),{from,before,sort}=captureRange();
+  onAskAI({q,sort,...(tag?{tag}:{}),...(from?{captured_from:from}:{}),...(before?{captured_before:before}:{})});
+ };
  const selectTag=async tag=>{
   if(!current())return;
   clearTimeout(searchTimer);

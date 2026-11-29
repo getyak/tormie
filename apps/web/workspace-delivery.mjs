@@ -127,7 +127,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
   async function enqueue(kind, input = {}) {
     const bound = identity(); ensure(bound);
     const given = input.body || input;
-    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','card_handoff','conversation_id','card_context','context_revision','agent_id','request_ai','accept_while_replying','allow_reaction','analyze_images','note_research','note_edit_target'];
+    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','card_handoff','conversation_id','card_context','context_revision','agent_id','request_ai','accept_while_replying','allow_reaction','analyze_images','note_research','note_research_scope','note_edit_target'];
     const body = Object.fromEntries(allowed.filter(name => given[name] !== undefined).map(name => [name, copy(given[name])]));
     body.id = given.id || input.id || uuid(); body.text ??= '';
     if (!UUID.test(body.id) || typeof body.text !== 'string') throw fail('delivery_input', 'This save needs original text and a valid identity.');
@@ -198,7 +198,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
   }
   async function deliver(bound, controller, initial) {
     let item = initial;
-    if (item.body.reply_to_message_id || item.body.note_edit_target) {
+    if (item.body.reply_to_message_id || item.body.note_edit_target || item.body.note_research_scope) {
       // A frozen offline item can outlive the service version that admitted
       // its draft. Check before uploading any originals or sending the words.
       const config=await call(bound,controller,'/config',{});
@@ -207,6 +207,8 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
         throw fail('typed_reply_unsupported','This service cannot continue from a card reply in Main. Your original delivery is kept.');
       if (item.body.note_edit_target && config?.capabilities?.note_edit_proposals !== true)
         throw fail('note_edit_unsupported', 'This service cannot request a note update. Your draft is kept.');
+      if (item.body.note_research_scope && config?.capabilities?.note_research_scope !== true)
+        throw fail('note_research_scope_unsupported', 'Update the service to analyze this Notes search. Your draft is kept.');
     }
     for (const original of item.media) {
       if (!original.asset) {

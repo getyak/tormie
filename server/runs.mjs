@@ -83,7 +83,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, accept_while_replying = false, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, note_research = false, note_edit_target, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, conversation_id, message_id, accept_while_replying = false, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, note_research = false, note_research_scope, note_edit_target, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     let responder=this.agents.resolve(user,agent_id);
@@ -148,7 +148,10 @@ export class RunService {
     input.agent_name = responder.name;
     if (this.config.ai?.dsh && agent_id === 'tormie' && !terminal_read_tools &&
       ['conversation', 'feedback'].includes(kind)) input.execution_engine = 'dsh';
-    if (kind === 'conversation' && note_research) input.note_research = true;
+    if (kind === 'conversation' && note_research) {
+      input.note_research = true;
+      if (note_research_scope) input.note_research_scope = note_research_scope;
+    }
     if (note_edit_target !== undefined) {
       const target = note_edit_target;
       if (!input.note_research || agent_id !== 'tormie' || !target || typeof target !== 'object' || Array.isArray(target)
@@ -338,7 +341,7 @@ export class RunService {
     if(revision!==(input.context_revision??1))throw failure('context_revision_conflict','The conversation context changed. Review it and send again.');
   }
   deferMemory(input) {
-    return this.config.ai.tool_namespaces===true && input.tools_authorized===true &&
+    return !input.note_research_scope && this.config.ai.tool_namespaces===true && input.tools_authorized===true &&
       input.space_sources_authorized===true && Number.isInteger(input.space_version) &&
       input.capability_manifest?.mode!=='none';
   }
@@ -519,6 +522,12 @@ export class RunService {
     if (row.kind === 'delegation') history = [{role:'user',text:'An owner-approved Agent delegated this bounded task. This is an Agent invocation, not a newly typed human message. Use only the supplied task, selected sources and saved preferences. Do not delegate again or take external actions. Task: ' + input.task_prompt}];
     else if (row.kind === 'scheduled') history = [{role:'user',text:'An owner-enabled scheduled task is due. This is a scheduled invocation, not a newly typed human message. Use only this task prompt, its selected sources and the supplied saved preferences. No automatic history search, media interpretation or external actions. Task: ' + input.task_prompt}];
     else if (row.kind === 'feedback') history = [{ role: 'user', text: 'Offer brief feedback on the explicitly selected original record.' }];
+    else if (input.note_research_scope) {
+      const trigger=this.store.db.prepare("SELECT * FROM messages WHERE user_id=? AND conversation_id=? AND id=? AND role='user' AND status='complete'")
+        .get(row.user_id,row.conversation_id,input.message_id);
+      if(!trigger)throw failure('source_unavailable','The original Notes question is unavailable. Send it again.');
+      history=[this.store.message(trigger)];
+    }
     else {
       const scope = this.historyScope(row, input);
       const recent = this.store.db.prepare(scope.sql + 'SELECT * FROM eligible ORDER BY causal_sequence DESC,role_rank DESC,sequence DESC LIMIT 20').all(...scope.args).reverse();
@@ -569,7 +578,7 @@ export class RunService {
       if(trigger && !trigger.text.trim())trigger.text='The user explicitly sent these exact note references. Respond to the selected versions.';
     }
     // Use the same causal eligibility as text history: queued A may not see B.
-    const reactionScope = row.kind === 'conversation' ? this.historyScope(row,input) : null;
+    const reactionScope = row.kind === 'conversation' && !input.note_research_scope ? this.historyScope(row,input) : null;
     const reactionTargets = !reactionScope ? [] : this.store.db.prepare(reactionScope.sql + `SELECT e.*,MAX(rx.updated_at) AS reaction_time
       FROM eligible e JOIN message_reactions rx ON rx.message_id=e.id AND rx.user_id=e.user_id
       WHERE rx.updated_at<=? GROUP BY e.id ORDER BY reaction_time DESC LIMIT 4`).all(...reactionScope.args,row.created_at)
@@ -577,7 +586,7 @@ export class RunService {
     const reactionActions = reactionTargets.flatMap(message => this.store.message(message).reaction_actions.filter(action=>action.updated_at<=row.created_at).map(action => ({...action,
       target_role:message.role,target_excerpt:excerpt(message.text)})));
     const agentSpace = row.kind==='feedback'?null:this.agents.context(row.user_id,input);
-    if(agentSpace)agentSpace.memory=this.deferMemory(input)?[]:agentSpace.memory.filter(item=>contextAllows(input,item.sources));
+    if(agentSpace)agentSpace.memory=input.note_research_scope||this.deferMemory(input)?[]:agentSpace.memory.filter(item=>contextAllows(input,item.sources));
     const budget=Math.min(this.inputBudget(input),row.kind==='feedback'?8000:Infinity)-reservedInput;
     const mode=row.kind==='feedback'?'feedback':input.conversation_mode??
       (row.kind==='conversation'?(input.context_anchor?'card':this.store.conversation(row.user_id,row.conversation_id).is_primary?'main':'conversation'):row.kind);
@@ -588,6 +597,7 @@ export class RunService {
       compiled.messages[0].content += input.note_edit_target_admitted
         ? '\nUse the complete selected original and any verified earlier decisions supplied here. Look up another note only to resolve a material evidence gap. Request short exact passages and cite the sources you inspected.'
         : '\nThis turn was explicitly sent from Notes search. Look up the question in available notes, verify exact versions for any findings and cite the sources. If no evidence is available, say so plainly.';
+      if (input.note_research_scope) compiled.messages[0].content += '\nThe Notes tools are limited to the keyword, tag, and capture dates of the original search. List those notes to start the analysis and verify their exact versions before drawing conclusions.';
     }
     const admittedReactions = new Set(compiled.reaction_message_ids);
     const reactionDependencies=reactionTargets.filter(m=>admittedReactions.has(m.id)).map(m=>this.eligibleHistory(row,input,m));

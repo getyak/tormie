@@ -171,8 +171,10 @@ export class RunTools {
     return connection===CONVERSATION_CONNECTION_ID ||
       (connection===CARD_CONNECTION_ID && CARD_TOOL_NAMES.includes(name) && name!=='tormie_collection_save');
   }
-  readsOnly() { return this.input.terminal_read_tools === true || !!this.input.note_edit_target; }
+  readsOnly() { return this.input.terminal_read_tools === true || !!this.input.note_edit_target || !!this.input.note_research_scope; }
   policy(request) {
+    if(this.input.note_research_scope && request.connection_id!==CARD_CONNECTION_ID)
+      fail(403,'tool_scope_denied','This analysis uses the active Notes search.');
     if(this.readsOnly() && !this.terminalReadAllowed(request.connection_id,request.tool))
       fail(403,'tool_scope_denied','This request permits Tormie reads only.');
     if(this.input.capability_manifest?.mode==='none')fail(403,'tools_unavailable','This Agent is configured for conversation only.');
@@ -215,7 +217,7 @@ export class RunTools {
   definitions() {
     if(this.dshReads)return this.dshReads.map(tool=>({type:'function',function:{name:tool.name,description:tool.description,parameters:tool.inputSchema}}));
     if(this.input.capability_manifest?.mode==='none')return [];
-    const workspaceTools = this.service.library?.settings(this.row.user_id).agent_read_enabled ? [libraryRecallTool] : [];
+    const workspaceTools = !this.input.note_research_scope && this.service.library?.settings(this.row.user_id).agent_read_enabled ? [libraryRecallTool] : [];
     const loadedMemory = this.state.memory_namespace_loaded && this.service.deferMemory(this.input) ? [memorySearch] : [];
     const loaded=this.state.tools.map(tool => ({type:'function',function:{name:tool.function_name,description:tool.description,parameters:tool.inputSchema}}));
     const discovery=[...workspaceTools,searchTool,...(this.service.config.ai.tool_namespaces?[loadToolNamespace]:[]),...loadedMemory];
@@ -546,6 +548,7 @@ export class RunTools {
       this.checkBudget(); this.persist(); return true;
     }
     if (name === libraryRecall.name) {
+      if(this.input.note_research_scope)fail(403,'tool_not_available','Use the Notes tools for this filtered search.');
       if (!this.service.library?.settings(this.row.user_id).agent_read_enabled) fail(403,'library_agent_access_disabled','Enable Library access in workspace settings.');
       if (this.state.requests.length >= this.maxCalls()) fail(413, 'tool_call_limit', 'This run reached its connected-tool limit.');
       const parsed = libraryRecallInput.safeParse(args);
@@ -618,7 +621,7 @@ export class RunTools {
         includes('cards') ? this.service.cardTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, namespace ? CARD_TOOL_NAMES.length : limit, this.input.card_tool_grant) || [] : [],
         includes('connected') && !this.input.builtin_tools_only && !this.readsOnly() ? this.service.connections.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) : [],
       ]),signal);
-      const history = includes('history') ? this.service.conversationTools.searchTools(this.row.user_id,this.input.agent_id,query,limit,this.input.conversation_tool_grant) : [];
+      const history = !this.input.note_research_scope && includes('history') ? this.service.conversationTools.searchTools(this.row.user_id,this.input.agent_id,query,limit,this.input.conversation_tool_grant) : [];
       const found = [...agents,...web,...history,...cards, ...(Array.isArray(connected) ? connected : [])].filter(item=>{
         if(this.readsOnly() && !this.terminalReadAllowed(item.connection_id,item.name))return false;
         if (namespace?.accepts && (typeof item.function_name !== 'string' || !namespace.accepts(item.function_name))) return false;
@@ -718,7 +721,8 @@ export class RunTools {
         : adapter
         ? adapter.invokeTool({ ...invocation, runId: this.row.id, approved: request.automatic !== true })
         : firstParty
-        ? this.service.cardTools.invokeTool({ ...invocation, frozen: this.input.card_tool_grant, runId: this.row.id, resultBudget: request.result_budget, approved: request.status === 'dispatching' && request.automatic !== true })
+        ? this.service.cardTools.invokeTool({ ...invocation, frozen: this.input.card_tool_grant, runId: this.row.id, resultBudget: request.result_budget,
+          noteResearchScope:this.input.note_research_scope, approved: request.status === 'dispatching' && request.automatic !== true })
         : this.service.connections.invokeTool(invocation),signal);
       if (signal.aborted || !this.service.current(this.row)) return;
       this.authorize(); this.policy(request);

@@ -6,6 +6,8 @@ When `GET /config.capabilities.deepseek_harness` is enabled, new built-in Tormie
 
 `POST /messages` accepts optional `note_research: true` for an explicitly sent Notes Ask AI draft. An API token must also carry `records:read`. The request keeps the conversation ID and exact supplied sources. Note retrieval uses the built-in Agent's owned-library default or the Agent's saved policy. Date scoping, card versions, consent, exclusions and collection review still apply.
 
+When `/config` advertises `capabilities.note_research_scope`, Notes Ask AI can also send `note_research_scope` with `q`, optional `tag`, `captured_from`, `captured_before` and `sort`. For this mode, send the analysis question to Tormie without separate note references, image analysis or a quoted reply. The service applies the same keyword, tag and absolute capture bounds as the Notes feed within the existing Agent grant. The analysis uses the current question and matching notes. Clients check support again before retrying a queued analysis.
+
 ## Agent connection setup and external tool reviews
 
 Service and scoped external Agents share the owned connection library. The

@@ -397,11 +397,9 @@ export class Store {
     const row = this.db.prepare('SELECT count(*) AS total, min(captured_at) AS first_captured_at FROM records WHERE user_id=? AND deleted_at IS NULL').get(user);
     return { ...row, as_of: now() };
   }
-  listRecords(user, { limit = 60, cursor = null, q = '', tag = '', match = '', captured_from, captured_before, sort = 'newest', if_revision } = {}, { agent = false, revisionEpoch } = {}) {
+  recordFeedFilter(user, { q = '', tag = '', captured_from, captured_before, sort = 'newest' } = {}, { agent = false } = {}) {
     if (!['newest', 'oldest'].includes(sort)) fail(400, 'invalid_record_order', 'Choose newest or oldest record order.');
-    const direction = sort === 'oldest' ? 'ASC' : 'DESC';
-    const comparison = sort === 'oldest' ? '>' : '<';
-    limit = Math.min(100, Math.max(1, Number(limit) || 60)); q = String(q).slice(0, 500);
+    q = String(q).slice(0, 500);
     const where = ['user_id=?', 'deleted_at IS NULL']; const args = [user];
     if (agent) where.push(this.agentSourcePredicate('records'));
     let tagScope = null;
@@ -431,6 +429,30 @@ export class Store {
     if (captureBounds.captured_from >= captureBounds.captured_before) fail(400, 'invalid_record_date', 'Choose a positive capture range.');
     const responseScope = { tag_scope: tagScope, sort_scope: sort,
       ...(captured_from || captured_before ? { capture_scope: { from: captureBounds.captured_from ?? null, before: captureBounds.captured_before ?? null } } : {}) };
+    return { where, args, q, responseScope };
+  }
+  addRecordFeedQuery(user, filter, match) {
+    const { where, args, q } = filter;
+    if (q && match === 'keywords') {
+      const text = noteFeedTextFilter(this, user, q);
+      where.push(...text.where);
+      args.push(...text.parameters);
+    } else if (q) {
+      where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR json_extract(meta,'$.transcript.text') LIKE ? ESCAPE '\\')");
+      const literal = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'; args.push(literal, literal, literal);
+    }
+    return filter;
+  }
+  noteResearchRecords(user, scope) {
+    const {where,args} = this.addRecordFeedQuery(user, this.recordFeedFilter(user, scope, {agent:true}), 'keywords');
+    return {sql:`SELECT id,version FROM records WHERE ${where.join(' AND ')}`,args};
+  }
+  listRecords(user, { limit = 60, cursor = null, match = '', sort = 'newest', if_revision, ...scope } = {}, { agent = false, revisionEpoch } = {}) {
+    const filter = this.recordFeedFilter(user, { ...scope, sort }, { agent });
+    const { where, args, q, responseScope } = filter;
+    const direction = sort === 'oldest' ? 'ASC' : 'DESC';
+    const comparison = sort === 'oldest' ? '>' : '<';
+    limit = Math.min(100, Math.max(1, Number(limit) || 60));
     let notesRevision;
     if (revisionEpoch) {
       if (if_revision !== undefined && !/^[a-f0-9]{64}$/u.test(if_revision)) fail(400, 'invalid_notes_revision', 'Use a confirmed Notes revision.');
@@ -438,11 +460,7 @@ export class Store {
       notesRevision = sha(json([revisionEpoch, user, seq, limit, q, match === 'keywords', responseScope]));
       if (!cursor && if_revision === notesRevision) return { unchanged: true, notes_revision: notesRevision, server_time: now(), ...responseScope };
     }
-    if (q && match === 'keywords') {
-      const filter = noteFeedTextFilter(this, user, q);
-      where.push(...filter.where);
-      args.push(...filter.parameters);
-    } else if (q) { where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR json_extract(meta,'$.transcript.text') LIKE ? ESCAPE '\\')"); const match = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'; args.push(match, match, match); }
+    this.addRecordFeedQuery(user, filter, match);
     const total = this.db.prepare(`SELECT count(*) AS n FROM records WHERE ${where.join(' AND ')}`).get(...args).n;
     if (cursor) {
       let position; try { position = parsed(Buffer.from(cursor, 'base64url').toString()); } catch { fail(400, 'invalid_cursor', 'Invalid record cursor.'); }

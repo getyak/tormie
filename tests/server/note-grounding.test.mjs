@@ -12,6 +12,33 @@ function fixture(t){
  const user=store.createUser('grounding@synthetic.invalid','synthetic-password').id,agents=new AgentModule(store),cardTools=new CardToolRoutes({store,agents});
  t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});return {store,user,agents,cardTools};
 }
+test('filtered Notes analysis restricts listing, stats and exact reads to the current search',async t=>{
+ const {store,user,cardTools}=fixture(t);
+ const insert=(text,tag,captured_at,id)=>store.createRecord(user,{text,tags:[tag],captured_at,...(id?{id}:{})},text);
+ const first=insert('Synthetic coastal plan','#Trips/Coast','2026-10-30T12:00:00Z');
+ const second=insert('Synthetic coastal revision','#Trips/Coast/Walk','2026-10-30T10:00:00Z','BBBBBBBB-0000-4000-8000-000000000000');
+ const tie=insert('Synthetic coastal survey','#Trips/Coast','2026-10-30T10:00:00Z','aaaaaaaa-0000-4000-8000-000000000000');
+ const outside=[insert('Synthetic coastal note with other tag','#Work','2026-10-30T09:00:00Z'),
+  insert('Synthetic prior coastal note','#Trips/Coast','2026-10-29T12:00:00Z'),
+  insert('Synthetic mountain note','#Trips/Coast','2026-10-30T09:00:00Z')];
+ const noteResearchScope={q:'coastal',tag:'#Trips/Coast',captured_from:'2026-10-30T00:00:00.000Z',
+  captured_before:'2026-10-31T00:00:00.000Z',sort:'oldest'};
+ const frozen=cardTools.save(user,'tormie',{expected_generation:0,enabled:true,
+  tools:['tormie_notes_list','tormie_notes_search','tormie_notes_read','tormie_notes_stats'],scope:{kind:'library'}},'grant');
+ const invoke=(name,args,excludedSources)=>cardTools.invokeTool({user,name,arguments:args,frozen,noteResearchScope,excludedSources});
+ const ordinary=store.listRecords(user,{...noteResearchScope,match:'keywords'}).records.map(note=>note.id);
+ assert.deepEqual(ordinary,[second.id,tie.id,first.id]);
+ const listed=await invoke('tormie_notes_list',{limit:5});
+ assert.deepEqual(listed.items.map(item=>item.ref.record_id),ordinary);
+ const narrower=await invoke('tormie_notes_list',{limit:5},[{record_id:second.id,version:1}]);
+ assert.deepEqual(narrower.items.map(item=>item.ref.record_id),[tie.id,first.id]);
+ const search=await invoke('tormie_notes_search',{query:'coastal',limit:5});
+ assert.deepEqual(new Set(search.items.map(item=>item.ref.record_id)),new Set(ordinary));
+ assert.equal((await invoke('tormie_notes_stats',{})).count,ordinary.length);
+ const exact=await invoke('tormie_notes_read',{record_id:first.id,version:1});
+ assert.match(JSON.stringify(exact),/Synthetic coastal plan/);
+ for(const note of outside)await assert.rejects(invoke('tormie_notes_read',{record_id:note.id,version:1}),error=>error.code==='card_out_of_scope');
+});
 test('a shared answer without note evidence cannot release an unsupported personal-history claim',t=>{
  const f=fixture(t),input={note_grounding:true,agent_id:'tormie',sources:[]};
  const answer=prepareGroundedReply({...f,input,text:'You always work best late at night.'});

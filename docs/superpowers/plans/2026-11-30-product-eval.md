@@ -246,3 +246,25 @@ chronological pagination, and desktop feed recovery. `npm run check` passed.
 
 Logs and checksums are archived at
 `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-10-20261130`.
+
+## Case 11 implementation
+
+- [x] Freeze the active keyword, nested tag, capture bounds, and order when opening Ask AI. Preserve the scope through rewriting and the outbox.
+- [x] Use the Notes feed predicate inside the existing Agent grant for listing, search, counts and exact reads.
+- [x] Keep inherited conversation evidence and Memory out of scoped analysis. Check support at Send and on delivery retry.
+- [x] Keep browsing available during analysis, then retain the filters, order and current reading card after the side pane closes.
+
+The baseline lost tag and date scope when it sent the question. The final
+HTTP test runs two mutually exclusive searches in the same Main conversation
+through the actual service with a synthetic model. Each request sees its own
+question and the matching notes, then returns a citation to the exact source.
+Scope remains on a rewritten question and queued delivery keeps its original
+key while waiting for service support. The note list follows SQLite's order
+at timestamp ties and omits blocked context before returning its page.
+
+The browser tests hold the analysis response while the reader scrolls through
+25 filtered notes. Closing the pane preserves the reading card, the keyword,
+the tag and date filter, and oldest-first order. The reviewed host suite passed
+123 checks. Chromium passed 40 checks, and WebKit passed four, with zero
+failures and zero skips. `npm run check` passed. Logs and checksums are archived
+at `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-11-20261130`.

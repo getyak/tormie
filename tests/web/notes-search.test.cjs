@@ -21,7 +21,7 @@ for (const width of [1440, 390]) {
     records[3].text = 'Synthetic unrelated note';
     await context.route('**/api/v1/config', route => route.fulfill({ json: {
       auth: { providers: { email: true } },
-      capabilities: { desktop_application: true, shared_workspace: true, ai: true, record_tags: true, conversation_context_management: true, focused_card_discussions: true, shared_agent_conversation: true },
+      capabilities: { desktop_application: true, shared_workspace: true, ai: true, record_tags: true, conversation_context_management: true, focused_card_discussions: true, shared_agent_conversation: true, note_research_scope: true },
     } }));
     await context.route('**/api/v1/conversation-agents', route => route.fulfill({ json: { agents: [{ id: 'tormie', name: 'Tormie', location: 'cloud', status: 'online' }] } }));
     await context.route('**/api/v1/record-work?*', route => route.fulfill({ json: { work: [] } }));
@@ -88,6 +88,10 @@ for (const width of [1440, 390]) {
     assert.equal(sent.note_research, true);
     assert.match(sent.text, /北京旅行/);
     assert.deepEqual(sent.sources, []);
+    assert.deepEqual(sent.note_research_scope, {
+      q: '帮我找一下关于北京旅行的笔记', tag: '#Trips/China',
+      captured_from: '2026-10-29T16:00:00.000Z', captured_before: '2026-10-30T16:00:00.000Z', sort: 'newest',
+    });
     await page.waitForFunction(() => {
       const input = document.querySelector('dialog[aria-label="Ask AI"] textarea');
       return input && !input.matches(':disabled');
@@ -222,4 +226,92 @@ test('Product 10 uses the ordinary note cards for text and media after applying 
   if (await search.inputValue()) await search.press('Escape');
   await cards.nth(5).waitFor();
   assert.deepEqual(await renderedIDs(), unfiltered);
+});
+
+test('Product 11 keeps the current Notes range and reading position while analysis is in flight', async t => {
+  const { page, context, records, messages } = await workspace(t, { count: 28 });
+  const tag = '#Coast', conversationID = randomUUID();
+  for (const [index, note] of records.entries()) {
+    note.text = `Synthetic coastal review ${index + 1}. ` + 'Keep the original field observation and its conditions readily available. '.repeat(4) + tag;
+    note.tags = [tag];
+  }
+  records[0].captured_at = '2026-10-29T12:00:00Z';
+  records[1].tags = ['#Work'];
+  records[2].text = 'Synthetic mountain plan ' + tag;
+  await context.route('**/api/v1/config', route => route.fulfill({ json: { auth: { providers: { email: true } }, capabilities: {
+    desktop_application: true, shared_workspace: true, record_tags: true, ai: true, conversation_context_management: true,
+    focused_card_discussions: true, shared_agent_conversation: true, note_research_scope: true,
+  } } }));
+  await context.route('**/api/v1/conversation-agents', route => route.fulfill({ json: {
+    agents: [{ id: 'tormie', name: 'Tormie', location: 'cloud', status: 'online' }],
+  } }));
+  await context.route('**/api/v1/record-work?*', route => route.fulfill({ json: { work: [] } }));
+  await context.route('**/api/v1/conversation', route => route.fulfill({ json: { conversation: { id: conversationID, is_primary: true } } }));
+  await context.route('**/api/v1/conversations/' + conversationID + '/context', route => route.fulfill({ json: { context: { revision: 1, sources: [] } } }));
+  await context.route('**/api/v1/records?*', route => {
+    const query = new URL(route.request().url()).searchParams;
+    const from = query.get('captured_from'), before = query.get('captured_before'), scope = query.get('tag'), sort = query.get('sort') || 'newest';
+    const found = records.filter(note => note.text.toLowerCase().includes(query.get('q') || '') && (!scope || note.tags.includes(scope)) &&
+      (!from || note.captured_at >= from) && (!before || note.captured_at < before));
+    found.sort((a, b) => sort === 'oldest' ? a.captured_at.localeCompare(b.captured_at) : b.captured_at.localeCompare(a.captured_at));
+    return route.fulfill({ json: { records: found, total: found.length, tag_scope: scope, capture_scope: { from, before }, sort_scope: sort, next_cursor: null } });
+  });
+  let allowReply;
+  const replyGate = new Promise(resolve => { allowReply = resolve; });
+  t.after(allowReply);
+  const answer = 'Synthetic analysis of the matching coastal notes.';
+  await context.route('**/api/v1/messages', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await replyGate;
+    const original = { ...route.request().postDataJSON(), role: 'user', created_at: '2026-10-30T12:30:00Z' };
+    const analysis = { id: randomUUID(), role: 'assistant', text: answer, created_at: '2026-10-30T12:30:01Z' };
+    messages.push(original, analysis);
+    return route.fulfill({ json: { message: original, run: { id: randomUUID(), status: 'complete', message_id: analysis.id } } });
+  });
+  await page.reload();
+  const cards = page.locator('#saved-notes [data-record]');
+  await cards.nth(27).waitFor();
+  const search = page.getByRole('searchbox', { name: 'Search Notes' });
+  await search.fill('coastal'); await search.press('Enter');
+  await page.locator('[data-record="' + records[3].id + '"] [data-record-tag]').click();
+  const title = page.getByRole('button', { name: 'Tormie, filter notes', exact: true });
+  const filters = page.getByRole('dialog', { name: 'Filter notes' });
+  await title.click(); await filters.getByRole('combobox', { name: 'Note order' }).selectOption('oldest');
+  await title.click(); await filters.getByLabel('From').fill('2026-10-30'); await filters.getByLabel('Through').fill('2026-10-30');
+  await filters.getByRole('button', { name: 'Apply', exact: true }).click();
+  await page.waitForFunction(id => document.querySelector('#saved-notes [data-record]')?.dataset.record === id &&
+    document.querySelectorAll('#saved-notes [data-record]').length === 25, records.at(-1).id);
+  const ids = await cards.evaluateAll(nodes => nodes.map(node => node.dataset.record));
+  await page.getByRole('button', { name: 'Ask AI', exact: true }).click();
+  const pane = page.getByRole('dialog', { name: 'Ask AI', exact: true });
+  const prompt = pane.getByRole('textbox', { name: 'Message', exact: true });
+  await prompt.waitFor();
+  await pane.getByRole('button', { name: 'Remove search scope' }).waitFor();
+  await prompt.fill('');
+  await prompt.fill('Summarize only these search results.');
+  const started = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/messages');
+  await pane.getByRole('button', { name: 'Send', exact: true }).click();
+  const sent = (await started).postDataJSON();
+  assert.equal(sent.text, 'Summarize only these search results.');
+  assert.deepEqual(sent.note_research_scope, { q: 'coastal', tag, sort: 'oldest',
+    captured_from: '2026-10-29T16:00:00.000Z', captured_before: '2026-10-30T16:00:00.000Z' });
+  const scroller = page.locator('[data-desktop-feed]');
+  const start = await scroller.evaluate(node => node.scrollTop);
+  await scroller.hover({ position: { x: 100, y: 400 } });
+  await page.mouse.wheel(0, 800);
+  await page.waitForFunction(previous => document.querySelector('[data-desktop-feed]').scrollTop > previous + 400, start);
+  const readingCard = () => scroller.evaluate(node => {
+    const top = node.getBoundingClientRect().top;
+    return [...node.querySelectorAll('[data-record]')].find(card => card.getBoundingClientRect().bottom > top)?.dataset.record;
+  });
+  allowReply();
+  await pane.getByText(answer, { exact: true }).waitFor();
+  const anchor = await readingCard();
+  assert.ok(anchor && anchor !== ids[0]);
+  await prompt.press('Escape');
+  await pane.waitFor({ state: 'hidden' });
+  assert.equal(await readingCard(), anchor);
+  assert.equal(await search.inputValue(), 'coastal');
+  assert.match(await page.locator('[data-note-filter-status]').textContent(), /#Coast.*2026-10-30.*Oldest first/);
+  assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => node.dataset.record)), ids);
 });

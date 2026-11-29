@@ -513,7 +513,12 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const label = node('label','Message','conversation-input-label'); const inputID = 'conversation-'+crypto.randomUUID(); label.htmlFor = inputID;
     ui.input = node('textarea'); ui.input.id = inputID; ui.input.rows = 1; ui.input.name = 'message'; ui.input.placeholder = 'Write to Tormie…';
     ui.input.setAttribute('aria-keyshortcuts','Enter Meta+Enter Control+Enter');ui.input.title='Enter to send. Shift+Enter for a new line.';
-    ui.input.addEventListener('input',()=>{if(!current()){resetForIdentity();return;}composer.text=ui.input.value;if(!composer.text.trim())delete composer.noteResearch;edited();});
+    ui.input.addEventListener('input',()=>{
+      if(!current()){resetForIdentity();return;}
+      composer.text=ui.input.value;
+      if(!composer.text.trim()&&!composer.noteResearchScope)delete composer.noteResearch;
+      edited();
+    });
     ui.input.addEventListener('compositionstart',()=>{chatKeyboard.compositionStart();updateSend();});
     ui.input.addEventListener('compositionend',event=>{chatKeyboard.compositionEnd(event);updateSend();});
     ui.input.addEventListener('keydown',chatKeyboard.keyDown);
@@ -576,6 +581,12 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   }
   function renderContexts() {
     updateSend();ui.contexts.replaceChildren();
+    if(composer.noteResearchScope){
+      const scope=composer.noteResearchScope,context=node('section',undefined,'conversation-reference');
+      context.append(node('small','Notes search'),node('span',[scope.q,scope.tag].filter(Boolean).join(' · ')),
+        button('Remove search scope',()=>{delete composer.noteResearchScope;delete composer.noteResearch;renderContexts();edited();ui.input.focus();}));
+      ui.contexts.append(context);
+    }
     if (retainedNoteDraft) ui.contexts.append(button('Resume note update draft', runAction(async () => {
       const owner = bound, token = epoch, pending = retainedNoteDraft;
       const idle = () => current(owner, token) && retainedNoteDraft === pending && !sending && !captureBusy
@@ -1021,6 +1032,17 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const owner=bound,token=epoch,recipient=agentID;const attachments=copy(capture.attachments());
     if(!hasContent(attachments))return;
     const ask=replyAvailable() && composer.saveOnlyFor!==recipient, acceptsFollowUp=continuousChat();
+    if(composer.noteResearchScope){
+      if(capability('note_research_scope')!==true){
+        announce('Update the service to analyze this Notes search. Your draft is kept.',true);return;
+      }
+      if(!ask||recipient!=='tormie'){
+        announce('Choose Tormie with replies enabled to analyze this Notes search.',true);return;
+      }
+      if(composer.references.length||composer.reply||attachments.length||ui.vision?.checked){
+        announce('Remove the additional sources or the Notes search scope before sending.',true);return;
+      }
+    }
     if (composer.noteEditTarget && (!composer.text.trim() || recipient !== 'tormie' || !ask || capability('note_edit_proposals') !== true)) {
       announce('Request a reply from Tormie with this note update, or remove the target to continue.', true); return;
     }
@@ -1049,6 +1071,8 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       }
       if(!frozen.conversationID && target?.prepareTopic){frozen.conversationID=await target.prepareTopic(retainedComposer.text);if(!current(owner,token))return;conversationID=frozen.conversationID;updateAgentIdentity();frozen.revision=target.revision;bindTools();}
       const body={id:retainedComposer.prepared.id,text:retainedComposer.text,...(retainedComposer.reply?{reply_to_message_id:retainedComposer.reply.messageID}:{}),...(retainedComposer.reply?.cardHandoff?{card_handoff:true}:{}),sources:copy(retainedComposer.references),...(frozen.conversationID&&!frozen.activateSettings?{conversation_id:frozen.conversationID,...(frozen.revision?{context_revision:frozen.revision}:{})}:{card_context:frozen.cardContext,...(frozen.revision?{context_revision:frozen.revision}:{})}),agent_id:recipient,request_ai:ask&&(hasText||retainedComposer.references.some(source=>source.purpose!=='attachment')),allow_reaction:ask&&hasText,analyze_images:frozen.vision&&hasText,...((retainedComposer.noteResearch===true||retainedComposer.noteEditTarget)&&recipient==='tormie'&&ask&&hasText?{note_research:true}:{}),...(retainedComposer.noteEditTarget?{note_edit_target:retainedComposer.noteEditTarget}:{})};
+      if(body.note_research&&retainedComposer.noteResearchScope&&!retainedComposer.noteEditTarget)
+        body.note_research_scope=copy(retainedComposer.noteResearchScope);
       if (body.request_ai && acceptsFollowUp) body.accept_while_replying = true;
       queued=await delivery.enqueueMessage({body,draftScope:target?.draftScope,media:attachments,key});if(!current(owner,token))return;
       if (body.card_context && needsDiscussionReceipt()) pendingNewDiscussion=queued.id;
@@ -1231,6 +1255,8 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     composer.reply = reply;
     composer.noteEditTarget = update ? { record_id: update.record_id, version: update.version, coordinate: update.coordinate } : copy(previousTarget);
     composer.text=body.text;composer.noteResearch=body.note_research===true;composer.references=copy(body.sources||[]);composer.prepared=null;
+    if(body.note_research_scope)composer.noteResearchScope=copy(body.note_research_scope);
+    else delete composer.noteResearchScope;
     if (update) {
       composer.references = composer.references.filter(source => source.purpose === 'attachment' || source.record_id !== previousTarget.record_id || source.version !== previousTarget.version);
       composer.references.unshift(update);
@@ -1272,24 +1298,29 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     composer.noteEditTarget = { record_id: source.record_id, version: source.version, coordinate: source.coordinate };
     composer.references = [source];
     composer.noteResearch = true;
+    delete composer.noteResearchScope;
     composer.prepared = null;
     composer.text = /\p{Script=Han}/u.test(source.quote)
       ? '根据刚找到的信息，帮我起草这条笔记的更新文字。' : 'Draft updated wording for this note based on what we just found.';
     ui.input.value = composer.text; resizeInput(); renderContexts();
     await saveDraft();
   }
-  function putSearchInDraft(query) {
+  function putSearchInDraft(search) {
     if(!current()||!opened||ui.input.disabled)return false;
     if(composer.text||composer.references.length||composer.reply||capture.attachments().length)return false;
     if(agentID!=='tormie'){
       if(!shared())return false;
       void selectAgent({id:'tormie',name:'Tormie',location:'cloud'}).catch(error=>announce(error.message,true));
     }
+    const query=typeof search==='string'?search:search.q;
     const question=/[?？]$/u.test(query)||/^(?:请|帮我|我想|找一下|查找|总结|回顾|what\b|where\b|when\b|how\b|find\b|show\b|please\b)/iu.test(query);
     const text=question?query:/\p{Script=Han}/u.test(query)?'我的笔记里有哪些内容和「'+query+'」相关？':'What do my notes say about “'+query+'”?';
     composer.noteResearch=true;
+    if(typeof search==='string')delete composer.noteResearchScope;
+    else composer.noteResearchScope=copy(search);
     ui.input.value=text;
     ui.input.dispatchEvent(new Event('input',{bubbles:true}));
+    renderContexts();
     return true;
   }
   return {open,quote,reference,refresh,dispose,putSearchInDraft,draftNoteEdit,prepareClose,recover,selectAgent,restoreFocus:citations.restoreFocus,isShowingMain:()=>!previousEditor,selectedAgent:()=>({id:agentID,name:agentName}),focusAgent:()=>ui.avatar.focus(),visibleReply:()=>current()?copy(messages.findLast(message=>message.role==='assistant')||null):null};

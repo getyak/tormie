@@ -8,7 +8,9 @@ import { flushNoteIndex, noteIndexMatch } from './note-index.mjs';
 import { cardMetadata, omitCardDetails } from './card-evidence.mjs';
 import { relatedNoteTerms } from '../apps/web/note-filter-terms.mjs';
 
+const researchFeed = Symbol('note research feed');
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
+const compareBinary = (left, right) => left === right ? 0 : left < right ? -1 : 1;
 const points = value => [...value];
 const surrogatePair = /[\uD800-\uDBFF][\uDC00-\uDFFF]/;
 function pointWidth(text, unit) {
@@ -149,6 +151,9 @@ export class CardTools {
   resolve(user, value, scope) {
     const requested = reference(value);
     if (scope.kind === 'selected' && !scope.refs.some(item => recordIdentity(item) === recordIdentity(requested))) fail(403, 'card_out_of_scope', 'This exact card version is outside the granted scope.');
+    const feed = scope[researchFeed];
+    if (feed && !this.store.db.prepare(`SELECT 1 FROM (${feed.sql}) WHERE id=? AND version=?`).get(...feed.args, requested.record_id, requested.version))
+      fail(403, 'card_out_of_scope', 'This exact note is outside the active Notes search.');
     // The checked snapshot already has owned current-row and viewing-copy
     // validation. Consume that immutable revision without reading it again.
     const { original: record, reference: checked } = this.store.readAgentSourceRevision(user, requested.record_id, requested.version);
@@ -162,8 +167,12 @@ export class CardTools {
     const resolved = referenceList(values, options).map(value => this.resolve(user, value, scope));
     return [...new Map(resolved.map(source => [identity(source.ref), source])).values()];
   }
-  execute(user, name, args = {}, { scope: rawScope, budget = 4000, key, runId, allowCollectionSave = false, signal, excludedSources = [] } = {}) {
+  execute(user, name, args = {}, { scope: rawScope, budget = 4000, key, runId, allowCollectionSave = false, signal, excludedSources = [], noteResearchScope } = {}) {
     const scope = this.scope(rawScope);
+    if (noteResearchScope) {
+      scope.noteResearchScope = noteResearchScope;
+      scope[researchFeed] = this.store.noteResearchRecords(user, noteResearchScope);
+    }
     if (allowCollectionSave === true) scope.allowCollectionSave = true;
     if (!CARD_TOOL_NAMES.includes(name)) fail(404, 'unknown_card_tool', 'Unknown card tool.');
     if (!plain(args) || bytes(args) > 64000) fail(400, 'invalid_card_arguments', 'Use bounded card-tool arguments.');
@@ -181,7 +190,8 @@ export class CardTools {
       case 'tormie_collection_save': result = this.save(user, args, scope, budget, key, runId); break;
       case 'tormie_notes_list': {
         if(Object.keys(args).some(key=>!['filters','limit','cursor'].includes(key)))fail(400,'invalid_card_arguments','Listing accepts only filters, limit and cursor.');
-        result=this.query(user,{...args,query:''},scope,budget);break;
+        const sort=scope[researchFeed]&&scope.noteResearchScope.sort==='oldest'?'captured_asc':'captured_desc';
+        result=this.query(user,{...args,query:'',sort},scope,budget,{excludedSources});break;
       }
       case 'tormie_notes_stats': result = this.stats(user,args,scope,excludedSources); break;
       case 'tormie_eval': return this.evaluate(user,args,scope,budget,signal);
@@ -217,6 +227,11 @@ export class CardTools {
     if(scope.kind==='selected'){
       where.push(scope.refs.length?'('+scope.refs.map(ref=>{parameters.push(ref.record_id,ref.version);return '(v.record_id=? AND v.version=?)';}).join(' OR ')+')':'0');
     }else where.push('v.version=r.version');
+    const feed = scope[researchFeed];
+    if (feed) {
+      where.push(`v.version=r.version AND r.id IN (SELECT id FROM (${feed.sql}))`);
+      parameters.push(...feed.args);
+    }
     // Only metadata from the authorized exact revision participates. A later
     // edit cannot reveal new tags/kind/dates through a selected old version.
     const sql=`SELECT r.id,v.version,json_extract(v.snapshot,'$.tags') AS tags,json_extract(v.snapshot,'$.kind') AS kind,${[...fields].map(field=>`json_extract(v.snapshot,'$.${field}') AS ${field}`).join(',')} FROM records r JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id WHERE ${where.join(' AND ')}`;
@@ -252,6 +267,11 @@ export class CardTools {
     for (const ref of hidden) {
       selected += ' AND NOT (v.record_id=? AND v.version=?)';
       parameters.push(ref.record_id, ref.version);
+    }
+    const feed = scope[researchFeed];
+    if (feed) {
+      selected += ` AND v.version=r.version AND r.id IN (SELECT id FROM (${feed.sql}))`;
+      parameters.push(...feed.args);
     }
     // Every selectable field comes from the frozen revision, never the current
     // text/tags of a selected historical card.
@@ -319,7 +339,12 @@ export class CardTools {
     const base = `WITH eligible AS (${eligible.sql}) SELECT * FROM eligible`;
     const condition = where.length ? ' WHERE ' + where.join(' AND ') : '';
     const filteredCount = this.store.db.prepare(`SELECT count(*) AS count FROM (${base}${condition})`).get(...parameters).count;
-    const compare = (a, b) => (sort === 'relevance' ? b.score - a.score : 0) || (sort === 'captured_asc' ? a.captured_at.localeCompare(b.captured_at) : b.captured_at.localeCompare(a.captured_at)) || b.id.localeCompare(a.id) || b.version - a.version;
+    const compareIDs = scope[researchFeed]
+      ? (a, b) => sort === 'captured_asc' ? compareBinary(a.id,b.id) : compareBinary(b.id,a.id)
+      : (a, b) => b.id.localeCompare(a.id);
+    const compare = (a, b) => (sort === 'relevance' ? b.score - a.score : 0) ||
+      (sort === 'captured_asc' ? a.captured_at.localeCompare(b.captured_at) : b.captured_at.localeCompare(a.captured_at)) ||
+      compareIDs(a,b) || b.version - a.version;
     // Rank coordinates only. Cache current-library results briefly and key them
     // by the existing record/exclusion change sequence and complete grant.
     const cache = this.searchCache;
