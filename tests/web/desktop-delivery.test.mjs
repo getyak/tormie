@@ -206,6 +206,35 @@ test('a scoped Notes draft waits for the service capability and retries with the
  assert.deepEqual(await delivery.list(),[]);
 });
 
+test('PRODUCT-14 queued saved card evidence waits for support and preserves its exact request',async t=>{
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
+ let queue;
+ const capabilities={};
+ const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{read:async()=>structuredClone(queue),
+  save:async(_,value)=>{queue=structuredClone(value);}}});
+ const sent=[];
+ const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{body,idempotencyKey}={})=>{
+  if(path==='/config')return {capabilities};
+  assert.equal(path,'/messages');sent.push({body,idempotencyKey});
+  return {message:{...body,user_id:identity.userId}};
+ }});
+ t.after(()=>delivery.dispose());
+ const item=await delivery.enqueueMessage({body:{text:'Review this saved note.',conversation_id:crypto.randomUUID(),
+  agent_id:'tormie',request_ai:true,analyze_card_images:true,include_card_text_layers:true}});
+ const frozen=(await delivery.list()).find(value=>value.id===item.id).body;
+ await delivery.flush();
+ assert.deepEqual(sent,[]);
+ capabilities.card_vision=true;
+ await delivery.retry(item.id);await delivery.flush();
+ assert.deepEqual(sent,[]);
+ capabilities.card_text_layers=true;
+ await delivery.retry(item.id);await delivery.flush();
+ assert.equal(sent.length,1);
+ assert.equal(sent[0].idempotencyKey,item.key);
+ assert.deepEqual(sent[0].body,frozen);
+ assert.deepEqual(await delivery.list(),[]);
+});
+
 test('selected feedback keeps post-ASR version and independent receipts through restart',async t=>{
  const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1},values=new Map(),calls=[],agents=[crypto.randomUUID(),crypto.randomUUID()];
  const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{read:async key=>structuredClone(values.get(key)||null),save:async(key,value)=>values.set(key,structuredClone(value)),remove:async key=>values.delete(key)}});

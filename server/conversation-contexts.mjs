@@ -2,6 +2,7 @@ import {configurationHash} from './agent-space.mjs';
 import {installContextSchema} from './conversation-context-schema.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,validateID} from './store.mjs';
+import {recordTextLayer} from './record-text.mjs';
 
 const active = "('pending','running','awaiting_approval','waiting_for_agent')";
 const now = () => new Date().toISOString();
@@ -80,6 +81,17 @@ export class ConversationContexts {
   if(ref.coordinate && ref.coordinate!==source.coordinate) fail(400,'invalid_card_context','The selected source coordinate is unavailable.');
   if(ref.source_hash!=null&&ref.source_hash!==source.source_hash)fail(409,'source_version_conflict','The saved source hash differs. Review its exact version.');
   return source;
+ }
+ companionTextSource(user,anchor) {
+  const {record_id,version,coordinate}=anchor;
+  const {original}=this.store.readAgentSourceRevision(user,record_id,version);
+  const primary=recordTextLayer(original);
+  const transcript=original.meta?.transcript;
+  if(coordinate==='original_text' && transcript?.derived===true && typeof transcript.text==='string')
+   return {record_id,version,coordinate:'derived_transcript'};
+  if(coordinate==='derived_transcript' && primary.coordinate==='original_text')
+   return {record_id,version,coordinate:'original_text'};
+  return null;
  }
  create(user,agent,kind,title,anchor=null,sources=null,space=null,branch=false) {
   const id=randomUUID();
@@ -255,7 +267,7 @@ export class ConversationContexts {
   this.store.event(user,'conversation',conversation.id,this.get(user,conversation.id));
   return this.settings(user,conversation);
  }
- sendSources(user,conversation,sources=[]) {
+ sendSources(user,conversation,sources=[],{includeAnchorLayers=false}={}) {
   if(conversation.kind==='feedback') fail(400,'feedback_context','Open a card discussion to send a message.');
   if(!Array.isArray(sources)||sources.length>20)fail(400,'invalid_sources','Use at most 20 source references.');
   const explicit=sources.map(ref=>{
@@ -266,7 +278,16 @@ export class ConversationContexts {
   if(explicit.some(source=>state.excluded_sources.some(ref=>sameSource(source,ref))))
    fail(409,'source_excluded','Add the removed source back to the context before sending.');
   const required=[...(state.anchor?[state.anchor]:[]),...state.sources];
-  return [...required,...explicit.filter(source=>!required.some(item=>sameSource(item,source) && (item.purpose||'reference')===source.purpose && (item.quote===undefined || item.quote===source.quote)))];
+  const selected=[...required,...explicit.filter(source=>!required.some(item=>sameSource(item,source) && (item.purpose||'reference')===source.purpose && (item.quote===undefined || item.quote===source.quote)))];
+  if(includeAnchorLayers){
+   if(!state.anchor)fail(400,'invalid_card_text_layers','Choose a saved card with two text layers.');
+   const reference=this.companionTextSource(user,state.anchor);
+   if(!reference)fail(400,'invalid_card_text_layers','Choose a saved card with two text layers.');
+   if(state.excluded_sources.some(source=>sameSource(source,reference)))
+    fail(409,'source_excluded','Add the removed source back to the context before sending.');
+   if(!selected.some(source=>sameSource(source,reference)))selected.push(reference);
+  }
+  return selected;
  }
  patch(user,id,input) {
   const value=this.get(user,id);

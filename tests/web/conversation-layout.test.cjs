@@ -7,11 +7,15 @@ const {tmpdir}=require('node:os');
 const {randomUUID}=require('node:crypto');
 const {chromium,webkit}=require('playwright');
 
-async function fixture(t,engine,{enableAI=false}={}){
+async function fixture(t,engine,{enableAI=false,provider}={}){
  const [{createApplication},{configuration},{createPreviewServer,closePreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
  const directory=await mkdtemp(join(tmpdir(),'conversation-layout-'));
- const app=createApplication({config:configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'})});
+ const config=configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'});
+ if(provider)Object.assign(config.ai,{enabled:true,vision:true,key:'synthetic-key',model:'synthetic',
+  base_url:'https://provider.invalid/v1',timeout_ms:5000});
+ const app=createApplication({config,fetchImpl:provider});
  const user=app.store.createUser('conversation-qa@example.invalid','synthetic-password');
+ if(provider)(await import('../helpers/privacy.mjs')).grantSyntheticProcessing(app,user.id);
  const guide=app.onboarding.get(user.id);app.onboarding.save(user.id,{expected_version:guide.version,status:'skipped',step:'finish'},randomUUID());
  app.store.createRecord(user.id,{text:'Synthetic note for a separate discussion'},randomUUID());
  const server=createPreviewServer({application:app});await new Promise(r=>server.listen(0,'127.0.0.1',r));
@@ -37,6 +41,76 @@ async function openAgent(page){
  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));
 }
 for(const engine of [chromium,webkit]){
+ test(`${engine.name()}: PRODUCT-14 photo insight sends the exact saved image only with opt-in`,async t=>{
+  const bodies=[];
+  const provider=async(_url,{body})=>{
+   const input=JSON.parse(body);bodies.push(input);
+   const hasPhoto=input.messages.some(message=>Array.isArray(message.content)&&message.content.some(part=>part.type==='image_url'));
+   return Response.json({choices:[{message:{content:hasPhoto?'Synthetic reply with inspected photo.':'Synthetic reply using the caption.'}}]});
+  };
+  const {page,app,user,origin}=await fixture(t,engine,{provider});
+  const {default:sharp}=await import('sharp');
+  const png=await sharp({create:{width:16,height:16,channels:3,background:'#d83218'}}).png().toBuffer();
+  const upload=await page.request.post(origin+'/api/v1/assets',{data:png,
+   headers:{'Content-Type':'image/png','X-Filename':'synthetic-photo.png','X-Tormie-User-ID':user.id}});
+  assert.equal(upload.status(),201,await upload.text());
+  const {asset}=await upload.json();
+  const note=app.store.createRecord(user.id,{kind:'image',text:'Synthetic photo experiment.',
+   assets:[{id:asset.id}]},randomUUID());
+  await page.locator('[data-record="'+note.id+'"]').hover();
+  await page.locator('[data-desktop-discuss="'+note.id+'"]').click();
+  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+  await pane.getByRole('heading',{name:'Discuss note',exact:true}).waitFor();
+  const consent=pane.getByRole('checkbox',{name:'Include images from this note',exact:true});
+  const message=pane.getByRole('textbox',{name:'Message',exact:true});
+  const send=pane.getByRole('button',{name:'Send',exact:true});
+  assert.equal(await consent.isChecked(),false);
+  await message.fill('Review this experiment from the caption.');
+  await send.click();
+  await pane.getByText('Synthetic reply using the caption.',{exact:true}).waitFor();
+  await message.fill('Analyze the selected photo.');
+  await consent.check();
+  const sent=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/messages');
+  await send.click();
+  const wire=(await sent).postDataJSON();
+  assert.equal(wire.analyze_card_images,true);
+  assert.equal(wire.analyze_images,false);
+  await pane.getByText('Synthetic reply with inspected photo.',{exact:true}).waitFor();
+  assert.equal(await consent.isChecked(),false);
+  assert.equal(bodies.length,2);
+  const photoParts=bodies[1].messages.flatMap(message=>Array.isArray(message.content)?message.content:[]);
+  assert.deepEqual(photoParts.filter(part=>part.type==='image_url').map(part=>part.image_url.url),
+   ['data:image/png;base64,'+png.toString('base64')]);
+  assert.ok(JSON.stringify(bodies[1]).includes(note.id));
+ });
+ test(`${engine.name()}: PRODUCT-14 the saved caption and transcript are distinct opt-in sources`,async t=>{
+  const bodies=[];
+  const provider=async(_url,{body})=>{
+   bodies.push(JSON.parse(body));
+   return Response.json({choices:[{message:{content:'Synthetic insight on the saved recording.'}}]});
+  };
+  const {page,app,user}=await fixture(t,engine,{provider});
+  const caption='Synthetic caption for a saved recording.';
+  const transcript='Synthetic transcript recommends two weeks of observation.';
+  const note=app.store.createRecord(user.id,{kind:'audio',text:caption,
+   meta:{text_layer:'original_text',transcript:{derived:true,text:transcript}}},randomUUID());
+  await page.locator('[data-record="'+note.id+'"]').hover();
+  await page.locator('[data-desktop-discuss="'+note.id+'"]').click();
+  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+  await pane.getByRole('heading',{name:'Discuss note',exact:true}).waitFor();
+  const consent=pane.getByRole('checkbox',{name:'Include both the saved caption and transcript',exact:true});
+  assert.equal(await consent.isChecked(),false);
+  await consent.check();
+  await pane.getByRole('textbox',{name:'Message',exact:true}).fill('Review the complete synthetic recording context.');
+  const sent=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/messages');
+  await pane.getByRole('button',{name:'Send',exact:true}).click();
+  assert.equal((await sent).postDataJSON().include_card_text_layers,true);
+  await pane.getByText('Synthetic insight on the saved recording.',{exact:true}).waitFor();
+  assert.equal(await consent.isChecked(),false);
+  assert.equal(bodies.length,1);
+  const prompt=JSON.stringify(bodies[0].messages);
+  assert.ok(prompt.includes(caption)&&prompt.includes(transcript));
+ });
  test(`${engine.name()}: a note discussion keeps Notes selected and its editor mounted`,async t=>{
   const {page,capture}=await fixture(t,engine);await capture.fill('Synthetic note before card discussion');
   const card=page.locator('[data-record]').first();

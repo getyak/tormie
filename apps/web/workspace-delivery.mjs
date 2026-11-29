@@ -127,7 +127,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
   async function enqueue(kind, input = {}) {
     const bound = identity(); ensure(bound);
     const given = input.body || input;
-    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','card_handoff','conversation_id','card_context','context_revision','agent_id','request_ai','accept_while_replying','allow_reaction','analyze_images','note_research','note_research_scope','note_edit_target'];
+    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','card_handoff','conversation_id','card_context','context_revision','agent_id','request_ai','accept_while_replying','allow_reaction','analyze_images','analyze_card_images','include_card_text_layers','note_research','note_research_scope','note_edit_target'];
     const body = Object.fromEntries(allowed.filter(name => given[name] !== undefined).map(name => [name, copy(given[name])]));
     body.id = given.id || input.id || uuid(); body.text ??= '';
     if (!UUID.test(body.id) || typeof body.text !== 'string') throw fail('delivery_input', 'This save needs original text and a valid identity.');
@@ -152,10 +152,10 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       // user sentence, model request or image understanding permission.
       if (!body.text.trim()) {
         if(!body.sources.some(source=>source.purpose!=='attachment'))body.request_ai=false;
-        body.analyze_images=false;body.allow_reaction=false;
+        body.analyze_images=false;delete body.analyze_card_images;delete body.include_card_text_layers;body.allow_reaction=false;
       }
       body.request_ai ??= false;
-      if (!body.request_ai) delete body.accept_while_replying;
+      if (!body.request_ai) {delete body.accept_while_replying;delete body.analyze_card_images;delete body.include_card_text_layers;}
     }
     const feedbackAgents=kind==='record'&&Array.isArray(input.feedbackAgents)?[...new Set(input.feedbackAgents)]:[];
     if(feedbackAgents.length>8||feedbackAgents.some(id=>id!=='tormie'&&!UUID.test(id)))throw fail('delivery_agent','Choose at most eight valid Agents.');
@@ -198,7 +198,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
   }
   async function deliver(bound, controller, initial) {
     let item = initial;
-    if (item.body.reply_to_message_id || item.body.note_edit_target || item.body.note_research_scope) {
+    if (item.body.reply_to_message_id || item.body.note_edit_target || item.body.note_research_scope || item.body.analyze_card_images || item.body.include_card_text_layers) {
       // A frozen offline item can outlive the service version that admitted
       // its draft. Check before uploading any originals or sending the words.
       const config=await call(bound,controller,'/config',{});
@@ -209,6 +209,10 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
         throw fail('note_edit_unsupported', 'This service cannot request a note update. Your draft is kept.');
       if (item.body.note_research_scope && config?.capabilities?.note_research_scope !== true)
         throw fail('note_research_scope_unsupported', 'Update the service to analyze this Notes search. Your draft is kept.');
+      if (item.body.analyze_card_images && config?.capabilities?.card_vision !== true)
+        throw fail('card_vision_unsupported', 'Use a vision-capable service to inspect these saved card images. Your draft is kept.');
+      if (item.body.include_card_text_layers && config?.capabilities?.card_text_layers !== true)
+        throw fail('card_text_layers_unsupported', 'Update the service to include both saved text layers. Your draft is kept.');
     }
     for (const original of item.media) {
       if (!original.asset) {

@@ -12,6 +12,7 @@ const size = messages => Buffer.byteLength(JSON.stringify(messages), 'utf8') + m
 const bounded = (text, bytes) => { let value = String(text); while (Buffer.byteLength(value, 'utf8') > bytes) value = value.slice(0, Math.floor(value.length * 0.85)); return value; };
 const quoteShare = (budget, count) => Math.floor(budget / Math.max(4, count * 2));
 const noteLookupHeadroom = 4096;
+const sameAnchorVersion = (source, anchor) => anchor && source.record_id === anchor.record_id && source.version === anchor.version;
 
 export function compileContext(options) {
   const { sources = [], budget = 36000, noteEditTarget: target } = options;
@@ -27,28 +28,42 @@ export function compileContext(options) {
       catch (error) { if (error.code !== 'context_too_large') throw error; }
     }
   }
+  if (options.mode === 'card' && options.anchor) {
+    const lengths = sources.filter(source => sameAnchorVersion(source, options.anchor)).map(source => Buffer.byteLength(source.quote || ''));
+    if (lengths.some(length => length > quoteShare(budget, sources.length)) && lengths.reduce((sum,length) => sum+length,0) < budget) {
+      try {
+        const expanded = compileWithinBudget(options, undefined, true);
+        if (options.toolDiscovery !== 'dsh' || dshContextWireBytes(expanded.messages) <= budget) return expanded;
+      }
+      catch (error) { if (error.code !== 'context_too_large') throw error; }
+    }
+  }
   return compileWithinBudget(options);
 }
 
 // Byte-based upper bounds are deliberately conservative across Latin/CJK/emoji tokenization.
-function compileWithinBudget({ messages = [], sources = [], budget = 36000, brief = false, referencedFeedback = null, priorSummary = null, imageRecordIDs = [], agentSpace = null, reactionActions = null, onboardingContext = null, toolsAvailable = false, toolDiscovery = 'search', knowledgeTools = false, noteGrounded = false, noteEditTarget = null, responderID = 'tormie', currentMessageID = null, mode = brief ? 'feedback' : 'conversation', anchor = null }, fullTarget) {
+function compileWithinBudget({ messages = [], sources = [], budget = 36000, brief = false, referencedFeedback = null, priorSummary = null, imageReferences = [], agentSpace = null, reactionActions = null, onboardingContext = null, toolsAvailable = false, toolDiscovery = 'search', knowledgeTools = false, noteGrounded = false, noteEditTarget = null, responderID = 'tormie', currentMessageID = null, mode = brief ? 'feedback' : 'conversation', anchor = null, anchorMetadata = null }, fullTarget, fullAnchor = false) {
   if (!Number.isInteger(budget) || budget < 2000) fail(400, 'context_budget', 'Context budget is too small.');
   // A scheduled answer can share the triggering user's causal sequence.
   // Put the exact user turn last so model admission and later trimming retain it.
   const trigger=messages.findIndex(message=>message.role==='user'&&message.id===currentMessageID);
   if(trigger>=0 && trigger!==messages.length-1)
     messages=[...messages.slice(0,trigger),...messages.slice(trigger+1),messages[trigger]];
-  const projectSource = (source, count, full = false) => ({ record_id: source.record_id, version: source.version,
+  const projectSource = (source, count, full = false) => {
+    const quote = full ? source.quote : bounded(source.quote, quoteShare(budget, count));
+    return { record_id: source.record_id, version: source.version,
     coordinate: source.coordinate === 'derived_transcript' ? 'derived_transcript' : 'original_text',
-    ...(source.kind && source.kind !== 'text' ? { kind: source.kind, media_content: imageRecordIDs.includes(source.record_id) ? 'This current photo is provided as actual user image content. Other media are unavailable unless explicitly supplied.' : 'Original media bytes/pixels are not available. Only the supplied text or derived transcript may be read.' } : {}),
-    quote: full ? source.quote : bounded(source.quote, quoteShare(budget, count)) });
-  const selected = sources.map(source => projectSource(source, sources.length, source === fullTarget));
+    ...(source.kind && source.kind !== 'text' ? { kind: source.kind, media_content: imageReferences.some(reference=>sameAnchorVersion(source, reference)) ? 'This current photo is provided as actual user image content. Other media are unavailable unless explicitly supplied.' : 'Original media bytes/pixels are not available. Only the supplied text or derived transcript may be read.' } : {}),
+    ...(quote !== source.quote && sameAnchorVersion(source, anchor) ? { quote_truncated: true } : {}),
+    quote };
+  };
+  const selected = sources.map(source => projectSource(source, sources.length, source === fullTarget || fullAnchor && sameAnchorVersion(source, anchor)));
   const noteEditAdmitted = selected.some((source, index) => sameNoteEditTarget(noteEditTarget, source)
     && source.quote === sources[index].quote && Buffer.byteLength(source.quote) === noteEditTarget.quote_bytes
     && (!noteEditTarget.source_hash || sources[index].source_hash === noteEditTarget.source_hash));
   const anchorIndex=mode==='card'&&anchor?selected.findIndex(source=>source.record_id===anchor.record_id &&
     source.version===anchor.version && source.coordinate===anchor.coordinate):-1;
-  const anchored = anchorIndex<0?null:selected[anchorIndex];
+  const anchored = anchorIndex<0?null:{...selected[anchorIndex],...anchorMetadata};
   const space=agentSpace && (agentSpace.version>0||agentSpace.memory?.length) ? compileSpaceContext(agentSpace, Math.min(6000, Math.floor(budget * (budget<4000?0.12:0.18)))) : null;
   const citeSources=!brief && (noteGrounded || selected.length > 0 || messages.slice(-20).some(message=>messageCitationSources(message).length) || space?.memory_sources?.length > 0);
   const modeInstructions = {

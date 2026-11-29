@@ -148,3 +148,138 @@ for(const kind of ['text','image','audio']){
   }
  });
 }
+
+for(const kind of ['text','image','audio']){
+ test('PRODUCT-14 card insight sees the selected '+kind+' version and all available layers',async t=>{
+  const modelInputs=[];
+  const answers={image:'The first image is red and the second is blue.',
+   audio:'Synthetic transcript: require a two-week trial with 12 participants.',
+   text:'The idea needs a clear rollback criterion.'};
+  const f=await fixture(t,{fetchImpl:async(_url,init)=>{
+   const input=JSON.parse(init.body);
+   modelInputs.push(input);
+   if(kind==='image'){
+    const encoded=input.messages.flatMap(message=>Array.isArray(message.content)?message.content:[])
+     .filter(part=>part.type==='image_url').map(part=>part.image_url.url.split(',')[1]);
+    const pixels=await Promise.all(encoded.map(data=>sharp(Buffer.from(data,'base64')).raw().toBuffer()));
+    const colors=pixels.map(pixel=>pixel[0]>pixel[2]?'red':'blue');
+    return say(colors.length===2?'The first image is '+colors[0]+' and the second is '+colors[1]+'.':'The selected photos are missing.');
+   }
+   const data=JSON.stringify(input.messages);
+   const hasDetail=kind==='audio'?data.includes('two-week trial with 12 participants'):data.includes('SYNTHETIC FINAL CRITERION');
+   return say(hasDetail?answers[kind]:'The selected evidence is incomplete.');
+  }});
+  const adjacent=f.app.store.createRecord(f.owner,{text:'SYNTHETIC ADJACENT CARD'},'adjacent');
+  const unrelated=f.app.store.createMessage(f.owner,{text:'SYNTHETIC MAIN HISTORY',
+   sources:[{record_id:adjacent.id,version:1}]},'main-history');
+  const capturedAt='2026-11-25T12:00:00.000Z';
+  const original='Synthetic idea: roll this out to all users before checking the failure rate.'+
+   (kind==='text'?' Development details remain relevant.'.repeat(280)+' SYNTHETIC FINAL CRITERION.':'');
+  const transcript='Synthetic transcript: require a two-week trial with 12 participants.';
+  const recordInput={kind,text:original,captured_at:capturedAt,tags:['Trial/Planning']};
+  let imageURLs=[];
+  if(kind==='audio')recordInput.meta={text_layer:'original_text',transcript:{derived:true,text:transcript}};
+  if(kind==='image'){
+   recordInput.assets=[];
+   for(const [index,color] of ['#ff0000','#1555ff'].entries()){
+    const pixels=await sharp({create:{width:18,height:12,channels:3,background:color}}).png().toBuffer();
+    const upload=await f.post('/assets',pixels,{'Content-Type':'image/png','X-Filename':'synthetic-'+index+'.png'});
+    assert.equal(upload.status,201);
+    recordInput.assets.push({id:upload.asset.id});
+    imageURLs.push('data:image/png;base64,'+pixels.toString('base64'));
+   }
+  }
+  const record=f.app.store.createRecord(f.owner,recordInput,'chosen');
+  const changed=await f.request('/records/'+record.id,{method:'PATCH',body:{
+   expected_version:1,text:'SYNTHETIC NEWER VERSION',tags:['Unrelated/Latest'],
+   ...(kind==='image'?{remove_image_asset_ids:[recordInput.assets[0].id]}:{})
+  }});
+  assert.equal(changed.status,200,JSON.stringify(changed.error));
+  const question='分析一下这个想法有哪些问题';
+  if(kind==='audio'){
+   const legacy=await f.post('/messages',{text:'Analyze the selected caption.',
+    card_context:{record_id:record.id,version:1,coordinate:'original_text'}});
+   assert.equal(legacy.status,201);
+   assert.deepEqual(legacy.message.sources.map(source=>source.coordinate),['original_text']);
+   assert.equal((await f.waitForRun(legacy.run.id)).status,'complete');
+   assert.equal(JSON.stringify(modelInputs).includes(transcript),false);
+   modelInputs.length=0;
+  }
+  const sent=await f.post('/messages',{text:question,card_context:{record_id:record.id,version:1},
+   analyze_card_images:kind==='image',include_card_text_layers:kind==='audio'});
+  assert.equal(sent.status,201,JSON.stringify(sent.error));
+  assert.notEqual(sent.conversation.id,unrelated.conversation_id);
+  assert.deepEqual(sent.conversation.anchor,{record_id:record.id,version:1,coordinate:'original_text'});
+  const run=await f.waitForRun(sent.run.id);
+  assert.equal(run.status,'complete',JSON.stringify(run.error));
+  assert.equal(modelInputs.length,1);
+  const [input]=modelInputs;
+  const text=JSON.stringify(input);
+  assert.doesNotMatch(text,/SYNTHETIC ADJACENT CARD|SYNTHETIC MAIN HISTORY|SYNTHETIC NEWER VERSION|Unrelated\/Latest/);
+  const anchored=input.messages.find(message=>typeof message.content==='string'&&message.content.startsWith('Discussion anchor ('));
+  const evidence=JSON.parse(anchored.content.split('\n')[1]);
+  assert.equal(evidence.record_id,record.id);
+  assert.equal(evidence.version,1);
+  assert.equal(evidence.kind,kind);
+  assert.equal(evidence.captured_at,capturedAt);
+  assert.deepEqual(evidence.tags,record.tags);
+  assert.ok(evidence.quote===original,'the complete selected original fits the provider window');
+  if(kind==='audio'){
+   assert.ok(text.includes(transcript));
+   assert.ok(sent.message.sources.some(source=>source.coordinate==='derived_transcript'&&source.quote===transcript));
+  }
+  if(kind==='image'){
+   assert.equal(run.metrics.vision_images,2);
+   const images=input.messages.flatMap(message=>Array.isArray(message.content)?message.content:[])
+    .filter(part=>part.type==='image_url').map(part=>part.image_url.url);
+   assert.deepEqual(images,imageURLs);
+  }
+  assert.equal(run.partial_text,answers[kind]);
+  if(kind==='audio'){
+   const followUp=await f.post('/messages',{text:'Comment on only the caption.',
+    conversation_id:sent.conversation.id});
+   assert.equal(followUp.status,201,JSON.stringify(followUp.error));
+   assert.equal((await f.waitForRun(followUp.run.id)).status,'complete');
+   assert.equal(modelInputs.length,2);
+   assert.equal(JSON.stringify(modelInputs[1]).includes(transcript),false,
+    'a later caption-only request cannot inherit the prior transcript or the reply that quoted it');
+  }
+ });
+}
+
+test('PRODUCT-14 a caption near the context limit leaves room for the selected photo',async t=>{
+ let input;
+ const f=await fixture(t,{fetchImpl:async(_url,init)=>{
+  input=JSON.parse(init.body);
+  return say('The image and the available part of the caption support a limited trial.');
+ }});
+ const photo=await sharp({create:{width:16,height:16,channels:3,background:'#b23210'}}).png().toBuffer();
+ const upload=await f.post('/assets',photo,{'Content-Type':'image/png','X-Filename':'synthetic-capped.png'});
+ assert.equal(upload.status,201);
+ const createCard=text=>f.app.store.createRecord(f.owner,{kind:'image',text,assets:[{id:upload.asset.id}]},randomUUID());
+ const ask=(record,analyze_card_images)=>f.post('/messages',{text:'Review the evidence of this experiment.',
+  card_context:{record_id:record.id,version:1,force_new_conversation:analyze_card_images},analyze_card_images},
+  {'X-Tormie-Chat-Tools':'0'});
+ const anchorEvidence=()=>JSON.parse(input.messages.find(message=>typeof message.content==='string'&&
+  message.content.startsWith('Discussion anchor (')).content.split('\n')[1]);
+ const sample=createCard('Synthetic caption.');
+ const sampleSent=await ask(sample,false);
+ assert.equal(sampleSent.status,201);
+ const sampleRun=await f.waitForRun(sampleSent.run.id);
+ assert.equal(sampleRun.status,'complete');
+ const framing=sampleRun.metrics.context_input_bytes-Buffer.byteLength(sample.text);
+ const record=createCard('x'.repeat(f.app.config.ai.input_budget-framing-600));
+ const textOnly=await ask(record,false);
+ assert.equal(textOnly.status,201);
+ assert.equal((await f.waitForRun(textOnly.run.id)).status,'complete');
+ assert.ok(anchorEvidence().quote===record.text,'the complete caption fits when images are absent');
+ const sent=await ask(record,true);
+ assert.equal(sent.status,201);
+ const run=await f.waitForRun(sent.run.id);
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ const evidence=anchorEvidence();
+ assert.equal(evidence.quote_truncated,true);
+ assert.ok(evidence.quote.length>0&&evidence.quote.length<record.text.length);
+ assert.equal(run.metrics.vision_images,1);
+ assert.ok(run.metrics.context_input_bytes<=f.app.config.ai.input_budget);
+});

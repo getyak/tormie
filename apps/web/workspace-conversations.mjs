@@ -927,6 +927,11 @@ export function createConversationWorkspace(options) {
         target.sourceUnavailable=true;tools.append(element('p','The discussion source is unavailable.'));
       }else{
         if(target.cardContext&&!target.cardContext.coordinate)target.cardContext.coordinate=coordinate(snap);
+        target.anchorImageCount=snap.assets?.filter(asset=>asset.mime_type?.startsWith('image/')).length||0;
+        target.anchorHasTwoTextLayers=['original_text','derived_transcript'].every(layer=>{
+          const value=layerText(snap,layer);
+          return typeof value==='string' && value.trim().length>0;
+        });
         const wording=layerText(snap,ref.coordinate);
         discussionSource={...ref,preview:wording?.trim().slice(0,320)};
         const source=button('View source',()=>sourceView(ref));

@@ -313,3 +313,27 @@ enforcement and provider request formatting with scripted model responses.
 The final reviewed suite passed 145 checks with zero failures or skips, and
 `npm run check` passed. Logs and checksums are archived at
 `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-13-20261130`.
+
+## Case 14 implementation
+
+- [x] Send the exact saved card ID, version, capture time, tags, text and
+  available explicitly selected media. Keep other card and Main history out.
+- [x] Analyze the saved photos with separate consent for the anchored version.
+  Reserve picture context before deciding if the full caption fits.
+- [x] Select both saved text layers explicitly. Verify that a later caption-only
+  request also excludes a prior reply that repeated the transcript.
+- [x] Check the same card entry, saved-image permission, and transcript choice
+  in Chromium and WebKit. Preserve pending intent on older services.
+
+The loopback tests edit the note before selecting its earlier version. Text
+uses the exact long original when it fits. Voice can use the caption and
+transcript as separate evidence. Two saved photos, including one removed in a
+newer revision, reach the model as the exact selected images. The synthetic
+provider decodes both photos and answers with their colors. The same long
+caption fits fully without a photo and is marked truncated alongside one.
+The browser tests use the shared Web and Mac workspace with synthetic replies.
+
+The reviewed host and pinned DSH suite passed 113 checks. Chromium and WebKit
+passed eight combined checks, with zero failures and zero skips.
+`npm run check` passed. Logs and checksums are archived at
+`/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-14-20261130`.

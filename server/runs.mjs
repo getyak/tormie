@@ -53,7 +53,7 @@ function abortable(promise, signal) {
 }
 
 export class RunService {
-  constructor({ store, config, fetchImpl = fetch, spaces = null, agents = null, onboarding = null, connections = null, cardTools = null, agentTools = null, webTools = null, conversationTools = null, capabilities = null, tracing = createAiTracing(), dshEval = null }) {
+  constructor({ store, config, fetchImpl = fetch, spaces = null, agents = null, onboarding = null, connections = null, cardTools = null, agentTools = null, webTools = null, conversationTools = null, capabilities = null, tracing = createAiTracing(), dshEval = null, imagePreviews = null }) {
     this.store = store;
     this.agents = agents || new AgentModule(store,spaces);
     this.spaces = this.agents.spaces;
@@ -64,6 +64,7 @@ export class RunService {
     this.cardTools = cardTools;
     this.agentTools = agentTools;
     this.webTools = webTools;
+    this.imagePreviews = imagePreviews;
     this.conversationTools=conversationTools||new ConversationTools(store,this.agents);
     if(capabilities)this.conversationTools.evidence.capabilities=capabilities;
     this.fetch = fetchImpl;
@@ -84,7 +85,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, accept_while_replying = false, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, note_research = false, note_research_scope, note_edit_target, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, conversation_id, message_id, accept_while_replying = false, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, note_research = false, note_research_scope, note_edit_target, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     let responder=this.agents.resolve(user,agent_id);
@@ -131,6 +132,7 @@ export class RunService {
       conversation = this.agents.messageConversation(user, agent_id, conversation_id || message.conversation_id);
       if (conversation.id !== message.conversation_id) fail(400, 'conversation_mismatch', 'The message belongs to another conversation.');
       input = { allow_reaction: allow_reaction === true, analyze_images: analyze_images === true, message_id, message_sequence: Number(message.sequence), sources: this.store.validateSources(user, sources.length ? sources : JSON.parse(message.sources)) };
+      if (analyze_card_images === true) input.analyze_card_images = true;
     }
     if(kind==='conversation' && !accept_while_replying)this.agents.assertConversationIdle?.(user,conversation.id);
     if(!history_space_authorized)input.history_space_authorized=false;
@@ -178,6 +180,16 @@ export class RunService {
     Object.assign(input,{conversation_mode:kind==='feedback'?'feedback':kind==='conversation'&&state.anchor?'card':kind==='conversation'&&conversation.is_primary?'main':kind,
       context_revision:state.revision,context_anchor:state.anchor,selected_sources:state.sources,
       excluded_sources:state.excluded_sources,excluded_conversations:state.excluded_conversations});
+    if(input.conversation_mode==='card'){
+      const companion=this.agents.contexts.companionTextSource(user,state.anchor);
+      if(companion && !input.sources.some(source=>source.record_id===companion.record_id &&
+        source.version===companion.version && source.coordinate===companion.coordinate)){
+        // Apply this turn's layer selection to earlier replies and summaries
+        // as well as direct evidence. A previous opt-in does not carry forward.
+        input.excluded_sources=[...input.excluded_sources,companion];
+        input.card_companion_excluded=true;
+      }
+    }
     this.requireAllowed(input,input.sources);
     if (include_space && kind!=='feedback') {
       const snapshot=this.agents.snapshot(user,agent_id);
@@ -458,7 +470,8 @@ export class RunService {
     const input=JSON.parse(row.input);
     const format=SUMMARY_FORMAT+(input.context_revision>1?'/revision/'+input.context_revision:'')+
       (input.daily_feedback_filter?'/daily/'+(input.reply_to_message_id||'none'):'')+
-      (input.history_sources_authorized===false?'/no-sources':'');
+      (input.history_sources_authorized===false?'/no-sources':'')+
+      (input.card_companion_excluded?'/anchor-layer-only':'');
     const reused = prior?.format === format && Array.isArray(prior.checkpoint) && compareKeys(prior.checkpoint, boundary) < 0;
     let entries = []; let invalidated = 0;
     if (reused) {
@@ -507,7 +520,7 @@ export class RunService {
     }
     return { priorSummary: { text, excerpt_offsets:offsets,message_ids:entries.map(entry=>entry.id), omitted_messages:total-entries.length,covered_messages:total }, dependencies:entries,reused,coverage:total };
   }
-  context(row, input, imageRecordIDs = [], reservedInput = 0) {
+  context(row, input, imageReferences = [], reservedInput = 0) {
     // Recompile eligibility on retries/restart rather than trusting a stale
     // previous attempt's historical-source set.
     input.capability_provenance_version=1;input.capability_evidence={skills:input.capability_evidence?.skills||[],tools:input.capability_evidence?.tools||[],sources:[]};
@@ -592,7 +605,15 @@ export class RunService {
     const mode=row.kind==='feedback'?'feedback':input.conversation_mode??
       (row.kind==='conversation'?(input.context_anchor?'card':this.store.conversation(row.user_id,row.conversation_id).is_primary?'main':'conversation'):row.kind);
     const toolDiscovery=this.dshEvaluation(row)?'direct':input.execution_engine==='dsh'?'dsh':this.config.ai.tool_namespaces?'namespaces':'search';
-    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery });
+    let anchorMetadata;
+    if(mode==='card' && input.context_anchor){
+      const {record_id,version}=input.context_anchor;
+      const {original}=this.store.readAgentSourceRevision(row.user_id,record_id,version);
+      const {kind,captured_at,tags}=original;
+      anchorMetadata={kind,captured_at,...(Buffer.byteLength(json(tags||[]))<=Math.min(4096,budget/8)
+        ? {tags:tags||[]} : {tags_omitted:true})};
+    }
+    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery });
     if (input.note_edit_target) input.note_edit_target_admitted = compiled.note_edit_target_admitted === true;
     if (input.note_research) {
       compiled.messages[0].content += input.note_edit_target_admitted
@@ -702,15 +723,18 @@ export class RunService {
     };
     try {
       this.store.privacy?.requireRun(row.user_id,input);
+      const analyzeImages = row.kind === 'conversation' && (input.analyze_images === true || input.analyze_card_images === true);
       const images = await selectedImageParts({store: this.store, user: row.user_id,
-        sources: input.analyze_images === true ? this.sources(row,{...input,context_sources:[]}) : [], authorized: row.kind === 'conversation' && input.analyze_images === true, config: this.config});
+        sources: analyzeImages ? this.sources(row,{...input,context_sources:[]}) : [],
+        authorized: analyzeImages, config: this.config, includeAttachments: input.analyze_images === true,
+        anchor: input.analyze_card_images === true ? input.context_anchor : null, imagePreviews: this.imagePreviews});
       if (controller.signal.aborted || !this.current(row)) return;
       if(input.tool_state||input.memory_manifest?.length||input.conversation_sources?.length) this.sources(row,input);
       const budget = this.inputBudget(input);
       const toolRuntime = input.tools_authorized === true && row.kind === 'conversation' && this.connections
         ? new RunTools(this, row, input) : null;
       const dsh=this.dshEvaluation(row);
-      if(dsh && (!toolRuntime || input.analyze_images || input.allow_reaction))
+      if(dsh && (!toolRuntime || analyzeImages || input.allow_reaction))
         throw failure('dsh_scope','The DSH evaluation profile supports tool-enabled text conversations.');
       const productionDsh = input.execution_engine === 'dsh';
       if (productionDsh && !this.config.ai.dsh)
@@ -718,22 +742,26 @@ export class RunService {
       const dshTools = dsh ? toolRuntime.prepareDshReads() : productionDsh ? toolRuntime?.prepareDshTools() ?? [] : null;
       // Keep the current message and exact selected versions while fitting older
       // history around the request's tool schemas and saved interaction turns.
-      const reservedInput = toolRuntime?.contextReserve() ?? 0;
+      // Image blocks also occupy context even though their wire bytes are counted separately.
+      const imageReserve = images.parts.length ? 128 + images.parts.length * 1200 : 0;
+      const reservedInput = (toolRuntime?.contextReserve() ?? 0) + imageReserve;
+      if(imageReserve && budget - reservedInput < 2000)
+        throw failure('context_too_large','The selected photos exceed the model context. Choose fewer photos.');
       let toolTurn = row.kind === 'conversation' && input.allow_reaction === true && !input.terminal_read_tools
         && budget - reservedInput - reactionToolReserve >= 2000 ? new ReactionToolTurn() : null;
       let context;
-      try { context=this.context(row,input,images.recordIDs,reservedInput + (toolTurn ? reactionToolReserve : 0)); }
+      try { context=this.context(row,input,images.references,reservedInput + (toolTurn ? reactionToolReserve : 0)); }
       catch(error) {
         // Optional expression cannot prevent an otherwise valid user message.
         if (!toolTurn || !(error instanceof Fault) || error.code!=='context_too_large') throw error;
-        toolTurn=null; context=this.context(row,input,images.recordIDs,reservedInput);
+        toolTurn=null; context=this.context(row,input,images.references,reservedInput);
       }
       if(images.parts.length) metrics.vision_images=images.parts.length;
       if(images.parts.length && !productionDsh) {
         const userTurn=context.messages.findLast(message=>message.role==='user');
         userTurn.content=[{type:'text',text:userTurn.content || 'Respond naturally to the selected photos.'},imageEvidenceLabel,...images.parts];
-        context.token_upper_bound += images.parts.length*1024;
       }
+      context.token_upper_bound += imageReserve;
       Object.assign(metrics, { context_input_bytes: context.input_bytes, context_token_upper_bound: context.token_upper_bound, history_messages: context.history_messages, retained_turns: context.retained_turns, summarized_messages: context.summarized_message_ids.length, summary_reused: context.summary_reused, historical_coverage: context.historical_coverage, output_token_limit: Math.min(this.config.ai.output_tokens || 768, row.kind === 'feedback' ? 192 : 4096) });
       if (!this.current(row)) return;
       const endpoint = new URL(this.config.ai.base_url.replace(/\/$/, '') + '/chat/completions');

@@ -26,6 +26,7 @@ import { VoiceJobService } from './voice-jobs.mjs';
 import { AudioWaveformService } from './audio-waveform.mjs';
 import { sendAsset } from './asset-stream.mjs';
 import { ImagePreviewService, sendImagePreview } from './image-previews.mjs';
+import { MAX_VISION_IMAGES } from './vision.mjs';
 import { createVoiceBridge } from './voice-stream.mjs';
 import { acquireInstance } from './instance.mjs';
 import { sharedSignIn } from './shared-sign-in.mjs';
@@ -101,7 +102,8 @@ export function createApplication({ config = configuration(), store = null, fetc
   agentTools.remoteSettings=remoteSettings;
   const webTools = new WebSearchTools({config,fetchImpl});
   const spaces = agents.spaces;
-  runs ||= new RunService({ store, config, fetchImpl, spaces, agents, onboarding, connections, cardTools, conversationTools, agentTools, webTools, capabilities });
+  const imagePreviews = new ImagePreviewService(store, { heifConvertPath: config.heif_convert_path });
+  runs ||= new RunService({ store, config, fetchImpl, spaces, agents, onboarding, connections, cardTools, conversationTools, agentTools, webTools, capabilities, imagePreviews });
   agentTools.setRuns(runs);
   runs.connectionManagement=connectionManagement;
   runs.library=library;
@@ -151,7 +153,6 @@ export function createApplication({ config = configuration(), store = null, fetc
   }
   const voiceJobs = new VoiceJobService({ store, recognize });
   const waveforms = new AudioWaveformService({ store, ffmpegPath: config.voice.ffmpeg_path, autoStart:startBackgroundWork });
-  const imagePreviews = new ImagePreviewService(store, { heifConvertPath: config.heif_convert_path });
   const trashCleanup=new TrashCleanupService(store);
   try { if(startBackgroundWork){library.start(); trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start();} } catch (error) { remoteChat.close(); agentTools.close(); trashCleanup.close(); void voiceJobs.close(); void waveforms.close(); store.close(); releaseInstance(); throw error; }
   const originOf = request => {
@@ -334,7 +335,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     if(method==='GET'&&/^\/connection-requests\/[0-9a-f-]{36}\/review$/.test(path))return connectionManagement.reviewPage(response);
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
     // Older status clients retain the first 64 capability flags. Append new flags.
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true, card_handoff: true, terminal_read_tools: true, deepseek_harness: !!config.ai.dsh, conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, note_research: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true, record_version_pages: true, record_text_restoration: true, related_note_sources: true, notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true, card_handoff: true, terminal_read_tools: true, deepseek_harness: !!config.ai.dsh, conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, note_research: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true, record_version_pages: true, record_text_restoration: true, related_note_sources: true, notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true, card_vision: !!config.ai.vision, card_text_layers: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -966,15 +967,25 @@ export function createApplication({ config = configuration(), store = null, fetc
       if(Object.hasOwn(input,'card_context') && Object.hasOwn(input,'conversation_id')) fail(400,'ambiguous_context','Choose a card or an existing conversation.');
       if(input.card_context && Object.hasOwn(input.card_context,'space_version'))scope(session,'space:read');
       const requested=input.conversation_id?contexts.get(user,input.conversation_id):null;
+      if (Object.hasOwn(input,'analyze_card_images') && typeof input.analyze_card_images !== 'boolean')
+        fail(400,'invalid_card_vision','Choose whether to include the saved card images.');
+      const cardVision=input.analyze_card_images===true;
+      if (Object.hasOwn(input,'include_card_text_layers') && typeof input.include_card_text_layers !== 'boolean')
+        fail(400,'invalid_card_text_layers','Choose whether to include both saved text layers.');
+      const cardTextLayers=input.include_card_text_layers===true;
+      if(cardTextLayers && (!useAI || remoteChat.binding(user,input.agent_id)))
+        fail(400,'invalid_card_text_layers','Send with an account Agent to inspect both saved text layers.');
+      if(cardVision && (!useAI || !config.ai.vision || remoteChat.binding(user,input.agent_id)))
+        fail(400,'vision_unavailable','Choose a vision-capable account Agent to inspect saved card images.');
       if (Object.hasOwn(input,'note_research') && typeof input.note_research !== 'boolean')
         fail(400,'invalid_note_research','Choose whether this request should search notes.');
-      if (input.note_research === true || input.card_context || requested?.anchor || requested?.sources?.length || input.sources?.length || input.analyze_images === true) scope(session, 'records:read');
+      if (input.note_research === true || input.card_context || requested?.anchor || requested?.sources?.length || input.sources?.length || input.analyze_images === true || cardVision || cardTextLayers) scope(session, 'records:read');
       let noteResearchScope;
       if(Object.hasOwn(input,'note_research_scope')){
         const search=input.note_research_scope;
         const keys=['q','tag','captured_from','captured_before','sort'];
         if(!useAI||input.note_research!==true||input.note_edit_target||input.card_context||requested?.anchor||
-            input.reply_to_message_id||input.sources?.length||input.analyze_images===true||(input.agent_id??requested?.agent_id??'tormie')!=='tormie'||
+            input.reply_to_message_id||input.sources?.length||input.analyze_images===true||cardVision||cardTextLayers||(input.agent_id??requested?.agent_id??'tormie')!=='tormie'||
             !search||typeof search!=='object'||Array.isArray(search)||Object.keys(search).some(key=>!keys.includes(key)||typeof search[key]!=='string')||
             !search.q?.trim()||search.q.length>500)
           fail(400,'invalid_note_research_scope','Choose the keyword, tag, date range and order for this Notes analysis.');
@@ -1010,7 +1021,15 @@ export function createApplication({ config = configuration(), store = null, fetc
         }
         if(Object.hasOwn(input,'context_revision'))contexts.checkRevision(input.context_revision,contexts.state(user,conversation.id).revision);
         if(conversation.anchor||conversation.sources?.length)scope(session,'records:read');
-        const sources=noteResearchScope?[]:contexts.sendSources(user,conversation,input.sources);
+        if(cardVision){
+          const anchor=conversation.anchor;
+          const source=anchor&&store.readAgentSourceRevision(user,anchor.record_id,anchor.version).reference;
+          const photoCount=source?.assets?.filter(asset=>asset?.mime_type?.startsWith('image/')).length||0;
+          if(photoCount>MAX_VISION_IMAGES)fail(400,'image_limit','Select up to four photos for one request.');
+          if(!photoCount)
+            fail(400,'no_vision_images','Choose a saved card with images to inspect.');
+        }
+        const sources=noteResearchScope?[]:contexts.sendSources(user,conversation,input.sources,{includeAnchorLayers:cardTextLayers});
         const replyContext=input.reply_to_message_id?{...contexts.state(user,conversation.id),agent_id:agent.id,capability_manifest:capabilities.resolve(user,agent.id)}:null;
         const reply=input.card_handoff
           ? conversationTools.evidence.cardHandoff(user,conversation.id,input.reply_to_message_id,undefined,replyContext)
@@ -1021,7 +1040,7 @@ export function createApplication({ config = configuration(), store = null, fetc
         const run=useAI?runs.insert(user,{
           kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,
           sources:message.sources,reply_to_message_id:input.reply_to_message_id,
-          note_research:input.note_research===true,note_research_scope:noteResearchScope,note_edit_target:input.note_edit_target,analyze_images:input.analyze_images===true,allow_reaction:!input.note_edit_target&&!terminalReadTools&&input.allow_reaction===true,
+          note_research:input.note_research===true,note_research_scope:noteResearchScope,note_edit_target:input.note_edit_target,analyze_images:input.analyze_images===true,analyze_card_images:cardVision,allow_reaction:!input.note_edit_target&&!terminalReadTools&&input.allow_reaction===true,
           tools_authorized:terminalReadTools||signedIn&&request.headers['x-tormie-chat-tools']==='1',terminal_read_tools:terminalReadTools,
           builtin_tools_only:input.builtin_tools_only===true,
           tool_session_hash:signedIn||terminalReadTools?session.hash:null,tool_origin:origin,include_onboarding:signedIn&&!noteResearchScope,

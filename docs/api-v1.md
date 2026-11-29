@@ -255,6 +255,21 @@ The original record may retain `meta.viewing_copy: { asset_id, source_asset_id, 
 
 `POST /messages` / `/agent/run` accept `analyze_images: true` as explicit current-message consent. The default is false. Image understanding requires `agent:run`, `messages:read`, `messages:write` and source `records:read` scopes as before. Only `purpose: attachment` sources with an owned immutable `viewing_asset` are eligible; ordinary note references and historical images are excluded even when combined with new photos. Up to four images, 8 MiB each, are read with integrity checks; no authenticated/private URLs are sent to a provider. Inline model requests are separately bounded to 48 MiB. Only metadata, source pointers and image counts are persisted; image request bytes remain ephemeral. The adapter uses the existing configured DeepSeek Flash model, not an automatic provider/model fallback.
 
+Services advertising `capabilities.card_vision` accept `analyze_card_images: true`
+on an AI send to a card discussion. This separate consent includes photos
+from the exact saved card version. Current message attachments use their own
+consent. The same four-image total applies across the
+card and explicit attachments. A supported saved card image up to 30 MiB can
+use a bounded viewing preview if the provider format or 8 MiB inline limit
+requires one. The saved original remains unchanged. Card discussions also send
+the selected version's capture time. Services advertising
+`capabilities.card_text_layers` accept `include_card_text_layers: true` to send
+the other saved text layer alongside the selected caption or transcript. A
+later send that selects only one layer excludes the other layer and any
+earlier content that depends on it from the model context.
+When the full quoted text does not fit the model budget, the source is marked
+truncated.
+
 Raw originals with no caption or transcript can be sent without an AI run. Audio transcription remains an explicit `/voice/transcribe` action. Its result is a derived, unreviewed source body alongside preserved original audio; it never silently replaces typed message text. A captionless voice message receives a generated context carrier referring to that derived snapshot, not a fabricated human-authored message in storage. Native sends freeze original-creation and message request bodies before their first request so retries survive lost acknowledgements without duplicate records/messages or repeated transcription.
 
 ## Product feedback
