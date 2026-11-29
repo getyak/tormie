@@ -5,6 +5,7 @@ import { Fault, fail } from './store.mjs';
 import { unique } from '../packages/conversation-tools/contract.mjs';
 import { CONVERSATION_CONNECTION_ID, resultReferences } from './conversation-tools.mjs';
 import { publicURL, WEB_CONNECTION_ID } from './web-search.mjs';
+import { confirmedEmptyNotes } from './note-search-outcome.mjs';
 import { CARD_TOOL_NAMES } from '../packages/knowledge/card-schema.mjs';
 import { CARD_CONNECTION_ID } from './card-tool-routes.mjs';
 import { cardToolBudget } from './card-tools.mjs';
@@ -169,11 +170,17 @@ export class RunTools {
   }
   terminalReadAllowed(connection,name) {
     return connection===CONVERSATION_CONNECTION_ID ||
-      (connection===CARD_CONNECTION_ID && CARD_TOOL_NAMES.includes(name) && name!=='tormie_collection_save');
+      (connection===CARD_CONNECTION_ID && CARD_TOOL_NAMES.includes(name) && name!=='tormie_collection_save') ||
+      this.publicFallbackAllowed(connection,name);
+  }
+  publicFallbackAllowed(connection,name) {
+    return connection===WEB_CONNECTION_ID && ['web_search','web_fetch'].includes(name) &&
+      !!this.input.note_research_scope && this.input.terminal_read_tools!==true && confirmedEmptyNotes(this.input);
   }
   readsOnly() { return this.input.terminal_read_tools === true || !!this.input.note_edit_target || !!this.input.note_research_scope; }
   policy(request) {
-    if(this.input.note_research_scope && request.connection_id!==CARD_CONNECTION_ID)
+    if(this.input.note_research_scope && request.connection_id!==CARD_CONNECTION_ID &&
+        !this.publicFallbackAllowed(request.connection_id,request.tool))
       fail(403,'tool_scope_denied','This analysis uses the active Notes search.');
     if(this.readsOnly() && !this.terminalReadAllowed(request.connection_id,request.tool))
       fail(403,'tool_scope_denied','This request permits Tormie reads only.');
@@ -617,7 +624,8 @@ export class RunTools {
       const includes = family => !namespace || namespace.family === family;
       const [agents, web, cards, connected] = await interruptible(Promise.all([
         includes('agents') && !this.readsOnly() ? this.service.agentTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) || [] : [],
-        includes('web') && !this.readsOnly() ? this.service.webTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) || [] : [],
+        includes('web') && (!this.readsOnly() || this.publicFallbackAllowed(WEB_CONNECTION_ID,'web_search'))
+          ? this.service.webTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) || [] : [],
         includes('cards') ? this.service.cardTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, namespace ? CARD_TOOL_NAMES.length : limit, this.input.card_tool_grant) || [] : [],
         includes('connected') && !this.input.builtin_tools_only && !this.readsOnly() ? this.service.connections.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) : [],
       ]),signal);

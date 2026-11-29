@@ -628,3 +628,135 @@ test('PRODUCT-19 a long local passage scan can be cancelled before any model req
  assert.equal(result.run.partial_text,'');
  assert.equal(calls,0);
 });
+
+for(const {scoped,approve} of [{scoped:false,approve:true},{scoped:true,approve:true},{scoped:true,approve:false}]){
+ test('PRODUCT-20 '+(scoped?'empty Notes search':'Main question')+
+   (approve?' uses reviewed public sources without inventing personal notes':' stays honest after public search is declined'),async t=>{
+  const topic='量子计算',publicSummary='量子信息以量子比特表示，测量会产生经典结果。';
+  const sourceURL='https://example.org/quantum/overview',network=[];
+  const fabricated='SYNTHETIC UNSUPPORTED PERSONAL HISTORY';
+  const priorQuestion='Summarize my selected synthetic travel note.';
+  const inputs=[];
+  let privateNote;
+  const f=await fixture(t,{configOverrides:{TORMIE_WEB_SEARCH_ENABLED:'true',DEEPSEEK_API_KEY:'synthetic-web-key'},
+   fetchImpl:async(url,init)=>{
+    const body=JSON.parse(init.body);
+    if(String(url).includes('/v1/tools/')){
+     network.push(body);
+     return Response.json({results:[{url:sourceURL,title:'公开量子计算资料',summary:publicSummary,snippet:'量子比特入门',date:null}]});
+    }
+    if(body.messages.findLast(message=>message.role==='user')?.content===priorQuestion)
+     return say('The selected travel plan is available. [Trip](#tormie-source/'+privateNote.id+'/1/original_text)');
+    inputs.push(body);
+    const outcomes=body.messages.filter(message=>message.role==='tool').map(message=>JSON.parse(message.content));
+    if(!outcomes.length)return toolReply('search_tools',{query:'tormie_notes_search'});
+    if(!outcomes.some(result=>result.tool==='tormie_notes_search'))
+     return toolReply('tormie_notes_search',{query:topic,mode:'literal'});
+    if(outcomes.some(result=>result.tool==='web_search'))
+     return say(fabricated+' [Public](https://example.org/quantum/overview) [Fabricated](https://example.org/not-retrieved)');
+    if(!outcomes.at(-1).tools?.some(tool=>tool.name==='web_search'))
+     return toolReply('search_tools',{query:'web_search'});
+    return toolReply('web_search',{queries:[topic]});
+   }});
+  privateNote=f.app.store.createRecord(f.owner,{text:'SYNTHETIC unrelated private travel plan.'},'unrelated-quantum');
+  const policy='/agents/tormie/card-tools';
+  const {grant}=await f.request(policy);
+  assert.equal((await f.request(policy,{method:'PATCH',body:{enabled:true,expected_generation:grant.generation,
+   tools:['tormie_notes_search','tormie_notes_list','tormie_notes_read'],scope:{kind:'library'}}})).status,200);
+  const main=f.app.agents.sharedConversation(f.owner);
+  let replyTo;
+  if(!scoped){
+   const previous=await f.post('/messages',{text:priorQuestion,conversation_id:main.id,
+    sources:[{record_id:privateNote.id,version:1}]});
+   assert.equal(previous.status,201);
+   const earlier=await f.waitForRun(previous.run.id);
+   assert.equal(earlier.status,'complete');
+   assert.equal(earlier.grounding.state,'verified_sources');
+   const uncited=await f.post('/messages',{text:'Mention public sources separately if needed.',
+    conversation_id:main.id,request_ai:false});
+   assert.equal(uncited.status,201);
+   assert.deepEqual(uncited.message.sources,[]);
+   replyTo=uncited.message.id;
+  }
+  const sent=await f.post('/messages',{text:'我之前关于量子计算有哪些研究和想法？',
+   conversation_id:main.id,
+   ...(replyTo?{reply_to_message_id:replyTo}:{}),
+   ...(scoped?{note_research:true,note_research_scope:{q:topic,sort:'newest'}}:{})});
+  assert.equal(sent.status,201);
+  const pending=await f.waitForRun(sent.run.id);
+  assert.equal(pending.status,'awaiting_approval',JSON.stringify(pending.error));
+  const empty=pending.tool_requests.find(request=>request.tool==='tormie_notes_search');
+  assert.deepEqual(empty.result.items,[]);
+  assert.equal(empty.result.coverage.matched_revisions,0);
+  assert.equal(empty.result.coverage.exhaustive,true);
+  const proposal=pending.tool_requests.find(request=>request.tool==='web_search');
+  assert.ok(proposal);
+  assert.deepEqual(proposal.arguments,{queries:[topic]});
+  assert.equal(network.length,0);
+  const accepted=await f.post('/runs/'+sent.run.id+'/tools/'+proposal.id+'/decision',{approved:approve});
+  assert.equal(accepted.status,200,JSON.stringify(accepted.error));
+  const complete=await f.waitForRun(sent.run.id);
+  assert.equal(complete.status,'complete',JSON.stringify(complete.error));
+  assert.equal(complete.grounding.response_basis,approve?'public_web':'empty_notes');
+  assert.match(complete.partial_text,/没有找到相关的个人笔记/);
+  assert.equal(complete.partial_text.includes(publicSummary),approve);
+  assert.equal(complete.partial_text.includes(sourceURL),approve);
+  assert.doesNotMatch(complete.partial_text,/UNSUPPORTED PERSONAL HISTORY|not-retrieved/);
+  assert.equal(JSON.stringify(inputs).includes(privateNote.text),!scoped);
+  assert.deepEqual(network,approve?[{query:topic,count:5,need_content:false}]:[]);
+ });
+}
+
+test('PRODUCT-20 an empty narrower lookup cannot open public web tools in a nonempty scope',async t=>{
+ let webDispatches=0;
+ const f=await fixture(t,{configOverrides:{TORMIE_WEB_SEARCH_ENABLED:'true',DEEPSEEK_API_KEY:'synthetic-web-key'},
+  fetchImpl:async(url,init)=>{
+   const input=JSON.parse(init.body);
+   if(String(url).includes('/v1/tools/')){webDispatches++;return Response.json({results:[]});}
+   const outputs=input.messages.filter(message=>message.role==='tool').map(message=>JSON.parse(message.content));
+   if(!outputs.length)return toolReply('search_tools',{query:'tormie_notes_search'});
+   if(outputs.length===1)return toolReply('tormie_notes_search',{query:'SYNTHETIC НЕСУЩЕСТВУЮЩИЙ narrow keyword',mode:'literal'});
+   if(outputs.length===2)return toolReply('search_tools',{query:'web_search'});
+   return toolReply('web_search',{queries:['量子计算']});
+  }});
+ f.app.store.createRecord(f.owner,{text:'量子计算研究：合成笔记记录了一个量子比特原型。'},'quantum-match');
+ const policy='/agents/tormie/card-tools';
+ const {grant}=await f.request(policy);
+ assert.equal((await f.request(policy,{method:'PATCH',body:{enabled:true,expected_generation:grant.generation,
+  tools:['tormie_notes_search','tormie_notes_list','tormie_notes_read'],scope:{kind:'library'}}})).status,200);
+ const sent=await f.post('/messages',{text:'总结这个范围内的研究。',note_research:true,
+  note_research_scope:{q:'量子计算',sort:'newest'}});
+ assert.equal(sent.status,201);
+ const result=await f.waitForRun(sent.run.id);
+ assert.equal(result.status,'failed');
+ assert.equal(result.error.code,'tool_scope_denied');
+ assert.equal(webDispatches,0);
+ assert.equal(result.tool_requests.some(request=>request.tool==='web_search'),false);
+});
+
+test('PRODUCT-20 an empty lookup preserves a separate verified Notes count in Main',async t=>{
+ const answer='The granted library contains two notes. The narrower lookup found no matches.';
+ const f=await fixture(t,{fetchImpl:async(_url,init)=>{
+  const input=JSON.parse(init.body);
+  const results=input.messages.filter(turn=>turn.role==='tool').map(turn=>JSON.parse(turn.content));
+  if(!results.length)return toolReply('search_tools',{query:'tormie_notes_stats'});
+  if(results.length===1)return toolReply('tormie_notes_stats',{});
+  if(results.length===2)return toolReply('search_tools',{query:'tormie_notes_search'});
+  if(results.length===3)return toolReply('tormie_notes_search',{query:'量子计算',mode:'literal'});
+  return say(answer);
+ }});
+ for(let index=0;index<2;index++)f.app.store.createRecord(f.owner,{text:'Synthetic record '+index},'notes-count-'+index);
+ const path='/agents/tormie/card-tools';
+ const {grant}=await f.request(path);
+ assert.equal((await f.request(path,{method:'PATCH',body:{enabled:true,expected_generation:grant.generation,
+  tools:['tormie_notes_stats','tormie_notes_search'],scope:{kind:'library'}}})).status,200);
+ const main=f.app.agents.sharedConversation(f.owner);
+ const sent=await f.post('/messages',{text:'Count the library and look for any quantum computing notes.',conversation_id:main.id});
+ assert.equal(sent.status,201);
+ const run=await f.waitForRun(sent.run.id);
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(run.tool_requests[0].result.count,2);
+ assert.equal(run.tool_requests[1].result.coverage.matched_revisions,0);
+ assert.equal(run.grounding.state,'verified_metadata');
+ assert.equal(run.partial_text,answer);
+});

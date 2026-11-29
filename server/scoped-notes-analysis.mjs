@@ -31,8 +31,8 @@ export function prepareScopedNotes({store, cards, user, input, budget}) {
   const selection = manifest ? { total: input.scoped_analysis.coverage.matched_records, refs: manifest }
     : cards.executor.scopedResearchCandidates(user, policy.scope, input.note_research_scope,
       input.excluded_sources, MAX_SCAN_RECORDS);
-  if(!selection.total)return null;
   const plan={selection,tools:policy.tools};
+  if(!selection.total)return {...plan,empty:true};
   if(selection.total>selection.refs.length || input.scoped_analysis?.mode==='passages')return plan;
   const rows = [], inspected = [];
   let rowBytes = 0;

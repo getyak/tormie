@@ -422,3 +422,27 @@ five nearby checks, with zero failures and zero skips. The seven targeted
 scenarios include cancellation, which completed with zero provider calls.
 `npm run check` passed. Logs and checksums are archived at
 `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-19-20261130`.
+
+## Case 20 implementation
+
+- [x] Ask the original quantum-computing question from both Main and a
+  scoped Notes search with no matching personal records.
+- [x] Check the exact public query in its approval card and verify that no
+  network adapter runs before approval or after a decline.
+- [x] Verify that approved public results are attributed from the adapter
+  receipt, including the pinned DSH transport. Retain unrelated confirmed
+  operation receipts when public research fails or returns no results.
+- [x] Keep public research unavailable to a nonempty scoped search even
+  when a narrower lookup returns zero matches.
+
+With zero matching personal notes, both entry points showed that result
+explicitly and excluded fabricated personal claims, sources and URLs. A
+mixed run retained separate operation evidence. The scoped search matched
+its own canonical filters before it offered public search and used the
+existing review interface for the exact external query.
+
+The host and pinned DSH suite passed 128 checks, including the 14 targeted
+checks for Cases 19 and 20. The Chromium approval suite passed five checks.
+All completed with zero failures or skips, and `npm run check` passed.
+Logs and checksums are archived at
+`/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-20-20261130`.

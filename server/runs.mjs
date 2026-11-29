@@ -379,7 +379,7 @@ export class RunService {
     }
     if(input.capability_manifest)this.capabilities?.assertCurrent(row.user_id,input.agent_id,input.capability_manifest);
     this.checkContextRevision(row,input);
-    if(input.scoped_analysis){
+    if(input.scoped_analysis || input.scoped_notes_empty){
       if(!activeRunToolActor(this,row.user_id,input))fail(401,'tool_session_expired','Sign in again before reviewing your notes.');
       this.cardTools.scopedResearchReadPolicy(row.user_id,input.agent_id,input.card_tool_grant);
     }
@@ -593,6 +593,7 @@ export class RunService {
           ({record_id,version,source_hash,coordinate,quote:legacy?quote:replyExcerpt(quote)}))};
       }
     }
+    input.reply_note_evidence=!!(feedbackEvidence?.sources?.length||referencedFeedback?.sources?.length);
     if(row.kind==='conversation' && sources.some(source=>source.purpose!=='attachment')){
       const trigger=history.find(message=>message.id===input.message_id);
       if(trigger && !trigger.text.trim())trigger.text='The user explicitly sent these exact note references. Respond to the selected versions.';
@@ -619,7 +620,7 @@ export class RunService {
       anchorMetadata={kind,captured_at,...(Buffer.byteLength(json(tags||[]))<=Math.min(4096,budget/8)
         ? {tags:tags||[]} : {tags_omitted:true})};
     }
-    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: !scopedAnalysis && input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery, searchEvidence:scopedAnalysis });
+    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, publicNotesFallback:!input.note_research_scope || input.scoped_notes_empty===true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: !scopedAnalysis && input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery, searchEvidence:scopedAnalysis });
     if(scopedAnalysis){
       if(input.execution_engine==='dsh' && dshContextWireBytes(compiled.messages)>budget)
         fail(413,'context_too_large','The selected Notes search exceeds the current model budget.');
@@ -761,7 +762,13 @@ export class RunService {
         toolRuntime.authorize();
         try {
           const plan=prepareScopedNotes({store:this.store,cards:this.cardTools,user:row.user_id,input,budget});
-          if(plan){
+          if(plan?.empty){
+            input.scoped_notes_empty=true;
+            mergeCapabilityEvidence(input,{tools:plan.tools});
+          }else{
+            delete input.scoped_notes_empty;
+          }
+          if(plan && !plan.empty){
             if(plan.message){
               try {context=this.context(row,input,[],0,plan);}
               catch(error){if(!(error instanceof Fault) || error.code!=='context_too_large')throw error;}

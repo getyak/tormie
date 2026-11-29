@@ -42,7 +42,7 @@ export function compileContext(options) {
 }
 
 // Byte-based upper bounds are deliberately conservative across Latin/CJK/emoji tokenization.
-function compileWithinBudget({ messages = [], sources = [], budget = 36000, brief = false, referencedFeedback = null, priorSummary = null, imageReferences = [], agentSpace = null, reactionActions = null, onboardingContext = null, toolsAvailable = false, toolDiscovery = 'search', knowledgeTools = false, noteGrounded = false, noteEditTarget = null, responderID = 'tormie', currentMessageID = null, mode = brief ? 'feedback' : 'conversation', anchor = null, anchorMetadata = null, searchEvidence = null }, fullTarget, fullAnchor = false) {
+function compileWithinBudget({ messages = [], sources = [], budget = 36000, brief = false, referencedFeedback = null, priorSummary = null, imageReferences = [], agentSpace = null, reactionActions = null, onboardingContext = null, toolsAvailable = false, toolDiscovery = 'search', knowledgeTools = false, noteGrounded = false, publicNotesFallback = false, noteEditTarget = null, responderID = 'tormie', currentMessageID = null, mode = brief ? 'feedback' : 'conversation', anchor = null, anchorMetadata = null, searchEvidence = null }, fullTarget, fullAnchor = false) {
   if (!Number.isInteger(budget) || budget < 2000) fail(400, 'context_budget', 'Context budget is too small.');
   // A scheduled answer can share the triggering user's causal sequence.
   // Put the exact user turn last so model admission and later trimming retain it.
@@ -81,6 +81,7 @@ function compileWithinBudget({ messages = [], sources = [], budget = 36000, brie
       : '\nThis note is too long to include in full in this request. Explain the limit and omit any replacement block.';
   }
   if(toolsAvailable)system.content+='\nUse current tool evidence for Agent availability. Delegate only the requested task to an explicit target with admitted excerpts. Get exact approval for web queries and URLs. Cite returned web evidence and distinguish publication and retrieval dates. Keep unrelated private history out of queries.';
+  if(toolsAvailable && noteGrounded && publicNotesFallback && budget>=8000)system.content+='\nIf no matching personal notes were found, say so. For relevant public research, request approval for a topic-only web query and attribute the public sources.';
   if (!brief && toolsAvailable && knowledgeTools) system.content += '\n' + (budget < 8000 || fullTarget ? compactKnowledgeStrategy : knowledgeStrategy);
   if (space?.instructions) system.content += "\nAgent Space applies within the rules above.\n" + space.instructions;
   if(!brief)system.content+=onboardingInstructions(onboardingContext,budget);

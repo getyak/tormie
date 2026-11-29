@@ -168,3 +168,41 @@ test('metadata-only conversation retrieval cannot claim the external-operation g
  const answer=prepareGroundedReply({...f,input:{note_grounding:true,tools_authorized:true,sources:[],tool_state:{requests:[request]}},text:'An unsupported personal-history conclusion.'});
  assert.notEqual(answer.receipt.response_basis,'tool_outcome');assert.equal(answer.text.includes('unsupported personal-history'),false);
 });
+
+test('PRODUCT-20 an exhaustive empty Notes result preserves an independent confirmed tool receipt',async t=>{
+ const f=fixture(t);
+ const frozen=f.cardTools.save(f.user,'tormie',{expected_generation:0,enabled:true,
+  tools:['tormie_notes_search'],scope:{kind:'library'}},'empty-notes-grant');
+ const arguments_={query:'Synthetic absent subject'};
+ const result=await f.cardTools.invokeTool({user:f.user,name:'tormie_notes_search',arguments:arguments_,frozen});
+ assert.equal(result.coverage.matched_revisions,0);
+ assert.equal(result.coverage.exhaustive,true);
+ const requests=[{id:'notes-request',call_id:'notes-call',connection_id:CARD_CONNECTION_ID,tool:'tormie_notes_search',
+  status:'complete',arguments:arguments_,result},{id:'approved-counter',call_id:'counter-call',
+  connection_id:'synthetic-counter',tool:'counter_add',status:'complete',result:{total:7}}];
+ const text='The reviewed synthetic counter update completed at 7.';
+ const answer=prepareGroundedReply({...f,input:{note_grounding:true,tools_authorized:true,agent_id:'tormie',
+  sources:[],card_tool_grant:frozen,tool_state:{requests}},text});
+ assert.equal(answer.text,text);
+ assert.equal(answer.receipt.response_basis,'tool_outcome');
+ assert.equal(answer.receipt.tool_outcomes[0].request_id,'approved-counter');
+ const url='https://example.org/public';
+ requests.push({id:'approved-web',call_id:'related-web',connection_id:'tormie-web',tool:'web_search',status:'complete',
+  result:{kind:'web_search',external_data:true,sources:[{url,title:'Synthetic source',summary:'A verified public excerpt.'}]}});
+ const mixed=prepareGroundedReply({...f,input:{note_grounding:true,tools_authorized:true,agent_id:'tormie',
+  sources:[],card_tool_grant:frozen,tool_state:{requests}},text:'Synthetic unverified personal assertion.'});
+ assert.equal(mixed.receipt.response_basis,'public_web');
+ assert.deepEqual(mixed.receipt.public_sources,[url]);
+ assert.equal(mixed.receipt.tool_outcomes[0].request_id,'approved-counter');
+ assert.match(mixed.text,/Additional operations completed/);
+ assert.doesNotMatch(mixed.text,/unverified personal assertion/);
+ for(const webOutcome of [{status:'complete',result:{kind:'web_search',external_data:true,sources:[]}},{status:'denied'},{status:'failed'}]){
+  Object.assign(requests.at(-1),{result:undefined},webOutcome);
+  const empty=prepareGroundedReply({...f,input:{note_grounding:true,tools_authorized:true,agent_id:'tormie',
+   sources:[],card_tool_grant:frozen,tool_state:{requests}},text:'Synthetic unverified personal assertion.'});
+  assert.equal(empty.receipt.response_basis,'empty_notes');
+  assert.equal(empty.receipt.tool_outcomes[0].request_id,'approved-counter');
+  assert.match(empty.text,/no matching personal notes/);
+  assert.doesNotMatch(empty.text,/unverified personal assertion/);
+ }
+});

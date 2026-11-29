@@ -334,3 +334,48 @@ test('PRODUCT-19 DSH measures escaped passage evidence before sending a large sc
  assert.equal(wire[0].tools,0);
  assert.ok(wire[0].bytes<=13500);
 });
+
+test('PRODUCT-20 a DSH empty search resumes from one reviewed public query', {skip:!ready}, async t=>{
+ let modelCalls=0;
+ const external=[];
+ const summary='A quantum register can encode joint states.';
+ const url='https://example.org/quantum/facts';
+ const {app,request}=await fixture(t,async(endpoint,{body})=>{
+  const input=JSON.parse(body);
+  if(String(endpoint).endsWith('/v1/tools/search')){
+   external.push(input);
+   return Response.json({results:[{url,title:'Public quantum reference',snippet:summary,summary,date:null}]});
+  }
+  modelCalls++;
+  if(modelCalls===1)return events({type:'tool_use',id:'find',name:'mcp__tormie__search_tools',
+   input:{query:'web_search'}},'tool_use');
+  if(modelCalls===2)return events({type:'tool_use',id:'search',name:'mcp__tormie__tormie_call_tool',
+   input:{name:'web_search',arguments_json:JSON.stringify({queries:['quantum computing']})}},'tool_use');
+  assert.ok(JSON.stringify(input.messages).includes(summary));
+  return events({type:'text',text:'SYNTHETIC UNSUPPORTED PERSONAL CLAIM'},'end_turn');
+ });
+ app.config.web_search.enabled=true;
+ const sent=await request('/messages',{text:'What did I record about quantum computing?',
+  note_research:true,note_research_scope:{q:'quantum computing',sort:'newest'}});
+ assert.equal(sent.status,201);
+ const waitFor=async status=>{
+  for(let count=0;count<200;count++){
+   const {run}=await request('/runs/'+sent.run.id);
+   if(run.status===status||run.status==='failed')return run;
+   await new Promise(resolve=>setTimeout(resolve,30));
+  }
+  assert.fail('The DSH search did not settle.');
+ };
+ const pending=await waitFor('awaiting_approval');
+ assert.equal(pending.status,'awaiting_approval',JSON.stringify(pending.error));
+ assert.equal(external.length,0);
+ const approved=await request('/runs/'+pending.id+'/tools/'+pending.tool_requests[0].id+'/decision',{approved:true});
+ assert.equal(approved.status,200);
+ const complete=await waitFor('complete');
+ assert.equal(complete.status,'complete',JSON.stringify(complete.error));
+ assert.equal(complete.grounding.response_basis,'public_web');
+ assert.ok(complete.partial_text.includes(summary));
+ assert.ok(complete.partial_text.includes(url));
+ assert.doesNotMatch(complete.partial_text,/UNSUPPORTED PERSONAL CLAIM/);
+ assert.deepEqual(external,[{query:'quantum computing',count:5,need_content:false}]);
+});

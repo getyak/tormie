@@ -23,6 +23,12 @@ records the affected `failed_batches` and reports the reviewed subset.
 One scan can review up to 2,000 records and 64 MiB of saved text. The wire
 budget for each supported model transport is applied before sending excerpts.
 
+An exhaustive empty search has the grounding basis `empty_notes`. When the
+owner approves a public search and usable results arrive, the reply gives
+the empty Notes finding separately from the linked public evidence and uses
+the grounding basis `public_web`. A scoped Notes run makes built-in web
+research available after its authorized search range is confirmed empty.
+
 ## Agent connection setup and external tool reviews
 
 Service and scoped external Agents share the owned connection library. The
