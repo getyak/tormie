@@ -337,3 +337,19 @@ The reviewed host and pinned DSH suite passed 113 checks. Chromium and WebKit
 passed eight combined checks, with zero failures and zero skips.
 `npm run check` passed. Logs and checksums are archived at
 `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-14-20261130`.
+
+## Case 15 implementation
+
+- [x] Send card A, leave its provider response held, switch to card B and send.
+- [x] Inspect each actual model request and its distinct conversation and run.
+- [x] Complete B first. Complete A while B is still open and wait for the
+  Notes feed to reflect A's completion. Check that B's displayed answer and
+  exact citation remain intact, then reopen A and verify its own answer.
+
+The existing implementation passed the new scenario in Chromium and WebKit
+with a loopback service and separately gated synthetic model responses. The
+provider receives A then B and completes B then A. Each answer shows the ID,
+version and layer of its own source. The final browser suite passed 10 checks
+and the nearby service and delivery suite passed 54 checks, with zero failures
+or skips. `npm run check` passed. Logs and checksums are archived at
+`/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-15-20261130`.

@@ -7,12 +7,12 @@ const {tmpdir}=require('node:os');
 const {randomUUID}=require('node:crypto');
 const {chromium,webkit}=require('playwright');
 
-async function fixture(t,engine,{enableAI=false,provider}={}){
+async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000}={}){
  const [{createApplication},{configuration},{createPreviewServer,closePreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
  const directory=await mkdtemp(join(tmpdir(),'conversation-layout-'));
  const config=configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'});
  if(provider)Object.assign(config.ai,{enabled:true,vision:true,key:'synthetic-key',model:'synthetic',
-  base_url:'https://provider.invalid/v1',timeout_ms:5000});
+  base_url:'https://provider.invalid/v1',timeout_ms:providerTimeout});
  const app=createApplication({config,fetchImpl:provider});
  const user=app.store.createUser('conversation-qa@example.invalid','synthetic-password');
  if(provider)(await import('../helpers/privacy.mjs')).grantSyntheticProcessing(app,user.id);
@@ -551,3 +551,104 @@ test('reopening chat clears an interrupted draft after its exact message was sav
  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='');
  assert.equal(await message.count(),1);
 });
+
+for(const engine of [chromium,webkit]){
+ test(engine.name()+': PRODUCT-15 the late card A reply and citation stay out of card B',{timeout:45000},async t=>{
+  const firstGate=Promise.withResolvers(),secondGate=Promise.withResolvers();
+  const received=Object.fromEntries(['A','B'].map(key=>[key,Promise.withResolvers()]));
+  const notes={},requests=[],completions=[];
+  const provider=async(_url,{body})=>{
+   const input=JSON.parse(body);
+   const question=input.messages.findLast(message=>message.role==='user').content;
+   const key=question==='Analyze synthetic card A.'?'A':question==='Analyze synthetic card B.'?'B':null;
+   assert.ok(key,'each provider request belongs to one submitted insight');
+   requests.push(key);received[key].resolve(input);
+   await (key==='A'?firstGate.promise:secondGate.promise);
+   completions.push(key);
+   return Response.json({choices:[{message:{content:'Synthetic insight '+key+' is ready. [Source '+key+
+    '](#tormie-source/'+notes[key].id+'/1/original_text)'}}]});
+  };
+  const {page,app,user,origin}=await fixture(t,engine,{provider,providerTimeout:30000});
+  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+  for(const key of ['A','B'])notes[key]=app.store.createRecord(user.id,{text:'SYNTHETIC CARD '+key+' EVIDENCE'},randomUUID());
+  const show=async key=>{
+   await page.locator('[data-record="'+notes[key].id+'"]').hover();
+   await page.locator('[data-desktop-discuss="'+notes[key].id+'"]').click();
+   await pane.getByRole('textbox',{name:'Message',exact:true}).waitFor();
+  };
+  const back=async()=>{
+   await pane.getByRole('button',{name:'Back to note',exact:true}).click();
+   await pane.waitFor({state:'detached'});
+  };
+  const send=async key=>{
+   await pane.getByRole('textbox',{name:'Message',exact:true}).fill('Analyze synthetic card '+key+'.');
+   const response=page.waitForResponse(value=>value.request().method()==='POST'&&new URL(value.url()).pathname==='/api/v1/messages');
+   await pane.getByRole('button',{name:'Send',exact:true}).click();
+   const result=await response;
+   assert.equal(result.status(),201,await result.text());
+   return result.json();
+  };
+  const readRun=async id=>{
+   const response=await page.request.get(origin+'/api/v1/runs/'+id,{headers:{'X-Tormie-User-ID':user.id}});
+   assert.equal(response.status(),200,await response.text());
+   return (await response.json()).run;
+  };
+  const citation=key=>pane.locator('a.card-citation').filter({hasText:'Source '+key});
+  const assertCitation=async key=>{
+   const link=citation(key);
+   await link.waitFor();
+   const ref=JSON.parse(await link.getAttribute('data-card-citation'));
+   assert.equal(ref.record_id,notes[key].id);
+   assert.equal(ref.version,1);
+   assert.equal(ref.coordinate,'original_text');
+  };
+  try{
+   await show('A');
+   const a=await send('A');
+   await received.A.promise;
+   assert.equal((await readRun(a.run.id)).status,'running');
+   await back();
+   await show('B');
+   const b=await send('B');
+   await received.B.promise;
+   assert.notEqual(b.conversation.id,a.conversation.id);
+   assert.notEqual(b.run.id,a.run.id);
+   assert.equal((await readRun(a.run.id)).status,'running');
+   assert.equal((await readRun(b.run.id)).status,'running');
+   for(const [own,other] of [['A','B'],['B','A']]){
+    const input=JSON.stringify(await received[own].promise);
+    assert.ok(input.includes(notes[own].id)&&input.includes(notes[own].text));
+    assert.equal(input.includes(notes[other].id)||input.includes(notes[other].text),false);
+   }
+   secondGate.resolve();
+   await pane.getByText(/Synthetic insight B is ready/).waitFor();
+   await assertCitation('B');
+   assert.equal((await readRun(a.run.id)).status,'running');
+   const before=await pane.locator('[data-account-messages]').innerText();
+   firstGate.resolve();
+   await expectRunComplete(a.run.id);
+   await page.locator('[data-desktop-work="'+a.run.id+'"]').getByText('Tormie · Completed · v1',{exact:true}).waitFor();
+   assert.equal(await pane.locator('[data-account-messages]').innerText(),before);
+   assert.equal(await citation('A').count(),0);
+   await assertCitation('B');
+   await back();
+   await show('A');
+   await pane.getByText(/Synthetic insight A is ready/).waitFor();
+   assert.equal(await citation('B').count(),0);
+   await assertCitation('A');
+   assert.deepEqual(requests,['A','B']);
+   assert.deepEqual(completions,['B','A']);
+  }finally{
+   firstGate.resolve();secondGate.resolve();
+  }
+  async function expectRunComplete(id){
+   for(let attempt=0;attempt<100;attempt++){
+    const run=await readRun(id);
+    if(run.status==='complete')return;
+    assert.equal(run.status,'running',JSON.stringify(run.error));
+    await new Promise(resolve=>setTimeout(resolve,20));
+   }
+   assert.fail('The delayed card insight did not complete.');
+  }
+ });
+}
