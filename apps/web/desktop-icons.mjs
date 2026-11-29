@@ -35,6 +35,8 @@ const paths = {
   settings: '<path d="m10 3-.5 2-2 .9-1.9-.5-2 3.4L5 10v3l-1.4 1.2 2 3.5 1.9-.5 2 .9.5 2h4l.5-2 2-.9 1.9.5 2-3.5L19 13v-3l1.4-1.2-2-3.4-1.9.5-2-.9L14 3Z"/><circle cx="12" cy="11.5" r="3"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
   plus: '<path d="M12 4v16M4 12h16"/>',
+  upArrow: '<path d="M12 19V5m-6 6 6-6 6 6"/>',
+  downArrow: '<path d="M12 5v14m-6-6 6 6 6-6"/>',
   down: '<path d="m6 9 6 6 6-6"/>', right: '<path d="m9 5 7 7-7 7"/>', left: '<path d="m15 5-7 7 7 7"/>',
   close: '<path d="m5 5 14 14M19 5 5 19"/>',
   send: '<path d="m3 3 18 9-18 9 4-9-4-9ZM7 12h14"/>',

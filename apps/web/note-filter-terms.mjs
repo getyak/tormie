@@ -17,3 +17,14 @@ export function noteFilterTerms(value) {
   const terms = segmentNoteQuery(query);
   return terms.length ? terms.slice(0, 12) : [query];
 }
+
+export function relatedNoteTerms(value) {
+  const sample = String(value || '').slice(0, 2000);
+  const terms = noteFilterTerms(sample);
+  if (terms.length === 1 && /^\p{Script=Han}{3,4}$/u.test(terms[0])) terms.push(...segmentNoteQuery(terms[0]));
+  const indexed = [...new Set(terms)].filter(term => term.length <= 100
+    && ([...term].length >= 3 || /^\p{Script=Han}{2}$/u.test(term)));
+  if (indexed.length) return indexed.slice(0, 8);
+  // Retain a short abbreviation such as AI when it is the only usable clue.
+  return [...new Set(foldCardText(sample).match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]+/gu) || [])].slice(0, 8);
+}

@@ -12,7 +12,8 @@ import { configuration } from '../../server/config.mjs';
 const deferred = () => { let resolve;const promise = new Promise(done => { resolve = done; });return { promise,resolve }; };
 async function fixture(t, provider = async () => Response.json({ result: { text: 'Synthetic shared transcript.' } }, { headers: { 'X-Api-Status-Code': '20000000' } })) {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-voice-job-http-'));
-  const app = createApplication({ config: configuration({ TORMIE_DATA_DIR: directory, TORMIE_TRANSCRIPTION_PROVIDER: 'doubao', DOUBAO_ASR_APP_ID: 'synthetic', DOUBAO_ASR_ACCESS_TOKEN: 'synthetic' }), fetchImpl: provider });
+  const config = configuration({ TORMIE_DATA_DIR: directory, TORMIE_TRANSCRIPTION_PROVIDER: 'doubao', DOUBAO_ASR_APP_ID: 'synthetic', DOUBAO_ASR_ACCESS_TOKEN: 'synthetic' });
+  const app = createApplication({ config, fetchImpl: provider });
   const server = createServer(app.handle);await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = 'http://127.0.0.1:' + server.address().port;
   t.after(async () => { await new Promise(resolve => server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true}); });
@@ -25,7 +26,7 @@ async function fixture(t, provider = async () => Response.json({ result: { text:
   const audio=Buffer.alloc(64);audio.write('RIFF');audio.write('WAVE',8);
   const {body:uploaded}=await request('/assets',audio,login.access_token,'upload');
   const save=async text=>(await request('/records',{kind:'audio',text,assets:[uploaded.asset.id]},login.access_token,'save-'+Math.random())).body.record;
-  return {app,origin,request,token:login.access_token,user:login.user,asset:uploaded.asset,audio,save};
+  return {app,config,origin,request,token:login.access_token,user:login.user,asset:uploaded.asset,audio,save};
 }
 async function settle(read, status) {
   for(let i=0;i<300;i++){const result=await read();if(result.body.job?.status===status)return result;await new Promise(resolve=>setTimeout(resolve,5));}
@@ -70,6 +71,57 @@ test('HTTP attached transcript correction keeps the caption and exposes its curr
   const edit=await f.request(path,{expected_version:2,transcript_text:'Human corrected text.'},f.token,'correct','PATCH');
   assert.equal(edit.status,200);assert.equal(edit.body.record.text,'Written caption.');assert.equal(edit.body.record.meta.transcript.text,'Human corrected text.');assert.equal(edit.body.record.version,3);
   const search=await f.request('/records?q='+encodeURIComponent('Human corrected'),null,f.token);assert.equal(search.body.records[0].id,record.id);
+});
+
+test('timed transcription binds the explicit original and saves cues only in the exact wording revision', async t => {
+  const began = deferred(), complete = deferred();
+  let calls = 0;
+  const f = await fixture(t, async (_url, options) => {
+    calls++;
+    const body = JSON.parse(options.body);
+    assert.equal(body.request.show_utterances, true);
+    assert.deepEqual(Buffer.from(body.audio.data, 'base64'), f.audio);
+    began.resolve();
+    await complete.promise;
+    return Response.json({ result: { text: 'First. Second.', utterances: [
+      { text: 'First.', start_time: 100, end_time: 500 }, { text: 'Second.', start_time: 1000, end_time: 1500 },
+    ] } }, { headers: { 'X-Api-Status-Code': '20000000' } });
+  });
+  const record = await f.save('Keep this caption.');
+  const path = '/records/' + record.id;
+  const timed = path + '/timed-transcription', jobs = path + '/transcription';
+  const payload = { expected_version: 1, asset_id: f.asset.id };
+  assert.equal((await f.request('/config')).body.capabilities.voice_sentence_timing, true);
+  assert.equal((await f.request(timed, { expected_version: 1 }, f.token, 'no-selected-audio')).status, 400);
+  const { body: read } = await f.request('/tokens', { scopes: ['records:read'] }, f.token, 'timed-read-token');
+  assert.equal((await f.request(timed, payload, read.token, 'read-cannot-transcribe')).status, 403);
+  const admitted = await f.request(timed, payload, f.token, 'sentence-timing');
+  assert.equal(admitted.status, 202);
+  await began.promise;
+  assert.equal((await f.request(jobs, payload, f.token, 'ordinary-during-timing')).body.error.code, 'transcription_busy');
+  assert.equal((await f.request(jobs, payload, f.token, 'sentence-timing')).body.error.code, 'idempotency_mismatch');
+  const joined = await f.request(timed, payload, f.token, 'peer-timing');
+  assert.equal(joined.body.job.id, admitted.body.job.id);
+  complete.resolve();
+  const { body: done } = await settle(() => f.request(jobs, null, f.token), 'complete');
+  assert.equal(done.record.text, 'Keep this caption.');
+  assert.equal(done.record.meta.transcript.original_asset_id, f.asset.id);
+  assert.deepEqual(done.record.meta.transcript.cues, [[0, 6, 100, 500], [7, 14, 1000, 1500]]);
+  const edited = await f.request(path, { expected_version: 2, transcript_text: 'Human correction.' }, f.token, 'correct-timing', 'PATCH');
+  assert.equal(edited.body.record.meta.transcript.cues, undefined);
+  const exact = await f.request(path + '/versions/2', null, f.token);
+  assert.deepEqual(exact.body.record.meta.transcript.cues, done.record.meta.transcript.cues);
+  f.config.voice.provider = 'whisper';
+  assert.equal((await f.request('/config')).body.capabilities.voice_sentence_timing, false);
+  const replay = await f.request(timed, payload, f.token, 'sentence-timing');
+  assert.equal(replay.body.job.id, admitted.body.job.id);
+  assert.equal((await f.request(timed, { ...payload, expected_version: 3 }, f.token, 'unavailable-timing')).status, 503);
+  assert.equal(calls, 1);
+  f.config.voice.provider = 'doubao';
+  assert.equal((await f.request(timed, { ...payload, expected_version: 3 }, f.token, 'uncorrected-timing')).status, 202);
+  const reviewed = await settle(() => f.request(jobs, null, f.token), 'needs_review');
+  assert.equal(reviewed.body.record.meta.transcript.text, 'Human correction.');
+  assert.equal(reviewed.body.record.version, 3);
 });
 
 test('HTTP selected-source and batch admissions dispatch only the exact selected original bytes',async t=>{

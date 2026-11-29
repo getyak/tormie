@@ -79,6 +79,34 @@ test('a granted empty search records an explicit empty evidence outcome',async t
  const receipt=f.tools.finalGrounding(f.user,f.task.id);assert.equal(receipt.state,'empty');assert.equal(receipt.retrieved,true);assert.equal(receipt.checked_sources,0);assert.deepEqual(f.tools.finalSources(f.user,f.task.id),[]);
  assert.equal(f.discover().grounding.no_evidence,true);assert.equal(f.discover().grounding.needs_retrieval,false);
 });
+test('remote notes reads require returned text before the service confirms a sourced reply',async t=>{
+ const unsupported=await fixture(t),remote=await fixture(t);
+ const invented='A synthetic unsupported reading claim.';
+ const old={record_id:unsupported.note.id,version:1,metadata_only:true};
+ const metadata=await unsupported.call('tormie_notes_read',old);
+ assert.equal(Object.hasOwn(metadata.result,'text'),false);
+ assert.equal(unsupported.tools.finalGrounding(unsupported.user,unsupported.task.id).state,'empty');
+ assert.deepEqual(unsupported.tools.finalSources(unsupported.user,unsupported.task.id),[]);
+ const update=unsupported.store.db.prepare('UPDATE runs SET input=? WHERE id=?');
+ const frozen=unsupported.runs.owned(unsupported.user,unsupported.sent.run.id).input;
+ update.run(JSON.stringify({...JSON.parse(frozen),excluded_sources:[{record_id:old.record_id,version:1,coordinate:'original_text'}]}),unsupported.sent.run.id);
+ assert.throws(()=>unsupported.tools.finalSources(unsupported.user,unsupported.task.id),{code:'context_evidence_excluded'});
+ update.run(frozen,unsupported.sent.run.id);
+ unsupported.chat.complete(unsupported.user,unsupported.session,unsupported.host,unsupported.task.id,{lease_id:unsupported.task.lease_id,status:'complete',text:invented});
+ const saved=unsupported.store.listMessages(unsupported.user,{conversation_id:unsupported.sent.message.conversation_id}).messages.find(message=>message.role==='assistant');
+ assert.ok(saved);
+ assert.notEqual(saved.text,invented);
+ assert.deepEqual(saved.sources,[]);
+
+ const exact=remote.store.createRecord(remote.user,{text:'A separately inspected synthetic passage.'},'exact-evidence');
+ const request={requests:[{record_id:remote.note.id,version:1,metadata_only:true},{record_id:exact.id,version:1,length:10}]};
+ const batch=await remote.call('tormie_notes_read',request);
+ assert.ok(batch.result.next_requests.length>0);
+ const sources=remote.tools.finalSources(remote.user,remote.task.id);
+ assert.deepEqual(sources.map(source=>source.record_id),[exact.id]);
+ assert.equal(sources[0].quote,'A separate');
+ assert.equal(remote.tools.finalGrounding(remote.user,remote.task.id).state,'verified_sources');
+});
 test('pagination can inspect more sources than fit a reply while preserving explicit omission receipts',async t=>{
  const f=await fixture(t,{granted:['tormie_notes_list']});for(let index=0;index<20;index++)f.store.createRecord(f.user,{text:'Synthetic bounded page '+index},'bounded-'+index);
  let cursor,listed=0;for(let page=0;page<12;page++){const response=await f.call('tormie_notes_list',{limit:20,...(cursor?{cursor}:{})});listed+=response.result.items.length;cursor=response.result.next_cursor;if(!cursor)break;}

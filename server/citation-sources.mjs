@@ -20,16 +20,28 @@ function resultData(value) {
   }
   return object(data) && data.isError !== true && !data.error ? data : null;
 }
+function inspectedReference(item) {
+  return object(item) && !item.error && item.isError !== true && !(item.ref?.coordinate && item.coordinate && item.ref.coordinate !== item.coordinate)
+    ? reference({...item.ref,coordinate:item.ref?.coordinate ?? item.coordinate}) : null;
+}
+
+// Only returned text from a successful exact read is passage evidence.
+export function inspectedNoteReads(data) {
+  if (!object(data) || data.isError === true || data.error) return [];
+  const items = Array.isArray(data.items) ? data.items : [data];
+  return items.flatMap(item => {
+    const ref = inspectedReference(item);
+    if (!ref || typeof item.text !== 'string' || !item.text.trim()) return [];
+    return [{ ref, quote: item.text, ...(item.range_codepoints === undefined ? {} : { range_codepoints: item.range_codepoints }) }];
+  });
+}
 function inspectedReferences(name, result) {
   const data=resultData(result);
   if (!data) return [];
-  const exact = item => object(item) && !item.error && item.isError !== true && !(item.ref?.coordinate && item.coordinate && item.ref.coordinate !== item.coordinate)
-    ? reference({...item.ref,coordinate:item.ref?.coordinate ?? item.coordinate}) : null;
-  if (name === 'tormie_notes_read') return (Array.isArray(data.items) ? data.items : [data])
-    .filter(item=>object(item) && typeof item.text === 'string').map(exact).filter(Boolean);
+  if (name === 'tormie_notes_read') return inspectedNoteReads(data).map(item=>item.ref);
   if (name === 'tormie_notes_compare_versions') return array(data.sources).map(reference).filter(Boolean);
   if (name === 'tormie_context_build') return array(data.evidence)
-    .filter(item=>object(item) && typeof (item.text ?? item.preview) === 'string').map(exact).filter(Boolean);
+    .filter(item=>object(item) && typeof (item.text ?? item.preview) === 'string').map(inspectedReference).filter(Boolean);
   if (name === 'tormie_library_recall') return array(data.evidence).map(item=>reference(item.source)).filter(Boolean);
   return [];
 }

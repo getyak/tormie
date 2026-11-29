@@ -15,7 +15,12 @@ function resultSources(value) {
 
 // External events are separate from messages and record sources. No secrets or
 // draft data are added to a decision; the service retains the frozen arguments.
-export function createChatTools({ root, request, isCurrent, onRun = () => {}, getDecisionKey, onOriginal, onChange }) {
+export function createChatTools({ root, request, isCurrent, onRun = () => {}, getDecisionKey, onOriginal, onChange, compactNoteReads = false }) {
+  const noteActivity = root.ownerDocument.createElement('details');
+  noteActivity.className = 'chat-note-activity';
+  const noteSummary = root.ownerDocument.createElement('summary');
+  noteSummary.textContent = 'Note activity';
+  noteActivity.append(noteSummary);
   const runs = new Map(), keys = new Map(), busy = new Set(), errors = new Map(), decisions = new Map();
   let disposed = false;
   const labels = { waiting_for_agent:'Waiting for delegated Agent…', pending: 'Permission needed', awaiting_approval: 'Permission needed', dispatching: 'Running on connected service…', approved: 'Allowed · waiting for service', running: 'Running on connected service…', complete: 'External result', cancelled: 'Cancelled · no further tool will run', denied: 'Declined · no tool was run', failed: 'Tool failed', uncertain: 'Outcome unconfirmed · check the external service before trying again' };
@@ -42,23 +47,36 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
     if (disposed || !isCurrent()) return;
     if(onChange)onChange([...runs.values()].map(run=>({...run,tool_requests:(run.tool_requests||[]).filter(item=>item.tool!=='gmail_send_message')})),{busy,errors,decisions},authoritative);
     const ids = new Set();
+    const cards = new Map([...root.children, ...noteActivity.children].filter(node => node.dataset.chatTool).map(node => [node.dataset.chatTool, node]));
+    let hasNoteActivity = false;
     for (const run of runs.values()) for (const item of run.tool_requests || []) {
       if(onChange && item.tool!=='gmail_send_message')continue;
       const id = run.id + ':' + item.id; ids.add(id);const sources=resultSources(item.result);
       const mail=item.tool==='gmail_send_message',preview=mail&&/^[a-f0-9]{64}$/.test(item.review_digest)?emailReview(item.review):null,pending=['pending','awaiting_approval'].includes(item.status);
-      let card = [...root.children].find(node => node.dataset.chatTool === id);
-      if (!card) { card = document.createElement('article'); card.className = 'chat-tool-event'; card.dataset.chatTool = id; root.append(card); }
+      const quietRead = compactNoteReads && item.connection_id === 'tormie_cards' && item.status === 'complete' &&
+        ['tormie_notes_search', 'tormie_notes_read'].includes(item.tool) && item.result !== undefined &&
+        !item.error && !item.result?.error && !item.result?.isError && !errors.has(id);
+      const parent = quietRead ? noteActivity : root;
+      if (quietRead) hasNoteActivity = true;
+      let card = cards.get(id);
+      if (!card) { card = root.ownerDocument.createElement('article'); card.className = 'chat-tool-event'; card.dataset.chatTool = id; }
+      const resultOpen = card.parentElement === parent ? card.querySelector('.chat-tool-result')?.open : undefined;
+      if (card.parentElement !== parent) parent.append(card);
       const argumentsMarkup=mail?(preview||'<p class="inline-error">The email preview is unavailable. Refresh this request before sending.</p>'):`<details class="chat-tool-arguments" ${pending ? 'open' : ''}><summary>Arguments</summary><pre>${esc(JSON.stringify(item.arguments, null, 2))}</pre></details>`;
-      const markup = `<p class="chat-tool-eyebrow">Connected service · ${esc(item.service)}</p><h3>${esc(mail?'Review email':item.tool)}</h3><p class="chat-tool-state" role="status">${esc(labels[item.status] || 'Status unavailable')}</p>${argumentsMarkup}${pending ? `<p>${mail?'Send this exact email once. Changing its content requires a new review.':`Send these exact arguments to ${esc(item.service)} and run this tool once.`}</p><div class="chat-tool-actions">${!mail||preview?`<button type="button" class="solid-button" data-decision="allow" ${busy.has(id) ? 'disabled' : ''}>${mail?'Send email':'Allow once'}</button>`:''}<button type="button" class="quiet-button" data-decision="decline" ${busy.has(id) ? 'disabled' : ''}>${mail?'Cancel send':'Decline'}</button></div>` : ''}${item.result !== undefined ? `<details open class="chat-tool-result"><summary>Result from ${esc(item.service)}</summary><pre>${esc(JSON.stringify(item.result, null, 2))}</pre></details>` : ''}${onOriginal&&sources.length?`<div class="chat-tool-sources" aria-label="Tool result sources">${sources.map((source,index)=>`<button type="button" class="quiet-button" data-tool-source="${index}">Inspect source · version ${source.version}</button>`).join('')}</div>`:''}${item.error ? `<p class="inline-error">${esc(typeof item.error === 'string' ? item.error : item.error.message || 'The service could not confirm this tool result.')}</p>` : ''}${errors.has(id) ? `<p class="inline-error" role="alert">${esc(errors.get(id))}</p>` : ''}`;
+      const resultMarkup = item.result === undefined ? '' : `<details${quietRead ? '' : ' open'} class="chat-tool-result"><summary>Result from ${esc(item.service)}</summary><pre>${esc(JSON.stringify(item.result, null, 2))}</pre></details>`;
+      const markup = `<p class="chat-tool-eyebrow">Connected service · ${esc(item.service)}</p><h3>${esc(mail?'Review email':item.tool)}</h3><p class="chat-tool-state" role="status">${esc(labels[item.status] || 'Status unavailable')}</p>${argumentsMarkup}${pending ? `<p>${mail?'Send this exact email once. Changing its content requires a new review.':`Send these exact arguments to ${esc(item.service)} and run this tool once.`}</p><div class="chat-tool-actions">${!mail||preview?`<button type="button" class="solid-button" data-decision="allow" ${busy.has(id) ? 'disabled' : ''}>${mail?'Send email':'Allow once'}</button>`:''}<button type="button" class="quiet-button" data-decision="decline" ${busy.has(id) ? 'disabled' : ''}>${mail?'Cancel send':'Decline'}</button></div>` : ''}${resultMarkup}${onOriginal&&sources.length?`<div class="chat-tool-sources" aria-label="Tool result sources">${sources.map((source,index)=>`<button type="button" class="quiet-button" data-tool-source="${index}">Inspect source · version ${source.version}</button>`).join('')}</div>`:''}${item.error ? `<p class="inline-error">${esc(typeof item.error === 'string' ? item.error : item.error.message || 'The service could not confirm this tool result.')}</p>` : ''}${errors.has(id) ? `<p class="inline-error" role="alert">${esc(errors.get(id))}</p>` : ''}`;
       if (card._markup === markup && card._reviewDigest === item.review_digest) continue;
       card._reviewDigest = item.review_digest;
       const opened = card.querySelector('.chat-tool-arguments')?.open;
       card.innerHTML = markup; card._markup = markup;
       if (opened !== undefined && card.querySelector('.chat-tool-arguments')) card.querySelector('.chat-tool-arguments').open = opened;
+      if (resultOpen !== undefined && card.querySelector('.chat-tool-result')) card.querySelector('.chat-tool-result').open = resultOpen;
       card.querySelectorAll('[data-decision]').forEach(button => button.onclick = () => decide(id, button.dataset.decision === 'allow'));
       card.querySelectorAll('[data-tool-source]').forEach(button=>button.onclick=async()=>{if(disposed||!isCurrent())return;try{await onOriginal(structuredClone(sources[Number(button.dataset.toolSource)]));}catch(error){if(!disposed&&isCurrent()){errors.set(id,error.message||'The source did not open.');render();}}});
     }
-    for (const card of [...root.children]) if (!ids.has(card.dataset.chatTool)) card.remove();
+    for (const [id, card] of cards) if (!ids.has(id)) card.remove();
+    if (hasNoteActivity && noteActivity.parentElement !== root) root.append(noteActivity);
+    if (!hasNoteActivity) { noteActivity.remove(); noteActivity.open = false; }
     if (ids.size && root.previousElementSibling?.querySelector('.companion-empty')) root.previousElementSibling.querySelector('.companion-empty').hidden = true;
   }
   function accept(run) {

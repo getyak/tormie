@@ -38,6 +38,16 @@ export function prepareCardQuery(query, mode = 'auto') {
     : [term]))];
   return { literal, terms: segmented.length ? segmented : literal, fuzzy: ['auto', 'fuzzy'].includes(mode), segmented: ['auto', 'fuzzy'].includes(mode), query: foldCardText(query).trim() };
 }
+export function partialCardQueryTerms(query, terms) {
+  const topic = query.replace(/^\s*我?(?:之前|先前|上次|当时|曾经)?\s*(?:为什么|为何)\s*/u, '');
+  if (topic === query) return terms;
+  // Drop the question frame only for partial recall. The literal pass still
+  // uses the original wording, and meaningful compound words remain intact.
+  const focused = noteFilterTerms(topic).filter(term => term !== '要');
+  if (focused[0] === '会') focused.shift();
+  if (focused[0] === '决定') focused.shift();
+  return focused.length >= 2 ? focused : terms;
+}
 function distance(a, b, maximum) {
   if (Math.abs(a.length - b.length) > maximum) return maximum + 1;
   let previousPrevious, previous = Array.from({ length: b.length + 1 }, (_, i) => i);

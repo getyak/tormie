@@ -1974,6 +1974,7 @@ dependencies = [
  "ratatui",
  "ratatui-textarea",
  "reqwest",
+ "ring",
  "security-framework",
  "serde",
  "serde_json",
