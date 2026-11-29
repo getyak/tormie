@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { TormieClient } from '../packages/cli/client.mjs';
 import { createApplication } from '../server/http.mjs';
 import { configuration } from '../server/config.mjs';
+import { recoverSeededBundleBaseline, rememberSeededBundleRecord } from '../server/record-bundle-import.mjs';
 import { passwordHash, Store } from '../server/store.mjs';
 import { createPreviewServer, closePreviewServer } from './serve.mjs';
 
@@ -244,13 +245,14 @@ async function prepare(name) {
           store.indexTags(record);
           const revision = JSON.stringify({ ...record, meta });
           addRevision.run(record.id, user, record.version, revision, hash(revision));
-          store.event(user, 'record', record.id, { ...record, meta });
+          const sequence = store.event(user, 'record', record.id, { ...record, meta });
+          rememberSeededBundleRecord(store, user, { realm: snapshot.origin, user_id: snapshot.user }, record, sequence);
         }
       });
       require(store.listRecords(user, { limit: 1 }).total === snapshot.records.length && Object.values(store.db.prepare('PRAGMA integrity_check').get())[0] === 'ok', 'Cached workspace integrity check failed.');
     } finally { store.close(); }
     await writeFile(join(staging, 'bridge.key'), randomBytes(32), { flag: 'wx', mode: 0o600, flush: true });
-    await writeFile(join(staging, 'ready.json'), JSON.stringify({ user, ...display(snapshot) }), { flag: 'wx', mode: 0o600, flush: true });
+    await writeFile(join(staging, 'ready.json'), JSON.stringify({ user, ...display(snapshot), bundle_baseline: 1 }), { flag: 'wx', mode: 0o600, flush: true });
     await rename(staging, data);
   } finally { await rm(staging, { recursive: true, force: true }); }
   return data;
@@ -273,8 +275,25 @@ const localFetch = (host, path, { method = 'GET', headers = {} } = {}) => new Pr
 
 async function serve(name, data) {
   const host = workspaceHost(name), origin = `http://${host}`;
+  const readyPath = join(data, 'ready.json');
+  const ready = JSON.parse(await readFile(readyPath, 'utf8'));
+  require(ready.user === user, 'Unexpected cached workspace identity.');
   const secret = await readFile(join(data, 'bridge.key'));
   const app = createApplication({ config: configuration({ TORMIE_PUBLIC_URL: origin, TORMIE_DATA_DIR: data, TORMIE_AI_PROVIDER: 'none' }) });
+  if (ready.bundle_baseline !== 1) {
+    try {
+      const recovered = recoverSeededBundleBaseline(app.store, user, { realm: production, user_id: user }, ready.notes);
+      if (recovered) {
+        const temporary = `${readyPath}.${randomUUID()}.pending`;
+        try {
+          await writeFile(temporary, JSON.stringify({ ...ready, bundle_baseline: 1 }), { flag: 'wx', mode: 0o600, flush: true });
+          await rename(temporary, readyPath);
+        } finally { await unlink(temporary).catch(() => {}); }
+      }
+    } catch {
+      console.error('The original workspace baseline could not be recovered from the seed records.');
+    }
+  }
   const profile = app.onboarding.get(user);
   if (profile.status === 'active') app.onboarding.save(user, { expected_version: profile.version, status: 'skipped', step: 'finish' }, randomUUID());
   const ui = createPreviewServer({ application: app });

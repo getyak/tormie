@@ -3,6 +3,41 @@ import assert from 'node:assert/strict';
 import {WorkspaceDrafts} from '../../apps/web/workspace-drafts.mjs';
 import {WorkspaceDelivery} from '../../apps/web/workspace-delivery.mjs';
 
+test('a slow conversation preserves its order without holding a different conversation or Notes', async t => {
+ const identity = { origin: 'https://synthetic.example.invalid', userId: crypto.randomUUID(), generation: 1 };
+ const firstConversation = crypto.randomUUID(), secondConversation = crypto.randomUUID();
+ let queue;
+ const drafts = new WorkspaceDrafts({ getIdentity: () => identity, adapter: {
+  read: async () => structuredClone(queue),
+  save: async (_, value) => { queue = structuredClone(value); },
+ } });
+ const started = Promise.withResolvers(), held = Promise.withResolvers();
+ const calls = [];
+ const delivery = WorkspaceDelivery({ drafts, getIdentity: () => identity, request: async (path, {body}) => {
+  calls.push(body.text);
+  if (body.text === 'First in A') { started.resolve(); await held.promise; }
+  if (path === '/records') return { record: {...body, user_id: identity.userId, version: 1} };
+  return { message: {...body, user_id: identity.userId} };
+ } });
+ t.after(() => { held.resolve(); delivery.dispose(); });
+ const enqueue = (text, conversation_id) => delivery.enqueueMessage({body:{text, conversation_id}});
+ const first = await enqueue('First in A', firstConversation);
+ const sending = delivery.flushMessages(first.id);
+ await started.promise;
+ await enqueue('Second in A', firstConversation);
+ const independent = await enqueue('First in B', secondConversation);
+ const note = await delivery.enqueueRecord({body:{text:'Note'}});
+ const draining = delivery.flush();
+ try {
+  await delivery.flushMessages(independent.id);
+  assert.deepEqual(calls, ['First in A', 'Note', 'First in B']);
+ } finally { held.resolve(); }
+ await Promise.all([sending, draining]);
+ assert.deepEqual(calls, ['First in A', 'Note', 'First in B', 'Second in A']);
+ assert.ok(note.id);
+ assert.deepEqual(await delivery.list(), []);
+});
+
 test('delivery checks and claims the next durable original in one queue read', async t => {
  const identity = { origin: 'https://synthetic.example.invalid', userId: crypto.randomUUID(), generation: 1 };
  let queue, reads = 0, readsBeforeClaim, measuring = false;

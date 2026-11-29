@@ -53,7 +53,7 @@ final class WindowDragRegion: NSView {
     override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate, ASWebAuthenticationPresentationContextProviding {
+final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate, NSToolbarDelegate, ASWebAuthenticationPresentationContextProviding {
     #if canImport(Sparkle)
     var macUpdater: SPUStandardUpdaterController?
     var availableMacVersion: String?
@@ -67,6 +67,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var macUpdateHeldDesk: String?
     #endif
     var window: NSWindow!
+    private weak var workspaceDragRegion: WindowDragRegion?
+    private weak var workspaceSidebarMenuItem: NSMenuItem?
+    private static let sidebarToolbarItem = NSToolbarItem.Identifier("workspace.sidebar")
+    private lazy var workspaceToolbar: NSToolbar = {
+        let toolbar = NSToolbar(identifier: "TormieWorkspace")
+        toolbar.delegate = self
+        return toolbar
+    }()
     var webView: WKWebView!
     let nativeLifecycleSecret=UUID().uuidString+UUID().uuidString
     var helper: Process?
@@ -120,6 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let drag = WindowDragRegion(frame: NSRect(x: 200, y: root.bounds.height - 44, width: max(0, root.bounds.width - 306), height: 44))
         drag.autoresizingMask = [.width, .minYMargin]
         root.addSubview(drag)
+        workspaceDragRegion = drag
         window.contentView = root
         window.delegate = self
         window.setFrameAutosaveName("TormieCaptureWindow")
@@ -127,6 +136,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         startHelper()
+    }
+
+    private func setWorkspaceToolbar(enabled: Bool) {
+        guard let window, (window.toolbar != nil) != enabled else { return }
+        if enabled {
+            window.titlebarAppearsTransparent = false
+            window.styleMask.remove(.fullSizeContentView)
+            window.toolbarStyle = .unifiedCompact
+            window.titlebarSeparatorStyle = .line
+            window.toolbar = workspaceToolbar
+        } else {
+            window.toolbar = nil
+            window.styleMask.insert(.fullSizeContentView)
+            window.titlebarAppearsTransparent = true
+            window.titlebarSeparatorStyle = .automatic
+        }
+        window.isMovableByWindowBackground = !enabled
+        workspaceDragRegion?.isHidden = enabled
+        workspaceSidebarMenuItem?.isEnabled = enabled && window.isKeyWindow
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.sidebarToolbarItem] }
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.sidebarToolbarItem] }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        guard identifier == Self.sidebarToolbarItem else { return nil }
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = "Toggle Sidebar"
+        item.paletteLabel = "Toggle Sidebar"
+        item.toolTip = "Toggle Sidebar"
+        item.image = NSImage(systemSymbolName: "sidebar.leading", accessibilityDescription: "Toggle Sidebar")
+        item.target = self
+        item.action = #selector(toggleWorkspaceSidebar)
+        return item
+    }
+
+    @objc private func toggleWorkspaceSidebar() {
+        guard NSApp.keyWindow === window, window.toolbar != nil else { return }
+        webView.evaluateJavaScript("window.dispatchEvent(new Event('tormie-toggle-workspace-sidebar'))", completionHandler: nil)
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -151,6 +199,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let edit = NSMenu(title: "Edit")
         for (title, selector, key) in [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] { edit.addItem(withTitle: title, action: Selector(selector), keyEquivalent: key) }
         editRoot.submenu = edit; main.addItem(editRoot)
+        let viewRoot = NSMenuItem(); viewRoot.title = "View"
+        let viewMenu = NSMenu(title: "View")
+        viewMenu.autoenablesItems = false
+        let sidebar = viewMenu.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleWorkspaceSidebar), keyEquivalent: "s")
+        sidebar.target = self; sidebar.keyEquivalentModifierMask = [.command, .option]; sidebar.isEnabled = false
+        workspaceSidebarMenuItem = sidebar
+        viewRoot.submenu = viewMenu; main.addItem(viewRoot)
         let windowRoot = NSMenuItem(); windowRoot.title = "Window"
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(withTitle: "Quick note", action: #selector(quickNote), keyEquivalent: "N")
@@ -241,6 +296,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
     }
     func windowDidResize(_ notification: Notification) { reportWindow() }
+    func windowDidBecomeKey(_ notification: Notification) { workspaceSidebarMenuItem?.isEnabled = window.toolbar != nil }
+    func windowDidResignKey(_ notification: Notification) { workspaceSidebarMenuItem?.isEnabled = false }
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if webView === self.webView { setWorkspaceToolbar(enabled: false) }
+    }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if webView === self.webView {
             reportWindow(force: true)
@@ -374,6 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             guard sender === webView, let key = body["workspaceKey"] as? String, !key.isEmpty,
                   let generation = body["generation"] as? Int, generation >= 0 else { return }
             if workspaceKey != key || workspaceGeneration != generation {
+                setWorkspaceToolbar(enabled: false)
                 if recordWindowOwner.isReady { pendingRecordLinks.invalidate() }
                 workspaceServices.invalidate(workspace: workspaceKey); nativeEpoch += 1
                 activeShareSave?.cancel(nil); activeShare?.cancel(); activeShare = nil; activePicker?.cancel(nil)
@@ -388,12 +449,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
               body["generation"] as? Int == workspaceGeneration, isCurrentWebView(sender, owner: recordWindowOwner) else {
             reply(id, values: ["cancelled": true], to: sender); return
         }
+        if kind == "installationWorkspaceReady" {
+            if sender === webView { InstallationLifecycle.markWorkspaceReady() }
+            return
+        }
         let epoch = nativeEpoch, owner = recordWindowOwner
         let document = sender.url
         let isCurrent = { self.nativeEpoch == epoch && self.isCurrentWebView(sender, owner: owner) && sender.url == document }
         let respond: ([String: Any]) -> Void = { values in
             guard isCurrent() else { return }
             self.reply(id, values: values, to: sender)
+        }
+        if kind == "workspaceToolbar" {
+            guard sender === webView, let enabled = body["enabled"] as? Bool, !enabled || owner.isReady else {
+                respond(["ok": false]); return
+            }
+            setWorkspaceToolbar(enabled: enabled)
+            respond(["ok": true])
+            return
         }
         if kind == "readPastedWeChatImage" {
             let error = ["error": "This WeChat image could not be opened. Copy it again in WeChat, or save it and attach the file."]
@@ -587,6 +660,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         else { if navigationAction.navigationType == .linkActivated && ["https", "http"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }; decisionHandler(.cancel) }
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if InstallationLifecycle.isInstalling { return .terminateCancel }
         #if canImport(Sparkle)
         return macUpdateTerminationReply(sender)
         #else

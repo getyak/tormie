@@ -212,28 +212,76 @@ for(const engine of [chromium,webkit]){
   assert.ok(Math.abs(dialog.y-frame.y)<=1,'conversation starts below the host titlebar');
   assert.ok(dialog.y+dialog.height<=900+1,'conversation fits the viewport');
   assert.equal(await page.locator('.account-conversation-heading').getByRole('button',{name:'Context',exact:true}).isVisible(),true);
-  assert.ok((await page.getByRole('searchbox',{name:'Search conversations',exact:true}).boundingBox()).width>=170);
-  await page.getByRole('searchbox',{name:'Search conversations',exact:true}).fill('unmatched synthetic');
-  await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/conversations'&&new URL(response.url()).searchParams.get('q')==='unmatched synthetic'),page.getByRole('searchbox',{name:'Search conversations',exact:true}).press('Enter')]);
-  await page.getByRole('searchbox',{name:'Search conversations',exact:true}).fill('');
-  await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/conversations'&&new URL(response.url()).searchParams.get('q')===''),page.getByRole('searchbox',{name:'Search conversations',exact:true}).press('Enter')]);
+  await page.getByRole('button',{name:'Side chats',exact:true}).click();
+  await page.getByRole('searchbox',{name:'Search side chats'}).waitFor();
+  assert.ok((await page.getByRole('searchbox',{name:'Search side chats',exact:true}).boundingBox()).width>=170);
+  await page.getByRole('searchbox',{name:'Search side chats',exact:true}).fill('unmatched synthetic');
+  await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/conversations'&&new URL(response.url()).searchParams.get('q')==='unmatched synthetic'),page.getByRole('searchbox',{name:'Search side chats',exact:true}).press('Enter')]);
+  await page.getByRole('searchbox',{name:'Search side chats',exact:true}).fill('');
+  await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/conversations'&&new URL(response.url()).searchParams.get('q')===''),page.getByRole('searchbox',{name:'Search side chats',exact:true}).press('Enter')]);
+  await page.keyboard.press('Escape');
   await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic draft across window sizes');
   await page.locator('.conversation-attachments summary').click();
   await page.locator('.conversation-composer').getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic attachment.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic original attachment')});
   await page.getByText('Synthetic attachment.txt',{exact:true}).waitFor();
   for(const width of [999,760,390,1318]){
    await page.setViewportSize({width,height:760});
-   await page.waitForFunction(()=>{const r=document.querySelector('.web-conversations-page').getBoundingClientRect();return r.right<=innerWidth+1&&r.bottom<=innerHeight+1;});
+   await page.waitForFunction(()=>{
+    const frame=document.querySelector('.web-conversations-page').getBoundingClientRect();
+    const send=document.querySelector('[data-chat-page] .conversation-composer .solid-button').getBoundingClientRect();
+    return frame.right<=innerWidth+1&&frame.bottom<=innerHeight+1&&send.left>=0&&send.top>=0&&send.right<=innerWidth+1&&send.bottom<=innerHeight+1;
+   });
    assert.equal(await page.locator('.web-conversations-page').evaluate(node=>node.matches(':modal')),false);
    const send=await page.getByRole('button',{name:'Send',exact:true}).boundingBox();assert.ok(send.x>=0&&send.x+send.width<=width+1&&send.y>=0&&send.y+send.height<=761);
    assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic draft across window sizes');
-   const controls=await page.locator('.conversation-composer').evaluate(node=>({width:node.clientWidth-parseFloat(getComputedStyle(node).paddingLeft)-parseFloat(getComputedStyle(node).paddingRight),option:node.querySelector('.conversation-send-options').getBoundingClientRect().toJSON(),send:node.querySelector('.solid-button').getBoundingClientRect().toJSON()}));assert.ok(controls.option.x>=0&&controls.option.right<=width+1);if(controls.width>=600)assert.ok(Math.abs((controls.option.y+controls.option.height/2)-(controls.send.y+controls.send.height/2))<2,'wide conversation uses one tool row');else assert.ok(controls.option.y>=controls.send.bottom,'narrow conversation keeps readable separate options');
+   const centers=await page.locator('.conversation-composer-actions').evaluate(node=>
+     ['.conversation-attachments>summary','.conversation-attachments+button','.solid-button'].map(selector=>{
+      const rect=node.querySelector(selector).getBoundingClientRect();
+      return rect.y+rect.height/2;
+     }));
+   assert.ok(Math.max(...centers)-Math.min(...centers)<2,'attachment, emoji and Send share one tool row');
+   assert.equal(await page.locator('.conversation-composer').getByRole('checkbox',{name:/reply/i}).count(),0);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    if(width===390)assert.equal(await page.getByRole('button',{name:'Back to notes',exact:true}).isVisible(),true);
   }
   const out=resolve('.local/conversation-layout');await mkdir(out,{recursive:true});await page.screenshot({path:join(out,engine.name()+'-desktop.png')});
   await page.setViewportSize({width:390,height:760});await page.screenshot({path:join(out,engine.name()+'-mobile.png')});
   await page.getByRole('button',{name:'Back to notes',exact:true}).click();await page.getByRole('textbox',{name:'New record',exact:true}).waitFor().catch(async error=>{throw Error(error.message+'\nSynthetic return: '+await page.locator('body').innerText());});
+ });
+ test(`${engine.name()}: desktop chat has a framed transcript, clean bubbles and direct access to the latest message`,async t=>{
+  const {page,app,user}=await fixture(t,engine,{enableAI:true});
+  const primary=app.store.primaryConversation(user.id);
+  for(let index=0;index<24;index++){
+   app.store.insertMessage(user.id,{conversation_id:primary.id,text:`Synthetic chat message ${index} with enough words to test a long transcript.`,agent_id:'tormie',agent_name:'Tormie'},index%2?'assistant':'user');
+  }
+  await openAgent(page);
+  const chat=page.locator('[data-chat-page]');
+  const transcript=chat.locator('.message-scroller');
+  const frame=chat.locator('.discussion-detail');
+  const incoming=await chat.locator('.message.assistant').first().evaluate(row=>getComputedStyle(row).backgroundColor);
+  const outgoing=await chat.locator('.message.user').first().evaluate(row=>getComputedStyle(row).backgroundColor);
+  assert.notEqual(incoming,'rgba(0, 0, 0, 0)');assert.notEqual(outgoing,incoming);
+  assert.equal(await frame.evaluate(node=>parseFloat(getComputedStyle(node).borderTopWidth)>0),true);
+  assert.equal(await chat.locator('.conversation-byline .author:visible').count(),0);
+  await chat.getByRole('article',{name:'Reply from Tormie',exact:true}).first().waitFor();
+  const composer=chat.getByRole('textbox',{name:'Message',exact:true});
+  const initial=await composer.boundingBox();
+  const draft='First line\nSecond line\nThird line';await composer.fill(draft);
+  assert.ok((await composer.boundingBox()).height>initial.height);
+  const send=chat.getByRole('button',{name:'Send',exact:true});
+  assert.equal(await send.locator('svg').count(),1);
+  const jump=chat.getByRole('button',{name:'Jump to latest',exact:true});
+  await transcript.evaluate(node=>{node.scrollTop=0;});await jump.waitFor();
+  assert.match(await jump.innerText(),/\d+ below/);
+  await jump.click();await jump.waitFor({state:'hidden'});
+  await transcript.evaluate(node=>{node.scrollTop=0;});await jump.waitFor();
+  await transcript.press('Control+End');await jump.waitFor({state:'hidden'});
+  assert.equal(await composer.inputValue(),draft);
+  await page.setViewportSize({width:390,height:650});
+  await composer.fill('A long unsent first line that should wrap naturally when the window is narrow.');
+  await page.setViewportSize({width:320,height:650});
+  await page.waitForFunction(()=>{const editor=document.querySelector('[data-chat-page] textarea');return editor.scrollHeight<=editor.clientHeight+1;});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  });
 }
 
@@ -360,24 +408,72 @@ for(const engine of [chromium,webkit]){
   await page.locator('#sidebar-more-toggle').press('ArrowDown');assert.equal(await page.getByRole('menuitem',{name:'Write a note',exact:true}).evaluate(n=>n===document.activeElement),true);
   await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
   assert.equal(await page.locator('#sidebar-more-toggle').getAttribute('aria-expanded'),'false');
-  await page.locator('#sidebar-more-toggle').click();await menu.getByRole('menuitem',{name:'Conversations',exact:true}).click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.locator('#sidebar-more-toggle').click();await menu.waitFor();const settings=page.getByRole('menuitem',{name:'Settings',exact:true});assert.equal(await settings.evaluate(n=>document.elementFromPoint(n.getBoundingClientRect().x+10,n.getBoundingClientRect().y+10)?.closest('[role=menuitem]')===n),true,'menu remains above the conversation page');await settings.click();await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
+  await page.locator('#sidebar-more-toggle').click();await menu.getByRole('menuitem',{name:'Chat',exact:true}).click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.locator('#sidebar-more-toggle').click();await menu.waitFor();const settings=page.getByRole('menuitem',{name:'Settings',exact:true});assert.equal(await settings.evaluate(n=>document.elementFromPoint(n.getBoundingClientRect().x+10,n.getBoundingClientRect().y+10)?.closest('[role=menuitem]')===n),true,'menu remains above the conversation page');await settings.click();await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
   await page.getByRole('button',{name:'Close workspace',exact:true}).click();
   assert.equal(await capture.innerText(),'Synthetic writing remains while browsing menus');
  });
- test(`${engine.name()}: starting an ordinary topic does not load notes or send a message`,async t=>{
-  const {page}=await fixture(t,engine);await openAgent(page);
-  // Measure the new-topic action independently of the shared feed's 1.5s poll.
-  await page.evaluate(()=>Object.defineProperty(document,'hidden',{configurable:true,get:()=>true}));
+ test(`${engine.name()}: the main chat keeps side chats out of the way and retains a side-chat draft`,async t=>{
+  const {page,app}=await fixture(t,engine);await openAgent(page);
+  const drawer=page.locator('.conversation-directory');
+  const toggle=page.getByRole('button',{name:'Side chats',exact:true});
+  const message=page.getByRole('textbox',{name:'Message',exact:true});
+  assert.equal(await drawer.isVisible(),false);
+  await message.fill('Synthetic primary draft');
+  await toggle.click();await drawer.getByRole('searchbox').waitFor();
+  assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+  assert.equal(await drawer.evaluate(node=>getComputedStyle(node.parentElement).display),'flex');
+  await page.keyboard.press('Escape');assert.equal(await drawer.isVisible(),false);
+  assert.equal(await toggle.evaluate(node=>node===document.activeElement),true);
+  await toggle.click();await drawer.getByRole('button',{name:'New side chat',exact:true}).click();
+  await page.getByRole('heading',{name:'New side chat',exact:true}).waitFor();
+  assert.equal(await message.inputValue(),'');
+  await message.fill('Explore the field notes together');
+  await page.getByRole('button',{name:'Back to main chat',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic primary draft');
+  assert.equal(app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE kind='topic'").get().n,0);
+  await toggle.click();await drawer.getByRole('button',{name:'New side chat',exact:true}).click();
+  await page.getByRole('heading',{name:'New side chat',exact:true}).waitFor();await message.fill('A different unsent side chat');
+  await page.getByRole('button',{name:'Back to main chat',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic primary draft');
+  await page.route('**/api/v1/conversations?**',route=>route.fulfill({status:503,json:{error:{code:'unavailable'}}}),{times:1});
+  await toggle.click();await drawer.getByRole('button',{name:'Retry side chats',exact:true}).waitFor();
+  await drawer.getByRole('button',{name:'Resume draft: A different unsent side chat',exact:true}).waitFor();
+  await drawer.getByRole('button',{name:'Resume draft: Explore the field notes together',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Explore the field notes together');
+  await page.getByRole('button',{name:'Send',exact:true}).click();
+  await page.getByRole('heading',{name:'Explore the field notes together',exact:true}).waitFor();
+  await page.locator('.message.user').getByText('Explore the field notes together',{exact:true}).waitFor();
+  assert.equal(app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE kind='topic'").get().n,1);
   await page.waitForLoadState('networkidle');
-  const reads=[];page.on('request',r=>{if(new URL(r.url()).pathname==='/api/v1/records')reads.push(r.url());});
-  await page.getByRole('button',{name:'New topic',exact:true}).click();
-  const title=page.getByRole('textbox',{name:'Topic title',exact:true});await title.waitFor();
-  assert.equal(await title.evaluate(n=>n===document.activeElement),true);
-  assert.equal(await page.getByRole('searchbox',{name:'Find notes',exact:true}).isVisible(),false);
-  assert.equal(reads.length,0);
-  await title.fill('Synthetic ordinary topic');await title.press('Enter');
-  await page.getByRole('heading',{name:'Synthetic ordinary topic',exact:true}).waitFor();
-  assert.equal(await page.locator('[data-account-messages] .message').count(),0);
-  assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'');
+  await page.reload();await openAgent(page);
+  await toggle.click();await drawer.getByRole('button',{name:'Explore the field notes together',exact:true}).click();
+  await page.getByRole('heading',{name:'Explore the field notes together',exact:true}).waitFor();
+  assert.equal(await drawer.isVisible(),false);
  });
 }
+
+test('reopening chat clears an interrupted draft after its exact message was saved',async t=>{
+ const {page,app,user}=await fixture(t,chromium);await openAgent(page);
+ const words='Synthetic delivered message with old local draft';
+ await page.evaluate(async words=>{
+  const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+  const save=WorkspaceDrafts.prototype.save;
+  WorkspaceDrafts.prototype.save=async function(key,value){
+   const interrupted=value?.items?.find(item=>item.body.text===words);
+   if(key==='workspace-delivery-v1'&&interrupted){
+    window.interruptedMessage=interrupted.body;
+    return new Promise(()=>{});
+   }
+   return save.call(this,key,value);
+  };
+ },words);
+ const input=page.getByRole('textbox',{name:'Message',exact:true});
+ await input.fill(words);await page.getByRole('button',{name:'Send',exact:true}).click();
+ await page.waitForFunction(()=>window.interruptedMessage);
+ app.store.insertMessage(user.id,await page.evaluate(()=>window.interruptedMessage));
+ await page.reload();await openAgent(page);
+ const message=page.locator('.message-scroller .message.user').filter({hasText:words});
+ await message.waitFor();
+ await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='');
+ assert.equal(await message.count(),1);
+});

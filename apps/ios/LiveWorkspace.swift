@@ -1894,7 +1894,7 @@ private struct PendingChatStatus: View {
       }
     }.accessibilityIdentifier("pending-chat-status-" + message.id.uuidString.lowercased())
       .alert("Send message", isPresented: $showingIssue) {
-        Button("Retry sending") { Task { await store.flush() } }.disabled(store.syncing)
+        Button("Retry sending") { Task { await store.retryMessage(message.id) } }
         Button("Done", role: .cancel) {}
       } message: { Text(store.deliveryFailures[message.id] ?? "The message is still saved here.") }
   }

@@ -113,6 +113,7 @@ export function createConversationWorkspace(options) {
   const focused=options.capabilities?.focused_card_discussions===true;
   const sharedMain=options.capabilities?.shared_agent_conversation===true;
   const cardPane=options.cardPane===true;
+  const chatPage=managed && !cardPane && options.composeConversationHeader===true && !options.hasConversationDirectory?.();
   let panelOpener=null,panelRequest=0,discussionSource=null;
   let serial=0,listSerial=0,chat=null,chatReady=false,disposed=false,target=null,context=null,selection={},search='',filter='All',cursor=null,directoryTouched=false;
   const live=token=>!disposed && token===serial && identityKey(workspaceIdentity(getIdentity()))===ownerKey;
@@ -120,13 +121,20 @@ export function createConversationWorkspace(options) {
   const status=element('p');status.setAttribute('role','status');
   const shelf=element('details'),summary=element('summary','Conversations'),directory=element('section');
   shelf.className='conversation-directory';shelf.append(summary,directory);
+  if(chatPage){
+    shelf.id='side-chats-'+crypto.randomUUID();
+    summary.hidden=true;
+    directory.setAttribute('aria-label','Side chats');
+    root.dataset.chatPage='';
+  }
+  let drawerButton;
   const tools=element('div'),headerTools=element('div'),panel=element('section'),detail=element('div');
   headerTools.className='discussion-toolbar conversation-header-tools';
   tools.className='discussion-toolbar';panel.className='discussion-inspection';detail.className='discussion-detail';
   root.classList.add('discussion-workspace');root.append(shelf,tools,status,panel,detail);
   summary.addEventListener('click',()=>{directoryTouched=true;});
   const directoryWidth=matchMedia('(min-width:1120px)');
-  const resizeDirectory=()=>{if(!disposed&&managed&&!shelf.hidden&&!directoryTouched&&!selection.card)shelf.open=directoryWidth.matches;};
+  const resizeDirectory=()=>{if(!chatPage&&!disposed&&managed&&!shelf.hidden&&!directoryTouched&&!selection.card)shelf.open=directoryWidth.matches;};
   directoryWidth.addEventListener('change',resizeDirectory);
   function button(label,fn) {
     const node=element('button',label);node.type='button';
@@ -166,53 +174,200 @@ export function createConversationWorkspace(options) {
   }
   const write=(path,method,body,key=crypto.randomUUID())=>call(path,{method,body,idempotencyKey:key});
   const remembered='conversation-last-selection';
+  const sideDraftPrefix='conversation-side-chat-draft:';
+  const sideDraftKey=id=>sideDraftPrefix+id;
+  const lockSideDraft=(id,operation)=>navigator.locks?.request?
+    navigator.locks.request('tormie-side-chat:'+ownerKey+':'+id,operation):operation();
+  function setDrawer(open,{restoreFocus=false}={}) {
+    shelf.open=open;
+    drawerButton?.setAttribute('aria-expanded',String(open));
+    if(open && chatPage)shelf.querySelector('.side-chats-close')?.focus({preventScroll:true});
+    if(restoreFocus)drawerButton?.focus({preventScroll:true});
+  }
+  async function openSideDraft(saved){
+    const token=serial;
+    const value=saved?{agentID:saved.agentID,topic:saved.topic,...(saved.conversationID?{conversationID:saved.conversationID}:{})}:{agentID:chat?.selectedAgent()?.id||'tormie',topic:{id:crypto.randomUUID(),title:'',sources:[]}};
+    if(!saved)await drafts.save(sideDraftKey(value.topic.id),value);
+    assertLive(token);
+    const opening=serial+1;
+    await open(value.conversationID?{conversationID:value.conversationID,sideDraftID:value.topic.id}:value);
+    if(live(opening))detail.querySelector('textarea[name=message]')?.focus({preventScroll:true});
+  }
+  function sideChatLabel(text){
+    const label=text.replace(/\s+/gu,' ').trim();
+    let length=0;
+    for(const {index,segment} of new Intl.Segmenter().segment(label)){
+      if(++length>56||index+segment.length>180)return index?label.slice(0,index)+'…':'Side chat';
+    }
+    return label||'Side chat';
+  }
+  async function localSideDrafts(token){
+    const keys=await drafts.keys(sideDraftPrefix);
+    const entries=await Promise.all(keys.map(key=>drafts.read(key)));
+    const pending=entries.filter(entry=>entry?.topic?.id);
+    let legacy=await drafts.read(remembered);
+    if(legacy?.conversationID&&legacy.agentID&&!legacy.topic){
+      const alias=await drafts.read('conversation-draft-scope:'+legacy.conversationID);
+      if(alias?.scope?.startsWith('topic:')&&await hasLocalDraft(legacy.agentID,alias.scope,token)){
+        legacy={...legacy,topic:{id:alias.scope.slice(6),title:'',sources:[]}};
+      }
+    }
+    if(legacy?.topic?.id&&!pending.some(entry=>entry.topic.id===legacy.topic.id)){
+      const id=legacy.topic.id,marker='conversation-side-chat-migrated:'+id;
+      await lockSideDraft(id,async()=>{
+        const known=await drafts.read(sideDraftKey(id));
+        if(known){pending.push(known);return;}
+        if(await drafts.read(marker))return;
+        assertLive(token);
+        await drafts.save(sideDraftKey(id),legacy);
+        await drafts.save(marker,true);
+        pending.push(legacy);
+      });
+    }
+    const displayed=await Promise.all(pending.map(async entry=>{
+      if(entry.topic.title||entry.conversationID)return entry;
+      const suffix=(entry.agentID||'tormie')+':topic:'+entry.topic.id;
+      const draft=await drafts.read('account-conversation:'+suffix);
+      if(draft?.text?.trim())return {...entry,preview:sideChatLabel(draft.text)};
+      if(draft?.references?.length||draft?.reply||entry.topic.id===selection.topic?.id)return entry;
+      const media=await drafts.read('account-conversation-media:'+suffix);
+      return media?.attachments?.length?entry:null;
+    }));
+    assertLive(token);
+    return displayed.filter(Boolean);
+  }
+  function openDrawer(){
+    if(!directory.firstChild){
+      const title=element('h3','Side chats');
+      const close=button('Close side chats',()=>setDrawer(false,{restoreFocus:true}));
+      close.className='side-chats-close';close.innerHTML=icon('close',16);close.setAttribute('aria-label','Close side chats');
+      const heading=element('header');heading.className='side-chats-heading';heading.append(title,close);
+      directory.append(heading);
+    }
+    setDrawer(true);
+  }
   async function choose(row) {
     const value=row?.is_primary?{daily:true}:row?{conversationID:row.id,agentID:row.agent_id}: {daily:true};
+    const opening=serial+1;
     await open({...value,rememberSelection:true});
+    if(chatPage&&live(opening)){
+      const title=detail.querySelector('.chat-identity h2');
+      if(title){title.tabIndex=-1;title.focus({preventScroll:true});}
+    }
+  }
+  function directoryControls() {
+    let form=directory.querySelector('form'),select=directory.querySelector('select');
+    if(!form){
+      const input=element('input');input.type='search';input.placeholder=chatPage?'Search side chats':'Search conversations';input.setAttribute('aria-label',input.placeholder);input.value=search;
+      const submit=button('Search',()=>{search=input.value;return list();});submit.className='conversation-search-submit';submit.setAttribute('aria-label','Search');submit.title=input.placeholder;submit.innerHTML=icon('search',16);
+      form=element('form');form.append(input,submit);form.onsubmit=event=>{event.preventDefault();submit.click();};
+      select=element('select');select.setAttribute('aria-label','Conversation filter');
+      for(const value of ['All','Active','Needs attention','Archived'])select.append(element('option',value));
+      select.onchange=()=>{const token=serial;filter=select.value;void list().catch(error=>{if(live(token))status.textContent=error.message;});};
+      if(chatPage){
+        const controls=element('div');controls.className='side-chats-controls';controls.append(form,select);directory.append(controls);
+      }else directory.append(form,select);
+    }
+    select.value=filter;
+    if(shelf.dataset.focusSearch){delete shelf.dataset.focusSearch;form.querySelector('input').focus({preventScroll:true});}
+  }
+  function renderLocalSideDrafts(pending) {
+    directory.querySelector('.side-chats-local')?.remove();
+    const local=element('div');local.className='side-chats-local';
+    const create=button('New side chat',async()=>{
+      create.disabled=true;
+      try{await openSideDraft();}finally{create.disabled=false;}
+    });
+    create.className='side-chats-create';create.innerHTML=icon('plus',16);create.append('New side chat');local.append(create);
+    for(const draft of pending){
+      const title=draft.topic.title||draft.preview;
+      const label=title?'Resume draft: '+title:'Resume side chat draft';
+      const resume=button(label,()=>openSideDraft(draft));resume.className='side-chats-resume';local.append(resume);
+    }
+    const more=element('details');more.className='side-chats-options';
+    more.append(element('summary','More options'),button('New topic with notes',()=>pickSources(true)));local.append(more);
+    directory.insertBefore(local,directory.querySelector('.side-chats-results'));
   }
   async function list(more=false) {
     const ticket=++listSerial,view=serial;
-    try{
+    const currentList=()=>ticket===listSerial&&live(view);
     const params=new URLSearchParams({view:'workspace',q:search,limit:'30',archived:String(filter==='Archived')});
-    if(filter==='Needs attention' || filter==='Active')params.set('activity',filter==='Active'?'active':'attention');
-    if(more && cursor)params.set('cursor',cursor);
-    const result=await call('/conversations?'+params,{},view);if(ticket!==listSerial)return;
-    if(!more) {
-      const retained=directory.querySelector('input[type=search]'),retainedForm=retained?.closest('form'),retainedSelect=directory.querySelector('select');
-      const input=retained||element('input');input.type='search';input.placeholder='Search conversations';input.setAttribute('aria-label',input.placeholder);if(!retained)input.value=search;
-      const submit=retainedForm?.querySelector('button')||button('Search',()=>{search=input.value;return list();});submit.className='conversation-search-submit';submit.setAttribute('aria-label','Search');submit.title='Search conversations';submit.innerHTML=icon('search',16);
-      const form=retainedForm||element('form');if(!retainedForm)form.append(input,submit);
-      form.onsubmit=e=>{e.preventDefault();form.querySelector('button').click();};
-      const select=retainedSelect||element('select');select.setAttribute('aria-label','Conversation filter');
-      if(!retainedSelect)for(const value of ['All','Active','Needs attention','Archived'])select.append(element('option',value));
-      select.value=filter;select.onchange=()=>{filter=select.value;list().catch(error=>{if(live(serial))status.textContent=error.message;});};
-      for(const child of [...directory.children])if(child!==retainedForm&&child!==retainedSelect)child.remove();
-      if(!retainedForm)directory.append(form);if(!retainedSelect)directory.append(select);directory.append(button('New topic',()=>pickSources(true)));
-      if(!search && filter==='All'){const daily=button('With Tormie',()=>choose(null));daily.setAttribute('aria-current',target?.kind==='daily'?'page':'false');directory.append(daily);}
+    if(filter==='Needs attention'||filter==='Active')params.set('activity',filter==='Active'?'active':'attention');
+    if(more&&cursor)params.set('cursor',cursor);
+    directoryControls();
+    let results=directory.querySelector('.side-chats-results');
+    if(!results){results=element('div');results.className='side-chats-results';directory.append(results);}
+    let pending=[];
+    if(chatPage&&!more){
+      pending=await localSideDrafts(view);
+      if(!currentList())return;
+      renderLocalSideDrafts(pending);
     }
-    directory.querySelector('[data-more]')?.remove();
-    for(const row of result.conversations.filter(row=>!row.is_primary || search || filter!=='All')){const item=button(row.is_primary?'With Tormie':row.title,()=>choose(row));item.title=row.title;item.setAttribute('aria-current',row.id===target?.conversationID?'page':'false');directory.append(item);}
+    const loading=element('p',chatPage?'Loading side chats…':'Loading conversations…');loading.className='side-chats-loading';loading.setAttribute('role','status');
+    if(!more)results.replaceChildren(loading);
+    let result;
+    try{result=await call('/conversations?'+params,{},view);}
+    catch(error){
+      if(!currentList())return;
+      if(!chatPage||more)throw error;
+      results.replaceChildren(element('p','Side chats could not be loaded.'),button('Retry side chats',()=>list()));return;
+    }
+    if(!currentList())return;
+    if(!more){
+      results.replaceChildren();
+      if(!chatPage)results.append(button('New topic',()=>pickSources(true)));
+      if(!search&&filter==='All'){
+        const daily=button(chatPage?'Main chat':'With Tormie',()=>choose(null));
+        daily.setAttribute('aria-current',target?.kind==='daily'?'page':'false');results.append(daily);
+      }
+      if(chatPage){
+        const delivered=pending.filter(draft=>result.conversations.some(row=>row.id===draft.conversationID));
+        if(delivered.length){
+          renderLocalSideDrafts(pending.filter(draft=>!delivered.includes(draft)));
+          void Promise.all(delivered.map(draft=>drafts.remove(sideDraftKey(draft.topic.id)))).catch(()=>{});
+        }
+        const label=element('h4',search?'Search results':filter==='All'?'Recent':filter);label.className='side-chats-list-label';results.append(label);
+      }
+    }
+    results.querySelector('[data-more]')?.remove();
+    const rows=result.conversations.filter(row=>!row.is_primary||search||filter!=='All');
+    for(const row of rows){
+      const item=button(row.is_primary?(chatPage?'Main chat':'With Tormie'):row.title,()=>choose(row));
+      item.title=row.title;item.setAttribute('aria-current',row.id===target?.conversationID?'page':'false');results.append(item);
+    }
     const workRows=result.note_work.filter(row=>filter==='Active'?row.status!=='failed':['failed','awaiting_approval'].includes(row.status));
-    if(!more && ['Needs attention','Active'].includes(filter) && workRows.length){
-      directory.append(element('h3','Note work'));
-      for(const work of workRows)directory.append(button((work.status==='failed'?'Needs attention':'In progress')+' · '+(work.text||'Note feedback'),()=>open(workTarget(work))));
+    if(!more&&['Needs attention','Active'].includes(filter)&&workRows.length){
+      results.append(element('h3','Note work'));
+      for(const work of workRows)results.append(button((work.status==='failed'?'Needs attention':'In progress')+' · '+(work.text||'Note feedback'),()=>open(workTarget(work))));
+    }
+    if(chatPage&&!more&&!rows.length&&!workRows.length){
+      const empty=element('p',search?'No side chats match your search.':filter==='All'?'No side chats yet.':'Nothing here yet.');
+      empty.className='side-chats-empty';results.append(empty);
     }
     cursor=result.next_cursor;
-    if(cursor){const next=button('More conversations',()=>list(true));next.dataset.more='';directory.append(next);}
-    }catch(error){if(ticket!==listSerial||!live(view))return;throw error;}
+    if(cursor){const next=button('More conversations',()=>list(true));next.dataset.more='';results.append(next);}
   }
   root.addEventListener('keydown',event=>{
-    if(!managed || event.isComposing || event.key.toLowerCase()!=='k' || !(event.metaKey||event.ctrlKey))return;
+    if(chatPage&&shelf.open&&event.key==='Escape'&&!event.isComposing&&event.keyCode!==229){
+      event.preventDefault();event.stopPropagation();setDrawer(false,{restoreFocus:true});return;
+    }
+    if(!managed || event.isComposing || event.key.toLowerCase()!=='k'  || !(event.metaKey||event.ctrlKey))return;
     const notesSearch=document.getElementById('searchRecordsButton');
-    if(options.source==='web' && notesSearch){event.preventDefault();notesSearch.click();return;}
+    if(!chatPage && options.source==='web' && notesSearch){event.preventDefault();notesSearch.click();return;}
     if(shelf.hidden)return;
     event.preventDefault();
-    if(shelf.open)directory.querySelector('input[type=search]')?.focus();
-    else {shelf.dataset.focusSearch='true';shelf.open=true;}
+    if(shelf.open&&directory.querySelector('input[type=search]'))directory.querySelector('input[type=search]').focus();
+    else {shelf.dataset.focusSearch='true';if(chatPage)openDrawer();else shelf.open=true;}
   });
-  shelf.ontoggle=()=>{if(shelf.open && managed)list().then(()=>{
-    if(shelf.dataset.focusSearch){delete shelf.dataset.focusSearch;directory.querySelector('input[type=search]')?.focus();}
-  }).catch(error=>{if(live(serial))status.textContent=error.message;});};
+  shelf.ontoggle=()=>{
+    const token=serial;
+    if(shelf.open&&managed)void list().catch(error=>{if(live(token))status.textContent=error.message;});
+  };
+  if(chatPage){
+    const dismiss=event=>{if(shelf.open&&!shelf.contains(event.target)&&!drawerButton?.contains(event.target))setDrawer(false);};
+    root.addEventListener('pointerdown',dismiss);
+    root.addEventListener('focusin',dismiss);
+  }
   function closePanel({restore=true,toComposer=false}={}){
     ++panelRequest;
     panel.replaceChildren();
@@ -375,7 +530,11 @@ export function createConversationWorkspace(options) {
   }
   async function editSelection(sources){
     if(!selection.topic || target.conversationID)return replaceSources(sources);
-    selection={...selection,topic:{...selection.topic,sources}};await drafts.save(remembered,selection);await open(selection);inspectContext();
+    const key=chatPage?sideDraftKey(selection.topic.id):remembered;
+    if(chatPage&&(await drafts.read(key))?.creation)throw new Error('Finish retrying this first message before changing its sources.');
+    selection={...selection,topic:{...selection.topic,sources}};
+    await drafts.save(key,selection);
+    await open(selection);inspectContext();
   }
   async function replaceSources(sources,excluded=context.excluded_conversations){
     const id=target.conversationID,body={expected_revision:context.revision,sources,excluded_conversations:excluded};
@@ -425,13 +584,13 @@ export function createConversationWorkspace(options) {
       if(topic){
         if(!name.value.trim())throw new Error('Enter a topic title.');
         const value={agentID:selection.agentID||'tormie',topic:{id:key,title:name.value.trim(),sources:refs,...(Number.isInteger(context?.latest_space_version)?{space_version:context.latest_space_version}:{})}};
-        await drafts.save(remembered,value);await open(value);
+        await drafts.save(chatPage?sideDraftKey(value.topic.id):remembered,value);await open(value);
       }
       else if(target.conversationID || selection.topic)await editSelection([...(context?.sources||[]),...refs]);
       else {for(const ref of refs)await chat.reference(ref,{identity:owner});closePanel({toComposer:true});}
     });form.append(start);
     form.addEventListener('keydown',event=>{if(event.key!=='Enter'||event.isComposing||event.keyCode===229||![name,query].includes(event.target))return;event.preventDefault();if(event.target===name)start.click();else void searchNotes().catch(error=>{if(live(token))status.textContent=error.message;});});
-    shelf.open=false;showPanel(element('h3',topic?'New topic':'Select notes'),form);(topic?name:query).focus();if(!topic)await load();
+    setDrawer(false);showPanel(element('h3',topic?'New topic':'Select notes'),form);(topic?name:query).focus();if(!topic)await load();
   }
   function noteResultSource(version,preview){
     const source=element('section');
@@ -557,7 +716,7 @@ export function createConversationWorkspace(options) {
   }
   async function startUpdatedTopic(){
     const value={agentID:selection.agentID||'tormie',topic:{id:crypto.randomUUID(),title:target.title,sources:context.sources,space_version:context.latest_space_version}};
-    await drafts.save(remembered,value);await open(value);
+    await drafts.save(chatPage?sideDraftKey(value.topic.id):remembered,value);await open(value);
   }
   function toolbar(){
     headerTools.querySelector('[data-context-action]')?.remove();
@@ -567,6 +726,18 @@ export function createConversationWorkspace(options) {
     if(cardPane)headerTools.append(group);
     else (options.composeConversationHeader?headerTools:tools).prepend(group);
     const contextButton=button('Context',inspectContext);
+    if(chatPage){
+      if(target.kind!=='daily'&&target.kind!=='primary'){
+        const main=button('Back to main chat',()=>choose(null));
+        main.className='main-chat-return';main.innerHTML=icon('left',16);main.append('Main chat');main.setAttribute('aria-label','Back to main chat');
+        group.append(main);
+      }
+      contextButton.className='chat-header-icon';contextButton.innerHTML=icon('book',17);contextButton.setAttribute('aria-label','Context');contextButton.title='Context';
+      drawerButton=button('Side chats',()=>shelf.open?setDrawer(false,{restoreFocus:true}):openDrawer());
+      drawerButton.className='side-chats-toggle';drawerButton.innerHTML=icon('floating',17);drawerButton.append('Side chats');
+      drawerButton.setAttribute('aria-controls',shelf.id);drawerButton.setAttribute('aria-expanded',String(shelf.open));
+      group.append(drawerButton);
+    }
     if(!cardPane)group.append(contextButton);
     if(context?.configuration_changed && (context.anchor || target.kind==='topic')){
       const warning=element('div');warning.dataset.configurationWarning='';warning.append(element('span','Assistant settings changed'),button('Use updated settings',()=>context.anchor?open({card:context.anchor,agentID:selection.agentID,updated:true}):startUpdatedTopic()));tools.append(warning);
@@ -582,6 +753,7 @@ export function createConversationWorkspace(options) {
       await write('/conversations/'+target.conversationID,'PATCH',{archived:!target.archived});target.archived=!target.archived;toolbar();if(shelf.open)await list();
     }):null;
     more.append(summary);
+    if(chatPage){summary.innerHTML=icon('more',17);summary.setAttribute('aria-label','More');summary.title='Chat actions';}
     if(cardPane){
       summary.innerHTML=icon('more',18);summary.setAttribute('aria-label','More');summary.title='Discussion actions';
       const actions=element('div');actions.className='discussion-more-actions';
@@ -589,11 +761,11 @@ export function createConversationWorkspace(options) {
       if(newDiscussion)actions.append(newDiscussion);
       if(archive)actions.append(archive);
       more.append(actions);
-      more.addEventListener('keydown',event=>{
-        if(event.key!=='Escape'||event.isComposing||!more.open)return;
-        event.preventDefault();event.stopPropagation();more.open=false;summary.focus();
-      });
     }else more.append(archive);
+    if(cardPane||chatPage)more.addEventListener('keydown',event=>{
+      if(event.key!=='Escape'||event.isComposing||!more.open)return;
+      event.preventDefault();event.stopPropagation();more.open=false;summary.focus();
+    });
     group.append(more);
   }
   async function provisionalScope(ref,updated,configurationKey){
@@ -617,6 +789,7 @@ export function createConversationWorkspace(options) {
     tools.replaceChildren();headerTools.replaceChildren();root.insertBefore(tools,status);closePanel({restore:false});detail.replaceChildren();directory.replaceChildren();shelf.open=false;shelf.hidden=cardPane||!managed||!!options.hasConversationDirectory?.();status.textContent='';directoryTouched=false;
     const {resumeRecent,rememberSelection,...explicit}=detailOptions;
     let value=explicit,rememberRecent=false;
+    if(chatPage&&!Object.keys(value).length)value={daily:true};
     if(managed&&!Object.keys(value).length){
       const saved=await drafts.read(remembered);
       assertLive(token);
@@ -654,13 +827,25 @@ export function createConversationWorkspace(options) {
       if(!managed){status.textContent='Topics require an updated service.';return;}
       const topic=value.topic;
       context={sources:topic.sources,anchor:null,excluded_conversations:[],latest_space_version:topic.space_version};
-      target={title:topic.title,kind:'topic',draftScope:'topic:'+topic.id,async prepareTopic(){
-        const payload={kind:'topic',title:topic.title,sources:topic.sources,agent_id:agentID,...(Number.isInteger(topic.space_version)?{space_version:topic.space_version}:{})};
+      target={title:topic.title||'New side chat',kind:'topic',draftScope:'topic:'+topic.id,async prepareTopic(text){
+        const key=sideDraftKey(topic.id);
+        const initial={kind:'topic',title:topic.title||sideChatLabel(text),sources:topic.sources,agent_id:agentID,
+          ...(Number.isInteger(topic.space_version)?{space_version:topic.space_version}:{})};
+        const saved=chatPage?await lockSideDraft(topic.id,async()=>{
+          const draft=await drafts.read(key)||value;
+          assertLive(token);
+          if(draft.creation)return draft;
+          const creation={...initial,title:draft.topic.title||initial.title,sources:draft.topic.sources};
+          return drafts.save(key,{...draft,topic:{...draft.topic,title:creation.title},creation});
+        }):null;
+        const payload=saved?.creation||initial;
+        assertLive(token);
         const {conversation:row}=await write('/conversations','POST',payload,topic.id);
         if(!row?.id || row.kind!=='topic' || row.agent_id!==agentID || row.user_id!==owner.userId)throw new Error('The service did not confirm the selected topic.');
         await drafts.save('conversation-draft-scope:'+row.id,{scope:'topic:'+topic.id});assertLive(token);
-        await drafts.save(remembered,{conversationID:row.id,agentID});assertLive(token);
-        context.revision=row.context_revision;target.revision=row.context_revision;target.conversationID=row.id;toolbar();return row.id;
+        if(!chatPage){await drafts.save(remembered,{conversationID:row.id,agentID});assertLive(token);}
+        if(saved){await drafts.save(key,{...saved,conversationID:row.id});assertLive(token);}
+        context.revision=row.context_revision;target.revision=row.context_revision;target.conversationID=row.id;target.title=row.title||payload.title;toolbar();return row.id;
       }};
     }else if(card && !value.conversationID){
       if(!managed){status.textContent='Card discussions require an updated service.';return;}
@@ -728,7 +913,7 @@ export function createConversationWorkspace(options) {
     if(conversation){target.conversationID=conversation.id;target.revision=context?.revision;target.archived=!!conversation.archived_at;}
     if(managed && !card && !conversation && !value.topic){conversation=(await call(focused||sharedMain?'/conversation':'/agents/'+encodeURIComponent(agentID)+'/conversation',{},token)).conversation;target.conversationID=conversation.id;context=(await call('/conversations/'+conversation.id+'/context',{},token)).context;target.revision=context.revision;target.kind=conversation.is_primary?'daily':conversation.kind;}
     toolbar();
-    if(!card && !shelf.hidden && matchMedia('(min-width:1120px)').matches)shelf.open=true;
+    if(!chatPage && !card && !shelf.hidden && matchMedia('(min-width:1120px)').matches)shelf.open=true;
     const ref=context?.anchor||card;
     if(ref){
       let original;
@@ -777,7 +962,14 @@ export function createConversationWorkspace(options) {
     }
     const composedHeader=managed&&options.composeConversationHeader===true;
     root.dataset.composedHeader=String(composedHeader);
-    chat=createAccountConversation({...options,root:detail,target,headerActions:cardPane||composedHeader?headerTools:null,contextBar:cardPane?tools:null,onBack:cardPane?options.onClose:composedHeader?options.onBack:null,
+    const sideDraftID=value.sideDraftID||value.topic?.id;
+    chat=createAccountConversation({...options,root:detail,target,chatPage,onSaved(receipt,item){
+      if(chatPage&&sideDraftID&&target?.conversationID&&receipt.message?.conversation_id===target.conversationID){
+        void drafts.remove(sideDraftKey(sideDraftID)).catch(error=>{if(live(token))status.textContent=error.message;});
+      }
+      options.onSaved?.(receipt,item);
+    },headerActions:cardPane||composedHeader?headerTools:null,contextBar:cardPane?tools:null,onBack:cardPane?options.onClose:composedHeader?options.onBack:null,
+      onBackToMain:chatPage&&target.kind&&!['daily','primary'].includes(target.kind)?()=>choose(null):null,
       getIdentity:()=>identityKey(workspaceIdentity(getIdentity()))===ownerKey?owner:null,
       onOriginal:(source,opener)=>sourceView(source,null,opener),onInspect:inspectResult,onReviewContext:reviewChanged,onReviewNoteEdit:reviewNoteEdit,onReviewNoteTarget:reviewNoteTarget,onResolved:resolved});
     // A daily conversation's nominal owner is not a request to replace this
@@ -797,14 +989,13 @@ export function createConversationWorkspace(options) {
     if(value.quoteFromResult){
       await chat.quote(value.quoteFromResult,{cardHandoff:value.cardHandoff===true});
       assertLive(token);
-      await drafts.save(remembered,value.daily?{daily:true}:{conversationID:target.conversationID,agentID});
-      assertLive(token);
+      if(!chatPage){await drafts.save(remembered,value.daily?{daily:true}:{conversationID:target.conversationID,agentID});assertLive(token);}
     }
     if(value.work)await workView(value.work);
     if(value.recoveryItem)showPanel(element('h3','Retained message'),
       button('Restore words and attachments',async()=>{await chat.recover(value.recoveryItem);closePanel({toComposer:true});}));
     assertLive(token);
-    if(rememberSelection){
+    if(rememberSelection&&!chatPage){
       await drafts.save(remembered,value.daily?{daily:true}:{conversationID:value.conversationID,agentID:value.agentID});
       assertLive(token);
     }

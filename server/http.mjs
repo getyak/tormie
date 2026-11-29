@@ -47,6 +47,7 @@ import {ConnectionManagement} from './connection-management.mjs';
 import {SetupSuggestions} from './setup-suggestions.mjs';
 import { Library } from './library.mjs';
 import { libraryRoute } from './library-routes.mjs';
+import { createOriginalVerifier, importBundleRecords } from './record-bundle-import.mjs';
 
 const KNOWLEDGE_SCOPE = 'knowledge:read';
 const SCOPES = ['feedback:read', 'feedback:write', 'records:read', 'records:write', 'library:read', 'library:write', 'collections:write', 'messages:read', 'messages:write', 'agent:run', 'space:read', 'connections:read', 'connections:write', 'tools:run', KNOWLEDGE_SCOPE];
@@ -77,6 +78,7 @@ export function createApplication({ config = configuration(), store = null, fetc
   const apiOrigin = config.public_url ? new URL(config.public_url).origin : null;
   const webOrigin = config.web_url ? new URL(config.web_url) : null;
   const releaseInstance = acquireInstance(config.directory);
+  const originalVerifier = createOriginalVerifier();
   let agents;
   try { store ||= new Store(config.directory); assertIdentityEmailIntegrity(store); agents=new AgentModule(store); } catch (error) { try { store?.close(); } catch {} releaseInstance(); throw error; }
   const connections = createConnectionRoutes({store,agents,config,fetchImpl});
@@ -270,20 +272,38 @@ export function createApplication({ config = configuration(), store = null, fetc
     const bytes = await body(request, 100 * 1024 * 1024); if (!bytes.length) fail(400, 'empty_asset', 'The original file is empty.');
     const hash = sha(bytes); const expected = request.headers['x-content-sha256'];
     if (expected && (!/^[0-9a-f]{64}$/.test(expected) || expected !== hash)) fail(422, 'asset_hash_mismatch', 'Original bytes do not match their checksum.');
-    const previous = store.db.prepare('SELECT id FROM assets WHERE user_id=? AND sha256=? AND filename=?').get(user, hash, filename);
-    if (previous) { const asset = store.asset(user, previous.id); store.recordTrash.holdUpload(user,asset.id); delete asset.path; return asset; }
+    const find = store.db.prepare('SELECT id FROM assets WHERE user_id=? AND sha256=? AND filename=?');
+    const owned = () => { const row = find.get(user, hash, filename); return row && store.asset(user, row.id); };
+    const finish = asset => {
+      store.recordTrash.holdUpload(user, asset.id);
+      delete asset.path;
+      return asset;
+    };
+    const previous = owned();
+    if (previous && await originalVerifier.verify(previous)) {
+      request.assertActive?.();
+      return finish(previous);
+    }
     const directory = join(config.directory, 'assets', user); await mkdir(directory, { recursive: true, mode: 0o700 });request.assertActive?.();
     const target = join(directory, hash); const temporary = target + '.' + randomUUID() + '.tmp';
-    try { await writeFile(temporary, bytes, { mode: 0o600, flag: 'wx' });request.assertActive?.(); } catch(error) { await unlink(temporary).catch(()=>{});throw error; }
-    const concurrent=store.db.prepare('SELECT id FROM assets WHERE user_id=? AND sha256=? AND filename=?').get(user,hash,filename);
-    if(concurrent){store.recordTrash.holdUpload(user,concurrent.id);await unlink(temporary);const asset=store.asset(user,concurrent.id);delete asset.path;return asset;}
-    renameSync(temporary, target);
-    const id = randomUUID();
-    store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(id, user, hash, filename, String(request.headers['content-type'] || 'application/octet-stream').split(';')[0].slice(0, 120), bytes.length, target, date());
-    store.recordTrash.holdUpload(user,id);
-    const asset = store.asset(user, id);
-    if (/^image\/(jpeg|png|webp|gif|avif|heic|heif)$/i.test(asset.mime_type)) void imagePreviews.read(user, id).catch(() => {});
-    delete asset.path; return asset;
+    let promoted = false;
+    try {
+      await writeFile(temporary, bytes, { mode: 0o600, flag: 'wx' });
+      request.assertActive?.();
+      const existing = owned();
+      if (existing && (existing.path !== target || existing.size_bytes !== bytes.length)) fail(409, 'asset_storage_mismatch', 'The saved original information does not match this upload.');
+      renameSync(temporary, target);
+      promoted = true;
+      if (existing) { originalVerifier.rememberWrite(existing); return finish(existing); }
+      const id = randomUUID();
+      store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(id, user, hash, filename, String(request.headers['content-type'] || 'application/octet-stream').split(';')[0].slice(0, 120), bytes.length, target, date());
+      const asset = store.asset(user, id);
+      originalVerifier.rememberWrite(asset);
+      if (/^image\/(jpeg|png|webp|gif|avif|heic|heif)$/i.test(asset.mime_type)) void imagePreviews.read(user, id).catch(() => {});
+      return finish(asset);
+    } finally {
+      if (!promoted) await unlink(temporary).catch(() => {});
+    }
   }
   async function route(request, response) {
     const origin = originOf(request); const url = new URL(request.url, origin); let path = url.pathname.slice('/api/v1'.length); const method = request.method;
@@ -314,7 +334,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     if(method==='GET'&&/^\/connection-requests\/[0-9a-f-]{36}\/review$/.test(path))return connectionManagement.reviewPage(response);
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
     // Older status clients retain the first 64 capability flags. Append new flags.
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true, card_handoff: true, terminal_read_tools: true, deepseek_harness: !!config.ai.dsh, conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, note_research: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true, record_version_pages: true, record_text_restoration: true, related_note_sources: true, notes_page_revisions: true, note_edit_proposals: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true, card_handoff: true, terminal_read_tools: true, deepseek_harness: !!config.ai.dsh, conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, note_research: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true, record_version_pages: true, record_text_restoration: true, related_note_sources: true, notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -583,6 +603,12 @@ export function createApplication({ config = configuration(), store = null, fetc
       scope(session, 'records:write'); const input = await data(request); checkAssetReferences(input.records);
       const result = store.importRecords(user, input.records, key(request) || input.batch_id);
       if(session.kind==='api')result.record_ids=result.record_ids.filter(id=>!library.isExcluded(user,id));
+      return json(response, 200, result);
+    }
+    if (path === '/records/bundle-import' && method === 'POST') {
+      scope(session, 'records:read'); scope(session, 'records:write');
+      const input = await data(request, 9 * 1024 * 1024);
+      const result = await importBundleRecords(store, user, input, { origin, agent: session.kind === 'api', originalVerifier, assertActive: request.assertActive });
       return json(response, 200, result);
     }
     const transcriptionPath = path.match(/^\/records\/([0-9a-f-]+)\/(transcription|timed-transcription)$/i);
@@ -923,6 +949,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if (['/messages', '/agent/run'].includes(path) && method === 'POST') {
       scope(session, 'messages:write'); const input = await data(request); const useAI = path === '/agent/run' || input.request_ai !== false; if(useAI)privacy.require(user,'ai_processing');
+      const acceptWhileReplying = path === '/messages' && input.accept_while_replying === true;
       if (Object.hasOwn(input, 'note_edit_target')) {
         sessionOnly(session);
         if (!useAI || input.note_research !== true || (input.agent_id ?? 'tormie') !== 'tormie' || !input.note_edit_target) {
@@ -947,7 +974,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       if(useAI && !input.card_context)runs.reconcileWaiting(user,requested?.id||store.primaryConversation(user).id);
       if(remoteChat.binding(user,input.agent_id)){
         sessionOnly(session);if(!useAI)fail(400,'remote_reply_required','Send this message when the Mac Agent is online.');
-        remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>remoteChat.send(user,session.hash,input,origin,{defaultToPrimary:true}));
+        remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>remoteChat.send(user,session.hash,input,origin,{defaultToPrimary:true,acceptWhileReplying}));
         return json(response,201,{...result,message:provenanceView(session,result.message)});
       }
       const result = store.receipt(user, 'messages:withrun', key(request), terminalReadTools?{input,terminal_read_tools:true}:input, () => {
@@ -971,7 +998,7 @@ export function createApplication({ config = configuration(), store = null, fetc
         const signedIn=session.kind==='session';
         const canReadSources=signedIn||session.scopes.includes('records:read');
         const run=useAI?runs.insert(user,{
-          kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,
+          kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,
           sources:message.sources,reply_to_message_id:input.reply_to_message_id,
           note_research:input.note_research===true,note_edit_target:input.note_edit_target,analyze_images:input.analyze_images===true,allow_reaction:!input.note_edit_target&&!terminalReadTools&&input.allow_reaction===true,
           tools_authorized:terminalReadTools||signedIn&&request.headers['x-tormie-chat-tools']==='1',terminal_read_tools:terminalReadTools,
@@ -1070,6 +1097,8 @@ export function createApplication({ config = configuration(), store = null, fetc
       } catch { /* A diagnostic sink cannot change the public response. */ }
       if (response.headersSent) { response.destroy(); return; }
       if (error instanceof Fault) json(response, error.status, { error: { code: error.code, message: error.message, retryable: error.retryable }, request_id: response.getHeader('X-Request-ID') });
+      else if (error?.code === 'ENOSPC' || (error?.code === 'ERR_SQLITE_ERROR' && (error.errcode & 0xff) === 13))
+        json(response, 503, { error: { code: 'storage_unavailable', message: 'Tormie storage is full. Retry after space becomes available.', retryable: true }, request_id: response.getHeader('X-Request-ID') });
       else json(response, 500, { error: { code: 'internal_error', message: 'The service could not complete this request.', retryable: true }, request_id: response.getHeader('X-Request-ID') });
     } finally {request.releasePrivacy?.();}
   };

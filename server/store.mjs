@@ -64,6 +64,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS record_owner_time ON records(user_id,captured_at DESC,id DESC);
       CREATE TABLE IF NOT EXISTS record_sources(user_id TEXT,source TEXT,source_id TEXT,record_id TEXT NOT NULL REFERENCES records(id),PRIMARY KEY(user_id,source,source_id));
       CREATE TABLE IF NOT EXISTS revisions(record_id TEXT NOT NULL,user_id TEXT NOT NULL,version INTEGER NOT NULL,snapshot TEXT NOT NULL,hash TEXT NOT NULL,PRIMARY KEY(record_id,version));
+      CREATE TABLE IF NOT EXISTS record_bundle_imports(record_id TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,user_id TEXT NOT NULL,source_realm TEXT NOT NULL,source_user_id TEXT NOT NULL,source_record_id TEXT NOT NULL,source_version INTEGER NOT NULL,source_hash TEXT NOT NULL,target_version INTEGER NOT NULL,target_seq INTEGER NOT NULL,media_complete INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS assets(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,sha256 TEXT NOT NULL,filename TEXT NOT NULL,mime_type TEXT NOT NULL,size_bytes INTEGER NOT NULL,path TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(user_id,sha256,filename));
       CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,title TEXT NOT NULL,updated_at TEXT NOT NULL,is_primary INTEGER NOT NULL DEFAULT 0);
       CREATE UNIQUE INDEX IF NOT EXISTS primary_conversation ON conversations(user_id) WHERE is_primary=1;
@@ -100,7 +101,19 @@ export class Store {
     this.recordTrash=new RecordTrash(this,options);
   }
   close() { this.db.close(); }
-  transaction(work) { this.db.exec('BEGIN IMMEDIATE'); try { const result = work(); this.db.exec('COMMIT'); return result; } catch (error) { this.db.exec('ROLLBACK'); throw error; } }
+  transaction(work) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = work();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      // SQLite can roll back a transaction itself after a storage failure.
+      try { if (this.db.isTransaction !== false) this.db.exec('ROLLBACK'); }
+      catch { /* Keep the original database failure for the caller. */ }
+      throw error;
+    }
+  }
   event(user, entity, id, data, operation = 'upsert') { return Number(this.db.prepare('INSERT INTO changes(user_id,entity,id,operation,data,created_at) VALUES(?,?,?,?,?,?)').run(user, entity, id, operation, json(data), now()).lastInsertRowid); }
   recordChangeSequence(user,id){return this.db.prepare("SELECT max(seq) seq FROM changes WHERE user_id=? AND entity='record' AND id=?").get(user,id).seq||0;}
   lookupReceipt(user, route, key, payload) {
@@ -257,8 +270,8 @@ export class Store {
     if (!Array.isArray(input.assets || []) || (input.assets || []).length > 100) fail(400, 'invalid_assets', 'Assets must be a bounded list.');
     return { text, kind, captured_at: new Date(captured_at).toISOString(), tags: input.tags || [], assets: input.assets || [], meta: { ...meta, schema_version: 1, source: meta.source || 'web', source_id: meta.source_id || null, source_hash: meta.source_hash || sha(text), text_sha256: sha(text), timezone: meta.timezone || 'UTC' } };
   }
-  insertRecord(user, input) {
-    const value = this.validateRecord(input); const id = input.id ? validateID(input.id) : randomUUID();
+  prepareRecord(input) {
+    const value = this.validateRecord(input);
     delete value.meta.text_restoration;
     delete value.meta.note_edit;
     if (Object.hasOwn(value.meta.transcript || {}, 'cues')) {
@@ -276,20 +289,31 @@ export class Store {
       value.tags = mergeTags(value.tags, extractTags(value.text, value.tags));
       if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
     }
-    if (this.db.prepare('SELECT id FROM records WHERE id=?').get(id)) fail(409, 'record_exists', 'This record ID already exists. Reuse the original idempotency key.');
-    value.assets = value.assets.map(value => {
+    return value;
+  }
+  resolveRecordAssets(user, assets) {
+    return assets.map(value => {
       const id = typeof value === 'string' ? value : value?.id;
       if (!uuid(id)) fail(400, 'invalid_assets', 'Each original asset needs its UUID.');
       const { path, ...asset } = this.asset(user, id);
       return asset;
     });
+  }
+  insertRecord(user, input) {
+    const value = this.prepareRecord(input); const id = input.id ? validateID(input.id) : randomUUID();
+    if (this.db.prepare('SELECT id FROM records WHERE id=?').get(id)) fail(409, 'record_exists', 'This record ID already exists. Reuse the original idempotency key.');
+    value.assets = this.resolveRecordAssets(user, value.assets);
     const date = now();
     this.db.prepare('INSERT INTO records VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL)').run(id, user, value.text, value.kind, value.captured_at, date, date, 1, json(value.tags), json(value.assets), json(value.meta));
     if (value.meta.source_id) this.db.prepare('INSERT INTO record_sources VALUES(?,?,?,?)').run(user, value.meta.source, String(value.meta.source_id), id);
-    const record = this.record(this.db.prepare('SELECT * FROM records WHERE id=?').get(id));
+    return this.saveRecordRevision(user, id, 1);
+  }
+  saveRecordRevision(user, id, version, { refreshLibrary = false } = {}) {
+    const record = this.record(this.db.prepare('SELECT * FROM records WHERE id=? AND user_id=?').get(id, user));
     this.indexTags(record);
     const snapshot = contentSnapshot(record);
-    this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, 1, json(snapshot), sha(json(snapshot)));
+    this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, version, json(snapshot), sha(json(snapshot)));
+    if (refreshLibrary) this.library?.onRecordEdited(user, record);
     this.event(user, 'record', id, record); return record;
   }
   createRecord(user, input, key) { return this.receipt(user, 'records:create', key, input, () => this.insertRecord(user, input)); }
@@ -527,12 +551,7 @@ export class Store {
       }
       if (Buffer.byteLength(json(meta)) > 1024 * 1024) fail(400, 'invalid_meta', 'Record metadata is invalid or too large.');
       this.db.prepare('UPDATE records SET text=?,tags=?,meta=?,assets=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(value.text, json(value.tags), json(meta), json(assets), version, updated_at, id, user);
-      const result = this.record(this.db.prepare('SELECT * FROM records WHERE id=?').get(id));
-      this.indexTags(result);
-      const snapshot = contentSnapshot(result);
-      this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, version, json(snapshot), sha(json(snapshot)));
-      this.library?.onRecordEdited(user, result);
-      this.event(user, 'record', id, result); return result;
+      return this.saveRecordRevision(user, id, version, { refreshLibrary: true });
     });
   }
   getNoteEditProposal(user, messageId) {

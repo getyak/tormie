@@ -83,7 +83,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, note_research = false, note_edit_target, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, conversation_id, message_id, accept_while_replying = false, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, note_research = false, note_edit_target, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     let responder=this.agents.resolve(user,agent_id);
@@ -131,7 +131,7 @@ export class RunService {
       if (conversation.id !== message.conversation_id) fail(400, 'conversation_mismatch', 'The message belongs to another conversation.');
       input = { allow_reaction: allow_reaction === true, analyze_images: analyze_images === true, message_id, message_sequence: Number(message.sequence), sources: this.store.validateSources(user, sources.length ? sources : JSON.parse(message.sources)) };
     }
-    if(kind==='conversation')this.agents.assertConversationIdle?.(user,conversation.id);
+    if(kind==='conversation' && !accept_while_replying)this.agents.assertConversationIdle?.(user,conversation.id);
     if(!history_space_authorized)input.history_space_authorized=false;
     if(kind==='conversation' && !history_sources_authorized) input.history_sources_authorized=false;
     if(kind==='conversation' && conversation.is_primary)input.daily_feedback_filter=true;
@@ -290,7 +290,7 @@ export class RunService {
         const activeIDs = [...this.active.keys()];
         const activeFilter = activeIDs.length ? 'AND p.id NOT IN (' + activeIDs.map(() => '?').join(',') + ')' : '';
         const pending = this.store.db.prepare(`SELECT p.* FROM runs p WHERE p.status='pending' ${activeFilter} AND NOT EXISTS
-          (SELECT 1 FROM runs r WHERE (r.status IN ('running','awaiting_approval') OR (r.status='waiting_for_agent' AND r.rowid<p.rowid)) AND r.user_id=p.user_id AND r.conversation_id=p.conversation_id)
+          (SELECT 1 FROM runs r WHERE (r.status IN ('running','awaiting_approval') OR (r.status IN ('pending','waiting_for_agent') AND r.rowid<p.rowid)) AND r.user_id=p.user_id AND r.conversation_id=p.conversation_id)
           ORDER BY p.created_at,p.rowid LIMIT 1`).get(...activeIDs);
         if (!pending) break;
         if (pending.attempt >= MAX_ATTEMPTS && !JSON.parse(pending.input).tool_state?.resume) {
