@@ -6,7 +6,7 @@ import WatchKit
 @main struct WatchQAApp: App {
   @WKApplicationDelegateAdaptor(WatchQALifecycle.self) private var delegate
   init() {
-    precondition(Bundle.main.bundleIdentifier == "com.tormie.qa.watch390")
+    precondition(Bundle.main.bundleIdentifier?.hasPrefix("com.tormie.qa.watch390.run") == true)
     let journal = WatchJournal.live()
     try? FileManager.default.removeItem(at: journal.root)
     guard ProcessInfo.processInfo.arguments.contains("--seed") else { return }

@@ -16,6 +16,7 @@ use crate::{
 };
 
 pub(crate) const DEFAULT_LOCAL_ORIGIN: &str = "http://127.0.0.1:4173";
+pub(crate) const TEST_WORKSPACE_HOST: &str = "tormie-test.localhost";
 
 pub(crate) struct Api {
     client: Client,
@@ -366,7 +367,10 @@ pub(crate) fn api_origin(input: &str) -> Result<Url, Failure> {
     if url.host().is_none()
         || !(url.scheme() == "https"
             || url.scheme() == "http"
-                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
+                && matches!(
+                    url.host_str(),
+                    Some("localhost" | "127.0.0.1" | "[::1]" | TEST_WORKSPACE_HOST)
+                ))
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
@@ -531,9 +535,13 @@ impl Api {
     }
 }
 
-fn transport() -> Result<Client, Failure> {
+pub(crate) fn transport() -> Result<Client, Failure> {
     Client::builder()
         .no_proxy()
+        .resolve(
+            TEST_WORKSPACE_HOST,
+            std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+        )
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(60))
         .build()

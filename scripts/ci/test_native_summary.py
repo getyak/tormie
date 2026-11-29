@@ -1,5 +1,6 @@
 """Reject incomplete CI evidence without launching Xcode or a simulator."""
 import importlib.util
+import io
 from pathlib import Path
 import re
 import unittest
@@ -17,7 +18,7 @@ watch_spec.loader.exec_module(watch_ui)
 class SummaryTests(unittest.TestCase):
     def iphone(self):
         return {'result': 'Passed', 'failedTests': 0, 'expectedFailures': 0,
-                'totalTestCount': 58, 'passedTests': 54, 'skippedTests': 4}
+                'totalTestCount': 59, 'passedTests': 55, 'skippedTests': 4}
 
     def test_full_mandatory_suites_pass(self):
         native.validate_summary(self.iphone(), 'iphone')
@@ -30,8 +31,9 @@ class SummaryTests(unittest.TestCase):
 
     def test_zero_all_skip_cancelled_failed_and_incomplete_phone_fail(self):
         for delta in [{'result': 'Skipped'}, {'result': 'Cancelled'}, {'totalTestCount': 0, 'passedTests': 0, 'skippedTests': 0},
-                      {'passedTests': 0, 'skippedTests': 58}, {'passedTests': 53, 'skippedTests': 5},
+                      {'passedTests': 0, 'skippedTests': 59}, {'passedTests': 54, 'skippedTests': 5},
                       {'failedTests': 1}, {'expectedFailures': 1}, {'totalTestCount': 45},
+                      {'totalTestCount': 58, 'passedTests': 54, 'skippedTests': 4},
                       {'totalTestCount': 52, 'passedTests': 48, 'skippedTests': 4},
                       {'totalTestCount': 50, 'passedTests': 46, 'skippedTests': 4},
                       {'totalTestCount': 48, 'passedTests': 44, 'skippedTests': 4},
@@ -138,6 +140,46 @@ class WatchArtifactTests(unittest.TestCase):
         for expected in [None, '', self.artifact + '-other']:
             with self.subTest(expected=expected), self.assertRaises(SystemExit):
                 self.child(self.artifact, expected, ci=True)
+
+
+class WatchBundleTests(unittest.TestCase):
+    bundle = 'com.tormie.qa.watch390.run8e69e162733d44d4a08d54bcc36ebae3'
+    command = ['xcodebuild', 'test']
+    device = 'synthetic-watch'
+    inventory = ['xcrun', 'simctl', 'listapps', device]
+
+    def test_existing_qa_app_and_runner_are_preserved(self):
+        for identifier in (self.bundle, self.bundle + '.tests.xctrunner'):
+            with self.subTest(identifier=identifier), patch.object(watch_ui.subprocess, 'check_output', return_value=identifier), \
+                 patch.object(watch_ui.subprocess, 'run') as run:
+                with self.assertRaises(SystemExit):
+                    watch_ui.run_ui_tests(self.command, self.device, self.bundle, None)
+                run.assert_not_called()
+
+    def test_success_and_failure_only_remove_this_runs_qa_app_and_runner(self):
+        remaining = watch_ui.subprocess.CompletedProcess(self.inventory, 0, stdout='com.tormie.qa.watch390')
+        for error in (None, watch_ui.subprocess.CalledProcessError(1, self.command)):
+            with self.subTest(error=error), patch.object(watch_ui.subprocess, 'check_output', return_value='com.tormie.qa.watch390'), \
+                 patch.object(watch_ui.subprocess, 'run', side_effect=[error, None, None, remaining]) as run:
+                if error is None:
+                    watch_ui.run_ui_tests(self.command, self.device, self.bundle, None)
+                else:
+                    with self.assertRaises(watch_ui.subprocess.CalledProcessError):
+                        watch_ui.run_ui_tests(self.command, self.device, self.bundle, None)
+                self.assertEqual([call.args[0] for call in run.call_args_list], [self.command,
+                    ['xcrun', 'simctl', 'uninstall', self.device, self.bundle + '.tests.xctrunner'],
+                    ['xcrun', 'simctl', 'uninstall', self.device, self.bundle], self.inventory])
+
+    def test_cleanup_failure_is_reported_without_hiding_the_test_failure(self):
+        remaining = watch_ui.subprocess.CompletedProcess(self.inventory, 0, stdout=self.bundle + '.tests.xctrunner')
+        failure = watch_ui.subprocess.CalledProcessError(42, self.command)
+        for error, expected in ((None, SystemExit), (failure, watch_ui.subprocess.CalledProcessError)):
+            output = io.StringIO()
+            with self.subTest(error=error), patch.object(watch_ui.subprocess, 'check_output', return_value=''), \
+                 patch.object(watch_ui.subprocess, 'run', side_effect=[error, None, None, remaining]):
+                with self.assertRaises(expected):
+                    watch_ui.run_ui_tests(self.command, self.device, self.bundle, output)
+                self.assertIn(self.bundle, output.getvalue())
 
 
 if __name__ == '__main__': unittest.main()

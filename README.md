@@ -62,6 +62,17 @@ npm run test:ios
 npm run build:ios
 ```
 
+### Move Notes with the CLI
+
+```sh
+tormie export --local --output .private/notes
+tormie import --local --input .private/notes --apply
+```
+
+`--local` selects the managed test workspace. Without it, the CLI uses the configured account. `--notes` exports active notes and their referenced originals from that account. `--text-only` exports or imports text without needing original files. Omit `--apply` to validate an import offline. An existing saved Notes snapshot (`source.json`) is also accepted directly.
+
+Import checks original file checksums, creates missing notes, and applies a newer source version when the destination still matches its last import. A full import can fill originals after a text-only import. The report shows identical replays, older source versions, and conflicts with the IDs and versions needed to review them. Destination edits are preserved on conflict. The transfer covers note text, capture time, tags and referenced originals. Earlier source revisions, conversations, and credentials stay outside note transfers. The existing full export and `tormie import flomo` remain available.
+
 Web and Mac consume the same desktop views, styles, sidebar/capture/column geometry, tag navigation and inline editor from `apps/web/desktop-*`. Host bindings retain browser cookies/outbox and native Keychain/system facilities. iOS retains SwiftUI and the same account API. The backend uses Node 22, SQLite WAL, signed OAuth verification and provider adapters. Browser tests use Playwright; iOS commands need macOS and Xcode with the iOS 26 simulator SDK. [Native setup](apps/ios/README.md) explains the build and platform limits. Optional [proposal-contract checks](contracts/README.md) remain distinct from real runtime tests.
 
 Saved records, versions, originals and messages belong to the authenticated shared account. Clients retain separately labeled local obligations for retry/recovery. Private notes, imports, media, exports, provider keys and access tokens stay outside Git. Provider tests use synthetic material; importing history does not trigger AI or ASR.

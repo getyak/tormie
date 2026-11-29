@@ -29,7 +29,7 @@ def stage(root, name, args):
 
 
 def validate_summary(data, suite):
-    total, minimum = {'iphone': (58, 54), 'watch': (4, 4)}[suite]
+    total, minimum = {'iphone': (59, 55), 'watch': (4, 4)}[suite]
     if (data.get('result') != 'Passed' or data.get('failedTests') != 0
             or data.get('expectedFailures', 0) != 0 or data.get('totalTestCount') != total
             or data.get('passedTests', 0) < minimum
@@ -97,11 +97,8 @@ def watch(root):
     if len(matches) != 1: raise SystemExit('The selected Watch is unavailable.')
     if matches[0]['state'] != 'Booted': command(['xcrun', 'simctl', 'boot', device])
     command(['xcrun', 'simctl', 'bootstatus', device, '-b'])
-    try:
-        stage(root, 'watch-ui', ['python3', 'apps/watch/Tests/run-ui.py', '--artifact', root, '--device', device, '--phase', 'ci'])
-        summarize(root, root / 'watch-ui-ci/tests.xcresult', 'watch-ui-summary.json', 'watch')
-    finally:
-        subprocess.run(['xcrun', 'simctl', 'uninstall', device, 'com.tormie.qa.watch390'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    stage(root, 'watch-ui', ['python3', 'apps/watch/Tests/run-ui.py', '--artifact', root, '--device', device, '--phase', 'ci'])
+    summarize(root, root / 'watch-ui-ci/tests.xcresult', 'watch-ui-summary.json', 'watch')
 
 
 def main():

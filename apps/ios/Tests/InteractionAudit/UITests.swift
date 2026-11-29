@@ -159,10 +159,13 @@ import XCTest
     return try JSONSerialization.jsonObject(with: data) as! [String: Any]
   }
   func test42ConnectAppsAndSetupDraft() async throws {
+    control("setup-baseline", ["isolate": true])
+    defer { control("setup-baseline", ["isolate": false]) }
     launch(requireFirstFixture: false); conversation()
     let before = try await setupStatus()
+    XCTAssertEqual((before["agent"] as? [String: Any])?["mode"] as? String, "none")
     let input = app.textFields["Message Tormie"]
-    input.tap(); input.typeText("SYNTHETIC unsent ordinary draft")
+    replaceChatDraft(input, with: "SYNTHETIC unsent ordinary draft")
     openSettingsHome(); settingsControl("settings-connect-apps").tap()
     XCTAssertTrue(app.buttons["connect-setup-assistant"].waitForExistence(timeout: 10))
     snapshot("connect-for-you")
@@ -185,7 +188,10 @@ import XCTest
     XCTAssertEqual(proposed["runs"] as? Int, before["runs"] as? Int)
     XCTAssertEqual(proposed["setupProviderRequests"] as? Int, (before["setupProviderRequests"] as! Int) + 1)
     app.buttons["Review setup"].tap()
-    settingsControl("capability-review").tap()
+    let review = settingsControl("capability-review")
+    let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: review)
+    XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed, "The proposed access is ready to review")
+    review.tap()
     let apply = app.buttons["capability-apply"]
     XCTAssertTrue(apply.waitForExistence(timeout: 5))
     XCTAssertTrue(apply.isHittable)
@@ -238,12 +244,9 @@ import XCTest
   }
 
   override func tearDownWithError() throws {
-    // A failed delayed-update assertion must not leave later cases offline/slow.
-    control("delay", ["milliseconds": 0])
-    control("capture-gate", ["hold": false])
-    control("shared-voice-gate", ["hold": false])
-    control("space-agent", ["enabled": false])
     app.terminate()
+    // A failed delayed-update assertion must not leave later cases offline/slow.
+    control("reset-controls", [:])
   }
   func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: Bool = false, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false) {
     print("Audit harness phase: \(phase)")
@@ -306,14 +309,42 @@ import XCTest
       }, "Native pager must move >1 point, below page width, before this drag's touch-up; release-only paging does not qualify")
     } catch { XCTFail("Cannot inspect current-run QA events: \(error)") }
   }
+  func tapOpener(_ opener: XCUIElement, showing target: XCUIElement) {
+    let originalPage = workspaceIdentity.value as? String
+    let frame = opener.frame
+    let touchCount = try? currentRunEvents().filter { $0["event"] as? String == "touch" }.count
+    opener.tap()
+    if target.waitForExistence(timeout: 2) { return }
+
+    // XCTest can lose a synthetic touch to UIKit cancellation before dispatch.
+    // A delivered tap that does not open its target still fails without a retry.
+    if let touchCount,
+       let events = try? currentRunEvents().filter({ $0["event"] as? String == "touch" }),
+       events.count == touchCount + 2,
+       events[touchCount]["phase"] as? Int == 0,
+       events[touchCount + 1]["phase"] as? Int == 4,
+       let x = events[touchCount]["x"] as? NSNumber,
+       let y = events[touchCount]["y"] as? NSNumber,
+       frame.contains(CGPoint(x: x.doubleValue, y: y.doubleValue)),
+       originalPage != nil, workspaceIdentity.value as? String == originalPage,
+       !target.exists, opener.isHittable {
+      print("Retrying one canceled XCTest touch for \(opener.identifier)")
+      opener.tap()
+    }
+    XCTAssertTrue(target.waitForExistence(timeout: 5), "Expected \(target.identifier) after tapping \(opener.identifier)")
+  }
   func conversation() {
-    app.buttons["workspace-menu"].tap(); app.buttons["Open conversation"].tap()
+    let action = app.buttons["Open conversation"]
+    tapOpener(app.buttons["workspace-menu"], showing: action)
+    action.tap()
     snapshot("baseline-conversation-inspection")
     try? app.debugDescription.write(toFile: root + "/" + phase + "-conversation-hierarchy.txt", atomically: true, encoding: .utf8)
     XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 10))
   }
   func records(requireFirstFixture: Bool = true) {
-    app.buttons["workspace-menu"].tap(); app.buttons["Back to records"].tap()
+    let action = app.buttons["Back to records"]
+    tapOpener(app.buttons["workspace-menu"], showing: action)
+    action.tap()
     let target = requireFirstFixture ? firstCard : app.descendants(matching: .any)["workspace-records"].firstMatch
     XCTAssertTrue(target.waitForExistence(timeout: 10))
   }
@@ -566,14 +597,13 @@ import XCTest
     XCTAssertFalse(current.contains { $0["event"] as? String == "single-tap" }, "Explicit button must not wait for the card double-tap recognizer")
   }
   func testNotesAskAIRequiresExplicitSend() async throws {
-    launch()
+    launch(requireFirstFixture: false)
     conversation()
     let draft = "SYNTHETIC ordinary chat draft"
     let chatInput = app.textFields["Message Tormie"]
-    chatInput.tap()
-    chatInput.typeText(draft)
+    replaceChatDraft(chatInput, with: draft)
     browseChatHistory()
-    records()
+    records(requireFirstFixture: false)
     let before = try await setupStatus()
     let search = app.buttons["workspace-search"]
     search.tap()
@@ -603,19 +633,21 @@ import XCTest
     let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: sent)
     XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 10), .completed,
       "Explicit send returns to the latest message even after browsing chat history")
-    let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Synthetic reply")).firstMatch
+    let reply = app.staticTexts["Synthetic reply about the short note."]
     XCTAssertTrue(reply.waitForExistence(timeout: 15))
     let submitted = try await setupStatus()
     XCTAssertEqual(submitted["runs"] as? Int, (before["runs"] as? Int ?? -1) + 1)
   }
   func control(_ route: String, _ body: [String: Any]) {
-    var request = URLRequest(url: URL(string: (config["origin"] as! String) + "/qa/" + route)!)
+    var request = URLRequest(url: URL(string: (config["origin"] as! String) + "/qa/" + route)!, timeoutInterval: 10)
     request.httpMethod = "POST"; request.httpBody = try! JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    let ready = expectation(description: "Synthetic fixture control completed")
-    URLSession.shared.dataTask(with: request) { _, response, error in
-      XCTAssertNil(error); XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200); ready.fulfill()
+    let session = URLSession(configuration: .ephemeral)
+    defer { session.invalidateAndCancel() }
+    let ready = expectation(description: "Synthetic fixture control \(route) completed")
+    session.dataTask(with: request) { _, response, error in
+      XCTAssertNil(error, route); XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, route); ready.fulfill()
     }.resume()
-    wait(for: [ready], timeout: 10)
+    wait(for: [ready], timeout: 12)
   }
   func test08HistoryDuringDelayedUpdates() {
     launch(); conversation()
@@ -1320,16 +1352,23 @@ import XCTest
     launch(); conversation()
     openChatAttachments(expectingPhotoPrompt: true)
     app.buttons["Photos"].tap()
-    let cancel = app.buttons["Cancel"].firstMatch
+    let picker = app.navigationBars["Photos"].firstMatch
+    XCTAssertTrue(picker.waitForExistence(timeout: 10))
+    let cancel = picker.buttons["Cancel"]
     XCTAssertTrue(cancel.waitForExistence(timeout: 10), "The system Photos picker must remain usable after denying full-library access")
     cancel.tap()
-    XCTAssertTrue(app.buttons["chat-attach"].waitForExistence(timeout: 5))
-    app.buttons["chat-attach"].tap()
+    XCTAssertTrue(picker.waitForNonExistence(timeout: 8), "Cancel must dismiss the system Photos picker")
+    let attach = app.buttons["chat-attach"]
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: attach)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+    attach.tap()
+    let panel = app.navigationBars["Add to message"]
+    XCTAssertTrue(panel.waitForExistence(timeout: 5))
     let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
     XCTAssertFalse(alert.waitForExistence(timeout: 2), "Denied access must not prompt repeatedly")
     XCTAssertFalse(app.buttons["chat-enable-recent-photos"].exists)
     XCTAssertTrue(app.buttons["Photos"].exists)
-    app.navigationBars["Add to message"].buttons["Done"].tap()
+    panel.buttons["Done"].tap()
   }
 
   func test23ShareCardFormatsAndSystemCancellation() {
@@ -1699,13 +1738,17 @@ import XCTest
     return nil
   }
 
+  func composerDraftValue(_ input: XCUIElement) -> String? {
+    guard input.exists, let value = input.value as? String else { return nil }
+    return ["Message Tormie", "Type or hold to talk"].contains(value) ? "" : value
+  }
+
   func replaceChatDraft(_ input: XCUIElement, with text: String, exerciseWordSelection: Bool = false) {
     // Forced word-selection setup has its own bounded test-only preparation.
     // Ordinary calls keep one eight-second budget from entry through selection.
     let setupDeadline = ProcessInfo.processInfo.systemUptime + 8
     func body() -> String? {
-      guard input.exists, let value = input.value as? String else { return nil }
-      return ["Message Tormie", "Type or hold to talk"].contains(value) ? "" : value
+      composerDraftValue(input)
     }
     func evidence(_ reason: String) {
       let label = "draft-selection-" + reason + "-" + UUID().uuidString
@@ -1843,9 +1886,8 @@ import XCTest
     let target = app.descendants(matching: .any).matching(identifier: "chat-message-" + id).firstMatch
     let input = app.textFields["Message Tormie"]
     if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
-    // Keep the native restore menu anchored on a single rendered line.
     let draft = "SYNTHETIC draft retained"
-    let old = (input.value as? String).flatMap { ["Message Tormie", "Type or hold to talk"].contains($0) ? nil : $0 } ?? ""
+    let old = try XCTUnwrap(composerDraftValue(input))
     replaceChatDraft(input, with: draft)
     showReplyActions(target)
     let before = try await referenceStatus()
@@ -1877,7 +1919,14 @@ import XCTest
     XCTAssertTrue(app.buttons["chat-remove-quote"].waitForExistence(timeout: 4))
     try await assertNoReferenceDispatch(since: before)
     app.buttons["chat-remove-quote"].tap()
-    replaceChatDraft(input, with: old)
+    try assertComposerBytes(input, draft)
+    let caret = "marked=false;focused=true;exact=true;selection=\(draft.utf16.count):0"
+    let atEnd = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", caret),
+      object: app.staticTexts["chat-input-state"])
+    XCTAssertEqual(XCTWaiter.wait(for: [atEnd], timeout: 5), .completed, "Cleanup requires the exact draft and terminal caret")
+    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count) + old)
+    let restored = try XCTUnwrap(composerDraftValue(input))
+    XCTAssertEqual(Data(restored.utf8), Data(old.utf8), "Cleanup must restore the original draft bytes")
   }
 
   func test31LongChatReplyWithLargeTextAndReducedMotion() async throws {
@@ -2621,6 +2670,9 @@ import XCTest
       let id = "62600000-0000-4000-8000-00000000000" + String(index + 1)
       control("reading-typography", ["language": sample.language, "id": id])
       launch(requireFirstFixture: false)
+      let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
+      if !card.waitForExistence(timeout: 5) { app.swipeDown(velocity: .slow) }
+      XCTAssertTrue(card.waitForExistence(timeout: 15), "The newly seeded \(sample.language) note should be loaded")
       let expand = app.buttons["record-expand-" + id]
       guard expand.waitForExistence(timeout: 10) else {
         XCTFail("The \(sample.language) note should be available to expand")
@@ -2653,9 +2705,8 @@ import XCTest
     XCTAssertTrue(app.buttons["capture-shortcut-add"].exists)
     XCTAssertFalse(app.buttons["capture-write"].exists, "Text belongs inside the configured three-button dock")
     snapshot("capture-three-buttons")
-    write.tap()
     let editor = app.textViews["record-draft"]
-    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    tapOpener(write, showing: editor)
     XCTAssertFalse(app.buttons["record-save"].isEnabled)
     let draft = "## SYNTHETIC writing\n\n**A thought** to keep\n- Original item"
     editor.tap(); editor.typeText(draft)
@@ -2676,8 +2727,8 @@ import XCTest
     snapshot("capture-text-editor")
     app.buttons["Close"].tap()
     app.terminate(); launch(requireFirstFixture: false)
-    XCTAssertTrue(write.waitForExistence(timeout: 5)); write.tap()
-    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertTrue(write.waitForExistence(timeout: 5))
+    tapOpener(write, showing: editor)
     XCTAssertTrue((editor.value as? String ?? "").contains(draft))
     app.buttons["record-save"].tap()
     XCTAssertTrue(write.waitForExistence(timeout: 10))
