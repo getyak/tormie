@@ -399,6 +399,7 @@ def run(args):
     config_path = root / 'synthetic-config.json'
     if config_path.exists(): config_path.rename(root / f'synthetic-config-before-{args.phase}-{time.time_ns()}.json')
     product04 = PRODUCT04_TEST in args.only
+    focused_capture = args.only in [[PRODUCT04_TEST], ['testPRODUCT05CaptureRetriesAreIdempotent']]
     # Every child is registered immediately, before the next operation can fail.
     # ExitStack keeps its log open until cleanup has reaped that exact process.
     with contextlib.ExitStack() as cleanup:
@@ -408,11 +409,11 @@ def run(args):
         server = subprocess.Popen(
             ['node', str(HERE / 'service.mjs'), str(REPO), str(root)], cwd=REPO,
             env={**os.environ, 'TORMIE_FFMPEG_PATH': ffmpeg, 'TORMIE_QA_PRODUCT04': '1' if product04 else '0',
-                 'TORMIE_QA_PRODUCT04_ONLY': '1' if args.only == [PRODUCT04_TEST] else '0'},
+                 'TORMIE_QA_SEED_RECORDS': '24' if focused_capture else '5000'},
             stdout=server_log, stderr=subprocess.STDOUT,
         )
         cleanup.callback(finish_process, server, timeout=0, interrupt=True)
-        deadline = time.monotonic() + (60 if product04 else 15)
+        deadline = time.monotonic() + (60 if product04 or focused_capture else 15)
         while not config_path.exists():
             if server.poll() is not None or time.monotonic() > deadline: raise RuntimeError('Synthetic service did not become ready; inspect its scoped log.')
             time.sleep(0.1)

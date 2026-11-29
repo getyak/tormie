@@ -168,3 +168,23 @@ controls, then checked original byte lengths and SHA-256s through each desktop
 account route. Thirty Mac media and desktop feed tests also passed.
 The result, validated outbox manifest, reader checkpoints and checksums are
 archived at `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-04-20261130`.
+
+## Case 5 implementation
+
+- [x] Disconnect the native composer and save one synthetic note with two images and explicitly enabled brief AI feedback.
+- [x] Drop each first successful acknowledgment after the disposable service commits its upload, capture or feedback request.
+- [x] Disconnect and restart the app after the first loss, reconnect, and verify the same local card reaches the server exactly once.
+- [x] Count distinct attachments, durable feedback runs and model dispatches on the service. Verify one retry with the same request key for each write in the passing run.
+
+The disposable service probe and the optimized `product05-switch` Simulator
+run independently observed two attempts for each of the four writes. The
+database held one card, two uploaded originals linked to that card, and one
+completed feedback run. The loopback model received one request. The native
+case returned the same card ID as the pending offline capture and passed with
+zero failures and zero skips. The earlier native attempt pressed the settings
+row and stopped before capturing when the switch stayed off. The same product
+code passed when the test pressed the visible switch.
+
+Forty files including the test result, transport receipt counts,
+build and UI logs, and checksums were copied and verified at
+`/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-05-20261130`.

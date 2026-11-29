@@ -2968,6 +2968,94 @@ import XCTest
     restore.tap(); app.buttons["Done"].tap()
     XCTAssertTrue(write.waitForExistence(timeout: 8))
   }
+  func testPRODUCT05CaptureRetriesAreIdempotent() async throws {
+    let caption = "SYNTHETIC PRODUCT-05 one note " + UUID().uuidString
+    let statusURL = URL(string: try XCTUnwrap(config["origin"] as? String) + "/qa/product05-status")!
+    func status() async throws -> [String: Any] {
+      let (data, response) = try await URLSession.shared.data(from: statusURL)
+      XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+      return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+    func waitForStatus(_ description: String, timeout: TimeInterval,
+      where ready: ([String: Any]) -> Bool) async throws -> [String: Any] {
+      let deadline = ProcessInfo.processInfo.systemUptime + timeout
+      var result: [String: Any]
+      repeat {
+        result = try await status()
+        if ready(result) { return result }
+        try await Task.sleep(for: .milliseconds(250))
+      } while ProcessInfo.processInfo.systemUptime < deadline
+      try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]).write(
+        to: URL(fileURLWithPath: root + "/product05-" + phase + "-timeout.json"), options: .atomic)
+      throw NSError(domain: "InteractionAudit", code: 1, userInfo: [NSLocalizedDescriptionKey: description])
+    }
+
+    launch(resetCaptureShortcuts: true, importPhoto: true)
+    openSettingsHome()
+    settingsControl("settings-ai").tap()
+    let feedback = app.switches["settings-capture-ai"]
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND hittable == true"), object: feedback)], timeout: 10)
+    if feedback.value as? String != "1" {
+      // The Form row's accessibility frame includes its label. Tap the switch itself.
+      feedback.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+      let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: feedback)
+      if await XCTWaiter.fulfillment(of: [enabled], timeout: 6) != .completed {
+        snapshot("product05-feedback-toggle")
+        XCTFail("Enable the reply preference using the visible switch.")
+      }
+    }
+    app.buttons["settings-done"].tap()
+    control("product05", ["text": caption])
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["offline": false]); control("product05", ["enabled": false]) }
+
+    app.buttons["capture-shortcut-write"].tap()
+    let editor = app.textViews["record-draft"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.descendants(matching: .any)["record-attached-photo-2"].firstMatch.waitForExistence(timeout: 8))
+    editor.tap()
+    editor.typeText(caption)
+    app.buttons["record-save"].tap()
+    let pending = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "pending-record-")).firstMatch
+    XCTAssertTrue(pending.waitForExistence(timeout: 8))
+    let id = String(pending.identifier.dropFirst("pending-record-".count))
+    let before = try await status()
+    XCTAssertEqual(before["ids"] as? [String], [])
+    XCTAssertEqual(before["newAssets"] as? Int, 0)
+
+    control("capture-gate", ["offline": false])
+    _ = try await waitForStatus("The service must commit an upload before losing its first acknowledgment.", timeout: 20) { result in
+      (result["attempts"] as? [[String: Any]])?.contains { ($0["scope"] as? String)?.hasPrefix("asset:") == true && ($0["dropped"] as? Int) == 1 } == true
+    }
+    control("capture-gate", ["offline": true])
+    app.terminate()
+    launch(requireFirstFixture: false)
+    control("capture-gate", ["offline": false])
+    let result = try await waitForStatus("Both originals, the note, and the analysis request must each replay after a lost acknowledgment.", timeout: 60) { value in
+      let attempts = value["attempts"] as? [[String: Any]] ?? []
+      let runs = value["runs"] as? [[String: Any]] ?? []
+      return attempts.count == 4 && attempts.allSatisfy { ($0["attempts"] as? Int ?? 0) >= 2 }
+        && runs.first?["status"] as? String == "complete"
+    }
+    XCTAssertTrue(app.descendants(matching: .any)["record-card-" + id].firstMatch.waitForExistence(timeout: 10))
+    XCTAssertEqual(result["ids"] as? [String], [id])
+    XCTAssertEqual(result["newAssets"] as? Int, 2)
+    let assets = try XCTUnwrap(result["assets"] as? [String])
+    XCTAssertEqual(assets.count, 2)
+    XCTAssertEqual(Set(assets).count, 2)
+    XCTAssertEqual((result["runs"] as? [[String: Any]])?.count, 1)
+    XCTAssertEqual(result["providers"] as? Int, 1)
+    let attempts = try XCTUnwrap(result["attempts"] as? [[String: Any]])
+    for attempt in attempts {
+      let keys = try XCTUnwrap(attempt["keys"] as? [String])
+      XCTAssertEqual(keys.count, 1)
+      XCTAssertFalse(try XCTUnwrap(keys.first).isEmpty)
+      XCTAssertEqual(attempt["dropped"] as? Int, 1)
+    }
+    try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]).write(
+      to: URL(fileURLWithPath: root + "/product05-" + phase + "-receipts.json"), options: .atomic)
+  }
+
   func testPRODUCT04CrossClientSync() async throws {
     let prefix = root + "/product04-" + phase + "-"
     let files = FileManager.default

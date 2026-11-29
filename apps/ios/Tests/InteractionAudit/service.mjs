@@ -10,7 +10,7 @@ const { configuration } = await import(pathToFileURL(join(repo, 'server/config.m
 const { createApplication } = await import(pathToFileURL(join(repo, 'server/http.mjs')));
 const { grantSyntheticProcessing } = await import(pathToFileURL(join(repo, 'tests/helpers/privacy.mjs')));
 const product04 = process.env.TORMIE_QA_PRODUCT04 === '1';
-const seedRecordCount = process.env.TORMIE_QA_PRODUCT04_ONLY === '1' ? 24 : 5000;
+const seedRecordCount = process.env.TORMIE_QA_SEED_RECORDS === '24' ? 24 : 5000;
 const webPreview = product04
   ? (await import(pathToFileURL(join(repo, 'scripts/serve.mjs')))).createPreviewServer() : null;
 const config = configuration({ TORMIE_DATA_DIR: root + '/synthetic-db-' + process.pid, TORMIE_AI_PROVIDER: 'deepseek', DEEPSEEK_API_KEY: 'synthetic-qa-only', DEEPSEEK_MODEL: 'synthetic' });
@@ -72,8 +72,39 @@ let captureOffline = false;
 let captureOfflineIOSOnly = false;
 let captureTexts = [];
 let heldCaptures = [];
+let product05;
 let providerRequests = 0, setupProviderRequests = 0;
 function releaseCaptures() { for (const release of heldCaptures.splice(0)) release(); }
+function product05Status() {
+  const rows = store.db.prepare('SELECT id FROM records WHERE user_id=? AND text=?').all(user.id, product05.text);
+  const id = rows[0]?.id;
+  const runs = id ? store.db.prepare("SELECT id,status FROM runs WHERE user_id=? AND kind='feedback' AND json_extract(input,'$.record_id')=?").all(user.id, id) : [];
+  const assets = id ? store.getRecord(user.id, id).record.assets.map(asset => asset.id) : [];
+  return { ids: rows.map(row => row.id), assets, newAssets: product05.assetCount() - product05.initialAssets,
+    runs, providers: providerRequests - product05.initialProviders, attempts: [...product05.attempts.values()] };
+}
+function dropProduct05Acknowledgment(req, res) {
+  if (!product05 || req.method !== 'POST') return;
+  let scope;
+  if (req.url === '/api/v1/assets') scope = 'asset:' + req.headers['x-filename'];
+  else if (['/api/v1/records', '/api/v1/library/captures'].includes(req.url)) scope = 'record';
+  else if (/^\/api\/v1\/records\/[a-f\d-]{36}\/feedback$/i.test(req.url)) scope = 'feedback';
+  if (!scope) return;
+  const key = req.headers['idempotency-key'] ?? '';
+  const entry = product05.attempts.get(scope) ?? { scope, keys: [], attempts: 0, dropped: 0 };
+  product05.attempts.set(scope, entry);
+  if (!entry.keys.includes(key)) entry.keys.push(key);
+  entry.attempts++;
+  const end = res.end;
+  res.end = function (...args) {
+    if (!entry.dropped && res.statusCode >= 200 && res.statusCode < 300) {
+      entry.dropped++;
+      req.socket.destroy();
+      return res;
+    }
+    return end.apply(res, args);
+  };
+}
 function setSpaceAgent(enabled) {
   if (enabled && !spaceQAAgent) {
     spaceQAAgent = app.agents.create(user.id, {name: 'SYNTHETIC writing companion'}, randomUUID()).id;
@@ -136,7 +167,11 @@ const server = createServer(async (req, res) => {
     const referenceOnly = latest?.content === 'The user explicitly sent these exact note references. Respond to the selected versions.';
     const quoteOnly = referenceOnly && explicit &&
       JSON.parse(explicit.content.slice(explicitPrefix.length)).find(source => source.record_id === fixtures.find(item => item.index === 0).id);
-    const chunks = quoteOnly
+    const captureFeedback = product05 && messages.some(message =>
+      typeof message.content === 'string' && message.content.includes(product05.text));
+    const chunks = captureFeedback
+      ? ['SYNTHETIC feedback on the saved capture.']
+      : quoteOnly
       ? ['SYNTHETIC reply to your card.', `\n\n[Cited card](#tormie-source/${quoteOnly.record_id}/${quoteOnly.version}/${quoteOnly.coordinate})`]
       : ['# Synthetic reply\n\n', ...Array.from({length: 30}, (_, i) => `Generated reply section ${i + 1}. Keep the viewport stable while this grows. `)];
     if (marker) chunks.push('\n\nSYNTHETIC COMPLETE ' + marker);
@@ -199,6 +234,19 @@ const server = createServer(async (req, res) => {
     if (req.url === '/qa/capture-status') {
       const rows = captureTexts.length === 2 ? store.db.prepare('SELECT id,text FROM records WHERE user_id=? AND text IN (?,?)').all(user.id, ...captureTexts) : [];
       res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({held: heldCaptures.length, records: rows})); return;
+    }
+    if (req.url === '/qa/product05' && req.method === 'POST') {
+      let body = ''; for await (const chunk of req) body += chunk;
+      const { text, enabled } = JSON.parse(body);
+      if (enabled === false) { product05 = undefined; res.writeHead(200).end(); return; }
+      if (typeof text !== 'string' || !text.startsWith('SYNTHETIC PRODUCT-05 ')) { res.writeHead(400).end(); return; }
+      const assetCount = () => store.db.prepare('SELECT COUNT(*) AS count FROM assets WHERE user_id=?').get(user.id).count;
+      product05 = { text, assetCount, initialAssets: assetCount(), initialProviders: providerRequests, attempts: new Map() };
+      res.writeHead(200).end(); return;
+    }
+    if (req.url === '/qa/product05-status') {
+      if (!product05) { res.writeHead(404).end(); return; }
+      res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify(product05Status())); return;
     }
     if (req.url === '/qa/space-agent') {
       let body = ''; for await (const chunk of req) body += chunk;
@@ -311,6 +359,7 @@ const server = createServer(async (req, res) => {
   }
   if (captureGate && isTextCapture) await new Promise(resolve => heldCaptures.push(resolve));
   if (delay && req.url.includes('/sync')) await new Promise(resolve => setTimeout(resolve, delay));
+  dropProduct05Acknowledgment(req, res);
   if (webPreview && !req.url.startsWith('/api/v1/')) { webPreview.emit('request', req, res); return; }
   await app.handle(req, res);
 });
