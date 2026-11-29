@@ -19,14 +19,24 @@ for(const engine of [chromium,webkit])test(engine.name()+': real helper menu ope
  const ready=await new Promise((resolve,reject)=>{let out='';child.stdout.on('data',bytes=>{out+=bytes;for(const line of out.split('\n'))try{const row=JSON.parse(line);if(row.ready)resolve(row);}catch{}});child.once('error',reject);});
  browser=await engine.launch({headless:true});const context=await browser.newContext({viewport:{width:1100,height:840}});const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(12000);
  await page.addInitScript(()=>{window.nativeCalls=[];window.webkit={messageHandlers:{tormie:{postMessage(message){nativeCalls.push(message);if(message.kind!=='workspaceChanged')queueMicrotask(()=>dispatchEvent(new CustomEvent('tormie-native-result',{detail:{id:message.id,ok:true,floating:message.floating}})));}}}};});
- await page.goto(ready.url+'/?native=1');
- await page.evaluate(async()=>{const account=(await fetch('/api/account/status').then(r=>r.json())).account;const response=await fetch('/api/account/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-Tormie-Prototype':'1','X-Tormie-Workspace':account.workspaceKey,'X-Tormie-Epoch':String(account.generation)},body:JSON.stringify({email:'menu@example.invalid',password:'synthetic-menu-password'})});if(!response.ok)throw new Error('Synthetic login failed.');});
+ // Authenticate the disposable helper without starting a browser document.
+ const browserOrigin=new URL(ready.url).origin;
+ const bootstrap=await context.request.get(browserOrigin+'/');
+ assert.equal(bootstrap.ok(),true);
+ const initialStatus=await context.request.get(browserOrigin+'/api/account/status');
+ assert.equal(initialStatus.ok(),true);
+ const {account}=await initialStatus.json();
+ const login=await context.request.post(browserOrigin+'/api/account/login',{
+   headers:{Origin:browserOrigin,'Content-Type':'application/json','X-Tormie-Prototype':'1','X-Tormie-Workspace':account.workspaceKey,'X-Tormie-Epoch':String(account.generation)},
+   data:{email:'menu@example.invalid',password:'synthetic-menu-password'},
+ });
+ assert.equal(login.ok(),true);
  let releaseState;
  const heldState=new Promise(resolve=>{releaseState=resolve;});
  t.after(releaseState);
  await page.route('**/api/state',async route=>{await heldState;await route.continue();},{times:1});
  const stateRequested=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/state');
- await page.reload({waitUntil:'commit'});
+ await page.goto(browserOrigin+'/?native=1',{waitUntil:'commit'});
  await stateRequested;
  assert.equal(await page.evaluate(()=>nativeCalls.some(call=>call.kind==='installationWorkspaceReady')),false);
  releaseState();

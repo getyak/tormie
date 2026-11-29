@@ -283,6 +283,7 @@ test('webkit: remove one saved photo, cancel, then restore and save a removal-on
   await f.page.route('**/api/account/assets/**', route => route.fulfill({
     contentType: 'image/png', body: Buffer.from(photoBytes, 'base64')
   }));
+  await f.page.waitForLoadState('networkidle');
   await f.page.reload();
   const card = f.page.locator('[data-record="note"]');
   const remove = card.getByRole('button', { name: 'Remove First photo.png', exact: true });
@@ -308,7 +309,8 @@ test('webkit: remove one saved photo, cancel, then restore and save a removal-on
   const retained = f.page.waitForResponse(response => response.request().method() === 'PUT' &&
     decodeURIComponent(response.url()).includes('account-record-edit:note'));
   await remove.click();
-  await retained;
+  const savedDraft = await retained;
+  assert.equal(await savedDraft.finished(), null);
   await f.page.reload();
   await card.getByText(record.text, { exact: true }).dblclick();
   await card.getByRole('button', { name: 'Save edit', exact: true }).click();
