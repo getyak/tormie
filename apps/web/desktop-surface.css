@@ -182,3 +182,23 @@
   :is(.desktop-surface,#application.desktop-surface).shell[data-capture-layout="fluid"] .record-scroll { margin-inline:0; padding-inline:0; }
   :is(.desktop-surface,#application.desktop-surface).shell.quick-note .capture-footer .search { display:none; }
 }
+
+@media (any-pointer: coarse) {
+  #saved-notes [data-note-reference-swipe] { position: relative; }
+  #saved-notes [data-note-reference-swipe] :is(.card-record-header,.note-markdown > :is(p,h1,h2,h3,h4,h5,h6)) {
+    touch-action: pan-y pinch-zoom;
+  }
+}
+.desktop-note-swipe-hint {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-end: 14px;
+  z-index: 1;
+  pointer-events: none;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #edf4ee;
+  color: #345342;
+  font-size: 13px;
+}
+.desktop-note-swipe-hint[data-armed] { background: #345342; color: #fff; }

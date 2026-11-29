@@ -17,7 +17,7 @@ mod archive;
 mod document;
 
 // Match encodeURIComponent for original attachment filenames sent in the upload headers.
-const FILENAME_ENCODING: &AsciiSet = &NON_ALPHANUMERIC
+pub(super) const FILENAME_ENCODING: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'_')
     .remove(b'.')

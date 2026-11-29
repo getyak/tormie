@@ -75,4 +75,16 @@ test('an interrupted A original finishes only in A, survives restart, and unchan
   await stop();url=await start();await page.goto(url);await page.evaluate(async()=>{for(let attempt=0;attempt<100;attempt++){const a=(await(await fetch('/api/account/status')).json()).account;if(a.status==='signed_in'&&a.userId)return;await new Promise(resolve=>setTimeout(resolve,25));}throw Error('Synthetic account restore did not finish.');});
   const recovered=await page.evaluate(async()=>{const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');const {createMacDraftAdapter}=await import('/host-adapters.mjs');const identity=(await(await fetch('/api/account/status')).json()).account;const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:createMacDraftAdapter({getIdentity:()=>identity})});if(!identity.userId)throw new Error('Restored fixture identity missing: '+JSON.stringify({status:identity.status,user:identity.user,workspaceKey:identity.workspaceKey}));const v=await drafts.read('capture');return {text:v.text,bytes:[...new Uint8Array(await v.files[0].arrayBuffer())]};});
   assert.deepEqual(recovered,{text:'  A original\n4',bytes:[0,255,13,0,19]});
+  const previewReads=[];
+  const observe=request=>{if(request.method()==='GET'&&new URL(request.url()).pathname.startsWith('/api/client-drafts/assets/'))previewReads.push(request.url());};
+  page.on('request',observe);
+  const preview=await page.evaluate(async()=>{
+    const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');const {createMacDraftAdapter}=await import('/host-adapters.mjs');
+    const identity=(await(await fetch('/api/account/status')).json()).account;
+    const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:createMacDraftAdapter({getIdentity:()=>identity})});
+    return drafts.read('capture',{metadataOnly:true,project:value=>({text:value.text,count:value.files.length})});
+  });
+  page.off('request',observe);
+  assert.deepEqual(preview,{text:'  A original\n4',count:1});
+  assert.deepEqual(previewReads,[]);
 });
