@@ -2967,6 +2967,125 @@ import XCTest
     restore.tap(); app.buttons["Done"].tap()
     XCTAssertTrue(write.waitForExistence(timeout: 8))
   }
+  func testPRODUCT03OfflinePhotoCard() async throws {
+    let caption = "SYNTHETIC PRODUCT-03 original " + UUID().uuidString
+    let suffix = " edited offline"
+    launch(resetCaptureShortcuts: true, importPhoto: true)
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["offline": false]) }
+
+    app.buttons["capture-shortcut-write"].tap()
+    let writer = app.textViews["record-draft"]
+    XCTAssertTrue(writer.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.descendants(matching: .any)["record-attached-photo-2"].firstMatch.waitForExistence(timeout: 8))
+    writer.tap()
+    writer.typeText(caption)
+    app.buttons["record-save"].tap()
+
+    let prefix = "pending-record-"
+    let local = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).firstMatch
+    XCTAssertTrue(local.waitForExistence(timeout: 8))
+    let id = String(local.identifier.dropFirst(prefix.count))
+    XCTAssertNotNil(UUID(uuidString: id))
+    let group = app.buttons["record-photo-group-" + id]
+    XCTAssertTrue(group.waitForExistence(timeout: 8))
+    waitLabel(group, "2 photos")
+    let preview = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label == %@",
+      "record-image-" + id, "Image preview")).firstMatch
+    XCTAssertTrue(preview.waitForExistence(timeout: 8))
+    let more = app.buttons["record-more-" + id]
+    more.tap()
+    let editVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.visibleMenuAction("Edit record") != nil
+    }, object: nil)
+    await fulfillment(of: [editVisible], timeout: 5)
+    try XCTUnwrap(visibleMenuAction("Edit record"), "A saved offline photo card must expose Edit record").tap()
+
+    let editor = app.textViews["record-edit-draft"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    let remove = app.buttons["Remove photo 2"]
+    XCTAssertTrue(remove.waitForExistence(timeout: 5))
+    remove.tap()
+    XCTAssertFalse(remove.exists)
+    editor.tap()
+    editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: caption.count) + caption + suffix)
+    app.buttons["record-edit-save"].tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 6))
+    let pending = app.descendants(matching: .any)[prefix + id].firstMatch
+    XCTAssertTrue(pending.waitForExistence(timeout: 8))
+    XCTAssertFalse(group.exists, "The current offline card must contain only the retained photo")
+    XCTAssertTrue(preview.waitForExistence(timeout: 8))
+
+    app.terminate()
+    launch()
+    XCTAssertTrue(pending.waitForExistence(timeout: 8))
+    XCTAssertTrue(preview.waitForExistence(timeout: 8))
+    XCTAssertFalse(group.exists)
+    let edited = caption + suffix
+    XCTAssertTrue(pending.staticTexts[edited].exists)
+    preview.tap()
+    let viewer = app.navigationBars["Photo"]
+    XCTAssertTrue(viewer.waitForExistence(timeout: 8), "The retained original opens after an offline restart")
+    viewer.buttons["Done"].tap()
+    XCTAssertTrue(viewer.waitForNonExistence(timeout: 5))
+    more.tap()
+    let shareVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.visibleMenuAction("Share") != nil
+    }, object: nil)
+    await fulfillment(of: [shareVisible], timeout: 5)
+    try XCTUnwrap(visibleMenuAction("Share")).tap()
+    let studio = app.navigationBars["Share"]
+    XCTAssertTrue(studio.waitForExistence(timeout: 8))
+    let shareImage = app.buttons["Share image"]
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND hittable == true"), object: shareImage)], timeout: 12)
+    shareImage.tap()
+    let close = app.buttons["Close"].firstMatch
+    XCTAssertTrue(close.waitForExistence(timeout: 10))
+    close.tap()
+    studio.buttons["Done"].tap()
+
+    control("capture-gate", ["offline": false])
+    let synced = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(synced.waitForExistence(timeout: 25))
+    XCTAssertFalse(pending.exists)
+    XCTAssertTrue(preview.waitForExistence(timeout: 8))
+
+    let auth = try XCTUnwrap(JSONSerialization.jsonObject(with:
+      Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-auth.json"))) as? [String: Any])
+    let token = try XCTUnwrap(auth["access_token"] as? String)
+    let origin = try XCTUnwrap(config["origin"] as? String)
+    func read(_ route: String) async throws -> Data {
+      var request = URLRequest(url: try XCTUnwrap(URL(string: origin + "/api/v1/" + route)))
+      request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+      let (data, response) = try await URLSession.shared.data(for: request)
+      XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, route)
+      return data
+    }
+    let records = "records/" + id
+    let currentBytes = try await read(records)
+    let detail = try XCTUnwrap(JSONSerialization.jsonObject(with: currentBytes) as? [String: Any])
+    let record = try XCTUnwrap(detail["record"] as? [String: Any])
+    XCTAssertEqual(record["id"] as? String, id)
+    XCTAssertEqual(record["text"] as? String, edited)
+    XCTAssertEqual(record["version"] as? Int, 2)
+    let remaining = try XCTUnwrap(record["assets"] as? [[String: Any]])
+    XCTAssertEqual(remaining.count, 1)
+    let retainedID = try XCTUnwrap(remaining.first?["id"] as? String)
+    let initialBytes = try await read(records + "/versions/1")
+    let initial = try XCTUnwrap(JSONSerialization.jsonObject(with: initialBytes) as? [String: Any])
+    let original = try XCTUnwrap(initial["record"] as? [String: Any])
+    XCTAssertEqual(original["text"] as? String, caption)
+    let originalAssets = try XCTUnwrap(original["assets"] as? [[String: Any]])
+    XCTAssertEqual(originalAssets.count, 2)
+    XCTAssertEqual(originalAssets.first?["id"] as? String, retainedID)
+    for (asset, fixture) in zip(originalAssets, ["synthetic-image.png", "synthetic-portrait.png"]) {
+      let assetID = try XCTUnwrap(asset["id"] as? String)
+      let downloaded = try await read("assets/" + assetID)
+      XCTAssertTrue(downloaded == (try Data(contentsOf: URL(fileURLWithPath: root + "/" + fixture))))
+    }
+    snapshot("offline-photo-card-synced")
+  }
+
   func test50WritingWithAnImportedPhoto() async throws {
     let caption = "SYNTHETIC photo caption"
     control("capture-gate", ["hold": true, "texts": [caption, "SYNTHETIC unused capture sentinel"]])

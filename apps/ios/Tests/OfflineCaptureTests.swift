@@ -153,6 +153,77 @@ extension WorkspaceDisk {
     }
     conflict.pause()
 
+    for (needsCaption, clearsCaption) in [(false, false), (true, false), (true, true)] {
+      let photoStore = makeStore(clearsCaption ? "photo-conflict-caption" : needsCaption ? "photo-conflict-last" : "photo-conflict-chain")
+      let stamp = "2026-11-30T00:00:00Z"
+      let originalCount = clearsCaption ? 1 : needsCaption ? 2 : 4
+      let originals = (0..<originalCount).map { index in
+        let filename = "synthetic-photo-\(index).png"
+        let digest = String(repeating: index == 3 ? "0" : String(index), count: 64)
+        let asset = ServiceAsset(id: UUID().uuidString.lowercased(), sha256: digest, filename: filename,
+          mimeType: "image/png", sizeBytes: 12, url: nil)
+        return ChatMediaDraft(owner: owner, filename: filename, fileExtension: "png", mime: "image/png",
+          size: 12, sha256: digest, createdAt: stamp, timezone: "UTC", asset: asset)
+      }
+      let originalCaption = clearsCaption ? "Synthetic current caption" : ""
+      var photoCapture = QueuedCapture(text: originalCaption, createdAt: stamp, kind: "image", asset: originals[0].asset, route: .records)
+      photoCapture.recordOriginals = originals
+      let photoClient = photoStore.client!
+      let frozenPhoto = try photoClient.captureBody(photoCapture)
+      photoCapture.frozenBody = frozenPhoto
+      let createdPhoto = try await photoClient.create(photoCapture, frozenBody: frozenPhoto).record
+      photoStore.state?.pending.enqueue(photoCapture)
+      photoStore.syncing = true
+      let firstCaption = needsCaption ? "" : "Synthetic first offline photo revision"
+      let lastCaption = needsCaption ? "Synthetic caption replaces the last photo" : "Synthetic second offline photo revision"
+      let localRemovals: Set<String> = clearsCaption ? [] : [originals[0].previewAsset.id]
+      check(await photoStore.edit(record: photoCapture.localRecord, text: firstCaption, removingImages: localRemovals),
+        "PRODUCT-03 a saved photo card can become photo-only or remove a specific local original")
+      if !needsCaption, let local = photoStore.pending.first?.localRecord {
+        check(local.assets?.contains(where: { $0.id == originals[3].previewAsset.id }) == true,
+          "PRODUCT-03 removing one photo leaves a different original with matching bytes")
+        check(await photoStore.edit(record: local, text: lastCaption, removingImages: [originals[1].previewAsset.id]),
+          "PRODUCT-03 journals a second exact removal against the remaining photos")
+      }
+      let peerPhoto = try await photoClient.edit(createdPhoto, text: originalCaption,
+        removingImages: [originals[clearsCaption ? 0 : 1].asset!.id]).record
+      photoStore.syncing = false
+      await photoStore.flush()
+      guard let local = photoStore.pending.first?.localRecord else {
+        check(false, "PRODUCT-03 keeps the conflicting photo edit local until review")
+        continue
+      }
+      let photoDelivery = photoStore.deliveryFailures[photoCapture.id] ?? photoStore.syncDeliveryIssue ?? "no error"
+      check(photoStore.pendingTextEditNeedsComparison(local), "PRODUCT-03 requires explicit review after a peer removal (\(photoDelivery))")
+      if needsCaption {
+        check(!(await photoStore.rebasePendingText(local, after: peerPhoto, text: "", sessionID: photoStore.writingSessionID)),
+          "PRODUCT-03 refuses to remove a peer version's last attachment without any text")
+        check(photoStore.pendingTextEditNeedsComparison(local), "PRODUCT-03 keeps an invalid comparison editable")
+      }
+      photoStore.syncing = true
+      check(await photoStore.rebasePendingText(local, after: peerPhoto, text: lastCaption, sessionID: photoStore.writingSessionID),
+        "PRODUCT-03 explicitly replays the photo edits against the compared attachment set")
+      let expected = needsCaption ? [] : Array(originals.dropFirst(2)).compactMap { $0.asset?.id }
+      if let reviewed = photoStore.pending.first?.localRecord {
+        check(reviewed.assets?.map(\.id) == expected, "PRODUCT-03 pending comparison shows only attachments that survive the peer and local changes")
+        if needsCaption {
+          check(!(await photoStore.edit(record: reviewed, text: "")),
+            "PRODUCT-03 rejects clearing the caption while the compared card has no remaining photos")
+        }
+      } else { check(false, "PRODUCT-03 retains the reviewed photo edit until it syncs") }
+      photoStore.syncing = false
+      await photoStore.flush()
+      check(try await eventually { photoStore.pending.isEmpty }, "PRODUCT-03 an already removed photo does not stall the outbox")
+      let result = try await photoClient.record(createdPhoto.id)
+      check(result.versions?.first?.assets?.map(\.id) == originals.compactMap { $0.asset?.id },
+        "PRODUCT-03 the first version retains every original image")
+      let history = [originalCaption, originalCaption] + (needsCaption ? [lastCaption] : [firstCaption, lastCaption])
+      check(result.versions?.map(\.text) == history, "PRODUCT-03 comparison preserves every valid intermediate local caption")
+      check(result.record.version == history.count && result.record.text == lastCaption && result.record.assets?.map(\.id) == expected,
+        "PRODUCT-03 an explicit comparison preserves the peer version and leaves exactly the selected remaining originals")
+      photoStore.pause()
+    }
+
     let handoffCache = WorkspaceCache(root: root.appendingPathComponent("offline-edit-handoff"))
     let editingThroughReconnect = makeStore("offline-edit-handoff", disk: WorkspaceDisk(cache: handoffCache))
     editingThroughReconnect.syncing = true

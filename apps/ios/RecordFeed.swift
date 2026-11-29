@@ -13,9 +13,12 @@ extension ServiceRecord {
 extension QueuedCapture {
   var presentsInRecordFeed: Bool { kind != "audio" && kind != "video" }
   var localRecord: ServiceRecord {
-    let originals = recordOriginals.map(\.previewAsset)
+    let originals = recordOriginals.isEmpty ? acknowledgedOriginal?.assets ?? asset.map { [$0] } : recordOriginals.map(\.previewAsset)
+    let reviewed = textRevisions?.last(where: { $0.comparedRemainingAssets != nil })?.comparedRemainingAssets
+    let removed = Set((textRevisions ?? []).flatMap { $0.removedImageIDs ?? [] })
+    let visible = (reviewed ?? originals)?.filter { !$0.isImage || !removed.contains($0.id) }
     return ServiceRecord(id: id.uuidString.lowercased(), text: textRevisions?.last?.text ?? text, kind: kind ?? "text",
-      capturedAt: createdAt, version: 0, assets: originals.isEmpty ? asset.map { [$0] } : originals,
+      capturedAt: createdAt, version: 0, assets: visible,
       meta: RecordMetadata(captureContext: captureContext, timezone: timezone))
   }
 }

@@ -165,6 +165,11 @@ struct ServiceAsset: Codable, Equatable, Identifiable, Sendable {
   var sizeBytes: Int?
   var url: String?
   var userID: String? = nil
+  var isImage: Bool { mimeType?.lowercased().hasPrefix("image/") == true }
+  func representsSameUpload(as other: ServiceAsset) -> Bool {
+    guard let sha256, let filename, let otherFilename = other.filename else { return false }
+    return other.sha256 == sha256 && filename.utf8.elementsEqual(otherFilename.utf8)
+  }
   enum CodingKeys: String, CodingKey {
     case id, sha256, filename, mimeType, sizeBytes, url
     case userID = "userId"
@@ -975,16 +980,23 @@ struct ServiceClient: Sendable {
     else { throw WorkspaceError.invalidResponse }
     return LibrarySourceSnapshot(text: words, assets: exact.assets ?? [])
   }
-  func edit(_ record: ServiceRecord, text: String) async throws -> RecordResponse {
-    try await request(
+  func edit(_ record: ServiceRecord, text: String, removingImages: [String] = []) async throws -> RecordResponse {
+    var input: [String: Any] = ["text": text, "expected_version": record.version, "tags": record.tags ?? []]
+    if !removingImages.isEmpty { input["remove_image_asset_ids"] = removingImages }
+    return try await request(
       "records/" + record.id, method: "PATCH",
-      body: json(["text": text, "expected_version": record.version, "tags": record.tags ?? []]),
+      body: json(input),
       idempotency: UUID().uuidString)
   }
-  func replayTextRevision(_ revision: QueuedCaptureRevision, of record: ServiceRecord) async throws -> RecordResponse {
-    let body = try JSONSerialization.data(withJSONObject: [
+  func replayCaptureRevision(_ revision: QueuedCaptureRevision, of record: ServiceRecord,
+    removingImages: Set<String>) async throws -> RecordResponse {
+    var input: [String: Any] = [
       "text": revision.text, "expected_version": revision.comparedVersion ?? record.version,
-    ], options: .sortedKeys)
+    ]
+    let images = revision.comparedRemovedImageIDs
+      ?? (record.assets ?? []).filter { $0.isImage && removingImages.contains($0.id) }.map(\.id)
+    if !images.isEmpty { input["remove_image_asset_ids"] = images }
+    let body = try JSONSerialization.data(withJSONObject: input, options: .sortedKeys)
     return try await request("records/" + record.id, method: "PATCH", body: body, idempotency: revision.id.uuidString)
   }
   func editTranscript(_ record: ServiceRecord, text: String) async throws -> RecordResponse {

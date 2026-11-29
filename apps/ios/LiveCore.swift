@@ -184,6 +184,11 @@ struct QueuedCaptureRevision: Codable, Equatable, Sendable {
   let id: UUID
   let text: String
   var comparedVersion: Int? = nil
+  // IDs from the saved local note. Delivery uses that note's upload receipts.
+  var removedImageIDs: [String]? = nil
+  // An explicit comparison pins the subset still present on that version.
+  var comparedRemovedImageIDs: [String]? = nil
+  var comparedRemainingAssets: [ServiceAsset]? = nil
 }
 struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   static let maximumRecordPhotos = 9

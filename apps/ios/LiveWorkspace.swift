@@ -1016,7 +1016,7 @@ struct LiveRecords: View {
       systemCapture.context?.account.key == owner?.storageKey ? systemCapture.pending : []
     let localRecords = localNotes.map(\.localRecord) + systemNotes.compactMap(\.localRecord)
     let localIDs = Set(localRecords.map(\.id))
-    let editableLocalIDs = Set(localNotes.filter { store.canEditPendingText($0) }.map { $0.id.uuidString.lowercased() })
+    let editableLocalIDs = Set(localNotes.filter { store.canEditPendingRecord($0) }.map { $0.id.uuidString.lowercased() })
     let rows = feed.rows(including: localRecords.map(RecordCardItem.init), replacingWithLocal: editableLocalIDs)
     ScrollViewReader { proxy in
     List {
@@ -1147,7 +1147,7 @@ struct LiveRecords: View {
       let retry: (() -> Void)? = capture.syncBlocked == true && capture.conflictedTextRevision == nil && !store.syncing
         ? { Task { await store.retryCapture(id) } } : nil
       return LocalRecordActions(status: store.deliveryStatus(id), share: share, retry: retry,
-        edit: store.canEditPendingText(capture) ? { onEdit(item.record) } : nil)
+        edit: store.canEditPendingRecord(capture) ? { onEdit(item.record) } : nil)
     }
     let status = systemCapture.deliveringID == id ? "Syncing…" :
       systemCapture.failedID == id ? "Saved here · needs attention" : "Saved here · waiting to sync"

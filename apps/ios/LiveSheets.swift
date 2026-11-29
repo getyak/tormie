@@ -961,6 +961,7 @@ struct LiveRecordEditor: View {
   @State private var comparing = false
   @State private var loadingLatest = false
   @State private var draft: String
+  @State private var removedPhotos: Set<String> = []
   @State private var saving = false
   @State private var failure: String?
   @State private var confirmDiscard = false
@@ -975,20 +976,28 @@ struct LiveRecordEditor: View {
     _draft = State(initialValue: record.text)
     _base = State(initialValue: record)
   }
-  private var changed: Bool { draft != base.text }
+  private var changed: Bool { !draft.utf8.elementsEqual(base.text.utf8) || !removedPhotos.isEmpty }
   private var isCurrent: Bool { owner != nil && store.identity == owner && store.writingSessionID == editorSession }
+  private var attachments: [ServiceAsset] { (base.assets ?? []).filter { !removedPhotos.contains($0.id) } }
   private var photos: [ServiceAsset] {
-    (base.assets ?? []).filter { $0.mimeType?.lowercased().hasPrefix("image/") == true }
+    attachments.filter(\.isImage)
   }
   @ViewBuilder private var savedPhotos: some View {
     if let owner, isCurrent, !photos.isEmpty {
       ScrollView(.horizontal) {
         LazyHStack(spacing: 8) {
-          ForEach(photos) { photo in
+          ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
             LiveImagePreview(client: store.client, identity: owner, asset: photo, height: 72,
               compact: true, cropsThumbnail: true, opensViewer: true, allowsRetry: true)
               .frame(width: 96, height: 72)
               .accessibilityIdentifier("record-edit-photo-" + photo.id)
+              .overlay(alignment: .topTrailing) {
+                Button { removedPhotos.insert(photo.id) } label: {
+                  Image(systemName: "xmark").font(.caption.weight(.semibold))
+                    .frame(width: 26, height: 26).background(.regularMaterial, in: Circle())
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(saving).accessibilityLabel("Remove photo \(index + 1)")
+              }
           }
         }
       }.frame(height: 72).scrollIndicators(.hidden)
@@ -1037,13 +1046,13 @@ struct LiveRecordEditor: View {
             Button {
               saving = true; failure = nil
               Task {
-                if await store.edit(record: base, text: draft, sessionID: editorSession) { dismiss() }
+                if await store.edit(record: base, text: draft, removingImages: removedPhotos, sessionID: editorSession) { dismiss() }
                 else { failure = store.error ?? "This version wasn’t saved. Your draft is still here." }
                 saving = false
               }
             } label: {
               if saving { ProgressView() } else { Text("Save") }
-            }.disabled(!isCurrent || saving || !changed || !OriginalText.canSaveEdit(draft, hasSavedAttachment: base.assets?.isEmpty == false))
+            }.disabled(!isCurrent || saving || !changed || !OriginalText.canSaveEdit(draft, hasSavedAttachment: !attachments.isEmpty))
               .accessibilityIdentifier("record-edit-save")
           }
         }.confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
@@ -1056,6 +1065,8 @@ struct LiveRecordEditor: View {
                 VStack(alignment: .leading, spacing: 20) {
                   Text("Latest · version \(latest.version)").font(.headline)
                   Text(latest.text).textSelection(.enabled)
+                  RecordPhotoGroup(client: store.client, identity: owner, assets: (latest.assets ?? []).filter(\.isImage),
+                    recordID: latest.id)
                   Divider()
                   Text("Your draft").font(.headline)
                   Text(draft).textSelection(.enabled)
@@ -1064,7 +1075,7 @@ struct LiveRecordEditor: View {
                       saving = true
                       Task {
                         let saved = await store.rebasePendingText(base, after: latest, text: draft,
-                          sessionID: editorSession)
+                          removingImages: removedPhotos, sessionID: editorSession)
                         saving = false
                         comparing = false
                         if saved { dismiss() }
@@ -1073,10 +1084,14 @@ struct LiveRecordEditor: View {
                     }.buttonStyle(.borderedProminent).disabled(saving || !isCurrent)
                   } else {
                     Button("Use my draft for the next version") {
+                      let selected = (base.assets ?? []).filter { removedPhotos.contains($0.id) }
+                      removedPhotos = Set((latest.assets ?? []).filter { photo in
+                        photo.isImage && selected.contains { $0.id == photo.id || (base.version == 0 && $0.representsSameUpload(as: photo)) }
+                      }.map(\.id))
                       base = latest; failure = nil; comparing = false
                     }.buttonStyle(.borderedProminent)
                   }
-                  Text("Review both texts before saving. The latest version will stay in your history.")
+                  Text("Review the latest version before saving. It will stay in your history.")
                     .font(.footnote).foregroundStyle(.secondary)
                 }.padding(20)
               }.navigationTitle("Compare versions").navigationBarTitleDisplayMode(.inline)

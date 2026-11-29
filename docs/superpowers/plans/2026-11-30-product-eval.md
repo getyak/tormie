@@ -97,3 +97,34 @@ The result bundle, voice waveform test details, service and host logs, and
 checksums are retained at
 `/Volumes/DataSSD/BuildArtifacts/managed/ai-test-tormie-product-02-native.zt14m_uc`.
 The encrypted evidence volume returned ENOSPC when creating the task folder.
+
+## Case 3 implementation
+
+- [x] Drive a multi-photo note from the normal Notes composer with the service transport disconnected.
+- [x] Reproduce the missing edit action on the saved local card after confirming both photo previews.
+- [x] Journal explicit photo removals with the existing versioned edits. Keep the initial photos on the creation receipt and map each selected photo to its exact uploaded asset.
+- [x] Verify that the edited local note can reopen, share, and sync automatically. Read both service versions and verify the exact original files.
+
+The `product03-baseline` Simulator run on `a37ae95d` saved a card with two
+photos and rendered the preview. It then failed on the missing **Edit record**
+menu action. Both focused service tests for adding and removing originals
+passed. The candidate reuses the saved-note editor and the existing versioned
+image removal endpoint. The updated offline host suite passed all 168 checks.
+It covers exact image IDs, a peer removing a photo first, preserving
+intermediate offline captions, and validating the reviewed attachment set
+before later edits. All 102 shared voice checks also passed on the same source.
+
+The optimized `product03-final` Simulator run passed one test with zero
+failures and zero skips. It saved two images with text offline, edited the
+caption and removed one image, reopened the surviving image in the full
+viewer after relaunch, exported through the system share sheet, and synced
+the same card automatically. Authenticated service reads confirmed both
+versions and byte-identical downloads of both original fixtures. The iOS
+session wrapper returned 70 after the passing test because the simulator was
+already shut down when the wrapper tried to shut it down. A fresh device
+list confirmed the device was shut down.
+
+The evidence is retained at
+`/Volumes/DataSSD/BuildArtifacts/managed/ai-test-tormie-product-03-native.u7rxsdkv`.
+The raw result bundle exceeded the available space on the encrypted evidence
+volume.

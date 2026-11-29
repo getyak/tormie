@@ -114,7 +114,16 @@ class Handler(BaseHTTPRequestHandler):
                 current = versions[-1]
                 if value.get('expected_version') != current['version']:
                     return self.reply(409, {'error': {'code': 'version_conflict', 'message': 'Synthetic newer version.'}})
-                edited = dict(current, text=value['text'], version=current['version'] + 1)
+                removed = set(value.get('remove_image_asset_ids', []))
+                assets = current['assets']
+                if removed:
+                    images = {item['id'] for item in assets if item['mime_type'].startswith('image/')}
+                    if not removed <= images:
+                        return self.reply(400, {'error': {'code': 'invalid_assets', 'message': 'Choose an original photo.'}})
+                    assets = [item for item in assets if item['id'] not in removed]
+                    if not assets and not value['text'].strip():
+                        return self.reply(400, {'error': {'message': 'A note needs text or an attachment.'}})
+                edited = dict(current, text=value['text'], assets=assets, version=current['version'] + 1)
                 record_edits.setdefault((owner, record_id), []).append(edited)
                 receipt = {'record': edited, 'versions': [*versions, edited]}
                 edit_receipts[key] = (value, receipt)
@@ -169,7 +178,7 @@ class Handler(BaseHTTPRequestHandler):
             if prior:
                 return self.reply(200, prior[1])
             if is_capture:
-                result = {'record': dict(value, version=1, assets=[])}
+                result = {'record': dict(value, version=1, assets=value.get('assets', []))}
                 if route == '/api/v1/library/captures':
                     result['organization'] = {'status': 'queued'}
             elif route.endswith('/messages'):

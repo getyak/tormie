@@ -168,7 +168,8 @@ struct LiveRecordRow: View {
       }
       RecordPhotoGroup(client: client, identity: identity, assets: imageAssets, recordID: record.id,
         maximumHeight: showsFullText ? 360 : 260)
-      if audioAsset == nil && imageAssets.isEmpty && (record.kind != "text" || !(record.assets ?? []).isEmpty) {
+      let missingPhotoWithCaption = record.kind == "image" && !record.text.isEmpty && (record.assets ?? []).isEmpty
+      if !missingPhotoWithCaption && audioAsset == nil && imageAssets.isEmpty && (record.kind != "text" || !(record.assets ?? []).isEmpty) {
         Label(attachmentName, systemImage: attachmentSymbol)
           .font(record.text.isEmpty ? .body : .caption).foregroundStyle(.secondary)
           .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
