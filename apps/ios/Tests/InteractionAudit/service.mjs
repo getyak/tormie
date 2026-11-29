@@ -67,6 +67,23 @@ let captureTexts = [];
 let heldCaptures = [];
 let providerRequests = 0, setupProviderRequests = 0;
 function releaseCaptures() { for (const release of heldCaptures.splice(0)) release(); }
+function setSpaceAgent(enabled) {
+  if (enabled && !spaceQAAgent) {
+    spaceQAAgent = app.agents.create(user.id, {name: 'SYNTHETIC writing companion'}, randomUUID()).id;
+  } else if (!enabled && spaceQAAgent) {
+    for (const table of ['agent_module_space_versions', 'agent_module_spaces']) store.db.prepare(`DELETE FROM ${table} WHERE user_id=? AND agent_id=?`).run(user.id, spaceQAAgent);
+    store.db.prepare('DELETE FROM agents WHERE user_id=? AND id=?').run(user.id, spaceQAAgent);
+    spaceQAAgent = undefined;
+  }
+}
+function restoreSetupBaseline() {
+  if (!setupBaseline) return;
+  const current = app.capabilities.getAgent(user.id, 'tormie');
+  app.capabilities.saveAgent(user.id, 'tormie', {expected_revision: current.revision,
+    expected_workspace_revision: app.capabilities.getWorkspace(user.id).revision,
+    mode: setupBaseline.mode, setup: setupBaseline.setup});
+  setupBaseline = undefined;
+}
 const server = createServer(async (req, res) => {
   if (req.url === '/synthetic-provider/v1/chat/completions') {
     let body = '';
@@ -124,6 +141,17 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (req.url.startsWith('/qa/')) {
+    if (req.method === 'POST' && req.url === '/qa/reset-controls') {
+      req.resume();
+      delay = 0;
+      captureGate = false;
+      voiceGate = false;
+      releaseCaptures();
+      releaseVoice();
+      releasePhotos();
+      setSpaceAgent(false);
+      restoreSetupBaseline();
+    }
     if (req.url === '/qa/shared-voice-status') {
       const record = store.getRecord(user.id, voiceRecord.id).record;
       const waveformStatus = store.db.prepare('SELECT status FROM audio_waveforms WHERE user_id=? AND asset_sha256=?').get(user.id, voiceSHA)?.status || null;
@@ -141,16 +169,11 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && req.url === '/qa/setup-baseline') {
       let body = ''; for await (const chunk of req) body += chunk;
       const isolate = JSON.parse(body).isolate === true;
-      const current = app.capabilities.getAgent(user.id, 'tormie');
       if (isolate && !setupBaseline) {
+        const current = app.capabilities.getAgent(user.id, 'tormie');
         app.capabilities.saveAgent(user.id, 'tormie', {expected_revision: current.revision, mode: 'none'});
         setupBaseline = current;
-      } else if (!isolate && setupBaseline) {
-        app.capabilities.saveAgent(user.id, 'tormie', {expected_revision: current.revision,
-          expected_workspace_revision: app.capabilities.getWorkspace(user.id).revision,
-          mode: setupBaseline.mode, setup: setupBaseline.setup});
-        setupBaseline = undefined;
-      }
+      } else if (!isolate) restoreSetupBaseline();
     }
     if (req.url === '/qa/reference-status') {
       const count = table => store.db.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE user_id=?`).get(user.id).count;
@@ -169,13 +192,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.url === '/qa/space-agent') {
       let body = ''; for await (const chunk of req) body += chunk;
-      if (JSON.parse(body).enabled && !spaceQAAgent) {
-        spaceQAAgent = app.agents.create(user.id, {name: 'SYNTHETIC writing companion'}, randomUUID()).id;
-      } else if (spaceQAAgent) {
-        for (const table of ['agent_module_space_versions', 'agent_module_spaces']) store.db.prepare(`DELETE FROM ${table} WHERE user_id=? AND agent_id=?`).run(user.id, spaceQAAgent);
-        store.db.prepare('DELETE FROM agents WHERE user_id=? AND id=?').run(user.id, spaceQAAgent);
-        spaceQAAgent = undefined;
-      }
+      setSpaceAgent(JSON.parse(body).enabled === true);
     }
     if (req.url === '/qa/share-photo') {
       let body = ''; for await (const chunk of req) body += chunk;

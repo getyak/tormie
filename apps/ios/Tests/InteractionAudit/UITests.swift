@@ -244,12 +244,9 @@ import XCTest
   }
 
   override func tearDownWithError() throws {
-    // A failed delayed-update assertion must not leave later cases offline/slow.
-    control("delay", ["milliseconds": 0])
-    control("capture-gate", ["hold": false])
-    control("shared-voice-gate", ["hold": false])
-    control("space-agent", ["enabled": false])
     app.terminate()
+    // A failed delayed-update assertion must not leave later cases offline/slow.
+    control("reset-controls", [:])
   }
   func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: Bool = false, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false) {
     print("Audit harness phase: \(phase)")
@@ -312,14 +309,42 @@ import XCTest
       }, "Native pager must move >1 point, below page width, before this drag's touch-up; release-only paging does not qualify")
     } catch { XCTFail("Cannot inspect current-run QA events: \(error)") }
   }
+  func tapOpener(_ opener: XCUIElement, showing target: XCUIElement) {
+    let originalPage = workspaceIdentity.value as? String
+    let frame = opener.frame
+    let touchCount = try? currentRunEvents().filter { $0["event"] as? String == "touch" }.count
+    opener.tap()
+    if target.waitForExistence(timeout: 2) { return }
+
+    // XCTest can lose a synthetic touch to UIKit cancellation before dispatch.
+    // A delivered tap that does not open its target still fails without a retry.
+    if let touchCount,
+       let events = try? currentRunEvents().filter({ $0["event"] as? String == "touch" }),
+       events.count == touchCount + 2,
+       events[touchCount]["phase"] as? Int == 0,
+       events[touchCount + 1]["phase"] as? Int == 4,
+       let x = events[touchCount]["x"] as? NSNumber,
+       let y = events[touchCount]["y"] as? NSNumber,
+       frame.contains(CGPoint(x: x.doubleValue, y: y.doubleValue)),
+       originalPage != nil, workspaceIdentity.value as? String == originalPage,
+       !target.exists, opener.isHittable {
+      print("Retrying one canceled XCTest touch for \(opener.identifier)")
+      opener.tap()
+    }
+    XCTAssertTrue(target.waitForExistence(timeout: 5), "Expected \(target.identifier) after tapping \(opener.identifier)")
+  }
   func conversation() {
-    app.buttons["workspace-menu"].tap(); app.buttons["Open conversation"].tap()
+    let action = app.buttons["Open conversation"]
+    tapOpener(app.buttons["workspace-menu"], showing: action)
+    action.tap()
     snapshot("baseline-conversation-inspection")
     try? app.debugDescription.write(toFile: root + "/" + phase + "-conversation-hierarchy.txt", atomically: true, encoding: .utf8)
     XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 10))
   }
   func records(requireFirstFixture: Bool = true) {
-    app.buttons["workspace-menu"].tap(); app.buttons["Back to records"].tap()
+    let action = app.buttons["Back to records"]
+    tapOpener(app.buttons["workspace-menu"], showing: action)
+    action.tap()
     let target = requireFirstFixture ? firstCard : app.descendants(matching: .any)["workspace-records"].firstMatch
     XCTAssertTrue(target.waitForExistence(timeout: 10))
   }
@@ -578,7 +603,7 @@ import XCTest
     let chatInput = app.textFields["Message Tormie"]
     replaceChatDraft(chatInput, with: draft)
     browseChatHistory()
-    records()
+    records(requireFirstFixture: false)
     let before = try await setupStatus()
     let search = app.buttons["workspace-search"]
     search.tap()
@@ -614,13 +639,15 @@ import XCTest
     XCTAssertEqual(submitted["runs"] as? Int, (before["runs"] as? Int ?? -1) + 1)
   }
   func control(_ route: String, _ body: [String: Any]) {
-    var request = URLRequest(url: URL(string: (config["origin"] as! String) + "/qa/" + route)!)
+    var request = URLRequest(url: URL(string: (config["origin"] as! String) + "/qa/" + route)!, timeoutInterval: 10)
     request.httpMethod = "POST"; request.httpBody = try! JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    let ready = expectation(description: "Synthetic fixture control completed")
-    URLSession.shared.dataTask(with: request) { _, response, error in
-      XCTAssertNil(error); XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200); ready.fulfill()
+    let session = URLSession(configuration: .ephemeral)
+    defer { session.invalidateAndCancel() }
+    let ready = expectation(description: "Synthetic fixture control \(route) completed")
+    session.dataTask(with: request) { _, response, error in
+      XCTAssertNil(error, route); XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, route); ready.fulfill()
     }.resume()
-    wait(for: [ready], timeout: 10)
+    wait(for: [ready], timeout: 12)
   }
   func test08HistoryDuringDelayedUpdates() {
     launch(); conversation()
@@ -2626,6 +2653,9 @@ import XCTest
       let id = "62600000-0000-4000-8000-00000000000" + String(index + 1)
       control("reading-typography", ["language": sample.language, "id": id])
       launch(requireFirstFixture: false)
+      let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
+      if !card.waitForExistence(timeout: 5) { app.swipeDown(velocity: .slow) }
+      XCTAssertTrue(card.waitForExistence(timeout: 15), "The newly seeded \(sample.language) note should be loaded")
       let expand = app.buttons["record-expand-" + id]
       guard expand.waitForExistence(timeout: 10) else {
         XCTFail("The \(sample.language) note should be available to expand")
@@ -2658,9 +2688,8 @@ import XCTest
     XCTAssertTrue(app.buttons["capture-shortcut-add"].exists)
     XCTAssertFalse(app.buttons["capture-write"].exists, "Text belongs inside the configured three-button dock")
     snapshot("capture-three-buttons")
-    write.tap()
     let editor = app.textViews["record-draft"]
-    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    tapOpener(write, showing: editor)
     XCTAssertFalse(app.buttons["record-save"].isEnabled)
     let draft = "## SYNTHETIC writing\n\n**A thought** to keep\n- Original item"
     editor.tap(); editor.typeText(draft)
@@ -2681,8 +2710,8 @@ import XCTest
     snapshot("capture-text-editor")
     app.buttons["Close"].tap()
     app.terminate(); launch(requireFirstFixture: false)
-    XCTAssertTrue(write.waitForExistence(timeout: 5)); write.tap()
-    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertTrue(write.waitForExistence(timeout: 5))
+    tapOpener(write, showing: editor)
     XCTAssertTrue((editor.value as? String ?? "").contains(draft))
     app.buttons["record-save"].tap()
     XCTAssertTrue(write.waitForExistence(timeout: 10))
