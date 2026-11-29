@@ -25,6 +25,10 @@ const copy = value => structuredClone(value);
 const problem = (code,message) => Object.assign(new Error(message), { code });
 const hasDraftWords = draft => !!(draft?.text || draft?.references?.length || draft?.reply);
 const noteDraftPrefix = scope => 'account-note-update:' + scope + ':';
+const hasDraftMedia = (storage, key) => storage.read(key, {
+  metadataOnly: true,
+  project: value => Boolean(value?.attachments?.length),
+});
 
 function hasOtherDraftContent(draft, source, { allowEarlierVersion = false } = {}) {
   const references = draft?.references || [];
@@ -46,8 +50,8 @@ export async function readNoteUpdateDraft(storage, scope) {
   const entries = await Promise.all([...composerKeys].map(async key => {
     const draft = await storage.read(key);
     if (draft) return { key, draft };
-    const media = keys.includes(key + ':media') && await storage.read(key + ':media');
-    return { key, draft: media?.attachments?.length ? {} : null };
+    const media = keys.includes(key + ':media') && await hasDraftMedia(storage, key + ':media');
+    return { key, draft: media ? {} : null };
   }));
   return entries.find(({ draft }) => hasDraftWords(draft)) || entries.find(({ draft }) => draft) || null;
 }
@@ -1006,11 +1010,11 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const source = normalizedSource(value);
     if (source.coordinate !== 'original_text' || !source.quote.trim()) throw problem('note_edit_unavailable', 'Open the written note to draft an update.');
     const storage = pinnedDrafts(owner);
-    const [draft, media] = await Promise.all([storage.read(draftKey()), storage.read(mediaKey())]);
+    const [draft, hasMedia] = await Promise.all([storage.read(draftKey()), hasDraftMedia(storage, mediaKey())]);
     if (!current(owner, token) || !isCurrent()) return;
     if (!canDraft()) throw problem('note_edit_unavailable', 'Choose Tormie before drafting an update for this note.');
     if (sending || captureBusy || hasOtherDraftContent(composer, source) || hasOtherDraftContent(draft, source)
-      || media?.attachments?.length || capture.attachments().length)
+      || hasMedia || capture.attachments().length)
       throw problem('draft_occupied', 'Finish or clear the conversation draft before starting a note update.');
     // A sole reference to this original can seed a new update without changing
     // the ordinary draft or taking ownership of another window's edits.

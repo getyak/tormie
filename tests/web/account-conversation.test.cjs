@@ -15,7 +15,13 @@ test('note update drafts recover media-only slots without reusing a sibling disc
   const branchDraft = 'account-note-update:' + branch + ':10000000-0000-4000-8000-000000000002';
   const mediaOnly = 'account-note-update:' + legacy + ':10000000-0000-4000-8000-000000000003';
   const entries = new Map([[branchDraft, { text: 'Synthetic independent branch.' }]]);
-  const storage = { keys: async prefix => [...entries.keys()].filter(key => key.startsWith(prefix)), read: async key => entries.get(key) ?? null };
+  const storage = {
+    keys: async prefix => [...entries.keys()].filter(key => key.startsWith(prefix)),
+    read: async (key, { project } = {}) => {
+      const value = entries.get(key) ?? null;
+      return project ? project(value) : value;
+    },
+  };
   assert.equal(await readNoteUpdateDraft(storage, legacy), null);
   assert.deepEqual(await readNoteUpdateDraft(storage, branch), { key: branchDraft, draft: { text: 'Synthetic independent branch.' } });
   entries.set(mediaOnly + ':media', { attachments: [{ id: 'synthetic-media' }] });
@@ -63,6 +69,41 @@ test('a sole exact reference can start and reopen an isolated note update withou
   const retained = await page.evaluate(async () => (await drafts.read('account-conversation:tormie')).references);
   assert.deepEqual(retained.map(({ version, quote }) => [version, quote]), [[2, 'Exact old original']]);
   assert.equal(await page.evaluate(() => calls.some(call => call.path === '/messages')), false);
+});
+
+test('note update guards inspect retained media without opening its original bytes', async t => {
+  const { page } = await fixture(t);
+  const result = await page.evaluate(async () => {
+    const { createAccountConversation, readNoteUpdateDraft } = await import('/account-conversation.mjs');
+    window.chat = createAccountConversation({ root: document.querySelector('#chat'), drafts, request,
+      getIdentity: () => identity, capabilities: { ai: true, note_edit_proposals: true } });
+    await chat.open();
+    const bytes = new Uint8Array(3 * 1024 * 1024);
+    bytes.fill(53);
+    const attachment = { ...media(), blob: new Blob([bytes], { type: 'audio/wav' }) };
+    const mediaKey = 'account-conversation-media:tormie';
+    const branch = 'account-note-update:tormie:' + crypto.randomUUID();
+    await drafts.save(mediaKey, { attachments: [attachment] });
+    await drafts.save(branch + ':media', { attachments: [attachment] });
+
+    let copiedBytes = 0;
+    const arrayBuffer = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = function () { copiedBytes += this.size; return arrayBuffer.call(this); };
+    let guard, retained;
+    try {
+      await chat.draftNoteEdit({ record_id: ids.record, version: 2, coordinate: 'original_text', quote: 'Exact source' });
+    } catch (error) {
+      guard = error.code;
+    }
+    try { retained = await readNoteUpdateDraft(drafts, 'tormie'); }
+    finally { Blob.prototype.arrayBuffer = arrayBuffer; }
+
+    const saved = (await drafts.read(mediaKey)).attachments[0].blob;
+    const digest = async value => [...new Uint8Array(await crypto.subtle.digest('SHA-256', value))];
+    const sameMedia = JSON.stringify(await digest(await saved.arrayBuffer())) === JSON.stringify(await digest(bytes));
+    return { guard, retained: retained?.key === branch, copiedBytes, sameMedia, writes: calls.filter(call => call.path === '/messages').length };
+  });
+  assert.deepEqual(result, { guard: 'draft_occupied', retained: true, copiedBytes: 0, sameMedia: true, writes: 0 });
 });
 
 test('a delayed note draft resume leaves files newly added to the ordinary draft in place', async t => {
