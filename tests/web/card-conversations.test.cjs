@@ -151,6 +151,7 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   await page.getByRole('button',{name:'Review changed context'}).click();
   await page.getByRole('button',{name:'Restore words and attachments'}).click();
   await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Second draft');
+  await page.locator('.card-discussion-pane .discussion-inspection').waitFor({state:'hidden'});
   assert.ok((await page.locator('.conversation-reference').count())>=1);
   assert.equal(providerCalls,2);
   assert.equal(app.store.db.prepare('SELECT count(*) n FROM messages WHERE text=?').get('Second draft').n,0);

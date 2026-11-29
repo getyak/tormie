@@ -6,6 +6,30 @@ const owner={origin:'https://example.test',userId:'10000000-0000-4000-8000-00000
 const note=(id,version=1)=>({id,text:'Synthetic '+id,version,kind:'text'});
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 
+test('targeted Notes access keeps exact rows detached and resets on account change', async () => {
+ let identity = owner;
+ const chosen = {...note('chosen', 3), tags:['Research'], meta:{origin:'synthetic'}};
+ const feed = new DesktopFeed({getIdentity: () => identity,
+  read: async () => ({records:[chosen,note('another')], tag_scope:'Research'})});
+ await feed.open({query:'Agent 审批',tag:'Research'});
+ const read = feed.record('chosen');
+ assert.deepEqual(read, chosen);
+ read.tags.push('Temporary');
+ read.meta.origin = 'changed locally';
+ assert.deepEqual(feed.record('chosen'), chosen);
+ assert.equal(feed.record('missing'), undefined);
+ const summary = feed.summary();
+ assert.equal(summary.query, 'Agent 审批');
+ assert.equal(summary.tag, 'Research');
+ assert.equal(summary.pages, 1);
+ assert.equal(Object.hasOwn(summary, 'records'), false);
+ identity = {...owner,userId:'10000000-0000-4000-8000-000000000002'};
+ assert.equal(feed.record('chosen'), undefined);
+ assert.equal(feed.summary().tag, '');
+ assert.deepEqual(feed.snapshot().records, []);
+ feed.dispose();
+});
+
 test('an unchanged quiet revision keeps loaded pages and still checks their work', async () => {
  const first = 'a'.repeat(64), second = 'b'.repeat(64), calls = [], changes = [];
  let revision = first, checks = 0;

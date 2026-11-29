@@ -57,8 +57,19 @@ export class DesktopFeed{
   this.scopes=new Map();
   this.confirmedCaptures=new Map();
  }
+ #ownedState(){
+  return identityKey(this.getIdentity()) === this.owner ? this.state : empty();
+ }
  snapshot(){
-  return structuredClone(identityKey(this.getIdentity())===this.owner?this.state:empty());
+  return structuredClone(this.#ownedState());
+ }
+ record(id){
+  const note = this.#ownedState().records.find(record => record.id === id);
+  return note && structuredClone(note);
+ }
+ summary(){
+  const {query, tag, from, before, sort, loading, error, pages} = this.#ownedState();
+  return {query, tag, from, before, sort, loading, error, pages};
  }
  emit(){this.onChange(this.snapshot());}
  current(serial,owner){
