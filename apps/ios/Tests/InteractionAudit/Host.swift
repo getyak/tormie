@@ -7,6 +7,7 @@ import AVFoundation
   static var events: [[String: Any]] = []
   static var chatVoiceStandIn: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_CHAT_VOICE"] == "1" }
   static var offlineVoiceStandIn: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_OFFLINE_RECORDER"] == "1" }
+  static var observeLocalSharing: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_OBSERVE_LOCAL_SHARING"] == "1" }
   static var chatVoiceAttempt: UUID?
   static var product04PhotoImport: Bool {
     ProcessInfo.processInfo.environment["TORMIE_QA_PRODUCT04"] == "1"

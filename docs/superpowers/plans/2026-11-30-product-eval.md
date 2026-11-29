@@ -188,3 +188,25 @@ code passed when the test pressed the visible switch.
 Forty files including the test result, transport receipt counts,
 build and UI logs, and checksums were copied and verified at
 `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-05-20261130`.
+
+## Case 7 implementation
+
+- [x] Disconnect the service and copy the exact saved note through the normal iOS Share menu.
+- [x] Open the iOS system sharing sheet and decode its locally generated image during the interruption.
+- [x] Reload the Web share module offline, confirm exact clipboard text and validate the downloaded PNG.
+- [x] Explain public link availability in the iOS and shared desktop note-share menus without blocking local actions.
+
+The iOS and Chromium baselines reached the final availability assertion after
+copy and PNG export worked offline. The account workspace has no public link
+service. The note-share menu now reports its availability alongside the local
+options. The optimized `product07-final` run passed with zero failures and
+zero skips. It reads the real pasteboard from the test app after Copy Text,
+opens the system activity sheet, and decodes its 1080 × 6368 PNG. The Chromium
+offline case verifies the clipboard call and downloads the generated PNG.
+The current Chromium and Mac share-bridge suites passed 25 checks, and the
+WebKit-specific HEIC case passed separately. `npm run check` and the 12
+Interaction Audit runner tests also passed. The Mac share tests exercise the
+bridge from the shared page.
+
+The results, exported synthetic PNG, menu screenshot and checksums are archived
+at `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-07-20261130`.

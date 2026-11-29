@@ -162,7 +162,7 @@ def source_names(revision):
     return sorted(name for name in names if name.endswith('.swift') and name not in ['Tormie.swift', 'TormieReleaseApp.swift'])
 
 
-def prepare(root, revision, phase):
+def prepare(root, revision, phase, *, product04=False):
     # Keep baseline/current generated sources separate, including files removed
     # from a later revision. Earlier phase evidence must remain inspectable.
     sources = root / f'qa-src-{phase}'
@@ -267,10 +267,11 @@ def prepare(root, revision, phase):
                 'case .cancelled, .failed:\n      QAMetrics.mark("waveform-cancelled")\n      pendingPosition')
 
         if name == 'WorkspaceStore.swift':
-            checkpoint = 'try await cache.save(state, revision: diskRevision)\n'
-            if text.count(checkpoint) != 1:
-                raise RuntimeError('Expected a single durable workspace checkpoint for Product Eval instrumentation.')
-            text = text.replace(checkpoint, checkpoint + '      QAMetrics.saveProduct04Outbox(state.pending.items)\n', 1)
+            if product04:
+                checkpoint = 'try await cache.save(state, revision: diskRevision)\n'
+                if text.count(checkpoint) != 1:
+                    raise RuntimeError('Expected a single durable workspace checkpoint for Product Eval instrumentation.')
+                text = text.replace(checkpoint, checkpoint + '      QAMetrics.saveProduct04Outbox(state.pending.items)\n', 1)
             # Count each reference invocation in the generated QA client only.
             # Log identity/version, never the record's original text or draft.
             reference_entry = ('func referenceRecord(_ record: ServiceRecord) {\n'
@@ -290,6 +291,17 @@ def prepare(root, revision, phase):
             text = text.replace('@objc private func clearReveal() {', '@objc private func clearReveal() {\n    QAMetrics.mark("row-tap-reset", ["id": recordID ?? ""])')
             text = text.replace('let velocity = pan.velocity(in: pan.view)', 'let velocity = pan.velocity(in: pan.view)\n    QAMetrics.mark("row-gate-begin", ["id": recordID ?? "", "x": velocity.x, "y": velocity.y, "nativeSwiped": cell?.configurationState.isSwiped ?? false])')
             text = text.replace('direction.revealed = cell != nil && revealOwner?.cell === cell', 'direction.revealed = cell != nil && revealOwner?.cell === cell\n      QAMetrics.mark("row-touch", ["id": recordID ?? "", "revealed": direction.revealed])')
+        if name == 'ShareCardStudio.swift':
+            text = text.replace('    switch destination {\n    case .wechat: handoffStatus = "Quote copied.', '''    if QAMetrics.observeLocalSharing {
+      QAMetrics.mark("share-pasteboard", ["text": UIPasteboard.general.string ?? ""])
+    }
+    switch destination {
+    case .wechat: handoffStatus = "Quote copied.''', 1)
+            text = text.replace('          export = payload', '''          if QAMetrics.observeLocalSharing, let file = payload.files.first, let bytes = try? Data(contentsOf: file) {
+            let evidence = URL(fileURLWithPath: QAMetrics.root + "/share-" + QAMetrics.run + ".png")
+            try? bytes.write(to: evidence, options: .atomic)
+          }
+          export = payload''', 1)
         if name == 'ServiceClient.swift':
             # QA-only conversation routing keeps real test-account sends in an
             # explicitly isolated conversation. Release clients are unchanged.
@@ -379,7 +391,9 @@ def seed_image(root, config):
 
 
 def run(args):
-    validate_selected_tests(getattr(args, 'only', []))
+    only = getattr(args, 'only', [])
+    validate_selected_tests(only)
+    product04 = PRODUCT04_TEST in only
     jobs = build_jobs(os.environ)
     root = pathlib.Path(args.artifact).resolve()
     if not root.is_dir() or any(c in str(root) for c in [' ', ',', '\n', '"', '\\']):
@@ -392,14 +406,15 @@ def run(args):
     if shutil.disk_usage(root).free < 10 * 1024**3:
         raise SystemExit('Below the 10 GiB resource floor; reclaim proven disposable artifacts first.')
     reserve_phase(root, args.phase)
-    prepare(root, args.source_ref, args.phase)
+    prepare(root, args.source_ref, args.phase, product04=product04)
     ffmpeg = shutil.which(os.environ.get('TORMIE_FFMPEG_PATH') or 'ffmpeg')
     if not ffmpeg or not pathlib.Path(ffmpeg).is_absolute():
         raise RuntimeError('Synthetic voice checks require FFmpeg. Install it or set TORMIE_FFMPEG_PATH to its absolute path.')
     config_path = root / 'synthetic-config.json'
     if config_path.exists(): config_path.rename(root / f'synthetic-config-before-{args.phase}-{time.time_ns()}.json')
-    product04 = PRODUCT04_TEST in args.only
-    focused_capture = args.only in [[PRODUCT04_TEST], ['testPRODUCT05CaptureRetriesAreIdempotent']]
+    focused_capture = len(only) == 1 and only[0] in {
+        PRODUCT04_TEST, 'testPRODUCT05CaptureRetriesAreIdempotent', 'testPRODUCT07OfflineLocalSharing',
+    }
     # Every child is registered immediately, before the next operation can fail.
     # ExitStack keeps its log open until cleanup has reaped that exact process.
     with contextlib.ExitStack() as cleanup:

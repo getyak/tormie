@@ -281,6 +281,11 @@ struct ShareCardStudio: View {
               }
             }
           }
+          if document.isNote {
+            Section {
+              Button("Public links unavailable", systemImage: "link") {}.disabled(true)
+            }
+          }
         } label: {
           Label(destination.title, systemImage: "chevron.up.chevron.down")
             .font(.subheadline.weight(.medium)).frame(minHeight: 44)

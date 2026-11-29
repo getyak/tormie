@@ -1,3 +1,4 @@
+import ImageIO
 import XCTest
 
 @MainActor final class InteractionQATests: XCTestCase {
@@ -248,7 +249,7 @@ import XCTest
     // A failed delayed-update assertion must not leave later cases offline/slow.
     control("reset-controls", [:])
   }
-  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: Bool = false, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, product04: Bool = false) {
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: Bool = false, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false) {
     print("Audit harness phase: \(phase)")
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
     app.launchEnvironment["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] = resetCaptureShortcuts ? "1" : "0"
@@ -258,6 +259,7 @@ import XCTest
     app.launchEnvironment["TORMIE_QA_SCREENSHOT_EVENT"] = screenshotEvent ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_OFFLINE_RECORDER"] = offlineRecorder ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_PRODUCT04"] = product04 ? "1" : "0"
+    app.launchEnvironment["TORMIE_QA_OBSERVE_LOCAL_SHARING"] = observeLocalSharing ? "1" : "0"
     app.launch()
     if voice { XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 20)) }
     else {
@@ -3054,6 +3056,57 @@ import XCTest
     }
     try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]).write(
       to: URL(fileURLWithPath: root + "/product05-" + phase + "-receipts.json"), options: .atomic)
+  }
+
+  func testPRODUCT07OfflineLocalSharing() async throws {
+    launch(observeLocalSharing: true)
+    let expected = "SYNTHETIC GET-366 LONG FIRST. " + String(repeating: "A calm place to keep an original thought. ", count: 65)
+    let url = URL(string: try XCTUnwrap(config["origin"] as? String) + "/api/v1/config")!
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["offline": false]) }
+    do {
+      _ = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 5))
+      XCTFail("The note service must remain unreachable while sharing.")
+    } catch let error as URLError {
+      XCTAssertNotEqual(error.code, .cancelled)
+    }
+
+    app.buttons["record-more-" + firstID].tap()
+    let share = app.buttons["record-focus-share"]
+    XCTAssertTrue(share.waitForExistence(timeout: 5))
+    share.tap()
+    XCTAssertTrue(app.navigationBars["Share"].waitForExistence(timeout: 8))
+    let destination = app.buttons["share-card-destination"]
+    XCTAssertTrue(destination.waitForExistence(timeout: 8))
+    destination.tap()
+    let copy = app.buttons["Copy Text"].firstMatch
+    XCTAssertTrue(copy.waitForExistence(timeout: 5))
+    copy.tap()
+    XCTAssertTrue(app.staticTexts["Text copied."].waitForExistence(timeout: 5))
+    let events = try String(contentsOfFile: root + "/events-" + runName + ".jsonl", encoding: .utf8)
+      .split(separator: "\n").map { try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+    XCTAssertEqual(events.compactMap { $0 }.last { $0["event"] as? String == "share-pasteboard" }?["text"] as? String, expected)
+
+    let export = app.buttons["share-card-export"]
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND hittable == true"), object: export)
+    await fulfillment(of: [ready], timeout: 12)
+    export.tap()
+    let close = app.buttons["Close"].firstMatch
+    XCTAssertTrue(close.waitForExistence(timeout: 10))
+    let png = try Data(contentsOf: URL(fileURLWithPath: root + "/share-" + runName + ".png"))
+    XCTAssertEqual(Array(png.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
+    let source = try XCTUnwrap(CGImageSourceCreateWithData(png as CFData, nil))
+    let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    XCTAssertEqual(image.width, 1080)
+    XCTAssertGreaterThan(image.height, 200)
+    close.tap()
+    XCTAssertTrue(close.waitForNonExistence(timeout: 6))
+
+    destination.tap()
+    let unavailable = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Public links unavailable")).firstMatch
+    XCTAssertTrue(unavailable.waitForExistence(timeout: 5), "Share must explain why a public link cannot be generated.")
+    XCTAssertFalse(unavailable.isEnabled)
+    snapshot("offline-share-options")
   }
 
   func testPRODUCT04CrossClientSync() async throws {
