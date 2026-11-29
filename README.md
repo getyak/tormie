@@ -62,20 +62,16 @@ npm run test:ios
 npm run build:ios
 ```
 
-### Local test workspace
+### Move Notes with the CLI
 
-On the managed Mac, `tormie-local start` opens the dedicated test account in a loopback-only Web workspace. It uses the Keychain credential and stores its data on the verified encrypted AgentColdStore volume. The first start downloads the current Notes library. Later starts reuse the database and keep local drafts and changes. Media transfers can run separately, and cached originals are verified by size and SHA-256.
+```sh
+tormie export --local --output .private/notes
+tormie import --local --input .private/notes --apply
+```
 
-| Command | Result |
-| --- | --- |
-| `tormie-local status` | Show the saved source timestamp and note and original counts. |
-| `tormie-local sync` | Refresh the source from the verified remote test account. |
-| `tormie-local originals` | Download and verify the source originals, then make them available to the local workspace. |
-| `tormie-local start` | Open or resume the default local workspace. |
-| `tormie-local stop` | Stop the current default local workspace. |
-| `tormie-local start fresh` | After stopping the current workspace, create a separate workspace from the latest saved source. |
+`--local` selects the managed test workspace. Without it, the CLI uses the configured account. `--notes` exports active notes and their referenced originals from that account. `--text-only` exports or imports text without needing original files. Omit `--apply` to validate an import offline. An existing saved Notes snapshot (`source.json`) is also accepted directly.
 
-The source contains active notes, their current saved versions, and referenced original metadata. Downloaded originals are cached by hash. Earlier remote revisions, account conversations, and processing grants are outside this snapshot. Local changes stay on this Mac. The preview starts with AI and audio transcription disabled. Each named workspace has a separate browser origin. The same CLI can run via `node scripts/local-test-workspace.mjs`. Set `TORMIE_LOCAL_REPO` on the installed launcher to select another checkout, then stop and restart the preview to load its server code.
+Import restores current note content as new notes when needed. It checks original file checksums and skips notes already present, keeping local edits. The transfer covers note text, capture time, tags and referenced originals. Earlier revisions, conversations, and credentials stay outside note transfers. The existing full export and `tormie import flomo` remain available.
 
 Web and Mac consume the same desktop views, styles, sidebar/capture/column geometry, tag navigation and inline editor from `apps/web/desktop-*`. Host bindings retain browser cookies/outbox and native Keychain/system facilities. iOS retains SwiftUI and the same account API. The backend uses Node 22, SQLite WAL, signed OAuth verification and provider adapters. Browser tests use Playwright; iOS commands need macOS and Xcode with the iOS 26 simulator SDK. [Native setup](apps/ios/README.md) explains the build and platform limits. Optional [proposal-contract checks](contracts/README.md) remain distinct from real runtime tests.
 

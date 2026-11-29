@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, realpath, rm, stat, symlink } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -132,6 +132,7 @@ with zipfile.ZipFile(sys.argv[2],'w') as z:
   }
   assert.deepEqual(ordinals.sort(), [1, 2]);
   assert.equal(await readFile(join(output, 'assets', orphan.asset.id), 'utf8'), 'synthetic-unattached');
+  assert.equal((await run(['import', '--input', output])).notes, 2);
   await assert.rejects(run(['export', '--output', output]), error => JSON.parse(error.stderr).error.code === 'export_output_unavailable');
   await symlink(join(directory, '.private'), join(directory, 'linked'));
   await assert.rejects(run(['export', '--output', join(directory, 'linked', '.private', 'archive')]), error => JSON.parse(error.stderr).error.code === 'export_output_unavailable');
@@ -140,6 +141,36 @@ with zipfile.ZipFile(sys.argv[2],'w') as z:
   await assert.rejects(run(['export', '--output', corruptOutput]), error => JSON.parse(error.stderr).error.code === 'export_media_verification_failed');
   await assert.rejects(stat(join(corruptOutput, 'manifest.json')), { code: 'ENOENT' });
   corruptDownload = false;
+
+  const notesBundle = join(directory, '.private', 'notes');
+  const notesReader = app.store.issueSession(user.id, { kind: 'api', scopes: ['records:read'] });
+  const notesExport = await run(['export', '--notes', '--output', notesBundle], { TORMIE_TOKEN: notesReader.token });
+  assert.equal(notesExport.records, 2);
+  assert.equal(notesExport.assets, 1);
+  assert.equal(notesExport.media_included, true);
+  await assert.rejects(stat(join(notesBundle, 'conversations.json')), { code: 'ENOENT' });
+  const transfer = ['import', '--input', notesBundle];
+  assert.deepEqual(await run(transfer, { TORMIE_API_URL: '', TORMIE_TOKEN: '', TORMIE_EXPECTED_USER_ID: '' }), {
+    dry_run: true, notes: 2, originals: 1, skipped_without_original: 0, text_only: false,
+  });
+  const peerGrant = app.store.issueSession(peer.id, { kind: 'api', scopes: ['records:read', 'records:write'] });
+  const peerEnv = { TORMIE_TOKEN: peerGrant.token, TORMIE_EXPECTED_USER_ID: peer.id };
+  const transferResult = await run([...transfer, '--apply'], peerEnv);
+  assert.equal(transferResult.imported, 2);
+  assert.equal(transferResult.originals_uploaded, 1);
+  for (const copy of app.store.listRecords(peer.id).records) {
+    assert.equal(copy.text, rows[0].record.text);
+    assert.deepEqual(copy.tags, rows[0].record.tags);
+    assert.equal(copy.assets[0].sha256, rows[0].record.assets[0].sha256);
+    assert.equal(copy.assets[0].filename, '图.png');
+    assert.equal(copy.assets[0].user_id, peer.id);
+  }
+  assert.equal((await run([...transfer, '--apply'], peerEnv)).already_present, 2);
+  assert.equal(app.store.listRecords(peer.id).total, 2);
+  await writeFile(join(notesBundle, 'assets', rows[0].record.assets[0].id), 'invalid');
+  await assert.rejects(run([...transfer, '--apply'], peerEnv), error => JSON.parse(error.stderr).error.code === 'invalid_arguments');
+  assert.equal(app.store.listRecords(peer.id).total, 2);
+  assert.equal(providerCalls, 0);
 
   const harness = await run(['harness'], { TORMIE_TOKEN: reader.token });
   assert.equal(harness.synthetic, false);

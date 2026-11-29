@@ -298,13 +298,17 @@ async function serve(name, data) {
       challenge = { nonce: randomUUID(), expires: Date.now() + 10_000 };
       return response.end(JSON.stringify({ nonce: challenge.nonce }));
     }
-    if ([`${route}ticket`, `${route}stop`].includes(path) && request.method === 'POST') {
+    if ([`${route}ticket`, `${route}stop`, `${route}cli`].includes(path) && request.method === 'POST') {
       const action = path.slice(route.length);
       if (!challenge || challenge.expires < Date.now() || !matches(signature(secret, action, challenge.nonce), request.headers['x-tormie-local-proof'])) return response.writeHead(403).end();
       challenge = null;
       if (action === 'stop') {
         response.setHeader('Connection', 'close');
         return response.writeHead(204).end(() => void stop());
+      }
+      if (action === 'cli') {
+        const session = app.store.issueSession(user, { kind: 'api', scopes: ['records:read', 'records:write'], days: 1 / 24, name: 'Local import/export' });
+        return response.end(JSON.stringify({ token: session.token }));
       }
       const value = randomUUID();
       ticket = { value, expires: Date.now() + 30_000 };

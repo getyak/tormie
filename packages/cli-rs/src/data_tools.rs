@@ -4,22 +4,44 @@ use clap::Subcommand;
 use serde_json::Value;
 use std::path::PathBuf;
 
+mod bundle;
 mod export;
 mod flomo;
 mod harness;
+mod local;
 mod private_output;
 
 #[derive(Subcommand)]
 pub(crate) enum DataCommand {
-    /// Validate or import an original flomo archive.
+    /// Preview or import notes from a Tormie export, a saved snapshot, or a flomo archive.
+    #[command(args_conflicts_with_subcommands = true)]
     Import {
         #[command(subcommand)]
-        command: ImportCommand,
+        command: Option<ImportCommand>,
+        #[arg(long, value_name = "PATH")]
+        input: Option<PathBuf>,
+        #[arg(long, requires = "input")]
+        apply: bool,
+        #[arg(long, requires = "input", conflicts_with = "apply")]
+        dry_run: bool,
+        #[arg(long, requires = "input")]
+        text_only: bool,
+        #[arg(long, requires = "input")]
+        local: bool,
     },
     /// Export record versions, conversations, messages and original media privately.
     Export {
         #[arg(long)]
         output: PathBuf,
+        /// Fast export of active notes and their current originals.
+        #[arg(long)]
+        notes: bool,
+        /// Export current note text and metadata without downloading files.
+        #[arg(long)]
+        text_only: bool,
+        /// Use the managed local test workspace.
+        #[arg(long)]
+        local: bool,
     },
     /// Verify the workspace and optionally write synthetic test data.
     Harness {
@@ -52,15 +74,40 @@ impl DataCommand {
         match self {
             Self::Import {
                 command:
-                    ImportCommand::Flomo {
+                    Some(ImportCommand::Flomo {
                         input,
                         timezone,
                         apply,
                         batch_size,
                         ..
-                    },
+                    }),
+                ..
             } => flomo::execute(&input, &timezone, apply, batch_size as usize, connection),
-            Self::Export { output } => export::execute(&connected(connection)?, &output),
+            Self::Import {
+                input,
+                apply,
+                text_only,
+                local,
+                ..
+            } => {
+                let input = input.ok_or_else(|| {
+                    Failure::input("Provide --input with a Tormie export or snapshot.")
+                })?;
+                bundle::execute(&input, apply, text_only, local, connection)
+            }
+            Self::Export {
+                output,
+                notes,
+                text_only,
+                local,
+            } => {
+                let api = if local {
+                    local::connect(connection)?
+                } else {
+                    connected(connection)?
+                };
+                export::execute(&api, &output, notes || local || text_only, text_only)
+            }
             Self::Harness { write, agent } => {
                 harness::execute(&connected(connection)?, write, agent)
             }
