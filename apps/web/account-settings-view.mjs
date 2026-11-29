@@ -39,9 +39,43 @@ function cliDeviceMarkup(user,{review,pending,message,error,approved},canCopy){
  </section>`;
 }
 
-function developerMarkup(user,{available,tokens,loading,pending,issued,confirming,cliDevice}){
+function a2aMarkup(state,busy){
+ const {agents=[],grants=null,cardURL='',count=null,agentID='',loading=false,pending='',attempt=null,issued=null,confirming=null,message='',error=false}=state||{};
+ const disabled=busy||loading||!!pending;
+ return `<section class="as-group" aria-labelledby="as-a2a-title">
+  <div class="as-developer-heading"><h3 id="as-a2a-title">AgentRoom access</h3>${button('Refresh','id="as-a2a-refresh" data-a2a-refresh '+(disabled?'disabled':''))}</div>
+  <form data-a2a-form class="as-developer-form" aria-busy="${loading||pending==='create'}">
+   <div class="as-field"><label for="as-a2a-agent">Tormie Agent</label><select id="as-a2a-agent" data-a2a-agent required aria-describedby="as-a2a-scope as-a2a-profile-scope" ${disabled||attempt||issued?'disabled':''}>
+    <option value="">Choose an Agent</option>
+    ${agents.map(agent=>`<option value="${esc(agent.id)}" ${agent.id===agentID?'selected':''}>${esc(agent.name)}</option>`).join('')}
+   </select></div>
+   <p id="as-a2a-scope" class="as-note">Read-only access to the active note count. ${count===null?'':`<strong>${count.toLocaleString()} active ${count===1?'note':'notes'}</strong>`}</p>
+   <p id="as-a2a-profile-scope" class="as-note">AgentRoom can see the selected Agent’s display name, tagline, and avatar.</p>
+   <button id="as-a2a-create" type="submit" class="as-primary" ${disabled||!agentID||issued||!attempt&&(!cardURL||count===null||grants===null)?'disabled':''}>${pending==='create'?'Creating grant…':attempt?'Retry grant creation':'Create AgentRoom grant'}</button>
+  </form>
+  ${loading?'<p class="as-note" role="status">Checking AgentRoom access…</p>':''}
+  ${cardURL?`<div class="as-developer-notice">
+   <label class="as-field">Agent Card URL<input id="as-a2a-url" readonly value="${esc(cardURL)}" spellcheck="false" aria-describedby="as-a2a-url-help"></label>
+   <p class="as-note" id="as-a2a-url-help">Paste this address into AgentRoom when adding a trusted Agent.</p>
+   ${button('Copy Agent Card URL','id="as-a2a-copy-url" data-a2a-copy="url"')}
+  </div>`:''}
+  ${issued?`<div class="as-developer-notice" aria-label="New AgentRoom credential">
+   <label class="as-field">Bearer token<input id="as-a2a-token" data-a2a-token readonly autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="as-a2a-token-help"></label>
+   <p class="as-note" id="as-a2a-token-help">This token is shown once. Copy it to the bearer token field in AgentRoom.</p>
+   <div class="as-form-actions">${button('Copy token','id="as-a2a-copy-token" data-a2a-copy="token"')}${button('Done','id="as-a2a-done" data-a2a-done','as-primary')}</div>
+  </div>`:''}
+  <p id="as-a2a-status" class="as-status ${error?'as-error':''}" tabindex="-1" role="status">${esc(message)}</p>
+  ${grants===null?'':grants.length?grants.map(grant=>row(grant.agent_name,'',
+    `${grant.name}. ${Date.parse(grant.expires_at)>Date.now()?'Expires':'Expired'} ${new Date(grant.expires_at).toLocaleString()}`,
+    button('Revoke…',`id="as-a2a-revoke-${esc(grant.id)}" data-a2a-revoke="${esc(grant.id)}" aria-label="Revoke AgentRoom grant for ${esc(grant.agent_name)}" ${disabled?'disabled':''}`))).join(''):'<p class="as-note">No AgentRoom grants yet.</p>'}
+ </section>
+ ${confirming?`<dialog class="as-delete-dialog" data-a2a-confirm aria-labelledby="as-a2a-confirm-title"><h3 id="as-a2a-confirm-title">Revoke this AgentRoom grant?</h3><p>AgentRoom will lose access through this grant for ${esc(confirming.agent_name)}.</p><div class="as-form-actions">${button('Cancel','data-a2a-cancel')}${button('Revoke grant','data-a2a-confirm-revoke','as-text-danger')}</div></dialog>`:''}`;
+}
+
+function developerMarkup(user,{available,tokens,loading,pending,issued,confirming,cliDevice,a2aAvailable,a2aState},busy){
  const signIn=cliDevice?cliDeviceMarkup(user,cliDevice,available):'';
- if(!available)return signIn||'<p class="as-note">Developer access is unavailable on this service.</p>';
+ const a2a=a2aAvailable?a2aMarkup(a2aState,busy):'';
+ if(!available)return signIn+a2a||'<p class="as-note">Developer access is unavailable on this service.</p>';
  const unknown=tokens?.find(item=>item.name===pending);
  const activeToken=(name,token)=>row(name,'',`${token.scopes.join(', ') || 'Scopes unavailable'} · ${Date.parse(token.expiresAt)>Date.now()?'Expires':'Expired'} ${new Date(token.expiresAt).toLocaleString()}`,
     button('Revoke…',`id="as-developer-revoke-${token.id}" data-developer-revoke="${token.id}" aria-label="Revoke ${esc(name)}"`));
@@ -66,7 +100,7 @@ function developerMarkup(user,{available,tokens,loading,pending,issued,confirmin
    ${loading?'<p class="as-note" role="status">Checking credentials…</p>':''}
    ${tokens===null?'':cliTokens.length?cliTokens.map(token=>activeToken(token.name,token)).join(''):'<p class="as-note">No CLI credentials yet.</p>'}
    ${otherTokens.length?`<details data-settings-disclosure="developer-other" class="as-guide"><summary>Other API credentials (${otherTokens.length})</summary><div>${otherTokens.map(token=>activeToken(token.name,token)).join('')}</div></details>`:''}
- </section>
+ </section>${a2a}
  ${confirming?`<dialog class="as-delete-dialog" data-developer-confirm aria-labelledby="as-developer-confirm-title"><h3 id="as-developer-confirm-title">Revoke this credential?</h3><p>${esc(confirming.name)} will lose its access to this workspace.</p><div class="as-form-actions">${button('Cancel','id="as-developer-cancel" data-developer-cancel')}${button('Revoke credential','data-developer-confirm-revoke','as-text-danger')}</div></dialog>`:''}`;
 }
 
@@ -94,7 +128,7 @@ export function accountSettingsMarkup({section,user,session,config,onboarding,bu
  }else if(section==='devices'){
   body=devicesMarkup(devicesState);
  }else if(section==='developer'){
-  body=developerMarkup(user,developerState);
+  body=developerMarkup(user,developerState,busy);
  }else if(section==='library'){
   const {enabled,agent_read_enabled,loading:libraryLoading,error}=libraryState;
   const control=typeof enabled==='boolean'?button(enabled?'On':'Off',`id="as-library-organize" data-library-organize role="switch" aria-checked="${enabled}" aria-label="Automatically organize new text notes"`):'';

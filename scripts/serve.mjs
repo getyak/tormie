@@ -45,7 +45,7 @@ export function createPreviewServer({ application = null } = {}) {
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
     const pathname = new URL(request.url, 'http://localhost').pathname;
-    if (pathname.startsWith('/api/v1/') && application) {
+    if (application && (pathname.startsWith('/api/v1/') || pathname === '/.well-known/agent-card.json' || pathname.startsWith('/a2a/'))) {
       await application.handle(request, response);
       return;
     }

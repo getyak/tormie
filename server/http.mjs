@@ -46,6 +46,7 @@ import {ConnectionManagement} from './connection-management.mjs';
 import {SetupSuggestions} from './setup-suggestions.mjs';
 import { Library } from './library.mjs';
 import { libraryRoute } from './library-routes.mjs';
+import { A2AGateway, isA2APublicPath } from './a2a-gateway.mjs';
 
 const KNOWLEDGE_SCOPE = 'knowledge:read';
 const SCOPES = ['feedback:read', 'feedback:write', 'records:read', 'records:write', 'library:read', 'library:write', 'collections:write', 'messages:read', 'messages:write', 'agent:run', 'space:read', 'connections:read', 'connections:write', 'tools:run', KNOWLEDGE_SCOPE];
@@ -72,7 +73,7 @@ const cookies = request => Object.fromEntries((request.headers.cookie || '').spl
 const bearer = request => request.headers.authorization?.startsWith('Bearer ') ? request.headers.authorization.slice(7) : cookies(request)[cookieName];
 const key = request => request.headers['idempotency-key'] || null;
 
-export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, oauth = null, runs = null, voiceProvider = undefined, libraryExtract, startBackgroundWork = true, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata)) } = {}) {
+export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, oauth = null, runs = null, voiceProvider = undefined, libraryExtract, a2aReadStats, startBackgroundWork = true, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata)) } = {}) {
   const apiOrigin = config.public_url ? new URL(config.public_url).origin : null;
   const webOrigin = config.web_url ? new URL(config.web_url) : null;
   const releaseInstance = acquireInstance(config.directory);
@@ -80,6 +81,8 @@ export function createApplication({ config = configuration(), store = null, fetc
   try { store ||= new Store(config.directory); assertIdentityEmailIntegrity(store); agents=new AgentModule(store); } catch (error) { try { store?.close(); } catch {} releaseInstance(); throw error; }
   const connections = createConnectionRoutes({store,agents,config,fetchImpl});
   const privacy = new AccountPrivacy({store,config}); store.privacy=privacy;
+  const a2a = config.a2a_enabled && config.ai.enabled && config.ai.provider === 'deepseek'
+    ? new A2AGateway({ store, agents, privacy, config, fetchImpl, readStats: a2aReadStats }) : null;
   const library = new Library(store, { config, privacy, fetchImpl, extract: libraryExtract });
   store.library = library;
   const feedback = new FeedbackService({ store, config: config.feedback, fetchImpl });
@@ -185,7 +188,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     },
   });
   privacy.onRevoke=(user,{ai,voice})=>{
-    if(ai){setupSuggestions.revoke(user);for(const {id} of store.db.prepare("SELECT id FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval','waiting_for_agent')").all(user))runs.cancel(user,id);remoteChat.reconcile();}
+    if(ai){a2a?.cancelUser(user);setupSuggestions.revoke(user);for(const {id} of store.db.prepare("SELECT id FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval','waiting_for_agent')").all(user))runs.cancel(user,id);remoteChat.reconcile();}
     if(voice){for(const controller of voiceControllers.get(user)||[])controller.abort('consent_revoked');voiceBridge.stopUser(user);for(const row of store.db.prepare("SELECT * FROM record_voice_jobs WHERE user_id=? AND status='queued'").all(user))voiceJobs.change(row,'failed',{code:'voice_consent_required',message:'Transcription permission was turned off. The original is retained.',retryable:false});}
   };
   const hasExcludedSource = (user, groups) => groups.flat().some(ref => typeof ref?.record_id === 'string' && library.isExcluded(user,ref.record_id));
@@ -311,7 +314,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if(method==='GET'&&/^\/connection-requests\/[0-9a-f-]{36}\/review$/.test(path))return connectionManagement.reviewPage(response);
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true, card_handoff: true, terminal_read_tools: true, deepseek_harness: !!config.ai.dsh, conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, note_research: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, a2a_gateway: !!a2a, image_previews: true, note_attachment_edits: true, note_image_removal: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true, card_handoff: true, terminal_read_tools: true, deepseek_harness: !!config.ai.dsh, conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, note_research: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -458,8 +461,20 @@ export function createApplication({ config = configuration(), store = null, fetc
     if (path === '/auth/link/native' && method === 'POST') { sessionOnly(session); limitRate(request, 'oauth'); return json(response, 201, nativeLinks.issue(session, await data(request), origin)); }
     if(path==='/onboarding'&&method==='GET') {sessionOnly(session);return json(response,200,{onboarding:onboarding.get(user)});}
     if(path==='/onboarding'&&method==='PUT') {sessionOnly(session);return json(response,200,{onboarding:onboarding.save(user,await data(request),key(request))});}
+    if (a2a && path === '/a2a/grants' && ['GET', 'POST'].includes(method)) {
+      sessionOnly(session);
+      const gatewayOrigin = apiOrigin || origin;
+      if (method === 'GET') return json(response, 200, a2a.grants(user, gatewayOrigin));
+      limitRate(request, 'a2a-grant', 20, user);
+      return json(response, 201, a2a.issue(user, await data(request, 4096), key(request), gatewayOrigin));
+    }
+    const a2aGrant = a2a && /^\/a2a\/grants\/([0-9a-f-]{36})$/i.exec(path);
+    if (a2aGrant && method === 'DELETE') {
+      sessionOnly(session);
+      return json(response, 200, a2a.revoke(user, validateID(a2aGrant[1])));
+    }
     if(path==='/privacy'&&['GET','PUT'].includes(method)){sessionOnly(session);return json(response,200,method==='GET'?privacy.read(user):privacy.update(user,await data(request)));}
-    if(path==='/auth/account'&&method==='DELETE'){sessionOnly(session);const input=await data(request);if(input.confirmation!=='DELETE')fail(400,'deletion_confirmation_required','Type DELETE to permanently delete this account.');privacy.assertIdle(user,{voiceBusy:(voiceOwners.get(user)||0)>0,runs});privacy.deleting.add(user);try{await oauth.revokeApple(user);store.authenticate(supplied);privacy.assertIdle(user,{voiceBusy:(voiceOwners.get(user)||0)>0,runs});const result=privacy.erase(user);setCookie(response,origin,'',new Date(0).toISOString());return json(response,200,result);}finally{privacy.deleting.delete(user);}}
+    if(path==='/auth/account'&&method==='DELETE'){sessionOnly(session);const input=await data(request);if(input.confirmation!=='DELETE')fail(400,'deletion_confirmation_required','Type DELETE to permanently delete this account.');privacy.assertIdle(user,{voiceBusy:(voiceOwners.get(user)||0)>0,runs,a2a});privacy.deleting.add(user);try{await oauth.revokeApple(user);store.authenticate(supplied);privacy.assertIdle(user,{voiceBusy:(voiceOwners.get(user)||0)>0,runs,a2a});const result=privacy.erase(user);setCookie(response,origin,'',new Date(0).toISOString());return json(response,200,result);}finally{privacy.deleting.delete(user);}}
     if (method === 'POST' && path === '/auth/logout') {
       store.revoke(supplied);
       if (session.kind === 'session') {
@@ -973,7 +988,15 @@ export function createApplication({ config = configuration(), store = null, fetc
     fail(404, 'not_found', 'API endpoint not found.');
   }
   const handle = async (request, response) => {
-    try { await route(request, response); }
+    try {
+      const path = new URL(request.url, 'http://localhost').pathname;
+      if (isA2APublicPath(path)) {
+        if (!a2a) fail(404, 'not_found', 'A2A is unavailable.');
+        const url = new URL(request.url, apiOrigin || originOf(request));
+        if (url.origin !== (apiOrigin || originOf(request))) fail(400, 'invalid_origin', 'Use the configured service origin.');
+        await a2a.handle(request, response, url);
+      } else await route(request, response);
+    }
     catch (error) {
       // Only classify this boundary with a fixed code. Request URLs, provider
       // bodies, cookies and exception messages must never enter diagnostics.
@@ -990,7 +1013,7 @@ export function createApplication({ config = configuration(), store = null, fetc
   return { handle, upgrade: voiceBridge.upgrade, store, library, config, agents, runs, tasks, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,imagePreviews,trashCleanup,
     async close() {
       if (closed) return; closed = true; setupSuggestions.close(); trashCleanup.close(); voiceShutdown.abort(); voiceBridge.close(); tasks.close(); agentTools.close(); remoteChat.close();
-      try { await library.stop(); await imagePreviews.close(); await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
+      try { await a2a?.close(); await library.stop(); await imagePreviews.close(); await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
       finally { store.close(); releaseInstance(); }
     } };
 }

@@ -73,6 +73,7 @@ export function configuration(values = environment()) {
     }
   }
   return {
+    a2a_enabled: /^(1|true)$/i.test(values.TORMIE_A2A_ENABLED || ''),
     default_tormie_note_access: !/^(0|false)$/i.test(values.TORMIE_DEFAULT_TORMIE_NOTE_ACCESS || ''),
     managed_mcp: managedMCP,
     nango: nangoConfiguration(values),
