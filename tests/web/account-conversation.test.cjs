@@ -472,6 +472,28 @@ test('partial reply is visible and late updates cannot repaint another account',
  assert.equal(await page.getByText('Must never paint another account',{exact:true}).count(),0);assert.equal(await page.getByRole('textbox',{name:'Message'}).inputValue(),'');
 });
 
+test('a saved reply replaces its partial while the run endpoint catches up', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    syntheticMessages = [];
+    window.partial = 'Synthetic reply retained once';
+    window.syntheticRuns = [{ id: ids.run, conversation_id: ids.conversation, status: 'running', partial_text: partial }];
+    await makeChat().open();
+  });
+  const answer = page.getByText('Synthetic reply retained once', { exact: true });
+  await answer.waitFor();
+  await page.evaluate(async () => {
+    syntheticMessages = [{ id: ids.message, role: 'assistant', text: partial, status: 'complete', sources: [] }];
+    syntheticRuns = [{ id: ids.run, conversation_id: ids.conversation, status: 'complete', message_id: ids.message }];
+    window.previousPolls = calls.filter(call => call.path.startsWith('/runs/')).length;
+    await chat.refresh();
+  });
+  assert.equal(await answer.count(), 1);
+  await page.waitForFunction(() => calls.filter(call => call.path.startsWith('/runs/')).length > previousPolls + 1);
+  assert.equal(await answer.count(), 1);
+  assert.equal(await page.locator('.partial-reply').count(), 0);
+});
+
 test('separate Notes and Conversation delivery instances retain concurrent obligations without overwriting',async t=>{
  const{page}=await fixture(t);
  const result=await page.evaluate(async()=>{const{WorkspaceDelivery}=await import('/workspace-delivery.mjs');const second=WorkspaceDelivery({drafts,request,getIdentity:()=>identity});await Promise.all([delivery.enqueueRecord({text:'Synthetic first note'}),second.enqueueRecord({text:'Synthetic second note'}),delivery.enqueueMessage({text:'Synthetic ordered message',conversation_id:ids.conversation,request_ai:false})]);const items=await delivery.list();second.dispose();return{count:items.length,sequence:items.map(item=>item.sequence),text:items.map(item=>item.body.text),calls:calls.length};});

@@ -732,6 +732,8 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     updateReplyAvailability({restorePreference:false});ui.partials.replaceChildren();
     for(const run of runs.values()){
       if(run.conversation_id&&run.conversation_id!==conversationID)continue;
+      const completed=citationRuns.get(run.id);
+      if(completed?.status==='complete'&&messages.some(message=>message.role==='assistant'&&message.id===completed.message_id))continue;
       const row=node('article',undefined,'message assistant partial-reply');row.dataset.runId=run.id;
       const retrying=activeRunActions.has(run.id)&&terminalReply(run);
       const label={failed:'Reply interrupted. Your message is saved.',awaiting_approval:'Waiting for explicit tool approval',waiting_for_agent:'Waiting for the Agent',cancelled:'Reply cancelled'}[run.status]||'Reply in progress';
@@ -763,8 +765,13 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     }
     nextFocus?.focus({preventScroll:true});citations.reconcile();
   }
+  function rememberRunUpdate(run){
+    if(citationRuns.get(run.id)?.status==='complete'&&run.status!=='complete')return false;
+    tools?.update(run);citationRuns.set(run.id,run);
+    return true;
+  }
   function watchRun(initial){
-    if(!initial.id||!current()||supersededRuns.has(initial.id))return;retireRun(initial.retry_of);tools?.update(initial);citationRuns.set(initial.id,initial);
+    if(!initial.id||!current()||supersededRuns.has(initial.id))return;retireRun(initial.retry_of);rememberRunUpdate(initial);
     if(terminalReply(initial)){
       if(initial.status!=='complete')runs.set(initial.id,initial);
       renderPartials();return;
@@ -776,7 +783,8 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       runTimers.set(id,null);if(!current(owner,token)){runTimers.delete(id);return;}
       try{const result=await call('/runs/'+id,{},owner,token);if(!current(owner,token))return;const run=result.run;if(run?.id!==id||(run.conversation_id&&run.conversation_id!==conversationID))throw problem('conversation_scope','The reply belongs to a different conversation.');
         if(!runTimers.has(id) || (runs.has(id)&&terminalReply(runs.get(id))&&!terminalReply(run)))return;
-        tools?.update(run);citationRuns.set(run.id,run);if(run.status==='complete'){runTimers.delete(id);runs.delete(id);composer.pendingRuns=composer.pendingRuns.filter(item=>item.id!==id);await saveDraft();await finishNoteDraft(owner,token);if(!current(owner,token))return;renderPartials();await loadMessages(cursor);return;}
+        if(!rememberRunUpdate(run)){runTimers.set(id,setTimeout(poll,500));return;}
+        if(run.status==='complete'){runTimers.delete(id);runs.delete(id);composer.pendingRuns=composer.pendingRuns.filter(item=>item.id!==id);await saveDraft();await finishNoteDraft(owner,token);if(!current(owner,token))return;renderPartials();await loadMessages(cursor);return;}
         runs.set(id,run);renderPartials();
         if(['failed','cancelled'].includes(run.status)){runTimers.delete(id);composer.pendingRuns=composer.pendingRuns.filter(item=>item.id!==id);await saveDraft();await finishNoteDraft(owner,token);return;}
         runTimers.set(id,setTimeout(poll,500));
