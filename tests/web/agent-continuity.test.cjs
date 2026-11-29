@@ -165,6 +165,7 @@ test('note permissions use returned definitions and require an explicit library 
  assert.equal(await page.getByRole('checkbox',{name:'Enable note tools',exact:true}).isChecked(),false);
  await page.getByRole('checkbox',{name:'Enable note tools',exact:true}).check();await page.getByRole('checkbox',{name:'tormie_eval',exact:true}).check();await page.getByRole('button',{name:'Save note permissions',exact:true}).click();
  await page.waitForFunction(()=>calls.some(c=>c.method==='PATCH'));let patch=await page.evaluate(()=>calls.find(c=>c.method==='PATCH'));assert.deepEqual(patch.body.scope,{kind:'selected',refs:[]});assert.deepEqual(patch.body.tools,['tormie_eval']);assert.equal(patch.body.expected_generation,1);assert.ok(patch.key);
+ await page.getByText('Note permissions saved.',{exact:true}).waitFor();
  await page.getByRole('combobox',{name:'Note access',exact:true}).selectOption('library');await page.getByRole('button',{name:'Save note permissions',exact:true}).click();await page.waitForFunction(()=>calls.filter(c=>c.method==='PATCH').length===2);patch=await page.evaluate(()=>calls.filter(c=>c.method==='PATCH')[1]);assert.deepEqual(patch.body.scope,{kind:'library'});assert.equal(patch.body.expected_generation,2);
 });
 
