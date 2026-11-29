@@ -1,12 +1,39 @@
 import SwiftUI
 import UIKit
 import ObjectiveC
-import AVFAudio
+import AVFoundation
 
 @MainActor enum QAMetrics {
   static var events: [[String: Any]] = []
   static var chatVoiceStandIn: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_CHAT_VOICE"] == "1" }
+  static var offlineVoiceStandIn: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_OFFLINE_RECORDER"] == "1" }
   static var chatVoiceAttempt: UUID?
+
+  // Substitute only the microphone source. The product owns the recording
+  // manifest, durable capture, playback, upload, and transcription admission.
+  static func writeOfflineVoiceFixture(to target: URL) throws {
+    let original = URL(fileURLWithPath: root + "/SYNTHETIC-offline-original.m4a")
+    if !FileManager.default.fileExists(atPath: original.path) {
+      guard let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1),
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 96_000),
+        let samples = buffer.floatChannelData?[0] else { throw WorkspaceError.storage }
+      buffer.frameLength = buffer.frameCapacity
+      for index in 0..<Int(buffer.frameLength) {
+        samples[index] = Float(sin(2 * Double.pi * 440 * Double(index) / format.sampleRate)) * 0.2
+      }
+      let staging = original.deletingLastPathComponent().appendingPathComponent(
+        "SYNTHETIC-offline-writing-" + UUID().uuidString + ".m4a")
+      defer { try? FileManager.default.removeItem(at: staging) }
+      do {
+        let file = try AVAudioFile(forWriting: staging, settings: [
+          AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: format.sampleRate, AVNumberOfChannelsKey: 1,
+        ], commonFormat: format.commonFormat, interleaved: format.isInterleaved)
+        try file.write(from: buffer)
+      }
+      try FileManager.default.moveItem(at: staging, to: original)
+    }
+    try FileManager.default.copyItem(at: original, to: target)
+  }
   static func voiceReviewEntry(_ capture: VoiceCapture, active: Bool) {
     let id = capture.selectedID?.uuidString ?? ""
     let bytes = capture.savedURL.flatMap { try? Data(contentsOf: $0) }
@@ -15,7 +42,8 @@ import AVFAudio
       "phase": capture.selected?.phase ?? "missing",
       "bytesRetained": !id.isEmpty && bytes == Data(("SYNTHETIC recorder stand-in " + id).utf8)])
   }
-  static func chatVoicePermission() async -> Bool {
+  static func voicePermission() async -> Bool {
+    if offlineVoiceStandIn { return true }
     guard chatVoiceStandIn else { return await AVAudioApplication.requestRecordPermission() }
     mark("chat-voice-permission", ["synthetic": true])
     defer { mark("chat-voice-permission-returned", ["cancelled": Task.isCancelled]) }
@@ -179,6 +207,17 @@ extension UIApplication {
         }
       }
     }
+    let preference = "tormie.voice.transcribe"
+    let savedPreference = "qa.offline-recorder.saved-transcription-preference"
+    let defaults = UserDefaults.standard
+    if QAMetrics.offlineVoiceStandIn {
+      if defaults.object(forKey: savedPreference) == nil {
+        defaults.set(defaults.bool(forKey: preference), forKey: savedPreference)
+      }
+    } else if let previous = defaults.object(forKey: savedPreference) as? Bool {
+      defaults.set(previous, forKey: preference)
+      defaults.removeObject(forKey: savedPreference)
+    }
     if QAMetrics.chatVoiceStandIn {
       UserDefaults.standard.set(false, forKey: "tormie.voice.transcribe")
       UserDefaults.standard.set(false, forKey: "tormie.voice.live-captions.doubao")
@@ -305,12 +344,14 @@ private struct QACaptureRecoveryScene: View {
       guard !store.captureDrafts.contains(where: { $0.id == id }), !store.pending.contains(where: { $0.id == id }),
         !store.records.contains(where: { $0.id == id.uuidString.lowercased() }) else { return }
       let file = URL(fileURLWithPath: QAMetrics.root).appendingPathComponent("SYNTHETIC-recovery.wav")
-      // Generated 1.6 s silence: actual decodable media, never private audio.
+      // Decodable audio long enough to observe actual offline playback.
+      let sampleRate: UInt32 = 16_000
+      let sampleBytes = sampleRate * 2 * 6
       var wave = Data()
       func word<T: FixedWidthInteger>(_ value: T) { var little = value.littleEndian; withUnsafeBytes(of: &little) { wave.append(contentsOf: $0) } }
-      wave.append(Data("RIFF".utf8)); word(UInt32(51_236)); wave.append(Data("WAVEfmt ".utf8))
-      word(UInt32(16)); word(UInt16(1)); word(UInt16(1)); word(UInt32(16_000)); word(UInt32(32_000)); word(UInt16(2)); word(UInt16(16))
-      wave.append(Data("data".utf8)); word(UInt32(51_200)); wave.append(Data(repeating: 0, count: 51_200))
+      wave.append(Data("RIFF".utf8)); word(sampleBytes + 36); wave.append(Data("WAVEfmt ".utf8))
+      word(UInt32(16)); word(UInt16(1)); word(UInt16(1)); word(sampleRate); word(sampleRate * 2); word(UInt16(2)); word(UInt16(16))
+      wave.append(Data("data".utf8)); word(sampleBytes); wave.append(Data(repeating: 0, count: Int(sampleBytes)))
       try? wave.write(to: file)
       // Seed a recent capture once, then retain that same timestamp through
       // draft recovery. A fixed calendar date eventually leaves the first page.

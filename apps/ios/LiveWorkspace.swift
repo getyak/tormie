@@ -809,7 +809,7 @@ struct AccountWorkspace: View {
       if voiceActive {
         VoiceRecordingModule(capture: voiceCapture, store: store, cancelArmed: voiceCancelArmed,
           holding: voiceHolding, locked: voiceLocked, maximumHeight: voicePanelHeight, progress: voiceGesture,
-          finish: finishVoice, cancel: { handleVoice(.cancel) })
+          finish: finishVoice, cancel: { handleVoice(.cancel) }, allowAuthorizedOfflineTranscription: true)
           .frame(maxWidth: 440).padding(.horizontal, 16)
           .transition(.opacity)
       } else if SystemRecordingCoordinator.shared.isActive {
@@ -886,13 +886,12 @@ struct AccountWorkspace: View {
       voiceCapture.error = "This recording couldn’t be prepared. Check saved recordings before sending again."
       return
     }
-    let transcribe = store.canTranscribeVoice && store.transcribeNewVoice
     let duration = voiceCapture.duration
     // A new recording or navigation may cancel microphone startup. It must not
     // cancel the independent handoff of an original that was already sent.
     Task {
       let queued = await store.queueMediaCapture(url, owner: draft.identity, mime: "audio/mp4", id: draft.id,
-        createdAt: draft.createdAt, timezone: draft.timezone, recordingID: draft.id, transcribe: transcribe, duration: duration)
+        createdAt: draft.createdAt, timezone: draft.timezone, recordingID: draft.id, duration: duration)
       if !queued, voiceCapture.selectedID == draft.id, !voiceActive { reviewVoice = true }
     }
   }
@@ -1300,6 +1299,7 @@ private struct PendingRecordSection: View {
                 .accessibilityIdentifier("pending-capture-retry")
             }
           }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pending-record-" + capture.id.uuidString.lowercased())
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
             .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))

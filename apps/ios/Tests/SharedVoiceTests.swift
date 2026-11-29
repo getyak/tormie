@@ -114,7 +114,7 @@ import Foundation
       createdAt: "2026-11-11T00:00:00Z", timezone: "UTC", transcribe: true), "Capture originals are journaled before background work")
     for _ in 0..<200 { if !store.syncing { break }; try await Task.sleep(for: .milliseconds(10)) }
     await store.flush()
-    struct Counts: Decodable, Sendable { var legacy: Int; var creates: Int; var admissions: Int; var keys: [String]; var selectedAssets: [String?]; var savedBeforeAdmission: Bool; var feedback: Int; var feedbackIncludes: [Bool?] }
+    struct Counts: Decodable, Sendable { var legacy: Int; var creates: Int; var admissions: Int; var keys: [String]; var selectedAssets: [String?]; var savedBeforeAdmission: Bool; var feedback: Int; var feedbackIncludes: [Bool?]; var lastUploadDigest: String? }
     struct Ack: Decodable, Sendable { var ok: Bool }
     let counts: Counts = try await store.client!.request("qa-counts")
     check(counts.legacy == 0 && counts.admissions > 0 && counts.savedBeforeAdmission, "Capability-enabled capture saves its original before any shared ASR admission and never calls legacy ASR")
@@ -295,6 +295,96 @@ import Foundation
     await recovered.logout(revoke: false)
     check(!(await late.value) && recovered.state == nil, "A late shared-job acknowledgement cannot reopen a closed account")
     check(recovered.voiceTextState(for: saved) == .idle, "Account closure clears shared presentation progress")
+    let onlineVoice = makeStore()
+    onlineVoice.config = try await onlineVoice.client!.config()
+    onlineVoice.transcribeNewVoice = true
+    for _ in 0..<200 {
+      if try await disk.load(identity: owner)?.lastVerifiedVoiceTranscriptionAvailability == true { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    check(try await disk.load(identity: owner)?.lastVerifiedVoiceTranscriptionAvailability == true,
+      "PRODUCT-02 the verified owner’s availability persists without an unrelated write")
+    onlineVoice.pause()
+    let control = onlineVoice.client!
+    let beforeOffline: Counts = try await control.request("qa-counts")
+    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "offline-capture"]))
+    let coldVoice = makeStore()
+    coldVoice.state = nil
+    coldVoice.processingPrivacy = nil
+    try await coldVoice.activate(ServiceSession(user: user, accessToken: "synthetic-only"))
+    coldVoice.transcribeNewVoice = true
+    let recordingID = UUID()
+    check(await coldVoice.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: recordingID,
+      createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: recordingID),
+      "PRODUCT-02 a new recording saves on a cold offline start")
+    guard let pendingOffline = try await disk.load(identity: owner)?.pending.items.first(where: { $0.id == recordingID }),
+      let offlineMedia = pendingOffline.localMedia else { fatalError("PRODUCT-02 local recording did not reach durable storage") }
+    check(offlineMedia.transcribeOnSend == true, "PRODUCT-02 cold offline recording retains the previously enabled transcription intent")
+    let originalBytes = try Data(contentsOf: input)
+    check(try await files.bytes(offlineMedia, owner: owner) == originalBytes,
+      "PRODUCT-02 the local original is exact before reconnect")
+    await coldVoice.flush()
+    let interrupted: Counts = try await control.request("qa-counts")
+    check(interrupted.creates == beforeOffline.creates && interrupted.admissions == beforeOffline.admissions,
+      "PRODUCT-02 no original or transcription is dispatched while transport is unavailable")
+    coldVoice.pause()
+    coldVoice.session = nil
+    let resumedVoice = makeStore()
+    resumedVoice.state = nil
+    resumedVoice.processingPrivacy = nil
+    try await resumedVoice.activate(ServiceSession(user: user, accessToken: "synthetic-only"))
+    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "config-unavailable"]))
+    resumedVoice.startSync()
+    for _ in 0..<500 {
+      if resumedVoice.pending.isEmpty && resumedVoice.records.contains(where: { $0.id == recordingID.uuidString.lowercased() }) { break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    let partlySynced: Counts = try await control.request("qa-counts")
+    check(partlySynced.creates == beforeOffline.creates + 1 && partlySynced.admissions == beforeOffline.admissions,
+      "PRODUCT-02 a partial recovery saves the original before transcription configuration is available")
+    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": ""]))
+    for _ in 0..<750 {
+      if resumedVoice.pending.isEmpty && resumedVoice.records.contains(where: { $0.id == recordingID.uuidString.lowercased() && $0.voiceProcessing != nil }) { break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    resumedVoice.pause()
+    let syncedVoice: Counts = try await control.request("qa-counts")
+    check(syncedVoice.creates == beforeOffline.creates + 1 && syncedVoice.admissions == beforeOffline.admissions + 1,
+      "PRODUCT-02 reconnect automatically creates and admits one voice job")
+    let completedVoiceCapture = try await control.transcription(recordingID.uuidString.lowercased())
+    check(completedVoiceCapture.job?.status == "complete" && completedVoiceCapture.record.version == 2
+      && completedVoiceCapture.record.assets?.first?.id == audio.id, "PRODUCT-02 cloud completion preserves the same original asset")
+    check(try await files.bytes(offlineMedia, owner: owner) == originalBytes, "PRODUCT-02 original bytes remain intact after transcription")
+    check(syncedVoice.lastUploadDigest == offlineMedia.sha256, "PRODUCT-02 the uploaded original and offline file have the same digest")
+
+    grantSyntheticProcessing(resumedVoice)
+    resumedVoice.transcribeNewVoice = true
+    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "voice-consent-denied"]))
+    let deniedID = UUID()
+    check(await resumedVoice.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: deniedID,
+      createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: deniedID),
+      "PRODUCT-02 revocation does not prevent saving an original audio card")
+    for _ in 0..<200 {
+      if !resumedVoice.syncing { break }; try await Task.sleep(for: .milliseconds(10))
+    }
+    await resumedVoice.flush()
+    check(resumedVoice.pending.isEmpty && resumedVoice.records.first(where: { $0.id == deniedID.uuidString.lowercased() })?.hasOriginalAudio == true,
+      "PRODUCT-02 denied transcription leaves the original available")
+    check(!resumedVoice.canTranscribeVoice && !resumedVoice.canUseLiveCaptions,
+      "PRODUCT-02 authoritative denial clears previously cached live permission")
+    let afterDenial: Counts = try await control.request("qa-counts")
+    let nextID = UUID()
+    check(await resumedVoice.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: nextID,
+      createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: nextID),
+      "PRODUCT-02 a second recording still saves after explicit revocation")
+    for _ in 0..<200 {
+      if !resumedVoice.syncing { break }; try await Task.sleep(for: .milliseconds(10))
+    }
+    await resumedVoice.flush()
+    let nextCounts: Counts = try await control.request("qa-counts")
+    check(nextCounts.admissions == afterDenial.admissions && nextCounts.creates == afterDenial.creates + 1,
+      "PRODUCT-02 new recordings remain original-only after authoritative denial")
+    resumedVoice.pause()
     print("\(checks) shared voice model checks, 0 failures")
   }
 }

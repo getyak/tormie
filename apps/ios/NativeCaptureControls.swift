@@ -55,6 +55,7 @@ struct VoiceRecordingModule: View {
   var finish: () -> Void
   var cancel: () -> Void
   var allowDeferredTranscription = false
+  var allowAuthorizedOfflineTranscription = false
   var finishing = false
   @Environment(\.dynamicTypeSize) private var typeSize
   @State private var contentHeight: CGFloat = 240
@@ -101,9 +102,17 @@ struct VoiceRecordingModule: View {
         }
       }.padding(.vertical, 4)
       ViewThatFits(in: .horizontal) {
-        HStack(spacing: 8) { LiveCaptionControl(capture: capture); Spacer(minLength: 0); VoiceTranscriptionChoice(store: store, allowDeferred: allowDeferredTranscription) }
-        VStack(alignment: .leading, spacing: 0) { LiveCaptionControl(capture: capture); VoiceTranscriptionChoice(store: store, allowDeferred: allowDeferredTranscription) }
-          .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 8) {
+          LiveCaptionControl(capture: capture)
+          Spacer(minLength: 0)
+          VoiceTranscriptionChoice(store: store, allowDeferred: allowDeferredTranscription,
+            allowAuthorizedOffline: allowAuthorizedOfflineTranscription)
+        }
+        VStack(alignment: .leading, spacing: 0) {
+          LiveCaptionControl(capture: capture)
+          VoiceTranscriptionChoice(store: store, allowDeferred: allowDeferredTranscription,
+            allowAuthorizedOffline: allowAuthorizedOfflineTranscription)
+        }.frame(maxWidth: .infinity, alignment: .leading)
       }
       if !capture.liveCaptionsAvailable {
         Text("Live text is unavailable. Your original audio will still be saved.")
@@ -276,13 +285,15 @@ private struct LiveCaptionControl: View {
 struct VoiceTranscriptionChoice: View {
   @Bindable var store: WorkspaceStore
   var allowDeferred = false
+  var allowAuthorizedOffline = false
   var body: some View {
-    if store.canTranscribeVoice || (allowDeferred && store.config == nil) {
+    if store.canTranscribeVoice || (allowDeferred && store.config == nil) ||
+      (allowAuthorizedOffline && store.canQueueVoiceTranscription) {
       Toggle(isOn: $store.transcribeNewVoice) {
-        Label(store.config == nil ? "Transcribe when available" : "Transcribe · Doubao", systemImage: store.transcribeNewVoice ? "checkmark.circle.fill" : "circle")
+        Label(store.canTranscribeVoice ? "Transcribe · Doubao" : "Transcribe when available", systemImage: store.transcribeNewVoice ? "checkmark.circle.fill" : "circle")
           .foregroundStyle(store.transcribeNewVoice ? liveVoiceTint : Color.secondary).frame(minHeight: 44)
       }.font(.caption).toggleStyle(.button).tint(liveVoiceTint)
-        .accessibilityHint(store.config == nil ? "Keeps this new original's transcription choice until the service is available." : "Sends this new recording to Doubao after it is saved on this device.")
+        .accessibilityHint(store.canTranscribeVoice ? "Sends this new recording to Doubao after it is saved on this device." : "Keeps this new original's transcription choice until the service is available.")
         .accessibilityIdentifier("voice-transcribe-choice")
         .accessibilityValue(store.transcribeNewVoice ? "On" : "Off")
         .onChange(of: store.transcribeNewVoice) { _, value in UserDefaults.standard.set(value, forKey: "tormie.voice.transcribe") }

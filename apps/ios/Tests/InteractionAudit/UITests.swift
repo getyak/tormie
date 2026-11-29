@@ -245,7 +245,7 @@ import XCTest
     control("space-agent", ["enabled": false])
     app.terminate()
   }
-  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: Bool = false, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false) {
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: Bool = false, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false) {
     print("Audit harness phase: \(phase)")
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
     app.launchEnvironment["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] = resetCaptureShortcuts ? "1" : "0"
@@ -253,6 +253,7 @@ import XCTest
     app.launchEnvironment["TORMIE_QA_SYSTEM_JOURNAL"] = systemJournal ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_SYSTEM_SHARE_ID"] = systemShareID
     app.launchEnvironment["TORMIE_QA_SCREENSHOT_EVENT"] = screenshotEvent ? "1" : "0"
+    app.launchEnvironment["TORMIE_QA_OFFLINE_RECORDER"] = offlineRecorder ? "1" : "0"
     app.launch()
     if voice { XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 20)) }
     else {
@@ -765,8 +766,10 @@ import XCTest
     snapshot("rapid-reversal")
   }
 
-  func test14RecoveredVoiceDraftAndPlayback() {
+  func test14RecoveredVoiceDraftAndPlayback() async throws {
     launch(undo: true)
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["offline": false]) }
     XCTAssertFalse(app.buttons["capture-undo-voice-queued"].exists)
     app.buttons["workspace-menu"].tap(); app.buttons["Unsent captures"].tap()
     app.buttons.containing(.staticText, identifier: "Voice draft").firstMatch.tap()
@@ -789,6 +792,10 @@ import XCTest
     app.buttons["capture-edit-send"].tap()
     XCTAssertFalse(app.buttons["capture-undo-voice-queued"].exists)
     XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 8))
+    let queued = app.descendants(matching: .any)["pending-record-deead372-0000-4000-8000-000000000001"].firstMatch
+    XCTAssertTrue(queued.waitForExistence(timeout: 8), "The playable audio card must be visible before reconnect")
+    assertOfflineVoicePlayback(in: queued)
+    control("capture-gate", ["offline": false])
     let card = app.descendants(matching: .any)["record-card-deead372-0000-4000-8000-000000000001"].firstMatch
     XCTAssertTrue(card.waitForExistence(timeout: 20))
     XCTAssertTrue(card.buttons["voice-play"].firstMatch.exists)
@@ -797,6 +804,111 @@ import XCTest
     XCTAssertTrue(app.buttons["record-focus-original"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["record-focus-transcribe"].exists, "An original written caption must not offer replacement by ASR")
     app.buttons["record-focus-close"].tap()
+
+    try await assertSyncedVoiceBytes(recordID: "deead372-0000-4000-8000-000000000001", fixtureName: "SYNTHETIC-recovery.wav", expectTranscription: false)
+    try await verifyFreshOfflineVoiceCapture()
+  }
+
+  private func verifyFreshOfflineVoiceCapture() async throws {
+    app.terminate()
+    launch(resetCaptureShortcuts: true, offlineRecorder: true)
+    let recordVoice = app.buttons["capture-direct-voice"]
+    let finish = app.buttons["capture-voice-finish"]
+    let cancel = app.buttons["capture-voice-cancel"]
+    let choice = app.descendants(matching: .any)["voice-transcribe-choice"].firstMatch
+    XCTAssertTrue(recordVoice.waitForExistence(timeout: 8))
+    recordVoice.tap()
+    let recording = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: recording, object: finish)], timeout: 8)
+    let warmEvent = try XCTUnwrap(sharedVoiceEvents().last { $0["event"] as? String == "offline-voice-started" })
+    let warmID = try XCTUnwrap(warmEvent["id"] as? String)
+    XCTAssertTrue(choice.waitForExistence(timeout: 8), "The online capability and consent must load first")
+    if choice.value as? String != "On" { choice.tap() }
+    XCTAssertEqual(choice.value as? String, "On")
+    cancel.tap()
+
+    let before = try await sharedVoiceStatus()
+    let providerBefore = try XCTUnwrap(before["provider"] as? Int)
+    control("capture-gate", ["offline": true])
+    app.terminate()
+    launch(resetCaptureShortcuts: true, offlineRecorder: true)
+    recordVoice.tap()
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: recording, object: finish)], timeout: 8)
+    XCTAssertTrue(choice.waitForExistence(timeout: 8))
+    XCTAssertEqual(choice.value as? String, "On")
+    XCTAssertTrue(choice.label.contains("Transcribe when available"))
+
+    let event = try XCTUnwrap(sharedVoiceEvents().last { $0["event"] as? String == "offline-voice-started" })
+    let recordID = try XCTUnwrap(event["id"] as? String)
+    XCTAssertNotEqual(recordID, warmID, "The offline save must refer to the new recording")
+    finish.tap()
+    let pending = app.descendants(matching: .any)["pending-record-" + recordID].firstMatch
+    XCTAssertTrue(pending.waitForExistence(timeout: 8))
+    app.terminate()
+    launch(requireFirstFixture: false, offlineRecorder: true)
+    XCTAssertTrue(pending.waitForExistence(timeout: 8), "The same audio record must reopen without the network")
+    assertOfflineVoicePlayback(in: pending)
+    let disconnected = try await sharedVoiceStatus()
+    XCTAssertEqual(disconnected["provider"] as? Int, providerBefore)
+
+    control("shared-voice-gate", ["hold": false])
+    control("capture-gate", ["offline": false])
+    let synced = app.descendants(matching: .any)["record-card-" + recordID].firstMatch
+    XCTAssertTrue(synced.waitForExistence(timeout: 25), "The note must sync without a manual retry")
+    XCTAssertTrue(synced.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 30),
+      "The transcription must appear on the same note without a second action")
+    let reconnected = try await sharedVoiceStatus()
+    XCTAssertEqual(reconnected["provider"] as? Int, providerBefore + 1)
+    try await assertSyncedVoiceBytes(recordID: recordID, fixtureName: "SYNTHETIC-offline-original.m4a", expectTranscription: true)
+    snapshot("voice-offline-capture-transcribed")
+  }
+
+  private func assertOfflineVoicePlayback(in card: XCUIElement) {
+    let play = card.buttons["voice-play"].firstMatch
+    let ready = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: play)], timeout: 8), .completed)
+    play.tap()
+    // The recovered recording has no stored duration. The player can expose
+    // its timeline after AVPlayer reads the local file during playback.
+    let position = card.descendants(matching: .any)["voice-seek"].firstMatch
+    let advanced = NSPredicate(format: "exists == true AND value MATCHES %@", "[1-9][0-9]* of [0-9]+ seconds")
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: advanced, object: position)], timeout: 8), .completed,
+      "The actual media position must advance while the transport is disconnected")
+  }
+
+  private func assertSyncedVoiceBytes(recordID: String, fixtureName: String, expectTranscription: Bool) async throws {
+    let authBytes = try Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-auth.json"))
+    let auth = try XCTUnwrap(JSONSerialization.jsonObject(with: authBytes) as? [String: Any])
+    let token = try XCTUnwrap(auth["access_token"] as? String)
+    let origin = try XCTUnwrap(config["origin"] as? String)
+    var request = URLRequest(url: try XCTUnwrap(URL(string: origin + "/api/v1/records/" + recordID)))
+    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    let (recordBytes, recordResponse) = try await URLSession.shared.data(for: request)
+    XCTAssertEqual((recordResponse as? HTTPURLResponse)?.statusCode, 200)
+    let detail = try XCTUnwrap(JSONSerialization.jsonObject(with: recordBytes) as? [String: Any])
+    let record = try XCTUnwrap(detail["record"] as? [String: Any])
+    let assets = try XCTUnwrap(record["assets"] as? [[String: Any]])
+    XCTAssertEqual(assets.count, 1)
+    let assetID = try XCTUnwrap(assets.first?["id"] as? String)
+    request.url = try XCTUnwrap(URL(string: origin + "/api/v1/assets/" + assetID))
+    let (downloaded, assetResponse) = try await URLSession.shared.data(for: request)
+    XCTAssertEqual((assetResponse as? HTTPURLResponse)?.statusCode, 200)
+    let original = try Data(contentsOf: URL(fileURLWithPath: root + "/" + fixtureName))
+    XCTAssertFalse(original.isEmpty)
+    XCTAssertEqual(downloaded.count, original.count)
+    XCTAssertTrue(downloaded == original, "Reconnection must deliver the exact offline audio bytes")
+
+    request.url = try XCTUnwrap(URL(string: origin + "/api/v1/records/" + recordID + "/transcription"))
+    let (jobBytes, jobResponse) = try await URLSession.shared.data(for: request)
+    XCTAssertEqual((jobResponse as? HTTPURLResponse)?.statusCode, 200)
+    let jobReceipt = try XCTUnwrap(JSONSerialization.jsonObject(with: jobBytes) as? [String: Any])
+    if expectTranscription {
+      let job = try XCTUnwrap(jobReceipt["job"] as? [String: Any])
+      XCTAssertEqual(job["status"] as? String, "complete")
+      XCTAssertEqual(job["asset_id"] as? String, assetID)
+    } else {
+      XCTAssertTrue(jobReceipt["job"] is NSNull, "A recovered draft must not acquire a new transcription job")
+    }
   }
 
   // Explicitly opt-in: files are prepared only after confirming the dedicated
@@ -1083,7 +1195,15 @@ import XCTest
     }
     XCTAssertEqual(status["waveform_status"] as? String, "complete", "The actual service must complete its deterministic waveform worker")
     XCTAssertGreaterThan(status["waveforms"] as? Int ?? 0, 0)
-    XCTAssertTrue(try sharedVoiceEvents().contains { $0["event"] as? String == "waveform-data" && $0["status"] as? String == "complete" && ($0["bins"] as? Int ?? 0) > 0 }, "The production waveform must receive the analyzed envelope")
+    var receivedEnvelope = false
+    for _ in 0..<100 {
+      receivedEnvelope = try sharedVoiceEvents().contains {
+        $0["event"] as? String == "waveform-data" && $0["status"] as? String == "complete" && ($0["bins"] as? Int ?? 0) > 0
+      }
+      if receivedEnvelope { break }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    XCTAssertTrue(receivedEnvelope, "The production waveform must receive the analyzed envelope")
     XCTAssertEqual(status["ranges"] as? Int, 0, "Visible waveform reads must not load original media")
     let before = waveform.value as? String
     let rowBefore = app.staticTexts["SYNTHETIC scroll row 0"].frame.minY

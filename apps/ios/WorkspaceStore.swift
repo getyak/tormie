@@ -40,11 +40,15 @@ private struct SavedVoiceTextKey: Hashable {
   }
   var requestedProcessingPrivacy = false
   var requestedConnectionSetup = false
-  var processingPrivacy: ProcessingPrivacy? { didSet { onVoiceProcessingPermissionChange?() } }
+  var processingPrivacy: ProcessingPrivacy? {
+    didSet { rememberVoiceTranscriptionAvailability(); onVoiceProcessingPermissionChange?() }
+  }
   var aiProcessingAllowed: Bool { processingPrivacy?.userId == session?.user.id && processingPrivacy?.aiProcessing == true }
   var voiceProcessingAllowed: Bool { processingPrivacy?.userId == session?.user.id && processingPrivacy?.voiceTranscription == true }
   var canUseLiveCaptions: Bool { voiceProcessingAllowed && config?.voice?.liveCaptions == true }
-  var config: ServiceConfig? { didSet { onVoiceProcessingPermissionChange?() } }
+  var config: ServiceConfig? {
+    didSet { rememberVoiceTranscriptionAvailability(); onVoiceProcessingPermissionChange?() }
+  }
   private(set) var discoveringConfiguration = false
   var session: ServiceSession?
   private(set) var restoringSession = true
@@ -376,6 +380,39 @@ private struct SavedVoiceTextKey: Hashable {
   var transcribeNewVoice = UserDefaults.standard.object(forKey: "tormie.voice.transcribe") as? Bool ?? false
   var voiceCaptionContextKey: String { (identity?.storageKey ?? "") + "|" + String(canUseLiveCaptions) }
   var canTranscribeVoice: Bool { voiceProcessingAllowed && config?.capabilities.voice == true && config?.voice?.provider == "doubao" }
+  private var voiceTranscriptionOwner: WorkspaceIdentity? {
+    guard let owner = state?.identity, session?.user.id == owner.userID,
+      let url = URL(string: serverAddress),
+      (try? WorkspaceIdentity(baseURL: url, userID: owner.userID)) == owner else { return nil }
+    return owner
+  }
+  private var knownVoiceTranscriptionAvailability: Bool? {
+    guard let owner = voiceTranscriptionOwner else { return nil }
+    let supported = config.map { $0.capabilities.voice == true && $0.voice?.provider == "doubao" }
+    let allowed = processingPrivacy.flatMap { $0.userId == owner.userID ? $0.voiceTranscription : nil }
+    if supported == false || allowed == false { return false }
+    return supported == true && allowed == true ? true : nil
+  }
+  var canQueueVoiceTranscription: Bool {
+    voiceTranscriptionOwner != nil &&
+      (knownVoiceTranscriptionAvailability ?? state?.lastVerifiedVoiceTranscriptionAvailability ?? false)
+  }
+  private func rememberVoiceTranscriptionAvailability() {
+    guard voiceTranscriptionOwner != nil else { return }
+    let known = knownVoiceTranscriptionAvailability
+    let shared = config.map { $0.capabilities.voiceJobs == true }
+    let availability = known ?? state?.lastVerifiedVoiceTranscriptionAvailability
+    let sharedJobs = shared ?? state?.lastVerifiedSharedVoiceJobs
+    guard state?.lastVerifiedVoiceTranscriptionAvailability != availability ||
+      state?.lastVerifiedSharedVoiceJobs != sharedJobs else { return }
+    state?.lastVerifiedVoiceTranscriptionAvailability = availability
+    state?.lastVerifiedSharedVoiceJobs = sharedJobs
+    let stamp = generation
+    Task { [weak self] in
+      guard let self, self.generation == stamp else { return }
+      try? await self.persist()
+    }
+  }
   var activeRuns: Set<String> = []
   private(set) var toolRuns: [String: ServiceRun] = [:]
   private(set) var toolDecisionBusy: Set<String> = []
@@ -1691,7 +1728,7 @@ private struct SavedVoiceTextKey: Hashable {
   /// outbox drain, independent of the recording control and next capture.
   func queueMediaCapture(_ url: URL, owner expectedOwner: WorkspaceIdentity, mime: String, id: UUID, createdAt: String, timezone: String,
     text: String = "", transcriptProvider: String? = nil, recordingID: UUID? = nil, videoDiaryID: UUID? = nil,
-    transcribe: Bool = false, duration: Double? = nil, undoWindow: TimeInterval? = nil,
+    transcribe: Bool? = nil, duration: Double? = nil, undoWindow: TimeInterval? = nil,
     recoveredCapture: QueuedCapture? = nil, recoveredBody: Data? = nil) async -> Bool {
     guard let owner = state?.identity, owner == expectedOwner else { return false }
     if pending.contains(where: { $0.id == id }) || records.contains(where: { $0.id == id.uuidString.lowercased() }) { return true }
@@ -1701,6 +1738,8 @@ private struct SavedVoiceTextKey: Hashable {
     defer { if !pending.contains(where: { $0.id == id }) { committingCaptures.remove(id) } }
     let stamp = generation
     let feedbackChoice = aiAfterCapture && aiProcessingAllowed
+    let autoTranscribe = recordingID != nil && transcribeNewVoice && canQueueVoiceTranscription
+    let transcribeChoice = transcribe ?? autoTranscribe
     do {
       var media = try await chatFiles.stage(url, owner: owner, mime: mime, createdAt: createdAt, timezone: timezone)
       guard stamp == generation, state?.identity == owner, !Task.isCancelled else {
@@ -1708,7 +1747,7 @@ private struct SavedVoiceTextKey: Hashable {
       }
       media.recordingID = recordingID
       media.videoDiaryID = videoDiaryID
-      media.transcribeOnSend = recoveredCapture == nil && transcribe
+      media.transcribeOnSend = recoveredCapture == nil && media.kind == "audio" && transcribeChoice
       media.durationSeconds = duration
       var capture = recoveredCapture ?? QueuedCapture(id: id, text: text, createdAt: createdAt,
         kind: media.kind, transcriptProvider: transcriptProvider,
@@ -2142,6 +2181,7 @@ private struct SavedVoiceTextKey: Hashable {
         if let deadline = capture.notBefore, Date() < deadline { break }
         deliveryFailures[capture.id] = nil
         do {
+          var sharedVoiceAdmission = false
           if var media = capture.localMedia {
             guard let owner = state?.identity, media.owner == owner else { throw ChatMediaError.wrongOwner }
             if capture.asset == nil {
@@ -2162,12 +2202,18 @@ private struct SavedVoiceTextKey: Hashable {
               try? await chatFiles.retainRecordPhoto(media, owner: owner)
               guard stamp == generation else { return }
             }
-            if media.transcribeOnSend == true, capture.frozenBody == nil, config == nil {
-              await discoverConfiguration()
-              guard stamp == generation else { return }
-              guard config != nil else { throw WorkspaceError.server("The recording is saved here. Try syncing again to finish transcription.") }
+            if media.transcribeOnSend == true {
+              if config == nil, state?.lastVerifiedSharedVoiceJobs != true {
+                await discoverConfiguration()
+                guard stamp == generation else { return }
+              }
+              sharedVoiceAdmission = config.map { $0.capabilities.voiceJobs == true }
+                ?? (state?.lastVerifiedSharedVoiceJobs == true)
+              if capture.frozenBody == nil, config == nil, !sharedVoiceAdmission {
+                throw WorkspaceError.server("The recording is saved here. Try syncing again to finish transcription.")
+              }
             }
-            if media.transcribeOnSend == true, capture.frozenBody == nil, config?.capabilities.voiceJobs != true {
+            if media.transcribeOnSend == true, capture.frozenBody == nil, !sharedVoiceAdmission {
               // Checkpoint the uploaded original before any provider request.
               try await checkpointUploadedCapture(capture)
               guard stamp == generation else { return }
@@ -2220,7 +2266,7 @@ private struct SavedVoiceTextKey: Hashable {
           guard let acknowledgedIndex = state?.pending.items.firstIndex(where: { $0.id == capture.id }) else { throw CancellationError() }
           capture.textRevisions = state?.pending.items[acknowledgedIndex].textRevisions
           guard capture.textRevisions?.last?.id == completed.lastRevision else { continue }
-          if capture.localMedia?.transcribeOnSend == true, config?.capabilities.voiceJobs == true {
+          if sharedVoiceAdmission {
             guard let selectedAssetID = capture.asset?.id else { throw WorkspaceError.invalidResponse }
             enqueueVoiceAdmission(savedRecord, assetID: selectedAssetID, id: capture.localMedia!.id)
             if capture.askFeedback == true, savedRecord.text.isEmpty {
@@ -2635,8 +2681,13 @@ private struct SavedVoiceTextKey: Hashable {
           if generation == stamp, state?.identity == owner { state?.pendingTranscriptions?.append(obligation) }
           throw error
         }
-      } catch let error as ServiceRequestError where [400, 404, 409, 415, 422].contains(error.status) {
+      } catch let error as ServiceRequestError where [400, 404, 409, 415, 422].contains(error.status) ||
+        (error.status == 403 && error.code == "voice_consent_required") {
         guard generation == stamp, state?.identity == owner else { throw CancellationError() }
+        if error.code == "voice_consent_required" {
+          state?.lastVerifiedVoiceTranscriptionAvailability = false
+          if processingPrivacy?.userId == owner.userID { processingPrivacy = nil }
+        }
         state?.pendingVoiceFeedback?.removeAll { $0.recordID == obligation.recordID && $0.expectedVersion == obligation.expectedVersion }
         if let index = state?.pendingTranscriptions?.firstIndex(where: { $0.id == obligation.id }) {
           state?.pendingTranscriptions?[index].blocked = true
@@ -2644,7 +2695,9 @@ private struct SavedVoiceTextKey: Hashable {
         }
         // A changed/deleted source is a terminal admission failure. It cannot
         // be retried against the edited version without a fresh user action.
-        detailError = "The original changed. Review it before transcribing again."
+        detailError = error.code == "voice_consent_required"
+          ? "Audio saved. Review transcription permission before trying again."
+          : "The original changed. Review it before transcribing again."
       }
     }
   }

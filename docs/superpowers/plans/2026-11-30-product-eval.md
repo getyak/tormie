@@ -48,4 +48,52 @@ offline capture checks, the optimized Simulator UI case with interrupted API
 connections, repository checks, and all 24 service HTTP tests. The Simulator
 case observed the original and edited versions under the same record ID after
 reconnection. Product QA sign-in against the registered old service returned a
-connection error; account-backed acceptance is pending.
+connection error. Command-line probes of the production login routes returned
+HTTP 403 with no application request identifier. The ordinary production Web
+form accepted the designated test account, and a fresh browser session read
+returned the matching email and a canonical UUID. No production records or
+audio-processing settings were changed. The native production path and
+account-backed scenario acceptance are pending.
+
+## Case 2 implementation
+
+- [x] Reproduce the loss of automatic transcription intent after a cold offline start.
+- [x] Remember the last verified voice availability for the current origin and account. Keep original-only and recovered recordings independent of that preference.
+- [x] Persist a new recording and its transcription intent before delivery. Keep the original cloud save independent of a temporarily unavailable configuration endpoint when shared jobs were verified.
+- [x] Check automatic reconnect, original byte digests, one shared job, and preservation of originals after consent revocation.
+- [x] Verify the shared waveform and completed job presentation in the optimized Simulator.
+- [x] Verify actual offline playback, original bytes, and reconnect from the normal Notes recording entry in the optimized Simulator.
+
+The changed production outbox passed the 102-check shared voice suite and all
+136 offline capture checks. The optimized `voice-offline-final` run compiled
+and passed the shared waveform and job case. The recovered audio card's Play
+button passed its existence, enabled, and hit-testing checks. The recovery
+test stopped before tapping Play because the card had yet to load a duration.
+The isolated Simulator container retained a byte-identical copy of the
+six-second WAV fixture after the failure.
+The corrected `voice-offline-playback` run passed one test with zero failures
+and zero skips. It taps Play and then requires the player's playback
+position to advance while disconnected. It downloads the synced original
+for a byte-for-byte comparison with the local fixture and checks that the
+recovered draft has no transcription job. The same UI case now
+starts a fresh recording from the normal Notes button after a cold offline
+launch, confirms the saved transcription choice, reopens and plays the queued
+card, then requires automatic sync and transcription on that same record with
+one provider admission, a completed job referencing the same audio asset, and
+unchanged M4A bytes. Only the microphone input is
+substituted by generated audio and the upstream transcription provider is
+mocked. XCTest type-checking, Swift parsing, and whitespace checks passed for
+the strengthened assertions and generated recorder source. A host-side probe
+of the same fixture generator produced a 6.144-second, 16 kHz mono AAC file
+recognized by FFprobe and a byte-identical copy. The targeted service
+voice suites passed 35 checks with zero skips, including real local FFmpeg
+conversion of synthetic M4A and WebM before a mocked Doubao response. The 21
+legacy voice-flow host checks also passed. They cover retained intent with
+unknown capabilities, lost record and message acknowledgements, authenticated
+original playback bytes, and preserving the original on transcription failure.
+Playback and provider fixtures use synthetic audio.
+
+The result bundle, voice waveform test details, service and host logs, and
+checksums are retained at
+`/Volumes/DataSSD/BuildArtifacts/managed/ai-test-tormie-product-02-native.zt14m_uc`.
+The encrypted evidence volume returned ENOSPC when creating the task folder.

@@ -325,7 +325,8 @@ struct LiveVoiceSheet: View {
           if capture.recording || capture.starting {
             VoiceRecordingModule(capture: capture, store: store, cancelArmed: false, holding: false,
               locked: true, maximumHeight: max(140, recordingViewport - 48),
-              finish: finishRecording, cancel: { recordingTask?.cancel(); capture.cancel(); dismiss() })
+              finish: finishRecording, cancel: { recordingTask?.cancel(); capture.cancel(); dismiss() },
+              allowAuthorizedOfflineTranscription: true)
           } else {
             TormieCompanion(state: .idle, size: 44, animated: false)
               .frame(maxWidth: .infinity).padding(.top, 24)
@@ -337,7 +338,7 @@ struct LiveVoiceSheet: View {
               Label("Start recording", systemImage: "mic.fill").frame(maxWidth: .infinity, minHeight: 52)
             }.buttonStyle(.borderedProminent).disabled(saving)
             LiveCaptionPreview(capture: capture)
-            VoiceTranscriptionChoice(store: store)
+            VoiceTranscriptionChoice(store: store, allowAuthorizedOffline: true)
           }
           if !capture.recording, !capture.drafts.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
@@ -436,7 +437,7 @@ struct LiveVoiceSheet: View {
       let id = capture.selectedID
       await capture.finish()
       saving = false
-      if capture.selectedID == id { await queueCompleted(transcribe: store.canTranscribeVoice && store.transcribeNewVoice) }
+      if capture.selectedID == id { await queueCompleted() }
     }
   }
   private var completedRecording: some View {
@@ -478,7 +479,7 @@ struct LiveVoiceSheet: View {
       }
     }.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 24)
   }
-  private func queueCompleted(transcribe: Bool = false) async {
+  private func queueCompleted(transcribe: Bool? = nil) async {
     guard let draft = capture.selected, let url = capture.savedURL, !saving else { return }
     saving = true
     defer { saving = false }
@@ -495,7 +496,7 @@ struct LiveVoiceSheet: View {
   }
   private func saveOriginal(_ draft: AudioDraft, url _: URL) async {
     guard capture.selected?.id == draft.id else { return }
-    await queueCompleted()
+    await queueCompleted(transcribe: false)
   }
 
 }

@@ -394,6 +394,10 @@ struct CachedWorkspace: Codable, Sendable {
   var sentReplyStatuses: [String: SentReplyStatus]? = nil
   var pending = CaptureOutbox()
   var pendingTranscriptions: [QueuedVoiceTranscription]? = nil
+  // Lets already-enabled recording intent survive offline startup. Service
+  // permission remains authoritative when the durable job reaches the backend.
+  var lastVerifiedVoiceTranscriptionAvailability: Bool? = nil
+  var lastVerifiedSharedVoiceJobs: Bool? = nil
   var pendingVoiceFeedback: [QueuedVoiceFeedback]? = nil
   var pendingMessages: [QueuedMessage] = []
   var mediaDrafts: [QueuedCapture]? = nil
