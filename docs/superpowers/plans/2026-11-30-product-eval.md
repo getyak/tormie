@@ -127,4 +127,44 @@ list confirmed the device was shut down.
 The evidence is retained at
 `/Volumes/DataSSD/BuildArtifacts/managed/ai-test-tormie-product-03-native.u7rxsdkv`.
 The raw result bundle exceeded the available space on the encrypted evidence
-volume.
+volume in use when the test ran. The passing result bundles, targeted logs,
+and checksums for cases 1 through 3 have since been copied and verified on
+`/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-01-03-20261130`.
+
+## Case 4 implementation
+
+- [x] Allow the disposable service to disconnect iOS and iPadOS transport independently of already-open desktop readers.
+- [x] Drive ten mixed original captures on iOS while the Web and macOS Notes readers remain signed in.
+- [x] Reconnect iOS and verify that both desktop readers receive all ten cards automatically with matching original bytes, text, tags, and timestamps.
+
+Authenticated reads against the disposable service passed all four transport
+state assertions. Mobile-only disconnection left both desktop read paths
+reachable, global disconnection retained the earlier fixture behavior, and
+reconnection restored all paths. The 25 desktop feed unit tests and the Mac
+original-byte HTTP test passed. The synchronized ten-card desktop UI run
+uses the normal iOS writing, photo, and recording controls, with generated
+camera-roll files and microphone input. It waits for both desktop Notes
+views to open before interrupting the mobile transport. Expected IDs,
+metadata, and checksums come from the iOS outbox checkpoint after durable
+save. Both desktop readers must observe the same IDs arriving automatically
+and validate their rendered contents and original bytes. The desktop probe
+uses the account host and shared Notes UI in WebKit for the Mac path. The
+installed AppKit window has a separate acceptance boundary.
+
+The first complete iOS attempt produced four text, three image, and three
+voice captures. Both readers received the cards, and the Mac image preview
+returned 404 while an original was absent from the device cache. Saved photo
+requests now carry their note ID, and pin the exact version on services that
+advertise exact version reads. The proxy can verify the note and its attachment
+at the service while the device cache catches up. Existing ownership and
+generation checks still apply. Older services use the current record check.
+
+The optimized `product04-final` run passed one test with zero failures and
+zero skips. The ten records were absent from both open desktops and the
+account service while iOS was disconnected. After reconnection, both pages
+displayed ten matching cards without navigation or a second login. The test
+verified rendered text, tags, timestamps, settled image previews and audio
+controls, then checked original byte lengths and SHA-256s through each desktop
+account route. Thirty Mac media and desktop feed tests also passed.
+The result, validated outbox manifest, reader checkpoints and checksums are
+archived at `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-04-20261130`.

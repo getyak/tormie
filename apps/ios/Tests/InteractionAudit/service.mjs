@@ -9,22 +9,27 @@ const { Store } = await import(pathToFileURL(join(repo, 'server/store.mjs')));
 const { configuration } = await import(pathToFileURL(join(repo, 'server/config.mjs')));
 const { createApplication } = await import(pathToFileURL(join(repo, 'server/http.mjs')));
 const { grantSyntheticProcessing } = await import(pathToFileURL(join(repo, 'tests/helpers/privacy.mjs')));
+const product04 = process.env.TORMIE_QA_PRODUCT04 === '1';
+const seedRecordCount = process.env.TORMIE_QA_PRODUCT04_ONLY === '1' ? 24 : 5000;
+const webPreview = product04
+  ? (await import(pathToFileURL(join(repo, 'scripts/serve.mjs')))).createPreviewServer() : null;
 const config = configuration({ TORMIE_DATA_DIR: root + '/synthetic-db-' + process.pid, TORMIE_AI_PROVIDER: 'deepseek', DEEPSEEK_API_KEY: 'synthetic-qa-only', DEEPSEEK_MODEL: 'synthetic' });
 config.voice.provider = 'doubao'; config.voice.doubao.app_id = 'synthetic-only'; config.voice.doubao.access_token = 'synthetic-only';
 config.voice.ffmpeg_path = process.env.TORMIE_FFMPEG_PATH || '/opt/homebrew/bin/ffmpeg';
 const store = new Store(config.directory);
-const user = store.createUser('synthetic-get366@example.invalid', randomBytes(24).toString('hex'), true);
+const fixturePassword = randomBytes(24).toString('hex');
+const user = store.createUser('synthetic-get366@example.invalid', fixturePassword, true);
 const fixtures = [];
 let groundingSource;
 store.transaction(() => {
-  for (let i = 4999; i >= 0; i--) {
+  for (let i = seedRecordCount - 1; i >= 0; i--) {
     const text = i === 0 ? 'SYNTHETIC GET-366 LONG FIRST. ' + 'A calm place to keep an original thought. '.repeat(65)
       : i === 1 ? 'SYNTHETIC GET-366 UNICODE. ' + '测试文字 🌿 👨‍👩‍👧‍👦 日本語 العربية é. '.repeat(55) + '\n\n\n'
       : i === 2 ? 'SYNTHETIC GET-366 SHORT.'
       : i === 3 ? 'SYNTHETIC GET-366 HUGE. ' + 'Long text layout stays deliberate. '.repeat(3500)
       : `SYNTHETIC GET-366 record ${i}. ` + 'Keep the original, keep the context. '.repeat(i % 9 === 0 ? 30 : 2);
     const record = store.insertRecord(user.id, { id: randomUUID(), text, kind: 'text', captured_at: new Date(Date.now() - i * 60000).toISOString(), meta: { source: 'ios', source_id: 'synthetic-get366-' + i } });
-    if (i === 4999) groundingSource = { record_id: record.id, version: record.version };
+    if (i === seedRecordCount - 1) groundingSource = { record_id: record.id, version: record.version };
     if (i < 4) fixtures.push({ index: i, id: record.id });
   }
   for (let i = 0; i < 100; i++) store.insertMessage(user.id, { text: `SYNTHETIC GET-366 MESSAGE ${i}. ` + 'This is a generated conversation for viewport checks. '.repeat(i % 3 === 0 ? 4 : 1) }, i % 2 === 0 ? 'user' : 'assistant');
@@ -64,6 +69,7 @@ let spaceQAAgent;
 let setupBaseline;
 let captureGate = false;
 let captureOffline = false;
+let captureOfflineIOSOnly = false;
 let captureTexts = [];
 let heldCaptures = [];
 let providerRequests = 0, setupProviderRequests = 0;
@@ -186,6 +192,7 @@ const server = createServer(async (req, res) => {
       const value = JSON.parse(body);
       captureGate = value.hold === true;
       captureOffline = value.offline === true;
+      captureOfflineIOSOnly = value.iosOnly === true;
       if (Array.isArray(value.texts)) captureTexts = value.texts.filter(text => typeof text === 'string' && text.startsWith('SYNTHETIC ')).slice(0, 2);
       if (!captureGate) releaseCaptures();
     }
@@ -298,9 +305,13 @@ const server = createServer(async (req, res) => {
   if (req.url.startsWith('/api/v1/assets/' + voiceAssetID + '/waveform')) voiceWaveformRequests++;
   if (req.url === '/api/v1/assets/' + voiceAssetID && req.headers.range) voiceRangeRequests++;
   const isTextCapture = req.method === 'POST' && ['/api/v1/records', '/api/v1/library/captures'].includes(req.url);
-  if (captureOffline && req.url.startsWith('/api/v1/')) { req.socket.destroy(); return; }
+  const client = req.headers['x-tormie-client'];
+  if (captureOffline && req.url.startsWith('/api/v1/') && (!captureOfflineIOSOnly || client === 'ios' || client === 'ipados')) {
+    req.socket.destroy(); return;
+  }
   if (captureGate && isTextCapture) await new Promise(resolve => heldCaptures.push(resolve));
   if (delay && req.url.includes('/sync')) await new Promise(resolve => setTimeout(resolve, delay));
+  if (webPreview && !req.url.startsWith('/api/v1/')) { webPreview.emit('request', req, res); return; }
   await app.handle(req, res);
 });
 server.listen(0, '127.0.0.1', () => {
@@ -318,8 +329,11 @@ server.listen(0, '127.0.0.1', () => {
     sources: [groundingSource],
   });
   writeFileSync(root + '/synthetic-auth.json', JSON.stringify({ user, access_token: session.token, expires_at: session.expires_at }), { mode: 0o600 });
-  writeFileSync(root + '/synthetic-config.json', JSON.stringify({ origin, fixtures, records: 5001, messages: 100, voice_record: voiceRecord.id, conversation_id: shared.id, grounding_source: store.validateSources(user.id, context.sources)[0] }));
-  console.log(JSON.stringify({ origin, records: 5001, messages: 100, synthetic: true }));
+  if (product04) {
+    writeFileSync(root + '/product04-sign-in.json', JSON.stringify({ email: user.email, password: fixturePassword }), { mode: 0o600 });
+  }
+  writeFileSync(root + '/synthetic-config.json', JSON.stringify({ origin, fixtures, records: seedRecordCount + 1, messages: 100, voice_record: voiceRecord.id, conversation_id: shared.id, grounding_source: store.validateSources(user.id, context.sources)[0] }));
+  console.log(JSON.stringify({ origin, records: seedRecordCount + 1, messages: 100, synthetic: true }));
 });
 const stop = () => { captureGate = false; voiceGate = false; releaseVoice(); releaseCaptures(); releasePhotos(); server.close(async () => { await app.close(); process.exit(0); }); };
 process.once('SIGINT', stop); process.once('SIGTERM', stop);

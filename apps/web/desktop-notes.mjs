@@ -62,7 +62,7 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
   name.textContent=filename;
   position.textContent=photos.length>1?`${index+1} of ${photos.length}`:'';
   previous.hidden=next.hidden=photos.length===1;
-  const original=host.assetURL(asset);
+  const original=host.assetURL(asset,selection.note);
   const preview=photoPreview(host,asset,original,1600);
   const photo=document.createElement('img');
   photo.alt=filename;
@@ -375,7 +375,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   const assets=editing?inline.visibleAssets(note):note.assets||[];
   const canRemove=editing&&!note.pendingSync&&host.editMedia?.canRemoveImages?.();
   return assets.filter(asset=>!String(asset.mime_type||'').startsWith('audio/')).map(asset=>{
-   const original=host.assetURL(asset),preview=host.capabilities?.()?.image_previews&&supportsImagePreview(asset.mime_type)?imagePreviewURL(original):null,url=esc(preview||original);
+   const original=host.assetURL(asset,note),preview=host.capabilities?.()?.image_previews&&supportsImagePreview(asset.mime_type)?imagePreviewURL(original):null,url=esc(preview||original);
    if(!String(asset.mime_type||'').startsWith('image/'))return `<button type="button" data-desktop-original="${esc(note.id)}" class="original-file">${icon('file',16)}${esc(asset.filename||'Original attachment')}</button>`;
    const name=esc(asset.filename||'Original image');
    const image=`<button type="button" data-desktop-original="${esc(note.id)}" class="desktop-original-image"><img loading="lazy" decoding="async" ${preview?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${url} 960w" sizes="(max-width: 760px) 90vw, 600px"`:""} src="${url}" alt="${name}"></button>`;
@@ -402,7 +402,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   const visibleCount=Math.min(photoLimit,photos.length);
   const columns=visibleCount===1?1:visibleCount===2||visibleCount===4?2:3;
   const tiles=photos.slice(0,photoLimit).map(({asset,key},index)=>{
-   const original=host.assetURL(asset),filename=asset.filename||'Original image';
+   const original=host.assetURL(asset,note),filename=asset.filename||'Original image';
    const preview=photoPreview(host,asset,original,columns===1?960:480);
    const source=preview||original,recovery=thumbnailRecovery.get(source);
    const responsive=preview&&columns===1&&!recovery?.src

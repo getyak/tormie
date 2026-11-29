@@ -23,6 +23,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[3]
 GUARD = pathlib.Path.home() / '.local/bin/dev-ios-session'
 QA_BUNDLE = os.environ.get('TORMIE_QA_BUNDLE', 'com.tormie.qa.get366')
+PRODUCT04_TEST = 'testPRODUCT04CrossClientSync'
 if not QA_BUNDLE.startswith('com.tormie.qa.') or not QA_BUNDLE.replace('.', '').isalnum():
     raise SystemExit('Use an isolated com.tormie.qa.* bundle identifier.')
 
@@ -45,7 +46,7 @@ def validate_selected_tests(selected):
 
 def validate_test_summary(data, selected):
     methods = set(re.findall(r'^\s*func\s+(test\w+)\s*\(', (HERE / 'UITests.swift').read_text(), re.MULTILINE))
-    expected = len(set(selected)) if selected else len(methods)
+    expected = len(set(selected)) if selected else len(methods - {PRODUCT04_TEST})
     allowed_skips = 0 if selected else 4  # Existing optional real-provider checks only.
     passed = data.get('passedTests', 0)
     skipped = data.get('skippedTests', 0)
@@ -177,7 +178,7 @@ def prepare(root, revision, phase):
     }""", 1)
         if name == 'LiveSheets.swift':
             # Feed the generated photo to the same staging path as Files/Photos.
-            text = text.replace('if startWithPhotos {\n', """if ProcessInfo.processInfo.environment["TORMIE_QA_IMPORT_PHOTO"] == "1",
+            text = text.replace('if startWithPhotos {\n', """if (ProcessInfo.processInfo.environment["TORMIE_QA_IMPORT_PHOTO"] == "1" || QAMetrics.product04PhotoImport),
           stagedAttachment == nil {
           await attach(URL(fileURLWithPath: QAMetrics.root + "/synthetic-image.png"))
           await attach(URL(fileURLWithPath: QAMetrics.root + "/synthetic-portrait.png"))
@@ -266,6 +267,10 @@ def prepare(root, revision, phase):
                 'case .cancelled, .failed:\n      QAMetrics.mark("waveform-cancelled")\n      pendingPosition')
 
         if name == 'WorkspaceStore.swift':
+            checkpoint = 'try await cache.save(state, revision: diskRevision)\n'
+            if text.count(checkpoint) != 1:
+                raise RuntimeError('Expected a single durable workspace checkpoint for Product Eval instrumentation.')
+            text = text.replace(checkpoint, checkpoint + '      QAMetrics.saveProduct04Outbox(state.pending.items)\n', 1)
             # Count each reference invocation in the generated QA client only.
             # Log identity/version, never the record's original text or draft.
             reference_entry = ('func referenceRecord(_ record: ServiceRecord) {\n'
@@ -393,16 +398,21 @@ def run(args):
         raise RuntimeError('Synthetic voice checks require FFmpeg. Install it or set TORMIE_FFMPEG_PATH to its absolute path.')
     config_path = root / 'synthetic-config.json'
     if config_path.exists(): config_path.rename(root / f'synthetic-config-before-{args.phase}-{time.time_ns()}.json')
+    product04 = PRODUCT04_TEST in args.only
     # Every child is registered immediately, before the next operation can fail.
     # ExitStack keeps its log open until cleanup has reaped that exact process.
     with contextlib.ExitStack() as cleanup:
+        if product04:
+            cleanup.callback((root / 'product04-sign-in.json').unlink, missing_ok=True)
         server_log = cleanup.enter_context(open(root / f'service-{args.phase}.log', 'x'))
         server = subprocess.Popen(
             ['node', str(HERE / 'service.mjs'), str(REPO), str(root)], cwd=REPO,
-            env={**os.environ, 'TORMIE_FFMPEG_PATH': ffmpeg}, stdout=server_log, stderr=subprocess.STDOUT,
+            env={**os.environ, 'TORMIE_FFMPEG_PATH': ffmpeg, 'TORMIE_QA_PRODUCT04': '1' if product04 else '0',
+                 'TORMIE_QA_PRODUCT04_ONLY': '1' if args.only == [PRODUCT04_TEST] else '0'},
+            stdout=server_log, stderr=subprocess.STDOUT,
         )
         cleanup.callback(finish_process, server, timeout=0, interrupt=True)
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + (60 if product04 else 15)
         while not config_path.exists():
             if server.poll() is not None or time.monotonic() > deadline: raise RuntimeError('Synthetic service did not become ready; inspect its scoped log.')
             time.sleep(0.1)
@@ -418,16 +428,32 @@ def run(args):
         with (root / f'metadata-{args.phase}.json').open('x') as metadata_file:
             json.dump(metadata, metadata_file, indent=2)
         base = ['-project', root / 'InteractionQA.xcodeproj', '-scheme', 'InteractionQA', '-configuration', 'Release', '-destination', 'id=' + args.device, '-derivedDataPath', root / 'DerivedData', 'CODE_SIGNING_ALLOWED=NO', 'ONLY_ACTIVE_ARCH=YES']
+        separate_native_session = not args.inside_session
+        build_gate = ([GUARD.with_name('dev-heavy-run'), 'run', '--project', 'tormie', '--kind', 'xcode',
+                       '--task', args.phase, '--'] if separate_native_session else [])
         with open(root / f'build-{args.phase}.log', 'x') as log:
-            command(['/usr/bin/xcodebuild', 'build-for-testing', *base, '-jobs', str(jobs)], stdout=log, stderr=subprocess.STDOUT)
+            command([*build_gate, '/usr/bin/xcodebuild', 'build-for-testing', *base, '-jobs', str(jobs)], stdout=log, stderr=subprocess.STDOUT)
         command(['codesign', '--force', '--sign', '-', root / 'DerivedData/Build/Products/Release-iphonesimulator/InteractionQA.app'])
-        if getattr(args, 'fresh_app', False):
+        if args.fresh_app and not separate_native_session:
             # This exact invocation's isolated QA app only; never erase a device.
             subprocess.run(['xcrun', 'simctl', 'uninstall', args.device, QA_BUNDLE], check=True)
         # Replace only this harness's runner so XCTest cannot reuse a loaded
         # test bundle from an earlier source/phase. The QA app/cache is retained.
-        subprocess.run(['xcrun', 'simctl', 'terminate', args.device, QA_BUNDLE + '.tests.xctrunner'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        subprocess.run(['xcrun', 'simctl', 'uninstall', args.device, QA_BUNDLE + '.tests.xctrunner'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not separate_native_session:
+            subprocess.run(['xcrun', 'simctl', 'terminate', args.device, QA_BUNDLE + '.tests.xctrunner'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(['xcrun', 'simctl', 'uninstall', args.device, QA_BUNDLE + '.tests.xctrunner'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        readers = None
+        if product04:
+            readers_log = cleanup.enter_context(open(root / f'desktop-{args.phase}.log', 'x'))
+            readers = subprocess.Popen(['node', str(HERE / 'product04-desktop.mjs'), str(root), args.phase],
+                cwd=REPO, stdout=readers_log, stderr=subprocess.STDOUT)
+            cleanup.callback(finish_process, readers, timeout=10, interrupt=True)
+            ready = root / f'product04-{args.phase}-desktop-ready.json'
+            deadline = time.monotonic() + 65
+            while not ready.exists():
+                if readers.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError(f'Case 4 desktop readers did not become ready. See desktop-{args.phase}.log.')
+                time.sleep(0.15)
         video = None
         if getattr(args, 'record_video', False):
             video_log = cleanup.enter_context(open(root / f'video-{args.phase}.log', 'x'))
@@ -436,8 +462,24 @@ def run(args):
         diagnostics = args.trace or args.cpu_sample
         previous_pid = current_qa_pid(args.device) if diagnostics else None
         selected = ['-only-testing:InteractionQATests/InteractionQATests/' + name for name in args.only]
+        if not args.only:
+            selected.append('-skip-testing:InteractionQATests/InteractionQATests/' + PRODUCT04_TEST)
         log = cleanup.enter_context(open(root / f'ui-{args.phase}.log', 'x'))
-        test = subprocess.Popen([str(x) for x in ['/usr/bin/xcodebuild', 'test-without-building', *base, '-parallel-testing-enabled', 'NO', '-resultBundlePath', root / f'{args.phase}.xcresult', *selected]], stdout=log, stderr=subprocess.STDOUT)
+        test_arguments = ['/usr/bin/xcodebuild', 'test-without-building', *base, '-parallel-testing-enabled', 'NO',
+                          '-resultBundlePath', root / f'{args.phase}.xcresult', *selected]
+        if separate_native_session:
+            # The desktop readers must open their account before the simulator
+            # session starts. Run only native steps inside the device lease.
+            prepare_runner = '''
+device=$1; bundle=$2; fresh=$3; shift 3
+if [ "$fresh" = yes ]; then xcrun simctl uninstall "$device" "$bundle" || exit "$?"; fi
+xcrun simctl terminate "$device" "$bundle.tests.xctrunner" >/dev/null 2>&1
+xcrun simctl uninstall "$device" "$bundle.tests.xctrunner" >/dev/null 2>&1
+exec "$@"
+'''
+            test_arguments = [GUARD, 'run', '--udid', args.device, '--timeout', '2400', '--', '/bin/sh', '-c', prepare_runner,
+                              'case04-native-test', args.device, QA_BUNDLE, 'yes' if args.fresh_app else 'no', *test_arguments]
+        test = subprocess.Popen([str(argument) for argument in test_arguments], stdout=log, stderr=subprocess.STDOUT)
         cleanup.callback(finish_process, test, timeout=0, interrupt=True)
         trace = sampler = None
         if diagnostics:
@@ -460,6 +502,8 @@ def run(args):
             finish_process(trace, timeout=15, interrupt=True)
             print(json.dumps({'trace_exit_code': trace.returncode, 'trace_log': str(root / f'trace-{args.phase}.log'), 'trace_requires_inspection': True}))
         if result: raise subprocess.CalledProcessError(result, test.args)
+        if readers is not None and readers.wait(timeout=20):
+            raise RuntimeError(f'Case 4 desktop readers failed. See desktop-{args.phase}.log.')
         summary = json.loads(subprocess.check_output(['xcrun', 'xcresulttool', 'get', 'test-results', 'summary',
             '--path', str(root / f'{args.phase}.xcresult'), '--format', 'json']))
         (root / f'{args.phase}-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
@@ -486,7 +530,8 @@ if __name__ == '__main__':
     validate_selected_tests(options.only)
     if not options.phase.replace('-', '').isalnum(): parser.error('phase must contain only letters, numbers and hyphens')
     if not options.device: options.device = subprocess.check_output([str(GUARD), 'select', '--profile', 'primary']).decode().strip()
-    if not options.inside_session:
+    split_desktop_case = PRODUCT04_TEST in options.only and not (options.trace or options.record_video or options.cpu_sample)
+    if not options.inside_session and not split_desktop_case:
         forwarded = sys.argv[1:]
         if '--device' not in forwarded: forwarded += ['--device', options.device]
         sys.exit(subprocess.call([str(GUARD), 'run', '--udid', options.device, '--timeout', '2400', '--', sys.executable, str(pathlib.Path(__file__).resolve()), *forwarded, '--inside-session'], cwd=REPO))

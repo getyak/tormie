@@ -8,6 +8,23 @@ import AVFoundation
   static var chatVoiceStandIn: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_CHAT_VOICE"] == "1" }
   static var offlineVoiceStandIn: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_OFFLINE_RECORDER"] == "1" }
   static var chatVoiceAttempt: UUID?
+  static var product04PhotoImport: Bool {
+    ProcessInfo.processInfo.environment["TORMIE_QA_PRODUCT04"] == "1"
+      && FileManager.default.fileExists(atPath: root + "/product04-__AUDIT_PHASE__-import")
+  }
+
+  static func saveProduct04Outbox(_ pending: [QueuedCapture]) {
+    guard ProcessInfo.processInfo.environment["TORMIE_QA_PRODUCT04"] == "1", !pending.isEmpty else { return }
+    let captures = pending.map { capture -> [String: Any] in
+      let record = capture.localRecord
+      return ["id": record.id, "kind": record.kind, "text": record.text,
+        "captured_at": record.capturedAt, "timezone": capture.timezone ?? TimeZone.current.identifier,
+        "tags": Set(RecordTags.spans(record.text).map(\.tag)).sorted(),
+        "assets": capture.recordOriginals.map { ["sha256": $0.sha256, "mime_type": $0.mime, "size_bytes": $0.size] }]
+    }
+    guard let bytes = try? JSONSerialization.data(withJSONObject: captures, options: [.sortedKeys]) else { return }
+    try? bytes.write(to: URL(fileURLWithPath: root + "/product04-__AUDIT_PHASE__-outbox.json"), options: .atomic)
+  }
 
   // Substitute only the microphone source. The product owns the recording
   // manifest, durable capture, playback, upload, and transcription admission.

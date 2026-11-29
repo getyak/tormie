@@ -248,7 +248,7 @@ import XCTest
     // A failed delayed-update assertion must not leave later cases offline/slow.
     control("reset-controls", [:])
   }
-  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: Bool = false, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false) {
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: Bool = false, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, product04: Bool = false) {
     print("Audit harness phase: \(phase)")
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
     app.launchEnvironment["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] = resetCaptureShortcuts ? "1" : "0"
@@ -257,6 +257,7 @@ import XCTest
     app.launchEnvironment["TORMIE_QA_SYSTEM_SHARE_ID"] = systemShareID
     app.launchEnvironment["TORMIE_QA_SCREENSHOT_EVENT"] = screenshotEvent ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_OFFLINE_RECORDER"] = offlineRecorder ? "1" : "0"
+    app.launchEnvironment["TORMIE_QA_PRODUCT04"] = product04 ? "1" : "0"
     app.launch()
     if voice { XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 20)) }
     else {
@@ -2967,6 +2968,72 @@ import XCTest
     restore.tap(); app.buttons["Done"].tap()
     XCTAssertTrue(write.waitForExistence(timeout: 8))
   }
+  func testPRODUCT04CrossClientSync() async throws {
+    let prefix = root + "/product04-" + phase + "-"
+    let files = FileManager.default
+    func waitForFile(_ name: String, timeout: TimeInterval) async {
+      let present = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in files.fileExists(atPath: prefix + name) }, object: nil)
+      await fulfillment(of: [present], timeout: timeout)
+    }
+    func readOutbox() throws -> [[String: Any]] {
+      let bytes = try Data(contentsOf: URL(fileURLWithPath: prefix + "outbox.json"))
+      return try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [[String: Any]])
+    }
+    func waitForCount(_ count: Int) async {
+      let saved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in (try? readOutbox().count) == count }, object: nil)
+      await fulfillment(of: [saved], timeout: 10)
+    }
+
+    await waitForFile("desktop-ready.json", timeout: 40)
+    try Data().write(to: URL(fileURLWithPath: prefix + "native-start.json"), options: .atomic)
+    launch(resetCaptureShortcuts: true, offlineRecorder: true, product04: true)
+    control("capture-gate", ["offline": true, "iosOnly": true])
+    defer { control("capture-gate", ["offline": false]); try? files.removeItem(atPath: prefix + "import") }
+
+    let writer = app.textViews["record-draft"]
+    for number in 1...7 {
+      if number == 5 { try Data().write(to: URL(fileURLWithPath: prefix + "import"), options: .atomic) }
+      app.buttons["capture-shortcut-write"].tap()
+      XCTAssertTrue(writer.waitForExistence(timeout: 8))
+      if number >= 5 {
+        XCTAssertTrue(app.descendants(matching: .any)["record-attached-photo-2"].firstMatch.waitForExistence(timeout: 8))
+      }
+      writer.tap()
+      writer.typeText("SYNTHETIC PRODUCT-04 note \(number) #product04")
+      app.buttons["record-save"].tap()
+      XCTAssertTrue(writer.waitForNonExistence(timeout: 8))
+      await waitForCount(number)
+    }
+
+    let finish = app.buttons["capture-voice-finish"]
+    let choice = app.descendants(matching: .any)["voice-transcribe-choice"].firstMatch
+    let ready = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
+    for number in 8...10 {
+      app.buttons["capture-direct-voice"].tap()
+      await fulfillment(of: [XCTNSPredicateExpectation(predicate: ready, object: finish)], timeout: 8)
+      if choice.exists && choice.value as? String == "On" {
+        choice.tap()
+        XCTAssertEqual(choice.value as? String, "Off")
+      }
+      finish.tap()
+      await waitForCount(number)
+    }
+
+    let captures = try readOutbox()
+    XCTAssertEqual(captures.count, 10)
+    XCTAssertEqual(Set(captures.compactMap { $0["id"] as? String }).count, 10)
+    XCTAssertEqual(captures.compactMap { $0["kind"] as? String }.sorted(),
+      ["audio", "audio", "audio", "image", "image", "image", "text", "text", "text", "text"])
+    try JSONSerialization.data(withJSONObject: captures).write(to: URL(fileURLWithPath: prefix + "expected.json"), options: .atomic)
+    await waitForFile("desktop-offline.json", timeout: 20)
+    control("capture-gate", ["offline": false])
+    await waitForFile("desktop-result.json", timeout: 80)
+    let bytes = try Data(contentsOf: URL(fileURLWithPath: prefix + "desktop-result.json"))
+    let result = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    XCTAssertEqual(result["web"] as? Int, 10)
+    XCTAssertEqual(result["mac"] as? Int, 10)
+  }
+
   func testPRODUCT03OfflinePhotoCard() async throws {
     let caption = "SYNTHETIC PRODUCT-03 original " + UUID().uuidString
     let suffix = " edited offline"
