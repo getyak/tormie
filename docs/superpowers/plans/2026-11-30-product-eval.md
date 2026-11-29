@@ -292,3 +292,24 @@ suites independently.
 105 Swift host and one Simulator test, with zero failures or skips. Logs,
 native receipts and checksums are archived at
 `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-12-20261130`.
+
+## Case 13 implementation
+
+- [x] Mark selected notes, image text, and transcripts as data in model policy.
+- [x] Check exact selected PNG bytes and the image data label in both provider
+  formats. Keep the full policy within the ordinary context budget and retain
+  the compact policy at the minimum budget.
+- [x] Discover a Notes read limited to the selected card and prove that reading
+  another card fails for each modality. Decline the pending web request and
+  confirm zero external dispatches.
+
+The loopback service test uses original text, a PNG with a synthetic printed
+request, and a saved derived transcript. The unrelated note's contents never
+reach the model. The tests drive signed-in HTTP requests, persisted grants,
+the tool runner and explicit approval. The pinned DSH SDK also verifies the
+Anthropic image block with a synthetic provider. These checks verify permission
+enforcement and provider request formatting with scripted model responses.
+
+The final reviewed suite passed 145 checks with zero failures or skips, and
+`npm run check` passed. Logs and checksums are archived at
+`/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-13-20261130`.

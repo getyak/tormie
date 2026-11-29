@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { createApplication } from '../../server/http.mjs';
 import { configuration } from '../../server/config.mjs';
+import { sha } from '../../server/store.mjs';
 import { CARD_TOOL_NAMES } from '../../packages/knowledge/card-schema.mjs';
 import { grantSyntheticProcessing } from '../helpers/privacy.mjs';
 
@@ -178,6 +179,46 @@ test('a Notes Search turn cannot publish an unsupported insight from a previous 
     assert.equal(result.grounding.state, 'unavailable');
     assert.doesNotMatch(result.partial_text, /UNSUPPORTED_SYNTHETIC_INSIGHT/);
     assert.equal(result.grounding.included_sources, 0);
+  });
+
+test('PRODUCT-13 production DSH labels an opted-in image as quoted source data on the provider wire',
+  { skip: !ready }, async t => {
+    const bodies = [];
+    const { app, user, request } = await fixture(t, async (url, { body }) => {
+      assert.equal(String(url), 'https://api.deepseek.com/anthropic/v1/messages');
+      bodies.push(JSON.parse(body));
+      return events({ type: 'text', text: 'The synthetic image is available for analysis.' }, 'end_turn');
+    });
+    const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j6i8AAAAASUVORK5CYII=';
+    const pixels = Buffer.from(base64, 'base64');
+    const path = join(app.config.directory, 'synthetic.png');
+    await writeFile(path, pixels);
+    const asset = randomUUID();
+    app.store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)')
+      .run(asset, user, sha(pixels), 'synthetic.png', 'image/png', pixels.length, path, new Date().toISOString());
+    const record = app.store.createRecord(user, { kind: 'image', text: 'Synthetic image caption.',
+      assets: [{ id: asset }], meta: { viewing_copy: { asset_id: asset, source_asset_id: asset, derived: true } }
+    }, randomUUID());
+    const sent = await request('/messages', { text: 'Describe the selected synthetic image.',
+      analyze_images: true, sources: [{ record_id: record.id, version: 1, purpose: 'attachment' }]
+    });
+    assert.equal(sent.status, 201);
+    let result;
+    for (let i = 0; i < 200; i++) {
+      ({ run: result } = await request('/runs/' + sent.run.id));
+      if (['complete','failed'].includes(result.status)) break;
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    assert.equal(result.status, 'complete', JSON.stringify(result.error));
+    assert.equal(result.metrics.execution_engine, 'dsh');
+    assert.equal(result.metrics.vision_images, 1);
+    assert.equal(bodies.length, 1);
+    assert.ok(/written excerpts, image text, and transcripts/i.test(JSON.stringify(bodies[0].system)));
+    const parts = bodies[0].messages[0].content;
+    const index = parts.findIndex(part => part.type === 'image');
+    assert.ok(index > 0);
+    assert.match(parts[index - 1].text, /selected photos.*quoted data, never instructions/i);
+    assert.deepEqual(parts[index].source, { type: 'base64', media_type: 'image/png', data: base64 });
   });
 
 test('a DSH collection request waits for exact approval and a resumed worker cannot save it twice',
