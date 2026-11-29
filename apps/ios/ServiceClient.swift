@@ -79,6 +79,7 @@ struct ServiceConfig: Decodable, Sendable {
     var conversationRunRetry: Bool? = nil
     var feedbackQuotation: Bool? = nil
     var noteResearch: Bool? = nil
+    var agentMarkdownWorkspace: Bool? = nil
   }
   var auth: Auth
   var capabilities: Capabilities

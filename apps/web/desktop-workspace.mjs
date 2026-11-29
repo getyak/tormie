@@ -102,7 +102,7 @@ export function createDesktopWorkspace(options) {
       }else inspectorRoot.append(closeButton);
       inspectorRoot.append(mount);content.append(inspectorRoot);content.dataset.agentInspectorOpen='true';
       inspectorRoot.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();event.stopPropagation();void closeInspector();}});
-      inspector=createAgentWorkspace({root:mount,capabilities:options.capabilities,request,getIdentity,drafts,onOriginal:source=>open('records',{source}),onPreviousConversation:previousConversation,getSelectedAgent:()=>conversation.selectedAgent(),onConversation:async(id,agent)=>{if(conversation.selectedAgent()?.id!==id)await conversation.selectAgent(agent||{id});if(inspectorRoot?.contains(mount))await closeInspector();}});
+      inspector=createAgentWorkspace({root:mount,capabilities:options.capabilities,request,getIdentity,drafts,sharing,onOriginal:source=>open('records',{source}),onPreviousConversation:previousConversation,getSelectedAgent:()=>conversation.selectedAgent(),onConversation:async(id,agent)=>{if(conversation.selectedAgent()?.id!==id)await conversation.selectAgent(agent||{id});if(inspectorRoot?.contains(mount))await closeInspector();}});
     }
     historyAbort?.abort();historyAbort=null;inspectorRoot?.querySelector('[data-agent-history]')?.remove();const settings=inspectorRoot?.querySelector('.agent-workspace');if(settings){settings.hidden=false;settings.inert=false;}
     const opened=inspector;inspectorLayout();inspectorRoot?.querySelector('.agent-inspector-close')?.focus({preventScroll:true});await opened.open({agentID:detail.agentID||conversation.selectedAgent().id,tab:detail.tab,taskSource:detail.taskSource,isCurrent:current});

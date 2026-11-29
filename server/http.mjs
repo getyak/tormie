@@ -48,6 +48,8 @@ import {SetupSuggestions} from './setup-suggestions.mjs';
 import { Library } from './library.mjs';
 import { libraryRoute } from './library-routes.mjs';
 import { createOriginalVerifier, importBundleRecords } from './record-bundle-import.mjs';
+import { AgentWorkspace } from './agent-workspace.mjs';
+import { AgentWorkspaceRoutes, workspaceCredential, workspaceCredentialRoute } from './agent-workspace-routes.mjs';
 
 const KNOWLEDGE_SCOPE = 'knowledge:read';
 const SCOPES = ['feedback:read', 'feedback:write', 'records:read', 'records:write', 'library:read', 'library:write', 'collections:write', 'messages:read', 'messages:write', 'agent:run', 'space:read', 'connections:read', 'connections:write', 'tools:run', KNOWLEDGE_SCOPE];
@@ -113,6 +115,18 @@ export function createApplication({ config = configuration(), store = null, fetc
   remoteChat.tools=remoteAgentTools;
   runs.remoteTools=remoteAgentTools;
   const tasks = new AgentTaskService({store,runs});
+  const workspace = config.agent_markdown_workspace === false ? null : new AgentWorkspace({store,agents});
+  const workspaceRoutes = workspace && new AgentWorkspaceRoutes({store,workspace,tasks,capabilities,remoteChat});
+  if (workspace) {
+    runs.workspace = workspace;
+    remoteChat.workspace = workspace;
+    remoteSettings.workspace = workspace;
+    agents.contexts.agentWorkspace = workspace;
+    workspace.tasks = tasks;
+    workspace.capabilities = capabilities;
+    workspace.conversationEvidence = conversationTools.evidence;
+    workspace.onHeartbeatChange = (user, agent, file) => tasks.reconcileWorkspaceHeartbeat(user, agent, file);
+  }
   const discoverSharedSignIn = !config.public_url && config.shared_service_url ? sharedSignIn(config.shared_service_url, fetchImpl) : null;
   // Warm only the public configuration while the local preview starts.
   if (discoverSharedSignIn) void discoverSharedSignIn();
@@ -167,6 +181,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     scope(session,'agent:run');
     scope(session,'messages:read');
     if(session.kind!=='api')return;
+    if(input.workspace_manifest || input.workspace_selection)fail(403,'session_required','Use an interactive sign-in to inspect this Agent workspace run.');
     if(input.tools_authorized && !input.terminal_read_tools)fail(403,'session_required','Use an interactive sign-in to inspect tool-enabled runs.');
     if(input.terminal_read_tools)for(const required of terminalToolScopes)scope(session,required);
     if(Number.isInteger(input.space_version)||input.context_requires_space||input.memory_manifest?.length)scope(session,'space:read');
@@ -221,20 +236,27 @@ export function createApplication({ config = configuration(), store = null, fetc
     if(session.kind!=='api'||!value)return value;
     const user=session.user_id;
     const groups=[value.sources||[],value.history_sources||[],value.memory_sources||[],value.citation_sources||[]];
-    if (value.role && value.id) groups.push(...Object.values(agents.contexts.messageEvidence(user,value.id)));
+    let workspacePrivate = false;
+    if (value.role && value.id) {
+      groups.push(...Object.values(agents.contexts.messageEvidence(user,value.id)));
+      workspacePrivate = value.role === 'assistant' && Boolean(store.db.prepare(`SELECT 1 FROM runs WHERE user_id=? AND message_id=?
+        AND conversation_id=? AND json_extract(input,'$.workspace_manifest') IS NOT NULL`).get(user,value.id,value.conversation_id));
+    }
     if (value.kind && value.id && !value.role) {
       const row=store.db.prepare('SELECT input FROM runs WHERE user_id=? AND id=?').get(user,value.id);
-      if(row){const input=JSON.parse(row.input);groups.push(input.sources||[],input.context_sources||[],input.card_record_sources||[],
+      if(row){const input=JSON.parse(row.input);workspacePrivate=Boolean(input.workspace_manifest || input.workspace_selection);groups.push(input.sources||[],input.context_sources||[],input.card_record_sources||[],
         input.conversation_record_sources||[],input.memory_sources||[],input.space_references||[]);}
     }
-    if(hasExcludedSource(user,groups)){
+    if(workspacePrivate || hasExcludedSource(user,groups)){
       const {id,conversation_id,agent_id,role,status,kind,created_at}=value;
-      return {id,conversation_id,agent_id,role,status,kind,created_at,...(role?{text:'',evidence_state:'unavailable'}:{partial_text:''}),sources:[],evidence_withheld:true};
+      return {id,conversation_id,agent_id,role,status,kind,created_at,...(role?{text:'',evidence_state:'unavailable'}:{partial_text:''}),sources:[],evidence_withheld:true,
+        ...(workspacePrivate?{history_sources:[],history_sources_redacted:true,memory_sources:[],memory_sources_redacted:true}:{})};
     }
     const view={...value};
     if(!session.scopes.includes('space:read')){
       if(value.memory_manifest?.length)view.memory_manifest=[];
       if(value.memory_space_version!=null)view.memory_space_version=null;
+      delete view.workspace_manifest;
     }
     if(value.history_sources?.length&&(!session.scopes.includes('records:read')||((value.context_requires_space||value.memory_manifest?.length)&&!session.scopes.includes('space:read'))))Object.assign(view,{history_sources:[],history_sources_redacted:true});
     if(value.memory_sources?.length&&(!session.scopes.includes('space:read')||!session.scopes.includes('records:read')))Object.assign(view,{memory_sources:[],memory_sources_redacted:true});
@@ -324,6 +346,9 @@ export function createApplication({ config = configuration(), store = null, fetc
     if (supplied?.startsWith('tmk_')) {
       try { session = store.authenticate(supplied); }
       catch (error) { if (error.status !== 401) throw error; }
+    }
+    if (workspaceCredential(session) && (!request.headers.authorization?.startsWith('Bearer ') || !workspaceCredentialRoute(method, path))) {
+      fail(403, 'scope_denied', 'This credential only allows workspace reads and proposals.');
     }
     const knowledge = isKnowledgeToken(session);
     const knowledgeCall = method === 'POST' && path === '/card-tools/call';
@@ -470,6 +495,15 @@ export function createApplication({ config = configuration(), store = null, fetc
       try{return json(response,200,await setupSuggestions.suggest(session,input,{reauth:()=>store.authenticate(supplied),signal:controller.signal}));}
       finally{response.removeListener('close',closed);}
     }
+    if (workspaceRoutes && await workspaceRoutes.handle(request, response, { path, method, session, url, json, data, key, sessionOnly })) return;
+    const workspaceHost = method === 'POST' && /^\/agent-hosts\/([0-9a-f-]{36})\/workspace\/(context|tool)$/i.exec(path);
+    if (workspaceHost && workspace) {
+      sessionOnly(session);
+      const [,host,operation] = workspaceHost;
+      const result = operation.toLowerCase() === 'context' ? remoteChat.workspaceForHost(user, session.hash, host, await data(request, 8192))
+        : remoteChat.workspaceToolForHost(user, session.hash, host, await data(request, 48 * 1024));
+      return json(response, 200, result);
+    }
     if (await libraryRoute(library, request, response, { path, method, session, origin, url, json, data, key, scope, sessionOnly, reauth:() => store.authenticate(supplied) })) return;
     if(await collaborationRoute(agentTools,request,response,{path,method,session,json,data,remoteChat}))return;
     if(await capabilityRoute(capabilities,request,response,{path,method,session,json,data,url,reauth:()=>store.authenticate(supplied)}))return;
@@ -527,14 +561,21 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if (path === '/agent-space' && method === 'GET') {
       scope(session, 'space:read');
-      if(agents.resolve(user,agentID).location==='mac')return json(response,200,remoteSettings.read(user,agentID));
+      if(agents.resolve(user,agentID).location==='mac'){
+        const result=session.kind==='session'&&remoteSettings.managed(user,agentID);
+        if(result){const {space,runtime}=result;return json(response,200,{space,runtime});}
+        return json(response,200,remoteSettings.read(user,agentID));
+      }
       const document=agents.readSpace(user,agentID);
       if(document.memory.some(item=>item.sources.length)) scope(session,'records:read');
       return json(response, 200, {space: {...document,memory:memoryItemsView(session,document.memory)}, runtime: {configured: !!config.ai.enabled, provider: config.ai.provider || 'none', model: config.ai.model || null, behavior_version: personalityVersion, skills_mode: 'instructions', external_tools: !!config.ai.enabled, tool_discovery:config.ai.tool_namespaces?'load_tool_namespace':'search_tools', scheduled_tasks:true, agent_collaboration:true, web_search:webTools.available}});
     }
     if (path === '/agent-space' && method === 'PUT') {
       sessionOnly(session); const input = await data(request);
-      if(agents.resolve(user,agentID).location==='mac'){const result=remoteSettings.update(user,session.hash,agentID,input,key(request));return json(response,['queued','applying'].includes(result.pending_update?.status)?202:200,result);}
+      if(agents.resolve(user,agentID).location==='mac'){
+        const result=remoteSettings.updateManaged(user,agentID,input,key(request))||remoteSettings.update(user,session.hash,agentID,input,key(request));
+        return json(response,['queued','applying'].includes(result.pending_update?.status)?202:200,result);
+      }
       const space = agents.writeSpace(user, input, key(request),agentID);
       return json(response, 200, {space});
     }
@@ -741,7 +782,7 @@ export function createApplication({ config = configuration(), store = null, fetc
         if(retryID&&(!receiptKey||receiptKey.length>200))fail(400,'idempotency_required','A bounded Idempotency-Key is required.');
         const run = store.receipt(user, retryID?'feedback-retry:'+retryID:'feedback:'+id, retryID?'retry':receiptKey, payload, () => {
           if (expected && store.getCurrentRecord(user, id).version !== input.expected_version) fail(409, 'version_conflict', 'This record changed. Review it before requesting feedback.');
-          return runs.insert(user, { kind: 'feedback', agent_id: input.agent_id||'tormie', record_id: id, retry_run_id:retryID, include_transcript: input.include_transcript === true, include_onboarding: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') });
+          return runs.insert(user, { kind: 'feedback', agent_id: input.agent_id||'tormie', record_id: id, retry_run_id:retryID, include_transcript: input.include_transcript === true, include_onboarding: session.kind === 'session', include_workspace: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') });
         });
         runs.wake(); return json(response, 202, { run });
       }
@@ -1004,7 +1045,7 @@ export function createApplication({ config = configuration(), store = null, fetc
           tools_authorized:terminalReadTools||signedIn&&request.headers['x-tormie-chat-tools']==='1',terminal_read_tools:terminalReadTools,
           builtin_tools_only:input.builtin_tools_only===true,
           tool_session_hash:signedIn||terminalReadTools?session.hash:null,tool_origin:origin,include_onboarding:signedIn,
-          include_space:signedIn||session.scopes.includes('space:read'),
+          include_space:signedIn||session.scopes.includes('space:read'),include_workspace:signedIn,workspace_history_authorized:signedIn,
           history_space_authorized:signedIn||session.scopes.includes('space:read'),history_sources_authorized:canReadSources,space_sources_authorized:canReadSources
         }):{id:null,status:'not_requested'};
         return {conversation:contexts.get(user,conversation.id),message,run,...(discussion_resolution?{discussion_resolution}:{})};
@@ -1103,7 +1144,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     } finally {request.releasePrivacy?.();}
   };
   let closed = false;
-  return { handle, upgrade: voiceBridge.upgrade, store, library, config, agents, runs, tasks, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,imagePreviews,trashCleanup,
+  return { handle, upgrade: voiceBridge.upgrade, store, library, config, agents, runs, tasks, workspace, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,imagePreviews,trashCleanup,
     async close() {
       if (closed) return; closed = true; setupSuggestions.close(); trashCleanup.close(); voiceShutdown.abort(); voiceBridge.close(); tasks.close(); agentTools.close(); remoteChat.close();
       try { await library.stop(); await imagePreviews.close(); await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }

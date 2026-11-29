@@ -4,9 +4,14 @@ import {unique} from '../packages/conversation-tools/contract.mjs';
 import {replyExcerpt} from '../apps/web/reply-excerpt.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,validateID,sha} from './store.mjs';
+import {RunWorkspaceTools} from './run-workspace-tools.mjs';
+import {workspacePath} from './agent-workspace.mjs';
 
 const live=new Set(['queued','running','suspended']);
 const excerpt=({record_id,version,quote,source_hash,coordinate})=>({record_id,version,quote,source_hash,coordinate});
+const workspaceActions=new Map([
+ ['tormie_agent_workspace_files_list','list'],['tormie_agent_workspace_file_read','read'],['tormie_agent_workspace_change_propose','propose']
+]);
 /** Human-sent remote conversations. No provider credential or local tool grant
  * crosses this ledger. A claimed execution is never automatically replayed. */
 export class RemoteAgentChat {
@@ -68,7 +73,7 @@ export class RemoteAgentChat {
   if(sources.length>20||Buffer.byteLength(JSON.stringify(sources))>32000)fail(400,'invalid_sources','Select fewer quoted sources.');
   const conversation=owned;
   if(!acceptWhileReplying)this.agents.assertConversationIdle(user,conversation.id);
-  const admitted={agent_id:input.agent_id,...(this.capabilities?{capability_manifest:this.capabilities.resolve(user,input.agent_id)}:{}),context_revision:state.revision,context_anchor:state.anchor,selected_sources:state.sources,excluded_sources:state.excluded_sources,excluded_conversations:state.excluded_conversations,
+  const admitted={agent_id:input.agent_id,workspace_history_authorized:true,...(this.capabilities?{capability_manifest:this.capabilities.resolve(user,input.agent_id)}:{}),context_revision:state.revision,context_anchor:state.anchor,selected_sources:state.sources,excluded_sources:state.excluded_sources,excluded_conversations:state.excluded_conversations,
    conversation_tool_grant:this.runs.conversationTools.snapshot(user,input.agent_id),daily_feedback_filter:conversation.is_primary===1};
   const history=this.history(user,conversation.id,null,admitted);
   const reply=input.reply_to_message_id?this.runs.conversationTools.evidence.reply(user,conversation.id,input.reply_to_message_id,undefined,admitted):null;
@@ -81,6 +86,8 @@ export class RemoteAgentChat {
   const messageSequence=Number(this.store.db.prepare('SELECT rowid AS seq FROM messages WHERE id=? AND user_id=?').get(message.id,user).seq);
   const frozenTools=this.tools?.freeze(user,input.agent_id,admittedSources);
   const runInput={...admitted,...(this.store.privacy?{privacy_disclosure_version:this.store.privacy.disclosure().version}:{}),capability_provenance_version:1,message_id:message.id,message_sequence:messageSequence,agent_id:input.agent_id,agent_name:contact.name||binding.name,remote_chat:true,...(acceptWhileReplying?{continuous_chat:true}:{}),remote_retry_safe:true,remote_task_id:id,sources,tool_session_hash:session,...(origin?{tool_origin:origin}:{}),...(frozenTools?{remote_tool_grant:frozenTools,...(frozenTools.capability_manifest?{capability_manifest:frozenTools.capability_manifest}:{})}:{})};
+  const workspaceSelection=this.runs.freezeWorkspace(user,input.agent_id,owned,state,{purpose:'remote_chat',mac:true,journal:true});
+  if(workspaceSelection)Object.assign(runInput,{workspace_selection:workspaceSelection,space_sources_authorized:true,workspace_source_ceiling:sources.map(excerpt)});
   this.store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,created_at,updated_at) VALUES(?,?,?,'conversation',?,'waiting_for_agent',?,?)").run(runID,user,conversation.id,JSON.stringify(runInput),stamp,stamp);
   this.store.db.prepare("INSERT INTO remote_chat_tasks(id,user_id,session_hash,host_id,local_agent_id,revision,agent_id,run_id,payload,status,deadline_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,'queued',?,?)").run(id,user,session,binding.host_id,binding.local_agent_id,contact.revision,input.agent_id,runID,JSON.stringify(payload),this.now()+300000,stamp);
   const run=this.runs.get(user,runID);this.store.event(user,'run',runID,run);return {conversation:owned,message,run,...(discussion_resolution?{discussion_resolution}:{})};
@@ -128,6 +135,106 @@ export class RemoteAgentChat {
   return history;
  }
  task(user,id){validateID(id);const row=this.store.db.prepare('SELECT * FROM remote_chat_tasks WHERE user_id=? AND id=?').get(user,id);if(!row)fail(404,'not_found','Mac chat request not found.');return row;}
+ workspaceInvocation(user, session, hostID, input) {
+  if(!this.workspace)fail(404,'workspace_unavailable','Agent workspaces are unavailable on this service.');
+  if(Object.keys(input).some(key=>!['local_agent_id','agent_revision','chat_id','delegation_id','lease_id','revision'].includes(key))||
+     input.chat_id&&input.delegation_id||!!input.lease_id!==!!(input.chat_id||input.delegation_id))
+   fail(400,'invalid_workspace_invocation','Choose one verified Mac invocation.');
+  const host=this.hosts.host(user,session,hostID), localID=validateID(input.local_agent_id);
+  const local=JSON.parse(host.agents).find(item=>item.id===localID&&item.enabled&&item.revision===input.agent_revision);
+  if(!local||this.hosts.hostView(host).status!=='online')fail(409,'remote_agent_changed','Refresh the enrolled Mac Agent before using workspace context.');
+  this.list(user);
+  const binding=this.store.db.prepare('SELECT * FROM remote_agent_contacts WHERE user_id=? AND host_id=? AND local_agent_id=?').get(user,hostID,localID);
+  if(!binding)fail(404,'not_found','This Mac Agent is unavailable.');
+  const current=this.workspace.current(user,binding.id,{paths:[],metadataOnly:true});
+  if(!current)return null;
+  this.store.privacy?.require(user,'ai_processing');
+  let run, request={agent_id:binding.id,workspace_source_ceiling:[],space_sources_authorized:false};
+  if(input.chat_id){
+   const task=this.task(user,input.chat_id);
+   if(task.host_id!==hostID||task.local_agent_id!==localID||task.agent_id!==binding.id||task.revision!==local.revision||task.stop_requested||
+      !['running','suspended'].includes(task.status)||task.lease_id!==input.lease_id||this.now()>task.deadline_at)
+    fail(403,'workspace_invocation_denied','This workspace context belongs to a different or expired execution.');
+   this.valid(task);
+   run=this.runs.owned(user,task.run_id);request=JSON.parse(run.input);
+   if(!request.workspace_selection)return null;
+  }else if(input.delegation_id){
+   const task=this.hosts.ownedTask(user,validateID(input.delegation_id)),target=JSON.parse(task.target);
+   if(target.host_id!==hostID||target.agent_id!==localID||target.revision!==local.revision||task.stop_requested||
+      task.status!=='running'||task.lease_id!==input.lease_id||this.now()>task.deadline_at)
+    fail(403,'workspace_invocation_denied','This workspace context belongs to a different or expired execution.');
+   this.hosts.validateTask(task);
+   const ceiling=JSON.parse(task.sources);
+   request.workspace_source_ceiling=ceiling;
+   request.space_sources_authorized=ceiling.length>0;
+  }
+  if(!request.workspace_selection){
+   const revision=input.revision??current.revision;
+   if(!Number.isSafeInteger(revision)||revision<1||revision>current.revision)
+    fail(400,'invalid_workspace_revision','Choose the verified invocation revision.');
+   request.workspace_selection={revision,purpose:input.delegation_id?'delegation':'mac_chat'};
+  }
+  return {binding,current,run,request};
+ }
+ workspaceForHost(user, session, hostID, input) {
+  const invocation=this.workspaceInvocation(user,session,hostID,input);
+  if(!invocation)return {enrolled:false};
+  const {binding,current,run,request}=invocation;
+  const workspace=this.runs.invocationWorkspace(user,request,6000);
+  if(run&&workspace){
+   request.workspace_manifest=workspace.manifest;request.workspace_admitted_budget=6000;
+   if(workspace.identity?.name)request.agent_name=workspace.identity.name;
+   request.context_requires_space=Boolean(workspace.instructions||workspace.data)||request.context_requires_space;
+   request.space_references=compactSources([...(request.space_references||[]),...(workspace.manifest.source_refs||[])]);
+   this.store.db.prepare('UPDATE runs SET input=? WHERE user_id=? AND id=?').run(JSON.stringify(request),user,run.id);
+  }
+  const manifest=request.capability_manifest??this.capabilities?.resolve(user,binding.id);
+  return {enrolled:true,tools_available:!input.delegation_id&&manifest?.mode!=='none',allow_offline:input.chat_id||input.delegation_id?false:current.settings?.allow_offline===true,
+   workspace:workspace&&{instructions:workspace.instructions,data:workspace.data,manifest:workspace.manifest,identity:workspace.identity}};
+ }
+ workspaceToolForHost(user,session,hostID,input){
+  const {local_run_id,name,arguments:parameters,expected_proof,...invocationInput}=input;
+  const localRun=validateID(local_run_id),action=workspaceActions.get(name);
+  if(!action||!parameters||typeof parameters!=='object'||Array.isArray(parameters)||Object.hasOwn(parameters,'action')||
+     expected_proof!==undefined&&(action==='propose'||typeof expected_proof!=='string'||!/^[0-9a-f]{64}$/u.test(expected_proof)))
+   fail(400,'invalid_workspace_arguments','Choose a scoped workspace tool and bounded arguments.');
+  // Delegated Mac tasks retain their original explicitly selected source scope.
+  if(invocationInput.delegation_id)fail(403,'workspace_tools_unavailable','Workspace tools are unavailable for this delegated Mac run.');
+  const invocation=this.workspaceInvocation(user,session,hostID,invocationInput);
+  if(!invocation)fail(403,'workspace_tools_unavailable','The Mac Agent workspace is unavailable.');
+  const {binding,run,request}=invocation;
+  const {revision}=request.workspace_selection;
+  if(invocationInput.revision!==revision)fail(409,'workspace_invocation_changed','Restart with the workspace selected for this run.');
+  request.workspace_tools_authorized=true;
+  request.capability_manifest??=this.capabilities?.resolve(user,binding.id);
+  if(request.capability_manifest)this.capabilities?.assertCurrent(user,binding.id,request.capability_manifest);
+  const row=run??{user_id:user,id:localRun};
+  const broker=new RunWorkspaceTools(this.runs,row,request,undefined,{actorId:'mac:'+binding.id});
+  const args={...parameters,action};
+  if(expected_proof!==undefined)return {proof:broker.proof(broker.inspect(args,expected_proof))};
+  const reads=request.workspace_tool_reads??=[];
+  const previous=action!=='propose'&&reads.find(item=>JSON.stringify(item.arguments)===JSON.stringify(args));
+  if(!previous&&reads.length>=12)fail(413,'workspace_tool_limit','This Mac invocation reached its workspace read limit.');
+  const result=previous?broker.inspect(args,previous.proof):broker.invoke(args);
+  const proof=action==='propose'?undefined:broker.proof(result);
+  if(run&&proof&&!previous){
+   reads.push({arguments:args,proof,source_refs:result.source_refs||[]});
+   request.context_requires_space=true;
+   request.space_references=compactSources([...(request.space_references||[]),...(result.source_refs||[])]);
+   this.store.db.prepare('UPDATE runs SET input=? WHERE user_id=? AND id=?').run(JSON.stringify(request),user,run.id);
+  }
+  return {result,...(proof?{proof}:{})};
+ }
+ authorizeWorkspaceProposal(user,agent,proposal){
+  const binding=this.binding(user,agent);
+  const host=binding&&this.store.db.prepare(`SELECT h.agents FROM collaboration_hosts h JOIN sessions s ON s.hash=h.session_hash
+    AND s.user_id=h.user_id AND s.kind='session' WHERE h.user_id=? AND h.id=? AND h.revoked=0 AND s.expires_at>?`)
+    .get(user,binding.host_id,this.stamp());
+  if(proposal.actor!=='mac:'+agent||!Array.isArray(proposal.changes)||proposal.changes.some(change=>workspacePath(change?.path)==='BOOTSTRAP.md')||
+     !host||!JSON.parse(host.agents).some(contact=>contact.id===binding.local_agent_id&&contact.enabled)||
+     !this.workspace?.current(user,agent,{paths:[],metadataOnly:true})||this.capabilities?.resolve(user,agent)?.mode==='none')
+   fail(409,'workspace_proposal_origin_unavailable','The Mac Agent proposal origin is unavailable.');
+ }
  valid(row){
   this.hosts.session(row.user_id,row.session_hash);
   const contact=this.contact(row.user_id,{host_id:row.host_id,local_agent_id:row.local_agent_id});
@@ -204,8 +311,8 @@ export class RemoteAgentChat {
    const lease=randomUUID();
    this.store.db.prepare("UPDATE remote_chat_tasks SET status='running',lease_id=? WHERE id=? AND status='queued'").run(lease,row.id);
    this.store.db.prepare("UPDATE runs SET input=json_set(input,'$.remote_retry_safe',json('false')) WHERE user_id=? AND id=?").run(user,run.id);
-   const scoped=JSON.parse(this.runs.owned(user,row.run_id).input).remote_tool_grant;
-   return {task:{id:row.id,...(scoped?{agent_id:row.agent_id}:{}),local_agent_id:row.local_agent_id,agent_revision:row.revision,lease_id:lease,deadline_at:row.deadline_at,...JSON.parse(row.payload)}};
+   const frozen=JSON.parse(this.runs.owned(user,row.run_id).input);
+   return {task:{id:row.id,...(frozen.remote_tool_grant?{agent_id:row.agent_id}:{}),...(frozen.workspace_selection?{workspace_required:true}:{}),local_agent_id:row.local_agent_id,agent_revision:row.revision,lease_id:lease,deadline_at:row.deadline_at,...JSON.parse(row.payload)}};
   });
  }
  complete(user,session,host,id,payload){
@@ -220,8 +327,10 @@ export class RemoteAgentChat {
     this.store.db.prepare('UPDATE remote_chat_tasks SET stop_requested=0,result_hash=? WHERE id=?').run(hash,id);return {id,status:current.status};
    }
    const run=this.runs.owned(user,row.run_id);
-   if(result.status==='complete'){
-    const frozen=JSON.parse(run.input);
+   const frozen=JSON.parse(run.input);
+   const missingWorkspace=result.status==='complete'&&frozen.workspace_selection&&!frozen.workspace_manifest;
+   const confirmedStatus=missingWorkspace?'failed':result.status;
+   if(confirmedStatus==='complete'){
     let sources=JSON.parse(row.payload).sources,reply=result.text;
     if(this.tools&&frozen.remote_tool_grant){
       sources=this.tools.finalSources(user,id);const grounding=this.tools.finalGrounding(user,id);frozen.note_grounding_receipt=grounding;
@@ -229,15 +338,18 @@ export class RemoteAgentChat {
     }
     const message=this.store.insertMessage(user,{conversation_id:run.conversation_id,text:reply,sources,agent_id:row.agent_id,agent_name:frozen.agent_name||'Assistant'},'assistant');
     this.store.db.prepare("UPDATE runs SET status='complete',message_id=?,partial_text=?,input=?,updated_at=? WHERE id=?").run(message.id,reply,JSON.stringify(frozen),this.stamp(),run.id);
+    this.runs.appendWorkspaceJournal(run,frozen,message,reply,sources);
+    if(frozen.workspace_journal_status)this.store.db.prepare('UPDATE runs SET input=? WHERE id=? AND user_id=?').run(JSON.stringify(frozen),run.id,user);
     this.store.event(user,'message',message.id,this.store.message(this.store.db.prepare('SELECT * FROM messages WHERE id=?').get(message.id)));
    }else{
     this.tools?.closeTask(user,id);
-    const status=result.status==='cancelled'?'cancelled':'failed';
-    const error=status==='failed'?JSON.stringify({code:result.status==='uncertain'?'remote_outcome_uncertain':'remote_agent_failed',message:result.error||'The Mac Agent could not finish this reply.',retryable:false}):null;
+    const status=confirmedStatus==='cancelled'?'cancelled':'failed';
+    const error=status==='failed'?JSON.stringify({code:missingWorkspace?'workspace_context_required':confirmedStatus==='uncertain'?'remote_outcome_uncertain':'remote_agent_failed',
+      message:missingWorkspace?'Update Tormie on this Mac before using the Agent workspace.':result.error||'The Mac Agent could not finish this reply.',retryable:false}):null;
     this.store.db.prepare('UPDATE runs SET status=?,error=?,updated_at=? WHERE id=?').run(status,error,this.stamp(),run.id);
    }
-   this.store.db.prepare('UPDATE remote_chat_tasks SET status=?,result_hash=?,stop_requested=0 WHERE id=?').run(result.status,hash,id);
-   this.store.event(user,'run',run.id,this.runs.get(user,run.id));return {id,status:result.status};
+   this.store.db.prepare('UPDATE remote_chat_tasks SET status=?,result_hash=?,stop_requested=0 WHERE id=?').run(confirmedStatus,hash,id);
+   this.store.event(user,'run',run.id,this.runs.get(user,run.id));return {id,status:confirmedStatus};
   });
   this.runs.wake();
   return receipt;

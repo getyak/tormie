@@ -4,7 +4,7 @@ import {connectionManagementNames} from '../packages/capabilities/connection-man
 import {LIBRARY_CONNECTION_ID} from '../packages/knowledge/library-tools.mjs';
 
 export const memoryRevision=item=>digest(JSON.stringify([item.id,item.title,item.text,item.sources||[]]));
-export const historyScopes=['messages:read','records:read','space:read'];
+export const historyScopes=['messages:read','records:read','space:read','workspace:history'];
 export function memoryAvailable(spaces,user,manifest){
  const cache=new Map();
  return manifest.every(ref=>{
@@ -197,6 +197,9 @@ export class ConversationEvidence {
   if(!contextAllows(context,sources,history))return unavailable;
   if(message.role==='assistant' && !Array.isArray(run.memory_manifest) && (context?.excluded_sources?.length || context?.excluded_conversations?.length))return unavailable;
   if(sources.length&&!scopes.includes('records:read')||((requiresSpace||inherited.memory_sources.length||inherited.space_references.length)&&!scopes.includes('space:read')))return {state:'scope_required'};
+  const workspaceUse=!!(run.workspace_manifest||run.workspace_tool_reads?.length);
+  if(workspaceUse&&(!scopes.includes('workspace:history')||context?.workspace_history_authorized===false))return {state:'scope_required'};
+  if(workspaceUse&&!this.workspaceEvidenceAllows?.(user,message,run,context,proof))return unavailable;
   // Historical external tool payloads have no owned source contract. Only the
   // canonical conversation adapter can bind external excerpts to messages.
   if(run.tool_state?.requests?.some(req=>req.status==='complete'&&req.connection_id!==LIBRARY_CONNECTION_ID&&req.connection_id!=='tormie_conversations'&&
@@ -205,7 +208,7 @@ export class ConversationEvidence {
   if(!this.libraryEvidenceAvailable(user,recalled,context))return unavailable;
   if(!this.sourcesAvailable(user,sources)||!memoryAvailable(this.agents.spaces,user,mem)||!this.checkReferences(user,history,scopes,context))return unavailable;
   for(const ref of history)if(ref.message_id&&this.inspect(user,this.message(user,ref.message_id),scopes,context,proof).state!=='eligible')return unavailable;
-  const capability_evidence=direct||recalled.length||capabilitySources.length?{sources:unique([...capabilitySources,messageReference(message)])}:null;
+  const capability_evidence=direct||workspaceUse||recalled.length||capabilitySources.length?{sources:unique([...capabilitySources,messageReference(message)])}:null;
   return {state:'eligible',sources,memory:mem,history,requiresSpace,...(capability_evidence?{capability_evidence}:{})};
  }
  validate(user,refs,scopes=historyScopes,context){

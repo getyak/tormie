@@ -1,6 +1,6 @@
 # Agent Markdown Workspace
 
-Status: proposed design for review, 2026-11-29. The owner selected account-managed versions with automatic external reads and proposal-only external writes. The behavior below is a design, with implementation and deployment tracked separately.
+Status: accepted design, 2026-11-29. The owner selected account-managed versions with automatic external reads and proposal-only external writes. Implementation and deployment evidence are tracked separately.
 
 ## Outcome and approaches
 
