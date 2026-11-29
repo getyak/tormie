@@ -1136,7 +1136,7 @@ const server = http.createServer(async (req, res) => {
       for await(const chunk of req){size+=chunk.length;if(size>maximum)throw error('This account request is too large.',413);chunks.push(chunk);}
       let input;if(size){if(binary)input=Buffer.concat(chunks);else{try{input=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw error('This account request could not be read.');}}}
       const headers=Object.fromEntries(['content-type','x-filename','x-content-sha256','idempotency-key','x-tormie-chat-tools'].filter(name=>req.headers[name]!==undefined).map(name=>[name,req.headers[name]]));
-      const sharedRecord=path.match(/^\/api\/shared\/records\/([a-f\d-]{36})(?:\/(feedback|transcript|transcription))?$/i);
+      const sharedRecord=path.match(/^\/api\/shared\/records\/([a-f\d-]{36})(?:\/(feedback|transcript|transcription|timed-transcription|text-restoration|note-edit))?$/i);
       // The shared inspector uses the same local pending-original boundary as
       // card menus; direct proxy writes cannot bypass an in-flight deletion.
       if (sharedRecord && req.method==='DELETE' && !sharedRecord[2]) {
@@ -1164,7 +1164,9 @@ const server = http.createServer(async (req, res) => {
     if(media&&['GET','HEAD'].includes(req.method)){
       const recordID=requestURL.searchParams.get('record');
       if(recordID!==null&&!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(recordID))throw error('Choose a saved note.');
-      await proxyAccountAsset({req,res,account,store:requestStore,epoch:requestEpoch,workspaceKey:expected,assetID:media[1],recordID,previewSize:media[2]?Number(requestURL.searchParams.get('size')||960):null});
+      const version=requestURL.searchParams.get('version');
+      if(version!==null&&(!recordID||!(/^[1-9]\d*$/.test(version))||!Number.isSafeInteger(Number(version))))throw error('Choose a saved note version.');
+      await proxyAccountAsset({req,res,account,store:requestStore,epoch:requestEpoch,workspaceKey:expected,assetID:media[1],recordID,recordVersion:version===null?null:Number(version),previewSize:media[2]?Number(requestURL.searchParams.get('size')||960):null});
       return;
     }
     if (path.startsWith('/api/')) {

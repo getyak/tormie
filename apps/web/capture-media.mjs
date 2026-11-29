@@ -95,7 +95,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const task = persistQueue.catch(() => {}).then(async () => {
       if (!bound) throw problem('draft_identity', 'Sign in before retaining an original.');
       if (!current(bound, generation)) throw problem('draft_identity', 'The account changed. The previous draft stays with its account.');
-      await storage.save(draftKey, { version: 1, attachments: snapshot, updatedAt: new Date().toISOString() });
+      await storage.save(draftKey, { version: 1, key: id(), attachments: snapshot, updatedAt: new Date().toISOString() });
       if (!current(bound, generation)) throw problem('draft_identity', 'The account changed. Reopen the original account to recover its draft.');
       for (const item of items) if (snapshot.some(saved => saved.id === item.id)) item.durable = true;
     });
@@ -204,11 +204,11 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const unbind = () => { for (const [name, handler] of Object.entries(listeners)) element.removeEventListener(name, handler, options); inputBindings.delete(unbind); };
     inputBindings.add(unbind); return unbind;
   }
-  async function restore({ merge = false, strict = false } = {}) {
+  async function restore({ merge = false, strict = false, savedDraft } = {}) {
     if (!refreshIdentity()) return [];
     const bound = identity, generation = epoch;
     try {
-      const value = await drafts.read(draftKey);
+      const value = savedDraft ?? await drafts.read(draftKey);
       if (!current(bound, generation)) { refreshIdentity(); return []; }
       const recovered = value?.attachments || [];
       if (!Array.isArray(recovered) || recovered.some(item => !(item.blob instanceof Blob) || !item.blob.size || typeof item.id !== 'string' || typeof item.key !== 'string' || typeof item.filename !== 'string' || typeof item.mime !== 'string' || typeof item.transcriptionKey !== 'string')) throw problem('draft_invalid', 'This local draft could not be recovered. Keep its original files in device storage.');

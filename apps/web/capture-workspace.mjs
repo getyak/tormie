@@ -107,7 +107,14 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
       row.append(button('Cancel brief response',async()=>{await delivery.withdraw(item.id);await updateQueue();}));queueRoot.append(row);
     }
   }
-  async function updateQueue(bound=identity,generation=epoch) { try {const items=await delivery.list();if(owns(bound,generation)){pending=items;renderQueue();}}catch(error){if(owns(bound,generation))announce(error.message);} }
+  let queueRevision = 0;
+  async function updateQueue(bound = identity, generation = epoch, items) {
+    const ticket = ++queueRevision;
+    try {
+      items ??= await delivery.list();
+      if (owns(bound, generation) && ticket === queueRevision) { pending = items; renderQueue(); }
+    } catch (error) { if (owns(bound, generation) && ticket === queueRevision) announce(error.message); }
+  }
   function initialize(bound) {
     epoch++; identity=bound; initialized=false; restoreTask=null; revision++; text=''; captureContext={}; submission=null; startedAt=new Date().toISOString(); pending=[]; saving=false; locating=false; holding=false; feedback.checked=false; mediaState={};
     editor?.dispose(); media?.dispose(); delivery?.dispose(); editor=null; media=null; delivery=null; queueRoot.replaceChildren();
@@ -120,7 +127,7 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
       if(!owns(bound,generation))return;
       if(event.type==='saved' && event.item?.kind==='record'){announce('Saved to your account.');onSaved(event.receipt,event.item);}
       if(event.type==='failed' && event.item?.kind==='record')announce(event.item.error?.message || 'Saved on this device. Account delivery did not finish.');
-      updateQueue(bound,generation);
+      void updateQueue(bound, generation, event.type === 'change' ? event.items : undefined);
     }});
     mountEditor(); announce('');controls();
   }

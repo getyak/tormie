@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {randomUUID} from 'node:crypto';
 
-test('native interaction fixture is ready for an explicitly authorized synthetic reply', {timeout:30000}, async t=>{
+test('native interaction fixture is ready for an explicitly authorized synthetic reply', {timeout:60000}, async t=>{
  const repo=fileURLToPath(new URL('../../',import.meta.url));
  const root=await mkdtemp(join(tmpdir(),'tormie-interaction-fixture-'));
  const child=spawn(process.execPath,[join(repo,'apps/ios/Tests/InteractionAudit/service.mjs'),repo,root],{stdio:['ignore','ignore','ignore']});
@@ -21,7 +21,9 @@ test('native interaction fixture is ready for an explicitly authorized synthetic
   await rm(root,{recursive:true,force:true});
  });
  let config;
- for(let n=0;n<300;n++){
+ // The service seeds the full 5,000-note library before publishing readiness.
+ const readinessDeadline=performance.now()+20000;
+ while(performance.now()<readinessDeadline){
   assert.equal(child.exitCode,null,'The synthetic fixture must remain running before readiness.');
   try{config=JSON.parse(await readFile(join(root,'synthetic-config.json'),'utf8'));break;}catch(error){if(error.code!=='ENOENT')throw error;}
   await delay(20);
