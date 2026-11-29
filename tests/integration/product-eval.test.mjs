@@ -760,3 +760,83 @@ test('PRODUCT-20 an empty lookup preserves a separate verified Notes count in Ma
  assert.equal(run.grounding.state,'verified_metadata');
  assert.equal(run.partial_text,answer);
 });
+
+test('PRODUCT-21 architecture decisions are chronological and each claim opens its supporting original',async t=>{
+ const question='我最近关于 Agent 架构的决策发生了哪些变化？';
+ const decisions=[
+  {day:20,original:'我最开始计划使用 Claude Agent SDK 构建整个 Agent 系统。',
+   support:'计划使用 Claude Agent SDK 构建整个 Agent 系统',claim:'11 月 20 日，初期选择 Claude Agent SDK 作为整体架构基础。'},
+  {day:25,original:'我发现 DeepSeek DSH 可能更加适合，需要进一步研究。',
+   support:'DeepSeek DSH 可能更加适合，需要进一步研究',claim:'11 月 25 日，开始研究 DeepSeek DSH 并评估它是否更适合。'},
+  {day:29,original:'最终决定先使用 DSH SDK 构建 MVP，后续再评估其他方案。',
+   support:'使用 DSH SDK 构建 MVP，后续再评估其他方案',claim:'11 月 29 日，决定先用 DSH SDK 构建 MVP，并保留其他方案待评估。'},
+ ];
+ const scope={q:'Agent',tag:'#Agent/Architecture',sort:'oldest'};
+ const key=ref=>`${ref.record_id}/${ref.version}/${ref.coordinate}`;
+ const inputs=[];
+ const f=await fixture(t,{fetchImpl:async(_url,init)=>{
+  const {messages}=JSON.parse(init.body);
+  inputs.push(messages);
+  const receipts=messages.filter(message=>message.role==='tool').map(message=>JSON.parse(message.content));
+  const listing=receipts.find(receipt=>receipt.tool==='tormie_notes_list')?.result;
+  const read=receipts.find(receipt=>receipt.tool==='tormie_notes_read')?.result;
+  if(!receipts.length)return toolReply('search_tools',{query:'tormie_notes_list'});
+  if(!listing)return toolReply('tormie_notes_list',{});
+  if(!read){
+   if(!receipts.at(-1).tools?.some(tool=>tool.name==='tormie_notes_read'))
+    return toolReply('search_tools',{query:'tormie_notes_read'});
+   return toolReply('tormie_notes_read',{requests:listing.items.map(({ref})=>ref)});
+  }
+  const sources=decisions.map(decision=>read.items.find(item=>item.text.includes(decision.support)));
+  if(sources.some(source=>!source))return say('无法核实这三次决策。');
+  const lines=decisions.map(({claim},index)=>`${index+1}. ${claim} [${index+1}](#tormie-source/${key(sources[index].ref)})`);
+  return say(lines.join('\n')+'\n\n核心变化是从直接选择 SDK，转向比较适用性，再确定 MVP 的技术路线。');
+ }});
+ const records=new Map();
+ for(const decision of [decisions[2],decisions[0],decisions[1]]){
+  const record=f.app.store.createRecord(f.owner,{text:decision.original,tags:[scope.tag],
+   captured_at:new Date(Date.UTC(2026,10,decision.day,4)).toISOString()},'architecture-'+decision.day);
+  records.set(decision.day,record);
+ }
+ const outside=f.app.store.createRecord(f.owner,{text:'SYNTHETIC UNRELATED AGENT DECISION',tags:['#Agent/Other']},'unrelated-architecture');
+ const policy='/agents/tormie/card-tools';
+ const {grant}=await f.request(policy);
+ assert.equal((await f.request(policy,{method:'PATCH',body:{enabled:true,expected_generation:grant.generation,
+  tools:['tormie_notes_list','tormie_notes_read'],scope:{kind:'library'}}})).status,200);
+ const sent=await f.post('/messages',{text:question,note_research:true,note_research_scope:scope});
+ assert.equal(sent.status,201,JSON.stringify(sent.error));
+ const run=await f.waitForRun(sent.run.id);
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(run.grounding.state,'verified_sources');
+ assert.equal(inputs[0].findLast(message=>message.role==='user').content,question);
+ assert.ok(inputs.every(messages=>!JSON.stringify(messages).includes(outside.id)));
+ assert.ok(inputs.every(messages=>!JSON.stringify(messages).includes(outside.text)));
+ const listed=run.tool_requests.find(request=>request.tool==='tormie_notes_list').result;
+ assert.equal(listed.coverage.exhaustive,true);
+ assert.deepEqual(listed.items.map(item=>item.ref.record_id),decisions.map(decision=>records.get(decision.day).id));
+ const read=run.tool_requests.find(request=>request.tool==='tormie_notes_read').result;
+ assert.deepEqual(read.coverage,{requested:3,returned:3,omitted:0});
+
+ const history=await f.request('/messages?conversation_id='+sent.conversation.id);
+ const answer=history.messages.find(message=>message.id===run.message_id);
+ const lines=answer.text.split('\n');
+ assert.equal(answer.citation_sources.length,decisions.length);
+ assert.match(lines.at(-1),/从直接选择 SDK，转向比较适用性，再确定 MVP 的技术路线/);
+ for(const [index,decision] of decisions.entries()){
+  const record=records.get(decision.day);
+  const passage=read.items[index];
+  assert.equal(passage.text,decision.original);
+  assert.equal(passage.metadata.captured_at,record.captured_at);
+  assert.equal(lines[index],`${index+1}. ${decision.claim} [${index+1}](#tormie-source/${record.id}/1/original_text)`);
+  const reference=answer.citation_sources.find(source=>key(source)===key(passage.ref));
+  assert.equal(reference.source_hash,passage.ref.source_hash);
+  assert.equal(reference.quote,decision.original);
+  assert.deepEqual(reference.range_codepoints,[0,[...decision.original].length]);
+  const original=await f.request(`/records/${reference.record_id}/versions/${reference.version}`);
+  assert.equal(original.status,200);
+  assert.equal(original.record.captured_at,record.captured_at);
+  assert.equal(original.record.text,reference.quote);
+  assert.ok(original.record.text.includes(decision.support));
+  assert.ok(decisions.filter(other=>other!==decision).every(other=>!original.record.text.includes(other.support)));
+ }
+});

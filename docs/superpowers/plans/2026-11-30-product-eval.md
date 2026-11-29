@@ -446,3 +446,25 @@ checks for Cases 19 and 20. The Chromium approval suite passed five checks.
 All completed with zero failures or skips, and `npm run check` passed.
 Logs and checksums are archived at
 `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-20-20261130`.
+
+## Case 21 verification
+
+- [x] Seed the three supplied Chinese originals with their stated capture
+  dates, write them out of order, and ask the supplied question.
+- [x] Verify real scoped listing and exact batch reads. Exclude a fourth
+  architecture-related note outside the selected tag.
+- [x] Check each chronological claim against its own supporting original,
+  and resolve every returned citation through the exact version route.
+
+The existing Notes search path passed with a synthetic provider that builds
+its response only after receiving the three exact text passages. Each
+citation retained the verified version, layer, hash, Unicode range and
+original quote. All three references resolved to their own supporting
+sentence and the original capture date. This check measures the retrieval,
+grounding and citation contract with a deterministic model response.
+
+The serial host and pinned DSH regression passed 56 checks with zero
+failures or skips. `npm run check` passed. A concurrent run earlier timed
+out in a neighboring DSH route test while it was still running. Logs and
+checksums are archived at
+`/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-21-20261130`.
