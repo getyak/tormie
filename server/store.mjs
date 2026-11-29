@@ -329,10 +329,16 @@ export class Store {
     const versions = rows.slice(0, pageSize).map(row => row.version);
     return { ...(record ? { record } : {}), current_version: currentVersion, versions, next_before_version: rows.length > pageSize ? versions.at(-1) : null };
   }
-  getRecordVersion(user, id, version) {
+  getRecordVersion(user, id, version, { currentTextMetadataOnly = false } = {}) {
     if (!Number.isSafeInteger(version) || version < 1) fail(400, 'invalid_version', 'Choose a saved record version.');
-    const current = this.getCurrentRecord(user, id);
+    const current = currentTextMetadataOnly ? this.#currentRecordTextMetadata(user, id) : this.getCurrentRecord(user, id);
     return { record: this.#savedRecordVersion(user, id, version), current };
+  }
+  #currentRecordTextMetadata(user, id) {
+    validateID(id);
+    const row = this.db.prepare('SELECT version,kind,meta FROM records WHERE id=? AND user_id=? AND deleted_at IS NULL').get(id, user);
+    if (!row) fail(404, 'not_found', 'Record not found.');
+    return { ...row, meta: parsed(row.meta) };
   }
   #savedRecordVersion(user, id, version) {
     const revision = this.db.prepare('SELECT snapshot FROM revisions WHERE record_id=? AND user_id=? AND version=?').get(id, user, version);

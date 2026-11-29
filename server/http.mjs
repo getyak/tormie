@@ -632,7 +632,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       scope(session, 'records:read');
       const id = validateID(recordVersionPath[1]);
       agentSource(id);
-      const { record, current } = store.getRecordVersion(user, id, Number(recordVersionPath[2]));
+      const { record, current } = store.getRecordVersion(user, id, Number(recordVersionPath[2]), { currentTextMetadataOnly: true });
       return json(response, 200, { record, current: { version: current.version, coordinate: recordTextLayer(current).coordinate } });
     }
     const relatedNotesPath = path.match(/^\/records\/([0-9a-f-]+)\/related$/i);

@@ -56,6 +56,24 @@ test('history version pages contain only identifiers, with a stable exclusive cu
   assert.equal(store.getRecordVersion(user.id, created.id, 1).record.text, created.text);
 });
 
+test('exact version preview reads only current text metadata and preserves legacy values', t => {
+  const { store, user } = fixture(t);
+  let nested = { synthetic: true };
+  for (let depth = 0; depth < 1100; depth++) nested = { child: nested };
+  const original = store.createRecord(user.id, { kind: 'audio', text: 'Exact first version.', meta: {
+    source: 9007199254740992, text_layer: 'derived_transcript\u0000suffix', transcript: { derived: true }, nested,
+  } }, 'exact-preview');
+  store.updateRecord(user.id, original.id, { text: 'A larger current note.', expected_version: 1 }, 'newer-preview');
+  const full = store.getRecordVersion(user.id, original.id, 1);
+  const preview = store.getRecordVersion(user.id, original.id, 1, { currentTextMetadataOnly: true });
+  assert.equal(preview.record.text, original.text);
+  assert.equal(preview.current.version, 2);
+  assert.equal(preview.current.kind, 'audio');
+  assert.equal(JSON.stringify(preview.current.meta), JSON.stringify(full.current.meta));
+  assert.equal(Object.hasOwn(preview.current, 'text'), false);
+  assert.equal(Object.hasOwn(preview.current, 'assets'), false);
+});
+
 test('restoring historical wording creates one new version from the exact owned snapshot', t => {
   const { store, user } = fixture(t);
   const peer = store.createUser('historical-peer@synthetic.invalid', 'synthetic-password');
