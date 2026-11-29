@@ -3,6 +3,7 @@ import {CARD_CONNECTION_ID} from './card-tool-routes.mjs';
 import {LIBRARY_CONNECTION_ID} from '../packages/knowledge/library-tools.mjs';
 import {sameNoteEditTarget} from './note-edit-proposal.mjs';
 import {inspectedNoteReads} from './citation-sources.mjs';
+import {scopedCitedSources} from './scoped-notes-analysis.mjs';
 
 const key=ref=>`${ref.record_id}:${ref.version}:${ref.coordinate||'original_text'}`;
 const reading=new Set(['tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_related','tormie_notes_terms','tormie_context_build','tormie_eval','tormie_notes_compare_versions']);
@@ -46,6 +47,10 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
  refs.push(...quotedRefs(input.tool_state?.memory_sources||[]).filter(ref=>ref.quote));
  let retrieved=false,metadataResults=0,currentSources=0;
  let ambiguity;
+ if(input.scoped_analysis){
+  const cited=scopedCitedSources(store,user,text,input.scoped_analysis.inspected);
+  refs.push(...cited);currentSources+=cited.length;retrieved=true;
+ }
  for(const request of input.tool_state?.requests||[]){
   if(request.connection_id!==CARD_CONNECTION_ID||request.tool!=='tormie_notes_stats'||request.status!=='complete')continue;
   if(!cardTools)fail(403,'card_tools_unavailable','The note metadata cannot be verified.');

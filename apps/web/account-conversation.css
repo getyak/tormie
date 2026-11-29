@@ -93,6 +93,7 @@
 .conversation-attachments>summary::-webkit-details-marker{display:none}
 .conversation-attachments[open]{flex-basis:100%}
 .conversation-attachment-panel{padding:10px;border-radius:10px;background:#f5f7f5;max-height:220px;overflow:auto}
+.conversation-analysis-coverage{display:block;margin-top:6px;color:var(--im-muted,#66736b);font-size:12px}
 .conversation-vision-option{display:flex;align-items:center;gap:6px;font-size:12px;color:#66736b;padding-top:8px}
 .account-conversation .conversation-reactions:empty{display:none}
 @media(max-width:600px){.account-conversation .message-scroller{padding:16px 16px 20px}.conversation-composer{padding:10px 16px 12px}.account-conversation .message.user{max-width:92%}.conversation-composer-actions{gap:4px}.conversation-send-options{font-size:11px}.conversation-composer-actions>.conversation-send-options{margin-left:0}.conversation-composer-actions>.conversation-send-options+.solid-button{margin-left:auto}}

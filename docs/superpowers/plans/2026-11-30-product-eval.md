@@ -374,3 +374,27 @@ The reviewed host suite passed 94 checks and the browser suite passed four,
 with zero failures or skips. `npm run check` passed. Logs and checksums are
 archived at
 `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-16-20261130`.
+
+## Case 17 implementation
+
+- [x] Keep 20 cards loaded in the real Notes view and send Ask AI using the
+  saved search scope.
+- [x] Read every authorized matching version when the corpus fits. Display
+  the coverage in the reply and verify exact citations for cards 21, 60
+  and 120.
+- [x] Exercise the pinned DSH transport, citation eligibility for empty notes,
+  and authorization for reusing a prior answer in normal chat.
+
+The baseline had no provider input or receipt proving full corpus coverage
+from the first page. The current service enumerates the search in capture
+order within the saved Agent grant and reads exact revisions independent of
+the visible page. The browser continued to show 20 cards while the synthetic
+provider received 120 and returned the three required facts and citations.
+Blank text contributes to coverage. Ineligible links never become citation
+sources. Revoking note access prevents the Agent from reusing the earlier
+analysis in its next conversation turn.
+
+The reviewed service and pinned DSH suite passed 115 checks. The Chromium
+suite passed five checks. Both finished with zero failures and zero skips,
+and `npm run check` passed. Logs and checksums are archived at
+`/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-17-20261130`.

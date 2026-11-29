@@ -17,6 +17,8 @@ import { recordTextLayer } from './record-text.mjs';
 import { connectionManagementNames } from '../packages/capabilities/connection-management.mjs';
 import { LIBRARY_CONNECTION_ID } from '../packages/knowledge/library-tools.mjs';
 import {observeDshResponse, runDsh} from './dsh-runtime.mjs';
+import {dshContextWireBytes} from './dsh-prompt.mjs';
+import {prepareScopedNotes} from './scoped-notes-analysis.mjs';
 
 const now = () => new Date().toISOString();
 const usedLibrary = input => input.tool_state?.requests?.some(request => request.connection_id === LIBRARY_CONNECTION_ID && request.status === 'complete');
@@ -41,7 +43,7 @@ const canRetryConversation = (row,input) => row.kind==='conversation' && (input.
     ['complete','dispatching','uncertain','failed','waiting_for_agent'].includes(request.status));
 function publicRun(row) {
   const input=JSON.parse(row.input);
-  return { trigger_message_id:input.message_id??null,retry_of:input.retry_of??null,can_retry:canRetryConversation(row,input), grounding:input.note_grounding_receipt || null,agent_name:input.agent_name||null,...(input.context_requires_space?{context_requires_space:true}:{}),context_revision:input.context_revision??null,memory_space_version:input.memory_space_version??null,history_sources:row.status==='complete'?(input.history_sources||[]):[],conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
+  return { trigger_message_id:input.message_id??null,retry_of:input.retry_of??null,can_retry:canRetryConversation(row,input), grounding:input.note_grounding_receipt || null,...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:{}),agent_name:input.agent_name||null,...(input.context_requires_space?{context_requires_space:true}:{}),context_revision:input.context_revision??null,memory_space_version:input.memory_space_version??null,history_sources:row.status==='complete'?(input.history_sources||[]):[],conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
 }
 function abortable(promise, signal) {
   if (signal.aborted) return Promise.reject(failure('aborted', 'The run was interrupted.'));
@@ -377,6 +379,10 @@ export class RunService {
     }
     if(input.capability_manifest)this.capabilities?.assertCurrent(row.user_id,input.agent_id,input.capability_manifest);
     this.checkContextRevision(row,input);
+    if(input.scoped_analysis){
+      if(!activeRunToolActor(this,row.user_id,input))fail(401,'tool_session_expired','Sign in again before reviewing your notes.');
+      this.cardTools.scopedResearchReadPolicy(row.user_id,input.agent_id,input.card_tool_grant);
+    }
     this.requireAllowed(input,[...(input.sources||[]),...(input.context_sources||[]),...(input.space_references||[]),...(input.conversation_record_sources||[]),...(input.card_record_sources||[])],input.conversation_sources);
     try {
       const validated = this.store.validateSources(row.user_id, input.sources);
@@ -520,7 +526,7 @@ export class RunService {
     }
     return { priorSummary: { text, excerpt_offsets:offsets,message_ids:entries.map(entry=>entry.id), omitted_messages:total-entries.length,covered_messages:total }, dependencies:entries,reused,coverage:total };
   }
-  context(row, input, imageReferences = [], reservedInput = 0) {
+  context(row, input, imageReferences = [], reservedInput = 0, scopedAnalysis = null) {
     // Recompile eligibility on retries/restart rather than trusting a stale
     // previous attempt's historical-source set.
     input.capability_provenance_version=1;input.capability_evidence={skills:input.capability_evidence?.skills||[],tools:input.capability_evidence?.tools||[],sources:[]};
@@ -613,9 +619,16 @@ export class RunService {
       anchorMetadata={kind,captured_at,...(Buffer.byteLength(json(tags||[]))<=Math.min(4096,budget/8)
         ? {tags:tags||[]} : {tags_omitted:true})};
     }
-    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery });
+    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: !scopedAnalysis && input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery, searchEvidence:scopedAnalysis?.message });
+    if(scopedAnalysis){
+      if(input.execution_engine==='dsh' && dshContextWireBytes(compiled.messages)>budget)
+        fail(413,'context_too_large','The selected Notes search exceeds the current model budget.');
+      input.scoped_analysis=scopedAnalysis.receipt;
+      input.card_record_sources=this.references(scopedAnalysis.receipt.inspected);
+      mergeCapabilityEvidence(input,{tools:scopedAnalysis.tools});
+    }
     if (input.note_edit_target) input.note_edit_target_admitted = compiled.note_edit_target_admitted === true;
-    if (input.note_research) {
+    if (input.note_research && !scopedAnalysis) {
       compiled.messages[0].content += input.note_edit_target_admitted
         ? '\nUse the complete selected original and any verified earlier decisions supplied here. Look up another note only to resolve a material evidence gap. Request short exact passages and cite the sources you inspected.'
         : '\nThis turn was explicitly sent from Notes search. Look up the question in available notes, verify exact versions for any findings and cite the sources. If no evidence is available, say so plainly.';
@@ -731,7 +744,8 @@ export class RunService {
       if (controller.signal.aborted || !this.current(row)) return;
       if(input.tool_state||input.memory_manifest?.length||input.conversation_sources?.length) this.sources(row,input);
       const budget = this.inputBudget(input);
-      const toolRuntime = input.tools_authorized === true && row.kind === 'conversation' && this.connections
+      const canPrepareScopedNotes = !input.tool_state || !!input.scoped_analysis;
+      let toolRuntime = input.tools_authorized === true && row.kind === 'conversation' && this.connections
         ? new RunTools(this, row, input) : null;
       const dsh=this.dshEvaluation(row);
       if(dsh && (!toolRuntime || analyzeImages || input.allow_reaction))
@@ -739,6 +753,22 @@ export class RunService {
       const productionDsh = input.execution_engine === 'dsh';
       if (productionDsh && !this.config.ai.dsh)
         throw failure('dsh_unavailable', 'The configured conversation engine is unavailable. Your original is saved.', true);
+      let context;
+      if(canPrepareScopedNotes && !dsh && toolRuntime && input.note_research_scope && this.cardTools &&
+        ['tormie_notes_list','tormie_notes_read'].every(name=>input.card_tool_grant?.enabled && input.card_tool_grant.tools.includes(name))){
+        toolRuntime.authorize();
+        try {
+          const analysis=prepareScopedNotes({store:this.store,cards:this.cardTools,user:row.user_id,input,budget});
+          if(analysis){
+            context=this.context(row,input,[],0,analysis);
+            toolRuntime=null;
+          }
+        } catch(error) {
+          if(input.scoped_analysis || !(error instanceof Fault) || !['context_too_large','card_tool_denied'].includes(error.code))throw error;
+        }
+        if(input.scoped_analysis && !context)
+          throw failure('context_too_large','The saved Notes search exceeds the current model budget.');
+      }
       const dshTools = dsh ? toolRuntime.prepareDshReads() : productionDsh ? toolRuntime?.prepareDshTools() ?? [] : null;
       // Keep the current message and exact selected versions while fitting older
       // history around the request's tool schemas and saved interaction turns.
@@ -747,10 +777,9 @@ export class RunService {
       const reservedInput = (toolRuntime?.contextReserve() ?? 0) + imageReserve;
       if(imageReserve && budget - reservedInput < 2000)
         throw failure('context_too_large','The selected photos exceed the model context. Choose fewer photos.');
-      let toolTurn = row.kind === 'conversation' && input.allow_reaction === true && !input.terminal_read_tools
+      let toolTurn = !input.scoped_analysis && row.kind === 'conversation' && input.allow_reaction === true && !input.terminal_read_tools
         && budget - reservedInput - reactionToolReserve >= 2000 ? new ReactionToolTurn() : null;
-      let context;
-      try { context=this.context(row,input,images.references,reservedInput + (toolTurn ? reactionToolReserve : 0)); }
+      try { context ||= this.context(row,input,images.references,reservedInput + (toolTurn ? reactionToolReserve : 0)); }
       catch(error) {
         // Optional expression cannot prevent an otherwise valid user message.
         if (!toolTurn || !(error instanceof Fault) || error.code!=='context_too_large') throw error;
@@ -984,6 +1013,7 @@ export class RunService {
         const requestBody = json({ model: this.config.ai.model, messages: context.messages, stream: true, stream_options: { include_usage: true }, max_tokens: metrics.output_token_limit,
           ...(toolTurn ? {tools:[reactionTool],tool_choice:'auto',parallel_tool_calls:false}: {}) });
         if(Buffer.byteLength(requestBody)>48*1024*1024) throw failure('vision_request_limit','Selected photos exceed the model request limit.');
+        if(input.scoped_analysis)this.sources(row,input);
         this.store.privacy?.requireRun(row.user_id,input);
         startModel(requestBody, 1);
         const response = await abortable(this.fetch(endpoint.href, { method: 'POST', headers: { Authorization: `Bearer ${this.config.ai.key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json', 'Idempotency-Key': `${row.id}:${row.attempt}` }, body: requestBody, redirect: 'error', signal: controller.signal }), controller.signal);

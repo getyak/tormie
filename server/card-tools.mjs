@@ -167,6 +167,16 @@ export class CardTools {
     const resolved = referenceList(values, options).map(value => this.resolve(user, value, scope));
     return [...new Map(resolved.map(source => [identity(source.ref), source])).values()];
   }
+  scopedResearchCandidates(user, rawScope, search, excludedSources, limit) {
+    const scope = this.scope(rawScope);
+    scope[researchFeed] = this.store.noteResearchRecords(user, search);
+    const hidden = referenceList(excludedSources, { empty: true, max: 100 });
+    const eligible = this.eligible(user, scope, hidden);
+    const direction = search.sort === 'oldest' ? 'ASC' : 'DESC';
+    const rows = this.store.db.prepare(`SELECT id AS record_id,version,hash AS source_hash,COUNT(*) OVER () AS total
+      FROM (${eligible.sql}) ORDER BY captured_at ${direction},id ${direction} LIMIT ?`).all(...eligible.parameters, limit);
+    return { total: rows[0]?.total ?? 0, refs: rows.map(({total,...reference})=>reference) };
+  }
   execute(user, name, args = {}, { scope: rawScope, budget = 4000, key, runId, allowCollectionSave = false, signal, excludedSources = [], noteResearchScope } = {}) {
     const scope = this.scope(rawScope);
     if (noteResearchScope) {

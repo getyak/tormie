@@ -264,3 +264,38 @@ test('a DSH collection request waits for exact approval and a resumed worker can
     assert.equal(count(), 1);
     assert.equal(calls, 4);
   });
+
+test('PRODUCT-17 DSH receives every exact match when the full Notes corpus fits', {skip:!ready}, async t=>{
+ const records=[],seen=[];
+ const {app,user,request}=await fixture(t,async(url,{body})=>{
+  assert.equal(String(url),'https://api.deepseek.com/anthropic/v1/messages');
+  const input=JSON.parse(body);
+  const context=JSON.stringify(input.messages);
+  seen.push({count:records.filter(record=>context.includes(record.id)&&context.includes(record.text)).length,
+   tools:input.tools?.length||0});
+  const anchor=records[20];
+  return events({type:'text',text:'The final constraint is visible. [Constraint](#tormie-source/'+
+   anchor.id+'/1/original_text)'},'end_turn');
+ });
+ for(let i=0;i<24;i++)records.push(app.store.createRecord(user,{
+  text:'agent synthetic observation '+i+'.',captured_at:new Date(Date.UTC(2026,10,20,0,i)).toISOString()
+ },randomUUID()));
+ const page=await request('/records?q=agent&match=keywords&limit=20&sort=oldest');
+ assert.equal(page.status,200);
+ assert.equal(page.records.length,20);
+ const sent=await request('/messages',{text:'Summarize the matching notes.',note_research:true,request_ai:true,
+  note_research_scope:{q:'agent',sort:'oldest'}});
+ assert.equal(sent.status,201);
+ let completed;
+ for(let attempt=0;attempt<200;attempt++){
+  ({run:completed}=await request('/runs/'+sent.run.id));
+  if(['complete','failed'].includes(completed.status))break;
+  await new Promise(resolve=>setTimeout(resolve,30));
+ }
+ assert.equal(completed.status,'complete',JSON.stringify(completed.error));
+ assert.equal(completed.metrics.execution_engine,'dsh');
+ assert.deepEqual(seen,[{count:24,tools:0}]);
+ assert.deepEqual(completed.analysis_coverage,{matched_records:24,inspected_records:24,batches:1,complete:true});
+ assert.equal(completed.grounding.state,'verified_sources');
+ assert.match(completed.partial_text,new RegExp(records[20].id));
+});

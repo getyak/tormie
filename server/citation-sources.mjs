@@ -54,7 +54,7 @@ export function projectCitationSources({sources = [],input,remotePayload,remoteC
   if (!object(input)) return undefined;
   // context_sources is a permission/dependency manifest, which also contains
   // search candidates. Only the separate inspected history manifest is proof.
-  const explicit=[...array(input.sources),...array(input.citation_context_sources),...array(input.tool_state?.memory_sources).filter(source=>source?.quote)].map(reference).filter(Boolean);
+  const explicit=[...array(input.sources),...array(input.citation_context_sources),...array(input.scoped_analysis?.inspected),...array(input.tool_state?.memory_sources).filter(source=>source?.quote)].map(reference).filter(Boolean);
   const known=input.note_grounding === true || input.remote_chat === true || Array.isArray(input.citation_context_sources) || explicit.length > 0;
   if (!known) return undefined;
   const inspected=[...explicit];

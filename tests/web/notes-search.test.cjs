@@ -315,3 +315,79 @@ test('Product 11 keeps the current Notes range and reading position while analys
   assert.match(await page.locator('[data-note-filter-status]').textContent(), /#Coast.*2026-10-30.*Oldest first/);
   assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => node.dataset.record)), ids);
 });
+
+test('PRODUCT-17 Ask AI reports and cites all 120 matches while Notes has the first 20 cards', {timeout:45000}, async t=>{
+ const {chromium}=require('playwright');
+ const {mkdtemp,rm}=require('node:fs/promises');
+ const {tmpdir}=require('node:os');
+ const [{createPreviewServer,closePreviewServer},{createApplication},{configuration},{grantSyntheticProcessing}]=await Promise.all([
+  import('../../scripts/serve.mjs'),import('../../server/http.mjs'),import('../../server/config.mjs'),import('../helpers/privacy.mjs')
+ ]);
+ const directory=await mkdtemp(join(tmpdir(),'product17-live-search-'));
+ const config=configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'});
+ Object.assign(config.ai,{enabled:true,key:'synthetic-key',model:'synthetic',base_url:'https://provider.invalid/v1',timeout_ms:5000});
+ const records=[],modelInputs=[];
+ const facts={21:'The fallback keeps the old route.',60:'Start with twelve teams.',120:'Stop after five incidents.'};
+ const app=createApplication({config,fetchImpl:async(_url,{body})=>{
+  const model=JSON.parse(body);modelInputs.push(model);
+  const context=JSON.stringify(model.messages);
+  const found=records.filter(record=>context.includes(record.id)&&context.includes(record.text));
+  const content=found.length===120?Object.entries(facts).map(([i,fact])=>fact+' [Card '+i+'](#tormie-source/'+
+   records[Number(i)-1].id+'/1/original_text)').join('\n'):'Only the visible page reached the synthetic model.';
+  return Response.json({choices:[{message:{content}}]});
+ }});
+ const server=createPreviewServer({application:app});
+ let browser;
+ t.after(async()=>{
+  await browser?.close();server.closeAllConnections();
+  await closePreviewServer(server,app);
+  await rm(directory,{recursive:true,force:true});
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port;
+ const owner=app.store.createUser('product-17-browser@example.invalid','synthetic-password').id;
+ grantSyntheticProcessing(app,owner);
+ const guide=app.onboarding.get(owner);
+ app.onboarding.save(owner,{expected_version:guide.version,status:'skipped',step:'finish'},randomUUID());
+ for(let i=1;i<=120;i++)records.push(app.store.createRecord(owner,{
+  text:(i%2?'agent':'AGNET')+' synthetic '+i+'. '+(facts[i]||'General progress.'),
+  captured_at:new Date(Date.UTC(2026,10,20,0,121-i)).toISOString()
+ },randomUUID()));
+ browser=await chromium.launchPersistentContext(join(directory,'profile'),{viewport:{width:1360,height:900},serviceWorkers:'block'});
+ await browser.addCookies([{name:'tormie_session',value:app.store.issueSession(owner).token,url:origin}]);
+ await browser.route('**/api/v1/records?*',route=>{
+  const url=new URL(route.request().url());
+  if(url.searchParams.get('q')==='agent')url.searchParams.set('limit','20');
+  return route.continue({url:url.href});
+ });
+ const page=await browser.newPage();
+ page.setDefaultTimeout(8000);
+ await page.goto(origin);
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ await search.fill('agent');await search.press('Enter');
+ const cards=page.getByRole('region',{name:'Saved notes'}).locator('[data-record]');
+ await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===20);
+ assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(node=>node.dataset.record)),records.slice(0,20).map(note=>note.id));
+ await page.getByRole('button',{name:'Ask AI',exact:true}).click();
+ const pane=page.getByRole('dialog',{name:'Ask AI',exact:true});
+ await pane.getByRole('textbox',{name:'Message',exact:true}).fill('Identify rollout decisions and their supporting notes.');
+ const sent=page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname==='/api/v1/messages');
+ await pane.getByRole('button',{name:'Send',exact:true}).click();
+ const response=await sent;
+ assert.equal(response.status(),201,await response.text());
+ const delivery=await response.json();
+ assert.deepEqual(response.request().postDataJSON().sources,[]);
+ await pane.getByText('Analyzed 120 of 120 matching notes',{exact:true}).waitFor();
+ assert.equal(modelInputs.length,1);
+ assert.equal(await cards.count(),20);
+ for(const [position,fact] of Object.entries(facts)){
+  assert.ok((await pane.locator('[data-account-messages]').innerText()).includes(fact));
+  const link=pane.getByRole('link',{name:'Card '+position,exact:true});
+  const source=JSON.parse(await link.getAttribute('data-card-citation'));
+  assert.equal(source.record_id,records[Number(position)-1].id);
+  assert.equal(source.version,1);
+ }
+ const runRead=await page.request.get(origin+'/api/v1/runs/'+delivery.run.id,{headers:{'X-Tormie-User-ID':owner}});
+ assert.equal(runRead.status(),200);
+ assert.deepEqual((await runRead.json()).run.analysis_coverage,{matched_records:120,inspected_records:120,batches:1,complete:true});
+});

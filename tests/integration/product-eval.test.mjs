@@ -331,3 +331,75 @@ test('PRODUCT-16 spelling variants return the same complete Notes and Agent resu
  }while(cursor);
  assert.deepEqual(toolIds.sort(),[...ordered].sort());
 });
+
+test('PRODUCT-17 an analysis from a 20-card feed inspects all 120 exact matching originals',async t=>{
+ const records=[];
+ const facts={21:'Rollback must be reversible.',60:'Limit the rollout to twelve teams.',120:'The escalation trigger stays at five failures.'};
+ const modelInputs=[];
+ const followUp='A synthetic follow-up after revoking Notes reads.';
+ let excluded;
+ const f=await fixture(t,{fetchImpl:async(_url,init)=>{
+  const input=JSON.parse(init.body);modelInputs.push(input);
+  const context=JSON.stringify(input.messages);
+  if(context.includes(followUp))return say('Hi!');
+  const allVisible=records.every(record=>context.includes(record.id)&&context.includes(record.text));
+  if(!allVisible)return say('The first matching page is insufficient for this analysis.');
+  return say(Object.entries(facts).map(([i,fact])=>fact+' [Card '+i+'](#tormie-source/'+records[Number(i)-1].id+'/1/original_text)').join('\n')+
+   '\n[Captionless card](#tormie-source/'+records[30].id+'/1/original_text) [Outside](#tormie-source/'+excluded.id+'/1/original_text)');
+ }});
+ const scope={q:'agent',tag:'#Eval/Scope',sort:'oldest'};
+ const photo=await sharp({create:{width:8,height:8,channels:3,background:'#4a6477'}}).png().toBuffer();
+ const uploaded=await f.post('/assets',photo,{'Content-Type':'image/png','X-Filename':'synthetic-empty-caption.png'});
+ assert.equal(uploaded.status,201);
+ for(let i=1;i<=120;i++){
+  const capturedAt=new Date(Date.UTC(2026,10,20,0,i)).toISOString();
+  const label=i%3===0?'AGNET':'agent';
+  const body=i===31?{kind:'image',text:'',assets:[{id:uploaded.asset.id}],tags:[scope.tag,'#Agent']}
+   :{text:label+' card '+i+'. '+(facts[i]??'Routine synthesis.'),tags:[scope.tag]};
+  records.push(f.app.store.createRecord(f.owner,{...body,captured_at:capturedAt},'coverage-'+i));
+ }
+ excluded=f.app.store.createRecord(f.owner,{text:'SYNTHETIC agent unrelated sentinel',tags:['#Eval/Outside']},'outside');
+ const policy='/agents/tormie/card-tools';
+ const {grant}=await f.request(policy);
+ const granted=await f.request(policy,{method:'PATCH',body:{enabled:true,expected_generation:grant.generation,
+  tools:['tormie_notes_list','tormie_notes_read'],scope:{kind:'library'}}});
+ assert.equal(granted.status,200,JSON.stringify(granted.error));
+ const glance=await f.request('/records?'+new URLSearchParams({...scope,match:'keywords',limit:'20'}));
+ assert.equal(glance.status,200);
+ assert.equal(glance.total,120);
+ assert.deepEqual(glance.records.map(record=>record.id),records.slice(0,20).map(record=>record.id));
+ assert.ok(glance.next_cursor);
+ const sent=await f.post('/messages',{text:'Summarize the important rollout decisions in this search.',
+  note_research:true,note_research_scope:scope,agent_id:'tormie',request_ai:true});
+ assert.equal(sent.status,201,JSON.stringify(sent.error));
+ const run=await f.waitForRun(sent.run.id);
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.deepEqual(run.analysis_coverage,{matched_records:120,inspected_records:120,batches:1,complete:true});
+ assert.equal(modelInputs.length,1);
+ assert.equal(modelInputs[0].tools,undefined);
+ assert.equal(JSON.stringify(modelInputs).includes(excluded.text),false);
+ assert.equal(JSON.stringify(modelInputs).includes(excluded.id),false);
+ for(const [position,fact] of Object.entries(facts)){
+  assert.ok(run.partial_text.includes(fact));
+  assert.ok(run.partial_text.includes('#tormie-source/'+records[Number(position)-1].id+'/1/original_text'));
+ }
+ const transcript=await f.request('/messages?conversation_id='+sent.conversation.id);
+ const answer=transcript.messages.find(message=>message.id===run.message_id);
+ assert.deepEqual(answer.citation_sources.map(source=>[source.record_id,source.version,source.coordinate]),
+  Object.keys(facts).map(position=>[records[Number(position)-1].id,1,'original_text']));
+ assert.deepEqual(answer.analysis_coverage,run.analysis_coverage);
+
+ const revoked=await f.request(policy,{method:'PATCH',body:{enabled:false,expected_generation:granted.grant.generation,
+  tools:[],scope:{kind:'library'}}});
+ assert.equal(revoked.status,200);
+ const quote=await f.post('/messages',{text:'Go back to the old analysis.',conversation_id:sent.conversation.id,
+  reply_to_message_id:answer.id});
+ assert.equal(quote.status,409);
+ assert.equal(quote.error.code,'reply_unavailable');
+ const continued=await f.post('/messages',{text:followUp,conversation_id:sent.conversation.id});
+ assert.equal(continued.status,201);
+ assert.equal((await f.waitForRun(continued.run.id)).status,'complete');
+ assert.equal(modelInputs.length,2);
+ const next=JSON.stringify(modelInputs[1]);
+ for(const fact of Object.values(facts))assert.equal(next.includes(fact),false);
+});

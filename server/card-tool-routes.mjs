@@ -90,6 +90,12 @@ export class CardToolRoutes {
       ? frozen.scope : this.narrowedScope(user, current.scope, frozen.scope, { validateSources: false });
     return { enabled: true, auto_approved: name !== WRITE_TOOL, generation: current.generation, schema_hash: schemaHash(definition), scope };
   }
+  scopedResearchReadPolicy(user, agent, frozen) {
+    const names = ['tormie_notes_list','tormie_notes_read'];
+    const policies = names.map(name=>this.toolPolicy(user,agent,name,frozen));
+    return { scope: policies[1].scope, tools: policies.map(({generation,schema_hash},index)=>
+      ({connection_id:CARD_CONNECTION_ID,name:names[index],generation,schema_hash})) };
+  }
   validateReferences(user, rawScope, refs) {
     const scope = this.scope(user, rawScope);
     if (!Array.isArray(refs) || refs.length > 100) fail(400, 'invalid_card_reference', 'Validate at most 100 exact card references.');
