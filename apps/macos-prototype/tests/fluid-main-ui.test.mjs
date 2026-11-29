@@ -57,14 +57,14 @@ for(const engine of [chromium,webkit]) {
     await page.reload();await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();
     await page.setViewportSize({width:640,height:600});
     await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
-    await page.locator('.sidebar [data-action="profile"][data-id="one"]').focus();
+    await page.locator('#sidebar-agent-one').focus();
     state.account.generation++;
     await page.evaluate(next=>window.emitSyntheticBoundary(next),state);
     assert.equal(await page.locator('.shell').count(),0);
     await page.getByRole('button',{name:'Continue',exact:true}).click();
     await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();
     assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'closed');
-    assert.equal(await page.locator('.sidebar [data-action="profile"][data-id="one"]').evaluate(node=>node===document.activeElement),false);
+    assert.equal(await page.locator('#sidebar-agent-one').evaluate(node=>node===document.activeElement),false);
     await page.keyboard.press('Escape');
     assert.equal(await page.getByRole('button',{name:'Toggle sidebar',exact:true}).evaluate(node=>node===document.activeElement),false);
     assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
@@ -123,7 +123,7 @@ for(const engine of [chromium,webkit]) {
     const navigation=page.locator('.nav [data-page="records"]');await navigation.focus();
     await sync('Synthetic navigation refresh.');
     assert.equal(await navigation.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),true);
-    const contact=page.locator('.sidebar [data-action="profile"][data-id="one"]');await contact.focus();
+    const contact=page.locator('#sidebar-agent-one');await contact.focus();
     state.agents[0].name='Renamed synthetic Pi';state.agents.reverse();await sync('Synthetic renamed and reordered Agent refresh.');
     assert.equal(await contact.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),true);
     await page.waitForTimeout(300);assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'peek');
