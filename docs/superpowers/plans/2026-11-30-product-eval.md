@@ -268,3 +268,27 @@ the tag and date filter, and oldest-first order. The reviewed host suite passed
 123 checks. Chromium passed 40 checks, and WebKit passed four, with zero
 failures and zero skips. `npm run check` passed. Logs and checksums are archived
 at `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-11-20261130`.
+
+## Case 12 implementation
+
+- [x] Deliver three copies of one `note.created` event with different delivery
+  keys. Confirm one stored feedback run, one synthetic model call and zero
+  tool dispatches.
+- [x] Keep automatic feedback pinned to the acknowledged version and preserve
+  explicit manual feedback and retries.
+- [x] Reconcile an existing unversioned receipt only when it points to the
+  same source version. Replay queued native and Web captures safely.
+
+The baseline created three runs. The service now commits the event receipt and
+delivery-key aliases in the same transaction. Web sends the existing
+`expected_version` field, including for an explicitly accepted transcript.
+The native Simulator test forced lost acknowledgements and verified one card,
+two originals, one creation receipt, one AI run and one synthetic model call.
+It used the final Swift code and the service revision from before the final
+Web compatibility changes. Those changes passed the final host and browser
+suites independently.
+
+`npm run check` passed. The final checks passed 42 Node host, 17 Chromium,
+105 Swift host and one Simulator test, with zero failures or skips. Logs,
+native receipts and checksums are archived at
+`/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-12-20261130`.

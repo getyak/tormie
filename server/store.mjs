@@ -146,6 +146,34 @@ export class Store {
       return result;
     });
   }
+  captureFeedbackReceipt(user, recordID, agentID, version, key, payload, create) {
+    const deliveryRoute = 'feedback:' + recordID;
+    const eventRoute = 'feedback:note.created:' + recordID + ':' + agentID;
+    const eventKey = 'note.created';
+    const eventPayload = { ...payload, agent_id: agentID, expected_version: version };
+    return this.transaction(() => {
+      let delivered;
+      try {
+        delivered = this.lookupReceipt(user, deliveryRoute, key, payload);
+      } catch (error) {
+        if (!(error instanceof Fault) || error.code !== 'idempotency_mismatch' || !Object.hasOwn(payload, 'expected_version')) throw error;
+        const {expected_version, ...legacyPayload} = payload;
+        delivered = this.lookupReceipt(user, deliveryRoute, key, legacyPayload);
+      }
+      const event = this.lookupReceipt(user, eventRoute, eventKey, eventPayload);
+      if (event && delivered && event.id !== delivered.id)
+        fail(409, 'idempotency_mismatch', 'This delivery already confirmed a different feedback request.');
+      if (delivered && !event) {
+        const source = this.db.prepare("SELECT json_extract(input,'$.sources[0].version') AS version FROM runs WHERE user_id=? AND id=? AND kind='feedback'").get(user, delivered.id);
+        if (source?.version !== version) fail(409, 'version_conflict', 'This delivery already used a different original version.');
+      }
+      const run = event ?? delivered ?? create();
+      const insert = this.db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)');
+      if (!event) insert.run(user, eventRoute, eventKey, this.receiptHash(eventPayload), json(run));
+      if (!delivered) insert.run(user, deliveryRoute, key, this.receiptHash(payload), json(run));
+      return run;
+    });
+  }
   createUser(email, password, verified = false) {
     email = emailAddress(email); const { salt, hash } = passwordHash(password); const id = randomUUID();
     try { this.db.prepare('INSERT INTO users VALUES(?,?,?,?,?,?)').run(id, email, hash, salt, verified ? 1 : 0, now()); }

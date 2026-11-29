@@ -220,5 +220,9 @@ test('selected feedback keeps post-ASR version and independent receipts through 
  await delivery.enqueueRecord({body:{text:'Synthetic caption'},media:[{blob:new Blob(['original audio'],{type:'audio/wav'}),filename:'Synthetic.wav',transcriptionRequested:true}],askFeedback:true,feedbackAgents:agents});
  await delivery.flush();assert.equal((await delivery.list())[0].stage,'transcription_wait');complete=true;await delivery.flush();
  assert.deepEqual((await delivery.list())[0].feedbackDone,[agents[0]]);delivery.dispose();delivery=WorkspaceDelivery({drafts,request,getIdentity:()=>identity});await delivery.flush();
- assert.equal((await delivery.list()).length,0);assert.equal(calls.length,3);assert.deepEqual(calls.map(call=>call.body),[{agent_id:agents[0],expected_version:2,include_transcript:true},{agent_id:agents[1],expected_version:2,include_transcript:true},{agent_id:agents[1],expected_version:2,include_transcript:true}]);assert.deepEqual(calls[1],calls[2]);assert.notEqual(calls[0].key,calls[1].key);
+ assert.equal((await delivery.list()).length,0);assert.equal(calls.length,3);
+ assert.deepEqual(calls.map(call=>call.body),[agents[0],agents[1],agents[1]].map(agent_id=>({
+  agent_id,expected_version:2,include_transcript:true,trigger:'note.created',
+ })));
+ assert.deepEqual(calls[1],calls[2]);assert.notEqual(calls[0].key,calls[1].key);
 });

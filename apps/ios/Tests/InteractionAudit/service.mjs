@@ -80,8 +80,9 @@ function product05Status() {
   const id = rows[0]?.id;
   const runs = id ? store.db.prepare("SELECT id,status FROM runs WHERE user_id=? AND kind='feedback' AND json_extract(input,'$.record_id')=?").all(user.id, id) : [];
   const assets = id ? store.getRecord(user.id, id).record.assets.map(asset => asset.id) : [];
+  const creationReceipts = id ? store.db.prepare('SELECT COUNT(*) AS n FROM receipts WHERE user_id=? AND route=?').get(user.id, 'feedback:note.created:' + id + ':tormie').n : 0;
   return { ids: rows.map(row => row.id), assets, newAssets: product05.assetCount() - product05.initialAssets,
-    runs, providers: providerRequests - product05.initialProviders, attempts: [...product05.attempts.values()] };
+    runs, creationReceipts, providers: providerRequests - product05.initialProviders, attempts: [...product05.attempts.values()] };
 }
 function dropProduct05Acknowledgment(req, res) {
   if (!product05 || req.method !== 'POST') return;

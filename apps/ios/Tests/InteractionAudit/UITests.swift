@@ -3046,6 +3046,7 @@ import XCTest
     XCTAssertEqual(assets.count, 2)
     XCTAssertEqual(Set(assets).count, 2)
     XCTAssertEqual((result["runs"] as? [[String: Any]])?.count, 1)
+    XCTAssertEqual(result["creationReceipts"] as? Int, 1)
     XCTAssertEqual(result["providers"] as? Int, 1)
     let attempts = try XCTUnwrap(result["attempts"] as? [[String: Any]])
     for attempt in attempts {

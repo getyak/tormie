@@ -17,6 +17,14 @@ import Foundation
     let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
     let payload = Data(#"{"id":"11111111-1111-4111-8111-111111111111","text":"Synthetic typed caption","kind":"audio","captured_at":"2026-11-11T00:00:00Z","version":1,"assets":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","mime_type":"audio/wav"}],"meta":{"text_layer":"original_text","transcript":{"provider":"synthetic","derived":true,"text":"Synthetic recognized words","original_asset_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}},"voice_processing":{"id":"job-1","record_id":"11111111-1111-4111-8111-111111111111","asset_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","expected_version":1,"status":"processing","attempt":1,"updated_at":"2026-11-11T00:00:01Z"}}"#.utf8)
     let record = try decoder.decode(ServiceRecord.self, from: payload)
+    let oldFeedback = try JSONSerialization.data(withJSONObject: ["id": record.id, "recordID": record.id, "version": 1, "includeTranscript": false])
+    var legacyEvent = try JSONDecoder().decode(QueuedRecordFeedback.self, from: oldFeedback)
+    check(legacyEvent.captureEvent == nil && legacyEvent.isCaptureFeedback, "An older automatic feedback checkpoint keeps its creation event identity")
+    legacyEvent.id = UUID()
+    check(!legacyEvent.isCaptureFeedback, "An older manual request keeps its own delivery identity")
+    legacyEvent.id = UUID(uuidString: record.id)!
+    legacyEvent.retryRunID = UUID().uuidString
+    check(!legacyEvent.isCaptureFeedback, "A stored manual retry cannot become a note creation event")
     let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as! [String: Any]
     check(encoded["voiceProcessing"] != nil, "Shared processing survives native cache round trips at the same content version")
     let meta = encoded["meta"] as? [String: Any]

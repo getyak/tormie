@@ -1935,7 +1935,7 @@ private struct SavedVoiceTextKey: Hashable {
     try await applyRecords([response.record])
     guard stamp == generation, state?.identity == identity else { throw AudioDraftError.wrongOwner }
     let tracksReply = capture.askFeedback == true && config?.capabilities.recordActivity == true
-    if tracksReply { enqueueRecordFeedback(response.record, id: capture.id) }
+    if tracksReply { enqueueRecordFeedback(response.record, id: capture.id, captureEvent: true) }
     try await persist()
     guard stamp == generation, state?.identity == identity, !Task.isCancelled else {
       throw CancellationError()
@@ -1947,7 +1947,7 @@ private struct SavedVoiceTextKey: Hashable {
       await flush()
     } else if capture.askFeedback == true, config?.capabilities.ai == true {
       do {
-        let run = try await client.feedback(response.record, idempotency: capture.id)
+        let run = try await client.feedback(response.record, idempotency: capture.id, captureEvent: true)
         guard stamp == generation, state?.identity == identity, !Task.isCancelled else {
           throw CancellationError()
         }
@@ -2300,7 +2300,7 @@ private struct SavedVoiceTextKey: Hashable {
           let feedbackRequested = capture.askFeedback == true &&
             (capture.kind != "audio" || !savedRecord.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
           let tracksReply = feedbackRequested && config?.capabilities.recordActivity == true
-          if tracksReply { enqueueRecordFeedback(savedRecord, id: capture.id) }
+          if tracksReply { enqueueRecordFeedback(savedRecord, id: capture.id, captureEvent: true) }
           state?.pending.items.remove(at: acknowledgedIndex)
           do { try await persist() } catch {
             if generation == stamp, !pending.contains(where: { $0.id == capture.id }) {
@@ -2323,7 +2323,7 @@ private struct SavedVoiceTextKey: Hashable {
           guard stamp == generation else { return }
           if feedbackRequested, !tracksReply, config?.capabilities.ai == true {
             do {
-              let run = try await client.feedback(savedRecord, idempotency: capture.id)
+              let run = try await client.feedback(savedRecord, idempotency: capture.id, captureEvent: true)
               guard stamp == generation else { return }
               watch(run)
             } catch {
@@ -2866,9 +2866,9 @@ private struct SavedVoiceTextKey: Hashable {
         if job.id == jobID, job.status == "complete", result.record.version == request.expectedVersion + 1,
           !result.record.text.isEmpty, config?.capabilities.ai == true {
           if config?.capabilities.recordActivity == true {
-            enqueueRecordFeedback(result.record, id: request.id, includeTranscript: request.includeTranscript == true)
+            enqueueRecordFeedback(result.record, id: request.id, includeTranscript: request.includeTranscript == true, captureEvent: true)
           } else {
-            run = try await client.feedback(result.record, idempotency: request.id, includeTranscript: request.includeTranscript == true)
+            run = try await client.feedback(result.record, idempotency: request.id, includeTranscript: request.includeTranscript == true, captureEvent: true)
             guard generation == stamp, state?.identity == owner else { return }
           }
         }
@@ -3460,11 +3460,11 @@ private struct SavedVoiceTextKey: Hashable {
       return false
     }
   }
-  private func enqueueRecordFeedback(_ record: ServiceRecord, id: UUID, includeTranscript: Bool = false, retryRunID: String? = nil) {
+  private func enqueueRecordFeedback(_ record: ServiceRecord, id: UUID, includeTranscript: Bool = false, captureEvent: Bool = false, retryRunID: String? = nil) {
     if let existing = state?.recordFeedbackQueue?[record.id], existing.version == record.version { return }
     if state?.recordFeedbackQueue == nil { state?.recordFeedbackQueue = [:] }
     state?.recordFeedbackQueue?[record.id] = QueuedRecordFeedback(id: id, recordID: record.id,
-      version: record.version, includeTranscript: includeTranscript, retryRunID: retryRunID)
+      version: record.version, includeTranscript: includeTranscript, captureEvent: captureEvent ? true : nil, retryRunID: retryRunID)
   }
   private func flushRecordFeedback(client: ServiceClient, generation stamp: UUID) async {
     guard generation == stamp, let owner = state?.identity, config?.capabilities.recordActivity == true else { return }
@@ -3478,7 +3478,7 @@ private struct SavedVoiceTextKey: Hashable {
           try await persist()
           guard generation == stamp, state?.identity == owner, aiProcessingAllowed, !Task.isCancelled else { return }
           let result = try await client.feedback(recordID: request.recordID, version: request.version,
-            idempotency: request.id, includeTranscript: request.includeTranscript, retryRunID: request.retryRunID)
+            idempotency: request.id, includeTranscript: request.includeTranscript, captureEvent: request.isCaptureFeedback, retryRunID: request.retryRunID)
           guard generation == stamp, state?.identity == owner, state?.recordFeedbackQueue?[request.recordID]?.id == request.id else { return }
           guard let runID = result.id else { throw WorkspaceError.invalidResponse }
           request.runID = runID

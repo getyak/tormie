@@ -734,15 +734,22 @@ export function createApplication({ config = configuration(), store = null, fetc
         if (Object.hasOwn(input, 'include_transcript') && typeof input.include_transcript !== 'boolean') fail(400, 'invalid_feedback_sources', 'Choose whether to include the derived transcript.');
         if (input.include_transcript === true && !expected) fail(400, 'source_version_required', 'Choose the saved transcript version before requesting feedback.');
         const retryID=Object.hasOwn(input,'retry_run_id')?validateID(input.retry_run_id):null;
+        const captureEvent=input.trigger==='note.created';
+        if(Object.hasOwn(input,'trigger')&&(!captureEvent||retryID))
+          fail(400,'invalid_feedback_trigger','Choose a note creation event or a separate retry.');
+        const selectedVersion=captureEvent?(input.expected_version??1):input.expected_version;
         if(retryID&&(!expected||Object.hasOwn(input,'include_transcript')))fail(400,'invalid_feedback_retry','Retry the selected attempt and saved version.');
         if(retryID&&Object.hasOwn(input,'agent_id'))fail(400,'invalid_feedback_retry','Retry retains its original Agent.');
         const payload = { record_id: id,...(Object.hasOwn(input,'agent_id')?{agent_id:input.agent_id}:{}),...(retryID?{retry_run_id:retryID}:{}), ...(expected ? { expected_version: input.expected_version } : {}), ...(input.include_transcript === true ? { include_transcript: true } : {}) };
         const receiptKey=key(request);
         if(retryID&&(!receiptKey||receiptKey.length>200))fail(400,'idempotency_required','A bounded Idempotency-Key is required.');
-        const run = store.receipt(user, retryID?'feedback-retry:'+retryID:'feedback:'+id, retryID?'retry':receiptKey, payload, () => {
-          if (expected && store.getCurrentRecord(user, id).version !== input.expected_version) fail(409, 'version_conflict', 'This record changed. Review it before requesting feedback.');
+        const create = () => {
+          if (selectedVersion!==undefined && store.getCurrentRecord(user, id).version !== selectedVersion) fail(409, 'version_conflict', 'This record changed. Review it before requesting feedback.');
           return runs.insert(user, { kind: 'feedback', agent_id: input.agent_id||'tormie', record_id: id, retry_run_id:retryID, include_transcript: input.include_transcript === true, include_onboarding: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') });
-        });
+        };
+        const run = captureEvent
+          ? store.captureFeedbackReceipt(user,id,agents.resolve(user,input.agent_id||'tormie').id,selectedVersion,receiptKey,payload,create)
+          : store.receipt(user,retryID?'feedback-retry:'+retryID:'feedback:'+id,retryID?'retry':receiptKey,payload,create);
         runs.wake(); return json(response, 202, { run });
       }
       if (method === 'GET') {

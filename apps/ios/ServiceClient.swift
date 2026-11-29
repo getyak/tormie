@@ -1068,13 +1068,16 @@ struct ServiceClient: Sendable {
       method: "POST", body: json([String: String]()))
     return response.run
   }
-  func feedback(_ record: ServiceRecord, idempotency: UUID? = nil, includeTranscript: Bool = false) async throws -> ServiceRun {
-    try await feedback(recordID: record.id, version: record.version, idempotency: idempotency ?? UUID(), includeTranscript: includeTranscript)
+  func feedback(_ record: ServiceRecord, idempotency: UUID? = nil, includeTranscript: Bool = false, captureEvent: Bool = false) async throws -> ServiceRun {
+    try await feedback(recordID: record.id, version: record.version, idempotency: idempotency ?? UUID(), includeTranscript: includeTranscript, captureEvent: captureEvent)
   }
-  func feedback(recordID: String, version: Int, idempotency: UUID, includeTranscript: Bool = false, retryRunID: String? = nil) async throws -> ServiceRun {
+  func feedback(recordID: String, version: Int, idempotency: UUID, includeTranscript: Bool = false, captureEvent: Bool = false, retryRunID: String? = nil) async throws -> ServiceRun {
     var payload: [String: Any] = ["expected_version": version]
     if let retryRunID { payload["retry_run_id"] = retryRunID }
-    else if includeTranscript { payload["include_transcript"] = true }
+    else {
+      if includeTranscript { payload["include_transcript"] = true }
+      if captureEvent { payload["trigger"] = "note.created" }
+    }
     let response: RunResponse = try await request(
       "records/" + recordID + "/feedback", method: "POST", body: json(payload),
       idempotency: idempotency.uuidString)

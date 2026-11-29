@@ -294,9 +294,10 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       if(item.stage!=='feedback')return;
     }
     if(item.stage==='transcription_review')return;
+    const eventVersion = item.feedbackBody?.expected_version ?? item.receipt?.record?.version ?? 1;
     for(const agent of item.feedbackAgents?.length?item.feedbackAgents:['tormie']){
       if(item.feedbackDone?.includes(agent))continue;
-      const feedback = await call(bound, controller, '/records/' + item.id + '/feedback', { method: 'POST', body: {...(item.feedbackBody||{}),...(item.feedbackAgents?.length?{agent_id:agent,expected_version:item.feedbackBody?.expected_version??item.receipt.record.version}:{})}, idempotencyKey: item.feedbackAgents?.length?item.feedbackKey+':'+agent:item.feedbackKey });
+      const feedback = await call(bound, controller, '/records/' + item.id + '/feedback', { method: 'POST', body: {...(item.feedbackBody||{}),...(item.feedbackAgents?.length?{agent_id:agent}:{}),expected_version:eventVersion,trigger:'note.created'}, idempotencyKey: item.feedbackAgents?.length?item.feedbackKey+':'+agent:item.feedbackKey });
       if(!feedback.run?.id)throw fail('delivery_feedback_ack','Original saved. The brief response acknowledgement was not confirmed.');
       if(item.feedbackAgents?.length)item=await update(bound,item.id,value=>({...value,feedbackDone:[...(value.feedbackDone||[]),agent]}));
       notify(bound, { type: 'feedback', item, receipt: feedback });

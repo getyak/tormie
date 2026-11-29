@@ -313,9 +313,12 @@ struct QueuedRecordFeedback: Codable, Equatable, Sendable {
   var recordID: String
   var version: Int
   var includeTranscript = false
+  var captureEvent: Bool? = nil
   var retryRunID: String? = nil
   var runID: String? = nil
   var issue: String? = nil
+  // Older automatic requests used the original capture UUID as their key.
+  var isCaptureFeedback: Bool { captureEvent ?? (retryRunID == nil && UUID(uuidString: recordID) == id) }
 }
 
 struct RecordFeedbackWork: Codable, Equatable, Sendable {

@@ -1569,7 +1569,8 @@ async function flushOutbox() {
         }
         if (waiting?.stage === 'feedback') {
           if (!state.user || state.epoch !== epoch) break;
-          const feedback = await request('/records/' + encodeURIComponent(waiting.id) + '/feedback', { method: 'POST', body: waiting.feedbackBody || {}, idempotencyKey: waiting.key + ':feedback', signal: flight.controller.signal, expectedUserID: owner });
+          const eventVersion = waiting.feedbackBody?.expected_version ?? waiting.feedbackVersion ?? 1;
+          const feedback = await request('/records/' + encodeURIComponent(waiting.id) + '/feedback', { method: 'POST', body: { ...(waiting.feedbackBody || {}), expected_version: eventVersion, trigger: 'note.created' }, idempotencyKey: waiting.key + ':feedback', signal: flight.controller.signal, expectedUserID: owner });
           if (!feedback.run?.id) throw new APIError('The original is saved. The brief response request was not confirmed.', 502, 'sync_feedback_ack_invalid');
           await outbox.remove(owner, waiting.id);
           if (!state.user || state.epoch !== epoch) break;
