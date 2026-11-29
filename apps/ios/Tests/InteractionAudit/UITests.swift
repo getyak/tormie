@@ -1936,6 +1936,37 @@ import XCTest
     return try XCTUnwrap(body?["messages"] as? [[String: Any]])
   }
 
+  func testProduct22CitationsReturnToSameReadingPosition() throws {
+    control("product22-citations", [:])
+    launch(requireFirstFixture: false)
+    conversation()
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "SYNTHETIC later reply 5.")).firstMatch.waitForExistence(timeout: 10))
+    let anchor = app.links["Citation 1"]
+    let second = app.links["Citation 2"]
+    XCTAssertFalse(anchor.isHittable, "The earlier answer must start outside the latest viewport")
+    for _ in 0..<8 {
+      if anchor.isHittable && second.isHittable && (125...610).contains(anchor.frame.midY) { break }
+      drag(from: CGVector(dx: 0.5, dy: 0.35), to: CGVector(dx: 0.5, dy: 0.57), duration: 0.25, velocity: 225)
+    }
+    XCTAssertTrue(anchor.isHittable && second.isHittable, "Both links must be visible inside the earlier answer")
+    let before = anchor.frame.minY
+    for (index, label) in ["First", "Second"].enumerated() {
+      app.links["Citation \(index+1)"].tap()
+      let sheet = app.navigationBars["Source"]
+      XCTAssertTrue(sheet.waitForExistence(timeout: 6))
+      XCTAssertTrue(app.staticTexts["Referenced record · version 1"].exists)
+      XCTAssertTrue(app.staticTexts["SYNTHETIC citation original \(label)."].waitForExistence(timeout: 8))
+      XCTAssertTrue(app.staticTexts["Current original · version 2"].exists)
+      XCTAssertFalse(app.staticTexts["SYNTHETIC replacement \(label)."].exists)
+      snapshot("product22-exact-citation-\(index+1)")
+      sheet.buttons["Done"].tap()
+      let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: anchor)
+      XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 6), .completed)
+      XCTAssertEqual(anchor.frame.minY, before, accuracy: 4)
+    }
+    snapshot("product22-restored-reading-position")
+  }
+
   func visibleMenuAction(_ title: String) -> XCUIElement? {
     for item in [app.menuItems[title].firstMatch, app.buttons[title].firstMatch]
       where item.exists && item.isHittable { return item }

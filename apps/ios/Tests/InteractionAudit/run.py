@@ -412,8 +412,9 @@ def run(args):
         raise RuntimeError('Synthetic voice checks require FFmpeg. Install it or set TORMIE_FFMPEG_PATH to its absolute path.')
     config_path = root / 'synthetic-config.json'
     if config_path.exists(): config_path.rename(root / f'synthetic-config-before-{args.phase}-{time.time_ns()}.json')
-    focused_capture = len(only) == 1 and only[0] in {
+    focused_fixture = len(only) == 1 and only[0] in {
         PRODUCT04_TEST, 'testPRODUCT05CaptureRetriesAreIdempotent', 'testPRODUCT07OfflineLocalSharing',
+        'testProduct22CitationsReturnToSameReadingPosition',
     }
     # Every child is registered immediately, before the next operation can fail.
     # ExitStack keeps its log open until cleanup has reaped that exact process.
@@ -424,11 +425,11 @@ def run(args):
         server = subprocess.Popen(
             ['node', str(HERE / 'service.mjs'), str(REPO), str(root)], cwd=REPO,
             env={**os.environ, 'TORMIE_FFMPEG_PATH': ffmpeg, 'TORMIE_QA_PRODUCT04': '1' if product04 else '0',
-                 'TORMIE_QA_SEED_RECORDS': '24' if focused_capture else '5000'},
+                 'TORMIE_QA_SEED_RECORDS': '24' if focused_fixture else '5000'},
             stdout=server_log, stderr=subprocess.STDOUT,
         )
         cleanup.callback(finish_process, server, timeout=0, interrupt=True)
-        deadline = time.monotonic() + (60 if product04 or focused_capture else 15)
+        deadline = time.monotonic() + (60 if product04 or focused_fixture else 15)
         while not config_path.exists():
             if server.poll() is not None or time.monotonic() > deadline: raise RuntimeError('Synthetic service did not become ready; inspect its scoped log.')
             time.sleep(0.1)

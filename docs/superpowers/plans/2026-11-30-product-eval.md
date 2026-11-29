@@ -468,3 +468,28 @@ failures or skips. `npm run check` passed. A concurrent run earlier timed
 out in a neighboring DSH route test while it was still running. Logs and
 checksums are archived at
 `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-21-20261130`.
+
+## Case 22 verification
+
+- [x] Generate a cited Notes answer in Chromium and in the Mac host's
+  desktop interface running in WebKit.
+- [x] Change sort order and tag, load another page, then refresh. Compare
+  the saved answer's numbered record IDs, versions, layers and hashes.
+- [x] Hover and click each source. Compare its exact original and confirm
+  that closing the source restores the answer's position.
+- [x] On the native iOS Simulator, scroll to a saved answer above the latest
+  viewport and open two different version-one citations whose latest
+  originals are version two. Compare the visible anchor after each close.
+
+Both desktop flows generated a saved reply, loaded a second real Notes page,
+and verified that two original citations still opened after a source edit
+and a full page refresh. The WebKit check ran the actual loopback Mac host
+and its account service proxy. The native iPhone 17 Pro Simulator passed
+both source openings and restored the visible anchor within four points.
+
+The focused Chromium and Mac host suite passed two checks and the native
+suite passed one. The serial host regression passed 27 checks, the isolated
+Mac route passed one, and the Python runner passed 12. `npm run check`
+passed. Logs, screenshots, the
+Simulator result bundle and checksums are archived at
+`/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-22-20261130`.

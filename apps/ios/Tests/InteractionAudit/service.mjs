@@ -328,6 +328,25 @@ const server = createServer(async (req, res) => {
         ].map((item, index) => `${index + 1}. ${item}`).join('\n'),
       });
     }
+    if (req.method === 'POST' && req.url === '/qa/product22-citations') {
+      req.resume();
+      const conversation_id = app.agents.sharedConversation(user.id).id;
+      const sources = ['First','Second'].map(label => {
+        const record = store.createRecord(user.id, { text: `SYNTHETIC citation original ${label}.` }, randomUUID());
+        store.updateRecord(user.id, record.id, { expected_version: record.version,
+          text: `SYNTHETIC replacement ${label}.` }, randomUUID());
+        return { record_id:record.id, version:record.version, coordinate:'original_text' };
+      });
+      const links = sources.map(({record_id,version,coordinate},index) =>
+        `[Citation ${index+1}](#tormie-source/${record_id}/${version}/${coordinate})`);
+      store.insertMessage(user.id, { conversation_id, sources,
+        text: `SYNTHETIC architecture answer.\n\n${links.join(' · ')}` }, 'assistant');
+      for (let index = 0; index < 5; index++) {
+        await new Promise(resolve => setTimeout(resolve, 2));
+        store.insertMessage(user.id, { conversation_id,
+          text: `SYNTHETIC later reply ${index+1}. ` + 'This newer message puts the cited answer above the latest viewport. '.repeat(3) }, 'assistant');
+      }
+    }
     if (req.url === '/qa/delay') { let body = ''; for await (const chunk of req) body += chunk; delay = Number(JSON.parse(body).milliseconds) || 0; }
     if (req.url === '/qa/message') {
       let body = '';

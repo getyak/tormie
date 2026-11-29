@@ -1,13 +1,49 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {mkdtemp,rm,mkdir}=require('node:fs/promises');
-const {join,resolve}=require('node:path');
+const {mkdtemp,rm,mkdir,copyFile,chmod}=require('node:fs/promises');
+const {join,resolve,dirname,delimiter}=require('node:path');
 const {tmpdir}=require('node:os');
 const {randomUUID}=require('node:crypto');
+const {spawn}=require('node:child_process');
+const {once}=require('node:events');
+const {createInterface}=require('node:readline');
 const {chromium,webkit}=require('playwright');
 
-async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000}={}){
+async function macHost(directory,serviceOrigin){
+ const base=resolve(__dirname,'../../apps/macos-prototype');
+ const vault=join(directory,'fixture-vault.mjs');
+ await copyFile(join(base,'tests','fixture-vault.mjs'),vault);
+ await chmod(vault,0o700);
+ const child=spawn(process.execPath,[join(base,'server.mjs')],{env:{
+  PATH:[dirname(process.execPath),'/usr/bin','/bin'].join(delimiter),TMPDIR:directory,PORT:'0',
+  TORMIE_START_DEMO:'0',TORMIE_PROTO_DATA:join(directory,'mac-workspace'),TORMIE_SERVICE_URL:serviceOrigin,
+  TORMIE_KEYCHAIN_HELPER:vault,TORMIE_FIXTURE_VAULT:join(directory,'mac-session.json'),
+  NVM_DIR:join(directory,'empty-nvm'),TORMIE_PI_BIN:join(directory,'unused-pi'),
+  TORMIE_CODEX_BIN:join(directory,'unused-codex'),TORMIE_CLAUDE_BIN:join(directory,'unused-claude'),
+ },stdio:['ignore','pipe','pipe']});
+ child.stderr.resume();
+ const close=async()=>{
+  if(child.exitCode!==null||child.signalCode!==null)return;
+  const exit=once(child,'exit');
+  child.kill('SIGTERM');
+  const stop=setTimeout(()=>child.kill('SIGKILL'),5000);
+  try{await exit;}finally{clearTimeout(stop);}
+ };
+ const lines=createInterface({input:child.stdout});
+ const startup=setTimeout(()=>lines.close(),12000);
+ try{
+  for await(const line of lines){
+   let result;
+   try{result=JSON.parse(line);}catch{continue;}
+   if(result.ready)return {origin:result.url,close};
+  }
+  throw new Error('The isolated Mac host did not announce its listener.');
+ }catch(error){await close();throw error;}
+ finally{clearTimeout(startup);lines.close();child.stdout.resume();}
+}
+
+async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,mac=false}={}){
  const [{createApplication},{configuration},{createPreviewServer,closePreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
  const directory=await mkdtemp(join(tmpdir(),'conversation-layout-'));
  const config=configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'});
@@ -19,19 +55,30 @@ async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000}={
  const guide=app.onboarding.get(user.id);app.onboarding.save(user.id,{expected_version:guide.version,status:'skipped',step:'finish'},randomUUID());
  app.store.createRecord(user.id,{text:'Synthetic note for a separate discussion'},randomUUID());
  const server=createPreviewServer({application:app});await new Promise(r=>server.listen(0,'127.0.0.1',r));
- const origin='http://127.0.0.1:'+server.address().port;
+ let host,profile,context;
+ const errors=[];
+ t.after(async()=>{await context?.close();await host?.close();await closePreviewServer(server,app);await rm(directory,{recursive:true,force:true});if(profile)await rm(profile,{recursive:true,force:true});assert.deepEqual(errors,[]);});
+ const serviceOrigin='http://127.0.0.1:'+server.address().port;
+ host=mac?await macHost(directory,serviceOrigin):null;
+ const origin=host?.origin??serviceOrigin;
  // Real browser profiles retain picker-backed originals in WebKit IndexedDB.
- const profile=await mkdtemp(join(tmpdir(),'conversation-profile-'));
- const context=await engine.launchPersistentContext(profile,{headless:true,viewport:{width:1318,height:900},serviceWorkers:'block',...(engine===chromium?{args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream']}:{})});
- await context.addCookies([{name:'tormie_session',value:app.store.issueSession(user.id).token,url:origin}]);
+ profile=await mkdtemp(join(tmpdir(),'conversation-profile-'));
+ context=await engine.launchPersistentContext(profile,{headless:true,viewport:{width:1318,height:900},serviceWorkers:'block',...(engine===chromium?{args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream']}:{})});
+ if(!mac)await context.addCookies([{name:'tormie_session',value:app.store.issueSession(user.id).token,url:origin}]);
  if(enableAI)await context.route('**/api/v1/config',async route=>{
   const response=await route.fetch(),config=await response.json();
   config.capabilities.ai=true;
   await route.fulfill({response,json:config});
  });
- const page=await context.newPage(),errors=[];page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(e.message));
- t.after(async()=>{await context.close();await closePreviewServer(server,app);await rm(directory,{recursive:true,force:true});await rm(profile,{recursive:true,force:true});assert.deepEqual(errors,[]);});
- await page.goto(origin);await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor().catch(async error=>{throw Error(error.message+'\nSynthetic page: '+await page.locator('body').innerText());});
+ const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(e.message));
+ await page.goto(origin);
+ if(mac){
+  await page.locator('#auth-email').fill(user.email);
+  await page.locator('#auth-password').fill('synthetic-password');
+  await page.getByRole('button',{name:'Sign in',exact:true}).click();
+  await page.waitForFunction(()=>!!document.querySelector('#saved-notes [data-record]'));
+ }
+ await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor().catch(async error=>{throw Error(error.message+'\nSynthetic page: '+await page.locator('body').innerText());});
  const capture=page.getByRole('textbox',{name:'New record',exact:true});await capture.waitFor();
  return {page,context,app,user,capture,origin};
 }
@@ -39,6 +86,102 @@ async function openAgent(page){
  await page.locator('#sidebar-nav-conversation').click();
  await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();
  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));
+}
+for(const [engine,mac] of [[chromium,false],[webkit,true]]){
+ test(`${mac?'Mac host in WebKit':engine.name()}: PRODUCT-22 persisted citations survive Notes order, tags, pagination and refresh`,{timeout:50000},async t=>{
+  const scope='architecture';
+  const tag='#Eval/Scope';
+  const originals=['Synthetic architecture relies on the first revision.','Synthetic architecture evaluates a second option.'];
+  const records=[];
+  let providerCalls=0;
+  const provider=async(_url,{body})=>{
+   providerCalls++;
+   const input=JSON.parse(body);
+   assert.ok(records.every(record=>JSON.stringify(input.messages).includes(record.text)));
+   const opening=records.map((record,i)=>`Decision ${i+1}. [${i+1}](#tormie-source/${record.id}/1/original_text)`).join('\n\n');
+   const followup=Array.from({length:12},(_,index)=>`Synthetic explanation ${index+1}. The source references remain fixed as the interface changes.`).join('\n\n');
+   return Response.json({choices:[{message:{content:opening+'\n\n'+followup}}]});
+  };
+  const {page,context,app,user}=await fixture(t,engine,{provider,mac});
+  for(const [index,text] of originals.entries()){
+   records.push(app.store.createRecord(user.id,{text,tags:['#Eval/Original'],
+    captured_at:new Date(Date.UTC(2026,10,10,0,index)).toISOString()},randomUUID()));
+  }
+  const filler=Array.from({length:26},(_,index)=>app.store.createRecord(user.id,{
+   text:`Synthetic architecture field note ${index}. ${'A longer note for stable pagination. '.repeat(4)}${tag}`,
+   tags:[tag],captured_at:new Date(Date.UTC(2026,10,11,0,index)).toISOString()},randomUUID()));
+  const recordsRoute=mac?'/api/shared/records':'/api/v1/records';
+  await context.route('**'+recordsRoute+'?*',route=>{
+   const url=new URL(route.request().url());
+   if(url.searchParams.get('q')===scope)url.searchParams.set('limit','20');
+   return route.continue({url:url.href});
+  });
+  const feed=page.locator('[data-desktop-feed]');
+  const cards=feed.locator('[data-record]');
+  const search=page.getByRole('searchbox',{name:'Search Notes'});
+  const searchNotes=async()=>{await search.fill(scope);await search.press('Enter');};
+  const pane=page.getByRole('dialog',{name:'Ask AI',exact:true});
+  const open=async()=>{await page.getByRole('button',{name:'Ask AI',exact:true}).click();await pane.waitFor();};
+  const close=async()=>{await pane.getByRole('textbox',{name:'Message',exact:true}).press('Escape');await pane.waitFor({state:'hidden'});};
+  const links=pane.locator('a.card-citation');
+  const citations=async()=>links.evaluateAll(nodes=>nodes.map(node=>{
+   const {record_id,version,coordinate,source_hash}=JSON.parse(node.dataset.cardCitation);
+   return {number:node.textContent,record_id,version,coordinate,source_hash};
+  }));
+  await searchNotes();await cards.nth(19).waitFor();
+  assert.equal(await cards.count(),20);
+  await open();
+  await pane.getByRole('textbox',{name:'Message',exact:true}).fill('Explain these architecture decisions.');
+  await pane.getByRole('button',{name:'Send',exact:true}).click();
+  await links.nth(1).waitFor({state:'attached'});
+  const expected=app.store.validateSources(user.id,records.map(record=>({record_id:record.id,version:1})))
+   .map(({record_id,version,coordinate,source_hash},index)=>({number:String(index+1),record_id,version,coordinate,source_hash}));
+  assert.deepEqual(await citations(),expected);
+  await close();
+  app.store.updateRecord(user.id,records[0].id,{expected_version:1,text:'Synthetic architecture first note changed after the reply.'},randomUUID());
+
+  const filters=page.getByRole('dialog',{name:'Filter notes',exact:true});
+  await page.getByRole('button',{name:'Tormie, filter notes',exact:true}).click();
+  await filters.getByRole('combobox',{name:'Note order'}).selectOption('oldest');
+  await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,records[0].id);
+  await open();await links.nth(1).waitFor({state:'attached'});assert.deepEqual(await citations(),expected);await close();
+  await page.locator(`[data-record="${filler[0].id}"] [data-record-tag]`).click();
+  await page.waitForFunction(tag=>document.querySelector('[data-note-filter-status]').textContent.includes(tag),tag);
+  await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,filler[0].id);
+  assert.equal(await cards.count(),20);
+  const continuation=page.waitForResponse(response=>{
+   const url=new URL(response.url());
+   return url.pathname===recordsRoute&&url.searchParams.has('cursor')&&url.searchParams.get('q')===scope;
+  });
+  await feed.evaluate(node=>{node.scrollTop=node.scrollHeight;});
+  assert.equal((await continuation).status(),200);
+  await cards.nth(25).waitFor({state:'attached'});
+  assert.equal(await cards.count(),26);
+  assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(node=>node.dataset.record)),filler.map(record=>record.id));
+  await open();await links.nth(1).waitFor({state:'attached'});assert.deepEqual(await citations(),expected);
+  await page.reload();
+  await searchNotes();await open();await links.nth(1).waitFor({state:'attached'});
+  assert.deepEqual(await citations(),expected);
+  await links.first().scrollIntoViewIfNeeded();
+  const viewport=pane.getByLabel('Conversation messages');
+  const position=await viewport.evaluate(node=>node.scrollTop);
+  const preview=page.getByRole('dialog',{name:'Cited card',exact:true});
+  for(const [index,text] of originals.entries()){
+   const link=links.nth(index);
+   await link.hover();
+   await preview.getByText(text,{exact:true}).waitFor();
+   await page.keyboard.press('Escape');
+   await preview.waitFor({state:'hidden'});
+   assert.equal(await viewport.evaluate(node=>node.scrollTop),position);
+   await link.click();
+   await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
+   await pane.locator('.discussion-source-text').getByText(text,{exact:true}).waitFor();
+   await pane.getByRole('button',{name:/Close details|Back to discussion/}).click();
+   await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor({state:'hidden'});
+   assert.equal(await viewport.evaluate(node=>node.scrollTop),position);
+  }
+  assert.equal(providerCalls,1);
+ });
 }
 for(const engine of [chromium,webkit]){
  test(`${engine.name()}: PRODUCT-14 photo insight sends the exact saved image only with opt-in`,async t=>{
