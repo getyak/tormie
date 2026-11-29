@@ -68,8 +68,8 @@ export class DesktopFeed{
   return note && structuredClone(note);
  }
  summary(){
-  const {query, tag, from, before, sort, loading, error, pages} = this.#ownedState();
-  return {query, tag, from, before, sort, loading, error, pages};
+  const {query, tag, from, before, sort, loading, requestKind, error, pages} = this.#ownedState();
+  return {query, tag, from, before, sort, loading, requestKind, error, pages};
  }
  emit(){this.onChange(this.snapshot());}
  current(serial,owner){

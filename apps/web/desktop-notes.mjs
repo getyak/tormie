@@ -280,7 +280,8 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   scroller.setAttribute('aria-busy',String(searching));
  }
  const storage=host.drafts.forIdentity?.(workspaceIdentity(host.getIdentity()))||host.drafts;
- const feed=new DesktopFeed({getIdentity:host.getIdentity,onChange:state=>{render(state);if(!state.loading)void refreshWork();},onRefreshUnchanged:()=>void refreshWork(),async read({query,tag,from,before,sort,cursor,signal,identity,knownRevision}){
+ let pendingPageScope=null;
+ const feed=new DesktopFeed({getIdentity:host.getIdentity,onChange:state=>{render(state);resumeScrollPage(state);if(!state.loading)void refreshWork();},onRefreshUnchanged:()=>{resumeScrollPage(feed.summary());void refreshWork();},async read({query,tag,from,before,sort,cursor,signal,identity,knownRevision}){
   if(host.readNotes)return host.readNotes({query,tag,from,before,sort,cursor,signal,identity,knownRevision});
   const params=new URLSearchParams({limit:'50',sort});
   if(query){params.set('q',query);params.set('match','keywords');}
@@ -667,7 +668,24 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    if(continuation.textContent!==label)continuation.textContent=label;
   }
  }
- function autoPage(){if(!current()||root.hidden)return;if(scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<Math.max(600,scroller.clientHeight))void feed.next();}
+ function autoPage(){
+  const height=scroller.clientHeight;
+  if(!current()||root.hidden||!height||scroller.scrollHeight-scroller.scrollTop-height>=Math.max(600,height)){
+   pendingPageScope=null;
+   return;
+  }
+  const state=feed.summary();
+  pendingPageScope=state.requestKind==='refresh'?desktopScopeKey(state):null;
+  if(!state.loading)void feed.next();
+ }
+ function resumeScrollPage(state){
+  if(!pendingPageScope)return;
+  const scope=desktopScopeKey(state);
+  if(pendingPageScope!==scope){pendingPageScope=null;return;}
+  if(state.loading)return;
+  pendingPageScope=null;
+  if(!state.error)queueMicrotask(()=>{if(desktopScopeKey(feed.summary())===scope)autoPage();});
+ }
  scroller.addEventListener('scroll',()=>{autoPage();void refreshWork();},{passive:true});
  scroller.addEventListener('keydown',event=>{
   if(event.target!==scroller||event.defaultPrevented||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||!current())return;
