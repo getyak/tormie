@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { randomUUID } = require('node:crypto');
 const { join } = require('node:path');
+const sharp = require('sharp');
 const { workspace } = require('./helpers/workspace.cjs');
 
 for (const width of [1440, 390]) {
@@ -106,3 +107,119 @@ for (const width of [1440, 390]) {
     if (process.env.TORMIE_SEARCH_SCREENSHOTS) await page.screenshot({ path: join(process.env.TORMIE_SEARCH_SCREENSHOTS, `notes-restored-${width}.png`) });
   });
 }
+
+test('Product 10 uses the ordinary note cards for text and media after applying all filters', async t => {
+  const { page, context, records, calls } = await workspace(t, { count: 6 });
+  const tag = '#Trips/Coast';
+  const [written, voice, pictured, earlier, otherTag, otherText] = records;
+  for (const record of records) record.tags = [tag];
+  written.text = 'Synthetic coastal field notes ' + tag;
+  voice.text = 'Synthetic coastal recording ' + tag;
+  pictured.text = 'Synthetic coastal photograph ' + tag;
+  earlier.text = 'Synthetic coastal visit from last week ' + tag;
+  earlier.captured_at = '2026-10-28T12:00:00Z';
+  otherTag.text = 'Synthetic coastal office note #Work'; otherTag.tags = ['#Work'];
+  otherText.text = 'Synthetic mountain walk ' + tag;
+  const recording = { id: randomUUID(), filename: 'Synthetic coast.wav', mime_type: 'audio/wav' };
+  const photo = { id: randomUUID(), filename: 'Synthetic coast.png', mime_type: 'image/png' };
+  voice.kind = 'audio'; voice.assets = [recording];
+  pictured.kind = 'image'; pictured.assets = [photo];
+  const wave = Buffer.alloc(44 + 16000 * 2 * 4);
+  wave.write('RIFF'); wave.writeUInt32LE(wave.length - 8, 4); wave.write('WAVEfmt ', 8);
+  wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20); wave.writeUInt16LE(1, 22);
+  wave.writeUInt32LE(16000, 24); wave.writeUInt32LE(32000, 28); wave.writeUInt16LE(2, 32); wave.writeUInt16LE(16, 34);
+  wave.write('data', 36); wave.writeUInt32LE(wave.length - 44, 40);
+  for (let offset = 44, frame = 0; offset < wave.length; offset += 2, frame++) {
+    wave.writeInt16LE(Math.round(Math.sin(2 * Math.PI * 440 * frame / 16000) * 8000), offset);
+  }
+  const png = await sharp({ create: { width: 160, height: 120, channels: 3, background: '#608b80' } }).png().toBuffer();
+  const audioReads = [];
+  await context.route(url => url.pathname.endsWith('/assets/' + recording.id), route => {
+    const range = route.request().headers().range || '';
+    audioReads.push(range);
+    const bounds = /^bytes=(\d+)-(\d*)$/.exec(range);
+    if (!bounds) return route.fulfill({ body: wave, contentType: 'audio/wav', headers: { 'Accept-Ranges': 'bytes' } });
+    const from = Number(bounds[1]), through = bounds[2] ? Math.min(Number(bounds[2]), wave.length - 1) : wave.length - 1;
+    return route.fulfill({ status: 206, body: wave.subarray(from, through + 1), contentType: 'audio/wav', headers: {
+      'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${from}-${through}/${wave.length}`,
+    } });
+  });
+  await context.route('**/api/v1/assets/' + photo.id + '**', route => route.fulfill({ body: png, contentType: 'image/png' }));
+  await context.route('**/api/v1/config', route => route.fulfill({ json: {
+    auth: { providers: { email: true } }, capabilities: { desktop_application: true, shared_workspace: true, record_tags: true, image_previews: true },
+  } }));
+  const readingScopes = [];
+  await context.route('**/api/v1/records?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const scope = params.get('tag'), q = params.get('q') || '', from = params.get('captured_from'), before = params.get('captured_before');
+    readingScopes.push({ scope, q, from, before });
+    const found = records.filter(record => (!scope || record.tags.includes(scope)) && record.text.toLowerCase().includes(q.toLowerCase()) &&
+      (!from || Date.parse(record.captured_at) >= Date.parse(from)) && (!before || Date.parse(record.captured_at) < Date.parse(before)));
+    return route.fulfill({ json: { records: found, total: found.length, tag_scope: scope, capture_scope: { from, before }, next_cursor: null } });
+  });
+  await page.reload();
+  const feed = page.getByRole('region', { name: 'Saved notes' });
+  const cards = feed.locator('[data-record]');
+  const card = record => feed.locator('[data-record="' + record.id + '"]');
+  const renderedIDs = () => cards.evaluateAll(nodes => nodes.map(node => node.dataset.record));
+  await cards.nth(5).waitFor();
+  const unfiltered = await renderedIDs();
+  const search = page.getByRole('searchbox', { name: 'Search Notes' });
+  await search.fill('coastal'); await search.press('Enter');
+  await card(otherText).waitFor({ state: 'detached' });
+  await card(written).locator('[data-record-tag]').click();
+  await card(otherTag).waitFor({ state: 'detached' });
+  const title = page.getByRole('button', { name: 'Tormie, filter notes', exact: true });
+  const filters = page.getByRole('dialog', { name: 'Filter notes' });
+  await title.click();
+  await filters.getByLabel('From').fill('2026-10-30'); await filters.getByLabel('Through').fill('2026-10-30');
+  const start = performance.now();
+  await filters.getByRole('button', { name: 'Apply', exact: true }).click();
+  await page.waitForFunction(ids => {
+    const rendered = [...document.querySelectorAll('#saved-notes [data-record]')].map(node => node.dataset.record);
+    return rendered.length === ids.length && ids.every((id, index) => rendered[index] === id);
+  }, [written.id, voice.id, pictured.id]);
+  t.diagnostic(`Filtered results rendered in ${Math.round(performance.now() - start)} ms with local fixture transport.`);
+  assert.deepEqual(await renderedIDs(), [written.id, voice.id, pictured.id]);
+  assert.ok(readingScopes.some(scope => scope.scope === tag && scope.q === 'coastal' && scope.from && scope.before));
+
+  const revision = 'Synthetic coastal field notes revised ' + tag;
+  await card(written).getByRole('button', { name: 'Note actions' }).click();
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+  await card(written).getByRole('textbox', { name: 'Edit note', exact: true }).fill(revision);
+  await card(written).getByRole('button', { name: 'Save edit', exact: true }).click();
+  await page.waitForFunction(({ id, text }) => document.querySelector('[data-record="' + id + '"] .record-body')?.textContent.includes(text),
+    { id: written.id, text: 'coastal field notes revised' });
+  assert.equal(calls.filter(call => call.method === 'PATCH' && call.endpoint === '/records/' + written.id).length, 1);
+  await card(written).hover();
+  await card(written).getByRole('button', { name: 'Share card', exact: true }).click();
+  const share = page.getByRole('dialog', { name: 'Share', exact: true });
+  await share.getByRole('button', { name: 'Share image', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelector('.share-studio [data-share]:enabled'));
+  await page.keyboard.press('Escape');
+  await share.waitFor({ state: 'hidden' });
+  const play = card(voice).getByRole('button', { name: 'Play original audio', exact: true });
+  await play.click();
+  try {
+    await page.waitForFunction(id => Array.from(document.querySelectorAll('audio')).some(audio =>
+      audio.closest('[data-record]')?.dataset.record === id && audio.currentTime > 0.15 && !audio.paused), voice.id);
+  } catch (error) {
+    const player = await card(voice).locator('audio').evaluate(audio => ({
+      originalRequested: !!audio.src, browserError: audio.error?.code, readyState: audio.readyState, currentTime: audio.currentTime,
+    }));
+    t.diagnostic(JSON.stringify({ player, ranges: audioReads }));
+    throw error;
+  }
+  assert.ok(audioReads.length > 0);
+  await card(pictured).getByRole('group', { name: 'Note photo', exact: true }).getByRole('button').click();
+  const viewer = page.getByRole('dialog', { name: 'Note photos', exact: true });
+  const image = viewer.getByRole('img', { name: photo.filename, exact: true });
+  await image.waitFor();
+  await page.waitForFunction(name => Array.from(document.querySelectorAll('dialog[open] img')).some(img => img.alt === name && img.naturalWidth === 160), photo.filename);
+  await viewer.getByRole('button', { name: 'Close photos', exact: true }).click();
+  assert.deepEqual(await renderedIDs(), [written.id, voice.id, pictured.id]);
+  await title.click(); await filters.getByRole('button', { name: 'All notes', exact: true }).click();
+  if (await search.inputValue()) await search.press('Escape');
+  await cards.nth(5).waitFor();
+  assert.deepEqual(await renderedIDs(), unfiltered);
+});

@@ -229,3 +229,20 @@ The final shortcut and nearby regression suites passed 56 checks with zero
 failures and zero skips. The Mac checks drive its shipping WebKit page and
 local Agent view. `npm run check` passed. Logs and checksums are archived at
 `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-09-20261130`.
+
+## Case 10 implementation
+
+- [x] Apply a keyword, nested tag, and date range through the ordinary Notes controls. Verify the exact IDs and order of the matching text, voice, and photo cards.
+- [x] Save an edit on a matching note, open Share, play the original audio, and decode the photo in its viewer while the filters remain active.
+- [x] Clear the filters and recover the original list and order.
+
+The scenario passed in Chromium and WebKit with the existing product behavior.
+The fixture uses a real decodable WAV with byte-range responses and a synthetic
+PNG. It measures from selecting Apply to the three correct cards appearing.
+The selected runs measured 68 ms in Chromium and 37 ms in WebKit with the local
+fixture. The wider checks passed 12 Chromium, 3 WebKit, and 69 host tests with
+zero failures and zero skips. The host tests include real service filtering,
+chronological pagination, and desktop feed recovery. `npm run check` passed.
+
+Logs and checksums are archived at
+`/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-10-20261130`.
