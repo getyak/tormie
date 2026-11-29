@@ -62,6 +62,7 @@ function releasePhotos() {
 }
 let spaceQAAgent;
 let captureGate = false;
+let captureOffline = false;
 let captureTexts = [];
 let heldCaptures = [];
 let providerRequests = 0, setupProviderRequests = 0;
@@ -126,7 +127,9 @@ const server = createServer(async (req, res) => {
     }
     if (req.url === '/qa/capture-gate') {
       let body = ''; for await (const chunk of req) body += chunk;
-      const value = JSON.parse(body); captureGate = value.hold === true;
+      const value = JSON.parse(body);
+      captureGate = value.hold === true;
+      captureOffline = value.offline === true;
       if (Array.isArray(value.texts)) captureTexts = value.texts.filter(text => typeof text === 'string' && text.startsWith('SYNTHETIC ')).slice(0, 2);
       if (!captureGate) releaseCaptures();
     }
@@ -245,6 +248,7 @@ const server = createServer(async (req, res) => {
   if (req.url.startsWith('/api/v1/assets/' + voiceAssetID + '/waveform')) voiceWaveformRequests++;
   if (req.url === '/api/v1/assets/' + voiceAssetID && req.headers.range) voiceRangeRequests++;
   const isTextCapture = req.method === 'POST' && ['/api/v1/records', '/api/v1/library/captures'].includes(req.url);
+  if (captureOffline && req.url.startsWith('/api/v1/')) { req.socket.destroy(); return; }
   if (captureGate && isTextCapture) await new Promise(resolve => heldCaptures.push(resolve));
   if (delay && req.url.includes('/sync')) await new Promise(resolve => setTimeout(resolve, delay));
   await app.handle(req, res);

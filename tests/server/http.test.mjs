@@ -37,6 +37,47 @@ test('independent API clients share originals, messages and committed sync', asy
   assert.equal((await request('/messages', null, peer.data.access_token)).data.messages[0].text, 'A durable message.');
 });
 
+test('PRODUCT-01 replaying a synced offline edit preserves both original revisions', async t => {
+  for (const createPath of ['/records', '/library/captures']) {
+    await t.test(createPath, async t => {
+      const { request, origin, token, user } = await fixture(t);
+      const original = 'Synthetic original saved offline';
+      const edited = 'Synthetic revision saved offline';
+      const capture = { text: original, tags: ['#KeepTag'], meta: { source: 'ios' } };
+      const first = await request(createPath, capture, token, 'offline-text-create');
+      assert.equal(first.response.status, 201);
+      const id = first.data.record.id;
+      const path = '/records/' + id;
+      const patch = async () => {
+        const response = await fetch(origin + '/api/v1' + path, {
+          method: 'PATCH',
+          headers: {
+            Authorization: 'Bearer ' + token,
+            'Content-Type': 'application/json',
+            'Idempotency-Key': 'offline-text-edit',
+          },
+          body: JSON.stringify({ text: edited, expected_version: 1 }),
+        });
+        assert.equal(response.status, 200);
+        return (await response.json()).record;
+      };
+      assert.equal((await patch()).version, 2);
+      // Both requests may be retried after their original acknowledgements were lost.
+      const repeated = await request(createPath, capture, token, 'offline-text-create');
+      assert.equal(repeated.data.record.id, id);
+      assert.equal(repeated.data.record.version, 1);
+      assert.equal((await patch()).version, 2);
+      const { data: login } = await request('/auth/email/login', { email: user.email, password: 'synthetic-pass', client: 'native' });
+      const { data } = await request(path, null, login.access_token);
+      assert.equal(data.record.id, id);
+      assert.equal(data.record.text, edited);
+      assert.deepEqual(data.record.tags, ['#KeepTag']);
+      assert.deepEqual(data.versions.map(item => item.text), [original, edited]);
+      assert.equal((await request('/records', null, login.access_token)).data.records.length, 1);
+    });
+  }
+});
+
 test('interactive sign-in lasts 400 days and legacy browser sessions renew without rotating credentials', async t => {
   const { app, origin, request, token, user } = await fixture(t);
   const original = app.store.authenticate(token);

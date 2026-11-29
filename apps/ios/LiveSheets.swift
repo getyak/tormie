@@ -1023,7 +1023,8 @@ struct LiveRecordEditor: View {
             }
           }.font(.footnote).frame(minHeight: 44).disabled(loadingLatest || saving)
         }
-        Text("Saving keeps version \(base.version) in your history.")
+        Text(base.version == 0 ? "Changes save on this device and sync when connected."
+          : "Saving keeps version \(base.version) in your history.")
           .font(.footnote).foregroundStyle(.secondary)
       }.padding(20).navigationTitle("Edit record").navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -1057,9 +1058,23 @@ struct LiveRecordEditor: View {
                   Divider()
                   Text("Your draft").font(.headline)
                   Text(draft).textSelection(.enabled)
-                  Button("Use my draft for the next version") {
-                    base = latest; failure = nil; comparing = false
-                  }.buttonStyle(.borderedProminent)
+                  if store.pendingTextEditNeedsComparison(base) {
+                    Button("Sync my edits after this version") {
+                      saving = true
+                      Task {
+                        let saved = await store.rebasePendingText(base, after: latest, text: draft,
+                          sessionID: editorSession)
+                        saving = false
+                        comparing = false
+                        if saved { dismiss() }
+                        else { failure = store.error ?? "Your changes couldn’t be saved." }
+                      }
+                    }.buttonStyle(.borderedProminent).disabled(saving || !isCurrent)
+                  } else {
+                    Button("Use my draft for the next version") {
+                      base = latest; failure = nil; comparing = false
+                    }.buttonStyle(.borderedProminent)
+                  }
                   Text("Review both texts before saving. The latest version will stay in your history.")
                     .font(.footnote).foregroundStyle(.secondary)
                 }.padding(20)
@@ -1068,7 +1083,12 @@ struct LiveRecordEditor: View {
             }
           }
         }.interactiveDismissDisabled(changed || saving)
-        .task { focused = true }
+        .task {
+          if store.pendingTextEditNeedsComparison(base) {
+            failure = "This note changed on another device. Compare the latest version before syncing your edits."
+          }
+          focused = true
+        }
     }
   }
 }

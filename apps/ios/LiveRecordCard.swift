@@ -20,6 +20,7 @@ struct LocalRecordActions {
   let status: String
   let share: (() -> Void)?
   var retry: (() -> Void)? = nil
+  var edit: (() -> Void)? = nil
 }
 
 struct LiveRecordRow: View {
@@ -92,8 +93,9 @@ struct LiveRecordRow: View {
         }
         if !showsFullText {
           if let localActions {
-            if localActions.share != nil || localActions.retry != nil {
+            if localActions.share != nil || localActions.retry != nil || localActions.edit != nil {
               Menu {
+                if let edit = localActions.edit { Button("Edit record", action: edit) }
                 if let share = localActions.share { Button("Share", action: share) }
                 if let retry = localActions.retry { Button("Retry syncing this original", action: retry) }
               } label: { moreLabel }
@@ -133,6 +135,7 @@ struct LiveRecordRow: View {
       .accessibilityAction(named: Text("Expand record")) { setExpansion(true) }
       .accessibilityActions {
         if let localActions {
+          if let edit = localActions.edit { Button("Edit record", action: edit) }
           if let share = localActions.share { Button("Share", action: share) }
           if let retry = localActions.retry { Button("Retry syncing this original", action: retry) }
         } else {
@@ -209,7 +212,8 @@ struct LiveRecordRow: View {
       try? await Task.sleep(for: .milliseconds(30))
       guard !Task.isCancelled, isActive, attemptedAt - tagActivatedAt > 0.6,
         attemptedAt - longPressedAt > 0.6 else { return }
-      if editing && localActions == nil { onEdit() }
+      if editing, let edit = localActions?.edit { edit() }
+      else if editing, localActions == nil { onEdit() }
       else if canExpand || expanded { toggleExpansion() }
     }
   }

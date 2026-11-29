@@ -980,6 +980,12 @@ struct ServiceClient: Sendable {
       body: json(["text": text, "expected_version": record.version, "tags": record.tags ?? []]),
       idempotency: UUID().uuidString)
   }
+  func replayTextRevision(_ revision: QueuedCaptureRevision, of record: ServiceRecord) async throws -> RecordResponse {
+    let body = try JSONSerialization.data(withJSONObject: [
+      "text": revision.text, "expected_version": revision.comparedVersion ?? record.version,
+    ], options: .sortedKeys)
+    return try await request("records/" + record.id, method: "PATCH", body: body, idempotency: revision.id.uuidString)
+  }
   func editTranscript(_ record: ServiceRecord, text: String) async throws -> RecordResponse {
     try await request("records/" + record.id, method: "PATCH",
       body: json(["transcript_text": text, "expected_version": record.version]), idempotency: UUID().uuidString)

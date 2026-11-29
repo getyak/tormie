@@ -417,7 +417,9 @@ struct AccountWorkspace: View {
         onReference: reference,
         onOpen: { record in Task { await store.open(record) } },
         onEdit: { record in
-          if controls.editIntent.mayEdit(at: ProcessInfo.processInfo.systemUptime) { editingRecord = record }
+          guard let owner, owner == store.identity, session == store.writingSessionID,
+            controls.editIntent.mayEdit(at: ProcessInfo.processInfo.systemUptime) else { return }
+          editingRecord = record
         },
         onFocus: { item in
           stopVoiceForNavigation()
@@ -1015,7 +1017,8 @@ struct LiveRecords: View {
       systemCapture.context?.account.key == owner?.storageKey ? systemCapture.pending : []
     let localRecords = localNotes.map(\.localRecord) + systemNotes.compactMap(\.localRecord)
     let localIDs = Set(localRecords.map(\.id))
-    let rows = feed.rows(including: localRecords.map(RecordCardItem.init))
+    let editableLocalIDs = Set(localNotes.filter { store.canEditPendingText($0) }.map { $0.id.uuidString.lowercased() })
+    let rows = feed.rows(including: localRecords.map(RecordCardItem.init), replacingWithLocal: editableLocalIDs)
     ScrollViewReader { proxy in
     List {
         Color.clear.frame(height: 64).id("records-start").accessibilityHidden(true)
@@ -1142,9 +1145,10 @@ struct LiveRecords: View {
     let document = ShareCardDocument.record(item.record)
     let share: (() -> Void)? = document.hasContent ? { onShareLocal(document) } : nil
     if let capture = native.first(where: { $0.id == id }) {
-      let retry: (() -> Void)? = capture.syncBlocked == true && !store.syncing
+      let retry: (() -> Void)? = capture.syncBlocked == true && capture.conflictedTextRevision == nil && !store.syncing
         ? { Task { await store.retryCapture(id) } } : nil
-      return LocalRecordActions(status: store.deliveryStatus(id), share: share, retry: retry)
+      return LocalRecordActions(status: store.deliveryStatus(id), share: share, retry: retry,
+        edit: store.canEditPendingText(capture) ? { onEdit(item.record) } : nil)
     }
     let status = systemCapture.deliveringID == id ? "Syncing…" :
       systemCapture.failedID == id ? "Saved here · needs attention" : "Saved here · waiting to sync"

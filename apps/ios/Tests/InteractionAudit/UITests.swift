@@ -1510,6 +1510,87 @@ import XCTest
     snapshot("local-captures-synced")
   }
 
+  func testPRODUCT01OfflineTextEditAndShare() throws {
+    launch(resetCaptureShortcuts: true)
+    let token = UUID().uuidString
+    let original = "SYNTHETIC PRODUCT-01 original " + token
+    let suffix = " edited offline"
+    let edited = original + suffix
+    control("capture-gate", ["offline": true, "texts": [original, edited]])
+    defer { control("capture-gate", ["hold": false]) }
+
+    let writer = app.textViews["record-draft"]
+    app.buttons["capture-shortcut-write"].tap()
+    XCTAssertTrue(writer.waitForExistence(timeout: 5))
+    writer.tap()
+    writer.typeText(original)
+    app.buttons["record-save"].tap()
+    let pending = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "pending-record-"))
+    let local = pending.firstMatch
+    XCTAssertTrue(local.waitForExistence(timeout: 6))
+    let id = local.identifier.replacingOccurrences(of: "pending-record-", with: "")
+    XCTAssertNotNil(UUID(uuidString: id))
+    let more = app.buttons["record-more-" + id]
+    XCTAssertTrue(more.waitForExistence(timeout: 5))
+    more.tap()
+    let editVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.visibleMenuAction("Edit record") != nil
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [editVisible], timeout: 5), .completed)
+    try XCTUnwrap(visibleMenuAction("Edit record")).tap()
+    let editor = app.textViews["record-edit-draft"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    editor.press(forDuration: 0.05)
+    editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: original.count) + edited)
+    app.buttons["record-edit-save"].tap()
+    let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: editor)
+    XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 6), .completed)
+
+    app.terminate()
+    launch()
+    let restored = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", edited)).firstMatch
+    XCTAssertTrue(restored.waitForExistence(timeout: 7))
+    XCTAssertTrue(pending.allElementsBoundByIndex.contains { $0.identifier == "pending-record-" + id })
+    more.tap()
+    let shareVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.visibleMenuAction("Share") != nil
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [shareVisible], timeout: 5), .completed)
+    try XCTUnwrap(visibleMenuAction("Share")).tap()
+    let studio = app.navigationBars["Share"]
+    XCTAssertTrue(studio.waitForExistence(timeout: 8))
+    let image = app.buttons["Share image"]
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND hittable == true"), object: image)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed)
+    image.tap()
+    let close = app.buttons["Close"].firstMatch
+    XCTAssertTrue(close.waitForExistence(timeout: 10))
+    close.tap()
+    studio.buttons["Done"].tap()
+
+    control("capture-gate", ["hold": false])
+    let synced = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(synced.waitForExistence(timeout: 20))
+    XCTAssertTrue(restored.exists)
+    let auth = try JSONSerialization.jsonObject(with:
+      Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-auth.json"))) as! [String: Any]
+    let origin = config["origin"] as! String
+    var request = URLRequest(url: URL(string: origin + "/api/v1/records/" + id)!)
+    request.setValue("Bearer " + (auth["access_token"] as! String), forHTTPHeaderField: "Authorization")
+    request.setValue((auth["user"] as! [String: Any])["id"] as? String, forHTTPHeaderField: "X-Tormie-User-ID")
+    let readback = expectation(description: "The same card and both versions are available over the API")
+    URLSession.shared.dataTask(with: request) { data, response, _ in
+      XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+      let result = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+      let current = result?["record"] as? [String: Any]
+      XCTAssertEqual(current?["id"] as? String, id)
+      XCTAssertEqual(current?["version"] as? Int, 2)
+      XCTAssertEqual((result?["versions"] as? [[String: Any]])?.compactMap { $0["text"] as? String }, [original, edited])
+      readback.fulfill()
+    }.resume()
+    wait(for: [readback], timeout: 5)
+  }
+
   func test28PartialNativeReferenceStaysUnsent() async throws {
     launch(requireFirstFixture: false)
     try revealExactReferenceCard("partial-reference")

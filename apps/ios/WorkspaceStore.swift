@@ -2200,37 +2200,41 @@ private struct SavedVoiceTextKey: Hashable {
             guard let config else { throw WorkspaceError.server("This note is saved here. Try syncing again when the service is available.") }
             capture.route = config.capabilities.sharedLibrary == true ? .library : .records
           }
-          // Persist the route and body together before sending. A retry after an
-          // acknowledgement is lost must use the same original, route and bytes.
-          if capture.frozenBody == nil { capture.frozenBody = try client.captureBody(capture) }
-          guard let index = state?.pending.items.firstIndex(where: { $0.id == capture.id }) else { throw CancellationError() }
-          state?.pending.items[index] = capture
-          // Memory may contain a candidate from a failed checkpoint. Reaffirm
-          // durability before every send, even when the frozen body already exists.
-          try await persist()
+          let original: ServiceRecord
+          if let acknowledged = capture.acknowledgedOriginal {
+            original = acknowledged
+          } else {
+            // Freeze the original, route and bytes before a retry can lose its receipt.
+            if capture.frozenBody == nil { capture.frozenBody = try client.captureBody(capture) }
+            try await checkpointUploadedCapture(capture)
+            guard stamp == generation else { return }
+            deliveryActivity = VoiceDeliveryActivity(id: capture.id, stage: .sending)
+            original = try await client.create(capture, frozenBody: capture.frozenBody).record
+          }
           guard stamp == generation else { return }
-          deliveryActivity = VoiceDeliveryActivity(id: capture.id, stage: .sending)
-          let response = try await client.create(capture, frozenBody: capture.frozenBody)
-          guard stamp == generation else { return }
-          guard response.record.id.lowercased() == capture.id.uuidString.lowercased() else { throw WorkspaceError.invalidResponse }
-          try await applyRecords([response.record])
-          guard stamp == generation else { return }
+          guard original.id.lowercased() == capture.id.uuidString.lowercased() else { throw WorkspaceError.invalidResponse }
+          guard let completed = try await finishCaptureRevisions(original, for: capture.id,
+            client: client, generation: stamp) else { return }
+          let savedRecord = completed.record
+          guard stamp == generation, !committingCaptures.contains(capture.id) else { return }
           guard let acknowledgedIndex = state?.pending.items.firstIndex(where: { $0.id == capture.id }) else { throw CancellationError() }
+          capture.textRevisions = state?.pending.items[acknowledgedIndex].textRevisions
+          guard capture.textRevisions?.last?.id == completed.lastRevision else { continue }
           if capture.localMedia?.transcribeOnSend == true, config?.capabilities.voiceJobs == true {
             guard let selectedAssetID = capture.asset?.id else { throw WorkspaceError.invalidResponse }
-            enqueueVoiceAdmission(response.record, assetID: selectedAssetID, id: capture.localMedia!.id)
-            if capture.askFeedback == true, response.record.text.isEmpty {
+            enqueueVoiceAdmission(savedRecord, assetID: selectedAssetID, id: capture.localMedia!.id)
+            if capture.askFeedback == true, savedRecord.text.isEmpty {
               if state?.pendingVoiceFeedback == nil { state?.pendingVoiceFeedback = [] }
               if state?.pendingVoiceFeedback?.contains(where: { $0.id == capture.id }) != true {
-                state?.pendingVoiceFeedback?.append(.init(id: capture.id, recordID: response.record.id,
-                  expectedVersion: response.record.version, includeTranscript: true))
+                state?.pendingVoiceFeedback?.append(.init(id: capture.id, recordID: savedRecord.id,
+                  expectedVersion: savedRecord.version, includeTranscript: true))
               }
             }
           }
           let feedbackRequested = capture.askFeedback == true &&
-            (capture.kind != "audio" || !response.record.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            (capture.kind != "audio" || !savedRecord.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
           let tracksReply = feedbackRequested && config?.capabilities.recordActivity == true
-          if tracksReply { enqueueRecordFeedback(response.record, id: capture.id) }
+          if tracksReply { enqueueRecordFeedback(savedRecord, id: capture.id) }
           state?.pending.items.remove(at: acknowledgedIndex)
           do { try await persist() } catch {
             if generation == stamp, !pending.contains(where: { $0.id == capture.id }) {
@@ -2242,18 +2246,18 @@ private struct SavedVoiceTextKey: Hashable {
           guard stamp == generation else { return }
           deliveryFailures[capture.id] = nil
           if let media = capture.localMedia, let owner = state?.identity {
-            if let id = media.recordingID { try? AudioDraftStore().confirmLinked(identity: owner, id: id, recordID: response.record.id) }
-            if let id = media.videoDiaryID { try? await VideoDiaryStore.shared.confirmQueued(id, recordID: response.record.id, owner: owner) }
+            if let id = media.recordingID { try? AudioDraftStore().confirmLinked(identity: owner, id: id, recordID: savedRecord.id) }
+            if let id = media.videoDiaryID { try? await VideoDiaryStore.shared.confirmQueued(id, recordID: savedRecord.id, owner: owner) }
             guard stamp == generation else { return }
             // The outbox copy is retained after acknowledgement for local recovery;
             // it is never removed by a failed network or metadata checkpoint.
           }
           notice = "Saved and synced."
-          await onboarding.recordSaved(response.record.id)
+          if capture.acknowledgedOriginal == nil { await onboarding.recordSaved(savedRecord.id) }
           guard stamp == generation else { return }
           if feedbackRequested, !tracksReply, config?.capabilities.ai == true {
             do {
-              let run = try await client.feedback(response.record, idempotency: capture.id)
+              let run = try await client.feedback(savedRecord, idempotency: capture.id)
               guard stamp == generation else { return }
               watch(run)
             } catch {
@@ -2313,8 +2317,42 @@ private struct SavedVoiceTextKey: Hashable {
   }
   private func checkpointUploadedCapture(_ capture: QueuedCapture) async throws {
     guard let index = state?.pending.items.firstIndex(where: { $0.id == capture.id }) else { throw CancellationError() }
-    state?.pending.items[index] = capture
+    var checkpoint = capture
+    checkpoint.textRevisions = state?.pending.items[index].textRevisions
+    checkpoint.conflictedTextRevision = state?.pending.items[index].conflictedTextRevision
+    state?.pending.items[index] = checkpoint
     try await persist()
+  }
+  private func finishCaptureRevisions(_ original: ServiceRecord, for id: UUID,
+    client: ServiceClient, generation stamp: UUID) async throws -> (record: ServiceRecord, lastRevision: UUID?)? {
+    var latest = original
+    var applied = 0
+    while generation == stamp, !committingCaptures.contains(id),
+      let capture = pending.first(where: { $0.id == id }) {
+      let revisions = capture.textRevisions ?? []
+      if applied < revisions.count {
+        let revision = revisions[applied]
+        do {
+          deliveryActivity = VoiceDeliveryActivity(id: id, stage: .sending)
+          let result = try await client.replayTextRevision(revision, of: latest).record
+          let expected = revision.comparedVersion ?? latest.version
+          guard result.id == latest.id, result.version == expected + 1 else { throw WorkspaceError.invalidResponse }
+          latest = result
+        } catch let error as ServiceRequestError where error.code == "version_conflict" {
+          if generation == stamp, let index = pending.firstIndex(where: { $0.id == id }) {
+            state?.pending.items[index].conflictedTextRevision = revision.id
+          }
+          throw error
+        }
+        applied += 1
+        continue
+      }
+      try await applyRecords([latest])
+      guard generation == stamp, !committingCaptures.contains(id),
+        let current = pending.first(where: { $0.id == id }) else { return nil }
+      if (current.textRevisions ?? []) == revisions { return (latest, revisions.last?.id) }
+    }
+    return nil
   }
   private func deliverMessage(_ queued: QueuedMessage, client: ServiceClient, generation stamp: UUID) async throws {
     var item = queued
@@ -3030,9 +3068,128 @@ private struct SavedVoiceTextKey: Hashable {
     detailError = nil
     detailLoading = false
   }
+  func canEditPendingText(_ capture: QueuedCapture) -> Bool {
+    (capture.kind == nil || capture.kind == "text") && capture.recordOriginals.isEmpty && capture.asset == nil
+  }
+  func pendingTextEditNeedsComparison(_ record: ServiceRecord) -> Bool {
+    record.version == 0 && pending.contains {
+      $0.id.uuidString.lowercased() == record.id && $0.conflictedTextRevision != nil
+    }
+  }
+  func rebasePendingText(_ record: ServiceRecord, after compared: ServiceRecord, text: String,
+    sessionID: UUID) async -> Bool {
+    guard sessionID == generation, record.id == compared.id, compared.version > 0 else { return false }
+    return await editPendingText(record, text: text, compared: compared)
+  }
+  private func editPendingText(_ record: ServiceRecord, text: String, compared: ServiceRecord? = nil,
+    acknowledged: ServiceRecord? = nil) async -> Bool {
+    guard OriginalText.validate(text) != nil else { return false }
+    guard text.utf8.count <= 1024 * 1024 else {
+      error = "Record text must be at most 1 MiB."
+      return false
+    }
+    guard let body = try? JSONSerialization.data(withJSONObject: ["text": text, "expected_version": Int.max]),
+      body.count <= 4 * 1024 * 1024 else {
+      error = "This note exceeds the sync request size limit."
+      return false
+    }
+    guard Set(RecordTags.spans(text).map { Data($0.tag.utf8) }).count <= 200 else {
+      error = "A record can have at most 200 tags."
+      return false
+    }
+    guard let owner = state?.identity, let id = UUID(uuidString: record.id),
+      !committingCaptures.contains(id) else { return false }
+    let index = pending.firstIndex { $0.id == id }
+    let original: QueuedCapture
+    if let index, canEditPendingText(pending[index]) {
+      original = pending[index]
+    } else if index == nil, let acknowledged {
+      original = QueuedCapture(id: id, text: record.text, createdAt: record.capturedAt,
+        kind: "text", timezone: record.meta?.timezone, askFeedback: false, captureContext: record.meta?.captureContext,
+        route: .records, acknowledgedOriginal: acknowledged)
+    } else {
+      error = "This note is no longer waiting to sync. Reopen it before editing."
+      return false
+    }
+    guard original.localRecord.text == record.text else {
+      error = "This note already has a newer local edit. Reopen it before editing."
+      return false
+    }
+    var revisions = original.textRevisions ?? []
+    if let compared {
+      guard let conflict = revisions.firstIndex(where: { $0.id == original.conflictedTextRevision }) else {
+        error = "This note’s sync status changed. Reopen it before saving."
+        return false
+      }
+      revisions[conflict] = QueuedCaptureRevision(id: UUID(), text: revisions[conflict].text,
+        comparedVersion: compared.version)
+    } else if original.conflictedTextRevision != nil {
+      error = "This note changed on another device. Compare the latest version before syncing your edits."
+      return false
+    }
+    if revisions.last?.text != text { revisions.append(QueuedCaptureRevision(id: UUID(), text: text)) }
+    let stamp = generation
+    committingCaptures.insert(id)
+    if let index {
+      state?.pending.items[index].textRevisions = revisions
+      if compared != nil {
+        state?.pending.items[index].conflictedTextRevision = nil
+        state?.pending.items[index].syncBlocked = nil
+      }
+    } else {
+      var queued = original
+      queued.textRevisions = revisions
+      state?.pending.enqueue(queued)
+    }
+    defer {
+      if generation == stamp, state?.identity == owner {
+        committingCaptures.remove(id)
+        Task { [weak self] in
+          guard let self, self.generation == stamp else { return }
+          await self.flush()
+        }
+      }
+    }
+    do {
+      try await persist()
+      guard generation == stamp, state?.identity == owner else { return false }
+      notice = "Changes saved on this device. Waiting to sync."
+      return true
+    } catch {
+      if generation == stamp, state?.identity == owner,
+        let current = pending.firstIndex(where: { $0.id == id }) {
+        if index == nil { state?.pending.acknowledge(id) }
+        else {
+          state?.pending.items[current].textRevisions = original.textRevisions
+          if compared != nil {
+            state?.pending.items[current].conflictedTextRevision = original.conflictedTextRevision
+            state?.pending.items[current].syncBlocked = original.syncBlocked
+          }
+        }
+        self.error = WorkspaceError.storage.localizedDescription
+      }
+      return false
+    }
+  }
   func edit(record: ServiceRecord, text: String, sessionID: UUID? = nil) async -> Bool {
     guard sessionID == nil || sessionID == generation,
-      OriginalText.canSaveEdit(text, hasSavedAttachment: record.assets?.isEmpty == false), let client else { return false }
+      OriginalText.canSaveEdit(text, hasSavedAttachment: record.assets?.isEmpty == false) else { return false }
+    if record.version == 0 {
+      if let id = UUID(uuidString: record.id), pending.contains(where: { $0.id == id }) {
+        return await editPendingText(record, text: text)
+      }
+      // Delivery can finish while the local editor is open. An unchanged
+      // acknowledgement supplies its version without discarding the draft.
+      guard let synced = records.first(where: { $0.id == record.id }),
+        synced.text.utf8.elementsEqual(record.text.utf8),
+        let captured = RecordTimestamp.date(record.capturedAt),
+        RecordTimestamp.date(synced.capturedAt) == captured else {
+        error = "This note changed while you were editing. Compare the latest version before saving."
+        return false
+      }
+      return await editPendingText(record, text: text, acknowledged: synced)
+    }
+    guard let client else { return false }
     let stamp = generation
     do {
       let result = try await client.edit(record, text: text)

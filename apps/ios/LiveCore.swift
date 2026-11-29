@@ -180,6 +180,11 @@ struct RecordWritingDraft: Codable, Sendable {
 enum CaptureRoute: String, Codable, Sendable {
   case resolve, records, library
 }
+struct QueuedCaptureRevision: Codable, Equatable, Sendable {
+  let id: UUID
+  let text: String
+  var comparedVersion: Int? = nil
+}
 struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   static let maximumRecordPhotos = 9
   var id = UUID()
@@ -204,6 +209,11 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   var route: CaptureRoute? = nil
   // The first original retains the legacy field used by voice and video drafts.
   var additionalMedia: [ChatMediaDraft]? = nil
+  // Original creation bytes and each edited revision have separate receipts.
+  var textRevisions: [QueuedCaptureRevision]? = nil
+  var conflictedTextRevision: UUID? = nil
+  // The create may finish while an editor still holds its local snapshot.
+  var acknowledgedOriginal: ServiceRecord? = nil
   var recordOriginals: [ChatMediaDraft] {
     get { (localMedia.map { [$0] } ?? []) + (additionalMedia ?? []) }
     set {
