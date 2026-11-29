@@ -1,6 +1,8 @@
 import {fail} from './store.mjs';
 import {CARD_CONNECTION_ID} from './card-tool-routes.mjs';
 import {LIBRARY_CONNECTION_ID} from '../packages/knowledge/library-tools.mjs';
+import {sameNoteEditTarget} from './note-edit-proposal.mjs';
+import {inspectedNoteReads} from './citation-sources.mjs';
 
 const key=ref=>`${ref.record_id}:${ref.version}:${ref.coordinate||'original_text'}`;
 const reading=new Set(['tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_related','tormie_notes_terms','tormie_context_build','tormie_eval','tormie_notes_compare_versions']);
@@ -26,7 +28,10 @@ function quotedRefs(value,refs=[],depth=0){
  if(Array.isArray(value)){for(const item of value)quotedRefs(item,refs,depth+1);return refs;}
  if(!object(value))return refs;
  const ref=object(value.ref)?value.ref:value;
- if(typeof ref.record_id==='string'&&Number.isSafeInteger(ref.version))refs.push({record_id:ref.record_id,version:ref.version,...(ref.source_hash?{source_hash:ref.source_hash}:{}),...(ref.coordinate?{coordinate:ref.coordinate}:{}),quote:typeof value.quote==='string'?value.quote:typeof value.text==='string'?value.text:typeof value.preview==='string'?value.preview:''});
+ if(typeof ref.record_id==='string'&&Number.isSafeInteger(ref.version)){
+  const quote=typeof value.quote==='string'?value.quote:typeof value.text==='string'?value.text:typeof value.preview==='string'?value.preview:'';
+  refs.push({record_id:ref.record_id,version:ref.version,...(ref.source_hash?{source_hash:ref.source_hash}:{}),...(ref.coordinate?{coordinate:ref.coordinate}:{}),quote});
+ }
  for(const [name,item]of Object.entries(value))if(name!=='ref'&&item&&typeof item==='object')quotedRefs(item,refs,depth+1);
  return refs;
 }
@@ -60,22 +65,35 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
   cardTools.validateEvidence(user,input.agent_id||'tormie',input.card_tool_grant,{arguments:request.arguments,result:request.result});
   retrieved=true;
   if(input.note_research && candidates.has(request.tool))continue;
-  const current=quotedRefs(request.result);refs.push(...current);currentSources+=current.length;
+  const current=request.tool==='tormie_notes_read'
+   ? inspectedNoteReads(request.result).map(({ref,...passage})=>({...ref,...passage})) : quotedRefs(request.result);
+  refs.push(...current);currentSources+=current.length;
  }
- if(input.note_research&&!currentSources&&!metadataResults&&!ambiguity)
+ const chosenEditSource = input.note_edit_target_admitted === true
+  && refs.some(ref => sameNoteEditTarget(input.note_edit_target, ref) && ref.source_hash === input.note_edit_target.source_hash);
+ if(input.note_research&&!chosenEditSource&&!currentSources&&!metadataResults&&!ambiguity)
   return {text:retrieved?"I couldn't verify supporting notes for this search. Try another date or wording.":"I couldn't look up notes for this search. Try again or check Tormie's note access.",
     sources:[],receipt:{state:retrieved?'empty':'unavailable',checked_sources:0,included_sources:0,omitted_sources:0,truncated_quotes:0,retrieved}};
  const unique=new Map();
- for(const ref of refs){const old=unique.get(key(ref));if(!old||ref.quote.length>old.quote.length)unique.set(key(ref),ref);}
+ for(const ref of refs){
+  const old=unique.get(key(ref));
+  const located=ref.range_codepoints!==undefined, oldLocated=old?.range_codepoints!==undefined;
+  if(!old||(located&&!oldLocated)||(located===oldLocated&&ref.quote.length>old.quote.length))unique.set(key(ref),ref);
+ }
  if(unique.size>100)fail(413,'note_evidence_limit','This answer reached its source budget. Narrow the question.');
  const validated=[];
  for(const ref of unique.values()){
-  const checked=store.validateSources(user,[ref])[0];
+  const checked=store.validateSources(user,[ref],{includeInspectedRange:true})[0];
   if(ref.source_hash&&checked.source_hash!==ref.source_hash)fail(409,'source_hash_mismatch','The inspected note version could not be verified.');
   validated.push({...checked,quote:ref.quote});
  }
  let quoteBudget=12000,truncatedQuotes=0;
- const sources=validated.slice(0,20).map(ref=>{const quote=prefix(ref.quote,Math.min(2000,quoteBudget));if(quote!==ref.quote)truncatedQuotes++;quoteBudget-=Buffer.byteLength(quote);return {...ref,quote};});
+ const sources=validated.slice(0,20).map(({range_codepoints:range,...ref})=>{
+  const quote=prefix(ref.quote,Math.min(2000,quoteBudget));
+  if(quote!==ref.quote)truncatedQuotes++;
+  quoteBudget-=Buffer.byteLength(quote);
+  return {...ref,quote,...(range&&quote?{range_codepoints:[range[0],range[0]+[...quote].length]}:{})};
+ });
  const receipt={state:sources.length?'verified_sources':metadataResults?'verified_metadata':retrieved?'empty':'unavailable',checked_sources:validated.length,included_sources:sources.length,omitted_sources:Math.max(0,validated.length-sources.length),truncated_quotes:truncatedQuotes,retrieved,...(metadataResults?{metadata_results:metadataResults}:{})};
  const setupReceipts=input.tools_authorized===true?input.tool_state?.setup_receipts:[];
  if(setupReceipts?.length){

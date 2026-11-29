@@ -97,6 +97,33 @@ test('cloud discovers granted first-party tools lazily and preserves structured 
   assert.doesNotMatch(JSON.stringify(runtime.state.requests[0].result), /SYNTHETIC_OUTSIDE_SELECTED_SCOPE/);
 });
 
+test('Notes research defaults to hybrid and preserves an explicit search mode', async t => {
+  const f = fixture(t);
+  grant(f, { scope: { kind: 'library' } });
+  const old = f.store.createRecord(f.user.id, { text: 'Agent 审批：任何涉及金额的操作都必须审批。' }, 'old');
+  const current = f.store.createRecord(f.user.id, { text: 'Agent 审批：实际支付或转账前审批。金额计算直接执行。' }, 'current');
+  const session = f.store.issueSession(f.user.id);
+  const service = new RunService({ store: f.store, agents: f.agents, connections: { searchTools: async () => [] }, cardTools: f.cards,
+    config: { ai: { enabled: false, input_budget: 36000 } } });
+  const question = '我之前为什么决定涉及金额的操作要人工审批？';
+  const message = f.store.createMessage(f.user.id, { text: question }, 'question');
+  const run = service.insert(f.user.id, { kind: 'conversation', message_id: message.id, note_research: true,
+    tools_authorized: true, tool_session_hash: sha(session.token) });
+  f.store.db.prepare("UPDATE runs SET status='running',lease='synthetic-lease' WHERE id=?").run(run.id);
+  const row = service.owned(f.user.id, run.id), runtime = new RunTools(service, row, JSON.parse(row.input));
+  const signal = new AbortController().signal;
+  const call = (name, args) => runtime.accept([{ id: randomUUID(), type: 'function', function: { name, arguments: JSON.stringify(args) } }], '', signal);
+  runtime.checkBudget({ messages: [{ role: 'user', content: question }] });
+  await call('search_tools', { query: 'notes search' });
+  await call('tormie_notes_search', { query: question });
+  await call('tormie_notes_search', { query: question, mode: 'literal' });
+  const [implicit, explicit] = runtime.state.requests.map(request => request.result);
+  assert.equal(implicit.effective_mode, 'hybrid');
+  assert.deepEqual(new Set(implicit.items.map(item => item.ref.record_id)), new Set([old.id, current.id]));
+  assert.equal(explicit.effective_mode, 'literal');
+  assert.deepEqual(explicit.items, []);
+});
+
 test('selected-current-source grants freeze the current authored exact references only', t => {
   const f = fixture(t);
   grant(f, { scope: { kind: 'selected', refs: [] } });

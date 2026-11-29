@@ -2,7 +2,7 @@ import {once} from 'node:events';
 const fail=(message,status=502)=>Object.assign(new Error(message),{status});
 const length=value=>typeof value==='string'&&/^\d+$/.test(value)&&Number.isSafeInteger(Number(value))?Number(value):null;
 /** Stream only an owned original through the current native credential boundary. */
-export async function proxyAccountAsset({req,res,account,store,epoch,workspaceKey,assetID,previewSize=null,recordID=null}){
+export async function proxyAccountAsset({req,res,account,store,epoch,workspaceKey,assetID,previewSize=null,recordID=null,recordVersion=null}){
  if(previewSize!==null&&![480,960,1600].includes(previewSize))throw fail('Choose a supported image preview size.',400);
  const session=account.session;
  const current=()=>account.status==='signed_in'&&account.epoch===epoch&&account.store===store&&account.workspaceKey===workspaceKey&&account.session===session;
@@ -13,9 +13,10 @@ export async function proxyAccountAsset({req,res,account,store,epoch,workspaceKe
  const controller=new AbortController(),abort=()=>controller.abort();req.once('aborted',abort);res.once('close',abort);let upstream;
  try{
   if(recordID){
-   const {record}=await account.signedInRequest('records/'+recordID,{signal:controller.signal},epoch);
+   const path='records/'+recordID+(recordVersion===null?'':'/versions/'+recordVersion);
+   const {record}=await account.signedInRequest(path,{signal:controller.signal},epoch);
    if(!current()||controller.signal.aborted)throw fail('The workspace changed before this original opened.',409);
-   if(record?.id!==recordID||record.user_id!==session.user.id||!containsAsset(record))throw fail('This original was not found in this note.',404);
+   if(record?.id!==recordID||record.user_id!==session.user.id||recordVersion!==null&&record.version!==recordVersion||!containsAsset(record))throw fail('This original was not found in this note.',404);
   }
   let result;
   try{result=await account.signedInRequest('assets/'+assetID+(previewSize?'/preview?size='+previewSize:''),{method:req.method,binary:true,streaming:true,ifNoneMatch:previewSize?req.headers['if-none-match']:undefined,range:req.method==='GET'?req.headers.range:undefined,signal:controller.signal},epoch);}catch(error){if(error.status===416&&/^bytes \*\/\d+$/.test(error.contentRange||'')){res.writeHead(416,{'Content-Range':error.contentRange,'Accept-Ranges':'bytes'}).end();return;}throw error;}

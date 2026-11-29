@@ -25,3 +25,38 @@ test('changed arguments cannot reuse an uncertain prior approval identity',async
 test('an account switch during durable decision admission prevents any decision request',async t=>{const{page}=await fixture(t);await page.evaluate(async()=>{await makeChat().open();const pin=drafts.forIdentity.bind(drafts);window.saveGate=new Promise(resolve=>window.releaseSave=resolve);drafts.forIdentity=owner=>{const storage=pin(owner);return{read:key=>storage.read(key),remove:key=>storage.remove(key),save:async(key,value)=>{if(Object.keys(value?.toolDecisions||{}).length){window.savingDecision=true;await saveGate;}return storage.save(key,value);}};};});await page.getByRole('button',{name:'Allow once',exact:true}).click();await page.waitForFunction(()=>window.savingDecision);await page.evaluate(async()=>{identity={...identity,userId:'10000000-0000-4000-8000-000000000002',generation:2};hideTools=true;await chat.refresh();releaseSave();});await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,100)));assert.equal(await page.evaluate(()=>decisions.length),0);assert.equal(await page.evaluate(()=>drafts.read('account-conversation:tormie')),null);});
 
 test('a user can decline after an uncertain Allow without being forced to retry approval',async t=>{const{page}=await fixture(t);await page.evaluate(async()=>{loseDecision=true;await makeChat().open();});await page.getByRole('button',{name:'Allow once',exact:true}).click();await page.getByText(/Synthetic uncertain decision/).waitFor();await page.getByRole('button',{name:'Decline',exact:true}).click();await page.getByText('Declined · no tool was run',{exact:true}).waitFor();const attempts=await page.evaluate(()=>decisions);assert.deepEqual(attempts.map(item=>item.body),[{approved:true},{approved:false}]);assert.notEqual(attempts[0].key,attempts[1].key);});
+
+test('the side pane keeps completed note reads inspectable without opening raw results or hiding approvals', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    const { createChatTools } = await import('/workspace-chat-tools.mjs');
+    const controller = createChatTools({ root: document.querySelector('#chat'), isCurrent: () => true,
+      request: async () => { throw new Error('This review should remain unsent'); }, compactNoteReads: true });
+    const note = (id, tool, text) => ({ id, connection_id: 'tormie_cards', service: 'Tormie cards', tool,
+      status: 'complete', arguments: {}, result: { text } });
+    window.renderSyntheticTools = rewritten => controller.update({ id: 'synthetic-run', tool_requests: [
+      note('search', 'tormie_notes_search', rewritten ? 'Refreshed synthetic raw result' : 'Synthetic raw search result'),
+      note('read', 'tormie_notes_read', 'Synthetic raw source result'),
+      { id: 'failed-read', connection_id: 'tormie_cards', service: 'Tormie cards', tool: 'tormie_notes_read',
+        status: 'failed', arguments: {}, error: 'Synthetic note read failed' },
+      { id: 'approval', connection_id: 'synthetic-external', service: 'Synthetic external tool', tool: 'write_exact',
+        status: 'awaiting_approval', arguments: { text: 'Synthetic approval words' } },
+    ] });
+    window.renderSyntheticTools(false);
+  });
+  const activities = page.locator('details.chat-note-activity');
+  await activities.getByText('Note activity', { exact: true }).waitFor();
+  assert.equal(await activities.evaluate(node => node.open), false);
+  assert.equal(await page.getByText('Synthetic note read failed', { exact: true }).isVisible(), true);
+  assert.equal(await page.getByText(/Synthetic raw search result/).isVisible(), false);
+  assert.equal(await page.getByRole('button', { name: 'Allow once', exact: true }).isVisible(), true);
+  await activities.locator('summary').first().click();
+  const result = activities.locator('details.chat-tool-result').first();
+  assert.equal(await result.evaluate(node => node.open), false);
+  await result.locator('summary').click();
+  await page.getByText(/Synthetic raw search result/).waitFor();
+  await page.evaluate(() => window.renderSyntheticTools(true));
+  await page.getByText(/Refreshed synthetic raw result/).waitFor();
+  assert.equal(await activities.evaluate(node => node.open), true);
+  assert.equal(await page.getByRole('button', { name: 'Allow once', exact: true }).isVisible(), true);
+});

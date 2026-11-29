@@ -22,10 +22,11 @@ export function createMacDeviceRequest({getIdentity}) {
 
 // The native cache remains a host-owned, explicitly labelled read fallback.
 export function createMacNoteReader({getIdentity,request}) {
- return async ({query='',tag='',from='',before='',sort='newest',cursor=null,signal,identity=getIdentity()})=>{
+ return async ({query='',tag='',from='',before='',sort='newest',cursor=null,signal,identity=getIdentity(),knownRevision})=>{
   const params=new URLSearchParams({limit:'50',sort});if(query){params.set('q',query);params.set('match','keywords');}if(tag)params.set('tag',tag);if(cursor)params.set('cursor',cursor);
   if(from)params.set('captured_from',from);
   if(before)params.set('captured_before',before);
+  if(knownRevision&&!cursor)params.set('if_revision',knownRevision);
   if(!cursor?.startsWith('device:')){
    try{
     const result=await request('/records?'+params,{identity,signal});
@@ -106,6 +107,10 @@ export function createMacDraftAdapter({getIdentity}) {
       async keys(){const identity=pinned||getIdentity();if(!active(identity))throw changed();return (await hostRequest('/api/client-drafts?keys=1',{identity,getIdentity})).keys;},
       forIdentity(identity){const owner=Object.freeze({...identity});if(!active(owner)&&!owners.has(bound(owner)))throw changed();return view(owner);},
       prepareRetention(key){const identity=pinned||getIdentity();if(!active(identity))throw changed();return this.read(key,{retain:true});},
+      async readMetadata(key){
+        const identity=pinned||getIdentity();keyFor(key,identity);if(!active(identity))throw changed();
+        return (await hostRequest(query(key),{identity,getIdentity})).value;
+      },
       async read(key,{retain=false}={}){
         const identity=pinned||getIdentity();keyFor(key,identity);const state=ownerState(identity);
         if(!active(identity)){if(!state.drafts.has(key))throw changed();return structuredClone(state.drafts.get(key).value);}

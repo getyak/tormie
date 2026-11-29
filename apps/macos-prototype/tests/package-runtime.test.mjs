@@ -7,7 +7,9 @@ import {runtimeManifest,validateRuntimeLibraries,packageNodeRuntime} from '../pa
 
 test('shared browser modules keep their import dependencies in the installed Mac bundle',()=>{
  const script=readFileSync(new URL('../build.sh',import.meta.url),'utf8');
- const common=script.match(/for common_file in ([\s\S]*?); do/)[1].trim().split(/\s+/);
+ const listed=script.match(/for common_file in ([\s\S]*?); do/)[1].trim().split(/\s+/);
+ const desktopAssets=JSON.parse(readFileSync(new URL('../../web/desktop-assets.json',import.meta.url),'utf8'));
+ const common=[...new Set([...listed,...desktopAssets])];
  const packaged=new Set([...readdirSync(new URL('../web/',import.meta.url)),...common]);
  for(const name of common.filter(name=>name.endsWith('.mjs'))){
   const source=readFileSync(new URL('../../web/'+name,import.meta.url),'utf8');

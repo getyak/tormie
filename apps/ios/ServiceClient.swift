@@ -67,6 +67,7 @@ struct ServiceConfig: Decodable, Sendable {
     var setupSuggestions: Bool? = nil
     var chatTools: Bool? = nil
     var sharedAgentConversation: Bool? = nil
+    var continuousChat: Bool? = nil
     var recordTrash: Bool? = nil
     var recordTags: Bool? = nil
     var voiceJobs: Bool? = nil
@@ -1022,7 +1023,7 @@ struct ServiceClient: Sendable {
       method: "PUT", body: json(payload), idempotency: id.uuidString)
     return result.message
   }
-  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false) throws -> Data {
+  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false, acceptWhileReplying: Bool = false) throws -> Data {
     let refs = sources.map {
       var value: [String: Any] = ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote]
       if let purpose = $0.purpose { value["purpose"] = purpose }
@@ -1037,6 +1038,7 @@ struct ServiceClient: Sendable {
     if analyzeImages { value["analyze_images"] = true }
     if allowReaction { value["allow_reaction"] = true }
     if noteResearch { value["note_research"] = true }
+    if requestAI && acceptWhileReplying { value["accept_while_replying"] = true }
     return try json(value)
   }
   func send(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, frozenBody: Data? = nil, agentID: String? = nil, conversationID: String? = nil) async throws -> SendResponse {
