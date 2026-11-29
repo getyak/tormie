@@ -353,3 +353,24 @@ version and layer of its own source. The final browser suite passed 10 checks
 and the nearby service and delivery suite passed 54 checks, with zero failures
 or skips. `npm run check` passed. Logs and checksums are archived at
 `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-15-20261130`.
+
+## Case 16 implementation
+
+- [x] Apply the existing Agent spelling rules to online Notes keyword search
+  and the same frozen Notes analysis scope.
+- [x] Compare exact result IDs for lowercase, uppercase, and full-width
+  queries across default and explicit page sizes. Verify text, tags and
+  transcripts alongside four irrelevant cards and a separate account.
+- [x] Count and page matched IDs from a single spelling pass. Compare the
+  shorter matcher to the existing distance algorithm on 76,160 pairs.
+
+The baseline returned 54 of the expected 125 cards. The final online Notes
+feed and Agent fuzzy tool both returned the complete expected set across
+pagination. A five-thousand-note local benchmark measured 35–39 ms for the
+selective first page, 36–39 ms for its next page, and 36–39 ms for a query
+with zero matches. These measurements use five-character query terms.
+
+The reviewed host suite passed 94 checks and the browser suite passed four,
+with zero failures or skips. `npm run check` passed. Logs and checksums are
+archived at
+`/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-16-20261130`.

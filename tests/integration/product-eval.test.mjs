@@ -283,3 +283,51 @@ test('PRODUCT-14 a caption near the context limit leaves room for the selected p
  assert.equal(run.metrics.vision_images,1);
  assert.ok(run.metrics.context_input_bytes<=f.app.config.ai.input_budget);
 });
+
+test('PRODUCT-16 spelling variants return the same complete Notes and Agent result sets',async t=>{
+ const f=await fixture(t),expected=[];
+ const words=['agent','AGENT','Ａｇｅｎｔ','agnet','agnt','aggent','agend'];
+ for(let i=0;i<123;i++){
+  const text='Synthetic '+words[i%words.length]+' draft '+i+'.';
+  const at=new Date(Date.UTC(2026,10,17,Math.floor(i/3))).toISOString();
+  expected.push(f.app.store.createRecord(f.owner,{text,captured_at:at},'fuzzy-'+i));
+ }
+ expected.push(f.app.store.createRecord(f.owner,{text:'Synthetic recording caption.',kind:'audio',
+  meta:{text_layer:'original_text',transcript:{derived:true,text:'Synthetic Agnet summary.'}}},'transcript'));
+ expected.push(f.app.store.createRecord(f.owner,{text:'Synthetic tagged draft.',tags:['#Systems/Agnet']},'tag'));
+ for(const [index,text] of ['Synthetic agency.','Synthetic alloy.','Synthetic urgent notice.','Synthetic atgnt cue.'].entries())
+  f.app.store.createRecord(f.owner,{text},'outside-'+index);
+ const peer=f.app.store.createUser('fuzzy-peer@example.invalid','synthetic-password');
+ f.app.store.createRecord(peer.id,{text:'Synthetic AGENT from a separate account.'},'peer');
+ const ordered=expected.sort((left,right)=>left.captured_at.localeCompare(right.captured_at)||left.id.localeCompare(right.id))
+  .map(note=>note.id);
+ for(const [q,limit] of [['agent',undefined],['AGENT','17'],['ＡＧＥＮＴ','200']]){
+  const ids=[];
+  let next, pages=0;
+  do{
+   const params=new URLSearchParams({q,match:'keywords',sort:'oldest',...(limit?{limit}:{}),...(next?{cursor:next}:{})});
+   const page=await f.request('/records?'+params);
+   assert.equal(page.status,200);
+   assert.equal(page.total,ordered.length,'all owned literal and spelling matches contribute to the total');
+   ids.push(...page.records.map(note=>note.id));
+   next=page.next_cursor;
+   assert.ok(++pages<20,'continuations make progress');
+  }while(next);
+  assert.ok(pages>1);
+  assert.deepEqual(ids,ordered);
+  const {sql,args}=f.app.store.noteResearchRecords(f.owner,{q});
+  const permitted=f.app.store.db.prepare(sql).all(...args).map(note=>note.id).sort();
+  assert.deepEqual(permitted,[...ordered].sort());
+ }
+ const toolIds=[];
+ let cursor, pages=0;
+ do{
+  const page=await f.app.cardTools.executor.execute(f.owner,'tormie_notes_search',{query:'agent',mode:'fuzzy',
+   sort:'captured_asc',limit:20,...(cursor?{cursor}:{})},{scope:{kind:'library'}});
+  toolIds.push(...page.items.map(item=>item.ref.record_id));
+  cursor=page.next_cursor;
+  assert.ok(page.items.length>0 && ++pages<=ordered.length,'Agent continuations make progress');
+  assert.ok(toolIds.length<=ordered.length);
+ }while(cursor);
+ assert.deepEqual(toolIds.sort(),[...ordered].sort());
+});

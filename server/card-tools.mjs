@@ -3,7 +3,7 @@ import { fail, sha, validateID } from './store.mjs';
 import { normalizeTag } from './tags.mjs';
 import { recordTextLayer } from './record-text.mjs';
 import {evaluateNotes} from './note-eval.mjs';
-import { prepareCardQuery, matchCardLayer, cardExcerpt, conceptQuery, matchConceptLayer, rankCardMatch, noteFilterTerms, partialCardQueryTerms } from './card-search.mjs';
+import { prepareCardQuery, matchCardLayer, cardExcerpt, conceptQuery, matchConceptLayer, rankCardMatch, noteFilterTerms, partialCardQueryTerms, supportsSpellingTolerance } from './card-search.mjs';
 import { flushNoteIndex, noteIndexMatch } from './note-index.mjs';
 import { cardMetadata, omitCardDetails } from './card-evidence.mjs';
 import { relatedNoteTerms } from '../apps/web/note-filter-terms.mjs';
@@ -333,8 +333,7 @@ export class CardTools {
     // concept/entity groups runs against an individual frozen layer below.
     if (relaxed) lexicalBranches.push(...partialTerms.map(term => [term]));
     if (concept) lexicalBranches.push(...concept.groups[0].map(alias => [alias]));
-    const useIndex = scope.kind === 'library' &&
-      (!plan.fuzzy || !plan.terms.some(term => /^[a-z][a-z0-9_-]{3,63}$/u.test(term)));
+    const useIndex = scope.kind === 'library' && (!plan.fuzzy || !plan.terms.some(supportsSpellingTolerance));
     const indexMatch = useIndex ? noteIndexMatch(user, lexicalBranches) : null;
     const base = `WITH eligible AS (${eligible.sql}) SELECT * FROM eligible`;
     const condition = where.length ? ' WHERE ' + where.join(' AND ') : '';

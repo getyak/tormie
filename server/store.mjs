@@ -465,6 +465,7 @@ export class Store {
       const text = noteFeedTextFilter(this, user, q);
       where.push(...text.where);
       args.push(...text.parameters);
+      filter.spelling = text.spelling;
     } else if (q) {
       where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR json_extract(meta,'$.transcript.text') LIKE ? ESCAPE '\\')");
       const literal = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'; args.push(literal, literal, literal);
@@ -489,16 +490,36 @@ export class Store {
       if (!cursor && if_revision === notesRevision) return { unchanged: true, notes_revision: notesRevision, server_time: now(), ...responseScope };
     }
     this.addRecordFeedQuery(user, filter, match);
-    const total = this.db.prepare(`SELECT count(*) AS n FROM records WHERE ${where.join(' AND ')}`).get(...args).n;
+    let cursorSQL = '';
+    const cursorArgs = [];
     if (cursor) {
       let position; try { position = parsed(Buffer.from(cursor, 'base64url').toString()); } catch { fail(400, 'invalid_cursor', 'Invalid record cursor.'); }
       if (!Array.isArray(position) || ![2, 3].includes(position.length) ||
           position.some(value => typeof value !== 'string') || (position[2] ?? 'newest') !== sort)
         fail(400, 'invalid_cursor', 'Invalid record cursor for this order.');
-      where.push(`(captured_at ${comparison} ? OR (captured_at = ? AND id ${comparison} ?))`);
-      args.push(position[0], position[0], position[1]);
+      cursorSQL = `(captured_at ${comparison} ? OR (captured_at = ? AND id ${comparison} ?))`;
+      cursorArgs.push(position[0], position[0], position[1]);
     }
-    const rows = this.db.prepare(`SELECT * FROM records WHERE ${where.join(' AND ')} ORDER BY captured_at ${direction},id ${direction} LIMIT ?`).all(...args, limit + 1);
+    let total, rows;
+    if (filter.spelling) {
+      // Count and page the same matched IDs without re-running spelling
+      // comparisons or carrying full note bodies through the temporary table.
+      const found = this.db.prepare(`WITH matched AS MATERIALIZED (
+        SELECT id,captured_at FROM records WHERE ${where.join(' AND ')}
+      ), page AS (
+        SELECT id,captured_at FROM matched ${cursorSQL ? 'WHERE ' + cursorSQL : ''}
+        ORDER BY captured_at ${direction},id ${direction} LIMIT ?
+      )
+      SELECT records.*,counts.n AS match_total FROM (SELECT count(*) AS n FROM matched) counts
+      LEFT JOIN page ON 1 LEFT JOIN records ON records.id=page.id
+      ORDER BY page.captured_at ${direction},page.id ${direction}`).all(...args, ...cursorArgs, limit + 1);
+      total = found[0].match_total;
+      rows = found.flatMap(({match_total,...row}) => row.id ? [row] : []);
+    } else {
+      total = this.db.prepare(`SELECT count(*) AS n FROM records WHERE ${where.join(' AND ')}`).get(...args).n;
+      if (cursorSQL) where.push(cursorSQL);
+      rows = this.db.prepare(`SELECT * FROM records WHERE ${where.join(' AND ')} ORDER BY captured_at ${direction},id ${direction} LIMIT ?`).all(...args, ...cursorArgs, limit + 1);
+    }
     const has = rows.length > limit; const records = rows.slice(0, limit).map(row => this.record(row)); const last = records.at(-1);
     const nextCursor = has ? Buffer.from(json([last.captured_at, last.id, ...(sort === 'oldest' ? [sort] : [])])).toString('base64url') : null;
     return { records, total, next_cursor: nextCursor, server_time: now(), ...responseScope,
