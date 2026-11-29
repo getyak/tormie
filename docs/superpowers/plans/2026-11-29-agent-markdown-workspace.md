@@ -61,3 +61,13 @@
 - [x] Add owner document, import/export, proposal and lifecycle controls. Wrap standalone Codex CLI invocation with a fresh scoped context read before each send.
 - [x] Verify with a disposable service and synthetic identities that standalone Codex reads the initial revision, reads a changed revision on its next turn, proposes an exact change, and sees it only after owner approval. Run web/server checks.
 - [ ] Complete the simulator build and native regression under the shared iOS session.
+
+## Verification on 2026-11-30
+
+- Implementation commit `84911fb3` passed `npm run check`.
+- The final focused service and Mac regression passed 138 cases. Chromium and WebKit regression passed 46 cases.
+- A rebuilt Rust CLI passed its scoped read, journal search, and pending proposal integration test.
+- Standalone Codex CLI 0.163.0 passed three live turns against a disposable synthetic Tormie service. It read the initial Soul, refreshed after an owner edit, submitted a pending proposal, and read the approved revision. Revocation stopped further reads.
+- The initial full `npm test` recorded 1,864 passed, 30 failed, and 24 skipped. The affected suites passed in focused reruns after fixes. A second full-suite result is outstanding.
+- The iOS 26 SDK type-check passed for the new UI and service client. The complete simulator build and native test suite could not start in the shared queue.
+- Copying raw host verification logs to the evidence volume failed with `ENOSPC`. The subsequent cleanup removed this task's temporary output. The checked-in tests and this summary record the available evidence.
