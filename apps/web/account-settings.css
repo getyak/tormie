@@ -146,4 +146,4 @@
 .account-settings .as-developer-form .as-note,.account-settings .as-developer-notice .as-note {margin:0;}
 .account-settings .as-developer-heading {display:flex;align-items:center;justify-content:space-between;gap:16px;}
 .account-settings .as-developer-heading h3 {margin:0;font-size:1rem;font-weight:550;}
-.account-settings [data-developer-token] {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;}
+.account-settings [data-developer-token],.account-settings [data-a2a-token],.account-settings #as-a2a-url {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;}
