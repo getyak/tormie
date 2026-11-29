@@ -62,6 +62,21 @@ npm run test:ios
 npm run build:ios
 ```
 
+### Local test workspace
+
+On the managed Mac, `tormie-local start` opens the dedicated test account in a loopback-only Web workspace. It uses the Keychain credential and stores its data on the verified encrypted AgentColdStore volume. The first start downloads the current Notes library. Later starts reuse the database and keep local drafts and changes. Media transfers can run separately, and cached originals are verified by size and SHA-256.
+
+| Command | Result |
+| --- | --- |
+| `tormie-local status` | Show the saved source timestamp and note and original counts. |
+| `tormie-local sync` | Refresh the source from the verified remote test account. |
+| `tormie-local originals` | Download and verify the source originals, then make them available to the local workspace. |
+| `tormie-local start` | Open or resume the default local workspace. |
+| `tormie-local stop` | Stop the current default local workspace. |
+| `tormie-local start fresh` | After stopping the current workspace, create a separate workspace from the latest saved source. |
+
+The source contains active notes, their current saved versions, and referenced original metadata. Downloaded originals are cached by hash. Earlier remote revisions, account conversations, and processing grants are outside this snapshot. Local changes stay on this Mac. The preview starts with AI and audio transcription disabled. Each named workspace has a separate browser origin. The same CLI can run via `node scripts/local-test-workspace.mjs`. Set `TORMIE_LOCAL_REPO` on the installed launcher to select another checkout, then stop and restart the preview to load its server code.
+
 Web and Mac consume the same desktop views, styles, sidebar/capture/column geometry, tag navigation and inline editor from `apps/web/desktop-*`. Host bindings retain browser cookies/outbox and native Keychain/system facilities. iOS retains SwiftUI and the same account API. The backend uses Node 22, SQLite WAL, signed OAuth verification and provider adapters. Browser tests use Playwright; iOS commands need macOS and Xcode with the iOS 26 simulator SDK. [Native setup](apps/ios/README.md) explains the build and platform limits. Optional [proposal-contract checks](contracts/README.md) remain distinct from real runtime tests.
 
 Saved records, versions, originals and messages belong to the authenticated shared account. Clients retain separately labeled local obligations for retry/recovery. Private notes, imports, media, exports, provider keys and access tokens stay outside Git. Provider tests use synthetic material; importing history does not trigger AI or ASR.
