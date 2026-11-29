@@ -2,6 +2,7 @@ import { ApiError } from './client.mjs';
 
 export const MCP_READ_SCOPES = ['records:read', 'messages:read', 'feedback:read'];
 export const MCP_SCOPES = [...MCP_READ_SCOPES, 'space:read', 'feedback:write', 'records:write', 'library:read', 'library:write', 'collections:write', 'messages:write', 'agent:run', 'connections:read', 'connections:write', 'tools:run'];
+const MAX_CAPABILITIES = 96;
 
 export function verifyWorkspace(session, { expectedUserId, expectedEmail } = {}) {
   if (!session?.user?.id) throw new ApiError(401, 'unauthenticated');
@@ -22,9 +23,7 @@ export async function workspaceStatus(client, { requestedScopes, expectedUserId 
   const effective = requestedScopes ? granted.filter(scope => requestedScopes.includes(scope)) : granted;
   const capabilityEntries = Object.entries(config.capabilities ?? {})
     .filter(([name, value]) => /^[a-z_]{1,48}$/.test(name) && typeof value === 'boolean');
-  // Preserve execution availability when new context/history flags expand the
-  // catalog; callers must also know when a future catalog exceeds this budget.
-  const capabilities = Object.fromEntries(capabilityEntries.slice(0, 64));
+  const capabilities = Object.fromEntries(capabilityEntries.slice(0, MAX_CAPABILITIES));
   return {
     authenticated: true,
     account: { id: session.user.id, email: session.user.email },
@@ -34,7 +33,7 @@ export async function workspaceStatus(client, { requestedScopes, expectedUserId 
     effective_scopes: api ? effective : null,
     scope_policy: api ? (requestedScopes ? 'token_grant_and_local_allowlist' : 'token_grant') : 'interactive_session',
     capabilities,
-    capabilities_truncated: capabilityEntries.length > 64,
+    capabilities_truncated: capabilityEntries.length > MAX_CAPABILITIES,
     observed_at: new Date().toISOString(),
     interface_priority: ['api_mcp_cli', 'accessibility_dom', 'vision'],
     execution: { route: 'api', requires_foreground: false },

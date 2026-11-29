@@ -150,6 +150,10 @@ test('the account bridge limits shared citation previews to one exact owned sour
  const body={name:'tormie_notes_read',arguments:{...ref,coordinate:'original_text',offset:0,length:3000},scope:{kind:'selected',refs:[ref]}};
  await handleAccountAPI({...f,path,method,body});
  assert.deepEqual(f.calls[0].options.body,body);
+ const laterPassage={...body,arguments:{...body.arguments,offset:3147}};
+ await handleAccountAPI({...f,path,method,body:laterPassage});
+ assert.deepEqual(f.calls[1].options.body,laterPassage);
+ await assert.rejects(handleAccountAPI({...f,path,method,body:laterPassage,epoch:8}),{status:409});
  for(const rejected of [
   {...body,name:'tormie_collection_save',approved:true},
   {...body,scope:{kind:'library'}},
@@ -158,6 +162,25 @@ test('the account bridge limits shared citation previews to one exact owned sour
   {...body,scope:{...body.scope,includeAttachments:true}},
   {...body,arguments:{...body.arguments,requests:[ref]}},
   {...body,arguments:{...body.arguments,length:3001}},
+  {...body,arguments:{...body.arguments,offset:-1}},
+  {...body,arguments:{...body.arguments,offset:1.5}},
+  {...body,arguments:{...body.arguments,offset:1024*1024+1}},
  ])await assert.rejects(handleAccountAPI({...f,path,method,body:rejected}),{status:400});
- assert.equal(f.calls.length,1);
+ assert.equal(f.calls.length,2);
+});
+
+test('note update review and confirmation cross the pinned Mac account with a stable receipt', async () => {
+  const f = fixture();
+  const message = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const preview = '/messages/' + message + '/note-edit';
+  const apply = '/records/' + id + '/note-edit';
+  const body = { message_id: message, expected_version: 2 };
+  await handleAccountAPI({ ...f, path: preview });
+  await handleAccountAPI({ ...f, path: apply, method: 'POST', body, headers: { 'idempotency-key': 'note-edit:' + message } });
+  assert.deepEqual(f.calls.map(call => ({ path: call.path, epoch: call.epoch, receipt: call.options.receipt, body: call.options.body })), [
+    { path: preview.slice(1), epoch: 7, receipt: undefined, body: undefined },
+    { path: apply.slice(1), epoch: 7, receipt: 'note-edit:' + message, body },
+  ]);
+  await assert.rejects(handleAccountAPI({ ...f, path: apply, method: 'PATCH', body }), { status: 404 });
+  await assert.rejects(handleAccountAPI({ ...f, path: apply, method: 'POST', body, epoch: 8 }), { status: 409 });
 });

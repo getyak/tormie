@@ -8,6 +8,7 @@ import { publicURL, WEB_CONNECTION_ID } from './web-search.mjs';
 import { CARD_TOOL_NAMES } from '../packages/knowledge/card-schema.mjs';
 import { CARD_CONNECTION_ID } from './card-tool-routes.mjs';
 import { cardToolBudget } from './card-tools.mjs';
+import { dshContextWireBytes } from './dsh-prompt.mjs';
 import {connectionManagementDefinitions,connectionManagementNames,connectionManagementReceipt} from './connection-management.mjs';
 import { z } from 'zod';
 import { LIBRARY_CONNECTION_ID, libraryRecallInput, libraryToolDefinitions } from '../packages/knowledge/library-tools.mjs';
@@ -170,9 +171,10 @@ export class RunTools {
     return connection===CONVERSATION_CONNECTION_ID ||
       (connection===CARD_CONNECTION_ID && CARD_TOOL_NAMES.includes(name) && name!=='tormie_collection_save');
   }
+  readsOnly() { return this.input.terminal_read_tools === true || !!this.input.note_edit_target; }
   policy(request) {
-    if(this.input.terminal_read_tools && !this.terminalReadAllowed(request.connection_id,request.tool))
-      fail(403,'tool_scope_denied','This terminal Run permits Tormie reads only.');
+    if(this.readsOnly() && !this.terminalReadAllowed(request.connection_id,request.tool))
+      fail(403,'tool_scope_denied','This request permits Tormie reads only.');
     if(this.input.capability_manifest?.mode==='none')fail(403,'tools_unavailable','This Agent is configured for conversation only.');
     if(request.connection_id===CONVERSATION_CONNECTION_ID){
       const policy=this.service.conversationTools.toolPolicy(this.row.user_id,this.input.agent_id,request.tool,this.input.conversation_tool_grant);
@@ -217,7 +219,7 @@ export class RunTools {
     const loadedMemory = this.state.memory_namespace_loaded && this.service.deferMemory(this.input) ? [memorySearch] : [];
     const loaded=this.state.tools.map(tool => ({type:'function',function:{name:tool.function_name,description:tool.description,parameters:tool.inputSchema}}));
     const discovery=[...workspaceTools,searchTool,...(this.service.config.ai.tool_namespaces?[loadToolNamespace]:[]),...loadedMemory];
-    if(this.input.terminal_read_tools)return [...discovery,...loaded];
+    if(this.readsOnly())return [...discovery,...loaded];
     return [...discovery,...this.referenceLinkDefinitions(),...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]),...this.skillDefinitions(),...loaded];
   }
   referenceLinks() {
@@ -410,10 +412,17 @@ export class RunTools {
     return !this.input.terminal_read_tools && !this.dshDefinitions && !this.service.dshEvaluation(this.row);
   }
 
-  parallelResultBudget(calls, text) {
+  rememberDshPrompt(messages) {
+    this.dshPromptBytes = dshContextWireBytes(messages);
+  }
+
+  noteResultBudget(calls, text) {
+    const messages = this.context.messages;
+    const workerOverhead = this.dshDefinitions
+      ? Math.max(0, (this.dshPromptBytes ?? dshContextWireBytes(messages)) - requestInputBytes(messages, [])) : 0;
     const available = this.service.inputBudget(this.input) -
-      requestInputBytes([...this.context.messages, ...this.state.turns, assistantToolTurn(calls,text)],
-        [...this.definitions(), ...(this.extraTools || [])]);
+      requestInputBytes([...messages, ...this.state.turns, assistantToolTurn(calls,text)],
+        [...(this.dshDefinitions ?? this.definitions()), ...(this.extraTools || [])]) - workerOverhead;
     // Returned payloads are escaped inside a second JSON envelope.
     return Math.min(3000, Math.floor((available / calls.length - 400) / 2));
   }
@@ -423,7 +432,7 @@ export class RunTools {
     const aliases = new Set(this.state.tools.filter(tool => tool.connection_id === CARD_CONNECTION_ID &&
       parallelNoteTools.has(tool.name)).map(tool => tool.function_name));
     return calls.every(call => aliases.has(call?.function?.name)) &&
-      this.parallelResultBudget(calls,text) >= MIN_PARALLEL_RESULT_BYTES;
+      this.noteResultBudget(calls,text) >= MIN_PARALLEL_RESULT_BYTES;
   }
 
   async acceptParallelSearch(calls, text, signal) {
@@ -446,7 +455,7 @@ export class RunTools {
       return request;
     });
     const turn = assistantToolTurn(calls,text);
-    const resultBudget = this.parallelResultBudget(calls,text);
+    const resultBudget = this.noteResultBudget(calls,text);
     for (const request of requests) request.result_budget = resultBudget;
     this.state.turns.push(turn);
     this.state.requests.push(...requests);
@@ -484,8 +493,8 @@ export class RunTools {
     if (call.type !== 'function' || typeof call.id !== 'string' || !call.id || call.id.length > 200 || this.state.turns.some(turn => turn.tool_calls?.some(prior => prior.id === call.id))) fail(502, 'tool_protocol', 'The requested tool call is invalid.');
     let args = argsObject(call.function?.arguments);
     const name = call.function?.name;
-    if(this.input.terminal_read_tools && !this.definitions().some(tool=>tool.function.name===name))
-      fail(403,'tool_scope_denied','This terminal Run permits loaded Tormie reads only.');
+    if(this.readsOnly() && !this.definitions().some(tool=>tool.function.name===name))
+      fail(403,'tool_scope_denied','This request permits loaded Tormie reads only.');
     if(this.input.capability_manifest?.mode==='none')fail(403,'tools_unavailable','This Agent is configured for conversation only.');
     if (name === memorySearch.function.name) {
       if (!this.state.memory_namespace_loaded || !this.service.deferMemory(this.input))
@@ -585,7 +594,7 @@ export class RunTools {
         fail(502, 'tool_arguments', 'Choose an available tool namespace or a short search query and a valid limit.');
       const limit = args.limit || max;
       if(namespace?.family==='metadata'){
-        const available=!this.input.terminal_read_tools && (args.namespace==='references'?this.referenceLinks().length:this.input.capability_manifest?.skills.length);
+        const available=!this.readsOnly() && (args.namespace==='references'?this.referenceLinks().length:this.input.capability_manifest?.skills.length);
         if(available)this.state.metadata_namespaces=unique([...(this.state.metadata_namespaces||[]),args.namespace]);
         const definitions=available?(args.namespace==='references'?this.referenceLinkDefinitions():this.skillDefinitions()):[];
         const tools=definitions.slice(0,limit).map(({function:{name,description}})=>({name,description}));
@@ -604,14 +613,14 @@ export class RunTools {
       const query = args.query ?? namespace.query;
       const includes = family => !namespace || namespace.family === family;
       const [agents, web, cards, connected] = await interruptible(Promise.all([
-        includes('agents') && !this.input.terminal_read_tools ? this.service.agentTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) || [] : [],
-        includes('web') && !this.input.terminal_read_tools ? this.service.webTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) || [] : [],
+        includes('agents') && !this.readsOnly() ? this.service.agentTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) || [] : [],
+        includes('web') && !this.readsOnly() ? this.service.webTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) || [] : [],
         includes('cards') ? this.service.cardTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, namespace ? CARD_TOOL_NAMES.length : limit, this.input.card_tool_grant) || [] : [],
-        includes('connected') && !this.input.builtin_tools_only && !this.input.terminal_read_tools ? this.service.connections.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) : [],
+        includes('connected') && !this.input.builtin_tools_only && !this.readsOnly() ? this.service.connections.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) : [],
       ]),signal);
       const history = includes('history') ? this.service.conversationTools.searchTools(this.row.user_id,this.input.agent_id,query,limit,this.input.conversation_tool_grant) : [];
       const found = [...agents,...web,...history,...cards, ...(Array.isArray(connected) ? connected : [])].filter(item=>{
-        if(this.input.terminal_read_tools && !this.terminalReadAllowed(item.connection_id,item.name))return false;
+        if(this.readsOnly() && !this.terminalReadAllowed(item.connection_id,item.name))return false;
         if (namespace?.accepts && (typeof item.function_name !== 'string' || !namespace.accepts(item.function_name))) return false;
         const manifest=this.input.capability_manifest;
         if(!manifest||['tormie-agents','tormie-web'].includes(item.connection_id))return true;
@@ -653,6 +662,11 @@ export class RunTools {
     const request = { id: randomUUID(), call_id: call.id, connection_id: tool.connection_id, service: tool.service, tool: tool.name, arguments: args, generation: tool.generation, schema_hash: tool.schema_hash, status: 'awaiting_approval' };
     if (referenceLinkID) request.reference_link_id = referenceLinkID;
     const policy = this.policy(request);
+    if (this.context?.expanded_note_edit && request.connection_id === CARD_CONNECTION_ID) {
+      const budget = this.noteResultBudget(calls,text);
+      if (budget < 512) fail(413, 'context_too_large', 'The complete note and earlier evidence leave no room for another note result. Ask a narrower question.');
+      request.result_budget = budget;
+    }
     if (policy.grant_revision !== undefined) request.grant_revision = policy.grant_revision;
     if (![CARD_CONNECTION_ID,CONVERSATION_CONNECTION_ID].includes(tool.connection_id) && !this.adapter(tool.connection_id) && this.service.connections.reviewTool) {
       const review = await this.service.connections.reviewTool(this.row.user_id, this.input.agent_id || 'tormie', tool.connection_id, tool.name, structuredClone(args));
@@ -685,6 +699,10 @@ export class RunTools {
       const history=request.connection_id===CONVERSATION_CONNECTION_ID;
       const firstParty = history||request.connection_id === CARD_CONNECTION_ID;
       const invocation = { user: this.row.user_id, agent: this.input.agent_id || 'tormie', connection_id: request.connection_id, name: request.tool, arguments: structuredClone(request.arguments), key: `${this.row.id}:${request.id}`, session_hash: this.input.tool_session_hash, origin: this.input.tool_origin, signal, excludedSources:structuredClone(this.input.excluded_sources||[]), expected_generation: request.generation, expected_schema_hash: request.schema_hash, require_auto_approved: request.automatic === true, reviewed_call: { run_id: this.row.id, request_id: request.id }, check_context: () => { this.authorize(); this.policy(request); } };
+      if (this.input.note_research && request.connection_id === CARD_CONNECTION_ID &&
+          request.tool === 'tormie_notes_search' && invocation.arguments.mode === undefined) {
+        invocation.arguments.mode = 'hybrid';
+      }
       const adapter = this.adapter(request.connection_id);
       if(!firstParty&&!adapter)invocation.on_confirmed=value=>{
         request.confirmed_result=boundedResult(value);request.status='complete';request.evidence_withheld=true;

@@ -41,12 +41,20 @@ const routes = [
   ['GET', /^record-work$/, ['record_ids']],
   ['GET', /^conversations\/card-context$/, ['record_id', 'version', 'coordinate', 'agent_id', 'space_version', 'reuse_across_agents']],
   ['GET|PATCH', new RegExp(`^conversations/${uuid}(?:/context)?$`, 'i')],
-  ['GET', new RegExp(`^messages/${uuid}/(?:inspection|memory)$`, 'i')],
-  ['GET', /^records$/, [...page, 'q', 'tag', 'match', 'captured_from', 'captured_before', 'sort', 'include_replies']],
+  ['GET', new RegExp(`^messages/${uuid}/(?:inspection|memory|note-edit)$`, 'i')],
+  ['GET', /^records$/, [...page, 'q', 'tag', 'match', 'captured_from', 'captured_before', 'sort', 'include_replies', 'if_revision'], {
+    values: { if_revision: value => /^[a-f0-9]{64}$/u.test(value) }, error: 'Use a confirmed Notes revision.',
+  }],
   ['PUT', /^onboarding$/],
   ['GET', new RegExp(`^records/${uuid}$`, 'i')],
+  ['GET', new RegExp(`^records/${uuid}/related$`, 'i'), ['version', 'coordinate'], { values: {
+    version: skillVersion.version, coordinate: value => ['original_text', 'derived_transcript'].includes(value),
+  }, error: 'Choose an exact saved note version.' }],
+  ['GET', new RegExp(`^records/${uuid}/versions$`, 'i'), ['before_version']],
+  ['GET', new RegExp(`^records/${uuid}/versions/[0-9]+$`, 'i')],
+  ['POST', new RegExp(`^records/${uuid}/(?:text-restoration|note-edit)$`, 'i')],
   ['PATCH|DELETE', new RegExp(`^records/${uuid}$`, 'i')],
-  ['POST', new RegExp(`^records/${uuid}/(?:feedback|transcript)$`, 'i')],
+  ['POST', new RegExp(`^records/${uuid}/(?:feedback|transcript|timed-transcription)$`, 'i')],
   ['GET', new RegExp(`^assets/${uuid}$`, 'i'), [], { binary: true }],
   ['GET', new RegExp(`^assets/${uuid}/preview$`, 'i'), ['size'], { binary: true, values: imageSize, error: 'Choose a supported image preview size.' }],
   ['GET|POST', new RegExp(`^records/${uuid}/transcription$`, 'i')],
@@ -97,7 +105,7 @@ function validateCitationRead(body) {
       typeof args.record_id !== 'string' || !recordID.test(args.record_id) ||
       !Number.isSafeInteger(args.version) || args.version < 1 ||
       ref.record_id !== args.record_id || ref.version !== args.version ||
-      args.offset !== 0 || args.length !== 3000 ||
+      !Number.isSafeInteger(args.offset) || args.offset < 0 || args.offset > 1024 * 1024 || args.length !== 3000 ||
       (args.coordinate !== undefined && !['original_text', 'derived_transcript'].includes(args.coordinate)) ||
       (args.source_hash !== undefined && (typeof args.source_hash !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(args.source_hash)))) {
     throw fail('Choose one exact source to preview.');

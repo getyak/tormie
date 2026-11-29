@@ -114,10 +114,11 @@ test('the pinned DSH runner gives a synthetic provider exactly one permitted MCP
  const {runDsh}=await import('../../server/dsh-runtime.mjs');
  const requests=[];
  const calls=[];
+ let schemaReads=0;
  const reply=await runDsh({
   runtime:{node,bin,artifact,version:'0.2.1-rc.2'},model:'deepseek-v4-flash',
   context:[{role:'system',content:'Stay within supplied evidence.'},{role:'user',content:'Read the synthetic note.'}],
-  tools:[{name:'read_note',description:'Read a synthetic note',inputSchema:{type:'object',properties:{id:{type:'string'}},required:['id'],additionalProperties:false}}],
+  tools:[{name:'read_note',description:'Read a synthetic note',get inputSchema(){schemaReads++;return {type:'object',properties:{id:{type:'string'}},required:['id'],additionalProperties:false};}}],
   invoke:async(name,args)=>{calls.push({name,args});return {evidence:'SYNTHETIC_TORMIE_TOOL_RESULT'};},
   authorize:()=>{},
   dispatch:async body=>{
@@ -132,6 +133,7 @@ test('the pinned DSH runner gives a synthetic provider exactly one permitted MCP
  });
  assert.equal(reply.text,'SYNTHETIC_FINAL_RESULT');
  assert.equal(reply.requests,2);
+ assert.equal(schemaReads,1);
  assert.deepEqual(calls,[{name:'read_note',args:{id:'synthetic-note'}}]);
 });
 
