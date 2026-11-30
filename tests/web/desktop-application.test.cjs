@@ -190,30 +190,31 @@ test('desktop capture exposes writing and primary tools before secondary actions
  assert.deepEqual(records.map(record=>record.text.trimEnd()),['Synthetic authored note']);
 });
 
-test('live text is explained only after entering the desktop recording flow',async t=>{
+test('desktop recording starts from the microphone and puts live captions in More tools',async t=>{
  const {page,context}=await current(t,{count:0});
  await context.route('**/api/v1/config',route=>route.fulfill({json:{
   auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true},voice:{live_captions:true},
  }}));
  await page.reload();
- const liveText=page.getByRole('checkbox',{name:'Live text (sends microphone audio)',exact:true});
  const record=page.getByRole('button',{name:'Record audio',exact:true});
+ const live=page.getByRole('button',{name:'Record with live captions',exact:true});
+ const more=page.getByText('More tools',{exact:true});
  await record.waitFor();
- assert.equal(await liveText.isVisible(),false);
- await record.click();
- await liveText.waitFor();
- assert.equal(await liveText.isChecked(),false);
- await page.getByRole('button',{name:'Close recording options',exact:true}).click();
- assert.equal(await liveText.isVisible(),false);
- assert.equal(await record.evaluate(button=>button===document.activeElement),true);
+ assert.equal(await live.isVisible(),false);
+ await more.click();
+ await live.waitFor();
+ await page.getByRole('button',{name:'Record video with live captions',exact:true}).waitFor();
+ assert.match(await live.evaluate(button=>document.getElementById(button.getAttribute('aria-describedby')).textContent),/Doubao/);
+ await more.press('Escape');
  await page.evaluate(()=>{
   navigator.mediaDevices.getUserMedia=()=>new Promise((_resolve,reject)=>{
    window.rejectSyntheticMicrophoneRequest=()=>reject(new DOMException('Synthetic permission rejection','NotAllowedError'));
   });
  });
  await record.press('Enter');
- await page.getByRole('button',{name:'Start recording',exact:true}).press('Enter');
  await page.waitForFunction(()=>typeof window.rejectSyntheticMicrophoneRequest==='function');
+ assert.equal(await page.getByRole('button',{name:'Start recording',exact:true}).count(),0);
+ assert.equal(await page.getByRole('checkbox',{name:/Live text/}).count(),0);
  const cancel=page.getByRole('button',{name:'Cancel recording',exact:true});
  assert.equal(await cancel.evaluate(button=>button===document.activeElement),true);
  await cancel.press('Enter');
@@ -707,6 +708,62 @@ test('recording has an explicit finish and keeps Save disabled until the origina
  await page.getByRole('button',{name:'Finish recording',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-capture-save]').disabled);
  assert.equal(await input.inputValue(),'Synthetic microphone caption');
 });
+test('a voice note plays offline and keeps playing when Notes sees the account copy first',async t=>{
+ const {page,context,records,calls,user}=await current(t,{count:0});
+ await context.grantPermissions(['microphone']);
+ let releaseUpload,releaseResponse;
+ const uploadGate=new Promise(resolve=>{releaseUpload=resolve;});
+ const responseGate=new Promise(resolve=>{releaseResponse=resolve;});
+ t.after(()=>{releaseUpload();releaseResponse();});
+ await context.route('**/api/v1/assets',async route=>{
+  if(route.request().method()==='POST')await uploadGate;
+  await route.fallback().catch(()=>{});
+ });
+ await context.route('**/api/v1/records',async route=>{
+  if(route.request().method()!=='POST')return route.fallback();
+  const body=route.request().postDataJSON();
+  const record={...body,user_id:user.id,version:1,created_at:new Date().toISOString()};
+  records.push(record);
+  await responseGate;
+  await route.fulfill({json:{record}}).catch(()=>{});
+ });
+ await page.locator('[data-capture-ready]').waitFor();
+ await context.setOffline(true);
+ await page.getByRole('button',{name:'Record audio',exact:true}).click();
+ await page.locator('[data-recording-clock]').filter({hasText:/^0:0[1-9]$/}).waitFor();
+ await page.getByRole('button',{name:'Finish recording',exact:true}).click();
+ const draft=page.locator('#captureForm .capture-media-originals');
+ await draft.locator('audio').waitFor();
+ await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic.bin',mimeType:'application/octet-stream',buffer:Buffer.from([1])});
+ await draft.getByText('Synthetic.bin',{exact:true}).waitFor();
+ await page.locator('[data-capture-save]').click();
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ const card=feed.locator('[data-local-pending]');
+ const play=card.getByRole('button',{name:'Play original audio',exact:true});
+ await play.waitFor();
+ const id=await card.getAttribute('data-record');
+ assert.equal(records.length,0);
+ const audio=await card.locator('audio').elementHandle();
+ await audio.evaluate(el=>{el.loop=true;});
+ await play.click();
+ await page.waitForFunction(el=>!el.paused && el.currentTime>0,audio);
+ assert.match(await audio.getAttribute('src'),/^blob:/);
+ await context.setOffline(false);
+ assert.equal(records.length,0);
+ const accountPost=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/records',{timeout:6000});
+ releaseUpload();
+ await accountPost;
+ // Notes refreshes in the background before this writer receives its response.
+ const synced=feed.locator('[data-record="'+id+'"]:not([data-local-pending])');
+ await synced.waitFor();
+ assert.equal(await synced.locator('audio').evaluate((el,before)=>el===before&&!el.paused,audio),true);
+ releaseResponse();
+ await page.getByText('Saved to your account.',{exact:true}).waitFor();
+ assert.equal(await synced.locator('audio').evaluate((el,before)=>el===before&&!el.paused,audio),true);
+ assert.equal(records.filter(record=>record.id===id).length,1);
+ assert.equal(calls.some(call=>call.endpoint.includes('transcri')),false);
+});
+
 test('file retention progress cannot turn one Save into a duplicate draft',async t=>{
  const {page,records}=await current(t,{count:0}),input=await sourceInput(page);await input.fill('Synthetic immediate attachment save');await page.evaluate(()=>{const original=File.prototype.arrayBuffer;File.prototype.arrayBuffer=async function(){await new Promise(resolve=>window.finishOriginalCopy=resolve);return original.call(this);};});await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,1,255])});await page.locator('[data-capture-save]').click();await page.evaluate(()=>finishOriginalCopy());await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');assert.equal(await input.inputValue(),'');assert.equal(records.filter(record=>record.text==='Synthetic immediate attachment save').length,1);
 });
@@ -1135,7 +1192,9 @@ test('the common application resumes the previous Web outbox without losing its 
 });
 test('receiving intent survives roster refresh and delayed recipient recovery',async t=>{
  const {page}=await current(t,{count:0});await sourceInput(page);await page.evaluate(async()=>{const {createDesktopCapture}=await import('/desktop-capture-controller.mjs'),{createCapturePreferences}=await import('/capture-preferences.mjs'),{WorkspaceDrafts}=await import('/workspace-drafts.mjs');const identity={origin:location.origin,userId:crypto.randomUUID(),generation:1},drafts=new WorkspaceDrafts({getIdentity:()=>identity});const root=document.createElement('section');root.id='rules-fixture';root.style='position:fixed;inset:20px;background:white;z-index:10000';document.body.append(root);window.ruleSaves=[];window.ruleAgents=[{id:'tormie',name:'Tormie',enabled:true}];window.rulePreferences=createCapturePreferences({drafts,getIdentity:()=>identity,receivingRules:true});await rulePreferences.save('rules');window.rulesCapture=createDesktopCapture({root,capturePreferences:rulePreferences,host:{source:'macos',drafts,getIdentity:()=>identity,request:async()=>({}),receivingRules:true,captureSubmit:async frozen=>{ruleSaves.push(frozen);return {record:{...frozen.body,version:1}};}}});await rulesCapture.ready;rulesCapture.setAgents(ruleAgents);});
- const root=page.locator('#rules-fixture');await root.getByRole('button',{name:'Markdown source',exact:true}).click();await root.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('Synthetic rule-routed original');await page.evaluate(()=>rulesCapture.setAgents(ruleAgents));assert.equal(await root.getByRole('combobox').count(),0);await root.locator('[data-capture-save]').click();await page.waitForFunction(()=>ruleSaves.length===1);assert.equal(await page.evaluate(()=>ruleSaves[0].intent.reception),'rules');await page.evaluate(()=>rulesCapture.dispose());
+ const root=page.locator('#rules-fixture');
+ await root.locator('.capture-more-tools > summary').click();
+ await root.getByRole('button',{name:'Markdown source',exact:true}).click();await root.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('Synthetic rule-routed original');await page.evaluate(()=>rulesCapture.setAgents(ruleAgents));assert.equal(await root.getByRole('combobox').count(),0);await root.locator('[data-capture-save]').click();await page.waitForFunction(()=>ruleSaves.length===1);assert.equal(await page.evaluate(()=>ruleSaves[0].intent.reception),'rules');await page.evaluate(()=>rulesCapture.dispose());
 });
 test('writing begun during late application loading keeps its mounted editor',async t=>{
  const {page,context}=await workspace(t,{count:0});let releaseConfig,releaseEntry,entryArrived;const configGate=new Promise(resolve=>releaseConfig=resolve),entryGate=new Promise(resolve=>releaseEntry=resolve),entryReady=new Promise(resolve=>entryArrived=resolve);t.after(()=>{releaseConfig();releaseEntry();});

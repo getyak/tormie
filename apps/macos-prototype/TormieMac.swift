@@ -70,6 +70,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private weak var workspaceDragRegion: WindowDragRegion?
     private weak var workspaceSidebarMenuItem: NSMenuItem?
     private static let sidebarToolbarItem = NSToolbarItem.Identifier("workspace.sidebar")
+    private static let searchToolbarItem = NSToolbarItem.Identifier("workspace.search")
+    private static let composeToolbarItem = NSToolbarItem.Identifier("workspace.compose")
     private lazy var workspaceToolbar: NSToolbar = {
         let toolbar = NSToolbar(identifier: "TormieWorkspace")
         toolbar.delegate = self
@@ -120,7 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
-        window.backgroundColor = NSColor(calibratedWhite: 0.98, alpha: 1)
+        window.backgroundColor = .windowBackgroundColor
         window.minSize = NSSize(width: 380, height: 280)
         let root = NSView(frame: window.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 1200, height: 820))
         webView.frame = root.bounds; webView.autoresizingMask = [.width, .height]
@@ -144,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             window.titlebarAppearsTransparent = false
             window.styleMask.remove(.fullSizeContentView)
             window.toolbarStyle = .unifiedCompact
-            window.titlebarSeparatorStyle = .line
+            window.titlebarSeparatorStyle = .automatic
             window.toolbar = workspaceToolbar
         } else {
             window.toolbar = nil
@@ -157,24 +159,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         workspaceSidebarMenuItem?.isEnabled = enabled && window.isKeyWindow
     }
 
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.sidebarToolbarItem] }
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.sidebarToolbarItem] }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [Self.sidebarToolbarItem, .flexibleSpace, Self.searchToolbarItem, Self.composeToolbarItem]
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarAllowedItemIdentifiers(toolbar)
+    }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        guard identifier == Self.sidebarToolbarItem else { return nil }
+        let label: String, symbol: String, action: Selector
+        switch identifier {
+        case Self.sidebarToolbarItem:
+            (label, symbol, action) = ("Toggle Sidebar", "sidebar.leading", #selector(toggleWorkspaceSidebar))
+        case Self.searchToolbarItem:
+            (label, symbol, action) = ("Search Notes", "magnifyingglass", #selector(searchWorkspaceNotes))
+        case Self.composeToolbarItem:
+            (label, symbol, action) = ("New Note", "square.and.pencil", #selector(composeWorkspaceNote))
+        default:
+            return nil
+        }
         let item = NSToolbarItem(itemIdentifier: identifier)
-        item.label = "Toggle Sidebar"
-        item.paletteLabel = "Toggle Sidebar"
-        item.toolTip = "Toggle Sidebar"
-        item.image = NSImage(systemSymbolName: "sidebar.leading", accessibilityDescription: "Toggle Sidebar")
+        item.label = label
+        item.paletteLabel = label
+        item.toolTip = label
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         item.target = self
-        item.action = #selector(toggleWorkspaceSidebar)
+        item.action = action
         return item
     }
 
-    @objc private func toggleWorkspaceSidebar() {
+    @objc private func toggleWorkspaceSidebar() { dispatchWorkspaceCommand("tormie-toggle-workspace-sidebar") }
+    @objc private func searchWorkspaceNotes() { dispatchWorkspaceCommand("tormie-search-workspace-notes") }
+    @objc private func composeWorkspaceNote() { dispatchWorkspaceCommand("tormie-compose-workspace-note") }
+
+    private func dispatchWorkspaceCommand(_ event: String) {
         guard NSApp.keyWindow === window, window.toolbar != nil else { return }
-        webView.evaluateJavaScript("window.dispatchEvent(new Event('tormie-toggle-workspace-sidebar'))", completionHandler: nil)
+        webView.evaluateJavaScript("window.dispatchEvent(new Event('\(event)'))", completionHandler: nil)
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -465,7 +486,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 respond(["ok": false]); return
             }
             setWorkspaceToolbar(enabled: enabled)
-            respond(["ok": true])
+            respond(["ok": true, "noteActions": enabled])
             return
         }
         if kind == "readPastedWeChatImage" {

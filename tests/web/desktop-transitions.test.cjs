@@ -20,13 +20,58 @@ async function fixture(t,engine,{before,entry='/'}={}){
  await context.addCookies([{name:'tormie_session',value:app.store.issueSession(user.id).token,url:origin}]);const page=await context.newPage();page.setDefaultTimeout(10000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
  t.after(async()=>{await context.close();await closePreviewServer(server,app);await rm(dir,{recursive:true,force:true});await rm(profile,{recursive:true,force:true});assert.deepEqual(errors,[]);});
  await before?.(page,{user,origin});await page.goto(origin+entry,{waitUntil:'domcontentloaded'});
- return {page,app,user,text,origin,ready:()=>page.locator('[data-capture-ready][data-editor-ready=true]').waitFor()};
+ return {page,app,user,text,origin,ready:()=>page.locator('[data-capture-ready][data-editor-ready=true]').waitFor({state:'attached'})};
 }
-function harnessHTML({origin,user},{desktop=false,initial='agent'}={}){
- return `<!doctype html><meta charset="utf-8"><div id="application" class="card-main-frame app-loading"></div><script type="module">const identity={origin:${JSON.stringify(origin)},userId:${JSON.stringify(user.id)},generation:1,workspaceKey:'synthetic-transitions'};const getIdentity=()=>identity;const {TormieAPI}=await import('/api.mjs');const api=new TormieAPI();api.bindUser(identity.userId);window.harnessCalls=[];const request=(path,options={})=>{window.harnessCalls.push(path);return api.request(path,options);};const config=await request('/config');${desktop?`const {mountBrowserDesktop}=await import('/browser-desktop-entry.mjs');window.desktop=await mountBrowserDesktop({root:document.getElementById('application'),getIdentity,request,user:${JSON.stringify(user)},config,onError:()=>{}});window.readyResult='pending';window.desktop.ready.then(()=>window.readyResult='resolved',()=>window.readyResult='rejected');`:`const {createDesktopWorkspace}=await import('/desktop-workspace.mjs');const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');window.workspace=createDesktopWorkspace({request,getIdentity,drafts:new WorkspaceDrafts({getIdentity}),source:'web',presentation:'desktop',capabilities:config.capabilities});await window.workspace.open(${JSON.stringify(initial)});`}document.body.dataset.harnessReady='true';</script>`;
+function harnessHTML({origin,user},{desktop=false,initial='agent',source='web',hostNavigation=false}={}){
+ return `<!doctype html><meta charset="utf-8"><div id="application" class="card-main-frame app-loading"></div><script type="module">const identity={origin:${JSON.stringify(origin)},userId:${JSON.stringify(user.id)},generation:1,workspaceKey:'synthetic-transitions'};const getIdentity=()=>identity;const {TormieAPI}=await import('/api.mjs');const api=new TormieAPI();api.bindUser(identity.userId);window.harnessCalls=[];const request=(path,options={})=>{window.harnessCalls.push(path);return api.request(path,options);};const config=await request('/config');${desktop?`const {mountBrowserDesktop}=await import('/browser-desktop-entry.mjs');window.desktop=await mountBrowserDesktop({root:document.getElementById('application'),getIdentity,request,user:${JSON.stringify(user)},config,onError:()=>{}});window.readyResult='pending';window.desktop.ready.then(()=>window.readyResult='resolved',()=>window.readyResult='rejected');`:`const {createDesktopWorkspace}=await import('/desktop-workspace.mjs');const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');window.drafts=new WorkspaceDrafts({getIdentity});window.workspace=createDesktopWorkspace({request,getIdentity,drafts:window.drafts,source:${JSON.stringify(source)},hostNavigation:${hostNavigation},presentation:'desktop',capabilities:config.capabilities});if(${JSON.stringify(initial)})await window.workspace.open(${JSON.stringify(initial)});`}document.body.dataset.harnessReady='true';</script>`;
 }
 async function agent(page){await page.locator('#sidebar-nav-conversation').click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.getByRole('button',{name:'Side chats',exact:true}).click();await page.getByRole('searchbox',{name:'Search side chats',exact:true}).waitFor();}
 for(const engine of [chromium,webkit]){
+ test(`${engine.name()}: Mac main Chat restores a writable draft before slow service reads finish`,async t=>{
+  const reads=gate();
+  t.after(()=>reads.release());
+  const f=await fixture(t,engine,{entry:'/fast-mac-chat',before:async(page,identity)=>{
+   await page.route('**/fast-mac-chat',route=>route.fulfill({contentType:'text/html; charset=utf-8',body:harnessHTML(identity,{initial:null,source:'macos',hostNavigation:true})}));
+   await page.route(/\/api\/v1\/(conversation-agents|messages\?|conversations\/[^/]+\/context)/,async route=>{
+    await reads.promise;await route.continue();
+   });
+  }});
+  const {page,app,user}=f;
+  const id=app.agents.sharedConversation(user.id).id;
+  app.store.insertMessage(user.id,{conversation_id:id,text:'Synthetic prior chat history'});
+  const posts=[];
+  page.on('request',request=>{if(request.method()==='POST'&&new URL(request.url()).pathname.endsWith('/messages'))posts.push(request.url());});
+  await page.locator('body[data-harness-ready]').waitFor({state:'attached'});
+  await page.evaluate(async id=>{
+   await window.drafts.save('account-conversation:'+id,{text:'Retained synthetic chat draft'});
+   await window.drafts.save('conversation-reading:'+id,{cursor:null,scrollTop:30,atEnd:false});
+   window.opening=window.workspace.open('conversation');
+  },id);
+  const chat=page.locator('[data-workspace-kind=conversation]');
+  const composer=chat.locator('.conversation-composer textarea');
+  const send=chat.getByRole('button',{name:'Send',exact:true});
+  await composer.waitFor({timeout:4000});
+  await page.waitForFunction(()=>!document.querySelector('.conversation-fields')?.disabled);
+  assert.equal(await composer.inputValue(),'Retained synthetic chat draft');
+  await composer.fill('Typed while history was waiting');
+  assert.equal(await send.isDisabled(),true);
+  assert.equal(await chat.getByRole('button',{name:'Context',exact:true}).isDisabled(),true);
+  await composer.press('Meta+Enter');
+  assert.deepEqual(posts,[]);
+  await page.evaluate(async()=>{await window.workspace.close();});
+  assert.deepEqual(await page.evaluate(id=>window.drafts.read('conversation-reading:'+id),id),{cursor:null,scrollTop:30,atEnd:false});
+  await page.evaluate(()=>{window.opening=window.workspace.open('conversation');});
+  await composer.waitFor();
+  assert.equal(await composer.inputValue(),'Typed while history was waiting');
+  assert.equal(await send.isDisabled(),true);
+  reads.release();
+  await chat.getByText('Synthetic prior chat history',{exact:true}).waitFor({state:'attached'});
+  await page.waitForFunction(()=>document.querySelector('[data-workspace-kind=conversation]')?.getAttribute('aria-busy')==='false');
+  assert.equal(await composer.inputValue(),'Typed while history was waiting');
+  assert.equal(await send.isEnabled(),true);
+  assert.deepEqual(posts,[]);
+ });
+
  test(`${engine.name()}: shortcuts open chat directly and switch its responder without unmounting the draft`,async t=>{
   const f=await fixture(t,engine);await f.ready();
   f.app.agents.create(f.user.id,{name:'Synthetic acceptance Agent'},randomUUID());

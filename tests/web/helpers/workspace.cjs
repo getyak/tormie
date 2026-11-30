@@ -63,7 +63,7 @@ async function workspace(t, { signedIn = true, count = 12, ai = true, voice = tr
     }
     if ((endpoint === '/assets' || endpoint === '/voice/transcribe') && method === 'POST') {
       const bytes = request.postDataBuffer();
-      const asset = { id: randomUUID(), mime_type: request.headers()['content-type'].split(';')[0], filename: 'synthetic-voice.webm', size_bytes: bytes?.length || 0, sha256: createHash('sha256').update(bytes || '').digest('hex'), created_at: '2026-10-30T12:00:00Z' };
+      const asset = { id: randomUUID(), mime_type: request.headers()['content-type'].split(';')[0], filename: decodeURIComponent(request.headers()['x-filename'] || 'synthetic-voice.webm'), size_bytes: bytes?.length || 0, sha256: createHash('sha256').update(bytes || '').digest('hex'), created_at: '2026-10-30T12:00:00Z' };
       uploads.push(asset);
       uploadBytes.set(asset.id, bytes);
       if (endpoint === '/voice/transcribe' && failTranscription) { failTranscription = false; return reply({ error: { code: 'transcription_failed', message: 'The original audio is saved. Transcription did not complete.' }, asset: { ...asset, path: '/synthetic-private-storage/sentinel', private_payload: 'DO_NOT_RETAIN' } }, 502); }

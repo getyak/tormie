@@ -726,6 +726,10 @@ export function createConversationWorkspace(options) {
     if(cardPane)headerTools.append(group);
     else (options.composeConversationHeader?headerTools:tools).prepend(group);
     const contextButton=button('Context',inspectContext);
+    if(options.source==='macos'&&chatPage&&target.kind==='daily'){
+      contextButton.dataset.mainChatContext='';
+      contextButton.disabled=!context;
+    }
     if(chatPage){
       if(target.kind!=='daily'&&target.kind!=='primary'){
         const main=button('Back to main chat',()=>choose(null));
@@ -911,7 +915,21 @@ export function createConversationWorkspace(options) {
       if(conversation.anchor)target.anchor=exact(conversation.anchor);
     }
     if(conversation){target.conversationID=conversation.id;target.revision=context?.revision;target.archived=!!conversation.archived_at;}
-    if(managed && !card && !conversation && !value.topic){conversation=(await call(focused||sharedMain?'/conversation':'/agents/'+encodeURIComponent(agentID)+'/conversation',{},token)).conversation;target.conversationID=conversation.id;context=(await call('/conversations/'+conversation.id+'/context',{},token)).context;target.revision=context.revision;target.kind=conversation.is_primary?'daily':conversation.kind;}
+    const openMacMain=options.source==='macos'&&chatPage&&sharedMain&&!card&&!conversation&&!value.topic;
+    async function loadInitialContext(id){
+      const result=await call('/conversations/'+id+'/context',{},token);
+      assertLive(token);
+      context=result.context;
+      target.revision=context.revision;
+      const contextButton=headerTools.querySelector('[data-main-chat-context]');
+      if(contextButton)contextButton.disabled=false;
+    }
+    if(managed && !card && !conversation && !value.topic){
+      conversation=(await call(focused||sharedMain?'/conversation':'/agents/'+encodeURIComponent(agentID)+'/conversation',{},token)).conversation;
+      target.conversationID=conversation.id;
+      target.kind=conversation.is_primary?'daily':conversation.kind;
+      if(!openMacMain)await loadInitialContext(conversation.id);
+    }
     toolbar();
     if(!chatPage && !card && !shelf.hidden && matchMedia('(min-width:1120px)').matches)shelf.open=true;
     const ref=context?.anchor||card;
@@ -963,7 +981,8 @@ export function createConversationWorkspace(options) {
     const composedHeader=managed&&options.composeConversationHeader===true;
     root.dataset.composedHeader=String(composedHeader);
     const sideDraftID=value.sideDraftID||value.topic?.id;
-    chat=createAccountConversation({...options,root:detail,target,chatPage,onSaved(receipt,item){
+    chat=createAccountConversation({...options,root:detail,target,chatPage,
+      prepareContext:openMacMain?()=>loadInitialContext(target.conversationID):null,onSaved(receipt,item){
       if(chatPage&&sideDraftID&&target?.conversationID&&receipt.message?.conversation_id===target.conversationID){
         void drafts.remove(sideDraftKey(sideDraftID)).catch(error=>{if(live(token))status.textContent=error.message;});
       }

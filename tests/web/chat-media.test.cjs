@@ -15,7 +15,7 @@ test('received media has one user photo, intentional audio playback and collapse
  await f.page.reload();await f.page.locator('.card-workspace').waitFor();await chooseView(f.page,'chat');
  assert.equal(await f.page.locator('.chat-original-image').count(),1);
  assert.equal(await f.page.locator('.chat-original audio').getAttribute('preload'),'none');
- assert.equal(await f.page.locator('.message.assistant details.message-sources').getAttribute('open'),null);
+ assert.equal(await f.page.locator('.message.assistant [data-source-preview]').getAttribute('aria-expanded'),'false');
  await f.page.getByText('Transcript · unreviewed',{exact:true}).click();
  assert.match(await f.page.locator('.chat-original').nth(1).innerText(),/Synthetic unreviewed speech/);
 });

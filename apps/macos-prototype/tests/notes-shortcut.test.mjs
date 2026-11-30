@@ -87,7 +87,7 @@ test('shipping Mac account entry supports the compact Notes shortcut without ste
  const capture=page.getByRole('textbox',{name:'New record',exact:true});
  const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
  await capture.fill('Synthetic Mac note draft.');
- assert.equal(await search.getAttribute('placeholder'),'⌘K');
+ assert.equal(await search.getAttribute('placeholder'),'Search');
  await search.click();assert.equal(await search.evaluate(node=>node===document.activeElement),true);
  await capture.click();await page.keyboard.press('Meta+k');
  assert.equal(await search.evaluate(node=>node===document.activeElement),true);
