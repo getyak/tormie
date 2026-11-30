@@ -696,8 +696,11 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const unconfirmed = new Map(pendingDelivery.filter(({item})=>item.error?.code==='message_delivery_unconfirmed').map(({item})=>[item.id,item]));
     if (stagedMessage && !pending.some(({item})=>item.id===stagedMessage.item.id) && !visible.has(stagedMessage.item.id))
       pending.push(stagedMessage);
-    const before = new Map(), after = new Map(), replies = new Map(), replyAnchors = new Map();
+    const after = new Map(), replies = new Map(), replyAnchors = new Map(), replyTools = new Map();
     const userIDs = new Set(messages.filter(message=>message.role==='user').map(message=>message.id));
+    const assistantIDs = new Set(messages.filter(message=>message.role==='assistant').map(message=>message.id));
+    const active = document.activeElement;
+    const toolFocus = chatPage && ui.list.contains(active) && active.closest('[data-tool-run]') ? active : null;
     const place = (map, id, row) => {
       if(!map.has(id))map.set(id,[]);
       map.get(id).push(row);
@@ -714,8 +717,8 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       }
       const activity=(tools?.activity()||[]).sort((a,b)=>(a.run.created_at||'').localeCompare(b.run.created_at||''));
       for(const {run,row} of activity){
-        if(userIDs.has(run.trigger_message_id))place(after,run.trigger_message_id,row);
-        else if(visible.has(run.message_id))place(before,run.message_id,row);
+        if(assistantIDs.has(run.message_id))place(replyTools,run.message_id,row);
+        else if(userIDs.has(run.trigger_message_id))place(after,run.trigger_message_id,row);
         else if(!cursor||run.tool_requests.some(item=>['pending','awaiting_approval'].includes(item.status)))ordered.push(row);
       }
     }
@@ -750,7 +753,16 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
           else if(!recovery)prior?.remove();
           row.classList.toggle('chat-send-failed',Boolean(recovery));
         }
-        ordered.push(...(before.get(message.id)||[]),row,...(after.get(message.id)||[]));
+        const activity = replyTools.get(message.id);
+        if(activity?.length){
+          let next = row.querySelector(':scope > .message-body');
+          for(let index=activity.length-1;index>=0;index--){
+            const trace=activity[index];
+            if(trace.parentNode!==row||trace.nextSibling!==next)row.insertBefore(trace,next);
+            next=trace;
+          }
+        }
+        ordered.push(row,...(after.get(message.id)||[]));
         if(statusSlot)ordered.push(statusSlot);
       };
       if(retained?.signature===signature){retained.trigger=replyAnchors.get(message.id);retained.row.classList.toggle('is-continuation',continuation);retained.row.querySelector('input[type="checkbox"]').checked=selected.has(message.id);appendRow(retained.row);continue;}
@@ -830,6 +842,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const pendingRows = pending.map(({ row }) => row);
     if (pendingRows.length !== ui.pending.children.length || pendingRows.some((row, index) => ui.pending.children[index] !== row))
       ui.pending.replaceChildren(...pendingRows);
+    if(toolFocus?.isConnected&&document.activeElement===document.body)toolFocus.focus({preventScroll:true});
     restoreViewport(viewport);
     renderSelection();
     updateJumpToLatest();

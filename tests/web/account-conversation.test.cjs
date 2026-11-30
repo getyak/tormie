@@ -515,17 +515,22 @@ test('desktop tool activity and a late reply stay with their earlier turn when s
   });
   const card = page.locator('[data-chat-tool]');
   const order = () => page.locator('[data-account-messages]').evaluate(list =>
-    [...list.querySelectorAll('[data-message-id], [data-chat-tool]')].map(row =>
-      row.matches('[data-chat-tool]') ? 'tool' : row.querySelector('.message-body').textContent.trim()));
-  assert.deepEqual(await order(), ['Find my synthetic notes', 'tool', 'Here are the matching notes.', 'Which one should I read first?'],
+    [...list.querySelectorAll(':scope > [data-message-id]')].map(row => row.querySelector('.message-body').textContent.trim()));
+  assert.deepEqual(await order(), ['Find my synthetic notes', 'Here are the matching notes.', 'Which one should I read first?'],
     await page.locator('.conversation-status').textContent());
+  assert.equal(await page.locator('.message.assistant > .conversation-turn-tools + .message-body').count(), 1);
+  assert.equal(await page.locator('[data-account-messages] > .conversation-turn-tools').count(), 0);
+  assert.equal(await card.evaluate(tool => tool.closest('.message.assistant')?.querySelector('.message-body')?.textContent.trim()), 'Here are the matching notes.');
   assert.match(await card.innerText(), /Searched notes/);
   assert.match(await card.innerText(), /2 matches/);
   assert.equal(await card.getByText('Synthetic raw search result', { exact: false }).isVisible(), false);
   await card.locator('summary').first().click();
   await card.getByText('Raw result', { exact: true }).click();
   assert.equal(await card.getByText('Synthetic raw search result', { exact: false }).isVisible(), true);
+  const rawResult = card.getByText('Raw result', { exact: true });
+  await rawResult.focus();
   await page.evaluate(() => chat.refresh());
+  assert.equal(await rawResult.evaluate(summary => summary === document.activeElement), true);
   assert.equal(await card.getByText('Synthetic raw search result', { exact: false }).isVisible(), true);
   await card.locator('summary').first().click();
 
