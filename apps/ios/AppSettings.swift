@@ -158,7 +158,7 @@ struct CaptureSettings: View {
       CaptureShortcutSettings()
       Section {
         Toggle("Transcribe new voice recordings", isOn: $store.transcribeNewVoice)
-          .disabled(!store.canTranscribeVoice && !store.transcribeNewVoice)
+          .disabled(!store.canQueueVoiceTranscription && !store.transcribeNewVoice)
           .onChange(of: store.transcribeNewVoice) { _, value in
             UserDefaults.standard.set(value, forKey: "tormie.voice.transcribe")
           }.accessibilityIdentifier("settings-voice-transcription")

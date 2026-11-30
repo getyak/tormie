@@ -417,7 +417,9 @@ struct AccountWorkspace: View {
         onReference: reference,
         onOpen: { record in Task { await store.open(record) } },
         onEdit: { record in
-          if controls.editIntent.mayEdit(at: ProcessInfo.processInfo.systemUptime) { editingRecord = record }
+          guard let owner, owner == store.identity, session == store.writingSessionID,
+            controls.editIntent.mayEdit(at: ProcessInfo.processInfo.systemUptime) else { return }
+          editingRecord = record
         },
         onFocus: { item in
           stopVoiceForNavigation()
@@ -807,7 +809,7 @@ struct AccountWorkspace: View {
       if voiceActive {
         VoiceRecordingModule(capture: voiceCapture, store: store, cancelArmed: voiceCancelArmed,
           holding: voiceHolding, locked: voiceLocked, maximumHeight: voicePanelHeight, progress: voiceGesture,
-          finish: finishVoice, cancel: { handleVoice(.cancel) })
+          finish: finishVoice, cancel: { handleVoice(.cancel) }, allowAuthorizedOfflineTranscription: true)
           .frame(maxWidth: 440).padding(.horizontal, 16)
           .transition(.opacity)
       } else if SystemRecordingCoordinator.shared.isActive {
@@ -884,13 +886,12 @@ struct AccountWorkspace: View {
       voiceCapture.error = "This recording couldn’t be prepared. Check saved recordings before sending again."
       return
     }
-    let transcribe = store.canTranscribeVoice && store.transcribeNewVoice
     let duration = voiceCapture.duration
     // A new recording or navigation may cancel microphone startup. It must not
     // cancel the independent handoff of an original that was already sent.
     Task {
       let queued = await store.queueMediaCapture(url, owner: draft.identity, mime: "audio/mp4", id: draft.id,
-        createdAt: draft.createdAt, timezone: draft.timezone, recordingID: draft.id, transcribe: transcribe, duration: duration)
+        createdAt: draft.createdAt, timezone: draft.timezone, recordingID: draft.id, duration: duration)
       if !queued, voiceCapture.selectedID == draft.id, !voiceActive { reviewVoice = true }
     }
   }
@@ -1015,7 +1016,8 @@ struct LiveRecords: View {
       systemCapture.context?.account.key == owner?.storageKey ? systemCapture.pending : []
     let localRecords = localNotes.map(\.localRecord) + systemNotes.compactMap(\.localRecord)
     let localIDs = Set(localRecords.map(\.id))
-    let rows = feed.rows(including: localRecords.map(RecordCardItem.init))
+    let editableLocalIDs = Set(localNotes.filter { store.canEditPendingRecord($0) }.map { $0.id.uuidString.lowercased() })
+    let rows = feed.rows(including: localRecords.map(RecordCardItem.init), replacingWithLocal: editableLocalIDs)
     ScrollViewReader { proxy in
     List {
         Color.clear.frame(height: 64).id("records-start").accessibilityHidden(true)
@@ -1142,9 +1144,10 @@ struct LiveRecords: View {
     let document = ShareCardDocument.record(item.record)
     let share: (() -> Void)? = document.hasContent ? { onShareLocal(document) } : nil
     if let capture = native.first(where: { $0.id == id }) {
-      let retry: (() -> Void)? = capture.syncBlocked == true && !store.syncing
+      let retry: (() -> Void)? = capture.syncBlocked == true && capture.conflictedTextRevision == nil && !store.syncing
         ? { Task { await store.retryCapture(id) } } : nil
-      return LocalRecordActions(status: store.deliveryStatus(id), share: share, retry: retry)
+      return LocalRecordActions(status: store.deliveryStatus(id), share: share, retry: retry,
+        edit: store.canEditPendingRecord(capture) ? { onEdit(item.record) } : nil)
     }
     let status = systemCapture.deliveringID == id ? "Syncing…" :
       systemCapture.failedID == id ? "Saved here · needs attention" : "Saved here · waiting to sync"
@@ -1296,6 +1299,7 @@ private struct PendingRecordSection: View {
                 .accessibilityIdentifier("pending-capture-retry")
             }
           }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pending-record-" + capture.id.uuidString.lowercased())
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
             .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
@@ -1545,7 +1549,7 @@ struct LiveConversation: View {
           conversationRow(row, timeGroup: timeGroups[row.id], replyOwner: replyOwner, proxy: proxy)
         }
         ForEach(store.conversationToolRuns.keys.sorted(), id: \.self) { runID in
-          ForEach(store.conversationToolRuns[runID]?.toolRequests ?? []) { request in
+          ForEach((store.conversationToolRuns[runID]?.toolRequests ?? []).filter { $0.referenceDayRead != true }) { request in
             ChatToolCard(runID: runID, request: request, store: store)
           }
         }

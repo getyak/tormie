@@ -13,9 +13,12 @@ extension ServiceRecord {
 extension QueuedCapture {
   var presentsInRecordFeed: Bool { kind != "audio" && kind != "video" }
   var localRecord: ServiceRecord {
-    let originals = recordOriginals.map(\.previewAsset)
-    return ServiceRecord(id: id.uuidString.lowercased(), text: text, kind: kind ?? "text",
-      capturedAt: createdAt, version: 0, assets: originals.isEmpty ? asset.map { [$0] } : originals,
+    let originals = recordOriginals.isEmpty ? acknowledgedOriginal?.assets ?? asset.map { [$0] } : recordOriginals.map(\.previewAsset)
+    let reviewed = textRevisions?.last(where: { $0.comparedRemainingAssets != nil })?.comparedRemainingAssets
+    let removed = Set((textRevisions ?? []).flatMap { $0.removedImageIDs ?? [] })
+    let visible = (reviewed ?? originals)?.filter { !$0.isImage || !removed.contains($0.id) }
+    return ServiceRecord(id: id.uuidString.lowercased(), text: textRevisions?.last?.text ?? text, kind: kind ?? "text",
+      capturedAt: createdAt, version: 0, assets: visible,
       meta: RecordMetadata(captureContext: captureContext, timezone: timezone))
   }
 }
@@ -70,14 +73,17 @@ struct RecordFeedSnapshot: Equatable, Sendable {
     rows = sections.flatMap(\.records)
     positions = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
   }
-  func rows(including local: [RecordCardItem]) -> [RecordCardItem] {
+  func rows(including local: [RecordCardItem], replacingWithLocal ids: Set<String> = []) -> [RecordCardItem] {
     var seen = Set<String>()
-    let waiting = local.filter { positions[$0.id] == nil && seen.insert($0.id).inserted }.sorted(by: Self.newer)
+    let waiting = local.filter {
+      (positions[$0.id] == nil || ids.contains($0.id)) && seen.insert($0.id).inserted
+    }.sorted(by: Self.newer)
     guard !waiting.isEmpty else { return rows }
+    let replacements = Set(waiting.map(\.id)).intersection(ids)
     var merged: [RecordCardItem] = []
     merged.reserveCapacity(rows.count + waiting.count)
     var next = waiting.startIndex
-    for item in rows {
+    for item in rows where !replacements.contains(item.id) {
       while next < waiting.endIndex, Self.newer(waiting[next], item) {
         merged.append(waiting[next]); next += 1
       }

@@ -19,7 +19,8 @@ export function loadDesktopStyles(){return Promise.all([loadWorkspaceStyles(),lo
 /** Keep the host's opening surface until the shared appearance is ready. */
 export function createDesktopApplication(options){
  const {root,host}=options,bound=identityKey(workspaceIdentity(host.getIdentity()));
- let app=null,disposed=false,recoveryCount,displayed,resolveReady,rejectReady;
+ let app=null,disposed=false,recoveryCount,displayed,resolveMounted,resolveReady,rejectReady;
+ const mounted=new Promise(resolve=>{resolveMounted=resolve;});
  const ready=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});void ready.catch(()=>{});
  const branded=host.source==='web';
  const opening=document.createElement(branded?'div':'p');
@@ -28,8 +29,8 @@ export function createDesktopApplication(options){
  const current=()=>!disposed&&bound===identityKey(workspaceIdentity(host.getIdentity()));
  function start(){
   displayed=opening;root.replaceChildren(opening);
-  void loadDesktopStyles().then(async()=>{if(!current()){resolveReady();return;}app=mountDesktopApplication(options);if(recoveryCount!==undefined)app.setRecoveryCount(recoveryCount);await app.ready;resolveReady();}).catch(error=>{
-   if(!current()){resolveReady();return;}if(app){rejectReady(error);host.onError?.(error);return;}
+  void loadDesktopStyles().then(async()=>{if(!current()){resolveMounted();resolveReady();return;}app=mountDesktopApplication(options);resolveMounted();if(recoveryCount!==undefined)app.setRecoveryCount(recoveryCount);await app.ready;resolveReady();}).catch(error=>{
+   if(!current()){resolveMounted();resolveReady();return;}if(app){rejectReady(error);host.onError?.(error);return;}
    const note=document.createElement(branded?'div':'p');let retry;
    if(branded){note.innerHTML=openingScreen('The workspace could not open. Try again.','<button type="button" class="solid-button">Try again</button>',{failed:true});retry=note.querySelector('button');}
    else{note.setAttribute('role','alert');note.textContent='The workspace could not open. Try again.';retry=document.createElement('button');retry.type='button';retry.textContent='Try again';}
@@ -37,12 +38,12 @@ export function createDesktopApplication(options){
   });
  }
  start();
- return {ready,focusSearch:async()=>{await ready;if(current())return app?.focusSearch();},open:async(...args)=>{await ready;if(current())return app?.open(...args);},navigate:async(...args)=>{await ready;if(current())return app?.navigate(...args);},setRecoveryCount(count){recoveryCount=count;app?.setRecoveryCount(count);},refresh:async()=>{await ready;if(current())return app?.refresh();},hostChanged(){app?.hostChanged();},canRestart:()=>app?.canRestart()===true,prepareForRestart:()=>app?.prepareForRestart()||Promise.resolve(false),prepareClose:()=>app?.prepareClose()||Promise.resolve(),dispose(){if(disposed)return;disposed=true;resolveReady();if(app)app.dispose();else if(displayed&&root.contains(displayed))root.replaceChildren();}};
+ return {ready,focusSearch:async()=>{await mounted;if(current())return app?.focusSearch();},open:async(...args)=>{await ready;if(current())return app?.open(...args);},navigate:async(...args)=>{await ready;if(current())return app?.navigate(...args);},setRecoveryCount(count){recoveryCount=count;app?.setRecoveryCount(count);},refresh:async()=>{await ready;if(current())return app?.refresh();},hostChanged(){app?.hostChanged();},canRestart:()=>app?.canRestart()===true,prepareForRestart:()=>app?.prepareForRestart()||Promise.resolve(false),prepareClose:()=>app?.prepareClose()||Promise.resolve(),dispose(){if(disposed)return;disposed=true;resolveMounted();resolveReady();if(app)app.dispose();else if(displayed&&root.contains(displayed))root.replaceChildren();}};
 }
 
 /** The account product has one DOM owner. Hosts supply authority, never markup. */
 function mountDesktopApplication({root,host}){
- const previousClass=root.className,owner=identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,page='notes',workspacePage=null,navigationSerial=0,workspace,agents=[],readSerial=0,tagComposing=false,tagMarkup='',contactMarkup='',hostTimer,shortcutComposing=false;const events=new AbortController(),recentConversation={};
+ const previousClass=root.className,owner=identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,page='notes',workspacePage=null,navigationSerial=0,workspace,agents=[],readSerial=0,tagComposing=false,tagMarkup='',contactMarkup='',hostTimer,shortcutCompositionTarget=null;const events=new AbortController(),recentConversation={};
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
  const report=error=>{if(!current())return;root.querySelector('[data-desktop-status]').textContent=error.message||String(error);host.onError?.(error);};
 
@@ -231,16 +232,21 @@ function mountDesktopApplication({root,host}){
  root.addEventListener('input',event=>{if(event.target.id==='tag-query'){event.stopPropagation();if(!tagComposing)tags.setFilter(event.target.value);}},{signal:events.signal});
  root.addEventListener('compositionstart',event=>{if(event.target.id==='tag-query')tagComposing=true;},{signal:events.signal});
  root.addEventListener('compositionend',event=>{if(event.target.id==='tag-query'){tagComposing=false;tags.setFilter(event.target.value);renderNavigation();}},{signal:events.signal});
- root.addEventListener('compositionstart',()=>shortcutComposing=true,eventOptions);
- root.addEventListener('compositionend',()=>shortcutComposing=false,eventOptions);
+ document.addEventListener('compositionstart',event=>shortcutCompositionTarget=event.target,eventOptions);
+ document.addEventListener('compositionend',event=>{if(shortcutCompositionTarget===event.target)shortcutCompositionTarget=null;},eventOptions);
  async function focusSearch(){if(notesPane.hidden)await navigate('notes');if(current()&&!notesPane.hidden)notes.focusSearch();}
  const notesKeydown=event=>{
-  if(event.defaultPrevented||event.isComposing||shortcutComposing||event.keyCode===229)return;
+  const target=event.target;
+  if(event.defaultPrevented||event.isComposing||shortcutCompositionTarget===target||event.keyCode===229||!(target instanceof Element))return;
   if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){
-   if(!current()||notesPane.hidden||event.repeat||event.altKey||event.shiftKey||event.metaKey&&event.ctrlKey||event.target.closest('dialog,[role=dialog],[role=menu]')||root.querySelector('dialog:modal'))return;
+   if(!current()||event.repeat||event.altKey||event.shiftKey||event.metaKey&&event.ctrlKey)return;
+   const dialog=target.closest('dialog,[role=dialog]');
+   const chatPage=workspacePage==='conversation'&&dialog?.matches('.web-conversations-page[data-workspace-navigation="host"]');
+   if(!(root.contains(target)||target===document.body||chatPage))return;
+   if(dialog&&!chatPage||target.closest('[role=menu]')||document.querySelector('dialog:modal'))return;
    event.preventDefault();event.stopPropagation();void focusSearch().catch(report);return;
   }
-  if(event.key!=='Enter'||event.metaKey||event.ctrlKey||event.altKey||event.shiftKey||tagComposing||event.target.id!=='tag-query')return;
+  if(event.key!=='Enter'||event.metaKey||event.ctrlKey||event.altKey||event.shiftKey||tagComposing||target.id!=='tag-query'||!root.contains(target))return;
   const filter=event.target.value.trim().toLocaleLowerCase();
   const directory=event.target.closest('.tag-directory');
   const choices=Array.from(directory.querySelectorAll(filter?'.tag-list .tag-path':'.tag-recent button'));
@@ -248,9 +254,8 @@ function mountDesktopApplication({root,host}){
   if(!match)return;
   event.preventDefault();event.stopPropagation();match.click();
  };
- root.addEventListener('keydown',notesKeydown,eventOptions);
- // A newly opened window can have body focus before the person chooses a field.
- document.addEventListener('keydown',event=>{if(event.target===document.body)notesKeydown(event);},{capture:true,...eventOptions});
+ // The account Chat page is mounted beside the workspace root.
+ document.addEventListener('keydown',notesKeydown,eventOptions);
  async function refreshAgents(){const serial=++readSerial;try{let result;try{result=await host.request('/conversation-agents');}catch(error){if(![404,405].includes(error.status))throw error;result=await host.request('/agents');}if(!current()||serial!==readSerial)return;agents=result.agents||[];capture.setAgents(host.captureAgents?.(agents)||agents.filter(agent=>agent.location!=='mac').map(agent=>({...agent,enabled:host.capabilities()?.ai!==false,kind:agent.id==='tormie'?'tormie':'account'})));renderNavigation();}catch(error){if(!current()||serial!==readSerial)return;agents=agents.filter(agent=>agent.location!=='mac');renderNavigation();report(error);}}
  function dispose(){if(disposed)return;disposed=true;events.abort();clearTimeout(hostTimer);clearInterval(poll);clearInterval(agentPoll);clearInterval(monitor);window.removeEventListener('online',resume);window.removeEventListener('focus',refreshVisibleNotes);document.removeEventListener('visibilitychange',refreshVisibleNotes);readSerial++;tags.reset();capture.dispose();capturePreferences.dispose();notes.dispose();library.dispose();trash.dispose?.();layout.dispose();workspace.retire();if(root.querySelector('.shell')===shell){root.replaceChildren();root.className=previousClass;root.removeAttribute('data-desktop-application');}}
  const resume=()=>{if(current()){void notes.refresh();void refreshAgents();void capture.flush();void host.onResume?.().catch(report);}};

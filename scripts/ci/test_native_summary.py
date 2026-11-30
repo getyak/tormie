@@ -18,7 +18,7 @@ watch_spec.loader.exec_module(watch_ui)
 class SummaryTests(unittest.TestCase):
     def iphone(self):
         return {'result': 'Passed', 'failedTests': 0, 'expectedFailures': 0,
-                'totalTestCount': 59, 'passedTests': 55, 'skippedTests': 4}
+                'totalTestCount': 66, 'passedTests': 62, 'skippedTests': 4}
 
     def test_full_mandatory_suites_pass(self):
         native.validate_summary(self.iphone(), 'iphone')
@@ -27,12 +27,15 @@ class SummaryTests(unittest.TestCase):
     def test_phone_total_matches_checked_in_methods(self):
         source = (native.REPO / 'apps/ios/Tests/InteractionAudit/UITests.swift').read_text()
         methods = set(re.findall(r'^\s*func\s+(test\w+)\s*\(', source, re.MULTILINE))
+        methods.remove('testPRODUCT04CrossClientSync')
         self.assertEqual(len(methods), self.iphone()['totalTestCount'])
 
     def test_zero_all_skip_cancelled_failed_and_incomplete_phone_fail(self):
         for delta in [{'result': 'Skipped'}, {'result': 'Cancelled'}, {'totalTestCount': 0, 'passedTests': 0, 'skippedTests': 0},
-                      {'passedTests': 0, 'skippedTests': 59}, {'passedTests': 54, 'skippedTests': 5},
+                      {'passedTests': 0, 'skippedTests': 66}, {'passedTests': 61, 'skippedTests': 5},
                       {'failedTests': 1}, {'expectedFailures': 1}, {'totalTestCount': 45},
+                      {'totalTestCount': 65, 'passedTests': 61, 'skippedTests': 4},
+                      {'totalTestCount': 59, 'passedTests': 55, 'skippedTests': 4},
                       {'totalTestCount': 58, 'passedTests': 54, 'skippedTests': 4},
                       {'totalTestCount': 52, 'passedTests': 48, 'skippedTests': 4},
                       {'totalTestCount': 50, 'passedTests': 46, 'skippedTests': 4},
