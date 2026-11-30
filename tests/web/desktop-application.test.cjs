@@ -835,8 +835,8 @@ test('a held upload leaves desktop Notes ready to save another original locally'
  await input.fill('Synthetic next note');await save.click();
  await page.waitForFunction(()=>document.querySelector('textarea[aria-label="New record Markdown source"]').value==='');
  assert.equal(records.length,0);
- const localCards=page.locator('[data-desktop-feed] [data-record]').filter({hasText:'Saved on this device'});
- assert.equal(await localCards.count(),2);
+ const localCards=page.locator('[data-desktop-feed] [data-local-pending]');
+ await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] [data-local-pending]').length===2);
  const localIDs=await localCards.evaluateAll(cards=>cards.map(card=>card.dataset.record).sort());
  releaseUpload();
  await page.waitForFunction(()=>[...document.querySelectorAll('.record-body')].filter(node=>/Synthetic (held|next) note/.test(node.textContent)).length===2);
