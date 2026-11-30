@@ -441,7 +441,7 @@ def run(args):
             stdout=server_log, stderr=subprocess.STDOUT,
         )
         cleanup.callback(finish_process, server, timeout=0, interrupt=True)
-        deadline = time.monotonic() + (60 if product04 or focused_fixture else 15)
+        deadline = time.monotonic() + 60
         while not config_path.exists():
             if server.poll() is not None or time.monotonic() > deadline: raise RuntimeError('Synthetic service did not become ready; inspect its scoped log.')
             time.sleep(0.1)
