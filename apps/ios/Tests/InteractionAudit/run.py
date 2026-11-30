@@ -178,10 +178,11 @@ def prepare(root, revision, phase, *, product04=False):
     }""", 1)
         if name == 'LiveSheets.swift':
             # Feed the generated photo to the same staging path as Files/Photos.
-            text = text.replace('if startWithPhotos {\n', """if (ProcessInfo.processInfo.environment["TORMIE_QA_IMPORT_PHOTO"] == "1" || QAMetrics.product04PhotoImport),
-          stagedAttachment == nil {
-          await attach(URL(fileURLWithPath: QAMetrics.root + "/synthetic-image.png"))
-          await attach(URL(fileURLWithPath: QAMetrics.root + "/synthetic-portrait.png"))
+            text = text.replace('if startWithPhotos {\n', """let fixture = ProcessInfo.processInfo.environment["TORMIE_QA_IMPORT_PHOTO"]
+          ?? (QAMetrics.product04PhotoImport ? "synthetic" : nil)
+        if let fixture, ["synthetic", "capture-retry"].contains(fixture), stagedAttachment == nil {
+          await attach(URL(fileURLWithPath: QAMetrics.root + "/" + fixture + "-image.png"))
+          await attach(URL(fileURLWithPath: QAMetrics.root + "/" + fixture + "-portrait.png"))
         } else if startWithPhotos {
 """, 1)
         if name == 'LiveRecordCard.swift':
@@ -375,6 +376,11 @@ def seed_image(root, config):
     (root / 'synthetic-image.png').write_bytes(capture)
     command(['sips', '-Z', '960', '-r', '90', root / 'synthetic-image.png',
              '--out', root / 'synthetic-portrait.png'], stdout=subprocess.DEVNULL)
+    # This scenario needs fresh originals even after the standard capture cases upload the same images.
+    for name in ('image', 'portrait'):
+        original = (root / f'synthetic-{name}.png').read_bytes()
+        (root / f'capture-retry-{name}.png').write_bytes(
+            original[:-12] + chunk(b'tEXt', b'Synthetic fixture\0offline capture retry') + original[-12:])
     command(['sips', '-Z', '960', '-s', 'format', 'heic', root / 'synthetic-image.png',
              '--out', root / 'synthetic-system.HEIC'], stdout=subprocess.DEVNULL)
     auth = json.loads((root / 'synthetic-auth.json').read_text())

@@ -249,11 +249,16 @@ import XCTest
     // A failed delayed-update assertion must not leave later cases offline/slow.
     control("reset-controls", [:])
   }
-  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: Bool = false, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false) {
+  enum ImportedPhotoFixture: String {
+    case standard = "synthetic"
+    case captureRetry = "capture-retry"
+  }
+
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: ImportedPhotoFixture? = nil, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false) {
     print("Audit harness phase: \(phase)")
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
     app.launchEnvironment["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] = resetCaptureShortcuts ? "1" : "0"
-    app.launchEnvironment["TORMIE_QA_IMPORT_PHOTO"] = importPhoto ? "1" : "0"
+    app.launchEnvironment["TORMIE_QA_IMPORT_PHOTO"] = importPhoto?.rawValue
     app.launchEnvironment["TORMIE_QA_SYSTEM_JOURNAL"] = systemJournal ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_SYSTEM_SHARE_ID"] = systemShareID
     app.launchEnvironment["TORMIE_QA_SCREENSHOT_EVENT"] = screenshotEvent ? "1" : "0"
@@ -1983,6 +1988,8 @@ import XCTest
     conversation()
     let prompt = "Compare this note with notes from today using my saved guidance."
     let input = app.textFields["Message Tormie"]
+    let priorQuote = app.buttons["chat-remove-quote"]
+    if priorQuote.exists { tapAndWait(priorQuote, for: priorQuote, toAppear: false) }
     XCTAssertFalse(app.buttons["Remove unsent reference"].exists)
     replaceChatDraft(input, with: prompt)
     records(requireFirstFixture: false)
@@ -2339,7 +2346,8 @@ import XCTest
     XCTAssertEqual(events.last?["id"] as? String, id)
     try await assertNoReferenceDispatch(since: before)
     snapshot("chat-long-large-reduced-reply")
-    app.buttons["chat-remove-quote"].tap()
+    let quote = app.buttons["chat-remove-quote"]
+    tapAndWait(quote, for: quote, toAppear: false)
   }
 
   func clearComposer(_ input: XCUIElement, exerciseWordSelection: Bool = false) {
@@ -3177,7 +3185,7 @@ import XCTest
       throw NSError(domain: "InteractionAudit", code: 1, userInfo: [NSLocalizedDescriptionKey: description])
     }
 
-    launch(requireFirstFixture: false, resetCaptureShortcuts: true, importPhoto: true)
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, importPhoto: .captureRetry)
     openSettingsHome()
     settingsControl("settings-ai").tap()
     let feedback = app.switches["settings-capture-ai"]
@@ -3365,7 +3373,7 @@ import XCTest
   func testPRODUCT03OfflinePhotoCard() async throws {
     let caption = "SYNTHETIC PRODUCT-03 original " + UUID().uuidString
     let suffix = " edited offline"
-    launch(requireFirstFixture: false, resetCaptureShortcuts: true, importPhoto: true)
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, importPhoto: .standard)
     control("capture-gate", ["offline": true])
     defer { control("capture-gate", ["offline": false]) }
 
@@ -3485,7 +3493,7 @@ import XCTest
     let caption = "SYNTHETIC photo caption"
     control("capture-gate", ["hold": true, "texts": [caption, "SYNTHETIC unused capture sentinel"]])
     defer { control("share-photo", [:]) }
-    launch(requireFirstFixture: false, resetCaptureShortcuts: true, importPhoto: true)
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, importPhoto: .standard)
     app.buttons["capture-shortcut-write"].tap()
     let editor = app.textViews["record-draft"]
     let photo = app.descendants(matching: .any)["record-attached-photo"].firstMatch
