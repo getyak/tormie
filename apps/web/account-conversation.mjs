@@ -74,7 +74,7 @@ function normalizedSource(value) {
  * transport, Blob-capable WorkspaceDrafts and sharing. onOriginal receives
  * an exact source object {record_id,version,quote,...}. Opening/referencing never sends a message.
  */
-export function createAccountConversation({ root, request, getIdentity, drafts, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, readPastedImage, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, onReviewNoteEdit=null, onReviewNoteTarget=null, headerActions=null, contextBar=null, chatPage=false, source, onBack=null, onBackToMain=null, capabilities = {} } = {}) {
+export function createAccountConversation({ root, request, getIdentity, drafts, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, readPastedImage, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, onReviewNoteEdit=null, onReviewNoteTarget=null, headerActions=null, contextBar=null, chatPage=false, source, onBack=null, onBackToMain=null, prepareContext=null, capabilities = {} } = {}) {
   if (!root || typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Conversation requires a root, account request and identity.');
   drafts ||= new WorkspaceDrafts({ getIdentity });
   let disposed = false, epoch = 0, bound = null, agentID = 'tormie', conversationID = null;
@@ -85,6 +85,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   let composer = emptyComposer(), saveQueue = Promise.resolve(), requestSerial = 0, deliveryRevision = 0;
   let noteDraftKey = null, retainedNoteDraft = null;
   let status = '', opened = false, restoration = null, tools = null, lastPeerCheck = 0;
+  let initialChatReady = !prepareContext, readingRestored = !prepareContext;
   let contacts = [], previousDrafts = [], recoveryNotice = '', previousEditor = null;
   const messageRows = new Map();
   const dayFormatter = new Intl.DateTimeFormat(undefined,{year:'numeric',month:'long',day:'numeric'});
@@ -111,7 +112,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   const draftKey = () => 'account-conversation:' + composerScope();
   const mediaKey = () => 'account-conversation-media:' + (shared()?conversationID||'primary':draftSuffix());
   const activeMediaKey = () => noteDraftKey ? noteDraftKey + ':media' : mediaKey();
-  const canSend = () => !target?.sourceUnavailable && !pendingNewDiscussion && !!(conversationID || target?.cardContext || target?.prepareTopic);
+  const canSend = () => initialChatReady && !target?.sourceUnavailable && !pendingNewDiscussion && !!(conversationID || target?.cardContext || target?.prepareTopic);
   const hasContent = (attachments=capture.attachments()) => !!(composer.text.trim() || composer.references.length || attachments.length);
   function updateSend(attachments) {
     updateSendAvailability();
@@ -279,7 +280,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   function resetForIdentity() {
     const next = workspaceIdentity(getIdentity());
     if (identityKey(next) === identityKey(bound)) return false;
-    epoch++; clearWork(); bound = next; agentID='tormie';agentName='Tormie';contacts=[];previousDrafts=[];recoveryNotice=''; messages = []; selected.clear(); composer = emptyComposer(); retainedNoteDraft = null; conversationID = null; nextCursor = cursor = null; sending = false; chatKeyboard.reset(); loading = 0; restoration = null;
+    epoch++; clearWork(); initialChatReady=readingRestored=!prepareContext; bound = next; agentID='tormie';agentName='Tormie';contacts=[];previousDrafts=[];recoveryNotice=''; messages = []; selected.clear(); composer = emptyComposer(); retainedNoteDraft = null; conversationID = null; nextCursor = cursor = null; sending = false; chatKeyboard.reset(); loading = 0; restoration = null;
     if (noteDraftKey) switchNoteDraft(null);
     else capture.refreshIdentity?.();
     if (ui.input) { updateAgentIdentity();renderDraftRecovery();if(ui.vision)ui.vision.checked=false;ui.emoji.hidden=true;ui.fields.disabled=false;ui.input.value = '';ui.attachments.open=false;resizeInput(); ui.input.disabled = false; renderMessages(); renderContexts(); announce(next ? 'Open this account’s conversation.' : 'Sign in to open your conversation.'); }
@@ -377,7 +378,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       if (current(owner, token) && ticket === deliveryRevision) renderDelivery(items);
     } catch (error) { if (current(owner, token) && ticket === deliveryRevision) announce(error.message, true); }
   }
-  async function recoverPreviousDrafts(owner, token) {
+  async function recoverPreviousDrafts(owner, token, contactsReady) {
     if (!shared()) return;
     const storage=pinnedDrafts(owner),markerKey='account-conversation-upgrade:'+conversationID;
     let marker=await storage.read(markerKey);
@@ -407,6 +408,17 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     }catch{if(!current(owner,token))return;copyFailed=true;marker={adopted:false};}
     if(!current(owner,token))return;
     recoveryNotice=copyFailed?'The previous draft could not be copied. Open Previous drafts to recover it.':marker.adopted?'Recovered your previous primary draft on this device.':'';
+    if(contactsReady){
+      void contactsReady.then(()=>listPreviousDrafts(owner,token)).catch(error=>{
+        if(current(owner,token))announce(error.message,true);
+      });
+      return;
+    }
+    await listPreviousDrafts(owner,token);
+  }
+  async function listPreviousDrafts(owner,token){
+    if(!current(owner,token))return;
+    const storage=pinnedDrafts(owner);
     const keys=typeof storage.keys==='function'?await storage.keys('account-conversation'):[];
     if(!current(owner,token))return;
     const ids=new Set(keys.flatMap(key=>{const match=/^account-conversation(?:-media)?:([^:]+)$/.exec(key);return match&&(match[1]==='tormie'||UUID.test(match[1]))&&match[1]!==conversationID?[match[1]]:[];}));
@@ -817,6 +829,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         else if(run.kind==='conversation'&&['failed','cancelled'].includes(run.status))runs.set(run.id,run);
       }
       renderPartials();
+      return true;
     }catch(error){if(!quiet&&current(owner,token)){announce('Conversation did not load. Your draft is kept. '+(error.message||''),true);ui.paging.append(button('Try messages again',runAction(()=>loadMessages(pageCursor))));}}
     finally{if(current(owner,token)){loading=Math.max(0,loading-1);const empty=ui.list.querySelector('.conversation-empty');if(empty)empty.textContent=loading?'Loading conversation…':emptyLabel();}}
   }
@@ -1122,12 +1135,18 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         if(!suppliedMedia){capture.dispose();capture=makeCapture();mountCapture();}
       }catch(error){if(current(owner,token))announce(error.message,true);return;}
     }
-    try{await refreshContacts(owner,token);}catch{if(!current(owner,token))return;contacts=[];updateReplyAvailability();}
+    const contactsReady=refreshContacts(owner,token).catch(()=>{
+      if(current(owner,token)){contacts=[];updateReplyAvailability();}
+    });
+    // Attach the rejection handler now, before local draft and history reads.
+    const contextReady=prepareContext?.().then(()=>({}),error=>({error}));
+    if(!prepareContext)await contactsReady;
+    if(!current(owner,token))return;
     if (!restoration) {
       ui.fields.disabled = true; ui.input.disabled = true;
       restoration = (async () => {
         await (composerWrites.get(JSON.stringify([owner.origin, owner.userId, owner.workspaceKey, draftKey()])) || Promise.resolve()).catch(() => {});
-        if (shared()) await recoverPreviousDrafts(owner, token);
+        if (shared()) await recoverPreviousDrafts(owner, token, prepareContext?contactsReady:null);
         const [saved, separate] = await Promise.all([pinnedDrafts(owner).read(draftKey()), readNoteDraft(owner)]);
         if (!current(owner, token)) return;
         if (separate) {
@@ -1142,7 +1161,12 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         await capture.restore();
       })();
     }
-    try{await restoration;if(!current(owner,token))return;if(shared()&&requestedAgent)await selectAgent({id:requestedAgent,name:nextAgentName,location:nextAgentLocation});
+    try{
+      await restoration;if(!current(owner,token))return;
+      const delaySelection=prepareContext&&composer.prepared;
+      const requested=requestedAgent&&shared()?{id:requestedAgent,name:nextAgentName,location:nextAgentLocation}:null;
+      if(requested&&!delaySelection)await selectAgent(requested);
+      if(!current(owner,token))return;
       if((target?.cardContext || target?.prepareTopic) && !target.conversationID){
         updateSend();await refreshDelivery();
         if(current(owner,token))await reconcileAcceptedDraft(owner,token);
@@ -1152,11 +1176,31 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       if(!UUID.test(result.conversation?.id||''))throw problem('conversation_missing','This Agent conversation is unavailable.');conversationID=result.conversation.id;updateSendAvailability();if(!tools)bindTools();
       const position=target?await pinnedDrafts(owner).read('conversation-reading:'+conversationID):null;
       if(!current(owner,token))return;
-      await loadMessages(position?.cursor||null);if(!current(owner,token))return;
-      if(position && !position.atEnd)ui.scroller.scrollTop=position.scrollTop;
+      // Once the owner-bound draft is restored, typing need not wait for
+      // network history. Keep Send gated until context and delivery reconcile.
+      if(prepareContext&&!composer.prepared){
+        ui.fields.disabled=false;
+        ui.input.disabled=false;
+        updateSendAvailability();
+      }
+      const historyLoaded=await loadMessages(position?.cursor||null);if(!current(owner,token))return;
+      if(historyLoaded){
+        if(position && !position.atEnd)ui.scroller.scrollTop=position.scrollTop;
+        readingRestored=true;
+      }
+      if(contextReady){
+        const [{error}]=await Promise.all([contextReady,contactsReady]);
+        if(!current(owner,token))return;
+        if(error)throw error;
+      }
       await refreshDelivery();
       if(!current(owner,token))return;
       await reconcileAcceptedDraft(owner,token);
+      if(!current(owner,token))return;
+      if(delaySelection&&requested&&!composer.prepared)await selectAgent(requested);
+      if(!current(owner,token))return;
+      initialChatReady=true;
+      if(prepareContext)lastPeerCheck=Date.now();
 
       // Reopening inspects only. Existing obligations require explicit retry;
       // restored originals never inherit processing consent.
@@ -1190,7 +1234,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(current(owner,token)){renderContexts();ui.input.focus();}
   }
   async function refresh(){
-    if(disposed)return;if(resetForIdentity() && target)return; if(!conversationID)return open({agentID});
+    if(disposed)return;if(resetForIdentity() && target)return; if(!conversationID || !initialChatReady)return open({agentID});
     await loadMessages(cursor);if(current()){await refreshDelivery();for(const pending of composer.pendingRuns||[])if(pending.conversationID===conversationID)watchRun({id:pending.id,conversation_id:conversationID,status:'pending'});}
   }
   const monitor=setInterval(()=>{
@@ -1199,6 +1243,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(opened&&pendingNewDiscussion&&!sending&&!document.hidden&&root.isConnected&&Date.now()-lastPeerCheck>=1500){
       lastPeerCheck=Date.now();void refreshDelivery();return;
     }
+    if(!initialChatReady)return;
     // Inspect only the visible latest page; never retry sends or disturb history.
     if(opened&&conversationID&&current()&&!cursor&&!loading&&!sending&&!document.hidden&&root.isConnected&&root.getClientRects().length&&Date.now()-lastPeerCheck>=1500){lastPeerCheck=Date.now();void loadMessages(null,{quiet:true});}
   },400);
@@ -1252,7 +1297,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     await capture.stopRecording?.();await capture.settle?.();await saveQueue;
     if(!current(owner,token))return;
     if(capture.attachments().some(item=>item.durable===false))throw new Error('Device storage did not confirm this original. Keep the editor open.');
-    if(target && conversationID){
+    if(target && conversationID && readingRestored){
       const {scrollHeight,scrollTop,clientHeight}=ui.scroller;
       await pinnedDrafts(owner).save('conversation-reading:'+conversationID,{cursor,scrollTop,atEnd:scrollHeight-scrollTop-clientHeight<32});
     }

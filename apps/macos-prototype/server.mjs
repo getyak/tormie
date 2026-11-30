@@ -832,8 +832,14 @@ async function route(method, path, input, query, context) {
   const chatMatch=path.match(/^\/api\/agents\/([^/]+)\/chat$/);
   if(method==='POST'&&chatMatch){
     const agent=store.require('agents',chatMatch[1]);
-    await prepareAccountCapabilities(store,context.epoch,agent);
-    let thread=store.data.threads.findLast(item=>item.direct&&!item.remoteChatID&&item.agentId===agent.id&&reusableInvocationProfile(item,agent));
+    const reusableThread=()=>store.data.threads.findLast(item=>item.direct&&!item.remoteChatID&&item.agentId===agent.id&&reusableInvocationProfile(item,agent));
+    let thread=reusableThread();
+    // Reopening existing local history is read-only. Verify account capabilities
+    // when initializing a new thread or when the user explicitly sends.
+    if(!thread){
+      await prepareAccountCapabilities(store,context.epoch,agent);
+      thread=reusableThread();
+    }
     if(!thread){thread={id:randomUUID(),direct:true,recordId:null,recordVersion:null,agentId:agent.id,agentRevision:agent.revision,profile:agent.kind==='tormie'?structuredClone(agent):freezeCapabilities(store,agent),messages:[]};store.data.threads.push(thread);publish();}
     return {threadId:thread.id,state:snapshot()};
   }
