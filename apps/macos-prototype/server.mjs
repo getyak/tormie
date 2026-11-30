@@ -108,7 +108,7 @@ const capabilityRuntime = new CapabilityRuntime({ current: (ownerStore, epoch) =
 const sharedTormie = new SharedTormie({account,publish});
 const agentHost = new AgentHost({flushOutcomes:(store,epoch,run)=>flushHostLocalOutcomes({account,store,epoch,run}),account,getStore:()=>store,getHost:()=>host,getHarnesses:()=>harnesses,remoteReady:agent=>agent.kind!=='pi'||remotePiSupport({provider:agent.provider,model:agent.model}).supported,admit:admitDelegation,admitChat:admitRemoteChat,cancel});
 
-let lifecycleBusy=false,lifecycleFinalized=false,updateHold=null;
+let lifecycleBusy=false,lifecycleFinalized=false,updateHold=null,workspaceWritesInFlight=0;
 function releaseUpdateHold(token){
  if(!updateHold||updateHold.token!==token)return false;
  clearTimeout(updateHold.expires);
@@ -117,7 +117,7 @@ function releaseUpdateHold(token){
 }
 function holdForUpdate(){
  // Do not interrupt a claim that is already in flight. A later attempt can retry.
- if(lifecycleBusy||lifecycleFinalized||updateHold||agentHost.busy)return null;
+ if(lifecycleBusy||lifecycleFinalized||updateHold||agentHost.busy||workspaceWritesInFlight>0)return null;
  const token=randomUUID();
  const expires=setTimeout(()=>releaseUpdateHold(token),12000);expires.unref();
  updateHold={token,expires};agentHost.restartPaused=true;
@@ -1146,6 +1146,9 @@ const server = http.createServer(async (req, res) => {
     const heartbeat = setInterval(() => res.write(': connected\n\n'), 15000);
     req.on('close', () => { peers.delete(peer); clearInterval(heartbeat); }); return;
   }
+  const workspaceWrite=path.startsWith('/api/')&&!['GET','HEAD'].includes(req.method)
+    &&!['/api/lifecycle/update-hold','/api/lifecycle/update-release','/api/records/view'].includes(path);
+  if(workspaceWrite)workspaceWritesInFlight++;
   try {
     if (retainedDraft) {
       const token=req.headers['x-tormie-draft-retention'];const retainedEntry=draftRetention.entry(token);
@@ -1273,6 +1276,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': path.endsWith('.css') ? 'text/css' : path.endsWith('.mjs') ? 'text/javascript' : 'text/html' }); res.end(readFileSync(join(here, 'web', files[path])));
     }
   } catch (failure) { if (!res.headersSent) res.writeHead(failure.status || 500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: failure.status ? failure.message : 'This action could not finish. Your original records are still saved.', ...(failure.code ? {code:failure.code}:{}), ...(expected===account.workspaceKey&&requestEpoch===account.epoch&&requestStore===store&&failure.asset ? {asset:failure.asset}:{}) })); }
+  finally{if(workspaceWrite)workspaceWritesInFlight--;}
 });
 
 const captionProxy=installCaptionProxy({server,account,getOrigin:()=>origin,cookie});

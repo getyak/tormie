@@ -1239,12 +1239,23 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     await saveDraft();
     if (current(owner, token)) { ui.input.focus(); announce('Restored for review. Send when you are ready.'); }
   }
-  async function prepareClose(){
+  function canRestart(){
+    return !sending&&!captureBusy&&!chatKeyboard.composing&&previousEditor?.controller.canRestart()!==false;
+  }
+  async function prepareForRestart(){
+    if(!canRestart())return false;
+    await prepareClose({restart:true});
+    return canRestart();
+  }
+  async function prepareClose({restart=false}={}){
     const owner=bound,token=epoch;
     if(!current(owner,token))return;
-    await previousEditor?.controller.prepareClose();
+    if(restart){
+      if(previousEditor&&!await previousEditor.controller.prepareForRestart())return;
+    }else await previousEditor?.controller.prepareClose();
     await localHandoff?.catch(()=>{});
-    await capture.stopRecording?.();await capture.settle?.();await saveQueue;
+    if(!restart)await capture.stopRecording?.();
+    await capture.settle?.();await saveQueue;
     if(!current(owner,token))return;
     if(capture.attachments().some(item=>item.durable===false))throw new Error('Device storage did not confirm this original. Keep the editor open.');
     if(target && conversationID){
@@ -1292,5 +1303,5 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     ui.input.dispatchEvent(new Event('input',{bubbles:true}));
     return true;
   }
-  return {open,quote,reference,refresh,dispose,putSearchInDraft,draftNoteEdit,prepareClose,recover,selectAgent,restoreFocus:citations.restoreFocus,isShowingMain:()=>!previousEditor,selectedAgent:()=>({id:agentID,name:agentName}),focusAgent:()=>ui.avatar.focus(),visibleReply:()=>current()?copy(messages.findLast(message=>message.role==='assistant')||null):null};
+  return {open,quote,reference,refresh,dispose,putSearchInDraft,draftNoteEdit,prepareClose,canRestart,prepareForRestart,recover,selectAgent,restoreFocus:citations.restoreFocus,isShowingMain:()=>!previousEditor,selectedAgent:()=>({id:agentID,name:agentName}),focusAgent:()=>ui.avatar.focus(),visibleReply:()=>current()?copy(messages.findLast(message=>message.role==='assistant')||null):null};
 }

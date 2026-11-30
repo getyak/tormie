@@ -55,14 +55,20 @@ final class WindowDragRegion: NSView {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate, NSToolbarDelegate, ASWebAuthenticationPresentationContextProviding {
     #if canImport(Sparkle)
-    var macUpdater: SPUStandardUpdaterController?
+    var macUpdater: SPUUpdater?
     var availableMacVersion: String?
     var lastQuietMacCheck: TimeInterval?
     var quietMacCheckInFlight = false
     var reviewAfterQuietMacCheck = false
     var pendingMacUpdate: (() -> Void)?
     var preparingMacUpdate = false
+    var macUpdateBlocker: MacUpdateBlocker?
+    var watchingMacUpdateReadiness = false
+    var installMacUpdateOnQuit = false
+    var macUpdateRetry: Timer?
+    weak var deferMacUpdateMenuItem: NSMenuItem?
     var macUpdateMayInstallOnQuit = false
+    var macUpdateDownloadInProgress = false
     var macUpdateDeskPreparedAt: TimeInterval?
     var macUpdateHeldDesk: String?
     #endif
@@ -420,12 +426,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
               source.scheme == "http", source.host == origin?.host, source.port == origin?.port,
               let body = message.body as? [String: Any], let id = body["id"] as? String, let kind = body["kind"] as? String else { return }
         #if canImport(Sparkle)
-        if kind == "reviewMacUpdate" {
+        if kind == "reviewMacUpdate" || kind == "deferMacUpdate" {
             guard sender === webView, NSApp.isActive,
                   availableMacVersion != nil || pendingMacUpdate != nil else {
                 reply(id, values: ["ok": false], to: sender); return
             }
-            checkForMacUpdates(nil)
+            if kind == "deferMacUpdate" { deferMacUpdate() }
+            else { checkForMacUpdates(nil) }
             reply(id, values: ["ok": true], to: sender)
             return
         }

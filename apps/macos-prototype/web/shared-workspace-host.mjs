@@ -111,6 +111,12 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
     keepWritingDraft,
     async restoreWritingDraft(){const identity=stamp(getIdentity());if(!identity)return null;const value=await drafts.read('mac-inline-record');return identity===stamp(getIdentity())?value:null;},
     async flush(){await backgroundDelivery.flush();},
+    canRestart:()=>desktop.canRestart(),
+    async prepareForRestart(){
+      if(!desktop.canRestart())return false;
+      await inlineMedia.prepareClose();
+      return desktop.prepareForRestart();
+    },
     async prepareBoundary(){await inlineMedia.prepareClose();await desktop.close();await writingQueue;await Promise.allSettled([...editQueues.values()]);},
     async dispose(){
       try{await inlineMedia.prepareClose();}

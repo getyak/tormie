@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {request} from 'node:http';
 import {MacLifecycleAPI} from '../mac-lifecycle-api.mjs';
 function fixture(){
  const root=mkdtempSync(join(tmpdir(),'tormie-life-api-')),directory=join(root,'accounts','fixture');mkdirSync(directory,{recursive:true});
@@ -54,13 +57,70 @@ test('only the current native owner can reserve an idle desk for an update',asyn
   await assert.rejects(reserve({...f.context,native:false}),/Mac app/);
   await assert.rejects(reserve({...f.context,epoch:f.context.epoch+1}),/workspace changed/);
   f.store.data.runs.push({status:'running'});
-  await assert.rejects(reserve(),/Finish active work/);
+  await assert.rejects(reserve(),{code:'agent'});
   assert.equal(held,false);
   f.store.data.runs.length=0;
+  f.store.data.agentTaskReceipts={fixture:{acknowledged:false}};
+  await assert.rejects(reserve(),{code:'receipts'});
+  f.store.data.agentTaskReceipts.fixture.acknowledged=true;
   assert.deepEqual(await reserve(),{hold:'synthetic-hold'});
-  await assert.rejects(reserve(),/Finish active work/);
+  await assert.rejects(reserve(),{code:'saving'});
   assert.deepEqual(await f.api.handle('POST','/api/lifecycle/update-release',{hold:'wrong-token'},f.context),{released:false});
   assert.deepEqual(await f.api.handle('POST','/api/lifecycle/update-release',{hold:'synthetic-hold'},f.context),{released:true});
   assert.equal(held,false);
  }finally{rmSync(f.root,{recursive:true,force:true});}
+});
+
+
+test('a restart hold cannot overtake a workspace write admitted by the helper', {timeout:15000}, async t=>{
+  const directory=mkdtempSync(join(tmpdir(),'tormie-update-inflight-'));
+  const secret='synthetic-lifecycle-test-authority';
+  const child=spawn(process.execPath,[new URL('../server.mjs',import.meta.url).pathname],{
+    env:{...process.env,PORT:'0',TORMIE_PROTO_DATA:directory,TORMIE_START_DEMO:'1',
+      TORMIE_NATIVE_SECRET:secret,TORMIE_SERVICE_URL:'http://127.0.0.1:1',TORMIE_PI_BIN:'/usr/bin/false'},
+    stdio:['ignore','pipe','ignore'],
+  });
+  const stopped=once(child,'exit');
+  t.after(async()=>{
+    if(child.exitCode===null){child.kill('SIGTERM');await stopped;}
+    rmSync(directory,{recursive:true,force:true});
+  });
+  const origin=await new Promise((resolve,reject)=>{
+    let stdout='';
+    child.stdout.on('data',chunk=>{
+      stdout+=chunk;
+      for(const line of stdout.split('\n')){
+        try{const ready=JSON.parse(line);if(ready.ready)resolve(ready.url);}catch{/* Partial line. */}
+      }
+    });
+    child.once('error',reject);
+    child.once('exit',code=>reject(new Error('Synthetic helper stopped with '+code)));
+  });
+  const home=await fetch(origin);
+  const cookie=home.headers.get('set-cookie').split(';',1)[0];
+  await home.text();
+  const {account}=await fetch(origin+'/api/account/status',{headers:{Cookie:cookie}}).then(res=>res.json());
+  const headers={Cookie:cookie,Origin:origin,'Content-Type':'application/json','X-Tormie-Prototype':'1',
+    'X-Tormie-Workspace':account.workspaceKey,'X-Tormie-Epoch':String(account.generation),'X-Tormie-Native':secret};
+  const native=async(path,body)=>{
+    const response=await fetch(origin+'/api/lifecycle/'+path,{method:'POST',headers,body:JSON.stringify(body)});
+    return {status:response.status,...await response.json()};
+  };
+  const update=JSON.stringify({replyLanguage:'en'});
+  const write=request(origin+'/api/preferences',{method:'PATCH',headers:{...headers,Expect:'100-continue','Content-Length':Buffer.byteLength(update)}});
+  t.after(()=>write.destroy());
+  const response=once(write,'response');
+  const admitted=once(write,'continue');
+  write.flushHeaders();
+  await admitted;
+  assert.match((await native('update-hold',{})).code,/^saving$/);
+  write.end(update);
+  const [result]=await response;
+  result.resume();
+  await once(result,'end');
+  assert.equal(result.statusCode,200);
+  const held=await native('update-hold',{});
+  assert.equal(held.status,200);
+  assert.equal(typeof held.hold,'string');
+  assert.deepEqual(await native('update-release',{hold:held.hold}),{status:200,released:true});
 });

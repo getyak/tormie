@@ -1,7 +1,7 @@
 import {join,relative,isAbsolute} from 'node:path';
 import {realpathSync,writeFileSync,existsSync} from 'node:fs';
 import {exportWorkspace,verifyWorkspaceExport,removeExportedWorkspace,assertResetReady,lifecycleSummary,assertSupportedWorkspace} from './lifecycle.mjs';
-const fail=(message,status=409)=>Object.assign(new Error(message),{status});
+const fail=(message,status=409,code)=>Object.assign(new Error(message),{status,code});
 export class MacLifecycleAPI{
  constructor({root,account,getStore,freeze=()=>{},finalize=()=>{},returning=()=>{},holdUpdate=()=>null,releaseUpdate=()=>false,clearConnectionSecrets=async()=>{}}){Object.assign(this,{root,account,getStore,freeze,finalize,returning,holdUpdate,releaseUpdate,clearConnectionSecrets});this.receipts=new Map();}
  async handle(method,path,input,{store,epoch,native=false}){
@@ -9,11 +9,13 @@ export class MacLifecycleAPI{
   const signedOut=account.status==='signed_out'&&account.epoch===epoch&&this.getStore()===store;
   if(method==='POST'&&['/api/lifecycle/update-hold','/api/lifecycle/update-release'].includes(path)){
    if(!native)throw fail('Use this action in the Mac app.',403);
-   if(!signedOut&&(!current()||!['signed_in','demo'].includes(account.status)))throw fail('The workspace changed.');
+   if(!signedOut&&(!current()||!['signed_in','demo'].includes(account.status)))throw fail('The workspace changed.',409,'workspace');
    if(path.endsWith('release'))return {released:this.releaseUpdate(input.hold)};
    const inventory=lifecycleSummary(store,account);
-   const hold=inventory.activeRuns===0&&inventory.pendingReceipts===0&&this.holdUpdate();
-   if(!hold)throw fail('Finish active work before installing an update.');
+   if(inventory.activeRuns>0)throw fail('Finish active Agent work before updating.',409,'agent');
+   if(inventory.pendingReceipts>0)throw fail('Wait for the account to acknowledge Agent work.',409,'receipts');
+   const hold=this.holdUpdate();
+   if(!hold)throw fail('This Mac is still settling local work.',409,'saving');
    return {hold};
   }
   if(signedOut){if(method==='GET'&&path==='/api/lifecycle/inventory')return {inspectionAvailable:false,account:null};if(method==='POST'&&path==='/api/lifecycle/prepare'&&native)return {kept:true,inspectionAvailable:false,activeRuns:0};}

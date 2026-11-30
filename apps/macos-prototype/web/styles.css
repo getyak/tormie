@@ -1,32 +1,82 @@
 @import url('/desktop-application-base.css');
 
 .mac-update-button {
-  display: flex;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 40px;
-  margin: 0 0 4px;
-  padding: 5px 8px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  color: #365841;
-  background: #eaf0e5;
+  min-height: 44px;
+  padding: 5px 7px;
+  border: 1px solid #dbe3d7;
+  border-radius: 9px;
+  color: #304838;
+  background: #f2f5ee;
   font: inherit;
   text-align: start;
   cursor: pointer;
-  transition: background-color .15s ease;
+  transition: background-color .15s ease, border-color .15s ease;
 }
-@media (prefers-reduced-motion: reduce) { .mac-update-button { transition: none; } }
-.mac-update-button svg { flex: none; }
-.mac-update-button:hover { background: #e1eadb; }
-.mac-update-button:focus-visible { outline: 2px solid #52715b; outline-offset: 2px; }
-.mac-update-copy { display: grid; min-width: 0; gap: 1px; }
-.mac-update-copy strong { font-size: 12px; font-weight: 600; }
-.mac-update-copy small { font-size: 11px; color: #546955; }
-.shell[data-sidebar-state="rail"] .mac-update-button { justify-content: center; padding-inline: 0; }
-.shell[data-sidebar-state="rail"] .mac-update-copy { display: none; }
+.mac-update-button:hover:not([aria-disabled="true"]),
+.mac-update-button:has(+ :popover-open) { background: #eaf0e5; border-color: #cdd9ca; }
+.mac-update-button:focus-visible,
+.mac-update-actions button:focus-visible { outline: 2px solid #52715b; outline-offset: 2px; }
+.mac-update-button[aria-disabled="true"] { cursor: default; }
+.mac-update-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: #e4ebe0;
+  color: #45654e;
+}
+.mac-update-copy { display: grid; min-width: 0; gap: 1px; line-height: 1.3; }
+.mac-update-copy strong { font-size: 12px; font-weight: 650; }
+.mac-update-copy small { font-size: 11px; color: #516758; }
+.mac-update-copy > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mac-update-chevron { display: grid; color: #607568; }
+.mac-update-button[aria-disabled="true"] .mac-update-chevron { visibility: hidden; }
+[data-update-phase="waiting"] .mac-update-icon { background: #e8eadc; color: #56654a; }
+[data-update-phase="paused"] .mac-update-icon { background: #f1e9d9; color: #755827; }
+[data-update-phase="preparing"] .mac-update-icon svg,
+[data-update-phase="restarting"] .mac-update-icon svg { animation: spin 1.5s linear infinite; }
+.shell[data-sidebar-state="rail"] .mac-update-button {
+  display: grid;
+  grid-template-columns: 28px;
+  justify-content: center;
+  padding-inline: 0;
+}
+.shell[data-sidebar-state="rail"] .mac-update-copy,
+.shell[data-sidebar-state="rail"] .mac-update-chevron { display: none; }
 
+.mac-update-details {
+  position: fixed;
+  margin: 0;
+  inset: auto auto var(--update-bottom, 60px) clamp(8px, var(--update-left, 12px), calc(100vw - 296px));
+  box-sizing: border-box;
+  width: min(288px, calc(100vw - 16px));
+  padding: 14px;
+  border: 1px solid #dbe3d7;
+  border-radius: 12px;
+  color: #26382c;
+  background: #fdfefb;
+  box-shadow: 0 9px 28px #273b2a25, 0 2px 6px #273b2a0d;
+}
+.mac-update-details h2 { margin: 0 0 9px; color: #526a57; font-size: 11px; font-weight: 650; }
+.mac-update-reason { margin: 0; font-size: 14px; font-weight: 650; }
+.mac-update-description { margin: 4px 0 12px; color: #4f6153; font-size: 12px; line-height: 1.45; }
+.mac-update-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.mac-update-actions button { min-height: 30px; padding: 4px 8px; border-radius: 6px; color: #3c5945; font-size: 12px; }
+.mac-update-actions button:hover { background: #e9efe5; }
+.mac-update-actions [data-update-restart] { background: #e9efe5; font-weight: 650; }
+.mac-update-actions [data-update-restart]:hover { background: #dde8da; }
+.mac-update-sign-in:empty { display: none; }
+.mac-update-sign-in { position: absolute; bottom: 12px; left: 12px; z-index: 2; width: min(205px, calc(100vw - 24px)); }
+@media (prefers-reduced-motion: reduce) {
+  .mac-update-button { transition: none; }
+  .mac-update-icon svg { animation: none !important; }
+}
 
 /* The AppKit toolbar owns the leading sidebar control after the bridge confirms it. */
 html.native[data-native-workspace-toolbar] #app.common-desktop-root > .desktop-app-titlebar { display: none; }

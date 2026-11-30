@@ -65,7 +65,7 @@ extension AppDelegate {
    request.setValue(origin.absoluteString,forHTTPHeaderField:"Origin");request.setValue("1",forHTTPHeaderField:"X-Tormie-Prototype")
    request.setValue(self.nativeLifecycleSecret,forHTTPHeaderField:"X-Tormie-Native");request.setValue("application/json",forHTTPHeaderField:"Content-Type")
    if request.httpMethod=="POST"{request.httpBody=try? JSONSerialization.data(withJSONObject:body)}
-   request.timeoutInterval=120
+   request.timeoutInterval=action.hasPrefix("update-") ? 2 : 120
    URLSession.shared.dataTask(with:request){data,response,_ in
     DispatchQueue.main.async{
      guard let data=data,let row=try? JSONSerialization.jsonObject(with:data) as? [String:Any] else{completion(["error":"This action could not be confirmed. Your local desk is kept."]);return}

@@ -116,6 +116,17 @@ export function createDesktopWorkspace(options) {
   void reminders.refresh().catch(error=>options.onError?options.onError(error):showError(error));
   loadWorkspaceStyles();
   function disposeController(){const previous=controller;controller=null;historyAbort?.abort();historyAbort=null;inspector?.dispose();inspector=null;inspectorRoot=null;if(content)delete content.dataset.agentInspectorOpen;content?.replaceChildren();return previous?.dispose();}
+  function canRestart(){return controller?.canRestart?.()!==false;}
+  async function prepareForRestart(){
+    if(!canRestart())return false;
+    const token=generation,opened=controller;
+    await inspector?.prepareClose?.();
+    if(token!==generation||opened!==controller||!canRestart())return false;
+    if(opened?.prepareForRestart){
+      if(!await opened.prepareForRestart())return false;
+    }else await opened?.prepareClose?.();
+    return token===generation&&opened===controller&&canRestart();
+  }
   async function close(){
     const token=++generation,closingOwner=owner||fingerprint(getIdentity()),restore=opener,restoreID=opener?.id;
     const returnToView=restoreView;
@@ -272,5 +283,5 @@ export function createDesktopWorkspace(options) {
     return destination;
   }
   function showError(error){if(content){let p=content.querySelector(':scope > [data-workspace-error]');if(!p){p=document.createElement('p');p.role='alert';p.dataset.workspaceError='';content.append(p);}p.textContent=error.message;}}
-  return {open,close,reference,retire(){closed=true;generation++;clearInterval(monitor);monitor=null;frameObserver?.disconnect();frameObserver=null;dialog?.close();dialog?.remove();disposeController();dialog=null;content=null;controllerKey=null;owner='';restoreView=null;reminders.dispose();narrow.removeEventListener('change',inspectorLayout);},dispose(){closed=true;narrow.removeEventListener('change',inspectorLayout);reminders.dispose();return close();},async refresh(){await reminders.refresh();return controller?.refresh();}};
+  return {open,close,reference,canRestart,prepareForRestart,retire(){closed=true;generation++;clearInterval(monitor);monitor=null;frameObserver?.disconnect();frameObserver=null;dialog?.close();dialog?.remove();disposeController();dialog=null;content=null;controllerKey=null;owner='';restoreView=null;reminders.dispose();narrow.removeEventListener('change',inspectorLayout);},dispose(){closed=true;narrow.removeEventListener('change',inspectorLayout);reminders.dispose();return close();},async refresh(){await reminders.refresh();return controller?.refresh();}};
 }

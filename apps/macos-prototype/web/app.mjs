@@ -115,34 +115,105 @@ const capabilityDrafts = new Map(); let capabilitySequence = 0; let capabilityMo
 app.libraryView = {tab:'skills',search:''}; app.capabilityBusy = false;
 let composing = false; let compositionSession = null; let deferredRender = false;
 const native = new URLSearchParams(location.search).get('native') === '1';
+const macUpdatePhases = {
+  available: ['Update available', 'download'],
+  downloading: ['Downloading update', 'download'],
+  ready: ['Restart to update', 'refresh'],
+  preparing: ['Saving your work', 'refresh'],
+  waiting: ['Update queued', 'refresh'],
+  deferred: ['Update on Quit', 'download'],
+  paused: ['Update paused', 'warning'],
+  restarting: ['Restarting Tormie', 'refresh'],
+};
+const macUpdateReasons = {
+  editing: ['Waiting for editing', 'The update will wait for the open editor or text composition to finish.'],
+  recording: ['Waiting for recording', 'Finish recording whenever you’re ready.'],
+  saving: ['Waiting for a save', 'Tormie is keeping the current work on this Mac.'],
+  agent: ['Waiting for Agent work', 'Your Agent can finish its work here.'],
+  receipts: ['Waiting for Agent sync', 'This Mac is waiting for the account to acknowledge Agent work.'],
+  window: ['Waiting for a dialog', 'Finish with the open picker, share window or sign-in when you’re ready.'],
+  noteWindow: ['Waiting for a note window', 'Close the separate note window when you’re ready.'],
+  workspace: ['Waiting for your workspace', 'Tormie will try again once the workspace has opened.'],
+  storage: ['Work couldn’t be saved', 'Tormie couldn’t verify that your work was saved on this Mac. Try again when you’re ready.'],
+  restart: ['Restart didn’t finish', 'The update is staged for the next safe quit.'],
+};
 let macUpdate = null;
+
 function syncMacUpdateButton() {
   if (!native) return;
-  const footer = document.querySelector('#app .sidebar-bottom');
+  const footer = document.querySelector('#app .sidebar-bottom, #app .mac-update-sign-in');
   if (!footer) return;
-  const previous = footer.querySelector('[data-mac-update]');
-  if (!macUpdate) { previous?.remove(); return; }
-  const {version,ready} = macUpdate;
-  const action = ready ? 'Install update' : 'Update available';
-  const label = action + ', version ' + version;
-  if (previous?.getAttribute('aria-label') === label) return;
-  const control = previous || document.createElement('button');
-  control.type = 'button';
-  control.className = 'mac-update-button';
-  control.id = 'mac-update-button';
-  control.dataset.macUpdate = '';
+  let row = footer.querySelector('[data-mac-update]');
+  if (!macUpdate) { row?.remove(); return; }
+  const {version,phase,reason} = macUpdate;
+  const [title,glyph] = macUpdatePhases[phase];
+  const caption = macUpdateReasons[reason]?.[0] || 'Version ' + version;
+  const hasDetails = ['waiting','deferred','paused'].includes(phase);
+  const inProgress = ['downloading','preparing','restarting'].includes(phase);
+  if (!row) {
+    row = document.createElement('div');
+    row.dataset.macUpdate = '';
+    row.innerHTML = `<button id="mac-update-button" class="mac-update-button" type="button">
+      <span class="mac-update-icon"></span><span class="mac-update-copy"><strong></strong><small></small></span>
+      <span class="mac-update-chevron">${icon('right',13)}</span>
+    </button>
+    <section id="mac-update-details" class="mac-update-details" popover="auto" aria-labelledby="mac-update-version">
+      <h2 id="mac-update-version"></h2><p class="mac-update-reason"></p><p class="mac-update-description"></p>
+      <div class="mac-update-actions">
+        <button type="button" data-update-defer>Install on Quit</button>
+        <button type="button" data-update-restart>Try Again</button>
+      </div>
+    </section>`;
+    footer.prepend(row);
+  }
+  if (row.dataset.updatePhase === phase && row.dataset.updateReason === reason && row.dataset.updateVersion === version) return;
+  Object.assign(row.dataset,{updatePhase:phase,updateReason:reason,updateVersion:version});
+  const control = row.firstElementChild;
+  const details = row.lastElementChild;
+  const label = [title,...(reason?[caption]:[]),'version '+version].join(', ');
   control.setAttribute('aria-label',label);
   control.title = label;
-  control.innerHTML = icon('download',16) + '<span class="mac-update-copy"><strong></strong><small></small></span>';
-  control.querySelector('strong').textContent = action;
-  control.querySelector('small').textContent = 'Version ' + version;
-  control.onclick = ()=>void nativeRequest('reviewMacUpdate');
-  if (!previous) footer.prepend(control);
+  control.setAttribute('aria-disabled',String(inProgress));
+  control.querySelector('.mac-update-icon').innerHTML = icon(glyph,16);
+  control.querySelector('strong').textContent = title;
+  control.querySelector('small').textContent = caption;
+  if (hasDetails) control.setAttribute('popovertarget',details.id);
+  else {
+    if (details.matches(':popover-open')) details.hidePopover();
+    control.removeAttribute('popovertarget');
+  }
+  control.onclick = hasDetails || inProgress ? null : ()=>void nativeRequest('reviewMacUpdate');
+  details.querySelector('h2').textContent = 'Tormie ' + version;
+  details.querySelector('.mac-update-reason').textContent = caption;
+  details.querySelector('.mac-update-description').textContent = [
+    macUpdateReasons[reason]?.[1],
+    phase === 'waiting' ? 'Tormie checks again automatically and can install the update when you quit.' : '',
+    phase === 'deferred' ? 'Tormie will install this update the next time it can safely quit.' : '',
+  ].filter(Boolean).join(' ');
+  const defer = details.querySelector('[data-update-defer]');
+  defer.hidden = phase !== 'waiting';
+  const act = kind => {
+    details.hidePopover();
+    control.focus({preventScroll:true});
+    void nativeRequest(kind);
+  };
+  defer.onclick = ()=>act('deferMacUpdate');
+  const restart = details.querySelector('[data-update-restart]');
+  restart.hidden = reason === 'restart';
+  restart.textContent = phase === 'deferred' ? 'Restart Now' : 'Try Again';
+  restart.onclick = ()=>act('reviewMacUpdate');
+  details.onbeforetoggle = event => {
+    if (event.newState !== 'open') return;
+    const bounds = control.getBoundingClientRect();
+    details.style.setProperty('--update-left',bounds.left + 'px');
+    details.style.setProperty('--update-bottom',window.innerHeight - bounds.top + 8 + 'px');
+  };
 }
 window.addEventListener('tormie-mac-update',event=>{
   if (!native) return;
-  const {version,ready} = event.detail || {};
-  macUpdate = typeof version==='string' && /^\d+(?:\.\d+){1,3}$/.test(version) ? {version,ready:ready===true} : null;
+  const {version,phase,reason} = event.detail || {};
+  macUpdate = typeof version === 'string' && /^\d+(?:\.\d+){1,3}$/.test(version) && Object.hasOwn(macUpdatePhases,phase)
+    ? {version,phase,reason:Object.hasOwn(macUpdateReasons,reason)?reason:''} : null;
   syncMacUpdateButton();
 });
 const movingDay=createMovingDay({request:api,getState:()=>app.state,onContinue:()=>render()});
@@ -177,11 +248,12 @@ function accountWorkspace() {
     onError:error=>toast(error.message||'This draft could not be kept. Keep the editor open.')});
   return sharedWorkspaceHost;
 }
-async function prepareReinstallDraft(){
+async function prepareReinstallDraft({restart=false}={}){
  const owner=cardOwner(),text=app.capture,envelope=structuredClone(app.captureEnvelope);
  if(app.state?.account?.status==='signed_in'){
   await accountWorkspace().keepWritingDraft(text,envelope);
-  await accountWorkspace().prepareBoundary();
+  if(!restart)await accountWorkspace().prepareBoundary();
+  else if(!await accountWorkspace().prepareForRestart())throw new Error('The workspace is still busy.');
   await inlineEditor.prepareClose();
   const kept=await accountWorkspace().restoreWritingDraft();
   if(owner!==cardOwner()||kept?.text!==text)throw new Error('The writing draft could not be verified. Keep Tormie open and try again.');
@@ -193,44 +265,87 @@ async function prepareReinstallDraft(){
  return {text,envelope};
 }
 if(native){
- let composingInput=false,heldDesk=null,releaseTimer;
+ let composingInput=false,checking=false,heldDesk=null,releaseTimer;
  document.addEventListener('compositionstart',()=>{composingInput=true;},true);
  document.addEventListener('compositionend',()=>{queueMicrotask(()=>{composingInput=false;});},true);
  window.tormieReleaseUpdateDesk=()=>{
   clearTimeout(releaseTimer);
-  if(heldDesk){heldDesk.root.inert=heldDesk.wasInert;heldDesk=null;}
+  if(!heldDesk)return;
+  const {surfaces,focus}=heldDesk;
+  heldDesk=null;
+  for(const [surface,wasInert] of surfaces)surface.inert=wasInert;
+  if(focus?.isConnected&&document.activeElement===document.body)focus.focus({preventScroll:true});
+ };
+ const blockers=owner=>{
+  if(owner!==cardOwner()||!$('#app')||!['signed_in','signed_out','demo'].includes(app.state?.account?.status))return 'workspace';
+  if(composingInput||composing||document.querySelector('.inline-editor, [data-edit-form]'))return 'editing';
+  if(document.querySelector('[data-focus-key="finish-recording"]'))return 'recording';
+  if(document.querySelector('.share-studio[open]')||auth.busy)return 'window';
+  if(app.busy||app.captureSaving||app.mediaSaving||app.replySending||
+     commonDesktop&&!commonDesktop.canRestart()||sharedWorkspaceHost&&!sharedWorkspaceHost.canRestart())return 'saving';
+ };
+ const inventory=()=>api('lifecycle/inventory',undefined,'GET',{signal:AbortSignal.timeout(3000)});
+ window.tormieMacUpdateBlocker=async()=>{
+  const owner=cardOwner(),initial=blockers(owner);
+  if(initial)return initial;
+  try{
+   const state=await inventory();
+   return blockers(owner)||updateWorkBlocker(state)||'ready';
+  }catch{return owner===cardOwner()?'storage':'workspace';}
  };
  window.tormiePrepareForUpdate=async()=>{
   const owner=cardOwner(),status=app.state?.account?.status,root=$('#app');
-  const busy=()=>composingInput||composing||auth.busy||app.busy||app.captureSaving||app.mediaSaving||app.replySending
-   ||document.querySelector('.share-studio[open], .inline-editor, [data-focus-key="finish-recording"]');
-  if(!root||heldDesk||busy()||!['signed_in','signed_out','demo'].includes(status)
-    ||commonDesktop&&!commonDesktop.canRestart())return false;
-  heldDesk={root,wasInert:root.inert};root.inert=true;
-  releaseTimer=setTimeout(window.tormieReleaseUpdateDesk,15000);
-  const kept=heldDesk;
-  let ready=false;
-  try{
-   const before=await api('lifecycle/inventory');
-   if(owner!==cardOwner()||updateWorkPending(before))return false;
-   if(commonDesktop){if(!await commonDesktop.prepareForRestart())return false;}
-   else if(status!=='signed_out'){
-    const draft=await prepareReinstallDraft();
-    const result=await nativeRequest('reinstallPrepare',{draft});
-    if(result?.kept!==true)return false;
+  if(heldDesk||checking)return 'saving';
+  let timeout,expired=false;
+  const flush=async()=>{
+   const before=await inventory();
+   if(expired)return 'storage';
+   const beforeBlocker=blockers(owner)||updateWorkBlocker(before);
+   if(beforeBlocker)return beforeBlocker;
+   const surfaces=[root,...document.querySelectorAll('dialog[open]')].map(surface=>[surface,surface.inert]);
+   const kept={surfaces,focus:document.activeElement};
+   heldDesk=kept;
+   for(const [surface] of surfaces)surface.inert=true;
+   releaseTimer=setTimeout(window.tormieReleaseUpdateDesk,12000);
+   let ready=false;
+   try{
+    if(commonDesktop){
+     if(!await commonDesktop.prepareForRestart())return 'saving';
+    }else if(status!=='signed_out'){
+     const draft=await prepareReinstallDraft({restart:true});
+     if(kept!==heldDesk||owner!==cardOwner())return 'workspace';
+     const result=await nativeRequest('reinstallPrepare',{draft});
+     if(result?.kept!==true)return 'storage';
+    }
+    if(kept!==heldDesk)return 'storage';
+    const after=await inventory();
+    const afterBlocker=blockers(owner)||updateWorkBlocker(after);
+    ready=kept===heldDesk&&!afterBlocker;
+    return ready?'ready':afterBlocker||'storage';
+   }finally{
+    if(!ready&&kept===heldDesk)window.tormieReleaseUpdateDesk();
    }
-   const after=await api('lifecycle/inventory');
-   ready=kept===heldDesk&&owner===cardOwner()&&!busy()&&!updateWorkPending(after);
-   return ready;
-  }finally{
-   if(!ready&&kept===heldDesk)window.tormieReleaseUpdateDesk();
+  };
+  const blocker=blockers(owner);
+  if(blocker)return blocker;
+  checking=true;
+  try{
+   return await Promise.race([
+    flush().catch(()=>owner===cardOwner()?'storage':'workspace'),
+    new Promise(resolve=>{timeout=setTimeout(()=>{expired=true;window.tormieReleaseUpdateDesk();resolve('storage');},6500);}),
+   ]);
+  } finally {
+   clearTimeout(timeout);
+   checking=false;
   }
  };
 }
-function updateWorkPending(inventory){
- if(inventory.inspectionAvailable===false)return false;
- // Durable upload queues resume on launch. Active runs and unacknowledged work receipts need review.
- return ['activeRuns','pendingReceipts'].some(key=>inventory[key]!==0);
+function updateWorkBlocker(inventory){
+ if(inventory.inspectionAvailable===false)return;
+ // Durable uploads resume on launch. Running Agents and unacknowledged receipts keep their session.
+ if(inventory.activeRuns>0)return 'agent';
+ if(inventory.pendingReceipts>0)return 'receipts';
+ if(inventory.activeRuns!==0||inventory.pendingReceipts!==0)return 'storage';
 }
 async function openAccountWorkspace(kind,detail={}){try{return await accountWorkspace().open(kind,detail);}catch(error){toast(error.message);}}
 let unifiedSettings,deviceCapabilities;
@@ -1138,6 +1253,10 @@ function render() {
     const focusedAuth = document.activeElement?.id;
     tagNavigation.reset();app.tagReturn=null;sidebarLayout.reset();discussionLayout.reset();captureLayout.reset();inlineEditor.reset();
     $('#app').innerHTML = topbar(false) + loginView(app.state.account, auth, native, workspaceGate);
+    if(native){
+      const slot=document.createElement('div');slot.className='mac-update-sign-in';
+      $('#app').append(slot);syncMacUpdateButton();
+    }
     const passwordField = document.querySelector('#auth-password'); if (passwordField && !auth.busy && app.state.account.status !== 'signing_in') passwordField.value = password;
     if (focusedAuth) document.getElementById(focusedAuth)?.focus({preventScroll:true});
     $('#overlay').innerHTML = ''; return;

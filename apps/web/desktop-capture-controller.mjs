@@ -423,7 +423,7 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
  async function prepareForRestart(){
   if(!updateReady())return false;
   await media.settle();
-  await writes;
+  await writes.catch(()=>persist({coalesce:true}));
   return updateReady()&&!media.attachments().some(item=>!item.durable);
  }
  return {setAgents,ready:initialization,focus:()=>editor.focus(),flush:()=>delivery.flush().catch(error=>announce(error.message)),

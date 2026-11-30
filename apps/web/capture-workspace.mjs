@@ -202,6 +202,19 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
     finally{if(owns(bound,generation)){saving=false;controls();}}
   }
   function dispose(){if(disposed)return;disposed=true;epoch++;editor?.dispose();media?.dispose();delivery?.dispose();panel.remove();}
-  async function prepareClose(){await media?.stopRecording();await textWrites;if(identity&&owns(identity)&&media?.attachments().some(item=>!item.durable))throw new Error('Device storage did not confirm this original. Keep the editor open.');}
-  controls();return {open,refresh,dispose,prepareClose};
+  function canRestart(){
+    return !holding&&!saving&&!locating&&!mediaState.recording&&!mediaState.pendingPermission&&!mediaState.pendingPaste;
+  }
+  async function flushDraft(){
+    await textWrites;
+    if(identity&&owns(identity)&&media?.attachments().some(item=>!item.durable))throw new Error('Device storage did not confirm this original. Keep the editor open.');
+  }
+  async function prepareForRestart(){
+    if(!canRestart())return false;
+    await media?.settle();
+    await flushDraft();
+    return canRestart();
+  }
+  async function prepareClose(){await media?.stopRecording();await flushDraft();}
+  controls();return {open,refresh,dispose,prepareClose,canRestart,prepareForRestart};
 }
