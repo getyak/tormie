@@ -767,6 +767,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  });
  const focusSearch=opener=>{
   search.focus({preventScroll:true});
+  if(mac&&document.activeElement!==search)search.focus();
   if(mac)rememberSearchOpener(opener);
  };
  filters.querySelector('[aria-label="Note order"]').onchange=event=>{

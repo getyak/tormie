@@ -252,8 +252,8 @@ function mountDesktopApplication({root,host}){
  root.addEventListener('input',event=>{if(event.target.id==='tag-query'){event.stopPropagation();if(!tagComposing)tags.setFilter(event.target.value);}},{signal:events.signal});
  root.addEventListener('compositionstart',event=>{if(event.target.id==='tag-query')tagComposing=true;},{signal:events.signal});
  root.addEventListener('compositionend',event=>{if(event.target.id==='tag-query'){tagComposing=false;tags.setFilter(event.target.value);renderNavigation();}},{signal:events.signal});
- document.addEventListener('compositionstart',event=>shortcutCompositionTarget=event.target,eventOptions);
- document.addEventListener('compositionend',event=>{if(shortcutCompositionTarget===event.target)shortcutCompositionTarget=null;},eventOptions);
+ document.addEventListener('compositionstart',event=>shortcutCompositionTarget=event.target,{...eventOptions,capture:true});
+ document.addEventListener('compositionend',event=>{if(shortcutCompositionTarget===event.target)shortcutCompositionTarget=null;},{...eventOptions,capture:true});
  const captureRoot=root.querySelector('[data-desktop-capture]');
  const quickHeading=root.querySelector('[data-quick-note-heading]');
  function focusQuickCapture(revision){

@@ -1850,9 +1850,9 @@ function openLocalNotesSearch(target){
   return true;
 }
 window.addEventListener('tormie-open-notes-search',()=>{
-  if(!native||composing)return;
+  if(!native)return;
   if(commonDesktop)void commonDesktop.focusSearch({shortcut:true}).catch(error=>toast(error.message));
-  else openLocalNotesSearch(document.activeElement||document.body);
+  else if(!composing)openLocalNotesSearch(document.activeElement||document.body);
 });
 document.addEventListener('keydown', event => {
   if(event.target.closest?.('.record-scroll')&&['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))app.returningQuickRead=false;
