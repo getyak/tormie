@@ -1729,9 +1729,8 @@ import XCTest
       self.visibleMenuAction("Share") != nil
     }, object: nil)
     XCTAssertEqual(XCTWaiter.wait(for: [shareVisible], timeout: 5), .completed)
-    try XCTUnwrap(visibleMenuAction("Share")).tap()
     let studio = app.navigationBars["Share"]
-    XCTAssertTrue(studio.waitForExistence(timeout: 8))
+    tapAndWait(try XCTUnwrap(visibleMenuAction("Share")), for: studio)
     let image = app.buttons["Share image"]
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND hittable == true"), object: image)
     XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed)

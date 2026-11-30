@@ -192,6 +192,10 @@ def prepare(root, revision, phase, *, product04=False):
             text = text.replace('TapGesture(count: 2).onEnded { onEdit() }', 'TapGesture(count: 2).onEnded { QAMetrics.mark("double-tap"); onEdit() }')
             text = text.replace('exclusively(before: TapGesture(count: 1).onEnded {', 'exclusively(before: TapGesture(count: 1).onEnded {\n          QAMetrics.mark("single-tap");')
         if name == 'LiveWorkspace.swift':
+            text = text.replace(
+                'private func presentShare(_ document: ShareCardDocument, owner: WorkspaceIdentity?, session: UUID) {',
+                'private func presentShare(_ document: ShareCardDocument, owner: WorkspaceIdentity?, session: UUID) {\n'
+                '    QAMetrics.mark("record-share-request", ["ownerMatches": owner != nil && owner == store.identity, "sessionMatches": session == store.writingSessionID])', 1)
             # Drive the UIKit notification in the generated QA app. The
             # simulator's framebuffer screenshot does not deliver that event.
             text = text.replace('content.overlay(alignment: .bottomTrailing) {\n      if let suggestion',
