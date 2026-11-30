@@ -597,7 +597,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     }
   }
   function sourceButton(source) {
-    const label = `${source.coordinate==='derived_transcript'?'Derived transcript':'Original'} · version ${source.version}`;
+    const label = source.coordinate==='derived_transcript'?'Derived transcript':'Note';
     const open = button(label,runAction(async()=>{if(current())await onOriginal(copy(source),open);}),'sent-source');
     open.dataset.sourceRecord=source.record_id;open.dataset.sourceVersion=String(source.version);
     if(source.quote)open.append(node('span',source.quote,'sent-source-excerpt'));

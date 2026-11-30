@@ -368,7 +368,7 @@ test('storage rejection never uploads or claims a durable receipt',async t=>{
 test('rendered safe Markdown retains full text without remote images; source/version paging stays exact',async t=>{
  const{page}=await fixture(t);await page.evaluate(async()=>{nextCursor='synthetic-older';await makeChat().open();});
  assert.equal(await page.locator('.message-body strong').textContent(),'Synthetic');assert.equal(await page.evaluate(()=>!!window.unsafe),false);assert.equal(await page.locator('.message-body img').count(),0);
- await page.getByRole('button',{name:'1 source',exact:true}).first().click();await page.getByRole('button',{name:/version 2/}).first().click();assert.equal(await page.evaluate(()=>originals[0][0].version),2);
+ await page.getByRole('button',{name:'1 source',exact:true}).first().click();await page.getByRole('dialog',{name:'Sources',exact:true}).getByRole('button',{name:'Open original',exact:true}).click();assert.equal(await page.evaluate(()=>originals[0][0].version),2);
  await page.getByRole('button',{name:'Earlier messages',exact:true}).click();assert.ok(await page.evaluate(()=>calls.some(c=>c.path.includes('cursor=synthetic-older'))));
 });
 
@@ -385,7 +385,7 @@ test('source groups float without shifting messages and keep attachments behind 
  const height=(await row.boundingBox()).height;
  await trigger.hover({timeout:2500});
  const panel=page.getByRole('dialog',{name:'Sources',exact:true});
- await panel.getByText('Derived transcript · v2',{exact:true}).waitFor({timeout:2500});
+ await panel.getByText('Derived transcript',{exact:true}).waitFor({timeout:2500});
  assert.equal((await row.boundingBox()).height,height);
  assert.ok((await panel.locator('.source-preview-excerpt').textContent()).length<600);
  assert.equal(await page.evaluate(()=>calls.some(c=>c.path.startsWith('/assets/')||c.path==='/card-tools/call')),false);
@@ -399,7 +399,7 @@ test('source groups float without shifting messages and keep attachments behind 
  await page.keyboard.press('Tab');
  await panel.waitFor({state:'detached'});
  await trigger.press('Enter');
- await panel.getByRole('button',{name:'Derived transcript · version 2'}).click();
+ await panel.getByRole('button',{name:'Open transcript'}).click();
  await page.waitForFunction(()=>originals.length===1);
  const original=await page.evaluate(()=>originals[0][0]);
  assert.equal(original.version,2);assert.equal(original.coordinate,'derived_transcript');
@@ -414,7 +414,7 @@ test('compact source preview closes on outside tap and retires with its account'
  const panel=page.getByRole('dialog',{name:'Memory evidence',exact:true});
  await trigger.tap();
  await panel.getByText('Synthetic interpretation',{exact:true}).waitFor();
- await panel.getByText('Original · v1',{exact:true}).waitFor();
+ await panel.getByText('Original',{exact:true}).waitFor();
  const {x,width,y,height}=await panel.boundingBox();
  assert.ok(x>=0&&x+width<=390&&y>=0&&y+height<=700);
  if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'source-preview-compact.png'),animations:'disabled'});
@@ -466,12 +466,12 @@ test('inline card citations stay lazy across many links and open the exact sourc
  await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic unsent draft');
  await links.first().focus();
  const preview=page.getByRole('dialog',{name:'Cited card',exact:true});await preview.getByText('Synthetic exact cited text',{exact:true}).waitFor();
- await preview.getByText('Derived transcript · v2',{exact:true}).waitFor();
+ await preview.getByText('Cited transcript',{exact:true}).waitFor();
  const read=await page.evaluate(()=>calls.find(c=>c.path==='/card-tools/call'));
  const ref={record_id:'40000000-0000-4000-8000-000000000001',version:2,coordinate:'derived_transcript',source_hash:'synthetic-v2-hash'};
  assert.deepEqual(read.body,{name:'tormie_notes_read',arguments:{...ref,offset:0,length:3000},scope:{kind:'selected',refs:[{record_id:ref.record_id,version:ref.version}]}});
  assert.equal(read.owner,'10000000-0000-4000-8000-000000000001');assert.equal(read.generation,1);
- await preview.getByRole('button',{name:'Open cited version',exact:true}).click();
+ await preview.getByRole('button',{name:'Open note',exact:true}).click();
  const original=await page.evaluate(()=>originals[0][0]);assert.equal(original.version,2);assert.equal(original.coordinate,'derived_transcript');assert.equal(original.source_hash,'synthetic-v2-hash');
  assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic unsent draft');
  assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/messages').length),0);
@@ -518,7 +518,7 @@ test('shared replies honor an authoritative citation catalog while retaining the
  });
  assert.equal(await page.locator('.message-body a.card-citation').count(),0);
  await page.locator('.message-body .card-citation-unavailable').getByText('Candidate only',{exact:true}).waitFor();
- await page.getByRole('button',{name:'1 source',exact:true}).first().click();await page.getByRole('button',{name:'Original · version 2',exact:true}).waitFor();
+ await page.getByRole('button',{name:'1 source',exact:true}).first().click();await page.getByRole('button',{name:'Open original',exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/card-tools/call'||c.path==='/messages').length),0);
 });
 

@@ -111,7 +111,7 @@ test('sent sources expose distinguishable snapshots and reopen the cited version
   const sources = preview.locator('.source-preview-entry');
   assert.match(await sources.nth(0).innerText(), /Synthetic cedar walk/);
   assert.match(await sources.nth(1).innerText(), /Synthetic harbor morning/);
-  await sources.nth(0).getByRole('button', { name: 'Original · version 1' }).click();
+  await sources.nth(0).getByRole('button', { name: 'Open original' }).click();
   await f.page.getByRole('heading', { name: 'Original · version 1', exact: true }).waitFor();
   assert.equal(await f.page.locator('#dialogBody .original-content').first().textContent(), firstSnapshot);
 });

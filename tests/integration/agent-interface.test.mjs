@@ -242,7 +242,7 @@ test('MCP-only writes appear in Web and semantic record actions preserve an unse
   // An independent UI observes the tool write through the existing sync path.
   await page.getByText(text, { exact: true }).waitFor();
   await page.locator('[data-record="'+saved.structuredContent.data.record.id+'"] [data-card-menu]').click();
-  await page.getByRole('menuitem',{name:'More',exact:true}).click();await page.getByRole('menuitem',{name:'Original and versions',exact:true}).click();
+  await page.getByRole('menuitem',{name:'More',exact:true}).click();await page.getByRole('menuitem',{name:'Open note',exact:true}).click();
   await page.locator('.account-records [data-record-text]').waitFor();
   assert.equal(await page.locator('.account-records [data-record-text]').textContent(), text);
   await page.getByRole('button', { name: 'Close workspace', exact: true }).click();
@@ -254,8 +254,9 @@ test('MCP-only writes appear in Web and semantic record actions preserve an unse
   const conversation = page.locator('.account-conversation');
   assert.equal(await conversation.getByRole('textbox', { name: 'Message', exact: true }).inputValue(), '');
   await page.getByRole('button',{name:'View source',exact:true}).click();
-  await page.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
-  assert.equal(await page.locator('.discussion-inspection p').textContent(),text);
+  const sourceNote = page.getByRole('dialog',{name:'Source note',exact:true});
+  await sourceNote.getByText(text,{exact:true}).waitFor();
+  await sourceNote.getByRole('button',{name:'Close details',exact:true}).click();
   const lookup=f.app.agents.contexts.lookupCard(f.user.id,'tormie',{record_id:saved.structuredContent.data.record.id,version:1});
   assert.equal(lookup.conversation,null);
   await page.getByRole('button',{name:'Back to note'}).click();

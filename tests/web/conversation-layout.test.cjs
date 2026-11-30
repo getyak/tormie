@@ -37,6 +37,39 @@ async function openAgent(page){
  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));
 }
 for(const engine of [chromium,webkit]){
+ test(`${engine.name()}: opening a chat source floats the current note without resizing the conversation`,async t=>{
+  const {page,app,user}=await fixture(t,engine);
+  const note=app.store.listRecords(user.id).records[0];
+  const conversation_id=app.agents.sharedConversation(user.id).id;
+  app.store.insertMessage(user.id,{
+    conversation_id,text:'Synthetic response with a cited note.',
+    sources:[{record_id:note.id,version:note.version}],
+  },'assistant');
+  app.store.updateRecord(user.id,note.id,{expected_version:note.version,text:'Synthetic note after editing'},randomUUID());
+  await openAgent(page);
+  const composer=page.getByRole('textbox',{name:'Message',exact:true});
+  await composer.fill('Synthetic unsent chat draft.');
+  const source=page.getByRole('button',{name:'1 source',exact:true});
+  const chat=page.locator('.account-conversation');
+  const before=await chat.boundingBox();
+  await source.hover();
+  const preview=page.getByRole('dialog',{name:'Sources',exact:true});
+  await preview.getByText(note.text,{exact:true}).waitFor();
+  await preview.getByRole('button',{name:'Open original',exact:true}).click();
+  const card=page.getByRole('dialog',{name:'Source note',exact:true});
+  await card.getByText('Synthetic note after editing',{exact:true}).waitFor();
+  assert.equal(await card.getByText(note.text,{exact:true}).count(),0);
+  assert.doesNotMatch(await card.innerText(),/version/i);
+  assert.deepEqual(await chat.boundingBox(),before);
+  const evidence=process.env.TORMIE_UI_EVIDENCE_DIR;
+  if(evidence)await page.screenshot({path:join(evidence,engine.name()+'-chat-source-card.png')});
+  await card.getByRole('button',{name:'Draft note update',exact:true}).click();
+  await card.getByText('Finish or clear the conversation draft',{exact:false}).waitFor();
+  await page.keyboard.press('Escape');
+  await card.waitFor({state:'hidden'});
+  assert.equal(await composer.inputValue(),'Synthetic unsent chat draft.');
+  assert.equal(await source.evaluate(node=>node===document.activeElement),true);
+ });
  test(`${engine.name()}: a note discussion keeps Notes selected and its editor mounted`,async t=>{
   const {page,capture}=await fixture(t,engine);await capture.fill('Synthetic note before card discussion');
   const card=page.locator('[data-record]').first();
@@ -71,7 +104,7 @@ for(const engine of [chromium,webkit]){
   await page.getByRole('button',{name:'Back to note',exact:true}).click();await capture.waitFor();
   assert.equal(await capture.innerText(),'Synthetic note edited with discussion visible');
  });
- test(`${engine.name()}: a note discussion gives source and Agent views the whole pane and restores the draft`,async t=>{
+ test(`${engine.name()}: a note discussion keeps its draft through the source card and Agent view`,async t=>{
   const {page,app,user}=await fixture(t,engine);
   await page.setViewportSize({width:1150,height:740});
   await page.locator('[data-card-menu]').first().click();
@@ -86,17 +119,16 @@ for(const engine of [chromium,webkit]){
   assert.equal(await heading.getByRole('button',{name:'Back to note',exact:true}).isVisible(),true);
   assert.equal(await pane.locator('.desktop-workspace-heading').isVisible(),false);
   const source=pane.getByRole('button',{name:'View source',exact:true});
-  assert.equal(await source.getAttribute('title'),'Synthetic note for a separate discussion · v1');
+  assert.equal(await source.getAttribute('title'),'Synthetic note for a separate discussion');
   assert.equal(await pane.locator('.discussion-reply-availability').evaluate(node=>getComputedStyle(node).position),'absolute');
   await pane.locator('.conversation-status.discussion-sr-only').getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
-  const exactRead=page.waitForRequest(req=>req.method()==='GET'&&/\/api\/v1\/records\/[0-9a-f-]+\/versions\/1$/.test(new URL(req.url()).pathname));
   await source.click();
-  await exactRead;
-  await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
-  assert.equal(await message.isVisible(),false);
-  if(evidence)await pane.screenshot({path:join(evidence,engine.name()+'-source.png')});
-  assert.equal(await pane.locator('.discussion-inspection-body p').innerText(),'Synthetic note for a separate discussion');
+  const sourceCard=page.getByRole('dialog',{name:'Source note',exact:true});
+  await sourceCard.getByText('Synthetic note for a separate discussion',{exact:true}).waitFor();
+  assert.equal(await message.isVisible(),true);
+  if(evidence)await page.screenshot({path:join(evidence,engine.name()+'-source.png')});
   await page.keyboard.press('Escape');
+  await sourceCard.waitFor({state:'hidden'});
   assert.equal(await source.evaluate(node=>node===document.activeElement),true);
   assert.equal(await message.inputValue(),draft);
 
@@ -342,10 +374,10 @@ test('a delayed original cannot replace a later source in the full conversation'
  const gate=new Promise(resolve=>{release=resolve;});
  const requested=new Promise(resolve=>{arrived=resolve;});
  t.after(release);
- const versionRoute='/api/v1/records/'+first.id+'/versions/1';
+ const versionRoute='/api/v1/records/'+first.id+'/versions';
  await page.route('**'+versionRoute,async route=>{arrived();await gate;await route.continue();});
  await openAgent(page);
- const panel=page.locator('.web-conversations-page .discussion-inspection');
+ const panel=page.getByRole('dialog',{name:'Source note',exact:true});
  const triggers=page.getByRole('button',{name:'1 source',exact:true});
  const selectOriginal=async record=>{
    for(const trigger of await triggers.all()){
@@ -357,6 +389,8 @@ test('a delayed original cannot replace a later source in the full conversation'
    assert.fail('Could not find the source on its message');
  };
  await selectOriginal(first);await requested;
+ await page.keyboard.press('Escape');
+ await panel.waitFor({state:'hidden'});
  await selectOriginal(second);
  await panel.getByText(second.text,{exact:true}).waitFor();
  const olderResponse=page.waitForResponse(response=>new URL(response.url()).pathname===versionRoute);
@@ -364,7 +398,7 @@ test('a delayed original cannot replace a later source in the full conversation'
  const response=await olderResponse;
  await response.finished();
  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
- assert.equal(await panel.locator('p').textContent(),second.text);
+ assert.equal(await panel.locator('article > div > p').textContent(),second.text);
 });
 
 test('a delayed Back cannot replace a newer explicit conversation navigation',async t=>{

@@ -1004,8 +1004,8 @@ test('related notes stays beside the feed, rejects a stale seed response and ope
  release(); await firstResponse;
  assert.equal(await pane.getByText('Retired first seed result').count(), 0);
  await old.click();
- await page.getByRole('heading', { name: 'Original and versions', exact: true }).waitFor();
- assert.equal(await page.getByRole('combobox', { name: 'Saved version' }).inputValue(), '1');
+ await page.getByRole('heading', { name: 'Cited note', exact: true }).waitFor();
+ assert.equal(await page.getByRole('combobox', { name: 'Saved version' }).count(), 0);
  assert.equal(await page.locator('[data-record-text]').textContent(), snapshot.text);
  assert.equal(calls.some(call => call.endpoint === '/messages' && call.method === 'POST'), false);
 });

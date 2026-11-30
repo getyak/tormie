@@ -54,7 +54,7 @@ function noteEditComparison(proposal, change, focused = false) {
   const offset = change?.offset;
   const current = element('section');
   const suggested = element('section');
-  current.append(element('h4', 'Current version ' + proposal.current_version), noteEditWording(before, { focused, excerpt: oldExcerpt, offset }));
+  current.append(element('h4', 'Current note'), noteEditWording(before, { focused, excerpt: oldExcerpt, offset }));
   suggested.append(element('h4', 'Suggested wording'), noteEditWording(after, { focused, excerpt: newExcerpt, offset }));
   comparison.append(current, suggested);
   return comparison;
@@ -129,9 +129,13 @@ export function createConversationWorkspace(options) {
   }
   let drawerButton;
   const tools=element('div'),headerTools=element('div'),panel=element('section'),detail=element('div');
+  const sourceCard=element('dialog');
+  sourceCard.className='discussion-source-card';
+  sourceCard.setAttribute('aria-label','Source note');
+  let sourceOpener;
   headerTools.className='discussion-toolbar conversation-header-tools';
   tools.className='discussion-toolbar';panel.className='discussion-inspection';detail.className='discussion-detail';
-  root.classList.add('discussion-workspace');root.append(shelf,tools,status,panel,detail);
+  root.classList.add('discussion-workspace');root.append(shelf,tools,status,panel,detail,sourceCard);
   summary.addEventListener('click',()=>{directoryTouched=true;});
   const directoryWidth=matchMedia('(min-width:1120px)');
   const resizeDirectory=()=>{if(!chatPage&&!disposed&&managed&&!shelf.hidden&&!directoryTouched&&!selection.card)shelf.open=directoryWidth.matches;};
@@ -368,8 +372,21 @@ export function createConversationWorkspace(options) {
     root.addEventListener('pointerdown',dismiss);
     root.addEventListener('focusin',dismiss);
   }
+  function closeSourceCard({restore=true}={}){
+    if(!sourceCard.open)return;
+    ++panelRequest;
+    const opener=sourceOpener;
+    sourceOpener=null;
+    sourceCard.close();
+    sourceCard.replaceChildren();
+    if(restore && opener?.isConnected){
+      if(chat)chat.restoreFocus(opener);
+      else opener.focus({preventScroll:true});
+    }
+  }
   function closePanel({restore=true,toComposer=false}={}){
     ++panelRequest;
+    closeSourceCard({restore:false});
     panel.replaceChildren();
     delete panel.dataset.resultOrigin;
     if (!cardPane && restore && toComposer) {
@@ -387,20 +404,29 @@ export function createConversationWorkspace(options) {
       }
     }
   }
-  function renderPanel(nodes, heading){
+  sourceCard.addEventListener('cancel',event=>{
+    event.preventDefault();
+    closeSourceCard();
+  });
+  sourceCard.addEventListener('keydown',event=>{
+    if(event.key==='Escape')event.stopPropagation();
+  });
+  sourceCard.addEventListener('click',event=>{
+    if(event.target===sourceCard)closeSourceCard();
+  });
+  function showPanel(...nodes){
     ++panelRequest;
     const fromNote=panel.dataset.resultOrigin==='notes';
     const back=button('Close details',()=>fromNote?options.onClose():closePanel());
-    if(!cardPane){panel.replaceChildren(back,...(heading?[heading]:[]),...nodes);return;}
+    if(!cardPane){panel.replaceChildren(back,...nodes);return;}
     if(!panel.firstChild&&!panelOpener&&detail.contains(document.activeElement))panelOpener=document.activeElement;
     back.innerHTML=icon('left',16);back.append(fromNote?'Back to note':'Back to discussion');
     const header=element('header');header.append(back);
     const body=element('div');body.className='discussion-inspection-body';body.append(...nodes);
-    panel.replaceChildren(header,...(heading?[heading]:[]),body);
+    panel.replaceChildren(header,body);
     detail.inert=true;
     back.focus({preventScroll:true});
   }
-  const showPanel=(...nodes)=>renderPanel(nodes);
   panel.addEventListener('keydown',event=>{
     if(!cardPane||event.key!=='Escape'||event.isComposing||event.keyCode===229)return;
     event.preventDefault();event.stopPropagation();
@@ -415,50 +441,56 @@ export function createConversationWorkspace(options) {
     if (isCurrent()) { status.textContent = ''; closePanel({ toComposer: true }); }
   }
   async function sourceView(ref,back,opener=document.activeElement) {
-    const ticket=++panelRequest, token=serial;
-    let old,current;
-    try{({saved:old,current}=await readSnapshot(ref,token));}
-    catch(error){
+    const ticket=++panelRequest,token=serial;
+    const card=element('article'),heading=element('header'),body=element('div'),footer=element('footer');
+    const title=element('h2',ref.coordinate==='derived_transcript'?'Derived transcript':'Note');
+    const dismiss=button('Close details',()=>closeSourceCard());
+    dismiss.innerHTML=icon('close',16);
+    dismiss.setAttribute('aria-label','Close details');
+    const loading=element('p','Opening note…');
+    loading.setAttribute('role','status');
+    heading.append(title,dismiss);
+    body.append(loading);
+    if(back)footer.append(button('Back',()=>{closeSourceCard({restore:false});return back();}));
+    card.append(heading,body,footer);
+    sourceOpener=opener;
+    sourceCard.replaceChildren(card);
+    if(!sourceCard.open)sourceCard.showModal();
+    const path='/records/'+encodeURIComponent(ref.record_id);
+    try {
+      const {record}=await call(path+(options.capabilities?.record_version_pages===true?'/versions':''),{},token);
       if(ticket!==panelRequest||!live(token))return;
-      if(error.status!==404 && error.code!=='not_found')throw error;
+      if(record?.id!==ref.record_id||!Number.isSafeInteger(record.version))throw new Error('The current note could not be verified.');
+      const layer=ref.coordinate||coordinate(record);
+      const text=layerText(record,layer);
+      if(layer==='derived_transcript')title.textContent='Derived transcript';
+      if(Number.isFinite(Date.parse(record.captured_at))){
+        const time=element('time',new Date(record.captured_at).toLocaleDateString([], {year:'numeric',month:'short',day:'numeric'}));
+        time.dateTime=record.captured_at;
+        body.prepend(time);
+      }
+      const words=element('p',text||'This note has no saved text in this layer.');
+      loading.replaceWith(words);
+      const offset=typeof text==='string'&&record.version===ref.version?citationPassageOffset(text,ref):-1;
+      if(offset>=0)words.replaceChildren(text.slice(0,offset),element('mark',ref.quote),text.slice(offset+ref.quote.length));
+      if(options.capabilities?.note_edit_proposals===true&&chat?.isShowingMain()&&chat.selectedAgent().id==='tormie'&&layer==='original_text'&&text?.trim()){
+        const source={record_id:record.id,version:record.version,coordinate:layer,quote:text};
+        const notice=element('p');
+        notice.setAttribute('role','status');
+        const draft=button('Draft note update',async()=>{
+          draft.disabled=true;
+          notice.textContent='';
+          try{await beginNoteUpdateDraft(source);}
+          catch(error){if(ticket===panelRequest&&live(token))notice.textContent=error.message;}
+          finally{draft.disabled=false;}
+        });
+        footer.prepend(draft,notice);
+      }
+    } catch(error) {
+      if(ticket!==panelRequest||!live(token))return;
+      loading.textContent=error.status===404?'This note is unavailable.':'This note couldn’t be opened.';
+      if(error.status!==404)footer.prepend(button('Try again',()=>sourceView(ref,back,opener)));
     }
-    const checkHash = ref.source_hash && (options.capabilities?.exact_record_versions === true || ref.range_codepoints);
-    const verified = !old || old.id === ref.record_id && old.version === ref.version
-      && (!checkHash || await digest(JSON.stringify(old)) === ref.source_hash);
-    if(ticket!==panelRequest||!live(token))return;
-    if(cardPane&&!panel.firstChild&&detail.contains(opener))panelOpener=opener;
-    if (!verified) {
-      showPanel(element('h3', 'Source · version ' + ref.version), element('p', 'This saved source no longer matches the citation.'));
-      return;
-    }
-    const layer=ref.coordinate||(old&&coordinate(old));
-    const text = layerText(old, layer);
-    const heading = element('div');
-    heading.className = 'discussion-source-heading';
-    const label = element('small',layer==='derived_transcript'?'Derived transcript':'Original text');
-    if (Number.isFinite(Date.parse(old?.captured_at))) {
-      const time = element('time',new Date(old.captured_at).toLocaleDateString([], {year:'numeric',month:'short',day:'numeric'}));
-      time.dateTime = old.captured_at;
-      label.append(' · ',time);
-    }
-    heading.append(element('h3','Source · version '+ref.version),label);
-    const body = element('p');
-    body.className = 'discussion-source-text';
-    const offset = typeof text === 'string' ? citationPassageOffset(text,ref) : -1;
-    let mark;
-    if (offset >= 0) {
-      mark = element('mark', ref.quote);
-      body.append(text.slice(0,offset),mark,text.slice(offset+ref.quote.length));
-    } else body.textContent = text ?? 'This source layer is unavailable.';
-    const actions = [];
-    if (options.capabilities?.note_edit_proposals === true && chat?.isShowingMain() && chat.selectedAgent().id === 'tormie' && layer === 'original_text' && current?.version === ref.version && text?.trim()) {
-      actions.push(button('Draft note update', () => beginNoteUpdateDraft({
-        ...exact(ref), ...(ref.source_hash ? { source_hash: ref.source_hash } : {}), coordinate: layer, quote: text,
-      })));
-    }
-    renderPanel([body,...actions,...(back?[button('Back',back)]:[])],heading);
-    const scroller = mark?.closest('.discussion-inspection-body');
-    if (scroller) scroller.scrollTop += mark.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16;
   }
   async function reviewNoteEdit(message, opener) {
     const ticket = ++panelRequest;
@@ -470,21 +502,21 @@ export function createConversationWorkspace(options) {
     if (cardPane && !panel.firstChild && detail.contains(opener)) panelOpener = opener;
     const heading = element('h3', 'Review note update');
     if (proposal.applied_version) {
-      showPanel(heading, element('p', 'Saved as note version ' + proposal.applied_version + '.'));
+      showPanel(heading, element('p', 'Note updated.'));
       return;
     }
     if (proposal.current_version !== proposal.base_version) {
-      const actions = chat?.selectedAgent().id === 'tormie' && proposal.current_text.trim() ? [button('Draft update for current version', () => beginNoteUpdateDraft({
+      const actions = chat?.selectedAgent().id === 'tormie' && proposal.current_text.trim() ? [button('Draft another update', () => beginNoteUpdateDraft({
         record_id: proposal.record_id, version: proposal.current_version, coordinate: 'original_text', quote: proposal.current_text,
       }))] : [];
-      showPanel(heading, element('p', 'This suggestion was drafted for version ' + proposal.base_version + '. Request a new update for the current version.'), ...actions, noteEditComparison(proposal));
+      showPanel(heading, element('p', 'The note changed after this suggestion was drafted.'), ...actions, noteEditComparison(proposal));
       return;
     }
     if (proposal.current_text === proposal.text) {
-      showPanel(heading, noteEditComparison(proposal), element('p', 'The current version already has these words.'));
+      showPanel(heading, noteEditComparison(proposal), element('p', 'The note already has these words.'));
       return;
     }
-    const save = button('Save note version', async () => {
+    const save = button('Save changes', async () => {
       const savingPanel = panelRequest;
       save.disabled = true;
       try {
@@ -493,9 +525,9 @@ export function createConversationWorkspace(options) {
         }, 'note-edit:' + message.id);
         const record = response.record;
         if (record?.id !== proposal.record_id || record.version !== proposal.base_version + 1 || record.text !== proposal.text
-          || record.meta?.note_edit?.message_id !== message.id) throw new Error('The new version was not confirmed. Try again.');
+          || record.meta?.note_edit?.message_id !== message.id) throw new Error('The note update was not confirmed. Try again.');
         options.onSaved?.(response, { kind: 'record', id: record.id });
-        if (savingPanel === panelRequest) showPanel(heading, element('p', 'Saved as note version ' + record.version + '.'));
+        if (savingPanel === panelRequest) showPanel(heading, element('p', 'Note updated.'));
       } catch (error) {
         if (savingPanel !== panelRequest) return;
         if (error.status === 409 && error.code === 'version_conflict') return reviewNoteEdit(message, opener);
@@ -526,7 +558,7 @@ export function createConversationWorkspace(options) {
       }));
   }
   function sourceButton(ref,back) {
-    return button((ref.quote?.slice(0,65)||'View source')+' · v'+ref.version,()=>sourceView(ref,back));
+    return button(ref.quote?.slice(0,65)||'View source',()=>sourceView(ref,back));
   }
   async function editSelection(sources){
     if(!selection.topic || target.conversationID)return replaceSources(sources);
@@ -935,7 +967,7 @@ export function createConversationWorkspace(options) {
           source.innerHTML=icon('file',15);
           const preview=layerText(snap,ref.coordinate)?.trim().split('\n',1)[0].slice(0,140);
           source.setAttribute('aria-label','View source');
-          source.title=preview?preview+' · v'+ref.version:'View source · v'+ref.version;
+          source.title=preview||'View source';
           headerTools.prepend(source);
         }else tools.append(source);
         if(original.current.version!==ref.version)tools.append(element('span','Based on an earlier version'),button('Discuss latest',()=>open({card:{record_id:ref.record_id,version:original.current.version,coordinate:original.current.coordinate},agentID})));

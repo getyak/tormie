@@ -156,7 +156,7 @@ test('React rich replies render many trusted inline cards and lazily preview the
   await preview.getByText('Synthetic immutable saved text.', { exact: true }).waitFor();
   assert.deepEqual(reads, [{ name: 'tormie_notes_read', arguments: { ...ref, offset: 0, length: 3000 }, scope: { kind: 'selected', refs: [{ record_id: ref.record_id, version: ref.version }] } }]);
   if (process.env.TORMIE_UI_EVIDENCE_DIR) await page.screenshot({ path: require('node:path').join(process.env.TORMIE_UI_EVIDENCE_DIR, 'web-inline-card-citation.png'), animations: 'disabled' });
-  await preview.getByRole('button', { name: 'Open cited version', exact: true }).click();
+  await preview.getByRole('button', { name: 'Open note', exact: true }).click();
   await page.getByRole('heading', { name: 'Original · version 1', exact: true }).waitFor();
   assert.equal(await page.locator('#chatInput').inputValue(), 'Synthetic next draft');
   assert.equal(f.calls.filter(c => c.endpoint === '/messages' && c.method === 'POST').length, 0);
@@ -203,7 +203,7 @@ test('React source previews reopen the saved transcript layer and return focus t
   await page.reload(); await page.locator('.card-workspace').waitFor(); await chooseView(page, 'chat');
   const trigger = page.getByRole('button', { name: '1 source', exact: true });
   await trigger.click();
-  await page.getByRole('dialog', { name: 'Sources', exact: true }).getByRole('button', { name: 'Derived transcript · version 2' }).click();
+  await page.getByRole('dialog', { name: 'Sources', exact: true }).getByRole('button', { name: 'Open transcript' }).click();
   await page.getByRole('heading', { name: 'Derived transcript · version 2', exact: true }).waitFor();
   assert.equal(await page.locator('#dialogBody .original-content').first().textContent(), source.quote);
   assert.doesNotMatch(await page.locator('#dialogBody').innerText(), /written caption|latest caption/);

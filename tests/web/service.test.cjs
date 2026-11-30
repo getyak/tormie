@@ -211,7 +211,7 @@ test('native transcript bodies keep derived labels and original audio while type
   assert.match(await derived.locator('.record-body > .record-origin').textContent(), /^Derived transcript/);
   assert.match(await page.locator('[data-record]').filter({ hasText: 'Synthetic legacy native derived body.' }).locator('.record-body > .record-origin').textContent(), /^Derived transcript/);
   await derived.locator('[data-card-menu]').click();
-  await page.getByRole('menuitem', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Original and versions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Open note', exact: true }).click();
   await page.getByRole('heading', { name: 'Derived transcript · version 1', exact: true }).waitFor();
   assert.equal(await page.locator('#dialogBody .original-content').first().textContent(), 'Synthetic native derived body.');
   assert.equal(await page.getByRole('link', { name: 'Download original audio', exact: true }).count(), 1);
@@ -229,7 +229,7 @@ test('native transcript bodies keep derived labels and original audio while type
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await page.getByRole('button', { name: '1 source', exact: true }).click();
   const sources = page.getByRole('dialog', { name: 'Sources', exact: true });
-  await sources.getByText('Derived transcript · v1', { exact: true }).waitFor();
+  await sources.getByText('Derived transcript', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await sources.waitFor({ state: 'detached' });
   assert.equal(app.store.listMessages(user.id).messages[0].sources[0].coordinate, 'derived_transcript');
@@ -237,7 +237,7 @@ test('native transcript bodies keep derived labels and original audio while type
   assert.equal(await caption.locator('.record-body > .record-origin').count(), 0, 'typed captions do not inherit a derived-transcript label');
   assert.equal(await page.locator('[data-record]').filter({ hasText: 'Synthetic explicit original native caption.' }).locator('.record-body > .record-origin').count(), 0);
   await caption.locator('[data-card-menu]').click();
-  await page.getByRole('menuitem', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Original and versions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Open note', exact: true }).click();
   await page.getByRole('heading', { name: 'Original · version 1', exact: true }).waitFor();
   assert.equal(await page.locator('#dialogBody .original-content').first().textContent(), 'Synthetic typed Web caption.');
   assert.equal(await page.getByRole('heading', { name: 'Original words', exact: true }).count(), 1);
