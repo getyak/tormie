@@ -33,8 +33,8 @@ html.native[data-native-workspace-toolbar] #app.common-desktop-root > .desktop-a
 
 :root {
   --mac-paper: #fff;
-  --mac-canvas: #f5f5f7;
-  --mac-sidebar: #eeeef1;
+  --mac-canvas: #fdfdfc;
+  --mac-sidebar: #f1f1f3;
   --mac-ink: #222327;
   --mac-secondary: #61636c;
   --mac-line: #dedee3;
@@ -159,23 +159,22 @@ html.native[data-native-workspace-toolbar] #app.common-desktop-root > .desktop-a
 :root #app.common-desktop-root .desktop-more > [role=menu] { background: var(--mac-paper); }
 
 :root #app.common-desktop-root .records-pane {
-  padding-top: clamp(12px, 3.2vh, 27px);
+  padding-top: clamp(16px, 4.5vh, 38px);
   background: var(--mac-canvas);
 }
-:root #app.common-desktop-root .feed-column { max-width: 704px; }
-:root #app.common-desktop-root .feed-heading { margin-bottom: 13px; }
+:root #app.common-desktop-root .feed-column { max-width: 768px; }
+:root #app.common-desktop-root .feed-heading { margin-bottom: 16px; }
 :root #app.common-desktop-root .feed-heading .wordmark {
-  font-size: clamp(21px, 3vw, 28px);
-  letter-spacing: -.035em;
-  font-weight: 690;
+  font-size: clamp(26px, 3.5vw, 38px);
+  letter-spacing: -.045em;
+  font-weight: 710;
 }
 :root #app.common-desktop-root .desktop-feed-title > svg { color: var(--mac-secondary); }
 :root #app.common-desktop-root .desktop-notes-tools {
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--mac-surface-ring);
-  border-radius: 100px;
-  background: var(--mac-control);
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 :root #app.common-desktop-root .desktop-notes-search {
   flex-basis: 6rem;
@@ -193,10 +192,64 @@ html.native[data-native-workspace-toolbar] #app.common-desktop-root > .desktop-a
 :root #app.common-desktop-root .desktop-notes-tools .desktop-other-drafts > summary { min-width: 30px; padding-inline: 7px; }
 :root #app.common-desktop-root .desktop-notes-tools .desktop-other-drafts[open] > summary,
 :root #app.common-desktop-root .desktop-notes-tools .desktop-search-field:focus-within {
-  background: var(--mac-paper);
-  box-shadow: 0 1px 3px #15152018;
+  background: var(--mac-control);
+  box-shadow: none;
 }
-:root #app.common-desktop-root .capture-dock { padding-bottom: 14px; }
+:root #app.common-desktop-root .capture-dock { padding-bottom: 0; }
+:root #app.common-desktop-root [data-mac-notes]:not([data-composer-open]) .capture-dock {
+  overflow: visible;
+  max-height: none;
+}
+:root #app.common-desktop-root .mac-compose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 7px;
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: 100px;
+  background: var(--mac-control);
+  color: var(--mac-ink);
+  font-size: 12px;
+  font-weight: 610;
+}
+:root #app.common-desktop-root .mac-compose:hover,
+:root #app.common-desktop-root .mac-compose[aria-expanded="true"] { background: var(--mac-press); }
+:root #app.common-desktop-root .mac-compose:focus-visible,
+:root #app.common-desktop-root .mac-composer-close:focus-visible { outline: 2px solid var(--mac-focus); }
+:root[data-native-note-actions] #app.common-desktop-root .mac-compose { display: none; }
+:root[data-native-note-actions] #app.common-desktop-root .desktop-notes-search:not(:focus-within):not(:has(input:not(:placeholder-shown))) {
+  position: absolute;
+  clip-path: inset(50%);
+}
+:root #app.common-desktop-root .mac-note-composer {
+  position: relative;
+  margin-bottom: 16px;
+}
+:root #app.common-desktop-root .mac-note-composer[inert] {
+  position: absolute;
+  inset-inline: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+:root #app.common-desktop-root .mac-composer-close {
+  position: absolute;
+  z-index: 1;
+  inset: 9px 9px auto auto;
+  width: 28px;
+  height: 28px;
+  background: var(--mac-control);
+  border-radius: 50%;
+  color: var(--mac-secondary);
+}
+:root #app.common-desktop-root .mac-note-composer .capture {
+  --editor-min-height: 4rem;
+  border-color: var(--mac-line);
+  background: var(--mac-paper);
+}
+:root #app.common-desktop-root .mac-note-composer .capture:focus-within { border-color: var(--mac-focus); }
+:root #app.common-desktop-root .mac-note-composer [data-capture-editor] { padding-inline-end: 30px; }
 :root #app.common-desktop-root .capture {
   --editor-min-height: 4.5rem;
   padding: 15px 16px 10px;
@@ -275,17 +328,78 @@ html.native[data-native-workspace-toolbar] #app.common-desktop-root > .desktop-a
   white-space: nowrap;
 }
 
-:root #app.common-desktop-root .records-list { gap: 10px; }
-:root #app.common-desktop-root .record {
-  padding: 12px 17px 15px;
-  border-color: var(--mac-surface-ring);
-  border-radius: 14px;
-  background: var(--mac-paper);
-  box-shadow: var(--mac-lift);
+:root #app.common-desktop-root .records-list { gap: 0; }
+:root #app.common-desktop-root [data-mac-notes] .record {
+  padding: 13px 0 24px;
+  border: 0;
+  border-block-start: 1px solid var(--mac-line);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
-:root #app.common-desktop-root .record.is-editing { border-color: var(--mac-focus); }
-:root #app.common-desktop-root .record-top { margin-bottom: 4px; color: var(--mac-secondary); }
-:root #app.common-desktop-root .record-top time { font-variant-numeric: tabular-nums; }
+:root #app.common-desktop-root [data-mac-notes] .record.is-editing {
+  padding-inline: 11px;
+  border-radius: 12px;
+  background: var(--mac-paper);
+  box-shadow: inset 0 0 0 1px var(--mac-focus);
+}
+:root #app.common-desktop-root .record-top {
+  margin-bottom: 8px;
+  min-height: 27px;
+  color: var(--mac-secondary);
+}
+:root #app.common-desktop-root .record-top time {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+:root #app.common-desktop-root .record-body { max-width: 64ch; }
+:root #app.common-desktop-root .record-body:has(.desktop-note-photos) { max-width: none; }
+:root #app.common-desktop-root .record-body:has(.desktop-note-photos) > :not(.record-media) { max-width: 64ch; }
+:root #app.common-desktop-root .record-media:has(.desktop-note-photos) { display: block; margin-block: 0 13px; }
+:root #app.common-desktop-root .desktop-note-photos { width: 100%; gap: 5px; }
+:root #app.common-desktop-root .desktop-note-photos .desktop-photo-tile { border-radius: 10px; }
+:root #app.common-desktop-root .desktop-note-photos[data-photo-columns="1"]:not([data-photo-portrait]) { display: block; }
+:root #app.common-desktop-root .desktop-note-photos[data-photo-columns="1"] .desktop-photo-tile {
+  width: 100%;
+  min-height: 0;
+  aspect-ratio: 5 / 3;
+  max-height: 435px;
+  background: var(--mac-control);
+}
+:root #app.common-desktop-root .desktop-note-photos[data-photo-columns="1"] img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: cover;
+}
+:root #app.common-desktop-root .mac-note-copy > :first-child { margin-block-start: 0; }
+:root #app.common-desktop-root .mac-note-copy > :last-child { margin-block-end: 0; }
+:root #app.common-desktop-root .desktop-note-photos[data-photo-portrait] .desktop-photo-tile {
+  width: auto;
+  aspect-ratio: auto;
+  max-height: none;
+  background: transparent;
+}
+:root #app.common-desktop-root .desktop-note-photos[data-photo-portrait] img {
+  position: relative;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(53vh, 435px);
+  object-fit: contain;
+}
+@container note-column (min-width: 38rem) {
+  :root #app.common-desktop-root .record-body:has(> .record-media .desktop-note-photos[data-photo-portrait]) {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 24px;
+    align-items: start;
+  }
+  :root #app.common-desktop-root .record-body:has(> .record-media .desktop-note-photos[data-photo-portrait]) > .record-media {
+    margin-block: 0;
+  }
+}
 :root #app.common-desktop-root .record-pinned {
   display: inline-flex;
   padding: 2px;
@@ -458,7 +572,10 @@ html.native[data-native-workspace-toolbar] #app.common-desktop-root > .desktop-a
   :root #app.common-desktop-root .feed-heading { margin-bottom: 8px; }
   :root #app.common-desktop-root .capture { --editor-min-height: 3rem; }
 }
-@container note-column (max-width: 28rem) {
+@container note-column (max-width: 32rem) {
   :root #app.common-desktop-root .capture { padding-inline: 12px; }
-  :root #app.common-desktop-root .record { padding-inline: 13px; }
+  :root #app.common-desktop-root .mac-compose { padding-inline: 8px; }
+  :root #app.common-desktop-root .mac-compose > span { display: none; }
+  :root #app.common-desktop-root .desktop-note-photos[data-photo-columns="1"]:not([data-photo-portrait]) .desktop-photo-tile { aspect-ratio: 4 / 3; }
+  :root #app.common-desktop-root .desktop-note-photos[data-photo-portrait] { justify-items: center; }
 }

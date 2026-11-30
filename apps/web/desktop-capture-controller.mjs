@@ -25,7 +25,7 @@ const attachmentIntent = item => [item.id,item.transcriptionRequested===true,ite
 const mediaIntent = items => JSON.stringify(items.map(attachmentIntent));
 
 /** Persistent authoring surface: neither routing nor a feed update remounts it. */
-export function createDesktopCapture({root,draftRoot=root,host,capturePreferences,onSaved=()=>{},onPending=()=>{},onDiscuss=()=>{},onError=()=>{}}){
+export function createDesktopCapture({root,draftRoot=root,outboxRoot=root,host,capturePreferences,onSaved=()=>{},onPending=()=>{},onRecovered,onDiscuss=()=>{},onError=()=>{}}){
  const identity=workspaceIdentity(host.getIdentity()),owner=identityKey(identity),key='desktop-capture-v1:'+(host.composerID||'main');
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
  let disposed=false,text='',revision=0,writes=Promise.resolve(),writeToken=0,submission=null,saving=false,recovering=false,ready=false,recipients=[],mediaState={},sourceMode=true,mentionQuery=null,mentionIndex=0,composing=false,recipient='',mediaSignature=mediaIntent([]),attachmentCount=0;
@@ -129,7 +129,7 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
  }
 
  const picker=document.createElement('div');picker.className='mention-anchor';slot.after(picker);
- const queueRoot=document.createElement('details'),queueSummary=document.createElement('summary'),queueItems=document.createElement('div');queueRoot.className='desktop-pending-delivery';queueRoot.hidden=true;queueSummary.textContent='Pending saves on this device';queueRoot.append(queueSummary,queueItems);root.append(queueRoot);let queueSerial=0;
+ const queueRoot=document.createElement('details'),queueSummary=document.createElement('summary'),queueItems=document.createElement('div');queueRoot.className='desktop-pending-delivery';queueRoot.hidden=true;queueSummary.textContent='Pending saves on this device';queueRoot.append(queueSummary,queueItems);outboxRoot.append(queueRoot);let queueSerial=0;
  const store=host.drafts.forIdentity?.(identity)||host.drafts;
  const recoveryRoot=document.createElement('details');
  recoveryRoot.className='desktop-other-drafts';
@@ -198,6 +198,7 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
     recover.onclick=async()=>{
      if(scan!==recoveryScan||!updateReady())return;
      recovering=true;
+     let recovered=false;
      root.inert=true;
      updateSaveState();
      try{
@@ -232,6 +233,7 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
       setAgents(recipients);
       await persist();
       if(!current())return;
+      recovered=true;
       announce('Recovered copy on this device · not sent. The earlier draft is kept.');
       recoveryStatus.textContent='';
       if(recoveryRoot.open){
@@ -239,7 +241,13 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
        recoverySummary.focus({preventScroll:true});
       }
      }catch(error){announceRecovery(error.message);}
-     finally{recovering=false;if(current()){root.inert=false;updateSaveState();}}
+     finally{
+      recovering=false;
+      if(current()){
+       root.inert=false;updateSaveState();
+       if(recovered)onRecovered?.();
+      }
+     }
     };
     row.append(words,recover);
     recoveryItems.append(row);
@@ -451,7 +459,8 @@ export function createDesktopCapture({root,draftRoot=root,host,capturePreference
   return updateReady()&&!media.attachments().some(item=>!item.durable);
  }
  return {setAgents,ready:initialization,focus:()=>editor.focus(),flush:()=>delivery.flush().catch(error=>announce(error.message)),
+  hasDraft:()=>!!(text||submission||attachmentCount||status.textContent),
   canRestart:updateReady,prepareForRestart,
   async prepareClose(){await initialization;if(mediaState.recording||mediaState.pendingPermission)await media.stopRecording();await media.settle();await writes;},
-  dispose(){disposed=true;moreEvents.abort();moreObserver?.disconnect();unsubscribePreference();if(!capturePreferences)preferences.dispose();recoveryEvents.abort();recoveryRoot.remove();unbind();delivery.dispose();media.dispose();editor.dispose();root.replaceChildren();}};
+  dispose(){disposed=true;moreEvents.abort();moreObserver?.disconnect();unsubscribePreference();if(!capturePreferences)preferences.dispose();recoveryEvents.abort();recoveryRoot.remove();queueRoot.remove();unbind();delivery.dispose();media.dispose();editor.dispose();root.replaceChildren();}};
 }

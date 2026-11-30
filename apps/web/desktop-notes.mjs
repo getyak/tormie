@@ -194,7 +194,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  </section>`;
  const heading=titleRoot||document.createElement('div'),panelID='note-filters-'+crypto.randomUUID();
  heading.classList.add('desktop-note-heading');
- heading.innerHTML=`<h1><button type="button" class="desktop-feed-title" data-note-filter-toggle aria-label="Tormie, filter notes" aria-haspopup="dialog" aria-controls="${panelID}" aria-describedby="${panelID}-scope" aria-expanded="false"><span class="wordmark">Tormie</span>${icon('down',14)}</button></h1><span id="${panelID}-scope" class="desktop-filter-status" data-note-filter-status hidden></span>
+ heading.innerHTML=`<h1><button type="button" class="desktop-feed-title" data-note-filter-toggle aria-label="${mac?'Notes, filter notes':'Tormie, filter notes'}" aria-haspopup="dialog" aria-controls="${panelID}" aria-describedby="${panelID}-scope" aria-expanded="false"><span class="wordmark">${mac?'Notes':'Tormie'}</span>${icon('down',14)}</button></h1><span id="${panelID}-scope" class="desktop-filter-status" data-note-filter-status hidden></span>
   <section id="${panelID}" class="desktop-note-filters" popover="manual" role="dialog" aria-label="Filter notes" hidden>
    <button type="button" class="desktop-all-notes" data-all-notes>All notes<span data-all-check aria-hidden="true">${icon('check',14)}</span></button>
    <div class="desktop-note-scope"><span data-note-scope role="status"></span><button data-clear-scope type="button" hidden>Clear tag filter</button></div>
@@ -402,12 +402,14 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   if(!photos.length)return mediaMarkup(note);
   const visibleCount=Math.min(photoLimit,photos.length);
   const columns=visibleCount===1?1:visibleCount===2||visibleCount===4?2:3;
+  let portrait=false;
   const tiles=photos.slice(0,photoLimit).map(({asset,key},index)=>{
    const original=host.assetURL(asset),filename=asset.filename||'Original image';
    const preview=photoPreview(host,asset,original,columns===1?960:480);
    const source=preview||original,recovery=thumbnailRecovery.get(source);
+   if(mac&&photos.length===1)portrait=recovery?.portrait===true;
    const responsive=preview&&columns===1&&!recovery?.src
-    ?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${esc(preview)} 960w" sizes="(max-width: 540px) 80vw, 460px"`:'';
+    ?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${esc(preview)} 960w" sizes="${mac?'(max-width: 760px) 92vw, 650px':'(max-width: 540px) 80vw, 460px'}"`:'';
    const remaining=index===visibleCount-1?photos.length-visibleCount:0;
    const label=remaining?`Open photo ${index+1} of ${photos.length}, ${remaining} more photos`
     :photos.length===1?`Open photo: ${filename}`:`Open photo ${index+1} of ${photos.length}: ${filename}`;
@@ -420,7 +422,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
     ${remaining?`<span class="desktop-photo-more" aria-hidden="true">+${remaining}</span>`:''}
    </button>`;
   }).join('');
-  return `<div class="desktop-note-photos" data-photo-columns="${columns}" role="group" aria-label="${photos.length===1?'Note photo':photos.length+' note photos'}">${tiles}</div>`+
+  return `<div class="desktop-note-photos" data-photo-columns="${columns}" ${portrait?'data-photo-portrait':''} role="group" aria-label="${photos.length===1?'Note photo':photos.length+' note photos'}">${tiles}</div>`+
    mediaMarkup({...note,assets:note.assets.filter(asset=>!String(asset.mime_type||'').startsWith('image/'))});
  }
  list.addEventListener('error',event=>{
@@ -449,7 +451,9 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   if(!tile||!current())return;
   const source=photo.dataset.photoSrc,previous=thumbnailRecovery.get(source);
   if(thumbnailRecovery.size>=256&&!previous)thumbnailRecovery.delete(thumbnailRecovery.keys().next().value);
-  thumbnailRecovery.set(source,{...previous,ready:true,unavailable:false});
+  const portrait=photo.naturalHeight>photo.naturalWidth;
+  thumbnailRecovery.set(source,{...previous,ready:true,unavailable:false,portrait});
+  if(mac)tile.closest('[data-photo-columns="1"]')?.toggleAttribute('data-photo-portrait',portrait);
   tile.dataset.photoState='ready';
   tile.removeAttribute('aria-describedby');
  },true);
@@ -591,8 +595,11 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   const actions=outbox?'':desktopInsightButton(note.id)+desktopShareButton(note.id)+
    `<button type="button" class="icon-button" data-desktop-menu="${id}" data-card-menu="${id}" aria-label="Note actions" title="Note actions">${icon('more',16)}</button>`;
   const pendingMedia=note.pendingAttachments?`<p>${note.pendingAttachments} ${note.pendingAttachments===1?'attachment':'attachments'} saved on this device</p>`:'';
+  const media=editing?'':`<div class="record-media">${readingMediaMarkup(note)}</div>`;
+  const photoFirst=mac&&!editing&&note.assets?.some(asset=>String(asset.mime_type||'').startsWith('image/'));
+  const writing=editing?'':`${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${pendingMedia}${voiceRecordMarkup(note)}`;
   const content=editing?inline.markup(note.id)+`<div class="record-media desktop-edit-originals" aria-label="Saved attachments">${mediaMarkup(note,true)}</div>`:
-   `<div class="record-body note-markdown">${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${pendingMedia}${voiceRecordMarkup(note)}<div class="record-media">${readingMediaMarkup(note)}</div></div>
+   `<div class="record-body note-markdown">${photoFirst?media+'<div class="mac-note-copy">'+writing+'</div>':writing+media}</div>
     ${hasDraft?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">Resume edit</button>':''}${libraryMarkup(note)}${workMarkup(note)}`;
   const canSwipe = !editing && !note.pendingSync && Number.isSafeInteger(note.version) && note.version > 0
    && host.capabilities?.()?.focused_card_discussions === true;

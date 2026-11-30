@@ -52,6 +52,7 @@ const paths = {
   logo: '<path d="M5 3h14a2 2 0 0 1 2 2v13l-5 5H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M16 23v-5h5"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V3H3v13h5"/>',
+  compose: '<path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6m-3-8 3 3m-9 6 .5-3.5L18 3l3 3-6.5 6.5L11 13Z"/>',
   edit: '<path d="m16 3 5 5-12 12-6 1 1-6L16 3ZM13 6l5 5"/>',
   refresh: '<path d="M20 7a9 9 0 1 0 1 9M20 2v6h-6"/>',
   smile: '<circle cx="12" cy="12" r="9"/><path d="M8 14a4 4 0 0 0 8 0M9 9h.01M15 9h.01"/>',

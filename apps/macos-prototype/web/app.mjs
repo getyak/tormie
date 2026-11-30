@@ -1089,6 +1089,7 @@ function disposeCommonDesktop() {
   if(!commonDesktop)return;
   commonDesktop.dispose();commonDesktop=null;
   delete document.documentElement.dataset.nativeWorkspaceToolbar;
+  delete document.documentElement.dataset.nativeNoteActions;
   if(native)void nativeRequest('workspaceToolbar',{enabled:false});
 }
 function enableNativeWorkspaceToolbar(desktop) {
@@ -1096,11 +1097,20 @@ function enableNativeWorkspaceToolbar(desktop) {
   void desktop.ready.then(async()=>{
     if(commonDesktop!==desktop)return;
     const result=await nativeRequest('workspaceToolbar',{enabled:true});
-    if(result?.ok&&commonDesktop===desktop)document.documentElement.dataset.nativeWorkspaceToolbar='';
+    if(result?.ok&&commonDesktop===desktop){
+      document.documentElement.dataset.nativeWorkspaceToolbar='';
+      document.documentElement.toggleAttribute('data-native-note-actions',result.noteActions===true);
+    }
   }).catch(()=>{});
 }
 window.addEventListener('tormie-toggle-workspace-sidebar',()=>{
   if(native&&commonDesktop)$('html[data-native-workspace-toolbar] #app #sidebar-toggle')?.click();
+});
+window.addEventListener('tormie-search-workspace-notes',()=>{
+  if(native)void commonDesktop?.focusSearch().catch(error=>toast(error.message));
+});
+window.addEventListener('tormie-compose-workspace-note',()=>{
+  if(native)void commonDesktop?.focusCapture().catch(error=>toast(error.message));
 });
 function render() {
   noteSearch?.reconcile();
@@ -1489,6 +1499,7 @@ async function changeWindow(action) {
   if (action!=='pin') { app.page='records';  }
   render();
   if(action==='expand'&&app.quickReturnReading){window.getSelection()?.removeAllRanges();document.querySelector('#saved-notes')?.focus({preventScroll:true});app.quickReturnReading=false;}
+  else if(commonDesktop&&action==='quick')await commonDesktop.focusCapture();
   else captureEditor.focus();
 }
 window.addEventListener('tormie-window-state',event=>{
@@ -1498,7 +1509,7 @@ window.addEventListener('tormie-window-state',event=>{
   const changed=app.quickNote!==!!value.compact||app.pinned!==!!value.pinned;
   app.quickNote=!!value.compact;app.pinned=!!value.pinned;
   if(changed&&app.state)render();
-  if(value.focusCapture){app.page='records';app.hideInspector=true;render();if(!value.compact&&app.quickReturnReading){window.getSelection()?.removeAllRanges();document.querySelector('#saved-notes')?.focus({preventScroll:true});}else captureEditor.focus();}
+  if(value.focusCapture){app.page='records';app.hideInspector=true;render();if(!value.compact&&app.quickReturnReading){window.getSelection()?.removeAllRanges();document.querySelector('#saved-notes')?.focus({preventScroll:true});}else if(commonDesktop&&value.compact)void commonDesktop.focusCapture().catch(error=>toast(error.message));else captureEditor.focus();}
 });
 window.addEventListener('tormie-open-settings',openSettings);
 window.addEventListener('tormie-discussion-resize-end',()=>{if(deferredRender&&!composing){deferredRender=false;requestAnimationFrame(()=>render());}});
