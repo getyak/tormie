@@ -314,6 +314,9 @@ import XCTest
     } catch { XCTFail("Cannot inspect current-run QA events: \(error)") }
   }
   func tapOpener(_ opener: XCUIElement, showing target: XCUIElement) {
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: opener)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed,
+      "The opener must be reachable before tapping it")
     let originalPage = workspaceIdentity.value as? String
     let frame = opener.frame
     let touchCount = try? currentRunEvents().filter { $0["event"] as? String == "touch" }.count
@@ -335,7 +338,7 @@ import XCTest
       print("Retrying one canceled XCTest touch for \(opener.identifier)")
       opener.tap()
     }
-    XCTAssertTrue(target.waitForExistence(timeout: 5), "Expected \(target.identifier) after tapping \(opener.identifier)")
+    XCTAssertTrue(target.waitForExistence(timeout: 5), "The expected action must appear after tapping the opener")
   }
   func conversation() {
     let action = app.buttons["Open conversation"]
@@ -1652,7 +1655,7 @@ import XCTest
     }.resume()
     wait(for: [held], timeout: 10)
     snapshot("local-captures-held-network")
-    app.terminate(); launch()
+    app.terminate(); launch(requireFirstFixture: false)
     XCTAssertEqual(Set(pending.allElementsBoundByIndex.map(\.identifier)), capturedIDs, "Relaunch must restore the same two local obligations")
     snapshot("local-captures-reopened")
     control("capture-gate", ["hold": false])
@@ -1673,7 +1676,7 @@ import XCTest
   }
 
   func testPRODUCT01OfflineTextEditAndShare() throws {
-    launch(resetCaptureShortcuts: true)
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true)
     let token = UUID().uuidString
     let original = "SYNTHETIC PRODUCT-01 original " + token
     let suffix = " edited offline"
@@ -1709,7 +1712,7 @@ import XCTest
     XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 6), .completed)
 
     app.terminate()
-    launch()
+    launch(requireFirstFixture: false)
     let restored = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", edited)).firstMatch
     XCTAssertTrue(restored.waitForExistence(timeout: 7))
     XCTAssertTrue(pending.allElementsBoundByIndex.contains { $0.identifier == "pending-record-" + id })
@@ -1798,10 +1801,12 @@ import XCTest
     // Earlier captures remain in the shared feed; locate this exact original.
     snapshot("\(prefix)-target-before-scroll")
     var measuredTarget = false
-    for _ in 0..<12 {
+    for _ in 0..<24 {
       if referenceTargetIsFullyReachable() { break }
       guard let safe = safeReferenceViewport() else { break }
-      var shift = safe.height * 0.2
+      // Search with overlapping viewports, then align the exact card gently.
+      let maxShift = safe.height * (firstCard.exists ? 0.2 : 0.6)
+      var shift = maxShift
       if firstCard.exists {
         measuredTarget = true
         let card = firstCard.frame
@@ -1819,7 +1824,7 @@ import XCTest
       // Deliver a real scroll while retaining the same bounded safe path.
       let minimumDrag = min(32, safe.height * 0.2)
       shift = shift > 0 ? max(minimumDrag, shift) : min(-minimumDrag, shift)
-      shift = min(safe.height * 0.2, max(-safe.height * 0.2, shift))
+      shift = min(maxShift, max(-maxShift, shift))
       let origin = app.coordinate(withNormalizedOffset: .zero)
       let start = origin.withOffset(CGVector(dx: safe.midX - app.frame.minX,
         dy: safe.midY - app.frame.minY + shift / 2))
@@ -2227,7 +2232,7 @@ import XCTest
     let messages = try await syntheticSavedMessages()
     let saved = try XCTUnwrap(messages.first { ($0["text"] as? String)?.contains(sentinel) == true })
     let id = try XCTUnwrap(saved["id"] as? String)
-    launch(); conversation()
+    launch(requireFirstFixture: false); conversation()
     let target = app.descendants(matching: .any).matching(identifier: "chat-message-" + id).firstMatch
     let input = app.textFields["Message Tormie"]
     if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
@@ -2283,12 +2288,47 @@ import XCTest
     launch(reduced: true, accessibility: true, requireFirstFixture: false); conversation()
     if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
     let before = try await referenceStatus()
-    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.42))
-    start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -56, dy: 0)),
-      withVelocity: .slow, thenHoldForDuration: 1.2)
+    let message = app.descendants(matching: .any)["chat-message-" + id].firstMatch
+    let menu = app.buttons["workspace-menu"].firstMatch
+    let input = app.textFields["Message Tormie"]
+    func swipeLongMessage(by distance: CGFloat) {
+      let window = app.frame
+      let top = max(window.minY, menu.frame.maxY) + 12
+      let bottom = min(window.maxY, input.frame.minY) - 12
+      XCTAssertGreaterThan(bottom, top + 40, "The conversation must expose a swipeable viewport")
+      let viewport = CGRect(x: window.minX, y: top, width: window.width, height: bottom - top)
+      let origin = app.coordinate(withNormalizedOffset: .zero)
+      func coordinate(x: CGFloat, y: CGFloat) -> XCUICoordinate {
+        origin.withOffset(CGVector(dx: x - window.minX, dy: y - window.minY))
+      }
+      for _ in 0..<8 {
+        if message.exists {
+          let visible = message.frame.intersection(viewport).insetBy(dx: 12, dy: 8)
+          if !visible.isNull, visible.height >= 30, visible.width > distance {
+            let start = coordinate(x: visible.maxX, y: visible.midY)
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -distance, dy: 0)),
+              withVelocity: .slow, thenHoldForDuration: 1.2)
+            return
+          }
+        }
+        let latest = app.buttons["chat-latest"]
+        if latest.isHittable { latest.tap() }
+        else {
+          coordinate(x: viewport.midX, y: viewport.maxY - 12)
+            .press(forDuration: 0.05, thenDragTo: coordinate(x: viewport.midX, y: viewport.minY + 12),
+              withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+      }
+      snapshot("chat-long-message-unreachable")
+      XCTFail("The saved long message must expose a visible interior for the swipe")
+    }
+    let eventCount = try currentRunEvents().count
+    swipeLongMessage(by: 56)
+    let partial = try currentRunEvents().dropFirst(eventCount).filter { $0["event"] as? String == "chat-swipe" }
+    XCTAssertTrue(partial.contains { ($0["travel"] as? Double ?? 0) > 0 }, "The short drag must reach the message recognizer")
+    XCTAssertFalse(partial.contains { $0["armed"] as? Bool == true }, "A short drag must not arm Reply")
     XCTAssertFalse(app.buttons["chat-remove-quote"].exists)
-    start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -160, dy: 0)),
-      withVelocity: .slow, thenHoldForDuration: 1.2)
+    swipeLongMessage(by: 160)
     XCTAssertTrue(app.buttons["chat-remove-quote"].waitForExistence(timeout: 5))
     let events = try currentRunEvents().filter { $0["event"] as? String == "chat-reply-selected" }
     XCTAssertEqual(events.count, 1)
@@ -3133,7 +3173,7 @@ import XCTest
       throw NSError(domain: "InteractionAudit", code: 1, userInfo: [NSLocalizedDescriptionKey: description])
     }
 
-    launch(resetCaptureShortcuts: true, importPhoto: true)
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, importPhoto: true)
     openSettingsHome()
     settingsControl("settings-ai").tap()
     let feedback = app.switches["settings-capture-ai"]
@@ -3201,7 +3241,8 @@ import XCTest
   }
 
   func testPRODUCT07OfflineLocalSharing() async throws {
-    launch(observeLocalSharing: true)
+    launch(requireFirstFixture: false, observeLocalSharing: true)
+    try revealExactReferenceCard("product07-original")
     let expected = "SYNTHETIC GET-366 LONG FIRST. " + String(repeating: "A calm place to keep an original thought. ", count: 65)
     let url = URL(string: try XCTUnwrap(config["origin"] as? String) + "/api/v1/config")!
     control("capture-gate", ["offline": true])
@@ -3320,7 +3361,7 @@ import XCTest
   func testPRODUCT03OfflinePhotoCard() async throws {
     let caption = "SYNTHETIC PRODUCT-03 original " + UUID().uuidString
     let suffix = " edited offline"
-    launch(resetCaptureShortcuts: true, importPhoto: true)
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, importPhoto: true)
     control("capture-gate", ["offline": true])
     defer { control("capture-gate", ["offline": false]) }
 
@@ -3367,7 +3408,7 @@ import XCTest
     XCTAssertTrue(preview.waitForExistence(timeout: 8))
 
     app.terminate()
-    launch()
+    launch(requireFirstFixture: false)
     XCTAssertTrue(pending.waitForExistence(timeout: 8))
     XCTAssertTrue(preview.waitForExistence(timeout: 8))
     XCTAssertFalse(group.exists)
