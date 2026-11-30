@@ -17,6 +17,7 @@
   "note-filter-terms.mjs",
   "desktop-mentions.mjs",
   "agent-identity.mjs",
+  "agent-markdown-panel.mjs",
   "desktop-mentions.css",
   "desktop-library.mjs",
   "desktop-library.css",

@@ -28,6 +28,55 @@ test('task creation stays paused without runtime; task version conflict preserve
 test('account switch rejects delayed space reads and stale rendered controls',async t=>{
  const {page}=await fixture(t);await page.evaluate(()=>{window.gate=new Promise(r=>window.release=r);window.pending=workspace.refresh();});await page.evaluate(async()=>{identity={...identity,userId:'10000000-0000-4000-8000-000000000002',generation:2};document.querySelector('[data-space] button[type=submit]').click();release();await pending;});assert.equal(await page.evaluate(()=>calls.filter(x=>x.method).length),0);assert.equal(await page.locator('#root').textContent(),'Account changed. Reopen Agent space.');
 });
+test('Markdown workspace preserves a conflicted edit and reviews an exact external proposal', async t => {
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  const {createAgentWorkspace}=await import('/agent-workspace.mjs');
+  workspace.dispose();
+  const base=request;
+  const paths=['AGENTS.md','SOUL.md','IDENTITY.md','USER.md','MEMORY.md','HEARTBEAT.md','BOOTSTRAP.md'];
+  window.markdownSpace={revision:1,files:paths.map(path=>({path,revision:1,hash:'old-'+path,content:path==='SOUL.md'?'Original character.':''})),bootstrap:{status:'pending'},settings:{time_zone:'UTC',automatic_journal:false}};
+  window.suggestion={id:'synthetic-proposal',version:1,status:'pending',rationale:'Make notes easier to read.',changes:[{op:'create',path:'blogs/reading.md',content:'A synthetic draft.'}]};
+  workspace=createAgentWorkspace({root:document.querySelector('#root'),getIdentity:()=>identity,drafts,capabilities:{agent_markdown_workspace:true},request:async(path,options={})=>{
+   if(!path.includes('/workspace'))return base(path,options);
+   calls.push({path,...options});
+   if(path.endsWith('/proposals'))return {proposals:[structuredClone(suggestion)]};
+   if(path.endsWith('/grants'))return {grants:[]};
+   if(path.endsWith('/heartbeat'))return {tasks:[]};
+   if(path.endsWith('/review')){
+    suggestion.status='approved';markdownSpace.revision++;
+    markdownSpace.files.push({...suggestion.changes[0],revision:markdownSpace.revision,hash:'new-draft'});
+    return {proposal:structuredClone(suggestion),workspace:structuredClone(markdownSpace)};
+   }
+   if(options.method==='PATCH'){
+    if(options.body.expected_revision!==markdownSpace.revision)throw Object.assign(new Error('Workspace changed.'),{status:409});
+    markdownSpace.revision++;const file=markdownSpace.files.find(item=>item.path===options.body.changes[0].path);Object.assign(file,options.body.changes[0],{hash:'changed-draft',revision:markdownSpace.revision});
+   }
+   return {workspace:structuredClone(markdownSpace)};
+  }});
+  await workspace.open();
+ });
+ await page.getByRole('button',{name:'Workspace',exact:true}).click();
+ for(const path of ['AGENTS.md','SOUL.md','IDENTITY.md','USER.md','MEMORY.md','HEARTBEAT.md','BOOTSTRAP.md','memory/','skills/','tools/','blogs/']){
+  await page.getByText(path,{exact:true}).first().waitFor();
+ }
+ await page.getByRole('button',{name:'SOUL.md',exact:true}).click();
+ await page.getByRole('textbox',{name:'Markdown',exact:true}).fill('My synthetic draft.');
+ await page.evaluate(()=>{markdownSpace.revision++;Object.assign(markdownSpace.files.find(item=>item.path==='SOUL.md'),{hash:'remote-soul',content:'A newer version.'});});
+ await page.getByRole('button',{name:'Save file',exact:true}).click();
+ await page.getByText('A newer version.',{exact:true}).waitFor();
+ assert.equal(await page.getByRole('textbox',{name:'Markdown',exact:true}).inputValue(),'My synthetic draft.');
+ await page.getByRole('button',{name:'Keep draft against latest',exact:true}).click();
+ await page.getByRole('button',{name:'Save file',exact:true}).click();
+ await page.getByText('File saved.',{exact:true}).waitFor();
+ await page.getByText('Make notes easier to read.',{exact:true}).click();
+ await page.getByRole('button',{name:'Approve proposal',exact:true}).click();
+ await page.getByText('Proposal approved.',{exact:true}).waitFor();
+ const approval=await page.evaluate(()=>calls.find(call=>call.path.endsWith('/review')));
+ assert.equal(approval.body.proposal_version,1);
+ assert.equal(approval.body.expected_revision,3);
+ assert.match(approval.idempotencyKey,/^[0-9a-f-]+$/);
+});
 test('uncertain space save reuses durable idempotency identity after reload',async t=>{
  const {page,setup}=await fixture(t);await page.getByLabel('Soul',{exact:true}).fill('Uncertain synthetic edit');await page.waitForFunction(()=>document.querySelector('[role=status]').textContent.includes('Draft saved'));await page.evaluate(()=>{const actual=request;window.workspace.dispose();window.request=async(path,options={})=>{if(options.method==='PUT'){calls.push({path,...options});throw new Error('Synthetic acknowledgment lost');}return actual(path,options);};});
  // Reopen through the same imported implementation with the failing transport.
@@ -51,7 +100,30 @@ test('rendered controls round-trip real service space, exact sources, agents and
  await page.getByRole('button',{name:'Tasks',exact:true}).click();await page.getByRole('button',{name:'New task',exact:true}).click();await page.getByLabel('Task title').fill('Synthetic paused task');await page.getByLabel('Task prompt').fill('Synthetic prompt, never dispatched');await page.getByRole('button',{name:'Save task',exact:true}).click();await page.getByText('Task saved.',{exact:true}).waitFor();const task=await page.evaluate(async()=>(await api.request('/agents/tormie/tasks')).tasks[0]);assert.equal(task.enabled,false);assert.equal(await page.getByRole('button',{name:'Enable task',exact:true}).isDisabled(),true);
  (await import('../helpers/privacy.mjs')).grantSyntheticProcessing(app,(await page.evaluate(()=>identity.userId)));
  const pendingRun=app.tasks.insertRun((await page.evaluate(()=>identity.userId)),task,'synthetic-pending',new Date().toISOString());app.store.db.prepare("UPDATE runs SET status='pending' WHERE id=?").run(pendingRun.id);await page.getByRole('button',{name:'Run history',exact:true}).click();await page.getByRole('button',{name:'Cancel active run',exact:true}).click();await page.getByRole('heading',{name:'cancelled',exact:true}).waitFor();
- await page.getByText('Create shared Agent',{exact:true}).click();await page.getByLabel('New Agent name',{exact:true}).fill('Synthetic second Agent');await page.getByRole('button',{name:'Create Agent',exact:true}).click();await page.getByLabel('Name',{exact:true}).waitFor();await page.waitForFunction(()=>document.querySelector('[data-space] [name=name]')?.value==='Synthetic second Agent');assert.equal((await page.evaluate(async()=>(await api.request('/agents')).agents)).length,2);assert.equal(providerCalls,0);
+ await page.getByText('Create shared Agent',{exact:true}).click();await page.getByLabel('New Agent name',{exact:true}).fill('Synthetic second Agent');await page.getByRole('button',{name:'Create Agent',exact:true}).click();await page.getByLabel('Name',{exact:true}).waitFor();await page.waitForFunction(()=>document.querySelector('[data-space] [name=name]')?.value==='Synthetic second Agent');assert.equal((await page.evaluate(async()=>(await api.request('/agents')).agents)).length,2);
+ await page.evaluate(async()=>{
+  const [{createAgentWorkspace},{WorkspaceDrafts}]=await Promise.all([import('/agent-workspace.mjs'),import('/workspace-drafts.mjs')]);
+  const {capabilities}=await api.request('/config');workspace.dispose();window.workspace=createAgentWorkspace({root:document.querySelector('#root'),getIdentity:()=>identity,
+   capabilities:{agent_markdown_workspace:capabilities.agent_markdown_workspace},drafts:new WorkspaceDrafts({getIdentity:()=>identity}),request:(...args)=>api.request(...args)});
+  await workspace.open();
+ });
+ await page.getByRole('button',{name:'Workspace',exact:true}).click();
+ await page.getByText('Import & export',{exact:true}).click();
+ const incoming='Address the synthetic user by their chosen name.';
+ await page.getByLabel('Import JSON archive or root Markdown files').setInputFiles({name:'USER.md',mimeType:'text/markdown',buffer:Buffer.from(incoming)});
+ await page.getByText('Review import',{exact:true}).waitFor();
+ const userFile=()=>page.evaluate(async()=>(await api.request('/agents/tormie/workspace')).workspace.files.find(file=>file.path==='USER.md').content);
+ assert.notEqual(await userFile(),incoming);
+ await page.getByRole('button',{name:'Apply import',exact:true}).click();
+ await page.getByText('Workspace imported.',{exact:true}).waitFor();
+ assert.equal(await userFile(),incoming);
+ const downloading=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Export workspace ZIP',exact:true}).click();
+ const download=await downloading,archive=await readFile(await download.path());
+ assert.equal(archive.readUInt32LE(),0x04034b50);
+ assert.equal(archive.readUInt32LE(archive.length-22),0x06054b50);
+ for(const member of ['workspace/USER.md','workspace/skills/','workspace/workspace.manifest.json',incoming])assert.ok(archive.includes(Buffer.from(member)));
+ assert.equal(providerCalls,0);
 });
 test('remote preset, policy, reconnect and disconnect controls use account Agent endpoints',async t=>{
  const {page}=await fixture(t);await page.evaluate(async()=>{workspace.dispose();const {createAgentWorkspace}=await import('/agent-workspace.mjs');const actual=request;window.remoteItems=[];const id='40000000-0000-4000-8000-000000000001';workspace=createAgentWorkspace({root:document.querySelector('#root'),getIdentity:()=>identity,drafts,request:async(path,options={})=>{if(path.endsWith('/connection-presets'))return {presets:[{id:'synthetic',name:'Synthetic service',available:true,auth_type:'none'}]};if(path.includes('/connections')){calls.push({path,...options});if(options.method==='POST'&&path.endsWith('/connections'))remoteItems=[{id,name:'Synthetic service',url:'https://synthetic.example.test/mcp',status:'connected',enabled:true,tools:[{name:'synthetic_read'}],auto_approved_tools:[]}];if(options.method==='DELETE')remoteItems=[];return {connections:structuredClone(remoteItems)};}return actual(path,options);}});await workspace.open({tab:'connections'});});

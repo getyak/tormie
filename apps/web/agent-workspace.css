@@ -18,3 +18,16 @@
 .agent-workspace .aw-header-actions button[data-chat]:not(:disabled){border-color:#bdccbf;background:#edf2eb}
 .agent-workspace header>details>summary{font-size:13px;min-height:36px;padding:7px 0}
 .agent-workspace [role=status]:empty{display:none}
+.aw-md-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.agent-workspace .aw-md-heading h2{margin:8px 0 14px}
+.aw-md-roots{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:6px;margin:4px 0 12px}
+.agent-workspace .aw-md-roots button{display:flex;flex-direction:column;align-items:flex-start;gap:1px;text-align:left;min-width:0}
+.aw-md-roots small{color:#536156;font-size:12px}
+.agent-workspace .aw-md-roots button[aria-current=true]{background:#e8efe6;border-color:#a6bba5}
+.agent-workspace .aw-md-disclosure{border-top:1px solid #d5dcd5;padding:0 0 6px}
+.agent-workspace .aw-md-editor{margin:16px 0;padding:14px;border:1px solid #d5dcd5;border-radius:9px}
+.agent-workspace .aw-md-editor h3{margin:0 0 10px}
+.agent-workspace .aw-md-editor textarea{font:14px/1.55 ui-monospace,monospace}
+.agent-workspace .aw-md-change{margin:16px 0}
+.agent-workspace .aw-md-change h4{margin:0 0 6px}
+.agent-workspace .aw-md-permissions{margin:8px 0}

@@ -40,6 +40,61 @@ test('same-account stable contact, conversation and confirmed reply are shared o
  f.register(2);assert.equal(f.chat.list(f.user)[0].id,f.agent);
  assert.equal(f.agents.conversation(f.user,f.agent).id,sent.message.conversation_id);
 });
+test('enrolled Mac receives exact frozen workspace only under its active execution lease',t=>{
+ const f=fixture(t); let revision=1;
+ const workspace={current:()=>({revision,settings:{allow_offline:false}}),context:(user,agent,options)=>({
+  instructions:'SYNTHETIC_PRIVATE_WORKSPACE_'+options.revision,data:'',manifest:{agent_id:agent,revision:options.revision,files:[],source_refs:[]}})};
+ f.chat.workspace=f.runs.workspace=workspace;
+ const sent=f.send();revision=2;
+ const task=f.chat.claim(f.user,f.session,f.host).task;
+ assert.equal(task.workspace_required,true);
+ assert.doesNotMatch(JSON.stringify(task),/SYNTHETIC_PRIVATE_WORKSPACE/);
+ const request={local_agent_id:f.local,agent_revision:1,chat_id:task.id,lease_id:task.lease_id};
+ assert.throws(()=>f.chat.workspaceForHost(f.user,f.session,f.host,{...request,lease_id:randomUUID()}), e=>e.status===403);
+ assert.throws(()=>f.chat.workspaceForHost(f.peer,f.peerSession,f.host,request), e=>e.status===404);
+ const result=f.chat.workspaceForHost(f.user,f.session,f.host,request);
+ assert.equal(result.workspace.instructions,'SYNTHETIC_PRIVATE_WORKSPACE_1');
+ assert.doesNotMatch(f.runs.owned(f.user,sent.run.id).input,/SYNTHETIC_PRIVATE_WORKSPACE/);
+ f.chat.complete(f.user,f.session,f.host,task.id,{lease_id:task.lease_id,status:'complete',text:'Synthetic reply'});
+ assert.equal(f.runs.get(f.user,sent.run.id).workspace_manifest.revision,1);
+});
+test('an enrolled Mac cannot publish a legacy result without loading its required workspace',t=>{
+ const f=fixture(t);
+ f.chat.workspace=f.runs.workspace={current:()=>({revision:1})};
+ const sent=f.send(),task=f.chat.claim(f.user,f.session,f.host).task;
+ assert.equal(task.workspace_required,true);
+ const result={lease_id:task.lease_id,status:'complete',text:'SYNTHETIC_UNVERIFIED_REPLY'};
+ assert.equal(f.chat.complete(f.user,f.session,f.host,task.id,result).status,'failed');
+ assert.equal(f.chat.complete(f.user,f.session,f.host,task.id,result).status,'failed');
+ assert.equal(f.runs.get(f.user,sent.run.id).error.code,'workspace_context_required');
+ assert.equal(f.store.listMessages(f.user,{conversation_id:sent.message.conversation_id}).messages.length,1);
+});
+test('Mac workspace uses its verified lease, retains read proofs, and only proposes edits',t=>{
+ const f=fixture(t),path='blogs/synthetic.md',file={path,revision:1,hash:'a'.repeat(64),content:'SYNTHETIC_WORKSPACE_BLOG'};
+ const proposals=[];
+ const workspace={current:()=>({revision:1,files:[file],settings:{allow_offline:false}}),context:(user,agent)=>({
+  instructions:'',data:'',manifest:{agent_id:agent,revision:1,files:[],source_refs:[]}}),snapshot:()=>({revision:1,files:[file]}),
+  propose:(user,agent,actor,proposal,key)=>{proposals.push({user,agent,actor,proposal,key});return {id:randomUUID(),status:'pending'};}};
+ f.chat.workspace=f.runs.workspace=workspace;
+ const sent=f.send(),task=f.chat.claim(f.user,f.session,f.host).task;
+ const base={local_agent_id:f.local,agent_revision:1,chat_id:task.id,lease_id:task.lease_id,local_run_id:randomUUID(),revision:1};
+ const read={...base,name:'tormie_agent_workspace_file_read',arguments:{path}};
+ assert.throws(()=>f.chat.workspaceToolForHost(f.user,f.session,f.host,{...read,lease_id:randomUUID()}),error=>error.status===403);
+ const result=f.chat.workspaceToolForHost(f.user,f.session,f.host,read);
+ assert.equal(result.result.text,'SYNTHETIC_WORKSPACE_BLOG');
+ assert.doesNotMatch(f.runs.owned(f.user,sent.run.id).input,/SYNTHETIC_WORKSPACE_BLOG/);
+ const proposal=f.chat.workspaceToolForHost(f.user,f.session,f.host,{...base,name:'tormie_agent_workspace_change_propose',
+  arguments:{changes:[{op:'replace',path,base_hash:file.hash,content:'Proposed'}],rationale:'Asked'}});
+ assert.equal(proposal.result.proposal.status,'pending');
+ assert.equal(proposals[0].actor.id,'mac:'+f.agent);
+ const reviewed={actor:proposals[0].actor.id,changes:proposals[0].proposal.changes};
+ assert.doesNotThrow(()=>f.chat.authorizeWorkspaceProposal(f.user,f.agent,reviewed));
+ assert.equal(file.content,'SYNTHETIC_WORKSPACE_BLOG');
+ f.chat.complete(f.user,f.session,f.host,task.id,{lease_id:task.lease_id,status:'complete',text:'Synthetic reply'});
+ assert.throws(()=>f.chat.workspaceToolForHost(f.user,f.session,f.host,read),error=>error.status===403);
+ f.hosts.revokeHost(f.user,f.session,f.host);
+ assert.throws(()=>f.chat.authorizeWorkspaceProposal(f.user,f.agent,reviewed),error=>error.code==='workspace_proposal_origin_unavailable');
+});
 test('a renamed, revoked or reconnected Mac contact keeps its runtime portrait kind',t=>{
  const f=fixture(t);
  assert.equal(f.chat.list(f.user)[0].kind,'codex');

@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {emptySpace} from './agent-space.mjs';
+import {identityFields,identityText} from './agent-workspace.mjs';
 import {fail,sha,validateID} from './store.mjs';
 
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
@@ -63,6 +64,32 @@ export class RemoteAgentSettings{
   const latest=this.store.db.prepare('SELECT * FROM remote_agent_settings_commands WHERE user_id=? AND agent_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1').get(user,id);
   const pending=latest?{id:latest.id,status:latest.status,expected_version:latest.expected_version,created_at:latest.created_at,updated_at:latest.updated_at,...(latest.error?{error:latest.error}:{})}:undefined;
   return {space,runtime:{configured:contact.ready!==false,provider:contact.settings?.provider||contact.kind||'mac',...(contact.settings?.model?{model:contact.settings.model}:{}),behavior_version:'mac-safe-settings-v1',skills_mode:'mac-managed',external_tools:false,scheduled_tasks:false,location:'mac',editable_fields:contact.settings?['profile.name','prompt']:[],last_seen_at:space.updated_at},...(pending?{pending_update:pending}:{})};
+ }
+ managed(user,id,revision){
+  const current=this.workspace?.current(user,id);
+  if(!current)return null;
+  const snapshot=revision===undefined||revision===current.revision?current:this.workspace.snapshot(user,id,revision);
+  const {space,runtime}=this.read(user,id);
+  const identity=snapshot.files.find(file=>file.path==='IDENTITY.md');
+  const prompt=snapshot.files.find(file=>file.path==='AGENTS.md');
+  const {values}=identityFields(identity.content);
+  return {space:{...space,version:snapshot.revision,updated_at:snapshot.updated_at,profile:{...space.profile,
+   name:values.name||space.profile.name,role:values.role||'',tagline:values.style||''},prompt:prompt.content},
+   runtime:{...runtime,editable_fields:['profile.name','prompt']},identity,prompt};
+ }
+ updateManaged(user,id,input,key){
+  const current=this.managed(user,id);
+  if(!current)return null;
+  if(!Number.isSafeInteger(input.expected_version)||input.expected_version<1)fail(409,'version_conflict','Review the current Agent workspace before saving.');
+  const starting=input.expected_version===current.space.version?current:this.managed(user,id,input.expected_version);
+  const changes=this.changes(input,starting.space),files=[];
+  if(changes.name!==undefined)files.push({op:'replace',path:'IDENTITY.md',base_hash:starting.identity.hash,
+   content:identityText({...starting.space.profile,name:changes.name},starting.identity.content)});
+  if(changes.instructions!==undefined)files.push({op:'replace',path:'AGENTS.md',base_hash:starting.prompt.hash,content:changes.instructions});
+  if(files.length)this.workspace.commit(user,id,{expected_revision:input.expected_version,changes:files},key);
+  else if(input.expected_version!==current.space.version)fail(409,'version_conflict','Review the current Agent workspace before saving.');
+  const {space,runtime}=this.managed(user,id);
+  return {space,runtime};
  }
  changes(input,current){
   if(!object(input)||Buffer.byteLength(JSON.stringify(input))>32000||Object.keys(input).some(key=>!['expected_version','schema_version','version','updated_at','profile','prompt','soul','memory','skills','links'].includes(key)))fail(400,'invalid_remote_settings','Use the supported Agent Space fields.');

@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::{env, time::SystemTime};
+use std::{env, fs::File, io::Read, path::PathBuf, time::SystemTime};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use clap::Subcommand;
@@ -17,6 +17,13 @@ pub(crate) enum AgentCommand {
     Guide,
     /// Verify the workspace and report the current grant and service capabilities.
     Status,
+    /// Read Agent Markdown context or submit an exact file proposal.
+    Workspace {
+        #[arg(long, default_value = "tormie", value_parser = workspace_agent)]
+        agent: String,
+        #[command(subcommand)]
+        command: MarkdownWorkspaceCommand,
+    },
     /// Save a message and explicitly request a run with the configured AI provider.
     Run {
         #[arg(long, value_parser = nonempty)]
@@ -26,6 +33,110 @@ pub(crate) enum AgentCommand {
         #[command(flatten)]
         key: WriteKey,
     },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum MarkdownWorkspaceCommand {
+    /// Get the current approved context before this turn.
+    Context,
+    /// Read one bounded file page or list authorized paths.
+    Files {
+        #[arg(long)]
+        path: Option<String>,
+        #[arg(long, conflicts_with = "path", value_parser = nonempty)]
+        query: Option<String>,
+        #[arg(long)]
+        revision: Option<u64>,
+        #[arg(long)]
+        hash: Option<String>,
+        #[arg(long)]
+        offset: Option<u64>,
+    },
+    /// Submit a JSON proposal for the owner's review.
+    Propose {
+        #[arg(long)]
+        file: PathBuf,
+        #[command(flatten)]
+        key: WriteKey,
+    },
+    /// List this recipient's proposal statuses.
+    Proposals,
+}
+
+fn workspace_agent(value: &str) -> Result<String, String> {
+    if value == "tormie" || Uuid::parse_str(value).is_ok_and(|id| id.to_string() == value) {
+        return Ok(value.into());
+    }
+    Err("Choose tormie or the exact Agent UUID.".into())
+}
+
+impl MarkdownWorkspaceCommand {
+    fn execute(self, api: &Api, agent: &str) -> Result<Value, Failure> {
+        let prefix = format!("/agents/{agent}/workspace");
+        match self {
+            Self::Context => {
+                api.check_scope("agent-workspace:read")?;
+                api.get(&format!("{prefix}/context"), &[])
+            }
+            Self::Files {
+                path,
+                query: journal_query,
+                revision,
+                hash,
+                offset,
+            } => {
+                api.check_scope("agent-workspace:read")?;
+                let mut query = Vec::new();
+                let revision = revision.map(|value| value.to_string());
+                let offset = offset.map(|value| value.to_string());
+                let fields = [
+                    ("path", path),
+                    ("query", journal_query),
+                    ("revision", revision),
+                    ("hash", hash),
+                    ("offset", offset),
+                ];
+                for (name, value) in &fields {
+                    if let Some(value) = value {
+                        query.push((*name, value.as_str()));
+                    }
+                }
+                api.get(&format!("{prefix}/files"), &query)
+            }
+            Self::Proposals => {
+                api.check_scope("agent-workspace:propose")?;
+                api.get(&format!("{prefix}/proposals"), &[])
+            }
+            Self::Propose { file, key } => {
+                api.check_scope("agent-workspace:propose")?;
+                let invalid = || {
+                    Failure::operational(
+                        "invalid_workspace_proposal",
+                        400,
+                        "Provide a JSON proposal file under 256 KiB.",
+                    )
+                };
+                let mut bytes = Vec::new();
+                File::open(file)
+                    .map_err(|_| invalid())?
+                    .take(256 * 1024 + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|_| invalid())?;
+                if bytes.len() > 256 * 1024 {
+                    return Err(invalid());
+                }
+                let proposal: Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+                if !proposal.is_object() {
+                    return Err(invalid());
+                }
+                api.post(
+                    &format!("{prefix}/proposals"),
+                    &proposal,
+                    Some(&key.into_key()),
+                )
+            }
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -61,6 +172,9 @@ impl AgentCommand {
         match self {
             Self::Guide => Ok(crate::cli::discovery()),
             Self::Status => with_workspace(connection, status),
+            Self::Workspace { agent, command } => {
+                with_workspace(connection, |api| command.execute(api, &agent))
+            }
             Self::Run {
                 text,
                 conversation_id,
@@ -196,6 +310,9 @@ fn workspace_status(session: &Value, config: &Value) -> Value {
 }
 
 fn is_status_scope(scope: &str) -> bool {
+    if matches!(scope, "agent-workspace:read" | "agent-workspace:propose") {
+        return true;
+    }
     scope.split_once(':').is_some_and(|(name, effect)| {
         !name.is_empty() && is_name(name) && matches!(effect, "read" | "write" | "run")
     })
