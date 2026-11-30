@@ -334,7 +334,10 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
           bindDiscussion(event.receipt.conversation||{id:message.conversation_id});
         if (conversationID && message.conversation_id!==conversationID)return;
         if (pendingNewDiscussion===event.item.id) { pendingNewDiscussion=null; updateSendAvailability(); }
-        if (message?.conversation_id === conversationID) { requestSerial++; messages = [...messages.filter(m=>m.id!==message.id),message]; renderMessages(); }
+        if (message?.conversation_id === conversationID) {
+          requestSerial++; messages = [...messages.filter(m=>m.id!==message.id),message]; renderMessages();
+          if(chatPage&&cursor)void loadMessages(null,{quiet:true});
+        }
         const run = event.receipt.run;
         if (run?.id && !['not_requested','complete'].includes(run.status)) {
           if (!terminalReply(run) && !composer.pendingRuns.some(item=>item.id===run.id)){
@@ -493,7 +496,9 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     ui.list = node('div',undefined,'conversation-messages'); ui.list.dataset.accountMessages = '';
     ui.pending = node('div',undefined,'conversation-messages conversation-pending-messages');
     ui.partials = node('div',undefined,'conversation-partials'); ui.partials.setAttribute('aria-live','polite');
-    ui.tools=node('section',undefined,'conversation-tools');ui.tools.setAttribute('aria-label','Connected service activity');ui.scroller.append(ui.paging,ui.list,ui.pending,ui.partials,ui.tools);
+    ui.tools=node('section',undefined,'conversation-tools');ui.tools.setAttribute('aria-label','Connected service activity');
+    if (chatPage) ui.scroller.append(ui.paging,ui.partials,ui.list,ui.pending);
+    else ui.scroller.append(ui.paging,ui.list,ui.pending,ui.partials,ui.tools);
     const updateMessageMenu = () => {
       const menu = ui.list.querySelector('.conversation-message-menu[open]');
       if(menu)positionMessageMenu(menu);
@@ -669,10 +674,20 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     panel.style.maxHeight=(openBelow?below:above)+'px';
     panel.style.left=(Math.max(left,Math.min(trigger.right,right)-width)-trigger.left)+'px';
   }
-  function renderMessages() {
+  function captureViewport() {
     const scroller=ui.scroller,atBottom=scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<64;
-    const top=scroller.getBoundingClientRect().top,anchor=[...ui.list.children].find(row=>row.dataset.messageId&&row.getBoundingClientRect().bottom>top);
-    const anchorID=anchor?.dataset.messageId,anchorTop=anchor?.getBoundingClientRect().top;
+    if(atBottom)return {atBottom};
+    const top=scroller.getBoundingClientRect().top;
+    const anchor=[...ui.list.children].find(row=>(row.dataset.messageId||row.dataset.toolRun)&&row.getBoundingClientRect().bottom>top);
+    return {anchor, anchorTop:anchor?.getBoundingClientRect().top};
+  }
+  function restoreViewport({atBottom,anchor,anchorTop}) {
+    const scroller=ui.scroller;
+    const retained=anchor?.isConnected?anchor:messageRows.get(anchor?.dataset.messageId)?.row;
+    if(atBottom)scroller.scrollTop=scroller.scrollHeight;
+    else if(retained?.isConnected)scroller.scrollTop+=retained.getBoundingClientRect().top-anchorTop;
+  }
+  function renderMessages(viewport = captureViewport()) {
     const ordered=[];ui.paging.replaceChildren();
     if(nextCursor)ui.paging.append(button('Earlier messages',runAction(()=>loadMessages(nextCursor))));
     if(cursor)ui.paging.append(button('Latest messages',runAction(()=>loadMessages(null))));
@@ -680,13 +695,42 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const pending=pendingDelivery.filter(({ item }) => !visible.has(item.id) || item.error?.code === 'delivery_ack');
     if (stagedMessage && !pending.some(({item})=>item.id===stagedMessage.item.id) && !visible.has(stagedMessage.item.id))
       pending.push(stagedMessage);
-    if(!messages.length && !pending.length)ordered.push(node('p',loading?'Loading conversation…':emptyLabel(),'conversation-empty'));
+    const before = new Map(), after = new Map(), replies = new Map(), replyAnchors = new Map();
+    const userIDs = new Set(messages.filter(message=>message.role==='user').map(message=>message.id));
+    const place = (map, id, row) => {
+      if(!map.has(id))map.set(id,[]);
+      map.get(id).push(row);
+    };
+    if(chatPage){
+      for(const run of citationRuns.values()){
+        if(run.trigger_message_id&&visible.has(run.message_id))replyAnchors.set(run.message_id,run.trigger_message_id);
+      }
+      for(const message of messages){
+        if(message.role!=='assistant')continue;
+        const trigger=replyAnchors.get(message.id)||messageRows.get(message.id)?.trigger;
+        if(trigger)replyAnchors.set(message.id,trigger);
+        if(userIDs.has(trigger))place(replies,trigger,message);
+      }
+      const activity=(tools?.activity()||[]).sort((a,b)=>(a.run.created_at||'').localeCompare(b.run.created_at||''));
+      for(const {run,row} of activity){
+        if(userIDs.has(run.trigger_message_id))place(after,run.trigger_message_id,row);
+        else if(visible.has(run.message_id))place(before,run.message_id,row);
+        else if(!cursor||run.tool_requests.some(item=>['pending','awaiting_approval'].includes(item.status)))ordered.push(row);
+      }
+    }
+    if(!messages.length && !pending.length && !ordered.length)ordered.push(node('p',loading?'Loading conversation…':emptyLabel(),'conversation-empty'));
     selected=new Set([...selected].filter(id=>visible.has(id)));
     for(const id of messageRows.keys())if(!visible.has(id))messageRows.delete(id);
     let previousDay=null,previousMessage=null;
     const retainedDays=chatPage?new Map([...ui.list.querySelectorAll('.chat-date')].map(row=>[row.dataset.day,row])):null;
-    for(const message of messages){
-      const date=chatPage&&message.created_at?new Date(message.created_at):null;
+    const followsTrigger = message => message.role==='assistant'&&userIDs.has(replyAnchors.get(message.id));
+    const displayMessages = chatPage ? messages.filter(message=>!followsTrigger(message))
+      .flatMap(message=>[message,...(replies.get(message.id)||[])]) : messages;
+    let turnDate;
+    for(const message of displayMessages){
+      const timestamp = followsTrigger(message) ? turnDate || message.created_at : message.created_at;
+      if(message.role==='user')turnDate=message.created_at;
+      const date=chatPage&&timestamp?new Date(timestamp):null;
       const day=date&&Number.isFinite(date.valueOf())?dayFormatter.format(date):null;
       if(day&&day!==previousDay){
         const separator=retainedDays.get(day)||node('div',day,'chat-date');retainedDays.delete(day);separator.dataset.day=day;ordered.push(separator);
@@ -697,7 +741,12 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       const run=[...citationRuns.values()].find(item=>item.message_id===message.id);
       const trustedSources=sourcesFor(message,run);
       const signature=JSON.stringify([message,trustedSources]),retained=messageRows.get(message.id);
-      if(retained?.signature===signature){retained.row.classList.toggle('is-continuation',continuation);retained.row.querySelector('input[type="checkbox"]').checked=selected.has(message.id);ordered.push(retained.row);continue;}
+      const statusSlot = chatPage && message.role==='user' ? retained?.statusSlot || node('div',undefined,'chat-turn-status') : null;
+      const appendRow = row => {
+        ordered.push(...(before.get(message.id)||[]),row,...(after.get(message.id)||[]));
+        if(statusSlot)ordered.push(statusSlot);
+      };
+      if(retained?.signature===signature){retained.trigger=replyAnchors.get(message.id);retained.row.classList.toggle('is-continuation',continuation);retained.row.querySelector('input[type="checkbox"]').checked=selected.has(message.id);appendRow(retained.row);continue;}
       const row=node('article',undefined,'message '+(message.role==='assistant'?'assistant':'user'));row.dataset.messageId=message.id;
       if(continuation)row.classList.add('is-continuation');
       const byline=node('div',undefined,'conversation-byline');
@@ -764,8 +813,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         positionMessageMenu(menu);
       };
       menu.append(actions);
-      if(chatPage&&message.role==='user')row.append(node('div',undefined,'chat-turn-status'));
-      ordered.push(row);messageRows.set(message.id,{signature,row});
+      appendRow(row);messageRows.set(message.id,{signature,row,statusSlot,trigger:replyAnchors.get(message.id)});
     }
     // Leave unchanged rows attached: moving an audio element interrupts playback.
     const desired=new Set(ordered);for(const row of [...ui.list.childNodes])if(!desired.has(row))row.remove();
@@ -775,8 +823,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const pendingRows = pending.map(({ row }) => row);
     if (pendingRows.length !== ui.pending.children.length || pendingRows.some((row, index) => ui.pending.children[index] !== row))
       ui.pending.replaceChildren(...pendingRows);
-    if(atBottom)scroller.scrollTop=scroller.scrollHeight;
-    else if(anchorID){const retained=messageRows.get(anchorID)?.row;if(retained?.isConnected)scroller.scrollTop+=retained.getBoundingClientRect().top-anchorTop;}
+    restoreViewport(viewport);
     renderSelection();
     updateJumpToLatest();
     citations.reconcile();
@@ -803,7 +850,8 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const owner=bound,token=epoch,serial=++requestSerial;loading++;if(!quiet)announce('Loading conversation…');
     try{const params=new URLSearchParams({conversation_id:conversationID,limit:'50'});if(pageCursor)params.set('cursor',pageCursor);const result=await call('/messages?'+params,{},owner,token);if(!current(owner,token)||serial!==requestSerial)return;
       if(result.conversation_id&&result.conversation_id!==conversationID)throw problem('conversation_scope','The service returned a different conversation. Try again.');
-      tools?.replace(result.runs||[]);citationRuns.clear();for(const run of result.runs||[])citationRuns.set(run.id,run);messages=(result.messages||[]).slice(-50);cursor=pageCursor;nextCursor=result.next_cursor||null;renderMessages();if(!quiet)announce('');
+      const viewport=captureViewport();
+      tools?.replace(result.runs||[]);citationRuns.clear();for(const run of result.runs||[])citationRuns.set(run.id,run);messages=(result.messages||[]).slice(-50);cursor=pageCursor;nextCursor=result.next_cursor||null;renderMessages(viewport);if(!quiet)announce('');
       const pageRuns=result.runs||[];
       for(const run of pageRuns)retireRun(run.retry_of);
       for(const run of pageRuns){
@@ -852,9 +900,10 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     return row;
   }
   function bindTools(){
+    tools?.dispose();
     const owner=bound,token=epoch,conversation=conversationID;
     const valid=()=>current(owner,token)&&conversationID===conversation;
-    tools=createChatTools({root:ui.tools,isCurrent:valid,compactNoteReads:Boolean(contextBar),
+    tools=createChatTools({root:ui.tools,isCurrent:valid,compactNoteReads:Boolean(contextBar),inlineActivity:chatPage,
       request:async(path,options)=>{const result=await call(path,options,owner,token);if(result.run?.conversation_id&&result.run.conversation_id!==conversation)throw problem('conversation_scope','This tool decision belongs to a different conversation.');return result;},
       getDecisionKey:async(run,item,approved)=>{
         if(!valid())throw problem('conversation_identity','The account changed. Reopen this tool request.');
@@ -869,6 +918,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       onOriginal:async source=>{if(valid())await onOriginal({...source,identity:copy(owner)});},
       onRun:async run=>{
         if(!valid())return;
+        if(chatPage){citationRuns.set(run.id,run);renderMessages();}
         if(['complete','failed','cancelled'].includes(run.status)){
           clearTimeout(runTimers.get(run.id));runTimers.delete(run.id);if(run.status==='complete')runs.delete(run.id);else runs.set(run.id,run);renderPartials();
           composer.pendingRuns=composer.pendingRuns.filter(item=>item.id!==run.id);await saveDraft();if(valid())await loadMessages(cursor);
@@ -912,7 +962,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const focusedRun=focusedControl?.closest('[data-run-id]')?.dataset.runId;
     const focusedAction=focusedControl?.dataset.runAction;
     let nextFocus,announcement;
-    const scroller=ui.scroller,atBottom=scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<64;
+    const viewport=chatPage?captureViewport():null;
     updateReplyAvailability();ui.partials.replaceChildren();
     if(chatPage)for(const slot of ui.list.querySelectorAll('.chat-turn-status:not(:empty)'))slot.replaceChildren();
     const visibleRuns=[...runs.values()].filter(run=>!run.conversation_id||run.conversation_id===conversationID);
@@ -922,7 +972,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       if (continuousChat() && !terminalReply(run) && run!==currentReply) continue;
       const completed=citationRuns.get(run.id);
       if(completed?.status==='complete'&&messages.some(message=>message.role==='assistant'&&message.id===completed.message_id))continue;
-      const slot=chatPage&&messageRows.get(run.trigger_message_id)?.row.querySelector('.chat-turn-status');
+      const slot=chatPage&&messageRows.get(run.trigger_message_id)?.statusSlot;
       const row=node('article',undefined,'message assistant partial-reply');row.dataset.runId=run.id;
       const retrying=activeRunActions.has(run.id)&&terminalReply(run);
       const label={failed:'Reply interrupted. Your message is saved.',awaiting_approval:'Waiting for explicit tool approval',waiting_for_agent:'Waiting for the Agent',cancelled:'Reply cancelled'}[run.status]||'Reply in progress';
@@ -957,13 +1007,16 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     }
     for(const id of announcedRunStatuses.keys())if(!runs.has(id))announcedRunStatuses.delete(id);
     if(announcement)ui.runAnnouncement.replaceChildren(node('span',announcement));
-    if(chatPage&&atBottom)scroller.scrollTop=scroller.scrollHeight;
+    if(viewport)restoreViewport(viewport);
     updateJumpToLatest();
     nextFocus?.focus({preventScroll:true});citations.reconcile();
   }
   function rememberRunUpdate(run){
-    if(citationRuns.get(run.id)?.status==='complete'&&run.status!=='complete')return false;
-    tools?.update(run);citationRuns.set(run.id,run);
+    const previous=citationRuns.get(run.id);
+    if(previous?.status==='complete'&&run.status!=='complete')return false;
+    const viewport=chatPage?captureViewport():null;
+    const changed=tools?.update(run);citationRuns.set(run.id,run);
+    if(chatPage&&(changed||run.trigger_message_id!==previous?.trigger_message_id||run.message_id!==previous?.message_id))renderMessages(viewport);
     return true;
   }
   function watchRun(initial){

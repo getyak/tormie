@@ -1,3 +1,5 @@
+import { icon } from './desktop-icons.mjs';
+
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export function emailReview(value) {
@@ -13,15 +15,62 @@ function resultSources(value) {
  return [...new Map(sources.map(ref=>[ref.record_id+':'+ref.version+':'+ref.quote,ref])).values()];
 }
 
+const noteTools = {
+  tormie_notes_search: ['search notes', 'Searched notes', 'search'],
+  tormie_notes_read: ['read notes', 'Read notes', 'book'],
+  tormie_notes_list: ['browse notes', 'Browsed notes', 'records'],
+  tormie_notes_on_date: ['find notes by date', 'Looked up notes by date', 'search'],
+  tormie_notes_stats: ['count notes', 'Counted notes', 'hash'],
+  tormie_notes_related: ['find related notes', 'Looked up related notes', 'link'],
+  tormie_context_build: ['gather note context', 'Gathered note context', 'book']
+};
+
+function toolTrace(item, { pending, mail, argumentsMarkup, actions, sources, error }) {
+  const result = item.result?.structuredContent?.data ?? item.result?.structuredContent ?? item.result;
+  const failed = item.status === 'failed' || (item.status === 'complete' && Boolean(item.error || item.result?.isError || result?.error));
+  const complete = item.status === 'complete' && !failed;
+  const active = ['waiting_for_agent', 'approved', 'running', 'dispatching'].includes(item.status);
+  const [action, past, symbol] = item.connection_id === 'tormie_cards' && Object.hasOwn(noteTools, item.tool)
+    ? noteTools[item.tool]
+    : [String(item.tool || 'tool').replace(/[_-]+/g, ' '), null, mail ? 'file' : 'code'];
+  const actionTitle = action.charAt(0).toUpperCase() + action.slice(1);
+  const title = mail && pending ? 'Review email' : past
+    ? failed ? 'Couldn’t ' + action : complete ? past : actionTitle
+    : actionTitle;
+  const state = pending ? 'approval' : failed ? 'error' : complete ? 'complete' : active ? 'active' : item.status;
+  const matches = item.connection_id === 'tormie_cards' && item.tool === 'tormie_notes_search' && Array.isArray(result?.items)
+    ? result.items.length : null;
+  const labels = { approval: 'Approval needed', error: past ? '' : 'Failed', complete: past ? '' : 'Completed',
+    active: { waiting_for_agent: 'Waiting for Agent', approved: 'Allowed', running: 'Running', dispatching: 'Running' }[item.status],
+    cancelled: 'Cancelled', denied: 'Declined', uncertain: 'Outcome unconfirmed' };
+  const partialResults = result?.next_cursor || result?.truncated || result?.coverage?.exhaustive === false;
+  const caption = complete && matches !== null
+    ? partialResults ? matches + ' returned' : matches === 1 ? '1 match' : matches + ' matches'
+    : labels[state] ?? 'Status unavailable';
+  const identity = '<span class="chat-trace-icon">' + icon(failed || state === 'uncertain' ? 'warning' : symbol, 15) +
+    '</span><span class="chat-trace-title">' + esc(title) + '</span>' +
+    (caption ? '<span class="chat-trace-status" role="status">' + esc(caption) + '</span>' : '');
+  const service = '<p class="chat-trace-service">' + esc(item.service) + (past || mail ? ' · ' + esc(item.tool) : '') + '</p>';
+  if (pending) return '<header class="chat-trace-heading" data-state="approval">' + identity + '</header>' +
+    '<div class="chat-trace-body">' + argumentsMarkup + actions + error + '</div>';
+
+  const rawResult = item.result === undefined ? '' : '<details class="chat-tool-result"><summary>Raw result</summary><pre tabindex="0">' +
+    esc(JSON.stringify(item.result, null, 2)) + '</pre></details>';
+  return '<details class="chat-trace-disclosure" data-state="' + esc(state) + '"><summary class="chat-trace-heading">' +
+    identity + '<span class="chat-trace-chevron">' + icon('right', 13) + '</span></summary><div class="chat-trace-body">' +
+    service + (state === 'uncertain' ? '<p>Check the connected service before trying again.</p>' : '') +
+    error + sources + argumentsMarkup + rawResult + '</div></details>';
+}
+
 // External events are separate from messages and record sources. No secrets or
 // draft data are added to a decision; the service retains the frozen arguments.
-export function createChatTools({ root, request, isCurrent, onRun = () => {}, getDecisionKey, onOriginal, onChange, compactNoteReads = false }) {
+export function createChatTools({ root, request, isCurrent, onRun = () => {}, getDecisionKey, onOriginal, onChange, compactNoteReads = false, inlineActivity = false }) {
   const noteActivity = root.ownerDocument.createElement('details');
   noteActivity.className = 'chat-note-activity';
   const noteSummary = root.ownerDocument.createElement('summary');
   noteSummary.textContent = 'Note activity';
   noteActivity.append(noteSummary);
-  const runs = new Map(), keys = new Map(), busy = new Set(), errors = new Map(), decisions = new Map();
+  const runs = new Map(), sections = new Map(), keys = new Map(), busy = new Set(), errors = new Map(), decisions = new Map();
   let disposed = false;
   const labels = { waiting_for_agent:'Waiting for delegated Agent…', pending: 'Permission needed', awaiting_approval: 'Permission needed', dispatching: 'Running on connected service…', approved: 'Allowed · waiting for service', running: 'Running on connected service…', complete: 'External result', cancelled: 'Cancelled · no further tool will run', denied: 'Declined · no tool was run', failed: 'Tool failed', uncertain: 'Outcome unconfirmed · check the external service before trying again' };
   async function decide(id, approved) {
@@ -46,38 +95,64 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
   function render(authoritative = false) {
     if (disposed || !isCurrent()) return;
     if(onChange)onChange([...runs.values()].map(run=>({...run,tool_requests:(run.tool_requests||[]).filter(item=>item.tool!=='gmail_send_message')})),{busy,errors,decisions},authoritative);
-    const ids = new Set();
-    const cards = new Map([...root.children, ...noteActivity.children].filter(node => node.dataset.chatTool).map(node => [node.dataset.chatTool, node]));
+    const ids = new Set(), usedSections = new Set();
+    const parents = inlineActivity ? [...sections.values()] : [root, noteActivity];
+    const cards = new Map(parents.flatMap(parent => [...parent.children]).filter(node => node.dataset.chatTool).map(node => [node.dataset.chatTool, node]));
+    let changed = false;
     let hasNoteActivity = false;
     for (const run of runs.values()) for (const item of run.tool_requests || []) {
       if(onChange && item.tool!=='gmail_send_message')continue;
       const id = run.id + ':' + item.id; ids.add(id);const sources=resultSources(item.result);
       const mail=item.tool==='gmail_send_message',preview=mail&&/^[a-f0-9]{64}$/.test(item.review_digest)?emailReview(item.review):null,pending=['pending','awaiting_approval'].includes(item.status);
-      const quietRead = compactNoteReads && item.connection_id === 'tormie_cards' && item.status === 'complete' &&
+      const quietRead = !inlineActivity && compactNoteReads && item.connection_id === 'tormie_cards' && item.status === 'complete' &&
         ['tormie_notes_search', 'tormie_notes_read'].includes(item.tool) && item.result !== undefined &&
         !item.error && !item.result?.error && !item.result?.isError && !errors.has(id);
-      const parent = quietRead ? noteActivity : root;
+      let parent = quietRead ? noteActivity : root;
+      if (inlineActivity) {
+        usedSections.add(run.id);
+        if (!sections.has(run.id)) {
+          const section = root.ownerDocument.createElement('div');
+          section.className = 'conversation-turn-tools';
+          section.dataset.toolRun = run.id;
+          sections.set(run.id, section);
+        }
+        parent = sections.get(run.id);
+      }
       if (quietRead) hasNoteActivity = true;
       let card = cards.get(id);
-      if (!card) { card = root.ownerDocument.createElement('article'); card.className = 'chat-tool-event'; card.dataset.chatTool = id; }
+      if (!card) { card = root.ownerDocument.createElement('article'); card.className = inlineActivity ? 'chat-tool-trace' : 'chat-tool-event'; card.dataset.chatTool = id; }
       const resultOpen = card.parentElement === parent ? card.querySelector('.chat-tool-result')?.open : undefined;
       if (card.parentElement !== parent) parent.append(card);
-      const argumentsMarkup=mail?(preview||'<p class="inline-error">The email preview is unavailable. Refresh this request before sending.</p>'):`<details class="chat-tool-arguments" ${pending ? 'open' : ''}><summary>Arguments</summary><pre>${esc(JSON.stringify(item.arguments, null, 2))}</pre></details>`;
-      const resultMarkup = item.result === undefined ? '' : `<details${quietRead ? '' : ' open'} class="chat-tool-result"><summary>Result from ${esc(item.service)}</summary><pre>${esc(JSON.stringify(item.result, null, 2))}</pre></details>`;
-      const markup = `<p class="chat-tool-eyebrow">Connected service · ${esc(item.service)}</p><h3>${esc(mail?'Review email':item.tool)}</h3><p class="chat-tool-state" role="status">${esc(labels[item.status] || 'Status unavailable')}</p>${argumentsMarkup}${pending ? `<p>${mail?'Send this exact email once. Changing its content requires a new review.':`Send these exact arguments to ${esc(item.service)} and run this tool once.`}</p><div class="chat-tool-actions">${!mail||preview?`<button type="button" class="solid-button" data-decision="allow" ${busy.has(id) ? 'disabled' : ''}>${mail?'Send email':'Allow once'}</button>`:''}<button type="button" class="quiet-button" data-decision="decline" ${busy.has(id) ? 'disabled' : ''}>${mail?'Cancel send':'Decline'}</button></div>` : ''}${resultMarkup}${onOriginal&&sources.length?`<div class="chat-tool-sources" aria-label="Tool result sources">${sources.map((source,index)=>`<button type="button" class="quiet-button" data-tool-source="${index}">Inspect source · version ${source.version}</button>`).join('')}</div>`:''}${item.error ? `<p class="inline-error">${esc(typeof item.error === 'string' ? item.error : item.error.message || 'The service could not confirm this tool result.')}</p>` : ''}${errors.has(id) ? `<p class="inline-error" role="alert">${esc(errors.get(id))}</p>` : ''}`;
+      const argumentsMarkup=mail?(preview||'<p class="inline-error">The email preview is unavailable. Refresh this request before sending.</p>'):`<details class="chat-tool-arguments" ${pending ? 'open' : ''}><summary>${inlineActivity?'Exact arguments':'Arguments'}</summary><pre${inlineActivity?' tabindex="0"':''}>${esc(JSON.stringify(item.arguments, null, 2))}</pre></details>`;
+      const resultMarkup = inlineActivity || item.result === undefined ? '' : `<details${quietRead ? '' : ' open'} class="chat-tool-result"><summary>Result from ${esc(item.service)}</summary><pre>${esc(JSON.stringify(item.result, null, 2))}</pre></details>`;
+      const actions = pending ? `<p>${mail?'Send this exact email once. Changing its content requires a new review.':`Send these exact arguments to ${esc(item.service)} and run this tool once.`}</p><div class="chat-tool-actions">${!mail||preview?`<button type="button" class="solid-button" data-decision="allow" ${busy.has(id) ? 'disabled' : ''}>${mail?'Send email':'Allow once'}</button>`:''}<button type="button" class="quiet-button" data-decision="decline" ${busy.has(id) ? 'disabled' : ''}>${mail?'Cancel send':'Decline'}</button></div>` : '';
+      const sourceMarkup = onOriginal&&sources.length?`<div class="chat-tool-sources" aria-label="Tool result sources">${sources.map((source,index)=>`<button type="button" class="quiet-button" data-tool-source="${index}">Inspect source · version ${source.version}</button>`).join('')}</div>`:'';
+      const error = (item.error ? `<p class="inline-error">${esc(typeof item.error === 'string' ? item.error : item.error.message || 'The service could not confirm this tool result.')}</p>` : '') +
+        (errors.has(id) ? `<p class="inline-error" role="alert">${esc(errors.get(id))}</p>` : '');
+      const markup = inlineActivity ? toolTrace(item, { pending, mail, argumentsMarkup, actions, sources: sourceMarkup, error }) :
+        `<p class="chat-tool-eyebrow">Connected service · ${esc(item.service)}</p><h3>${esc(mail?'Review email':item.tool)}</h3><p class="chat-tool-state" role="status">${esc(labels[item.status] || 'Status unavailable')}</p>${argumentsMarkup}${actions}${resultMarkup}${sourceMarkup}${error}`;
       if (card._markup === markup && card._reviewDigest === item.review_digest) continue;
+      changed = true;
       card._reviewDigest = item.review_digest;
       const opened = card.querySelector('.chat-tool-arguments')?.open;
+      const traceOpen = card.querySelector('.chat-trace-disclosure')?.open;
+      const summaryControls = ['.chat-trace-disclosure>summary','.chat-tool-arguments>summary','.chat-tool-result>summary'];
+      const active = root.ownerDocument.activeElement;
+      const focusedSummary = card.contains(active) && summaryControls.find(selector=>active.matches(selector));
       card.innerHTML = markup; card._markup = markup;
+      if (traceOpen !== undefined && card.querySelector('.chat-trace-disclosure')) card.querySelector('.chat-trace-disclosure').open = traceOpen;
       if (opened !== undefined && card.querySelector('.chat-tool-arguments')) card.querySelector('.chat-tool-arguments').open = opened;
       if (resultOpen !== undefined && card.querySelector('.chat-tool-result')) card.querySelector('.chat-tool-result').open = resultOpen;
+      if (focusedSummary) card.querySelector(focusedSummary)?.focus({preventScroll:true});
       card.querySelectorAll('[data-decision]').forEach(button => button.onclick = () => decide(id, button.dataset.decision === 'allow'));
       card.querySelectorAll('[data-tool-source]').forEach(button=>button.onclick=async()=>{if(disposed||!isCurrent())return;try{await onOriginal(structuredClone(sources[Number(button.dataset.toolSource)]));}catch(error){if(!disposed&&isCurrent()){errors.set(id,error.message||'The source did not open.');render();}}});
     }
-    for (const [id, card] of cards) if (!ids.has(id)) card.remove();
+    for (const [id, card] of cards) if (!ids.has(id)) { card.remove(); changed = true; }
+    for (const [id, section] of sections) if (!usedSections.has(id)) { section.remove(); sections.delete(id); }
     if (hasNoteActivity && noteActivity.parentElement !== root) root.append(noteActivity);
     if (!hasNoteActivity) { noteActivity.remove(); noteActivity.open = false; }
     if (ids.size && root.previousElementSibling?.querySelector('.companion-empty')) root.previousElementSibling.querySelector('.companion-empty').hidden = true;
+    return changed;
   }
   function accept(run) {
     const prior=runs.get(run.id);const previous=new Map((prior?.tool_requests||[]).map(item=>[item.id,item]));
@@ -87,8 +162,9 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
   }
   return {
     decide,
-    update(run) { if (run?.id) { accept(run); render(); } },
+    update(run) { if (run?.id) { accept(run); return render(); } },
     replace(values) {const keep=new Set();for (const run of values || []) if (run.id){keep.add(run.id);accept(run);}for(const id of runs.keys())if(!keep.has(id))runs.delete(id);render(true);},
-    dispose() { disposed = true; runs.clear(); keys.clear(); errors.clear(); decisions.clear(); root.replaceChildren(); }
+    activity() { return [...sections].map(([id, row]) => ({ run: runs.get(id), row })); },
+    dispose() { disposed = true; runs.clear(); keys.clear(); errors.clear(); decisions.clear(); for (const section of sections.values()) section.remove(); sections.clear(); root.replaceChildren(); }
   };
 }

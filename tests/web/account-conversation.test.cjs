@@ -214,7 +214,7 @@ async function fixture(t) {
     };
     window.drafts=new WorkspaceDrafts({getIdentity:()=>identity});
     window.delivery=WorkspaceDelivery({drafts,request,getIdentity:()=>identity,onChange:e=>events.push(e)});
-    window.makeChat=()=>{window.chat=createAccountConversation({root:document.querySelector('#chat'),drafts,request,getIdentity:()=>identity,sharing:{shareMessages:(messages,selected)=>shared.push({messages,selected:[...selected]}),exportFile:window.exportOriginal},onOriginal:(...args)=>originals.push(args),onInspect:window.inspectResult,capabilities:()=>({ai:window.chatAI!==false,message_reactions:true,typed_replies:true})});return chat;};
+    window.makeChat=(options={})=>{window.chat=createAccountConversation({root:document.querySelector('#chat'),drafts,request,getIdentity:()=>identity,sharing:{shareMessages:(messages,selected)=>shared.push({messages,selected:[...selected]}),exportFile:window.exportOriginal},onOriginal:(...args)=>originals.push(args),onInspect:window.inspectResult,capabilities:()=>({ai:window.chatAI!==false,message_reactions:true,typed_replies:true}),...options});return chat;};
     window.media=()=>({id:crypto.randomUUID(),key:crypto.randomUUID(),filename:'Synthetic original.wav',mime:'audio/wav',blob:new Blob([new Uint8Array([0,255,17,30])],{type:'audio/wav'}),transcript:null});
   });
   await setup();return{page,setup};
@@ -492,6 +492,96 @@ test('a saved reply replaces its partial while the run endpoint catches up', asy
   await page.waitForFunction(() => calls.filter(call => call.path.startsWith('/runs/')).length > previousPolls + 1);
   assert.equal(await answer.count(), 1);
   assert.equal(await page.locator('.partial-reply').count(), 0);
+});
+
+test('desktop tool activity and a late reply stay with their earlier turn when sending a follow-up', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    const first = { id: crypto.randomUUID(), role: 'user', text: 'Find my synthetic notes' };
+    const answer = { id: ids.message, role: 'assistant', text: 'Here are the matching notes.' };
+    const followUp = { id: crypto.randomUUID(), role: 'user', text: 'Which one should I read first?' };
+    syntheticMessages = [first, followUp, answer];
+    window.syntheticRuns = [{
+      id: ids.run, kind: 'conversation', status: 'complete', trigger_message_id: first.id, message_id: answer.id,
+      tool_requests: [{
+        id: crypto.randomUUID(), connection_id: 'tormie_cards', service: 'Tormie cards', tool: 'tormie_notes_search',
+        status: 'complete', arguments: { query: 'synthetic notes' },
+        result: { items: [{ preview: 'Synthetic raw search result' }, { preview: 'Second synthetic result' }] }
+      }]
+    }];
+    document.body.setAttribute('data-chat-page', '');
+    document.querySelector('#chat').style.height = '320px';
+    await makeChat({ chatPage: true }).open();
+  });
+  const card = page.locator('[data-chat-tool]');
+  const order = () => page.locator('[data-account-messages]').evaluate(list =>
+    [...list.querySelectorAll('[data-message-id], [data-chat-tool]')].map(row =>
+      row.matches('[data-chat-tool]') ? 'tool' : row.querySelector('.message-body').textContent.trim()));
+  assert.deepEqual(await order(), ['Find my synthetic notes', 'tool', 'Here are the matching notes.', 'Which one should I read first?'],
+    await page.locator('.conversation-status').textContent());
+  assert.match(await card.innerText(), /Searched notes/);
+  assert.match(await card.innerText(), /2 matches/);
+  assert.equal(await card.getByText('Synthetic raw search result', { exact: false }).isVisible(), false);
+  await card.locator('summary').first().click();
+  await card.getByText('Raw result', { exact: true }).click();
+  assert.equal(await card.getByText('Synthetic raw search result', { exact: false }).isVisible(), true);
+  await page.evaluate(() => chat.refresh());
+  assert.equal(await card.getByText('Synthetic raw search result', { exact: false }).isVisible(), true);
+  await card.locator('summary').first().click();
+
+  await page.evaluate(() => {
+    syntheticRuns[0].tool_requests[0].status = 'failed';
+    syntheticRuns[0].tool_requests[0].error = 'Synthetic connection failed';
+    delete syntheticRuns[0].tool_requests[0].result;
+    return chat.refresh();
+  });
+  assert.match(await card.innerText(), /Couldn’t search notes/);
+  const input = page.getByRole('textbox', { name: 'Message' });
+  const scroller = page.locator('.message-scroller');
+  await scroller.evaluate(element => { element.scrollTop = 0; });
+  await input.fill('One more question at the bottom');
+  await input.press('Enter');
+  await page.getByText('One more question at the bottom', { exact: true }).waitFor();
+  assert.equal(await card.evaluate(tool => Boolean(tool.compareDocumentPosition(
+    [...document.querySelectorAll('.message.user')].find(row => row.textContent.includes('One more question at the bottom'))
+  ) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
+  assert.equal(await scroller.evaluate(element => element.scrollTop > 0 &&
+    element.scrollHeight - element.clientHeight - element.scrollTop < 2), true);
+  await page.evaluate(() => { syntheticRuns = []; return chat.refresh(); });
+  assert.deepEqual(await order(), ['Find my synthetic notes', 'Here are the matching notes.', 'Which one should I read first?']);
+});
+
+test('desktop tool approval shows the exact arguments at its turn before allowing the call', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    const trigger = crypto.randomUUID();
+    syntheticMessages = [{ id: trigger, role: 'user', text: 'Create an event' }];
+    const tool = {
+      id: crypto.randomUUID(), tool: 'create_event', service: 'Synthetic calendar',
+      arguments: { title: 'Exact event title' }, status: 'awaiting_approval'
+    };
+    const run = { id: ids.run, trigger_message_id: trigger, status: 'awaiting_approval', tool_requests: [tool] };
+    window.syntheticRuns = [run];
+    window.approvalRequests = [];
+    await makeChat({ chatPage: true, request: (path, options) => {
+      if (path.endsWith('/decision')) {
+        approvalRequests.push(options.body);
+        tool.status = 'complete';
+        tool.result = { text: 'Event created' };
+        run.status = 'complete';
+        return { run };
+      }
+      return path.startsWith('/runs/') ? { run } : request(path, options);
+    }}).open();
+  });
+  const activity = page.locator('[data-account-messages] [data-chat-tool]');
+  assert.equal(await activity.getByText('Approval needed', { exact: true }).isVisible(), true);
+  assert.match(await activity.innerText(), /Exact event title/);
+  assert.deepEqual(await page.evaluate(() => approvalRequests), []);
+  await activity.getByRole('button', { name: 'Allow once' }).click();
+  await activity.getByText('Completed', { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => approvalRequests), [{ approved: true }]);
+  assert.equal(await activity.getByText('Event created', { exact: false }).isVisible(), false);
 });
 
 test('separate Notes and Conversation delivery instances retain concurrent obligations without overwriting',async t=>{
