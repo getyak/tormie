@@ -55,7 +55,7 @@ struct ChatToolCard:View {
   } else if let saved=request.savedNote {
    Text("Saved to Notes").font(.headline)
    Button("Open saved note") {showSavedNote=true}
-    .sheet(isPresented:$showSavedNote) {LiveSourceSheet(store:store,source:saved,referencedAssets:[])}
+    .sheet(isPresented:$showSavedNote) {LiveSourceSheet(store:store,source:saved,referencedAssets:[],presentedFromChat:true)}
   } else {
    Text(request.status=="denied" ? "Note cancelled" : request.statusLabel).font(.headline)
   }

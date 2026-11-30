@@ -741,6 +741,7 @@ struct LiveSourceSheet: View {
   @Bindable var store: WorkspaceStore
   let source: SourceReference
   var referencedAssets: [ServiceAsset] = []
+  var presentedFromChat = false
   @Environment(\.dismiss) private var dismiss
   @State private var original: ServiceRecord?
   @State private var citedVersion: RecordVersion?
@@ -794,7 +795,12 @@ struct LiveSourceSheet: View {
         }.padding(24)
       }.navigationTitle("Source").navigationBarTitleDisplayMode(.inline).toolbar {
         ToolbarItem(placement: .topBarTrailing) {
-          Button("Done", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
+          if presentedFromChat {
+            Button("Back to chat") { dismiss() }
+              .accessibilityIdentifier("source-return-to-chat")
+          } else {
+            Button("Done", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
+          }
         }
       }
     }.tint(.primary)
