@@ -301,6 +301,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  let draftLookup=null,recoveryOpen=null,draftMarkup='';
  const positions=new Map();
  let outboxRecords=new Map(),newNoteID=null,viewNewNoteID=null,newCapture=null;
+ const checkingSync=new Set();
  const saveStatus=root.querySelector('[data-note-saved-status]');
  const viewNewNote=root.querySelector('[data-view-new-note]');
  let renderedScope=null,searchOrigin=null,loadingTimer,showInitialLoading=false;
@@ -572,14 +573,14 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
 
  function noteMarkup(note,editing,hasDraft){
   const stamp=note.captured_at||note.created_at,id=esc(note.id),outbox=note.version===0;
-  const syncLabel=note.pendingFailure?'Saved on this device · sync needs attention':'Saved on this device · syncing';
+  const syncLabel=note.pendingFailure?'Sync needs attention':'On this device';
   const badges=(pins[note.id]?'<span class="record-pinned">Pinned</span>':'')+
    (note.pendingSync?'<span class="record-sync">'+esc(syncLabel)+'</span>':'')+placeMarkup(note);
   const actions=outbox?'':desktopInsightButton(note.id)+desktopShareButton(note.id)+
    `<button type="button" class="icon-button" data-desktop-menu="${id}" data-card-menu="${id}" aria-label="Note actions" title="Note actions">${icon('more',16)}</button>`;
   const pendingMedia=note.pendingAttachments?`<p>${note.pendingAttachments} ${note.pendingAttachments===1?'attachment':'attachments'} saved on this device</p>`:'';
   const content=editing?inline.markup(note.id)+`<div class="record-media desktop-edit-originals" aria-label="Saved attachments">${mediaMarkup(note,true)}</div>`:
-   `<div class="record-body note-markdown">${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${pendingMedia}${voiceRecordMarkup(note)}<div class="record-media">${readingMediaMarkup(note)}</div></div>
+   `<div class="record-body note-markdown">${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}<div class="record-media">${readingMediaMarkup(note)}</div></div>
     ${hasDraft?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">Resume edit</button>':''}${libraryMarkup(note)}${workMarkup(note)}`;
   const canSwipe = !editing && !note.pendingSync && Number.isSafeInteger(note.version) && note.version > 0
    && host.capabilities?.()?.focused_card_discussions === true;
@@ -620,7 +621,10 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   for(const note of host.pendingRecords?.()||[])localRecords.set(note.id,note);for(const note of state.records)localRecords.delete(note.id);
   inline.beforeRender();
   const local=new Map([...localRecords,...outboxRecords]);
-  for(const saved of state.records)local.delete(saved.id);
+  for(const saved of state.records){
+   local.delete(saved.id);
+   outboxRecords.delete(saved.id);
+  }
   const showPending=isUnfilteredDesktopScope(state)&&(state.sort==='newest'||state.pages&&!state.hasMore);
   const pending=showPending?[...local.values()]:[];
   const records=[...pending,...state.records].sort((a,b)=>
@@ -633,7 +637,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    :'<p class="no-records">'+esc(emptyTag||(!isUnfilteredDesktopScope(state)?'No matching notes.':'A place for your first note.'))+'</p>';
   reconcileVoiceDOM(list,records.map(note=>noteMarkup(note,editing(note.id),drafts.has(note.id))).join('')||emptyMarkup);
   renderDrafts(drafts);
-  voices.sync(list,state.records);inline.attach();
+  voices.sync(list,records);inline.attach();
   if(showAtTop)scroller.scrollTop=0;
   else restoreReadingPosition(restore);
   updateSearchContext(state);
@@ -889,6 +893,22 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   }
   await feed.refresh({background:true,afterCurrent:true});
  }
+ async function confirmDeviceAudio(note){
+  if(checkingSync.has(note.id))return;
+  checkingSync.add(note.id);
+  const stillPending=()=>current()&&outboxRecords.get(note.id)===note;
+  try{
+   const {record}=await host.request('/records/'+encodeURIComponent(note.id));
+   if(stillPending()&&record?.id===note.id&&Number.isInteger(record.version)&&record.version>0)await saved(record);
+  }catch(error){
+   if(stillPending()&&[404,410].includes(error.status)){
+    outboxRecords.delete(note.id);
+    localRecords.delete(note.id);
+    if(newCapture?.id===note.id){newCapture=null;newNoteID=null;viewNewNoteID=null;}
+    render();
+   }
+  }finally{checkingSync.delete(note.id);}
+ }
  const ready=Promise.all([
   feed.open(),
   (async()=>{
@@ -911,9 +931,18 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   pending(records){
    if(!current())return;
    const next=new Map(records.map(note=>[note.id,note]));
+   // Keep playback attached while resolving a save drained by another window.
+   const confirming=[];
+   for(const [id,note] of new Map([...localRecords,...outboxRecords])){
+    if(!next.has(id)&&!feed.record(id)&&note.assets?.some(asset=>asset.localAudio)){
+     next.set(id,note);
+     confirming.push(note);
+    }
+   }
    for(const [id,note] of localRecords)if(note.version===0&&(!next.has(id)||next.get(id).pendingFailure))localRecords.delete(id);
    outboxRecords=next;
    render();
+   for(const note of confirming)void confirmDeviceAudio(note);
   },
   refreshWork,remove(id){
    localRecords.delete(id);outboxRecords.delete(id);
