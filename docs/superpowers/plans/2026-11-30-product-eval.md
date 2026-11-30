@@ -493,3 +493,33 @@ Mac route passed one, and the Python runner passed 12. `npm run check`
 passed. Logs, screenshots, the
 Simulator result bundle and checksums are archived at
 `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-22-20261130`.
+
+## Case 23 implementation
+
+- [x] From native Notes, swipe right on an original, open the prepared
+  reference and verify its exact saved version. Confirm the swipe and the
+  same-day selection dispatch nothing until Send.
+- [x] Freeze the selected device-local day at Send. Exercise the capture
+  timezone across a UTC boundary and distinguish a saved Agent Space from
+  original note content.
+- [x] Supply exact same-day excerpts under the current tool grant before
+  the first model request in both ordinary and DSH modes. Exercise missing
+  permission and plain references, plus turning off implicit reuse for the
+  next turn and explicitly quoting the earlier answer.
+
+The same-day setting is off by default. It applies to a selected note in a
+cloud reply after the sender selects **Include today's notes** and sends.
+The service uses the existing capture-date and exact-read grants and
+limits automatic evidence to six candidates and a fixed byte budget.
+Earlier supplemental evidence stays out of an ordinary follow-up. A
+deliberate quotation rechecks its saved evidence before reuse.
+
+The iPhone 17 Pro Simulator passed the native swipe, exact original,
+default-off control, explicit Send, saved Space and visible cited reply.
+The run used the simulator's Asia/Shanghai capture day, read two allowed
+records, and omitted both a record outside that day and a same-day record
+outside the Agent's grant. The host regression passed 120 checks, the
+Swift host passed 63 and `npm run check` passed. The targeted host and
+pinned DSH proof passed four checks. Logs, screenshots, the simulator
+result and checksums are archived at
+`/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-23-20261130`.

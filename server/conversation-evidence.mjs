@@ -177,6 +177,10 @@ export class ConversationEvidence {
   const inherited=this.agents.contexts.messageEvidence(user,message.id);
   const input=this.store.db.prepare("SELECT input FROM runs WHERE user_id=? AND conversation_id=? AND message_id=? AND status='complete' AND ?='assistant' ORDER BY rowid DESC LIMIT 1").get(user,message.conversation_id,message.id,message.role);
   const run=input?JSON.parse(input.input):{};
+  // Same-day excerpts were admitted for one reviewed draft. A later model
+  // turn may reuse that answer only when the person explicitly quotes it.
+  if(context && context.reply_to_message_id!==message.id && run.tool_state?.requests?.some(request=>
+    request.reference_day_read && request.status==='complete' && request.result?.items?.length))return unavailable;
   // Setup links and account connection metadata remain visible originals, but
   // cannot become fresh note/history evidence after their authority changes.
   if(run.tool_state?.setup_receipts?.length||run.tool_state?.turns?.some(turn=>turn.tool_calls?.some(call=>connectionManagementNames.has(call.function?.name))))return unavailable;

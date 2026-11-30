@@ -79,6 +79,7 @@ struct ServiceConfig: Decodable, Sendable {
     var conversationRunRetry: Bool? = nil
     var feedbackQuotation: Bool? = nil
     var noteResearch: Bool? = nil
+    var referenceDayContext: Bool? = nil
   }
   var auth: Auth
   var capabilities: Capabilities
@@ -1035,7 +1036,7 @@ struct ServiceClient: Sendable {
       method: "PUT", body: json(payload), idempotency: id.uuidString)
     return result.message
   }
-  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false, acceptWhileReplying: Bool = false) throws -> Data {
+  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false, acceptWhileReplying: Bool = false, referenceDay: ChatReferenceDay? = nil) throws -> Data {
     let refs = sources.map {
       var value: [String: Any] = ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote]
       if let purpose = $0.purpose { value["purpose"] = purpose }
@@ -1051,6 +1052,9 @@ struct ServiceClient: Sendable {
     if allowReaction { value["allow_reaction"] = true }
     if noteResearch { value["note_research"] = true }
     if requestAI && acceptWhileReplying { value["accept_while_replying"] = true }
+    if requestAI, let referenceDay, sources.contains(where: { $0.purpose != "attachment" }) {
+      value["reference_day"] = ["date": referenceDay.date, "timezone": referenceDay.timezone]
+    }
     return try json(value)
   }
   func send(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, frozenBody: Data? = nil, agentID: String? = nil, conversationID: String? = nil) async throws -> SendResponse {
@@ -1362,8 +1366,9 @@ struct ChatToolRequest:Decodable,Identifiable,Equatable,Sendable {
  var status:String
  var result:MCPJSON?
  var error:MCPJSON?
+ var referenceDayRead:Bool? = nil
  var needsApproval:Bool{["pending","awaiting_approval"].contains(status)}
- enum CodingKeys:String,CodingKey{case id,service,tool,arguments,status,result,error;case connectionID="connectionId"}
+ enum CodingKeys:String,CodingKey{case id,service,tool,arguments,status,result,error,referenceDayRead;case connectionID="connectionId"}
  var statusLabel:String {
   switch status{case "pending","awaiting_approval":"Permission needed";case "approved":"Allowed · waiting for service";case "running","dispatching":"Running on connected service…";case "waiting_for_agent":"Waiting for delegated Agent…";case "complete":"External result";case "cancelled":"Cancelled · no further tool will run";case "denied":"Declined · no tool was run";case "failed":"Tool failed";case "uncertain":"Outcome unconfirmed · check the external service before trying again";default:"Status unavailable"}
  }

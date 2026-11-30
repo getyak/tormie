@@ -99,7 +99,7 @@ const fetchReferenceLink = {
   }
 };
 export function publicToolRequests(input) {
-  return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error, review, evidence_withheld, prepared_call_id }) => ({ id, connection_id, service, tool, arguments: args, status, ...(evidence_withheld?{evidence_withheld:true}:{}), ...(prepared_call_id?{prepared_call_id}:{}), ...(review ? { review, review_digest: emailReviewDigest(review) } : {}), ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
+  return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error, review, evidence_withheld, prepared_call_id, reference_day_read }) => ({ id, connection_id, service, tool, arguments: args, status, ...(evidence_withheld?{evidence_withheld:true}:{}), ...(prepared_call_id?{prepared_call_id}:{}), ...(reference_day_read?{reference_day_read:true}:{}), ...(review ? { review, review_digest: emailReviewDigest(review) } : {}), ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
 }
 function assistantToolTurn(calls, text) {
   const reasoning = calls.reasoning_content;
@@ -267,13 +267,40 @@ export class RunTools {
   contextReserve() {
     return requestInputBytes(this.state.turns, this.dshDefinitions ?? this.definitions());
   }
+  async prefetchReferenceDay(budget,signal) {
+    const {input,row,service,state}=this;
+    if(!input.reference_day || this.readsOnly() || state.turns.length || state.requests.length || budget<12000 || !input.card_tool_grant?.enabled) return;
+    const tools=service.cardTools?.searchTools(row.user_id,input.agent_id,'tormie notes',CARD_TOOL_NAMES.length,input.card_tool_grant)||[];
+    const onDate=tools.find(tool=>tool.name==='tormie_notes_on_date'), read=tools.find(tool=>tool.name==='tormie_notes_read');
+    if(!onDate || !read || ![onDate,read].every(tool=>this.cardToolGranted(tool)))return;
+    const use=async(tool,args)=>{
+      signal.throwIfAborted();
+      if(!service.current(row))return;
+      this.authorize();
+      const call={id:randomUUID(),type:'function',function:{name:tool.function_name,arguments:JSON.stringify(args)}};
+      const request={id:randomUUID(),call_id:call.id,connection_id:CARD_CONNECTION_ID,service:tool.service,
+        tool:tool.name,arguments:args,generation:tool.generation,schema_hash:tool.schema_hash,
+        automatic:true,status:'approved',reference_day_read:true,result_budget:Math.min(3000,Math.floor(budget/12))};
+      const policy=this.policy(request);
+      if(!policy.auto_approved || policy.requires_confirmation)return;
+      state.turns.push(assistantToolTurn([call],''));
+      state.requests.push(request);
+      await this.dispatch(request,signal);
+      if(request.status==='complete')return request.result;
+    };
+    const listed=await use(onDate,{...input.reference_day,field:'captured_at',limit:6});
+    const selected=new Set(input.sources.map(source=>`${source.record_id}:${source.version}`));
+    const requests=(listed?.items||[]).filter(item=>!selected.has(`${item.ref.record_id}:${item.ref.version}`))
+      .map(item=>({...item.ref,length:400}));
+    if(requests.length)await use(read,{requests});
+  }
   prepareDshTools() {
     this.authorize();
     if (this.input.capability_manifest?.mode === 'none') return [];
     const { service, row, input, state } = this;
     const direct = (service.cardTools?.searchTools(row.user_id, input.agent_id, 'tormie notes',
       CARD_TOOL_NAMES.length, input.card_tool_grant) || [])
-      .filter(tool => dshDirectNames.has(tool.name) && this.dshCardGranted(tool));
+      .filter(tool => dshDirectNames.has(tool.name) && this.cardToolGranted(tool));
     for (const tool of direct) {
       this.policy({ ...tool, tool: tool.name });
       if (!state.tools.some(entry => entry.function_name === tool.function_name)) state.tools.push(tool);
@@ -347,7 +374,7 @@ export class RunTools {
       invoke_with: 'tormie_call_tool', inspect_schema_with: 'tormie_call_tool inspect_only=true' } : result;
   }
 
-  dshCardGranted(tool) {
+  cardToolGranted(tool) {
     const manifest = this.input.capability_manifest;
     return !manifest || manifest.connections.some(connection =>
       connection.id === 'tormie-cards' && connection.status === 'connected' &&
@@ -362,7 +389,7 @@ export class RunTools {
       fail(409,'dsh_scope','DSH evaluation requires a fresh tool-enabled conversation turn.');
     const tools=service.cardTools?.searchTools(row.user_id,agent,'tormie cards',CARD_TOOL_NAMES.length,input.card_tool_grant)||[];
     this.dshReads=tools.filter(tool=>{
-      if(!dshReadNames.has(tool.name) || !this.dshCardGranted(tool))return false;
+      if(!dshReadNames.has(tool.name) || !this.cardToolGranted(tool))return false;
       const policy=this.policy({...tool,tool:tool.name});
       return policy.auto_approved && !policy.requires_confirmation;
     });

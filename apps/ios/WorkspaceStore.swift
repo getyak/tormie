@@ -339,6 +339,11 @@ private struct SavedVoiceTextKey: Hashable {
   var reference: SourceReference?
   private var additionalReferences: [SourceReference] = []
   var references: [SourceReference] { (reference.map { [$0] } ?? []) + additionalReferences }
+  var includeTodayWithReference = false
+  var canIncludeTodayWithReference: Bool {
+    config?.capabilities.referenceDayContext == true && !selectedConversationAgentIsMac
+      && selectedConversationCanReply && !references.isEmpty
+  }
   private var feedbackReplyID: String?
   private var selectedFeedbackReplyID: String? {
     guard let id = feedbackReplyID, ChatReplyText.split(messageDraft)?.messageID == id else { return nil }
@@ -2051,7 +2056,8 @@ private struct SavedVoiceTextKey: Hashable {
       text: text, sources: selectedReferences, requestAI: wantsReply && selectedConversationCanReply,
       createdAt: Self.timestamp(), attachments: selectedMedia.isEmpty ? nil : selectedMedia, analyzeImages: shareImages,
       notBefore: undoWindow.map { _ in .distantFuture }, agentID: selectedConversationAgentID, conversationID: selectedConversationID,
-      feedbackReplyID: selectedFeedbackReplyID)
+      feedbackReplyID: selectedFeedbackReplyID,
+      referenceDay: includeTodayWithReference && canIncludeTodayWithReference ? ChatReferenceDay() : nil)
     do {
       guard try await persistChatAdmission(item, generation: stamp) else { return }
     } catch {
@@ -2142,6 +2148,8 @@ private struct SavedVoiceTextKey: Hashable {
     }
     message.text = text; message.wireBody = nil; message.notBefore = nil
     message.requestAI = requestAI
+    message.referenceDay = saved.referenceDay != nil && requestAI && !selectedConversationAgentIsMac
+      && config?.capabilities.referenceDayContext == true ? ChatReferenceDay() : nil
     committingMessages.insert(draft.id)
     state?.pendingMessages.append(message)
     state?.messageDrafts?.removeAll { $0.id == draft.id }
@@ -2680,7 +2688,7 @@ private struct SavedVoiceTextKey: Hashable {
       item.wireBody = try client.messageBody(text: words, sources: sources, requestAI: item.requestAI, id: item.id,
         analyzeImages: item.analyzeImages == true, allowReaction: config?.capabilities.messageReactions == true,
         agentID: item.agentID, conversationID: item.conversationID, replyTo: replyID, noteResearch: item.noteResearch == true,
-        acceptWhileReplying: continuousChatAvailable)
+        acceptWhileReplying: continuousChatAvailable, referenceDay: item.referenceDay)
       try await checkpointChatMessage(item)
     }
     try await checkpointChatMessage(item)
@@ -3188,6 +3196,7 @@ private struct SavedVoiceTextKey: Hashable {
     // A selected original is context, never a fabricated user message or automatic AI call.
   }
   func clearReference() {
+    includeTodayWithReference = false
     reference = nil
     referenceRecordSnapshot = nil
     additionalReferences.removeAll()
@@ -3198,6 +3207,7 @@ private struct SavedVoiceTextKey: Hashable {
       if !additionalReferences.isEmpty { additionalReferences.removeFirst() }
       referenceRecordSnapshot = nil
     } else { additionalReferences.removeAll { $0.citationKey == source.citationKey } }
+    if references.isEmpty { includeTodayWithReference = false }
     referenceSelectionRevision &+= 1
     scheduleChatDraftSave(immediate: true)
   }
@@ -4176,6 +4186,7 @@ private struct SavedVoiceTextKey: Hashable {
     await chatDraftTask?.value
   }
   private func applyChatDraft(_ saved: ChatDraftSnapshot?) {
+    includeTodayWithReference = false
     messageDraft = saved?.text ?? ""
     reference = saved?.reference
     referenceRecordSnapshot = saved?.referenceRecord

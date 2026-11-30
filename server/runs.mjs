@@ -87,7 +87,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, accept_while_replying = false, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, note_research = false, note_research_scope, note_edit_target, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, conversation_id, message_id, accept_while_replying = false, reply_to_message_id, reference_day, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, note_research = false, note_research_scope, note_edit_target, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     let responder=this.agents.resolve(user,agent_id);
@@ -135,6 +135,7 @@ export class RunService {
       if (conversation.id !== message.conversation_id) fail(400, 'conversation_mismatch', 'The message belongs to another conversation.');
       input = { allow_reaction: allow_reaction === true, analyze_images: analyze_images === true, message_id, message_sequence: Number(message.sequence), sources: this.store.validateSources(user, sources.length ? sources : JSON.parse(message.sources)) };
       if (analyze_card_images === true) input.analyze_card_images = true;
+      if (reference_day) input.reference_day = reference_day;
     }
     if(kind==='conversation' && !accept_while_replying)this.agents.assertConversationIdle?.(user,conversation.id);
     if(!history_space_authorized)input.history_space_authorized=false;
@@ -620,7 +621,8 @@ export class RunService {
       anchorMetadata={kind,captured_at,...(Buffer.byteLength(json(tags||[]))<=Math.min(4096,budget/8)
         ? {tags:tags||[]} : {tags_omitted:true})};
     }
-    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, publicNotesFallback:!input.note_research_scope || input.scoped_notes_empty===true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: !scopedAnalysis && input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery, searchEvidence:scopedAnalysis });
+    const referenceDay=input.tool_state?.requests?.some(request=>request.reference_day_read&&request.tool==='tormie_notes_read'&&request.status==='complete') ? input.reference_day : null;
+    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, publicNotesFallback:!input.note_research_scope || input.scoped_notes_empty===true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: !scopedAnalysis && input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery, searchEvidence:scopedAnalysis, referenceDay, referenceDayRequested:!!input.reference_day });
     if(scopedAnalysis){
       if(input.execution_engine==='dsh' && dshContextWireBytes(compiled.messages)>budget)
         fail(413,'context_too_large','The selected Notes search exceeds the current model budget.');
@@ -756,6 +758,7 @@ export class RunService {
       const productionDsh = input.execution_engine === 'dsh';
       if (productionDsh && !this.config.ai.dsh)
         throw failure('dsh_unavailable', 'The configured conversation engine is unavailable. Your original is saved.', true);
+      if(!dsh)await toolRuntime?.prefetchReferenceDay(budget,controller.signal);
       let context;
       if(canPrepareScopedNotes && !dsh && toolRuntime && input.note_research_scope && this.cardTools &&
         ['tormie_notes_list','tormie_notes_read'].every(name=>input.card_tool_grant?.enabled && input.card_tool_grant.tools.includes(name))){

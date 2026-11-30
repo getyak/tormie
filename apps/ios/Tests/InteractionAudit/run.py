@@ -415,6 +415,7 @@ def run(args):
     focused_fixture = len(only) == 1 and only[0] in {
         PRODUCT04_TEST, 'testPRODUCT05CaptureRetriesAreIdempotent', 'testPRODUCT07OfflineLocalSharing',
         'testProduct22CitationsReturnToSameReadingPosition',
+        'testProduct23SwipedReferenceUsesGrantedTodayAndSpaceContext',
     }
     # Every child is registered immediately, before the next operation can fail.
     # ExitStack keeps its log open until cleanup has reaped that exact process.

@@ -84,6 +84,37 @@ function events(content, stop) {
     { headers: { 'content-type': 'text/event-stream' } });
 }
 
+test('PRODUCT-23 DSH sends the exact opt-in same-day evidence on its first model request', {skip:!ready}, async t=>{
+ let note;
+ const bodies=[];
+ const {app,user,request}=await fixture(t,async (_url,{body})=>{
+  bodies.push(JSON.parse(body));
+  return events({type:'text',text:`The same-day source was supplied. [Cited](#tormie-source/${note.id}/1/original_text)`},'end_turn');
+ });
+ const anchor=app.store.createRecord(user,{text:'SYNTHETIC_DSH_SELECTED_ORIGINAL',captured_at:'2026-11-25T12:00:00.000Z'},randomUUID());
+ note=app.store.createRecord(user,{text:'SYNTHETIC_DSH_SAME_DAY_ORIGINAL',captured_at:'2026-11-28T18:00:00.000Z'},randomUUID());
+ const omitted=app.store.createRecord(user,{text:'SYNTHETIC_DSH_NEXT_DAY_ORIGINAL',captured_at:'2026-11-29T17:00:00.000Z'},randomUUID());
+ const conversation_id=app.agents.sharedConversation(user).id;
+ const sent=await request('/messages',{text:'Compare this with the selected capture day.',conversation_id,
+  sources:[{record_id:anchor.id,version:1}],reference_day:{date:'2026-11-29',timezone:'Asia/Shanghai'}});
+ assert.equal(sent.status,201,JSON.stringify(sent.error));
+ let run;
+ const deadline=Date.now()+25000;
+ while(Date.now()<deadline){
+  ({run}=await request('/runs/'+sent.run.id));
+  if(['complete','failed'].includes(run?.status))break;
+  await new Promise(resolve=>setTimeout(resolve,30));
+ }
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(run.metrics.execution_engine,'dsh');
+ assert.equal(run.grounding.state,'verified_sources');
+ assert.equal(bodies.length,1);
+ const envelope=JSON.stringify(bodies[0]);
+ assert.ok(envelope.includes(anchor.text)&&envelope.includes(note.text)&&envelope.includes(note.id));
+ assert.equal(envelope.includes(omitted.text),false);
+ assert.equal(envelope.includes(omitted.id),false);
+});
+
 test('the production DSH route serves Search Ask AI, exact card discussion, sidebar chat and card feedback',
   { skip: !ready }, async t => {
     let expected, failure, calls = 0;

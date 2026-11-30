@@ -445,6 +445,20 @@ struct WorkspaceCache: Sendable {
 }
 // Wire models are defined alongside the service client.
 
+struct ChatReferenceDay: Codable, Equatable, Sendable {
+  let date: String
+  let timezone: String
+  init(at instant: Date = Date(), timeZone: TimeZone = .current) {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.timeZone = timeZone
+    formatter.dateFormat = "yyyy-MM-dd"
+    date = formatter.string(from: instant)
+    timezone = timeZone.identifier
+  }
+}
+
 struct QueuedMessage: Codable, Equatable, Identifiable, Sendable {
   var id = UUID()
   var text: String
@@ -461,6 +475,7 @@ struct QueuedMessage: Codable, Equatable, Identifiable, Sendable {
   var conversationID: String? = nil
   var feedbackReplyID: String? = nil
   var noteResearch: Bool? = nil
+  var referenceDay: ChatReferenceDay? = nil
   func canUndo(at now: Date) -> Bool { notBefore.map { $0 != .distantFuture && now < $0 } == true && wireBody == nil }
 }
 

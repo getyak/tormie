@@ -840,3 +840,74 @@ test('PRODUCT-21 architecture decisions are chronological and each claim opens i
   assert.ok(decisions.filter(other=>other!==decision).every(other=>!original.record.text.includes(other.support)));
  }
 });
+
+for(const [optedIn,granted,description] of [[true,true,'includes permitted local-day originals'],
+ [true,false,'omits all extra notes without a date grant'],[false,true,'leaves a plain selected-card message free of same-day data']]){
+ test(`PRODUCT-23 the first model request ${description}`,async t=>{
+  const permitted=optedIn&&granted;
+  const day={date:'2026-11-29',timezone:'Asia/Shanghai'};
+  const instructions='SYNTHETIC SPACE. Explain uncertainty when comparing proposals.';
+  const observations=[];
+  const f=await fixture(t,{fetchImpl:async(_url,init)=>{
+   const {messages}=JSON.parse(init.body);observations.push(messages);
+   const line=messages.filter(message=>message.role==='tool').map(message=>JSON.parse(message.content))
+    .find(receipt=>receipt.tool==='tormie_notes_read');
+   const exact=line?.result?.items?.[0]?.ref;
+   return say(exact?`${line.result.items[0].text}. [Same day](#tormie-source/${exact.record_id}/${exact.version}/${exact.coordinate})`
+    :'The supplied original is available.');
+  }});
+  const anchor=f.app.store.createRecord(f.owner,{text:'Synthetic exact selected earlier original.',captured_at:'2026-11-25T02:00:00.000Z'},'anchor');
+  const own=f.app.store.createRecord(f.owner,{text:'SYNTHETIC AUTHORIZED LOCAL DAY',captured_at:'2026-11-28T17:00:00.000Z'},'today');
+  const future=f.app.store.createRecord(f.owner,{text:'SYNTHETIC NEXT DAY',captured_at:'2026-11-29T16:00:00.000Z'},'tomorrow');
+  const outside=f.app.store.createRecord(f.owner,{text:'SYNTHETIC UNGRANTED LOCAL DAY',captured_at:'2026-11-29T03:00:00.000Z'},'outside');
+  const space=f.app.agents.spaces.get(f.owner);
+  const saved=f.app.agents.writeSpace(f.owner,{...space,expected_version:space.version,soul:instructions},'mobile-insight-space');
+  const policy='/agents/tormie/card-tools';
+  const {grant}=await f.request(policy);
+  assert.equal((await f.request(policy,{method:'PATCH',body:{enabled:true,expected_generation:grant.generation,
+   tools:granted?['tormie_notes_on_date','tormie_notes_read']:['tormie_notes_read'],
+   scope:{kind:'selected',refs:[own,future].map(note=>({record_id:note.id,version:1}))}}})).status,200);
+  const conversation_id=f.app.agents.sharedConversation(f.owner).id;
+  const body={text:optedIn?'Compare this selected note with my latest ideas.':'Translate only this quoted note.',conversation_id,sources:[{record_id:anchor.id,version:1}]};
+  const invalid=await f.post('/messages',{...body,reference_day:{...day,date:'2026-02-31'}});
+  assert.equal(invalid.status,400);
+  const unselected=await f.post('/messages',{...body,sources:[],reference_day:day});
+  assert.equal(unselected.status,400);
+  const sent=await f.post('/messages',{...body,...(optedIn?{reference_day:day}:{})});
+  assert.equal(sent.status,201,JSON.stringify(sent.error));
+  const run=await f.waitForRun(sent.run.id);
+  assert.equal(run.status,'complete',JSON.stringify(run.error));
+  assert.equal(run.space_version,saved.version);
+  assert.equal(observations.length,1,'the model never needs to request the initial day evidence');
+  const [messages]=observations;
+  assert.ok(messages[0].content.includes(instructions));
+  assert.ok(JSON.stringify(messages).includes(anchor.text));
+  assert.equal(JSON.stringify(messages).includes(own.text),permitted);
+  assert.equal(JSON.stringify(messages).includes(future.text),false);
+  assert.equal(JSON.stringify(messages).includes(outside.text),false);
+  if(!permitted){
+   assert.deepEqual(run.tool_requests,[]);
+   assert.equal(messages[0].content.includes(day.timezone),false);
+   return;
+  }
+  assert.deepEqual(run.tool_requests.map(request=>[request.tool,request.status]),[['tormie_notes_on_date','complete'],['tormie_notes_read','complete']]);
+  assert.deepEqual(run.tool_requests[0].result.resolved_bounds,{field:'captured_at',timezone:day.timezone,
+   gte:'2026-11-28T16:00:00.000Z',lt:'2026-11-29T16:00:00.000Z'});
+  const {messages:history}=await f.request(`/messages?conversation_id=${conversation_id}`);
+  const reply=history.find(message=>message.id===run.message_id);
+  assert.ok(reply.citation_sources.some(source=>source.record_id===own.id && source.quote===own.text));
+  const following=await f.post('/messages',{...body,text:'Translate only this quoted card.'});
+  assert.equal(following.status,201,JSON.stringify(following.error));
+  assert.equal((await f.waitForRun(following.run.id)).status,'complete');
+  assert.equal(observations.length,2);
+  const continued=JSON.stringify(observations.at(-1));
+  assert.ok(continued.includes(anchor.text));
+  assert.equal(continued.includes(own.text),false);
+  assert.equal(continued.includes(own.id),false);
+  const explicit=await f.post('/messages',{...body,text:'Explain this earlier answer.',reply_to_message_id:reply.id});
+  assert.equal(explicit.status,201,JSON.stringify(explicit.error));
+  assert.equal((await f.waitForRun(explicit.run.id)).status,'complete');
+  assert.equal(observations.length,3);
+  assert.ok(JSON.stringify(observations.at(-1)).includes(own.text));
+ });
+}

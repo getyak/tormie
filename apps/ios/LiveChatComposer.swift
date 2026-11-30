@@ -49,6 +49,11 @@ struct LiveMessageComposer: View {
         }.padding(10).background(liveSurface, in: RoundedRectangle(cornerRadius: 16))
       }
       referenceTray
+      if store.canIncludeTodayWithReference {
+        Toggle("Include today's notes", isOn: $store.includeTodayWithReference)
+          .font(.footnote).padding(.horizontal, 8)
+          .accessibilityIdentifier("chat-reference-today")
+      }
 
       mediaTray
 

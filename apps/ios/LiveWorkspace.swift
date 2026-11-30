@@ -1549,7 +1549,7 @@ struct LiveConversation: View {
           conversationRow(row, timeGroup: timeGroups[row.id], replyOwner: replyOwner, proxy: proxy)
         }
         ForEach(store.conversationToolRuns.keys.sorted(), id: \.self) { runID in
-          ForEach(store.conversationToolRuns[runID]?.toolRequests ?? []) { request in
+          ForEach((store.conversationToolRuns[runID]?.toolRequests ?? []).filter { $0.referenceDayRead != true }) { request in
             ChatToolCard(runID: runID, request: request, store: store)
           }
         }

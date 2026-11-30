@@ -1967,6 +1967,74 @@ import XCTest
     snapshot("product22-restored-reading-position")
   }
 
+  func testProduct23SwipedReferenceUsesGrantedTodayAndSpaceContext() async throws {
+    control("product23-reference", [:])
+    launch(requireFirstFixture: false)
+    conversation()
+    let prompt = "Compare this note with notes from today using my saved guidance."
+    let input = app.textFields["Message Tormie"]
+    XCTAssertFalse(app.buttons["Remove unsent reference"].exists)
+    replaceChatDraft(input, with: prompt)
+    records(requireFirstFixture: false)
+    try revealExactReferenceCard("product23-reference")
+    let before = try await referenceStatus()
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.4))
+      .press(forDuration: 0.05,
+        thenDragTo: firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.4)),
+        withVelocity: .slow, thenHoldForDuration: 0.2)
+    waitPage("Conversation", target: input)
+    XCTAssertEqual(input.value as? String, prompt)
+    try assertExactUnsentSource(before)
+    try await assertNoReferenceDispatch(since: before)
+    let includeToday = app.switches["chat-reference-today"]
+    XCTAssertTrue(includeToday.waitForExistence(timeout: 5))
+    XCTAssertEqual(includeToday.value as? String, "0")
+    includeToday.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+    let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: includeToday)
+    XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
+    try await assertNoReferenceDispatch(since: before)
+    snapshot("product23-exact-reference-unsent")
+    let send = app.buttons["message-send"]
+    XCTAssertTrue(send.isHittable && send.isEnabled)
+    send.tap()
+    let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@",
+      "Synthetic mobile insight grounded in the selected note and both authorized same-day originals.")).firstMatch
+    let citation = app.links["Source 2"]
+    if !citation.waitForExistence(timeout: 15) {
+      for _ in 0..<3 where !citation.exists {
+        drag(from: CGVector(dx: 0.5, dy: 0.74), to: CGVector(dx: 0.5, dy: 0.37), duration: 0.2, velocity: 350)
+      }
+    }
+    if !citation.exists { snapshot("product23-missing-chat-citation") }
+    XCTAssertTrue(citation.exists)
+    XCTAssertTrue(reply.exists)
+    let endpoint = URL(string: try XCTUnwrap(config["origin"] as? String) + "/qa/product23-status")!
+    let (data, response) = try await URLSession.shared.data(from: endpoint)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    let evidence = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    XCTAssertEqual(evidence["exactAnchor"] as? Bool, true)
+    XCTAssertEqual(evidence["spaceSeen"] as? Bool, true)
+    XCTAssertEqual(evidence["hiddenSeen"] as? Bool, false)
+    let day = try XCTUnwrap(evidence["day"] as? [String: String])
+    let bounds = try XCTUnwrap(evidence["bounds"] as? [String: String])
+    XCTAssertEqual(day["timezone"], TimeZone.current.identifier)
+    XCTAssertEqual(bounds["timezone"], day["timezone"])
+    XCTAssertEqual(bounds["field"], "captured_at")
+    let wanted = try XCTUnwrap(evidence["expected"] as? [[String: Any]])
+    let got = try XCTUnwrap(evidence["inspected"] as? [[String: Any]])
+    XCTAssertEqual(got.count, 2)
+    for item in got {
+      XCTAssertEqual(item["version"] as? Int, 1)
+      XCTAssertTrue(wanted.contains { ($0["id"] as? String) == (item["id"] as? String) && ($0["text"] as? String) == (item["text"] as? String) })
+    }
+    let run = try XCTUnwrap(evidence["run"] as? [String: Any])
+    XCTAssertEqual(run["status"] as? String, "complete")
+    XCTAssertEqual(run["spaceVersion"] as? Int, evidence["spaceVersion"] as? Int)
+    let grounding = try XCTUnwrap(run["grounding"] as? [String: Any])
+    XCTAssertEqual(grounding["state"] as? String, "verified_sources")
+    snapshot("product23-grounded-insight")
+  }
+
   func visibleMenuAction(_ title: String) -> XCUIElement? {
     for item in [app.menuItems[title].firstMatch, app.buttons[title].firstMatch]
       where item.exists && item.isHittable { return item }

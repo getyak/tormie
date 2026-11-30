@@ -104,6 +104,11 @@ function calendarDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(value) || !Number.isFinite(Date.parse(`${value}T00:00:00Z`)) || new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) !== value) fail(400, 'invalid_card_date', 'Use a valid calendar date, YYYY-MM-DD.');
   return value;
 }
+export function chatReferenceDay(value) {
+  if (!plain(value) || Object.keys(value).length !== 2) fail(400, 'invalid_reference_day', 'Provide the reference date and timezone.');
+  timezoneFormatter(value.timezone);
+  return { date:calendarDate(value.date), timezone:value.timezone };
+}
 function nextDate(value) { return new Date(Date.parse(`${value}T00:00:00Z`) + 86400000).toISOString().slice(0, 10); }
 function dateBoundary(value, formatter, requireDate = false) {
   const localDate = timestamp => {
