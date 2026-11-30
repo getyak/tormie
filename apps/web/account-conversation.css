@@ -76,6 +76,26 @@
 .conversation-messages:not(:empty)+.conversation-pending-messages:not(:empty){margin-top:24px}
 .conversation-delivery-status p{margin:4px 0}
 .conversation-pending a{display:block}
+.account-conversation .chat-send-status { display:block; margin-block-start:4px; font-size:11px; }
+.account-conversation .message.user.chat-send-failed,
+[data-chat-page] .account-conversation .message.user[data-message-id].chat-send-failed {
+  border:1px solid #c6817b;
+  background:#fff6f4;
+}
+.chat-send-failure { display:flex; align-items:flex-start; gap:5px; margin-block-start:6px; }
+.account-conversation .chat-send-retry {
+  display:inline-flex; align-items:center; gap:6px;
+  padding:3px 6px; margin-inline-start:-6px;
+  color:#8c413b; font-size:12px; font-weight:600;
+}
+.account-conversation .chat-send-retry:hover { background:#f7e4e0; }
+.chat-send-alert {
+  display:grid; place-items:center; width:15px; height:15px;
+  border:1px solid currentColor; border-radius:50%; font-size:11px; line-height:1;
+}
+.account-conversation .chat-send-more { display:grid; place-items:center; min-width:24px; min-height:24px; list-style:none; }
+.chat-send-more::-webkit-details-marker { display:none; }
+.chat-send-failure details[open]>button { display:block; text-align:start; }
 .account-conversation .conversation-empty{color:#66736b;font-size:14px}.partial-reply>small{display:block;color:#66736b}.conversation-pages{display:flex;gap:8px;flex-wrap:wrap}
 @media(max-width:480px){.account-conversation-heading{padding:12px}.account-conversation .message-scroller{padding-inline:12px}.conversation-composer{padding:12px}.account-conversation .message{padding-block:16px}.conversation-selection{font-size:11px}.conversation-selection button{font-size:12px;padding:6px}}
 @media(prefers-reduced-motion:reduce){.account-conversation *{scroll-behavior:auto}}

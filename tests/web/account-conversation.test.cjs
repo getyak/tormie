@@ -584,6 +584,78 @@ test('desktop tool approval shows the exact arguments at its turn before allowin
   assert.equal(await activity.getByText('Event created', { exact: false }).isVisible(), false);
 });
 
+test('desktop chat shows offline sends immediately and retries the same message on click', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    window.offlineAttempts = [];
+    await makeChat({ chatPage: true, request: async (path, options) => {
+      if (path !== '/messages') return request(path,options);
+      offlineAttempts.push({ key:options.idempotencyKey,id:options.body.id,text:options.body.text });
+      if (window.offline) throw Object.assign(new Error('Synthetic connection unavailable'), { status: 503 });
+      const response = { message:{...options.body,role:'user',status:'complete'},run:{id:null,status:'not_requested'} };
+      syntheticMessages.push(response.message);
+      return response;
+    }}).open();
+    window.offline = true;
+  });
+  const input=page.getByRole('textbox',{name:'Message'});
+  await input.fill('Synthetic offline follow-up');
+  await input.press('Enter');
+  const pending=page.locator('[data-pending-message-id]').filter({hasText:'Synthetic offline follow-up'});
+  await pending.waitFor();
+  assert.equal(await pending.getByRole('button',{name:'Retry delivery'}).count(),0);
+  assert.equal(await input.inputValue(),'');
+  await pending.getByRole('button',{name:'Retry delivery'}).waitFor();
+  assert.equal(await pending.locator('.chat-send-alert').innerText(),'!');
+  assert.equal(await pending.evaluate(row=>getComputedStyle(row).borderTopColor),'rgb(198, 129, 123)');
+  assert.equal(await page.evaluate(()=>offlineAttempts.length),3);
+  await page.evaluate(async () => {
+    offline=false;
+    window.dispatchEvent(new Event('online'));
+    await delivery.flush();
+  });
+  assert.equal(await page.evaluate(()=>offlineAttempts.length),3);
+  await pending.getByRole('button',{name:'Retry delivery'}).click();
+  const delivered=page.locator('[data-message-id]').filter({hasText:'Synthetic offline follow-up'});
+  await delivered.waitFor();
+  assert.equal(await pending.count(),0);
+  assert.deepEqual(await page.evaluate(()=>offlineAttempts.slice(1)),await page.evaluate(()=>Array(3).fill(offlineAttempts[0])));
+  assert.equal(await delivered.count(),1);
+});
+
+test('desktop chat keeps retry reachable when history already contains an unconfirmed send', async t => {
+  const {page}=await fixture(t);
+  await page.evaluate(async()=>{
+    window.receiptAttempts=[];
+    window.holdReceipt=true;
+    await makeChat({chatPage:true,request:async(path,options)=>{
+      if(path!=='/messages')return request(path,options);
+      receiptAttempts.push(options.body.id);
+      let message=syntheticMessages.find(item=>item.id===options.body.id);
+      if(!message){message={...options.body,role:'user',status:'complete'};syntheticMessages.push(message);}
+      if(holdReceipt)throw Object.assign(new Error('Synthetic acknowledgement lost'),{status:503});
+      return {message,run:{id:null,status:'not_requested'}};
+    }}).open();
+  });
+  const input=page.getByRole('textbox',{name:'Message'});
+  await input.fill('Synthetic admitted before acknowledgement');
+  await input.press('Enter');
+  const admitted=page.locator('[data-message-id]').filter({hasText:'Synthetic admitted before acknowledgement'});
+  await admitted.getByRole('button',{name:'Retry delivery'}).waitFor();
+  assert.equal(await page.getByText('Synthetic admitted before acknowledgement',{exact:true}).count(),1);
+  await input.fill('Synthetic next queued send');
+  await input.press('Enter');
+  await page.getByText('Synthetic next queued send',{exact:true}).waitFor();
+  await page.evaluate(()=>{holdReceipt=false;});
+  await admitted.getByRole('button',{name:'Retry delivery'}).click();
+  await page.locator('[data-message-id]').filter({hasText:'Synthetic next queued send'}).waitFor();
+  assert.equal(await admitted.getByRole('button',{name:'Retry delivery'}).count(),0);
+  const attempts=await page.evaluate(()=>receiptAttempts);
+  assert.equal(attempts.length,5);
+  assert.equal(new Set(attempts.slice(0,4)).size,1);
+  assert.notEqual(attempts[4],attempts[0]);
+});
+
 test('separate Notes and Conversation delivery instances retain concurrent obligations without overwriting',async t=>{
  const{page}=await fixture(t);
  const result=await page.evaluate(async()=>{const{WorkspaceDelivery}=await import('/workspace-delivery.mjs');const second=WorkspaceDelivery({drafts,request,getIdentity:()=>identity});await Promise.all([delivery.enqueueRecord({text:'Synthetic first note'}),second.enqueueRecord({text:'Synthetic second note'}),delivery.enqueueMessage({text:'Synthetic ordered message',conversation_id:ids.conversation,request_ai:false})]);const items=await delivery.list();second.dispose();return{count:items.length,sequence:items.map(item=>item.sequence),text:items.map(item=>item.body.text),calls:calls.length};});

@@ -693,6 +693,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(cursor)ui.paging.append(button('Latest messages',runAction(()=>loadMessages(null))));
     const visible=new Set(messages.map(message=>message.id));
     const pending=pendingDelivery.filter(({ item }) => !visible.has(item.id) || item.error?.code === 'delivery_ack');
+    const unconfirmed = new Map(pendingDelivery.filter(({item})=>item.error?.code==='message_delivery_unconfirmed').map(({item})=>[item.id,item]));
     if (stagedMessage && !pending.some(({item})=>item.id===stagedMessage.item.id) && !visible.has(stagedMessage.item.id))
       pending.push(stagedMessage);
     const before = new Map(), after = new Map(), replies = new Map(), replyAnchors = new Map();
@@ -743,6 +744,12 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       const signature=JSON.stringify([message,trustedSources]),retained=messageRows.get(message.id);
       const statusSlot = chatPage && message.role==='user' ? retained?.statusSlot || node('div',undefined,'chat-turn-status') : null;
       const appendRow = row => {
+        if(chatPage&&message.role==='user'){
+          const recovery=unconfirmed.get(message.id), prior=row.querySelector(':scope>.chat-send-failure');
+          if(recovery&&!prior)row.append(sendFailure(recovery));
+          else if(!recovery)prior?.remove();
+          row.classList.toggle('chat-send-failed',Boolean(recovery));
+        }
         ordered.push(...(before.get(message.id)||[]),row,...(after.get(message.id)||[]));
         if(statusSlot)ordered.push(statusSlot);
       };
@@ -870,8 +877,28 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(stagedMessage && (pendingDelivery.some(({item})=>item.id===stagedMessage.item.id) || messages.some(message=>message.id===stagedMessage.item.id)))stagedMessage=null;
     renderMessages();
   }
+  function sendFailure(item) {
+    const status=node('div',undefined,'chat-send-failure');
+    status.setAttribute('role','status');
+    const retry=button('Couldn’t confirm · Retry',runAction(async()=>{
+      await delivery.retry(item.id);await delivery.flushMessages(item.id);
+    }),'chat-send-retry');
+    const alert=node('span','!','chat-send-alert');
+    alert.setAttribute('aria-hidden','true');
+    retry.prepend(alert);
+    retry.setAttribute('aria-label','Retry delivery');
+    retry.title=item.error.message;
+    const options=node('details');
+    const more=node('summary',undefined,'chat-send-more');
+    more.innerHTML=icon('more',15);more.setAttribute('aria-label','Delivery options');
+    options.append(more,button('Stop retrying; keep originals',runAction(()=>delivery.withdraw(item.id))),
+      button('Copy retained words',runAction(()=>copyMessages([{role:'user',text:item.body.text}]))));
+    status.append(retry,options);
+    return status;
+  }
   function pendingMessage(item) {
     const row=node('article',undefined,'message user conversation-pending');
+    if(chatPage)row.dataset.pendingMessageId=item.id;
     const body=node('div',undefined,'message-body');
     body.innerHTML=markdown(item.body.text||'Original attachment', {preserveLineBreaks:true});
     row.append(body);
@@ -881,7 +908,13 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const failed=item.status==='failed',withdrawn=item.status==='withdrawn';
     if(!failed && !withdrawn){
       row.setAttribute('aria-busy','true');
-      if(navigator.onLine===false)row.append(node('small','Waiting for connection'));
+      if(chatPage)row.append(node('small',item.status==='queued'?(item.retryCount?'Waiting to retry…':'Queued…'):'Sending…','chat-send-status'));
+      else if(navigator.onLine===false)row.append(node('small','Waiting for connection'));
+      return row;
+    }
+    if(chatPage && item.error?.code==='message_delivery_unconfirmed'){
+      row.classList.add('chat-send-failed');
+      row.append(sendFailure(item));
       return row;
     }
     const status=node('div',undefined,'conversation-delivery-status');
@@ -1103,7 +1136,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       if(!frozen.conversationID && target?.prepareTopic){frozen.conversationID=await target.prepareTopic(retainedComposer.text);if(!current(owner,token))return;conversationID=frozen.conversationID;updateAgentIdentity();frozen.revision=target.revision;bindTools();}
       const body={id:retainedComposer.prepared.id,text:retainedComposer.text,...(retainedComposer.reply?{reply_to_message_id:retainedComposer.reply.messageID}:{}),...(retainedComposer.reply?.cardHandoff?{card_handoff:true}:{}),sources:copy(retainedComposer.references),...(frozen.conversationID&&!frozen.activateSettings?{conversation_id:frozen.conversationID,...(frozen.revision?{context_revision:frozen.revision}:{})}:{card_context:frozen.cardContext,...(frozen.revision?{context_revision:frozen.revision}:{})}),agent_id:recipient,request_ai:ask&&(hasText||retainedComposer.references.some(source=>source.purpose!=='attachment')),allow_reaction:ask&&hasText,analyze_images:frozen.vision&&hasText,...((retainedComposer.noteResearch===true||retainedComposer.noteEditTarget)&&recipient==='tormie'&&ask&&hasText?{note_research:true}:{}),...(retainedComposer.noteEditTarget?{note_edit_target:retainedComposer.noteEditTarget}:{})};
       if (body.request_ai && acceptsFollowUp) body.accept_while_replying = true;
-      queued=await delivery.enqueueMessage({body,draftScope:target?.draftScope,media:attachments,key});if(!current(owner,token))return;
+      queued=await delivery.enqueueMessage({body,draftScope:target?.draftScope,media:attachments,key,automaticRetry:chatPage});if(!current(owner,token))return;
       if (body.card_context && needsDiscussionReceipt()) pendingNewDiscussion=queued.id;
       nextComposer=composer={...emptyComposer(),responder:composer.responder,pendingRuns:composer.pendingRuns,reactionIntents:composer.reactionIntents,toolDecisions:composer.toolDecisions};
       if(ui.vision)ui.vision.checked=false;
@@ -1204,6 +1237,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       if(position && !position.atEnd)ui.scroller.scrollTop=position.scrollTop;
       await refreshDelivery();
       if(!current(owner,token))return;
+      if(chatPage)void delivery.scheduleMessageRetry().catch(()=>{});
       await reconcileAcceptedDraft(owner,token);
 
       // Reopening inspects only. Existing obligations require explicit retry;
