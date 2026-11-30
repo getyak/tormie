@@ -29,7 +29,8 @@ def stage(root, name, args):
 
 
 def validate_summary(data, suite):
-    total, minimum = {'iphone': (59, 55), 'watch': (4, 4)}[suite]
+    # Cross-client sync has its own browser-backed acceptance run.
+    total, minimum = {'iphone': (66, 62), 'watch': (4, 4)}[suite]
     if (data.get('result') != 'Passed' or data.get('failedTests') != 0
             or data.get('expectedFailures', 0) != 0 or data.get('totalTestCount') != total
             or data.get('passedTests', 0) < minimum

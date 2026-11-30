@@ -1968,7 +1968,8 @@ import XCTest
   }
 
   func testProduct23SwipedReferenceUsesGrantedTodayAndSpaceContext() async throws {
-    control("product23-reference", [:])
+    let todayStart = Calendar.current.startOfDay(for: Date())
+    control("product23-reference", ["today_start_ms": Int64(todayStart.timeIntervalSince1970 * 1_000)])
     launch(requireFirstFixture: false)
     conversation()
     let prompt = "Compare this note with notes from today using my saved guidance."

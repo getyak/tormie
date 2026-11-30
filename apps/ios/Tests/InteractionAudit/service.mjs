@@ -271,13 +271,16 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (req.method === 'POST' && req.url === '/qa/product23-reference') {
-      req.resume();
+      let body = ''; for await (const chunk of req) body += chunk;
+      const {today_start_ms: todayStart} = JSON.parse(body);
+      if (!Number.isSafeInteger(todayStart) || Math.abs(Date.now() - todayStart) > 27 * 60 * 60 * 1000) {
+        res.writeHead(400).end('Expected the simulator’s current local-day start.'); return;
+      }
       const anchor=store.getCurrentRecord(user.id,fixtures.find(item=>item.index===0).id);
-      const at=Date.parse(anchor.captured_at);
-      const note=(text,offset)=>store.createRecord(user.id,{text,captured_at:new Date(at-offset).toISOString()},randomUUID());
-      const today=[note('SYNTHETIC same-day requirement is reversible.',1000),note('SYNTHETIC same-day plan starts with five people.',2000)];
-      const yesterday=note('SYNTHETIC outside-day private marker.',36*60*60*1000);
-      const hidden=note('SYNTHETIC ungranted same-day marker.',3000);
+      const note=(text,offset)=>store.createRecord(user.id,{text,captured_at:new Date(todayStart+offset).toISOString()},randomUUID());
+      const today=[note('SYNTHETIC same-day requirement is reversible.',2),note('SYNTHETIC same-day plan starts with five people.',1)];
+      const yesterday=note('SYNTHETIC outside-day private marker.',-1);
+      const hidden=note('SYNTHETIC ungranted same-day marker.',0);
       const scope={kind:'selected',refs:[...today,yesterday].map(record=>({record_id:record.id,version:record.version}))};
       const agent='tormie';
       const grant=app.cardTools.snapshot(user.id,agent);
