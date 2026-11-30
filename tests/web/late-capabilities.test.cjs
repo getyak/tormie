@@ -67,7 +67,16 @@ test('in-flight history and tool refreshes reconcile in the visible empty worksp
  const responses=Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/records'),page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/messages')]);releaseRefresh();await Promise.all((await responses).map(r=>r.finished()));await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  await page.locator('[data-record="'+record.id+'"]').waitFor();assert.match(await page.locator('[data-record="'+record.id+'"]').innerText(),/Synthetic synchronized original/);assert.equal(await page.locator('[data-message-id="'+message.id+'"]').count(),1);await page.locator('#messageScroller').getByRole('heading',{name:'retained_refresh_echo',exact:true,includeHidden:true}).waitFor({state:'attached'});
  await page.getByRole('button',{name:'Try getting started again',exact:true}).click();await page.locator('#onboardingGuide').waitFor({state:'attached'});await page.locator('[data-card-nav="records"]').click();await page.locator('[data-record="'+record.id+'"]').waitFor();assert.match(await page.locator('[data-record="'+record.id+'"]').innerText(),/Synthetic synchronized original/);
- await page.locator('[data-card-nav="conversation"]').click();await page.locator('[data-message-id="'+message.id+'"]').waitFor();assert.match(await page.locator('[data-message-id="'+message.id+'"]').innerText(),/Synthetic synchronized conversation/);assert.equal(await page.locator('[data-message-id="'+message.id+'"] [data-source-record="'+record.id+'"]').getAttribute('data-source-version'),'1');await page.locator('#messageScroller').getByRole('heading',{name:'retained_refresh_echo',exact:true}).waitFor();
+ await page.locator('[data-card-nav="conversation"]').click();
+ const messageRow=page.locator('[data-message-id="'+message.id+'"]');
+ await messageRow.waitFor();
+ assert.match(await messageRow.innerText(),/Synthetic synchronized conversation/);
+ await messageRow.getByRole('button',{name:'1 source',exact:true}).click();
+ const sources=page.getByRole('dialog',{name:'Sources',exact:true});
+ assert.equal(await sources.locator('[data-source-record="'+record.id+'"]').getAttribute('data-source-version'),'1');
+ await page.keyboard.press('Escape');
+ await sources.waitFor({state:'detached'});
+ await page.locator('#messageScroller').getByRole('heading',{name:'retained_refresh_echo',exact:true}).waitFor();
  await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/records'),page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/messages')]);
  assert.equal(await page.evaluate(()=>beforeRetainedCapture===document.querySelector('#captureInput')&&beforeRetainedChat===document.querySelector('#chatInput')),true);assert.equal(app.store.listRecords(user.id).records.length,1);assert.equal(app.store.listMessages(user.id).messages.length,1);assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n,0);assert.ok(recordReads>=3);assert.ok(messageReads>=3);
 });

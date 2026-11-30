@@ -369,7 +369,9 @@ struct AgentMemoryList:View {
    if model.document.memory.isEmpty{Text("No curated memories yet.").foregroundStyle(.secondary)}
    ForEach(model.document.memory){item in
     VStack(alignment:.leading,spacing:10){Button{editor = .memory(item)}label:{VStack(alignment:.leading,spacing:6){Text(item.title.isEmpty ? "Memory":item.title).font(.headline);Text(item.text).font(.body).lineLimit(4);Text(item.sourceAvailable==false ? "Source needs review":(item.enabled ? "Used in conversations":"Not used in conversations")).font(.caption).foregroundStyle(.secondary)}}.buttonStyle(.plain)
-     ForEach(item.sources){reference in Button{source=SourcePresentation(reference:reference,originID:"memory:"+item.id)}label:{Label("Original · version \(reference.version)",systemImage:"doc.text").font(.caption).frame(minHeight:44)}}
+     SourcePreviewButton(sources: item.sources) { reference in
+      source = SourcePresentation(reference: reference, originID: "memory:" + item.id)
+     }
     }.padding(.vertical,8)
    }
   }.navigationTitle("Memory").toolbar{ToolbarItem(placement:.primaryAction){Button("Add memory",systemImage:"plus"){editor = .memory(AgentSpaceMemory())}}}
@@ -471,10 +473,10 @@ private struct AgentPreviousConversationView:View {
      ForEach(model.messages){message in
       VStack(alignment:.leading,spacing:8) {
        Text(store.messageAuthor(message)).font(.subheadline.weight(.semibold))
-       if message.role=="assistant"{AssistantMarkdown(text:message.text)}else{Text(message.text).font(.body).textSelection(.enabled)}
-       ForEach(message.sources ?? []){ref in
-        Button{source=ref}label:{Label("Original · version \(ref.version)",systemImage:"doc.text").font(.footnote).frame(minHeight:44)}.buttonStyle(.plain)
-       }
+       if message.role == "assistant" {
+        AssistantMarkdown(text: message.text, sources: message.inlineCitationSources, onSource: { source = $0 })
+       } else { Text(message.text).font(.body).textSelection(.enabled) }
+       SourcePreviewButton(sources: message.replySourceList) { source = $0 }
       }.frame(maxWidth:.infinity,alignment:.leading)
       Divider()
      }

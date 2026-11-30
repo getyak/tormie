@@ -611,8 +611,14 @@ function mountLegacyAssistant(epoch) {
       if (!isCurrent()) throw new Error('The account changed. Reopen this conversation.');
       return readCitationSource(request, source, { ...options, expectedUserID: state.user.id });
     },
-    onCitationSource: source => {
-      if (isCurrent()) void (sharedWorkspaceAvailable(state.config) ? openCommonWorkspace('records', { source }) : openOriginal(source.record_id, source.version)).catch(error => { if (isCurrent()) notice(error.message); });
+    onCitationSource: (source, anchor) => {
+      if (!isCurrent()) return;
+      const open = sharedWorkspaceAvailable(state.config)
+        ? openCommonWorkspace('records', { source })
+        : openOriginal(source.record_id, source.version, source, () => {
+          if (isCurrent() && anchor.isConnected) anchor.focus({ preventScroll: true });
+        });
+      void open.catch(error => { if (isCurrent()) notice(error.message); });
     },
     sourceHTML: conversationSource, onSource: openOriginal,
     onShare: id => shareDocument(conversationDocument(state.messages, new Set([id]))),
@@ -1108,15 +1114,19 @@ function searchRecords() {
   state.query = query; state.cursor = null; state.previous = [];
   loadRecords(null);
 }
-async function openOriginal(id, citedVersion, source) {
+async function openOriginal(id, citedVersion, source, returnFocus) {
   if(sharedWorkspaceAvailable(state.config)){await openCommonWorkspace('records',{source:source||{record_id:id,...(citedVersion?{version:Number(citedVersion)}:{})}});return;}
-  dialog(citedVersion ? 'Original · version ' + citedVersion : 'Original', '<p class="dialog-note" role="status">Opening original…</p>');
+  const requestedTranscript = source?.coordinate === 'derived_transcript';
+  const label = requestedTranscript ? 'Derived transcript' : 'Original';
+  if (returnFocus) $('#accountDialog').addEventListener('close', returnFocus, { once: true });
+  dialog(citedVersion ? label + ' · version ' + citedVersion : label, '<p class="dialog-note" role="status">Opening cited version…</p>');
   const revision = dialogRevision;
   try {
     const result = await request('/records/' + encodeURIComponent(id));
     if (revision !== dialogRevision || !$('#accountDialog').open) return;
     const current = result.record || result;
-    const record = citedVersion && Number(citedVersion) !== Number(version(current)) ? (result.versions || []).find(item => Number(item.version) === Number(citedVersion)) : current;
+    const saved = citedVersion && Number(citedVersion) !== Number(version(current)) ? (result.versions || []).find(item => Number(item.version) === Number(citedVersion)) : current;
+    const record = saved?.snapshot || saved;
     if (!record) throw new APIError(citedVersion ? 'The referenced version is unavailable. The current version was not substituted.' : 'The original is unavailable. Try again.');
     const media = recordAssets(record).map(asset => {
       const name = recordAssetName(asset, record);
@@ -1130,15 +1140,17 @@ async function openOriginal(id, citedVersion, source) {
     }).join('');
     const html = record.meta?.original_html;
     const derived = bodyIsDerivedTranscript(record), attachedTranscript = record.meta?.transcript?.text || (typeof record.meta?.transcript === 'string' ? record.meta.transcript : '');
-    const content = text(record);
-    dialog((derived ? 'Derived transcript' : 'Original') + ' · version ' + version(record), `<p class="muted">${esc(date(timestamp(record)))} · ${esc(time(timestamp(record)))}${record.meta?.source === 'flomo' ? ' · imported from flomo' : ''}</p>${content ? `<h3>${derived ? 'Derived transcript' : 'Original words'}</h3><pre class="original-content">${taggedOriginal(content, record)}</pre>` : ''}${media}${!derived && attachedTranscript ? `<h3>Derived transcript</h3><pre class="original-content">${esc(attachedTranscript)}</pre>` : ''}<div class="dialog-actions">${version(record) === version(current) ? '<button id="editOriginal" class="quiet-button">Edit as new version</button>' : ''}<button id="referenceOriginal" class="solid-button">Reference this version</button></div>${html ? `<details><summary>Original HTML source</summary><pre class="original-content">${esc(html)}</pre></details>` : ''}${(result.versions || []).length ? `<details><summary>Previous versions</summary>${result.versions.map(item => `<button class="quiet-button" data-open-version="${token(item.version)}">Version ${token(item.version)}</button>`).join('')}</details>` : ''}`);
+    if (requestedTranscript && !derived && !attachedTranscript) throw new APIError('This version has no saved derived transcript.');
+    const showTranscript = derived || requestedTranscript;
+    const content = requestedTranscript && !derived ? attachedTranscript : text(record);
+    dialog((showTranscript ? 'Derived transcript' : 'Original') + ' · version ' + version(record), `<p class="muted">${esc(date(timestamp(record)))} · ${esc(time(timestamp(record)))}${record.meta?.source === 'flomo' ? ' · imported from flomo' : ''}</p>${content ? `<h3>${showTranscript ? 'Derived transcript' : 'Original words'}</h3><pre class="original-content">${requestedTranscript && !derived ? esc(content) : taggedOriginal(content, record)}</pre>` : ''}${media}${!showTranscript && attachedTranscript ? `<h3>Derived transcript</h3><pre class="original-content">${esc(attachedTranscript)}</pre>` : ''}<div class="dialog-actions">${version(record) === version(current) && (!requestedTranscript || derived) ? '<button id="editOriginal" class="quiet-button">Edit as new version</button>' : ''}<button id="referenceOriginal" class="solid-button">Reference this version</button></div>${html && !requestedTranscript ? `<details><summary>Original HTML source</summary><pre class="original-content">${esc(html)}</pre></details>` : ''}${(result.versions || []).length ? `<details><summary>Previous versions</summary>${result.versions.map(item => `<button class="quiet-button" data-open-version="${token(item.version)}">Version ${token(item.version)}</button>`).join('')}</details>` : ''}`);
     $('#dialogBody').querySelectorAll('[data-record-tag]').forEach(link => { link.onclick = selectTag; link.ondblclick = selectTag; });
-    $('#referenceOriginal').onclick = async () => { if (await motion.closeDialog($('#accountDialog'))) referenceRecord(record); };
+    $('#referenceOriginal').onclick = async () => { if (await motion.closeDialog($('#accountDialog'))) referenceRecord(record, { coordinate: showTranscript ? 'derived_transcript' : 'original_text', quote: content }); };
     if ($('#editOriginal')) $('#editOriginal').onclick = () => editOriginal(current);
     document.querySelectorAll('[data-open-version]').forEach(button => button.onclick = () => openOriginal(id, button.dataset.openVersion));
   } catch (error) {
     if (revision !== dialogRevision || !$('#accountDialog').open) return;
-    paintIssue($('#dialogBody'), { title: 'This original did not open.', detail: error.message, action: 'Try again', actionId: 'retryOriginal', retry: () => openOriginal(id, citedVersion) });
+    paintIssue($('#dialogBody'), { title: 'This original did not open.', detail: error.message, action: 'Try again', actionId: 'retryOriginal', retry: () => openOriginal(id, citedVersion, source) });
   }
 }
 function editOriginal(record) {
@@ -1153,18 +1165,18 @@ function editOriginal(record) {
     catch (error) { if ($('#editStatus')) { $('#editStatus').textContent = error.status === 409 ? 'This record changed elsewhere. Copy your edit, close this window, and reopen the current version.' : error.message; $('#saveVersion').disabled = false; } }
   };
 }
-function referenceRecord(record) {
-  if(sharedWorkspaceAvailable(state.config)){void commonWorkspace().reference({record_id:recordID(record),version:Number(version(record)),quote:text(record),coordinate:bodyIsDerivedTranscript(record)?'derived_transcript':'original_text',purpose:'reference'}).catch(error=>notice(error.message));return;}
+function referenceRecord(record, { coordinate = bodyIsDerivedTranscript(record) ? 'derived_transcript' : 'original_text', quote = text(record) } = {}) {
+  if(sharedWorkspaceAvailable(state.config)){void commonWorkspace().reference({record_id:recordID(record),version:Number(version(record)),quote,coordinate,purpose:'reference'}).catch(error=>notice(error.message));return;}
   const id = recordID(record), v = Number(version(record));
-  const priorMessage = state.messages.find(message => (message.sources || []).some(source => source.record_id === id && Number(source.version) === v));
+  const priorMessage = state.messages.find(message => (message.sources || []).some(source => source.record_id === id && Number(source.version) === v && (source.coordinate || 'original_text') === coordinate));
   if (priorMessage) {
     toggleConversation(true);
     document.querySelector(`[data-message-id="${CSS.escape(priorMessage.id)}"]`)?.scrollIntoView({ block: 'center' });
     notice('Returned to the existing reference context. No message was sent.');
     return;
   }
-  const existing = state.contexts.find(item => item.recordId === id && item.version === v);
-  if (!existing) state.contexts.push({ recordId: id, version: v, text: text(record), capturedAt: timestamp(record), attachmentLabel: recordAssets(record).map(asset => recordAssetName(asset, record)).join(', '), coordinate: bodyIsDerivedTranscript(record) ? 'derived_transcript' : 'original_text' });
+  const existing = state.contexts.find(item => item.recordId === id && item.version === v && (item.coordinate || 'original_text') === coordinate);
+  if (!existing) state.contexts.push({ recordId: id, version: v, text: quote, capturedAt: timestamp(record), attachmentLabel: recordAssets(record).map(asset => recordAssetName(asset, record)).join(', '), coordinate });
   renderContexts(); toggleConversation(true);
   if (existing) notice('This version is already referenced.');
 }
@@ -1280,9 +1292,8 @@ async function loadMessages(cursor = state.messageCursor, { around = state.messa
   }
   finally { if (state.messageLoading === generation) state.messageLoading = 0; }
 }
-function conversationSource(source, assistant = false) {
+function conversationSource(source) {
   const button = `<button type="button" class="sent-source" data-source-record="${token(source.record_id || source.recordId || source.id)}" data-source-version="${token(source.version)}"><span class="sent-source-meta">${sourceTextLabel(source)} · version ${token(source.version)}</span>${source.quote || source.text ? `<span class="sent-source-excerpt">${esc(recordExcerpt(source.quote || source.text, 100))}</span>` : ''}</button>`;
-  if (assistant || source.purpose !== 'attachment') return button;
   const media = (source.assets || []).map(asset => {
     const preview = asset.mime_type?.startsWith('image/') ? (source.viewing_asset || asset) : asset;
     const url = safeMediaURL(preview.url || '/api/v1/assets/' + preview.id, state.user?.id);

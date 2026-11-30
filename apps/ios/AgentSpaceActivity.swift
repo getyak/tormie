@@ -80,8 +80,8 @@ struct AgentTaskDetail:View {
       if let partial=occurrence.run.partialText,!partial.isEmpty{Text(partial).font(.subheadline).lineLimit(5)}
       if let references=occurrence.run.memorySources,!references.isEmpty {
        Text(occurrence.run.spaceVersion.map{"Curated Memory · space v\($0)"} ?? "Curated Memory sources").font(.caption).foregroundStyle(.secondary)
-       ForEach(Array(references.enumerated()),id:\.offset){_,reference in
-        Button{source=SourcePresentation(reference:reference,originID:"task-memory:"+occurrence.id)}label:{Label("Original · version \(reference.version)",systemImage:"doc.text").font(.caption).frame(minHeight:44)}
+       SourcePreviewButton(sources: references, heading: "Memory evidence", label: "Memory evidence") { reference in
+        source = SourcePresentation(reference: reference, originID: "task-memory:" + occurrence.id)
        }
       }
       if ["pending","running","awaiting_approval"].contains(occurrence.run.status),let id=occurrence.run.id{Button("Cancel run"){Task{await model.cancelRun(id);history=await model.history(task.id)}}}

@@ -596,62 +596,76 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       ui.contexts.append(context);
     }
   }
-  function sourceButton(source,{compact=false}={}) {
+  function sourceButton(source) {
     const label = `${source.coordinate==='derived_transcript'?'Derived transcript':'Original'} · version ${source.version}`;
     const open = button(label,runAction(async()=>{if(current())await onOriginal(copy(source),open);}),'sent-source');
     open.dataset.sourceRecord=source.record_id;open.dataset.sourceVersion=String(source.version);
-    if(compact){
-      open.classList.add('discussion-inline-source');
-      open.title=source.quote?.trim().split('\n',1)[0].slice(0,140)||label;
-      open.setAttribute('aria-description',label);
-      open.innerHTML=icon('file',13);
-      open.append((source.coordinate==='derived_transcript'?'Transcript':'Note')+' · v'+source.version);
-    }else if(source.quote)open.append(node('span',source.quote,'sent-source-excerpt'));
+    if(source.quote)open.append(node('span',source.quote,'sent-source-excerpt'));
     return open;
   }
   function renderSources(container, sources, memory = false) {
-    if(!sources?.length)return;
-    const source=sources[0];
-    if(contextBar&&!memory&&sources.length===1&&source.record_id&&source.version&&!source.assets?.length){
-      container.append(sourceButton(source,{compact:true}));return;
-    }
-    const details=node('details',undefined,memory?'message-memory-sources':'message-sources');
-    const summary=node('summary',memory?'Memory evidence':'Sources');
-    if(contextBar||chatPage){
-      summary.innerHTML=icon(memory?'book':'link',13);
-      summary.append(memory?'Memory':sources.length===1?'1 source':sources.length+' sources');
-    }
-    details.append(summary);
-    if(memory)details.append(node('p','Curated Memory is a later interpretation. Its original sources remain separate.','secondary'));
-    for(const source of sources){if(source.record_id&&source.version){const section=node('section',undefined,'message-source');section.append(sourceButton(source));
-      for(const asset of source.assets||[]){const attachment=node('div',undefined,'chat-original');attachment.append(node('span',asset.filename||'Original attachment'),button('Open original '+(asset.filename||'attachment'),runAction(()=>openAsset(asset,attachment))));section.append(attachment);}
-      details.append(section);
-    }else if(source.sources){details.append(node('p',source.text||source.title||'Memory interpretation'));renderSources(details,source.sources);}}
-    container.append(details);
+    const trigger = citations.sourceTrigger(sources, {
+      ...(memory ? { heading: 'Memory evidence', label: 'Memory evidence' } : {}),
+      renderAttachment,
+    });
+    if (trigger) container.append(trigger);
   }
-  function originalDownload(blob,filename,label='Download original',scopeURLs=urls){
+  function renderAttachment(asset, signal, reposition) {
+    const attachment = node('div', undefined, 'source-preview-attachment');
+    const filename = asset.filename || 'Original attachment';
+    const action = button('', async () => {
+      if (action.getAttribute('aria-disabled') === 'true') return;
+      action.setAttribute('aria-disabled', 'true');
+      status.textContent = 'Opening attachment…';
+      try {
+        await openAsset(asset, attachment, signal);
+        status.textContent = '';
+      } catch {
+        if (signal.aborted) return;
+        status.textContent = 'Attachment unavailable. Try again.';
+        action.removeAttribute('aria-disabled');
+      } finally {
+        if (!signal.aborted) reposition();
+      }
+    }, 'source-preview-file');
+    action.setAttribute('aria-label', 'Open original ' + (asset.filename || 'attachment'));
+    action.innerHTML = icon('paperclip', 14);
+    action.append(node('span', filename));
+    action.insertAdjacentHTML('beforeend', icon('right', 12));
+    const status = node('div', '', 'source-preview-attachment-status');
+    status.setAttribute('role', 'status');
+    attachment.append(action, status);
+    return attachment;
+  }
+  function originalDownload(blob,filename,label='Download original',scopeURLs=urls,isOpen=()=>true){
     const owner=bound,token=epoch;
-    if(sharing?.exportFile)return button(label,runAction(async()=>{if(!current(owner,token))return;await sharing.exportFile({blob,filename,isCurrent:()=>current(owner,token)});}));
+    if(sharing?.exportFile)return button(label,runAction(async()=>{if(!current(owner,token)||!isOpen())return;await sharing.exportFile({blob,filename,isCurrent:()=>current(owner,token)&&isOpen()});}));
     const url=URL.createObjectURL(blob);scopeURLs.add(url);const download=node('a',label);download.href=url;download.download=filename;return download;
   }
-  async function openAsset(asset,container) {
+  async function openAsset(asset,container,signal) {
     if(!UUID.test(asset.id||''))throw problem('conversation_asset','This original file is unavailable.');
-    const owner=bound, token=epoch;
+    const owner=bound,token=epoch;
+    const isOpen=()=>!signal.aborted&&container.isConnected;
     const preview=capability('image_previews')&&supportsImagePreview(asset.mime_type);
-    const response=await call('/assets/'+asset.id+(preview?'/preview?size=1600':''),{responseType:'blob'},owner,token);const blob=response instanceof Blob?response:response?.blob;
+    const response=await call('/assets/'+asset.id+(preview?'/preview?size=1600':''),{responseType:'blob',signal},owner,token);
+    const blob=response instanceof Blob?response:response?.blob;
     if(!(blob instanceof Blob))throw problem('conversation_asset','The original bytes did not load. Try opening the original record.');
-    if(!current(owner,token))return;
-    const url=URL.createObjectURL(blob);urls.add(url);
+    if(!current(owner,token)||!isOpen())return;
+    const attachmentURLs=new Set();
+    signal.addEventListener('abort',()=>{for(const url of attachmentURLs)URL.revokeObjectURL(url);},{once:true});
     const mime=String(asset.mime_type||blob.type);
-    if(/^image\/(png|jpeg|gif|webp)$/.test(mime)){const image=node('img');image.src=url;image.alt='Original image';container.append(image);}
-    else if(mime.startsWith('audio/')||mime.startsWith('video/')){const player=node(mime.startsWith('audio/')?'audio':'video');player.controls=true;player.preload='none';player.src=url;player.setAttribute('aria-label','Original '+(mime.startsWith('audio/')?'audio':'video'));container.append(player);}
+    if(/^image\/(png|jpeg|gif|webp)$/.test(mime)||mime.startsWith('audio/')||mime.startsWith('video/')){
+      const url=URL.createObjectURL(blob);attachmentURLs.add(url);
+      if(mime.startsWith('image/')){const image=node('img');image.src=url;image.alt='Original image';container.append(image);}
+      else{const player=node(mime.startsWith('audio/')?'audio':'video');player.controls=true;player.preload='none';player.src=url;player.setAttribute('aria-label','Original '+(mime.startsWith('audio/')?'audio':'video'));container.append(player);}
+    }
     if(preview)container.append(button('Download original',runAction(async()=>{
-      const result=await call('/assets/'+asset.id,{responseType:'blob'},owner,token),original=result instanceof Blob?result:result?.blob;
-      if(!current(owner,token))return;if(!(original instanceof Blob))throw problem('conversation_asset','The original bytes did not load.');
-      if(sharing?.exportFile)await sharing.exportFile({blob:original,filename:asset.filename||'original',isCurrent:()=>current(owner,token)});
-      else{const link=originalDownload(original,asset.filename||'original');link.click();}
+      const result=await call('/assets/'+asset.id,{responseType:'blob',signal},owner,token),original=result instanceof Blob?result:result?.blob;
+      if(!current(owner,token)||!isOpen())return;if(!(original instanceof Blob))throw problem('conversation_asset','The original bytes did not load.');
+      if(sharing?.exportFile)await sharing.exportFile({blob:original,filename:asset.filename||'original',isCurrent:()=>current(owner,token)&&isOpen()});
+      else{const link=originalDownload(original,asset.filename||'original','Download original',attachmentURLs,isOpen);link.click();}
     })));
-    else container.append(originalDownload(blob,asset.filename||'original'));
+    else container.append(originalDownload(blob,asset.filename||'original','Download original',attachmentURLs,isOpen));
   }
   function positionMessageMenu(menu) {
     const panel=menu.querySelector('.conversation-message-actions');
@@ -1292,5 +1306,5 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     ui.input.dispatchEvent(new Event('input',{bubbles:true}));
     return true;
   }
-  return {open,quote,reference,refresh,dispose,putSearchInDraft,draftNoteEdit,prepareClose,recover,selectAgent,restoreFocus:citations.restoreFocus,isShowingMain:()=>!previousEditor,selectedAgent:()=>({id:agentID,name:agentName}),focusAgent:()=>ui.avatar.focus(),visibleReply:()=>current()?copy(messages.findLast(message=>message.role==='assistant')||null):null};
+  return {open,quote,reference,refresh,dispose,putSearchInDraft,draftNoteEdit,prepareClose,recover,selectAgent,restoreFocus:citations.restoreFocus,reconcileSources:citations.reconcile,isShowingMain:()=>!previousEditor,selectedAgent:()=>({id:agentID,name:agentName}),focusAgent:()=>ui.avatar.focus(),visibleReply:()=>current()?copy(messages.findLast(message=>message.role==='assistant')||null):null};
 }

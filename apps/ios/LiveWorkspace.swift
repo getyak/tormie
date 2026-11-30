@@ -1472,7 +1472,7 @@ struct LiveConversation: View {
     } else {
     switch row.content {
     case .message(let message):
-    LiveMessageBubble(store: store, message: message, sourceZoom: sourceZoom,
+    LiveMessageBubble(store: store, message: message,
       onSource: { reference in
         beforeOriginalPresentation()
         source = SourcePresentation(reference: reference,
@@ -1675,7 +1675,7 @@ struct LiveConversation: View {
         isCurrent: { store.identity == owner && store.connectionOwnerEpoch == epoch })
     }
     .sheet(item: $source) { selected in
-      if reduceMotion {
+      if reduceMotion || !selected.originID.hasPrefix("pending:") {
         LiveSourceSheet(store: store, source: selected.reference,
           referencedAssets: store.referenceAssets(for: selected.reference))
       } else {
@@ -1903,7 +1903,6 @@ private struct PendingChatStatus: View {
 struct LiveMessageBubble: View {
   @Bindable var store: WorkspaceStore
   let message: ServiceMessage
-  let sourceZoom: Namespace.ID
   var onSource: (SourceReference) -> Void
   var onQuote: (() -> Void)? = nil
   var onOpenQuote: ((ChatReplyText) -> Void)? = nil
@@ -1942,19 +1941,15 @@ struct LiveMessageBubble: View {
             }
           }.accessibilityIdentifier("sent-reply-status-" + message.id)
         }
-        if fromUser, let sources = message.sources {
-          ForEach(sources) { ref in
-            if ref.purpose == "attachment" {
-              ChatAttachmentReference(store: store, source: ref, onOpen: { onSource(ref) })
-            } else {
-            Button { onSource(ref) } label: {
-              ReferencePreviewContent(store: store, reference: ref)
-                .padding(12).background(Color.white.opacity(0.7), in: RoundedRectangle(cornerRadius: 13))
-            }.buttonStyle(TormiePressStyle())
-              .matchedTransitionSource(id: "message:" + message.id + ":" + ref.contextKey, in: sourceZoom)
-              .accessibilityLabel("Open source, version \(ref.version). " + ref.quote)
-            }
+        if fromUser {
+          ForEach((message.sources ?? []).filter { $0.purpose == "attachment" }) { ref in
+            ChatAttachmentReference(store: store, source: ref, onOpen: { onSource(ref) })
           }
+          SourcePreviewButton(sources: (message.sources ?? []).filter { $0.purpose != "attachment" },
+            assets: { store.referenceAssets(for: $0) }, onOpen: onSource)
+        } else {
+          SourcePreviewButton(sources: message.replySourceList,
+            assets: { store.referenceAssets(for: $0) }, onOpen: onSource)
         }
         ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
     }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
@@ -1993,6 +1988,8 @@ private struct LiveAssistantBubble: View {
       AssistantMarkdown(text: message?.text ?? partialText ?? "", sources: message?.inlineCitationSources ?? [],
         allowsTextSelection: false, onSource: onSource)
       if let message {
+        SourcePreviewButton(sources: message.replySourceList,
+          assets: { store.referenceAssets(for: $0) }, onOpen: onSource)
         ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
       } else {
         if let error = failure {

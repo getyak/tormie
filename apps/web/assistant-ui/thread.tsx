@@ -1,9 +1,9 @@
-import { useContext } from 'react';
+import { useContext, useLayoutEffect, useMemo, useRef } from 'react';
 import { ActionBarPrimitive, MessagePrimitive, ThreadPrimitive, useAuiState, type ReasoningMessagePartProps } from '@assistant-ui/react';
 import { MarkdownTextPrimitive } from '@assistant-ui/react-markdown';
-import { ArrowDown, Check, ChevronDown, Copy, FileText, MessageSquareQuote, Share2 } from 'lucide-react';
+import { ArrowDown, Check, ChevronDown, Copy, MessageSquareQuote, Share2 } from 'lucide-react';
 import { ConversationContext, ToolCard } from './tool-card';
-import type { Run, SavedMessage } from './types';
+import type { Run, SavedMessage, Source } from './types';
 import { citationAttributes } from '../card-citations.mjs';
 import { collectMessageCitationSources } from '../insight-sources.mjs';
 
@@ -28,6 +28,17 @@ function CopyButton() {
   const copied = useAuiState(s => s.message.isCopied);
   return <ActionBarPrimitive.Copy className="aui-icon-button" aria-label="Copy message" title={copied ? 'Copied' : 'Copy'}>{copied ? <Check size={15} /> : <Copy size={15} />}</ActionBarPrimitive.Copy>;
 }
+function SourcePreview({ sources, heading }: { sources?: unknown[]; heading?: string }) {
+  const { sourceTrigger } = useContext(ConversationContext);
+  const slot = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const trigger = sourceTrigger(sources || [], { heading, label: heading });
+    if (trigger) slot.current?.append(trigger);
+    return () => trigger?.remove();
+  }, [sources, heading, sourceTrigger]);
+  return sources?.length ? <span ref={slot} /> : null;
+}
+
 export function Message() {
   const { host } = useContext(ConversationContext);
   const message = useAuiState(s => s.message);
@@ -35,13 +46,25 @@ export function Message() {
   const run = message.metadata.custom?.run as Run | undefined;
   const eventOnly = message.metadata.custom?.eventOnly === true;
   const assistant = message.role === 'assistant';
-  const sources = original?.sources || original?.references || [];
+  const { references, attachments } = useMemo(() => {
+    const references: Source[] = [], attachments: Source[] = [];
+    for (const source of original?.sources || original?.references || []) {
+      if (!assistant && source.purpose === 'attachment') attachments.push(source);
+      else references.push({ ...source, record_id: source.record_id || source.recordId || source.id, quote: source.quote ?? source.text });
+    }
+    return { references, attachments };
+  }, [original, assistant]);
   const running = message.status?.type === 'running';
   const failed = message.status?.type === 'incomplete' && message.status.reason === 'error';
   return <MessagePrimitive.Root className={`${eventOnly ? 'aui-run-event' : `message ${assistant ? 'assistant' : 'user'}`} aui-message`} data-message-id={original?.id} data-saved-message-id={original?.id} data-run-id={run?.id}>
     {!eventOnly && <div className="aui-message-author">{assistant && <span className="aui-avatar"><img src="/design/assets/tormie/app-icon.png" alt="" /></span>}<span>{assistant ? 'Tormie' : 'You'}</span>{original?.created_at && <time dateTime={original.created_at}>{Number.isFinite(Date.parse(original.created_at)) ? new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(new Date(original.created_at)) : ''}</time>}</div>}
     <div className="aui-message-content"><MessagePrimitive.Parts components={{ Text: assistant ? Markdown : undefined, Reasoning, tools: { Fallback: ToolCard }, Empty: () => running ? <span className="aui-writing" role="status">Writing<span>…</span></span> : null }} /></div>
-    {sources.length > 0 && <details className="message-sources aui-sources" open={!assistant || undefined}><summary><FileText size={14} />Sources <span>{sources.length}</span><ChevronDown size={13} /></summary><div className="aui-source-grid" onClick={event => { const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-source-record]'); if (button) host.onSource(button.dataset.sourceRecord!, button.dataset.sourceVersion!); }} dangerouslySetInnerHTML={{ __html: sources.map(source => host.sourceHTML(source, assistant)).join('') }} /></details>}
+    {!!attachments.length && <div className="aui-source-grid" onClick={event => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-source-record]');
+      if (button) host.onSource(button.dataset.sourceRecord!, button.dataset.sourceVersion!);
+    }} dangerouslySetInnerHTML={{ __html: attachments.map(source => host.sourceHTML(source)).join('') }} />}
+    <SourcePreview sources={references} />
+    <SourcePreview sources={original?.memory_sources || run?.memory_sources} heading="Memory evidence" />
     {failed && <p className="aui-error" role="alert">{run?.error?.message || 'The reply did not finish. Your message was saved.'}</p>}
     {original && <ActionBarPrimitive.Root className="aui-message-actions" hideWhenRunning={false}><CopyButton /><button type="button" className="aui-icon-button" aria-label="Reply to this message" title="Reply" onClick={() => host.onReply(original.text || original.content || '')}><MessageSquareQuote size={15} /></button><button type="button" className="aui-icon-button" aria-label="Share this message as a card" title="Share card" onClick={() => host.onShare(original.id)}><Share2 size={15} /></button><details className="aui-more-actions"><summary aria-label="More message actions">•••</summary><button type="button" className="aui-button" onClick={() => host.onSelect(original.id)}>Select messages</button></details></ActionBarPrimitive.Root>}
   </MessagePrimitive.Root>;

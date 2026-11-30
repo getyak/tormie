@@ -186,6 +186,28 @@ test('React replies honor an authoritative citation catalog while retaining thei
   await page.reload(); await page.locator('.card-workspace').waitFor(); await chooseView(page, 'chat');
   await page.locator('.aui-markdown .card-citation-unavailable').getByText('Candidate only', { exact: true }).waitFor();
   assert.equal(await page.locator('.aui-markdown a.card-citation').count(), 0);
-  await page.locator('.message-sources summary').click(); assert.equal(await page.locator('.message-sources [data-source-record]').count(), 1);
+  await page.getByRole('button', { name: '1 source', exact: true }).click(); assert.equal(await page.getByRole('dialog', { name: 'Sources', exact: true }).locator('[data-source-record]').count(), 1);
   assert.equal(f.calls.filter(c => c.endpoint === '/card-tools/call' || c.endpoint === '/messages' && c.method === 'POST').length, 0);
+});
+
+test('React source previews reopen the saved transcript layer and return focus to the message', async t => {
+  const f = await workspace(t), { page } = f;
+  const record = f.records[0];
+  const source = { record_id: record.id, version: 2, coordinate: 'derived_transcript', quote: 'Synthetic historical speech.' };
+  f.messages.push({ id: randomUUID(), role: 'assistant', text: 'Synthetic summary.', sources: [source] });
+  await page.route('**/api/v1/records/' + record.id, route => route.fulfill({ json: {
+    record: { ...record, version: 3, text: 'Synthetic latest caption.' },
+    versions: [{ version: 2, snapshot: { ...record, version: 2, kind: 'audio', text: 'Synthetic historical written caption.',
+      meta: { transcript: { text: source.quote, derived: true } } } }],
+  } }));
+  await page.reload(); await page.locator('.card-workspace').waitFor(); await chooseView(page, 'chat');
+  const trigger = page.getByRole('button', { name: '1 source', exact: true });
+  await trigger.click();
+  await page.getByRole('dialog', { name: 'Sources', exact: true }).getByRole('button', { name: 'Derived transcript · version 2' }).click();
+  await page.getByRole('heading', { name: 'Derived transcript · version 2', exact: true }).waitFor();
+  assert.equal(await page.locator('#dialogBody .original-content').first().textContent(), source.quote);
+  assert.doesNotMatch(await page.locator('#dialogBody').innerText(), /written caption|latest caption/);
+  await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
+  await page.locator('#accountDialog').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => document.querySelector('[data-source-preview]') === document.activeElement);
 });

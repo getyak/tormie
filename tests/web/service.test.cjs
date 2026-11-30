@@ -227,8 +227,11 @@ test('native transcript bodies keep derived labels and original audio while type
   assert.match(await page.locator('.context-source').textContent(), /Derived transcript · version 1/);
   await page.getByLabel('Conversation input', { exact: true }).fill('Synthetic question about this derived transcript.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await page.locator('.sent-source').first().waitFor();
-  assert.match(await page.locator('.sent-source').first().textContent(), /^Derived transcript/);
+  await page.getByRole('button', { name: '1 source', exact: true }).click();
+  const sources = page.getByRole('dialog', { name: 'Sources', exact: true });
+  await sources.getByText('Derived transcript · v1', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await sources.waitFor({ state: 'detached' });
   assert.equal(app.store.listMessages(user.id).messages[0].sources[0].coordinate, 'derived_transcript');
   const caption = page.locator('[data-record]').filter({ hasText: 'Synthetic typed Web caption.' });
   assert.equal(await caption.locator('.record-body > .record-origin').count(), 0, 'typed captions do not inherit a derived-transcript label');
