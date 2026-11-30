@@ -230,6 +230,138 @@ function accountPage(records,params,{cached=false,confirmed=true,revision='initi
  return {records:found.slice(offset,offset+limit),total:found.length,tag_scope:tag||null,capture_scope:{from,before},...(confirmed?{sort_scope:sort}:{}),
   ...(cached?{revision,nextOffset:next}:{next_cursor:next===null?null:JSON.stringify({sort,offset:next})})};
 }
+
+test('Mac account keyboard opens an exact search source and the existing Quick Note editor',async t=>{
+ const records=Array.from({length:24},(_,index)=>({
+  id:`12345678-1234-4234-8234-${String(index).padStart(12,'0')}`,version:2,
+  text:`${index===7?'Sparrow':'Synthetic'} note ${index}\n\nThis original is used to measure the reading position.`,
+  captured_at:new Date(Date.UTC(2026,10,24-index)).toISOString(),
+ }));
+ const source=records[7];
+ const conversationID='98765432-1234-4234-8234-000000000001';
+ const {page,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,capabilities:{conversation_context_management:true,focused_card_discussions:true,ai:true},
+  searchPage:({route,params})=>route.fulfill({json:accountPage(records,params)})});
+ await page.route('**/api/shared/records/'+source.id,route=>route.fulfill({json:{record:source,versions:[]}}));
+ await page.route('**/api/shared/conversation',route=>route.fulfill({json:{conversation:{id:conversationID,agent_id:'tormie',kind:'daily',is_primary:true}}}));
+ await page.route('**/api/shared/conversations?*',route=>route.fulfill({json:{conversations:[]}}));
+ await page.route('**/api/shared/conversations/'+conversationID+'/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
+ await page.route('**/api/shared/messages?*',route=>route.fulfill({json:{conversation_id:conversationID,runs:[],messages:records.map(record=>({
+  id:record.id,role:'user',text:record.text,created_at:record.captured_at,
+ }))}}));
+ const feed=page.getByRole('region',{name:'Saved notes',exact:true});
+ const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ const card=feed.locator(`[data-record="${source.id}"]`);
+ const windowMode=(compact,quickNote,focusCapture)=>page.evaluate(detail=>window.dispatchEvent(new CustomEvent('tormie-window-state',{detail})),{compact,quickNote,focusCapture,pinned:false});
+ const openNativeSearch=()=>page.evaluate(()=>window.dispatchEvent(new Event('tormie-open-notes-search')));
+ const focusOn=locator=>locator.evaluate(node=>node===document.activeElement);
+ const scrollPosition=()=>feed.evaluate(node=>node.scrollTop);
+ const atPosition=position=>page.waitForFunction(position=>Math.abs(document.querySelector('#saved-notes').scrollTop-position)<2,position);
+
+ await page.setViewportSize({width:1600,height:820});
+ await editor.fill('Synthetic unsent draft.');
+ await editor.evaluate(node=>window.originalWriter=node);
+ assert.ok((await page.locator('.feed-column').boundingBox()).width<=720);
+ assert.equal(await editor.evaluate(node=>getComputedStyle(node).fontSize),'16px');
+ await card.evaluate(node=>node.scrollIntoView({block:'center'}));
+ await editor.focus();
+ const beforeSearch=await scrollPosition();
+ assert.ok(beforeSearch>100);
+ await editor.dispatchEvent('compositionstart');
+ await openNativeSearch();
+ assert.equal(await focusOn(editor),true);
+ await editor.dispatchEvent('compositionend');
+ await openNativeSearch();
+ assert.equal(await focusOn(search),true);
+ await search.fill('sparrow');
+ await search.press('Enter');
+ await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===1);
+ await search.press('ArrowDown');
+ assert.equal(await focusOn(card),true);
+ await card.press('Enter');
+ const original=page.locator('dialog[data-workspace-kind="records"]');
+ await original.getByText(source.text,{exact:true}).waitFor();
+ assert.equal(await original.getByLabel('Saved version',{exact:true}).inputValue(),'2');
+ await page.keyboard.press('Escape');
+ await original.waitFor({state:'hidden'});
+ assert.equal(await search.inputValue(),'sparrow');
+ assert.equal(await focusOn(card),true);
+ await page.keyboard.press('Escape');
+ assert.equal(await search.inputValue(),'');
+ assert.equal(await focusOn(editor),true);
+ await atPosition(beforeSearch);
+
+ await card.focus();
+ const beforeQuick=await scrollPosition();
+ await windowMode(false,true,false);
+ await page.setViewportSize({width:420,height:315});
+ await windowMode(true,true,true);
+ await page.getByRole('heading',{name:'Quick note',exact:true}).waitFor();
+ assert.equal(await search.isVisible(),false);
+ assert.equal(await feed.isVisible(),false);
+ assert.equal(await focusOn(editor),true);
+ assert.equal(await editor.evaluate(node=>node===window.originalWriter),true);
+ await page.keyboard.type(' Quick.');
+ const quickText=await editor.textContent();
+ assert.match(quickText,/Quick\./);
+ const save=await page.getByRole('button',{name:'Save',exact:true}).boundingBox();
+ assert.ok(save&&save.y+save.height<=315,'Save stays within Quick Note');
+ await page.setViewportSize({width:1600,height:820});
+ await windowMode(false,true,false);
+ await windowMode(false,false,true);
+ await atPosition(beforeQuick);
+ await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-record'));
+ assert.equal(await focusOn(card),true);
+ assert.equal(await editor.textContent(),quickText);
+ assert.equal(await editor.evaluate(node=>node===window.originalWriter),true);
+
+ await page.setViewportSize({width:420,height:440});
+ await windowMode(true,false,false);
+ assert.equal(await search.isVisible(),true,'an ordinary narrow window keeps Notes search');
+ assert.equal(await editor.isVisible(),true);
+
+ await page.setViewportSize({width:1600,height:820});
+ await page.locator('#sidebar-nav-conversation').click();
+ const chat=page.locator('.web-conversations-page');
+ const message=chat.locator('textarea[name="message"]');
+ await message.fill('Synthetic unsent Mac Chat draft.');
+ await message.evaluate(node=>{window.originalChatComposer=node;node.setSelectionRange(4,10);});
+ const messages=chat.locator('.message-scroller');
+ await page.waitForFunction(()=>{const scroller=document.querySelector('.web-conversations-page .message-scroller');return scroller&&scroller.scrollHeight-scroller.clientHeight>160;});
+ const chatPosition=await messages.evaluate(node=>{node.scrollTop=160;return node.scrollTop;});
+ assert.ok(chatPosition>0);
+ await openNativeSearch();
+ assert.equal(await focusOn(search),true);
+ assert.equal(await chat.isVisible(),false);
+ await search.fill('sparrow');
+ await search.press('Enter');
+ await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===1);
+ await search.press('ArrowDown');
+ await page.keyboard.press('Enter');
+ await original.getByText(source.text,{exact:true}).waitFor();
+ await page.keyboard.press('Escape');
+ await original.waitFor({state:'hidden'});
+ assert.equal(await focusOn(card),true);
+ assert.equal(await search.inputValue(),'sparrow');
+ await page.keyboard.press('Escape');
+ await chat.waitFor();
+ assert.equal(await search.isVisible(),false);
+ assert.equal(await focusOn(message),true);
+ assert.deepEqual(await message.evaluate(node=>[node===window.originalChatComposer,node.value,node.selectionStart,node.selectionEnd]),[true,'Synthetic unsent Mac Chat draft.',4,10]);
+ assert.equal(await messages.evaluate(node=>node.scrollTop),chatPosition);
+ await openNativeSearch();
+ await page.getByRole('button',{name:'Tormie, filter notes',exact:true}).focus();
+ await page.keyboard.press('Escape');
+ await chat.waitFor();
+ assert.equal(await focusOn(message),true);
+ await openNativeSearch();
+ await search.evaluate(node=>node.blur());
+ await page.keyboard.press('Escape');
+ await chat.waitFor();
+ assert.equal(await focusOn(message),true);
+ assert.deepEqual(errors,[]);
+});
+
 const noteIDs=page=>page.locator('#saved-notes [data-record]').evaluateAll(nodes=>nodes.map(node=>node.dataset.record));
 async function waitFirst(page,id){await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,id);}
 async function loadNotes(page,count){
