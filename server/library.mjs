@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
 import { fail } from './store.mjs';
-import { extractLibraryCandidates, LIBRARY_TEXT_LIMIT, libraryNameKey, libraryTypes, validateLibraryCandidates } from './library-types.mjs';
+import { extractLibraryCandidates, isLibraryPersonLabel, LIBRARY_TEXT_LIMIT, libraryNameKey, libraryTypes, matchesGroundedPersonObservation, validateLibraryCandidates } from './library-types.mjs';
 
 const LEASE_MS = 30_000;
 const REVIEW_MS = 24 * 60 * 60 * 1000;
@@ -10,6 +10,12 @@ const ACTIVE_SOURCE = `r.deleted_at IS NULL AND NOT EXISTS(
   SELECT 1 FROM library_exclusions x WHERE x.user_id=r.user_id AND x.record_id=r.id)`;
 const ENTRY_SOURCE = `JOIN records r ON r.user_id=e.user_id AND r.id=e.record_id AND r.version=e.version
   JOIN revisions v ON v.user_id=e.user_id AND v.record_id=e.record_id AND v.version=e.version`;
+const ownerRelinked = match => `(e.corrected_at IS NOT NULL AND EXISTS(
+  SELECT 1 FROM library_changes c WHERE c.user_id=e.user_id AND c.target_id=e.id
+  AND c.operation='relink' AND c.status='applied'${match ? ' AND c.entity_id=n.id' : ''}))`;
+const VISIBLE_ENTRY = `(e.type!='person.observation' OR e.type_version>=2 OR ${ownerRelinked(false)}
+  OR library_grounded_person(r.text,e.start,e.end,json_extract(e.fields,'$.subject'),e.evidence_kind))`;
+const VISIBLE_LINK = `(n.type!='person' OR e.type='person.observation' OR library_person_label(n.name) OR ${ownerRelinked(true)})`;
 const iso = value => new Date(value).toISOString();
 const json = JSON.stringify;
 const parse = JSON.parse;
@@ -123,6 +129,9 @@ export class Library {
   constructor(store, { extract, types = libraryTypes, clock = () => new Date(), privacy, externalExtraction = false } = {}) {
     Object.assign(this, { store, db:store.db, extract, types, clock, privacy, externalExtraction });
     store.transaction(() => createSchema(this.db));
+    this.db.function('library_grounded_person', { deterministic:true }, (text,start,end,subject,kind) =>
+      Number(matchesGroundedPersonObservation(text,start,end,subject,kind)));
+    this.db.function('library_person_label', { deterministic:true }, label => Number(isLibraryPersonLabel(label)));
     this.cursorKey = this.db.prepare('SELECT key FROM library_cursor_key').get().key;
   }
 
@@ -197,8 +206,13 @@ export class Library {
     if (this.isExcluded(user,record.id)) return { ...record, library_organization:{ status:'not_requested', excluded:true } };
     const status = this.status(user,record.id,record.version);
     if (status === 'not_requested') return record;
-    const completed = status === 'ready' || status === 'needs_review';
-    const entry_count = completed && this.db.prepare('SELECT count(*) n FROM library_entries WHERE user_id=? AND record_id=? AND version=?')
+    if (status === 'needs_review') {
+      const { organization } = this.organization(user,record.id);
+      return { ...record, library_organization:{ status:organization.status, entry_count:organization.entries.length } };
+    }
+    const completed = status === 'ready';
+    const entry_count = completed && this.db.prepare(`SELECT count(*) n FROM library_entries e ${ENTRY_SOURCE}
+      WHERE e.user_id=? AND e.record_id=? AND e.version=? AND ${ACTIVE_SOURCE} AND ${VISIBLE_ENTRY}`)
       .get(user,record.id,record.version).n;
     return { ...record, library_organization:{ status, ...(completed ? { entry_count } : {}) } };
   }
@@ -351,14 +365,16 @@ export class Library {
 
   entityExistsSQL() {
     return `EXISTS(SELECT 1 FROM library_links l JOIN library_entries e ON e.user_id=l.user_id AND e.id=l.entry_id
-      ${ENTRY_SOURCE} WHERE l.user_id=n.user_id AND l.entity_id=n.id AND ${ACTIVE_SOURCE})`;
+      ${ENTRY_SOURCE} WHERE l.user_id=n.user_id AND l.entity_id=n.id AND ${ACTIVE_SOURCE} AND ${VISIBLE_ENTRY} AND ${VISIBLE_LINK})`;
   }
 
   resolveMention(user, mention) {
     const key = libraryNameKey(mention.name), qualifier = mention.qualifier || '', qualifierKey = libraryNameKey(qualifier);
     const matches = this.db.prepare(`SELECT id FROM library_entities n WHERE user_id=? AND type=? AND name_key=?
       AND (?='' OR qualifier_key=?) AND ${this.entityExistsSQL()} ORDER BY id LIMIT 10`).all(user,mention.type,key,qualifierKey,qualifierKey);
-    if (matches.length > 1) return { candidate_ids:matches.map(row => row.id) };
+    if (matches.length > 1 || matches.length && mention.type === 'person') {
+      return { candidate_ids:matches.map(row => row.id) };
+    }
     if (matches.length) return { id:matches[0].id };
     const id = randomUUID();
     this.db.prepare('INSERT INTO library_entities VALUES(?,?,?,?,?,?,?,1)').run(id,user,mention.type,mention.name,key,qualifier,qualifierKey);
@@ -371,7 +387,7 @@ export class Library {
 
   entryRows(user, clauses = [], args = [], limit = 21) {
     return this.db.prepare(`SELECT e.*,r.text,r.created_at saved_at,v.hash source_hash FROM library_entries e ${ENTRY_SOURCE}
-      WHERE e.user_id=? AND ${ACTIVE_SOURCE} ${clauses.map(clause => 'AND ' + clause).join(' ')}
+      WHERE e.user_id=? AND ${ACTIVE_SOURCE} AND ${VISIBLE_ENTRY} ${clauses.map(clause => 'AND ' + clause).join(' ')}
       ORDER BY e.occurred_at DESC,e.id DESC LIMIT ?`).all(user,...args,limit);
   }
 
@@ -381,7 +397,8 @@ export class Library {
 
   entryView(row) {
     const entities = this.db.prepare(`SELECT n.*,l.role FROM library_links l JOIN library_entities n ON n.user_id=l.user_id AND n.id=l.entity_id
-      WHERE l.user_id=? AND l.entry_id=? ORDER BY l.role DESC,n.name_key,n.id`).all(row.user_id,row.id)
+      JOIN library_entries e ON e.user_id=l.user_id AND e.id=l.entry_id
+      WHERE l.user_id=? AND l.entry_id=? AND ${VISIBLE_LINK} ORDER BY l.role DESC,n.name_key,n.id`).all(row.user_id,row.id)
       .map(entity => ({ ...entityView(entity), role:entity.role }));
     return {
       id:row.id, type:row.type, type_version:row.type_version, revision:row.revision, summary:row.summary, occurred_at:row.occurred_at,
@@ -402,12 +419,14 @@ export class Library {
     const { version } = this.currentRecord(user,id);
     const excluded = this.isExcluded(user,id);
     const job = !excluded && this.db.prepare('SELECT status,review FROM library_jobs WHERE user_id=? AND record_id=? AND version=?').get(user,id,version);
-    const { status = 'not_requested' } = job || {};
+    let { status = 'not_requested' } = job || {};
     const entries = !excluded && job ? this.entryRows(user,['e.record_id=?'],[id],8).map(row => this.entryView(row)) : [];
     const entities = [...new Map(entries.flatMap(entry => entry.entities).map(({role,...entity}) => [entity.id,entity])).values()];
-    const review = job ? parse(job.review).map(({candidate_ids,...item}) => ({
+    const entryIds = new Set(entries.map(entry => entry.id));
+    const review = job ? parse(job.review).filter(item => entryIds.has(item.entry_id)).map(({candidate_ids,...item}) => ({
       ...item, candidates:candidate_ids.map(id => this.entityRow(user,id)).filter(Boolean).map(entityView),
     })) : [];
+    if (status === 'needs_review' && !review.length) status = 'ready';
     return { record_id:id, version, organization:{
       status, entries, entities, ...(excluded ? { excluded:true } : {}),
       ...(review.length ? { review } : {}),
@@ -425,7 +444,7 @@ export class Library {
 
   pagination(user, cursor, filters) {
     const signature = this.cursorSignature(json([user,filters]));
-    const state = this.cursorState(user);
+    const state = this.cursorState(user) + ':person-v2';
     let position;
     if (cursor) {
       const [value, mac, ...unexpected] = cursor.split('.');
@@ -450,7 +469,7 @@ export class Library {
     const add = (clause,...values) => { clauses.push(clause); args.push(...values); };
     const linked = expression => `EXISTS(SELECT 1 FROM library_links l
       JOIN library_entities n ON n.user_id=l.user_id AND n.id=l.entity_id
-      WHERE l.user_id=e.user_id AND l.entry_id=e.id AND ${expression})`;
+      WHERE l.user_id=e.user_id AND l.entry_id=e.id AND ${VISIBLE_LINK} AND ${expression})`;
     if (requirePrimary) add(linked("l.role='primary'"));
     if (input.entry_type) add('e.type=?',input.entry_type);
     if (input.entry_types?.length) add(`e.type IN (${placeholders(input.entry_types)})`,...input.entry_types);
@@ -532,7 +551,6 @@ export class Library {
     if (!terms.length) return [];
     const clauses = [
       ACTIVE_SOURCE, "r.kind='text'", "coalesce(json_extract(r.meta,'$.text_layer'),'')!='derived_transcript'",
-      `NOT EXISTS(SELECT 1 FROM library_entries e WHERE e.user_id=r.user_id AND e.record_id=r.id AND e.version=r.version)`,
       `(${terms.map(() => 'instr(lower(r.text),?)>0').join(' OR ')})`,
     ];
     const args = [...terms];
@@ -598,7 +616,9 @@ export class Library {
     // A Library grant can exclude unorganized notes. A literal name in an
     // old note also cannot establish a specifically selected entity identity.
     let raw = [];
-    if (includeOriginals && !selections.length) {
+    const qualifiedPerson = named.some(entity => entity.type === 'person' && entity.qualifier_key
+      && containsName(libraryNameKey(input.question),entity.qualifier_key));
+    if (includeOriginals && !selections.length && !qualifiedPerson) {
       const terms = named.length ? [...new Set(named.map(entity => entity.name_key))] : titleTerms(input.question);
       if (!terms.length && !typed.length) {
         const stop = /^(?:about|from|have|what|when|where|which|with|would|could|does|did|something)$/u;

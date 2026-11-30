@@ -162,7 +162,7 @@ test('leaves same-name subjects unresolved until a live owner confirms an exact 
   const { library,user,peer } = fixture(t);
   const first = await organize(library,user,juliet,'juliet-work');
   const second = await organize(library,user,'Juliet (neighbor) said she prefers mango.','juliet-neighbor');
-  const unclear = await organize(library,user,'Juliet said she prefers tea.','juliet-unqualified');
+  const unclear = await organize(library,user,'Juliet told me she prefers tea.','juliet-unqualified');
   assert.equal(unclear.status,'needs_review');
   const review = unclear.review[0];
   assert.equal(review.entry_id,unclear.entries[0].id);
@@ -186,14 +186,97 @@ test('leaves same-name subjects unresolved until a live owner confirms an exact 
   assert.equal(library.entity(user,entity.id).entries.length,2);
 });
 
-test('reuses one matching named person across an independent capture', async t => {
+test('does not equate an unqualified name with one existing person across captures', async t => {
   const { library,user } = fixture(t);
   const original = await organize(library,user,viewing,'viewing');
-  const followup = await organize(library,user,'小林说最近少吃甜食。','followup');
+  const followup = await organize(library,user,'小林告诉我最近少吃甜食。今天我看了《同一张票》。','followup');
+  const unresolved = followup.entries.find(entry => entry.type === 'person.observation');
   const person = original.entities.find(entity => entity.type === 'person');
-  assert.equal(followup.status,'ready');
-  assert.equal(followup.entities[0].id,person.id);
-  assert.equal(library.entity(user,person.id).entries.length,3);
+  assert.equal(followup.status,'needs_review');
+  assert.deepEqual(followup.review[0].candidates.map(candidate => candidate.id),[person.id]);
+  assert.deepEqual(unresolved.entities,[]);
+  assert.equal(library.entity(user,person.id).entries.length,2);
+  assert.ok(library.recall(user,{question:'小林喜欢什么？'}).evidence.some(item =>
+    item.evidence_kind === 'original_note' && item.source.record_id === unresolved.source.record_id));
+  assert.ok(library.recall(user,{question:'偏好',entity_ids:[person.id]}).evidence.every(item =>
+    item.source.record_id !== unresolved.source.record_id));
+});
+
+test('keeps unattributed speech, hedges, and generic companions out of People', async t => {
+  const { library,user } = fixture(t);
+  const fragments = await organize(library,user,
+    '设计已经讨论过了，接口看起来有些问题。\n这只是一个例子，客人说我应该明天去。\n林舟说每个人都有不同的选择。\n有人告诉我这个办法更快。\n引用：\n季宁告诉我她喜欢花茶。',
+    'ungrounded-people');
+  assert.deepEqual(fragments.entries,[]);
+  const watch = await organize(library,user,'我和老朋友看了《海风》。','generic-companion');
+  assert.deepEqual(watch.entities.map(entity => entity.type),['film']);
+  assert.deepEqual(library.search(user,{entity_type:'person'}).entries,[]);
+  assert.equal(library.recall(user,{question:'接口'}).evidence[0].evidence_kind,'original_note');
+});
+
+test('keeps a first-hand report and its exact quote across Chinese commas', async t => {
+  const { library,user } = fixture(t);
+  const text = '读完小说以后，但小林跟我说，他以前喜欢咖啡，但现在戒了。';
+  const observation = (await organize(library,user,text,'first-hand-report')).entries[0];
+  assert.equal(observation.evidence_kind,'self_report');
+  assert.equal(observation.fields.subject,'小林');
+  assert.equal(observation.source.quote,'但小林跟我说，他以前喜欢咖啡，但现在戒了。');
+  assert.equal(observation.source.quote,text.slice(observation.source.span.start,observation.source.span.end));
+});
+
+test('starts a separate report when a later clause names a different speaker', async t => {
+  const { library,user } = fixture(t);
+  const text = '小林告诉我，她以前喜欢咖啡，但现在戒了，张华跟我说，他喜欢喝茶。';
+  const result = await organize(library,user,text,'two-speakers');
+  const quotes = result.entries.sort((a,b) => a.source.span.start - b.source.span.start)
+    .map(entry => [entry.fields.subject,entry.source.quote]);
+  assert.deepEqual(quotes,[
+    ['小林','小林告诉我，她以前喜欢咖啡，但现在戒了'],
+    ['张华','张华跟我说，他喜欢喝茶。'],
+  ]);
+});
+
+test('filters ungrounded legacy observations and honors explicit owner associations', async t => {
+  const text = '接口看起来有问题。';
+  const { library,user,open } = fixture(t,{ extract:({text:source}) => source !== text ? extractLibraryCandidates(source) : [{
+    type:'person.observation',primary:{type:'person',name:'接口'},participants:[],
+    start:0,end:text.length,evidence_kind:'observation',summary:text,fields:{subject:'接口',observation:'有问题。'},
+  }] });
+  const { record } = library.capture(user,{text},'legacy');
+  await library.processNext();
+  const old = library.db.prepare("SELECT e.id entry_id, l.entity_id FROM library_entries e JOIN library_links l ON l.entry_id=e.id WHERE e.record_id=?").get(record.id);
+  const correct = library.propose(user,{operation:'correct',target_id:old.entry_id,expected_revision:1,summary:'A synthetic issue was observed.'},'legacy-correct');
+  library.confirm(user,correct.id,'confirm-correct');
+  const person = (await organize(library,user,'小林告诉我她喜欢咖啡。','named-person')).entities[0];
+  const relink = library.propose(user,{operation:'relink',target_id:old.entry_id,expected_revision:2,entity_id:person.id},'legacy-relink');
+  library.confirm(user,relink.id,'confirm-relink');
+  library.db.prepare('UPDATE library_entries SET type_version=1 WHERE id=?').run(old.entry_id);
+  const upgraded = open();
+  assert.ok(upgraded.entity(user,person.id).entries.some(entry => entry.id === old.entry_id));
+  assert.equal(upgraded.store.getRecord(user,record.id).record.text,text);
+  const unsupported = (await organize(upgraded,user,text,'unsupported-legacy')).entries[0];
+  const summaryOnly = upgraded.propose(user,{operation:'correct',target_id:unsupported.id,expected_revision:1,summary:'A second synthetic issue.'},'summary-only');
+  upgraded.confirm(user,summaryOnly.id,'confirm-summary-only');
+  upgraded.db.prepare('UPDATE library_entries SET type_version=1 WHERE id=?').run(unsupported.id);
+  const hiddenID = unsupported.source.record_id;
+  assert.throws(() => upgraded.entity(user,unsupported.entities[0].id),{status:404});
+  assert.deepEqual(upgraded.organization(user,hiddenID).organization.entries,[]);
+  const hiddenRecord = upgraded.store.getRecord(user,hiddenID).record;
+  assert.equal(upgraded.decorate(user,hiddenRecord).library_organization.entry_count,0);
+  assert.equal(hiddenRecord.text,text);
+  assert.ok(upgraded.recall(user,{question:'接口'}).evidence.some(item => item.evidence_kind === 'original_note' && item.source.record_id === hiddenID));
+});
+
+test('keeps a legacy film entry while omitting its generic person association', async t => {
+  const { library,user } = fixture(t);
+  const note = await organize(library,user,'我和小林看了《海风》。','legacy-film');
+  const old = note.entities.find(entity => entity.type === 'person');
+  library.db.prepare('UPDATE library_entities SET name=?,name_key=? WHERE id=?').run('老朋友','老朋友',old.id);
+  const correction = library.propose(user,{operation:'correct',target_id:note.entries[0].id,expected_revision:1,summary:'A synthetic viewing.'},'film-edit');
+  library.confirm(user,correction.id,'confirm-film-edit');
+  assert.deepEqual(library.search(user,{entity_type:'person'}).entities,[]);
+  assert.throws(() => library.entity(user,old.id),{status:404});
+  assert.deepEqual(library.search(user,{entity_type:'film'}).entries[0].entities.map(entity => entity.type),['film']);
 });
 
 test('distinguishes an explicit Chinese observation and preserves an adjacent impression as an exact span', async t => {

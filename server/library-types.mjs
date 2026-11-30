@@ -31,16 +31,41 @@ function hasTitleCase(label) {
     && words.every(word => /^[\p{Lu}\p{N}]/u.test(word) || /^(?:a|an|and|at|for|in|of|on|the|to|with)$/u.test(word));
 }
 
+export function isLibraryPersonLabel(label) {
+  if (/^\p{Script=Han}{2,4}(?:·\p{Script=Han}{1,4})?$/u.test(label)) {
+    return !/^(?:但|我|你|他们|她们|这个|那个|很多|有人|人人|有些|大家|人们|普通人|陌生人|老朋友|朋友|同事|客人|客户|老板|老师|同学|家人|作者|文中|书中|书里|电影|据说|报道|历史|模型|助手|接口|系统|方案)/u.test(label);
+  }
+  return /^[\p{L}\p{M}][\p{L}\p{M} .'’-]*$/u.test(label) && !/\p{Script=Han}/u.test(label)
+    && !/^(?:I|we|you|he|she|it|they|me|my|our|your|his|her|someone|people|everyone|a|an|the)\b/iu.test(label)
+    && hasTitleCase(label);
+}
+
+const personPronoun = /^(?:他|她|he|she)$/iu;
+const relationshipQualifier = /^(?:colleague|coworker|co-worker|neighbor|neighbour|classmate|roommate|friend|sister|brother|partner|同事|室友|邻居|同学|朋友|姐姐|妹妹|哥哥|弟弟|伴侣)$/iu;
+
+function observationPerson(label, previousPerson, allowStandalone) {
+  if (personPronoun.test(label)) return previousPerson;
+  const primary = identity('person',label);
+  if (!isLibraryPersonLabel(primary.name)) return null;
+  if (previousPerson && libraryNameKey(primary.name) === libraryNameKey(previousPerson.name)) {
+    if (!primary.qualifier) return previousPerson;
+    if (libraryNameKey(primary.qualifier) === libraryNameKey(previousPerson.qualifier || '')) return previousPerson;
+  }
+  return allowStandalone ? primary : null;
+}
+
 function experience(segment, definition, { title, person, date }) {
   const primary = identity(definition.primary, title);
+  const companion = person && identity('person', person);
   return {
-    type:definition.key, primary, participants:person ? [identity('person', person)] : [],
+    type:definition.key, primary, participants:companion && isLibraryPersonLabel(companion.name) ? [companion] : [],
     start:segment.start, end:segment.end, evidence_kind:'direct_experience',
     summary:segment.text, fields:{ title:primary.name }, ...(date ? { date } : {}),
   };
 }
 
 function matchExperience(segment, definition, englishVerb, chineseVerb) {
+  if (segment.quoted) return null;
   const text = segment.text;
   const english = text.match(new RegExp(`^${englishWhen}I (?:just )?(?:${englishVerb}) (?:${englishTitle})[.!?]?$`, 'iu'));
   if (english) {
@@ -59,28 +84,30 @@ function matchExperience(segment, definition, englishVerb, chineseVerb) {
 }
 
 function observation(segment, previousPerson) {
-  const noticed = segment.text.match(new RegExp(`^${chineseWhen}(?:我)?(?:观察到|注意到|发现|觉得)([\\p{L}\\p{M}·]{1,18}?(?:[（(][^）)]{1,50}[）)])?)((?:最近|更|很|特别|最)?(?:不喜欢|喜欢|偏爱|爱吃).+?)[。！？]?$`, 'u'));
-  const noticedEnglish = segment.text.match(new RegExp(`^${englishWhen}I (?:noticed|think|thought|observed) (?:that )?([\\p{L}\\p{M} .'-]{1,70}?(?:\\([^)]{1,50}\\))?) ((?:likes|dislikes|prefers|does not like|seems to like) .+?)[.!?]?$`, 'iu'));
+  if (segment.quoted) return null;
+  const noticed = segment.text.match(new RegExp(`^${chineseWhen}(?:我)?(?:观察到|注意到)([\\p{L}\\p{M}·]{1,18}?(?:[（(][^）)]{1,50}[）)])?)((?:最近|更|很|特别|最)?(?:不喜欢|喜欢|偏爱|爱吃).+?)[。！？]?$`, 'u'));
+  const noticedEnglish = segment.text.match(new RegExp(`^${englishWhen}I (?:noticed|observed) (?:that )?([\\p{L}\\p{M} .'-]{1,70}?(?:\\([^)]{1,50}\\))?) ((?:likes|dislikes|prefers|does not like|seems to like) .+?)[.!?]?$`, 'iu'));
   const explicit = noticed || noticedEnglish;
   if (explicit) {
     const { 1:date, 2:label, 3:content } = explicit;
-    const primary = /^(?:他|她|他們|她們|he|she|they)$/iu.test(label) ? previousPerson : identity('person',label);
-    if (!primary || noticedEnglish && !hasTitleCase(primary.name)) return null;
+    const primary = observationPerson(label,previousPerson,!segment.afterComma);
+    if (!primary) return null;
     return {
       type:'person.observation', primary, start:segment.start, end:segment.end, participants:[],
       evidence_kind:'observation', summary:segment.text, fields:{ subject:primary.name, observation:content.trim() }, ...(date ? { date } : {}),
     };
   }
-  const chinese = segment.text.match(new RegExp(`^${chineseWhen}(?:散场后|后来|接着)?\\s*(?:我觉得|我注意到)?([\\p{L}\\p{M}·]{1,18}(?:[（(][^）)]{1,50}[）)])?)(自己说|说|看起来|似乎|好像)(.+?)[。！？]?$`, 'u'));
-  const english = segment.text.match(new RegExp(`^${englishWhen}([\\p{L}\\p{M} .'-]{1,70}(?:\\([^)]{1,50}\\))?) (said|told me|seems|seemed|looks|looked) (.+?)[.!?]?$`, 'iu'));
+  const chinese = segment.text.match(new RegExp(`^${chineseWhen}(?:散场后|然后|后来|接着|不过|但是|但|而)?\\s*([\\p{L}\\p{M}·]{1,18}?(?:[（(][^）)]{1,50}[）)])?)(告诉我|跟我说|对我说|自己说|说|看起来|似乎|好像)(?:[，,]\\s*)?(.+?)[。！？]?$`, 'u'));
+  const english = segment.text.match(new RegExp(`^${englishWhen}([\\p{L}\\p{M} .'-]{1,70}?(?:\\([^)]{1,50}\\))?) (said|told me|seems|seemed|looks|looked) (.+?)[.!?]?$`, 'iu'));
   const match = chinese || english;
   if (!match) return null;
   const { 1:date, 2:label, 3:verb, 4:content } = match;
-  const pronoun = /^(?:他|她|他们|她们|he|she|they)$/iu.test(label);
-  const primary = pronoun ? previousPerson : identity('person', label);
-  if (!primary || /^(?:i|we|it|someone|我|我们|有人)$/iu.test(primary.name)) return null;
-  if (!pronoun && (english ? !hasTitleCase(primary.name) : /^(?:据|听|听人|据报道|文中|电影|台词|书里)$/u.test(primary.name))) return null;
-  const evidence_kind = /^(?:自己说|说|said|told me)$/iu.test(verb) ? 'self_report' : 'observation';
+  const spokenToOwner = /^(?:告诉我|跟我说|对我说|told me)$/iu.test(verb);
+  const reported = /^(?:自己说|说|said)$/iu.test(verb);
+  const qualifiedReport = reported && relationshipQualifier.test(identity('person',label).qualifier || '');
+  const primary = observationPerson(label,previousPerson,spokenToOwner || !segment.afterComma && qualifiedReport);
+  if (!primary) return null;
+  const evidence_kind = spokenToOwner || reported ? 'self_report' : 'observation';
   return {
     type:'person.observation', primary, start:segment.start, end:segment.end, participants:[],
     evidence_kind, summary:segment.text, fields:{ subject:primary.name, observation:content.trim() }, ...(date ? { date } : {}),
@@ -91,7 +118,7 @@ export const libraryTypes = Object.freeze([
   { key:'film.watch', version:1, primary:'film', participants:['person'], evidence:['direct_experience'],
     question:/电影|观影|看过|\b(?:watch(?:ed|ing)?|film|movie)\b/iu,
     fields:z.object({ title:name, impression:note.optional() }).strict(), match:segment => matchExperience(segment, libraryTypes[0], 'watched|saw the film|saw the movie', '看了|看完了|重看了') },
-  { key:'person.observation', version:1, primary:'person', participants:[], evidence:['self_report','observation'],
+  { key:'person.observation', version:2, primary:'person', participants:[], evidence:['self_report','observation'],
     question:/偏好|口味|带点什么|爱吃|\b(?:likes?|prefer\w*|preferences?)\b/iu,
     fields:z.object({ subject:name, observation:note }).strict(), match:observation },
   { key:'book.reading', version:1, primary:'book', participants:['person'], evidence:['direct_experience'],
@@ -105,6 +132,20 @@ function describesExperience(text) {
     || /^I (?:really |especially )?(?:liked|loved|disliked|enjoyed) the (?:ending|opening|acting|chapter|characters?|plot|soundtrack|writing|pacing)\b/iu.test(text);
 }
 
+const quotedContext = /(?:(?:引文|引用|原文|书摘|摘录|转述|转发|示例|台词|excerpt)[^：:，,\r\n]{0,16}[:：]|(?:书里|书中|小说里|剧中)(?:有一段|写道|说)|举例|例子|引自|假设|假如|\b(?:for example|as an example|hypothetically|in the (?:book|movie|novel))\b)/iu;
+
+function directReportContinuation(text) {
+  const tail = text.match(/^[，,][^。！？.!?;；\r\n]+[。！？.!?;；]?/u)?.[0];
+  if (!tail) return '';
+  const speakers = tail.matchAll(/[，,][\t ]*(?:不过|但是|但|然后|后来|接着|而)?([\p{L}\p{M}·]{1,18}?(?:[（(][^）)]{1,50}[）)])?)(?:告诉我|跟我说|对我说|自己说|说)/gu);
+  for (const speaker of speakers) {
+    if (isLibraryPersonLabel(identity('person',speaker[1]).name)) {
+      return tail.slice(0,speaker.index).trimEnd();
+    }
+  }
+  return tail.trimEnd();
+}
+
 export function extractLibraryCandidates(text, types = libraryTypes) {
   const candidates = [];
   let previousPerson = null;
@@ -112,15 +153,28 @@ export function extractLibraryCandidates(text, types = libraryTypes) {
   for (const match of text.matchAll(/[^。！？.!?;；，\r\n]+[。！？.!?;；]?/gu)) {
     const raw = match[0], segmentText = raw.trim();
     if (candidates.length >= 8) break;
+    if (match.index < previousEnd) continue;
     if (!segmentText || segmentText.length > 600) { previousPerson = null; continue; }
     const start = match.index + raw.indexOf(segmentText);
-    const segment = { text:segmentText, start, end:start + segmentText.length };
-    const adjacent = !/[\r\n]/u.test(text.slice(previousEnd,start));
+    const gap = text.slice(previousEnd,start);
+    const prefix = text.slice(0,start);
+    const context = prefix.match(/[^。！？.!?;；\r\n]*(?:[:：][\t ]*\r?\n[\t ]*)?$/u)[0];
+    const quoted = quotedContext.test(context)
+      || [['“','”'],['「','」'],['『','』']].some(([open,close]) => context.lastIndexOf(open) > context.lastIndexOf(close));
+    const segment = { text:segmentText, start, end:start + segmentText.length, afterComma:/[，,][\t ]*$/u.test(gap), quoted };
+    const adjacent = !/[\r\n]/u.test(gap);
     if (!adjacent) previousPerson = null;
     const previous = candidates.at(-1);
     const followsExperience = adjacent && previous?.end === previousEnd && previous.evidence_kind === 'direct_experience';
-    previousEnd = segment.end;
-    const result = types.map(definition => definition.match?.(segment,previousPerson)).find(Boolean);
+    const continuation = /(?:告诉我|跟我说|对我说)/u.test(segment.text)
+      && directReportContinuation(text.slice(segment.end));
+    const reportSegment = continuation
+      ? { ...segment, text:segment.text+continuation, end:segment.end+continuation.length } : segment;
+    const result = types.map(definition => {
+      if (definition.key !== 'person.observation') return definition.match?.(segment,previousPerson);
+      return reportSegment.text.length <= 600 ? definition.match?.(reportSegment,previousPerson) : null;
+    }).find(Boolean);
+    previousEnd = result?.end ?? segment.end;
     if (result) candidates.push(result);
     else if (followsExperience && !previous.fields.impression && segment.end - previous.start <= 600 && describesExperience(segmentText)) {
       previous.end = segment.end;
@@ -130,6 +184,13 @@ export function extractLibraryCandidates(text, types = libraryTypes) {
     previousPerson = result?.participants[0] || (result?.primary.type === 'person' ? result.primary : null);
   }
   return candidates;
+}
+
+export function matchesGroundedPersonObservation(text, start, end, subject, evidenceKind) {
+  if (typeof subject !== 'string') return false;
+  return extractLibraryCandidates(text.slice(0,Math.min(end+601,LIBRARY_TEXT_LIMIT))).some(candidate => candidate.type === 'person.observation'
+    && candidate.start === start && candidate.end === end && candidate.evidence_kind === evidenceKind
+    && libraryNameKey(candidate.primary.name) === libraryNameKey(subject));
 }
 
 // A proposed claim can organize only one literal span of this saved version.
