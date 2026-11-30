@@ -230,6 +230,9 @@ const server = createServer(async (req, res) => {
       req.resume();
       delay = 0;
       captureGate = false;
+      captureOffline = false;
+      captureOfflineIOSOnly = false;
+      captureTexts = [];
       voiceGate = false;
       releaseCaptures();
       releaseVoice();

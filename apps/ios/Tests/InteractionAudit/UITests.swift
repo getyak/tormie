@@ -659,10 +659,28 @@ import XCTest
     let session = URLSession(configuration: .ephemeral)
     defer { session.invalidateAndCancel() }
     let ready = expectation(description: "Synthetic fixture control \(route) completed")
-    session.dataTask(with: request) { _, response, error in
+    let verify: @Sendable (Data?, URLResponse?, Error?) -> Void = { _, response, error in
       XCTAssertNil(error, route); XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, route); ready.fulfill()
-    }.resume()
-    wait(for: [ready], timeout: 12)
+    }
+    // Reset is idempotent. A timed-out teardown may have completed on the server,
+    // so retry only this operation and still require a successful response.
+    if route == "reset-controls" {
+      var recovery = request
+      recovery.timeoutInterval = 20
+      let recoveryRequest = recovery
+      session.dataTask(with: request) { data, response, error in
+        if (error as? URLError)?.code == .timedOut {
+          print("Retrying synthetic fixture reset after a timeout.")
+          session.dataTask(with: recoveryRequest, completionHandler: verify).resume()
+        } else {
+          verify(data, response, error)
+        }
+      }.resume()
+      wait(for: [ready], timeout: 32)
+    } else {
+      session.dataTask(with: request, completionHandler: verify).resume()
+      wait(for: [ready], timeout: 12)
+    }
   }
   func test08HistoryDuringDelayedUpdates() {
     launch(); conversation()
