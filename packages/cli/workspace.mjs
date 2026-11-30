@@ -1,7 +1,7 @@
 import { ApiError } from './client.mjs';
 
-export const MCP_READ_SCOPES = ['records:read', 'messages:read', 'feedback:read'];
-export const MCP_SCOPES = [...MCP_READ_SCOPES, 'space:read', 'feedback:write', 'records:write', 'library:read', 'library:write', 'collections:write', 'messages:write', 'agent:run', 'connections:read', 'connections:write', 'tools:run'];
+export const MCP_READ_SCOPES = ['records:read', 'messages:read', 'feedback:read', 'agent-workspace:read'];
+export const MCP_SCOPES = [...MCP_READ_SCOPES, 'space:read', 'feedback:write', 'records:write', 'library:read', 'library:write', 'collections:write', 'messages:write', 'agent:run', 'connections:read', 'connections:write', 'tools:run', 'agent-workspace:propose'];
 const MAX_CAPABILITIES = 96;
 
 export function verifyWorkspace(session, { expectedUserId, expectedEmail } = {}) {
@@ -19,7 +19,8 @@ export async function workspaceStatus(client, { requestedScopes, expectedUserId 
   const session = verifyWorkspace(await client.session(), { expectedUserId, expectedEmail });
   const config = await client.config();
   const api = session.token?.kind === 'api';
-  const granted = api ? [...new Set((session.token.scopes ?? []).filter(scope => typeof scope === 'string' && /^[a-z_]+:(read|write|run)$/.test(scope)))].slice(0, 32) : [];
+  const granted = api ? [...new Set((session.token.scopes ?? []).filter(scope => typeof scope === 'string' &&
+    (/^[a-z_]+:(read|write|run)$/.test(scope) || ['agent-workspace:read', 'agent-workspace:propose'].includes(scope))))].slice(0, 32) : [];
   const effective = requestedScopes ? granted.filter(scope => requestedScopes.includes(scope)) : granted;
   const capabilityEntries = Object.entries(config.capabilities ?? {})
     .filter(([name, value]) => /^[a-z_]{1,48}$/.test(name) && typeof value === 'boolean');

@@ -73,6 +73,8 @@ targets:
       - path: AgentSpaceViews.swift
       - path: AgentSpaceEditors.swift
       - path: AgentSpaceActivity.swift
+      - path: AgentMarkdownWorkspace.swift
+      - path: AgentMarkdownWorkspaceModel.swift
       - path: DeviceSettings.swift
       - path: ServiceClient.swift
       - path: SecureSession.swift

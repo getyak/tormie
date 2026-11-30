@@ -155,6 +155,15 @@ private struct AgentSpaceWorkspace:View {
    NavigationLink{AgentSpaceVersions(model:model)}label:{HStack{Text("Space version \(model.baseline.version)");Spacer();Text("History");Image(systemName:"chevron.right").font(.caption)}}
     .font(.caption).foregroundStyle(.secondary).frame(minHeight:44)
    }
+   if store.config?.capabilities.agentMarkdownWorkspace == true, let client=store.client, let owner=store.connectionOwnerEpoch {
+    NavigationLink {
+     AgentMarkdownWorkspaceView(client:client,agentID:agentID,remote:isRemoteSpace,prompt:model.document.prompt,soul:model.document.soul,
+      runners:Dictionary(store.conversationAgents.filter{!$0.isMac}.map{($0.id,$0.name)},uniquingKeysWith:{first,_ in first}),
+      isCurrent:{store.connectionOwnerEpoch==owner})
+      .id(owner.uuidString+":"+agentID)
+    } label: {SpaceRowLabel(symbol:"folder",title:"Markdown workspace",detail:"Files, proposals and external access")}
+     .buttonStyle(.plain).accessibilityIdentifier("agent-markdown-workspace")
+   }
    if store.config?.capabilities.sharedAgentConversation == true {
     NavigationLink{AgentPreviousConversationView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"clock.arrow.circlepath",title:"Previous conversation",detail:"Read this Agent’s earlier messages")}.buttonStyle(.plain).accessibilityIdentifier("agent-previous-conversation")
    }

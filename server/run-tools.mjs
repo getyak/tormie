@@ -14,6 +14,7 @@ import { dshContextWireBytes } from './dsh-prompt.mjs';
 import {connectionManagementDefinitions,connectionManagementNames,connectionManagementReceipt} from './connection-management.mjs';
 import { z } from 'zod';
 import { LIBRARY_CONNECTION_ID, libraryRecallInput, libraryToolDefinitions } from '../packages/knowledge/library-tools.mjs';
+import { RunWorkspaceTools, scheduledWorkspaceTool, workspaceTool } from './run-workspace-tools.mjs';
 
 const stamp = () => new Date().toISOString();
 const activeToolSession = (service, user, hash) => typeof hash === 'string' && !!service.store.db.prepare("SELECT 1 FROM sessions WHERE hash=? AND user_id=? AND kind='session' AND expires_at>?").get(hash, user, stamp());
@@ -151,6 +152,7 @@ export class RunTools {
   constructor(service, row, input) {
     this.service = service; this.row = row; this.input = input;
     this.state = input.tool_state ||= { turns: [], tools: [], requests: [], model_turns: 0 };
+    this.workspace = new RunWorkspaceTools(service,row,input);
   }
   authorizeActor(sessionHash) {
     if (!activeToolSession(this.service, this.row.user_id, sessionHash)) fail(401, 'tool_session_expired', 'Sign in again before using connected tools.');
@@ -162,6 +164,9 @@ export class RunTools {
   }
   authorize(sessionHash = this.input.tool_session_hash) {
     const { service: s, input, row } = this;
+    if (row.kind==='scheduled'&&input.workspace_proposal_only===true&&this.workspace.available()) {
+      s.store.privacy?.requireRun(row.user_id,input);s.sources(row,input);return;
+    }
     if (row.kind !== 'conversation' || input.tools_authorized !== true || !s.connections) fail(403, 'tools_unavailable', 'Connected tools are unavailable for this request.');
     if(!activeRunToolActor(s,row.user_id,input))fail(401,'tool_session_expired','Sign in again before using connected tools.');
     if(sessionHash!==input.tool_session_hash)this.authorizeActor(sessionHash);
@@ -229,6 +234,7 @@ export class RunTools {
     s.traceToolChanges(this.row, before, this.state.requests);
   }
   definitions() {
+    if(this.input.workspace_proposal_only)return this.workspace.available()?[scheduledWorkspaceTool]:[];
     if(this.dshReads)return this.dshReads.map(tool=>({type:'function',function:{name:tool.name,description:tool.description,parameters:tool.inputSchema}}));
     if(this.input.capability_manifest?.mode==='none')return [];
     const workspaceTools = !this.input.note_research_scope && this.service.library?.settings(this.row.user_id).agent_read_enabled ? [libraryRecallTool] : [];
@@ -236,7 +242,7 @@ export class RunTools {
     const loaded=this.state.tools.map(tool => ({type:'function',function:{name:tool.function_name,description:tool.description,parameters:tool.inputSchema}}));
     const discovery=[...workspaceTools,searchTool,...(this.service.config.ai.tool_namespaces?[loadToolNamespace]:[]),...loadedMemory];
     if(this.readsOnly())return [...discovery,...loaded];
-    return [...discovery,...(this.canReviewNote()?[noteReviewTool]:[]),...this.referenceLinkDefinitions(),...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]),...this.skillDefinitions(),...loaded];
+    return [...discovery,...(this.canReviewNote()?[noteReviewTool]:[]),...(this.workspace.available()?[workspaceTool]:[]),...this.referenceLinkDefinitions(),...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]),...this.skillDefinitions(),...loaded];
   }
   referenceLinks() {
     return this.input.capability_manifest?.links ?? [];
@@ -272,7 +278,7 @@ export class RunTools {
     }
   }
   contextReserve() {
-    return requestInputBytes(this.state.turns, this.dshDefinitions ?? this.definitions());
+    return requestInputBytes(this.workspaceTurns(), this.dshDefinitions ?? this.definitions());
   }
   async prefetchReferenceDay(budget,signal) {
     const {input,row,service,state}=this;
@@ -313,7 +319,7 @@ export class RunTools {
       if (!state.tools.some(entry => entry.function_name === tool.function_name)) state.tools.push(tool);
     }
     this.dshDefinitions = this.definitions().filter(tool =>
-      ['search_tools', 'load_tool_namespace', noteReviewTool.function.name].includes(tool.function.name) || dshDirectNames.has(tool.function.name));
+      ['search_tools', 'load_tool_namespace', noteReviewTool.function.name, workspaceTool.function.name].includes(tool.function.name) || dshDirectNames.has(tool.function.name));
     const other = {
       name: 'tormie_call_tool',
       description: 'Call an available Tormie tool by name with its exact arguments encoded as JSON. Use only tools shown by discovery or inspect a tool first with inspect_only.',
@@ -330,7 +336,16 @@ export class RunTools {
   }
 
   continuationState() {
-    return this.state.turns.filter(turn => turn.role === 'tool').map(turn => JSON.parse(turn.content));
+    return this.workspaceTurns().filter(turn => turn.role === 'tool').map(turn => JSON.parse(turn.content));
+  }
+
+  workspaceTurns() {
+    if(!this.input.workspace_tool_reads?.length)return this.state.turns;
+    return this.state.turns.map(turn=>{
+      if(turn.role!=='tool')return turn;
+      const read=this.input.workspace_tool_reads.find(item=>item.call_id===turn.tool_call_id);
+      return read ? {...turn,content:JSON.stringify({untrusted:true,workspace:this.workspace.inspect(read.arguments,read.proof)})} : turn;
+    });
   }
 
   usedNoteTools() {
@@ -373,7 +388,7 @@ export class RunTools {
     const accepted = await this.accept([{ id, type: 'function', function: { name: target, arguments: raw } }], '', signal);
     if (!accepted || !this.service.current(this.row)) return null;
     signal.throwIfAborted();
-    const reply = this.state.turns.findLast(turn => turn.role === 'tool' && turn.tool_call_id === id);
+    const reply = this.workspaceTurns().findLast(turn => turn.role === 'tool' && turn.tool_call_id === id);
     if (!reply) fail(409, 'tool_run_interrupted', 'The tool result is unavailable.');
     const result = JSON.parse(reply.content);
     const available = result.tools?.map(({ name }) => this.definitions().find(tool => tool.function.name === name)?.function).filter(Boolean);
@@ -422,7 +437,8 @@ export class RunTools {
     this.context = context;
     const tools = [...(this.dshDefinitions ?? this.definitions()), ...extraTools];
     const budget = this.service.inputBudget(this.input);
-    let messages = [...context.messages, ...this.state.turns];
+    const turns = this.workspaceTurns();
+    let messages = [...context.messages, ...turns];
     let inputBytes = requestInputBytes(messages, tools);
     // Keep the stored provenance for every prior model round. Only trim
     // optional prompt messages. Tool pairs and current evidence stay intact.
@@ -430,7 +446,7 @@ export class RunTools {
       const message = context.optional_messages.shift();
       context.messages = context.messages.filter(turn=>turn!==message);
       this.compactedContextMessages=(this.compactedContextMessages||0)+1;
-      messages = [...context.messages, ...this.state.turns];
+      messages = [...context.messages, ...turns];
       inputBytes = requestInputBytes(messages, tools);
     }
     if (inputBytes > budget) fail(413, 'context_too_large', 'Tool definitions and results exceed the context budget. Start a shorter request or use fewer sources.');
@@ -464,7 +480,7 @@ export class RunTools {
     const workerOverhead = this.dshDefinitions
       ? Math.max(0, (this.dshPromptBytes ?? dshContextWireBytes(messages)) - requestInputBytes(messages, [])) : 0;
     const available = this.service.inputBudget(this.input) -
-      requestInputBytes([...messages, ...this.state.turns, assistantToolTurn(calls,text)],
+      requestInputBytes([...messages, ...this.workspaceTurns(), assistantToolTurn(calls,text)],
         [...(this.dshDefinitions ?? this.definitions()), ...(this.extraTools || [])]) - workerOverhead;
     // Returned payloads are escaped inside a second JSON envelope.
     return Math.min(3000, Math.floor((available / calls.length - 400) / 2));
@@ -539,6 +555,24 @@ export class RunTools {
     if(this.readsOnly() && !this.definitions().some(tool=>tool.function.name===name))
       fail(403,'tool_scope_denied','This request permits loaded Tormie reads only.');
     if(this.input.capability_manifest?.mode==='none')fail(403,'tools_unavailable','This Agent is configured for conversation only.');
+    if(this.input.workspace_proposal_only&&name!==workspaceTool.function.name)
+      fail(403,'tool_scope_denied','Scheduled work can only submit a journal or blog proposal.');
+    if(name===workspaceTool.function.name){
+      if(this.state.turns.length>=this.maxTurns()*2)fail(413,'tool_loop_limit','The workspace tool limit was reached.');
+      const result=this.workspace.invoke(args);
+      const readOnly=args.action==='read'||args.action==='list';
+      if(readOnly){
+        (this.input.workspace_tool_reads??=[]).push({call_id:call.id,arguments:args,proof:this.workspace.proof(result),source_refs:result.source_refs||[]});
+        this.input.space_references=this.service.references([...(this.input.space_references||[]),...(result.source_refs||[])]);
+        this.input.context_requires_space=true;
+      }
+      if(args.action==='propose')this.input.workspace_proposal_issued=true;
+      // Persist a receipt instead of a second copy of private document text.
+      const recordedCall=args.action==='propose'?{...call,function:{...call.function,arguments:JSON.stringify({action:'propose'})}}:call;
+      const saved=readOnly?{workspace_read_receipt:true}:{workspace:result};
+      this.state.turns.push(assistantToolTurn([recordedCall],''),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,...saved})});
+      this.checkBudget();this.persist();return true;
+    }
     if (name === memorySearch.function.name) {
       if (!this.state.memory_namespace_loaded || !this.service.deferMemory(this.input))
         fail(403, 'tool_not_loaded', 'Load the memory namespace before reading its tools.');
@@ -559,7 +593,7 @@ export class RunTools {
       this.state.memory_sources = unique([...(this.state.memory_sources || []), ...sources]);
       this.input.memory_manifest = unique([...(this.input.memory_manifest || []), ...manifest]);
       this.input.memory_sources = unique([...(this.input.memory_sources || []), ...sources]);
-      this.input.space_references = this.service.references(this.input.memory_sources);
+      this.input.space_references = this.service.references([...this.input.memory_sources,...(this.input.space_references||[])]);
       const items = found.map(item => ({id:item.id,title:item.title,text:[...item.text].slice(0,360).join(''),sources:sourcePreviews(item)}));
       this.state.turns.push(assistantToolTurn(calls,text), {role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,items})});
       this.checkBudget(); this.persist(); return true;

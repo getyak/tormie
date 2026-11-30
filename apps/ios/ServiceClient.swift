@@ -81,6 +81,7 @@ struct ServiceConfig: Decodable, Sendable {
     var noteResearch: Bool? = nil
     var referenceDayContext: Bool? = nil
     var noteCreateReview: Bool? = nil
+    var agentMarkdownWorkspace: Bool? = nil
   }
   var auth: Auth
   var capabilities: Capabilities

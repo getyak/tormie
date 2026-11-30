@@ -16,6 +16,30 @@ test('shared conversation and explicit per-Agent note policy cross the pinned Ma
  assert.equal(f.calls[0].path,'conversation-agents');assert.equal(f.calls[1].path,'conversation');assert.equal(f.calls[3].options.receipt,'synthetic-policy');
  await assert.rejects(handleAccountAPI({...f,path:'/agents/'+id+'/card-tools',method:'POST',body:{}}));
 });
+test('Markdown workspace owner controls cross only the explicit native account routes', async () => {
+ const f=fixture(),prefix='/agents/'+id+'/workspace';
+ for(const [suffix,method] of [['','GET'],['','PATCH'],['/import/preview','POST'],['/import','POST'],['/export','GET'],
+   ['/bootstrap','POST'],['/enroll','POST'],['/settings','PATCH'],['/restore','POST'],['/heartbeat/sample','POST'],
+   ['/proposals/'+id+'/review','POST'],['/grants','POST'],['/grants/'+id,'DELETE']]){
+  await handleAccountAPI({...f,path:prefix+suffix,method,...(method==='GET'||method==='DELETE'?{}:{body:{},headers:{'Idempotency-Key':'exact-request'}})});
+ }
+ assert.equal(f.calls.length,13);
+ assert.equal(f.calls[10].options.receipt,'exact-request');
+ await assert.rejects(handleAccountAPI({...f,path:prefix+'/context',method:'GET'}));
+ await assert.rejects(handleAccountAPI({...f,path:prefix+'/proposals',method:'POST',body:{}}));
+ await assert.rejects(handleAccountAPI({...f,path:prefix+'/grants',method:'POST',body:{token:'caller-supplied'}}));
+ assert.equal(f.calls.length,13);
+});
+test('the verified Mac bridge returns only the one-time external workspace grant on issuance', async () => {
+ const f=fixture(),prefix='/agents/'+id+'/workspace';
+ const token='tmk_'+'A'.repeat(43);
+ f.account.signedInRequest=async()=>({grant:{id},token});
+ const issued=await handleAccountAPI({...f,path:prefix+'/grants',method:'POST',body:{name:'Synthetic recipient'}});
+ assert.equal(issued.token,token);
+ await assert.rejects(handleAccountAPI({...f,path:prefix+'/grants',method:'GET'}),{status:502});
+ f.account.signedInRequest=async()=>({grant:{id},token:'tms_'+'B'.repeat(43)});
+ await assert.rejects(handleAccountAPI({...f,path:prefix+'/grants',method:'POST',body:{name:'Synthetic recipient'}}),{status:502});
+});
 test('adapter rejects traversal, authority overrides, auth/token administration and invalid methods before dispatch',async()=>{
  const f=fixture();for(const path of ['https://evil.test/messages','//evil.test/messages','/records/../tokens','/records/%2e%2e/tokens','/tokens','/auth/refresh','/auth/exchange','/messages?owner='+id,'/messages?access_token=secret','/messages?limit=1&limit=2','/messages#x'])await assert.rejects(handleAccountAPI({...f,path,method:'GET'}));
  await assert.rejects(handleAccountAPI({...f,path:'/messages',method:'PUT',body:{}}));

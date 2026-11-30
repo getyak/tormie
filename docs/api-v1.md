@@ -1,5 +1,32 @@
 # Tormie API v1 implementation contract
 
+## Agent Markdown workspaces
+
+On services advertising `agent_markdown_workspace`, open an Agent's Space and choose **Workspace** to edit, import, or export its documents. The workspace belongs to the selected Agent. The archive contains the seven root documents, `memory/`, `skills/`, `tools/`, `blogs/`, and a manifest. The manifest preserves revision and source information. `MEMORY.md` shows a maximum of 200 lines. The current permission and source checks also apply when reading an older revision.
+
+All workspace routes are under `/agents/:id/workspace`. Interactive owner requests use the normal account binding. Mutations carry `Idempotency-Key`. A committed edit or import checks `expected_revision`, and each replacement or removal checks its file's base hash. The owner can inspect import changes with `POST /import/preview` before `POST /import`. File restore creates a new revision. `GET /export` returns the selected workspace archive as JSON for clients to materialize as files.
+
+In Agent Space, create a recipient under **External access** and choose read paths, proposal paths, and whether source-linked data may be read. The service returns the dedicated bearer credential once. It is bound to that Agent and expires or can be revoked. Supply the credential and the expected Tormie account through the runner's protected environment. Existing note, message and Agent Space scopes do not imply this grant.
+
+| External operation | CLI | MCP |
+| --- | --- | --- |
+| `GET /context` | `tormie agent workspace context` | `tormie_agent_workspace_context` |
+| `GET /files` | `tormie agent workspace files` | `tormie_agent_workspace_files` |
+| `POST /proposals` | `tormie agent workspace propose --file proposal.json` | `tormie_agent_workspace_propose` |
+| `GET /proposals` | `tormie agent workspace proposals` | `tormie_agent_workspace_proposals` |
+
+Pass `--agent <id>` to the CLI workspace command before its subcommand to select a different Agent. MCP uses `agent_id`. Read tools require `agent-workspace:read`. Proposal tools require `agent-workspace:propose`, explicitly included in the MCP host's local allowlist. Call the context reader before every turn. Place its `instructions` and quoted `data` in their respective prompt sections. Update requests carry `base_revision`, `rationale`, and `changes` with `op`, `path`, optional `content`, and a `base_hash` when replacing or deleting an existing file. A write receipt means the draft is pending owner review. Only the owner can commit it. External file reads use the current workspace revision. A continuation carries the result's revision, hash, and offset. If a save changes the revision, restart the read from fresh context.
+
+The standalone Codex adapter accepts one JSON turn over stdin. Use `TORMIE_API_URL`, `TORMIE_EXPECTED_USER_ID` and `TORMIE_TOKEN` from the recipient's environment, plus the standalone CLI's own sign-in. No Tormie bearer token is passed into Codex. The adapter fetches a fresh workspace and returns the answer and eligible logical history as JSON. Feed that history back on a later call if carrying conversation context. To request a proposal, include `proposal_path` and an `idempotency_key` alongside the user's question. The adapter returns the pending receipt if Codex supplies a complete proposal.
+
+```sh
+printf '%s\n' '{"question":"What workspace instructions apply to this turn?"}' | node scripts/tormie-workspace-codex.mjs
+```
+
+`BOOTSTRAP.md` remains editable and exportable after initialization. `HEARTBEAT.md` schedules use a `tormie-heartbeat` fenced block containing `{"tasks":[...]}`. The owner reviews and enables definitions separately. The service runs enabled definitions with a service-hosted Agent and its current permissions. File edits to an enabled definition pause it for review. Agent-generated changes to the core files, including curated Memory, are proposals.
+
+Use `tormie agent workspace files --query <text>` to find accessible dated journal files. Search returns file metadata. Use `--path` to read the selected date. Tormie-launched Mac Agents offer the same workspace to local and remote chat with no extra tool grants. Delegated Mac tasks retain their existing selected-input boundary.
+
 ## Built-in Tormie insights and chat
 
 When `GET /config.capabilities.deepseek_harness` is enabled, new built-in Tormie conversation and card feedback Runs use the isolated DSH SDK. Existing Run, context, approval, source and retry endpoints are unchanged. Completed DSH runs report `metrics.execution_engine: "dsh"`. A saved tool decision resumes the same run with its admitted receipts.
