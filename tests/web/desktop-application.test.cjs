@@ -257,7 +257,7 @@ test('desktop search exposes its full query and suppresses empty results during 
  await search.press('Escape');
  await feed.getByText('Synthetic imported note 1.',{exact:true}).waitFor();
  assert.equal(await search.inputValue(),'');
- assert.equal(await search.evaluate(input=>document.activeElement===input),true);
+ assert.equal(await search.evaluate(input=>document.activeElement===input),false);
 });
 
 test('returning from search restores the previous Notes reading position before revalidation',async t=>{

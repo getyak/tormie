@@ -1,7 +1,8 @@
 import {compactSources, contextAllows, memoryRevision, mergeCapabilityEvidence} from './conversation-evidence.mjs';
 import { randomUUID } from 'node:crypto';
 import { emailReviewDigest, confirmEmailReview } from './gmail.mjs';
-import { Fault, fail } from './store.mjs';
+import { Fault, fail, sha } from './store.mjs';
+import { NOTE_REVIEW_CONNECTION, noteReviewTool, noteReviewSchema, proposedNote, reviewedNote } from './chat-note-review.mjs';
 import { unique } from '../packages/conversation-tools/contract.mjs';
 import { CONVERSATION_CONNECTION_ID, resultReferences } from './conversation-tools.mjs';
 import { publicURL, WEB_CONNECTION_ID } from './web-search.mjs';
@@ -178,6 +179,7 @@ export class RunTools {
       !!this.input.note_research_scope && this.input.terminal_read_tools!==true && confirmedEmptyNotes(this.input);
   }
   readsOnly() { return this.input.terminal_read_tools === true || !!this.input.note_edit_target || !!this.input.note_research_scope; }
+  canReviewNote() { return this.input.note_create_review===true && !this.readsOnly() && !this.input.note_research; }
   policy(request) {
     if(this.input.note_research_scope && request.connection_id!==CARD_CONNECTION_ID &&
         !this.publicFallbackAllowed(request.connection_id,request.tool))
@@ -185,6 +187,11 @@ export class RunTools {
     if(this.readsOnly() && !this.terminalReadAllowed(request.connection_id,request.tool))
       fail(403,'tool_scope_denied','This request permits Tormie reads only.');
     if(this.input.capability_manifest?.mode==='none')fail(403,'tools_unavailable','This Agent is configured for conversation only.');
+    if(request.connection_id===NOTE_REVIEW_CONNECTION){
+      if(!this.canReviewNote() || request.tool!==noteReviewTool.function.name || request.generation!==1 || request.schema_hash!==noteReviewSchema)
+        fail(403,'note_review_unavailable','This chat cannot review a new note.');
+      return {auto_approved:false,requires_confirmation:true};
+    }
     if(request.connection_id===CONVERSATION_CONNECTION_ID){
       const policy=this.service.conversationTools.toolPolicy(this.row.user_id,this.input.agent_id,request.tool,this.input.conversation_tool_grant);
       if(request.generation!==policy.generation||request.schema_hash!==policy.schema_hash)fail(409,'tool_permission_changed','Conversation access changed.');
@@ -229,7 +236,7 @@ export class RunTools {
     const loaded=this.state.tools.map(tool => ({type:'function',function:{name:tool.function_name,description:tool.description,parameters:tool.inputSchema}}));
     const discovery=[...workspaceTools,searchTool,...(this.service.config.ai.tool_namespaces?[loadToolNamespace]:[]),...loadedMemory];
     if(this.readsOnly())return [...discovery,...loaded];
-    return [...discovery,...this.referenceLinkDefinitions(),...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]),...this.skillDefinitions(),...loaded];
+    return [...discovery,...(this.canReviewNote()?[noteReviewTool]:[]),...this.referenceLinkDefinitions(),...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]),...this.skillDefinitions(),...loaded];
   }
   referenceLinks() {
     return this.input.capability_manifest?.links ?? [];
@@ -306,7 +313,7 @@ export class RunTools {
       if (!state.tools.some(entry => entry.function_name === tool.function_name)) state.tools.push(tool);
     }
     this.dshDefinitions = this.definitions().filter(tool =>
-      ['search_tools', 'load_tool_namespace'].includes(tool.function.name) || dshDirectNames.has(tool.function.name));
+      ['search_tools', 'load_tool_namespace', noteReviewTool.function.name].includes(tool.function.name) || dshDirectNames.has(tool.function.name));
     const other = {
       name: 'tormie_call_tool',
       description: 'Call an available Tormie tool by name with its exact arguments encoded as JSON. Use only tools shown by discovery or inspect a tool first with inspect_only.',
@@ -680,6 +687,16 @@ export class RunTools {
       this.state.turns.push(assistantToolTurn(calls, text), { role: 'tool', tool_call_id: call.id, content: JSON.stringify({ discovery_only: true, ...(namespaceLoad ? {namespace:args.namespace} : {}), tools: selected }) });
       this.checkBudget(); this.persist(); return true;
     }
+    if(name===noteReviewTool.function.name){
+      if(!this.canReviewNote())fail(403,'note_review_unavailable','This chat cannot review a new note.');
+      if(this.state.requests.some(item=>item.connection_id===NOTE_REVIEW_CONNECTION))
+        fail(409,'note_review_already_requested','This message already has a note review.');
+      if(this.state.requests.length>=this.maxCalls())fail(413,'tool_call_limit','This run reached its connected-tool limit.');
+      const request={id:randomUUID(),call_id:call.id,connection_id:NOTE_REVIEW_CONNECTION,service:'Tormie Notes',tool:name,
+        arguments:proposedNote(args),generation:1,schema_hash:noteReviewSchema,status:'awaiting_approval'};
+      this.policy(request);this.state.turns.push(assistantToolTurn(calls,text));this.state.requests.push(request);
+      this.checkBudget();this.persist('awaiting_approval');return false;
+    }
     let tool = this.state.tools.find(item => item.function_name === name);
     let referenceLinkID;
     if (name === fetchReferenceLink.function.name) {
@@ -841,8 +858,23 @@ export function decideRunTool(service, user, runID, requestID, approved, key, se
   runtime.authorizeActor(sessionHash);
   const request = runtime.state.requests.find(item => item.id === requestID);
   if (!request) fail(404, 'not_found', 'Tool request not found.');
-  let canResume=true,changedContext,confirmedDigest;
-  try {runtime.authorize(sessionHash);if(approved && runtime.policy(request).requires_confirmation)confirmedDigest=confirmEmailReview(request.review,confirmation);}
+  const createsNote=request.connection_id===NOTE_REVIEW_CONNECTION;
+  const receiptRoute=`run-tool:${runID}:${requestID}`;
+  if(createsNote && before.status==='complete'){
+    const text=approved?reviewedNote(confirmation):undefined;
+    service.store.lookupReceipt(user,receiptRoute,key,{approved,...(approved?{confirmation}:{})});
+    if((approved && request.status==='complete' && request.approved_note_hash===sha(text)) || (!approved && request.status==='denied'))
+      return service.get(user,runID);
+    fail(409,'tool_already_decided','This note review has already been decided.');
+  }
+  let canResume=true,changedContext,confirmedDigest,approvedText;
+  try {
+    runtime.authorize(sessionHash);
+    if(approved && runtime.policy(request).requires_confirmation){
+      if(createsNote)approvedText=reviewedNote(confirmation);
+      else confirmedDigest=confirmEmailReview(request.review,confirmation);
+    }
+  }
   catch(error){
     if(error.code==='context_revision_conflict')changedContext=error;
     else if(approved)throw error;
@@ -851,17 +883,40 @@ export function decideRunTool(service, user, runID, requestID, approved, key, se
   const expired=before.status==='failed' && request.status==='cancelled' && JSON.parse(before.error||'{}').code==='context_revision_conflict';
   if(changedContext && !expired && !(before.status==='awaiting_approval' && request.status==='awaiting_approval'))
     fail(409,'context_revision_conflict',changedContext.message);
-  const result = service.store.receipt(user, `run-tool:${runID}:${requestID}`, key, { approved,...(confirmedDigest?{confirmation}:{}) }, () => {
+  const result = service.store.receipt(user, receiptRoute, key, { approved,...(confirmedDigest||approvedText!==undefined?{confirmation}:{}) }, () => {
     if(changedContext){
       return expired?service.get(user,runID):expireApproval(service,before,input,changedContext);
     }
     if (request.status !== 'awaiting_approval') {
+      if(createsNote && approved && request.status==='complete' && request.approved_note_hash!==sha(approvedText))
+        fail(409,'note_already_saved','This approved note has already been saved.');
       if ((approved && ['approved', 'dispatching', 'waiting_for_agent', 'complete'].includes(request.status)) || (!approved && ['denied','cancelled'].includes(request.status))) return service.get(user, runID);
       fail(409, 'tool_already_decided', 'This tool request has already been decided.');
     }
     if (before.status !== 'awaiting_approval') fail(409, 'tool_run_interrupted', 'This run is no longer waiting for a tool decision.');
     if (confirmedDigest) request.confirmed_review_digest = confirmedDigest;
     request.status = approved ? 'approved' : 'denied';
+    if(createsNote){
+      // The original and the reviewed decision commit in the same SQLite
+      // receipt. An acknowledgement is authored locally so edited text never
+      // becomes part of a model continuation after approval.
+      if(approved){
+        const record=service.store.insertRecord(user,{text:approvedText});
+        const source=service.store.validateSources(user,[{record_id:record.id,version:record.version,quote:''}])[0];
+        request.approved_note_hash=sha(approvedText);
+        request.status='complete';
+        request.result={record_id:record.id,version:record.version,sources:[source]};
+      }
+      runtime.state.turns.push(quotedResult(request));
+      const text=approved?'Your reviewed note was saved.':'The proposed note was cancelled.';
+      const message=service.store.insertMessage(user,{conversation_id:before.conversation_id,text,
+        agent_id:input.agent_id||'tormie',agent_name:input.agent_name||'Tormie'},'assistant');
+      const updated=service.store.db.prepare("UPDATE runs SET input=?,status='complete',lease=NULL,error=NULL,message_id=?,partial_text=?,updated_at=? WHERE id=? AND user_id=? AND status='awaiting_approval' AND input=?")
+        .run(JSON.stringify(input),message.id,text,stamp(),runID,user,before.input);
+      if(updated.changes!==1)fail(409,'tool_already_decided','This tool request has already been decided.');
+      service.store.event(user,'message',message.id,service.store.message(message));
+      const run=service.get(user,runID);service.store.event(user,'run',runID,run);return run;
+    }
     if (!approved) runtime.state.turns.push(quotedResult(request));
     runtime.state.resume = canResume;
     const status = canResume ? 'pending' : 'cancelled';

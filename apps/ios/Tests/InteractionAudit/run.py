@@ -416,6 +416,7 @@ def run(args):
         PRODUCT04_TEST, 'testPRODUCT05CaptureRetriesAreIdempotent', 'testPRODUCT07OfflineLocalSharing',
         'testProduct22CitationsReturnToSameReadingPosition',
         'testProduct23SwipedReferenceUsesGrantedTodayAndSpaceContext',
+        'testProduct24ReviewsEditsAndSavesOneNote',
     }
     # Every child is registered immediately, before the next operation can fail.
     # ExitStack keeps its log open until cleanup has reaped that exact process.

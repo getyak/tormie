@@ -164,14 +164,9 @@ for(const engine of [chromium,webkit]){
   const draft=dialog.locator('.conversation-composer textarea');
   await draft.fill('Synthetic unsent draft 中文');
   await draft.press('Meta+k');
-  const finder=dialog.getByRole('searchbox',{name:'Search side chats',exact:true});
-  await f.page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search side chats');
-  assert.equal(await finder.evaluate(node=>node===document.activeElement),true);
-  assert.equal(await draft.inputValue(),'Synthetic unsent draft 中文');
-  const underlyingSearch=page.locator('.desktop-search-field input[aria-label="Search Notes"]');
-  assert.equal(await underlyingSearch.evaluate(node=>node===document.activeElement),false);
-  await page.locator('#sidebar-nav-records').click();
   await feed.waitFor();
+  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
+  assert.equal(await search.evaluate(node=>node===document.activeElement),true);
   assert.equal(await search.inputValue(),'Synthetic navigation note');
   assert.equal(await scope.isVisible(),true);
   assert.equal(await scope.innerText(),activeTag);

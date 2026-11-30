@@ -87,7 +87,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, accept_while_replying = false, reply_to_message_id, reference_day, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, note_research = false, note_research_scope, note_edit_target, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, conversation_id, message_id, accept_while_replying = false, reply_to_message_id, reference_day, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, note_research = false, note_research_scope, note_edit_target, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     let responder=this.agents.resolve(user,agent_id);
@@ -136,6 +136,7 @@ export class RunService {
       input = { allow_reaction: allow_reaction === true, analyze_images: analyze_images === true, message_id, message_sequence: Number(message.sequence), sources: this.store.validateSources(user, sources.length ? sources : JSON.parse(message.sources)) };
       if (analyze_card_images === true) input.analyze_card_images = true;
       if (reference_day) input.reference_day = reference_day;
+      if (note_create_review) input.note_create_review = true;
     }
     if(kind==='conversation' && !accept_while_replying)this.agents.assertConversationIdle?.(user,conversation.id);
     if(!history_space_authorized)input.history_space_authorized=false;

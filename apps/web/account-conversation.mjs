@@ -891,14 +891,15 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const valid=()=>current(owner,token)&&conversationID===conversation;
     tools=createChatTools({root:ui.tools,isCurrent:valid,compactNoteReads:Boolean(contextBar),
       request:async(path,options)=>{const result=await call(path,options,owner,token);if(result.run?.conversation_id&&result.run.conversation_id!==conversation)throw problem('conversation_scope','This tool decision belongs to a different conversation.');return result;},
-      getDecisionKey:async(run,item,approved)=>{
+      getRetainedNote:(run,item)=>composer.toolDecisions?.[run.id+':'+item.id+':true']?.noteText,
+      getDecisionKey:async(run,item,approved,confirmation)=>{
         if(!valid())throw problem('conversation_identity','The account changed. Reopen this tool request.');
-        const id=run.id+':'+item.id,argumentsBytes=new TextEncoder().encode(JSON.stringify({connection_id:item.connection_id,service:item.service,tool:item.tool,arguments:item.arguments}));
+        const id=run.id+':'+item.id,argumentsBytes=new TextEncoder().encode(JSON.stringify({connection_id:item.connection_id,service:item.service,tool:item.tool,arguments:item.arguments,...(confirmation?{confirmation}:{})}));
         const argumentsKey=[...new Uint8Array(await crypto.subtle.digest('SHA-256',argumentsBytes))].map(value=>value.toString(16).padStart(2,'0')).join('');
         if(!valid())throw problem('conversation_identity','The account changed while preparing this decision.');
         composer.toolDecisions ||= {};const intentID=id+':'+approved,prior=composer.toolDecisions[intentID],legacy=composer.toolDecisions[id],opposite=composer.toolDecisions[id+':'+!approved];
         if(approved&&[prior,legacy,opposite].some(value=>value&&value.argumentsKey!==argumentsKey))throw problem('tool_arguments_changed','These tool arguments changed after an earlier decision. Start a new request before allowing it.');
-        composer.toolDecisions[intentID] ||= legacy?.approved===approved?legacy:{key:crypto.randomUUID(),approved,argumentsKey};const key=composer.toolDecisions[intentID].key;
+        composer.toolDecisions[intentID] ||= legacy?.approved===approved?legacy:{key:crypto.randomUUID(),approved,argumentsKey,...(confirmation?{noteText:confirmation.text}:{})};const key=composer.toolDecisions[intentID].key;
         await saveDraft();if(!valid())throw problem('conversation_identity','The account changed before this decision was retained.');return key;
       },
       onOriginal:async source=>{if(valid())await onOriginal({...source,identity:copy(owner)});},
@@ -1099,6 +1100,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       const body={id:retainedComposer.prepared.id,text:retainedComposer.text,...(retainedComposer.reply?{reply_to_message_id:retainedComposer.reply.messageID}:{}),...(retainedComposer.reply?.cardHandoff?{card_handoff:true}:{}),sources:copy(retainedComposer.references),...(frozen.conversationID&&!frozen.activateSettings?{conversation_id:frozen.conversationID,...(frozen.revision?{context_revision:frozen.revision}:{})}:{card_context:frozen.cardContext,...(frozen.revision?{context_revision:frozen.revision}:{})}),agent_id:recipient,request_ai:ask&&(hasText||retainedComposer.references.some(source=>source.purpose!=='attachment')),allow_reaction:ask&&hasText,analyze_images:frozen.vision&&hasText,...(frozen.cardVision&&ask&&hasText?{analyze_card_images:true}:{}),...(frozen.cardTextLayers&&ask&&hasText?{include_card_text_layers:true}:{}),...((retainedComposer.noteResearch===true||retainedComposer.noteEditTarget)&&recipient==='tormie'&&ask&&hasText?{note_research:true}:{}),...(retainedComposer.noteEditTarget?{note_edit_target:retainedComposer.noteEditTarget}:{})};
       if(body.note_research&&retainedComposer.noteResearchScope&&!retainedComposer.noteEditTarget)
         body.note_research_scope=copy(retainedComposer.noteResearchScope);
+      if(body.request_ai&&hasText&&!body.note_research&&capability('note_create_review')===true)body.note_create_review=true;
       if (body.request_ai && acceptsFollowUp) body.accept_while_replying = true;
       queued=await delivery.enqueueMessage({body,draftScope:target?.draftScope,media:attachments,key});if(!current(owner,token))return;
       if (body.card_context && needsDiscussionReceipt()) pendingNewDiscussion=queued.id;

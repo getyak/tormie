@@ -2035,6 +2035,47 @@ import XCTest
     snapshot("product23-grounded-insight")
   }
 
+  func testProduct24ReviewsEditsAndSavesOneNote() async throws {
+    launch(requireFirstFixture: false)
+    conversation()
+    let input = app.textFields["Message Tormie"]
+    let editor = app.textViews["chat-note-review-text"]
+    let endpoint = URL(string: try XCTUnwrap(config["origin"] as? String) + "/qa/product24-status")!
+    func savedNotes() async throws -> [[String: Any]] {
+      let (data, response) = try await URLSession.shared.data(from: endpoint)
+      XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+      let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+      return try XCTUnwrap(body["records"] as? [[String: Any]])
+    }
+    func submit(_ suffix: String) {
+      replaceChatDraft(input, with: "Create a synthetic note for native review " + suffix)
+      app.buttons["message-send"].tap()
+      XCTAssertTrue(editor.waitForExistence(timeout: 15))
+      XCTAssertEqual(editor.value as? String, "Synthetic native proposal.")
+    }
+    submit("and wait for me to cancel.")
+    var notes = try await savedNotes()
+    XCTAssertTrue(notes.isEmpty)
+    app.buttons["chat-note-cancel"].tap()
+    XCTAssertTrue(app.staticTexts["Note cancelled"].waitForExistence(timeout: 10))
+    notes = try await savedNotes()
+    XCTAssertTrue(notes.isEmpty)
+    submit("and wait for me to edit it.")
+    replaceChatDraft(editor, with: "Synthetic native edited note.")
+    snapshot("product24-editable-note-card")
+    app.buttons["chat-note-save"].tap()
+    let open = app.buttons["Open saved note"]
+    XCTAssertTrue(open.waitForExistence(timeout: 10))
+    notes = try await savedNotes()
+    XCTAssertEqual(notes.count, 1)
+    XCTAssertEqual(notes.first?["text"] as? String, "Synthetic native edited note.")
+    XCTAssertEqual(notes.first?["version"] as? Int, 1)
+    open.tap()
+    XCTAssertTrue(app.navigationBars["Source"].waitForExistence(timeout: 6))
+    XCTAssertTrue(app.staticTexts["Synthetic native edited note."].waitForExistence(timeout: 8))
+    snapshot("product24-edited-original")
+  }
+
   func visibleMenuAction(_ title: String) -> XCUIElement? {
     for item in [app.menuItems[title].firstMatch, app.buttons[title].firstMatch]
       where item.exists && item.isHittable { return item }

@@ -428,6 +428,7 @@ private struct SavedVoiceTextKey: Hashable {
   private(set) var toolRuns: [String: ServiceRun] = [:]
   private(set) var toolDecisionBusy: Set<String> = []
   private(set) var toolDecisionErrors: [String: String] = [:]
+  private(set) var submittedNoteReviews: [String: String] = [:]
   @ObservationIgnored private var toolDecisionKeys: [String: String] = [:]
   var runDrafts: [String: String] = [:]
   var replyRevision = 0
@@ -1216,7 +1217,7 @@ private struct SavedVoiceTextKey: Hashable {
     selectingMessages = false
     resetRecordDetail()
     activeRuns = []
-    toolRuns = [:]; toolDecisionBusy = []; toolDecisionErrors = [:]; toolDecisionKeys = [:]
+    toolRuns = [:]; toolDecisionBusy = []; toolDecisionErrors = [:]; toolDecisionKeys = [:]; submittedNoteReviews = [:]
     runDrafts = [:]
     replyMessageIDs = [:]
     replyOrder = []; replyAnchors = [:]
@@ -1342,7 +1343,7 @@ private struct SavedVoiceTextKey: Hashable {
     retireDeliveryPass()
     pollTasks.values.forEach { $0.cancel() }
     activeRuns = []
-    toolRuns = [:]; toolDecisionBusy = []; toolDecisionErrors = [:]; toolDecisionKeys = [:]
+    toolRuns = [:]; toolDecisionBusy = []; toolDecisionErrors = [:]; toolDecisionKeys = [:]; submittedNoteReviews = [:]
     runDrafts = [:]
     replyMessageIDs = [:]
     replyOrder = []; replyAnchors = [:]
@@ -2688,7 +2689,8 @@ private struct SavedVoiceTextKey: Hashable {
       item.wireBody = try client.messageBody(text: words, sources: sources, requestAI: item.requestAI, id: item.id,
         analyzeImages: item.analyzeImages == true, allowReaction: config?.capabilities.messageReactions == true,
         agentID: item.agentID, conversationID: item.conversationID, replyTo: replyID, noteResearch: item.noteResearch == true,
-        acceptWhileReplying: continuousChatAvailable, referenceDay: item.referenceDay)
+        acceptWhileReplying: continuousChatAvailable, referenceDay: item.referenceDay,
+        noteCreateReview: config?.capabilities.noteCreateReview == true)
       try await checkpointChatMessage(item)
     }
     try await checkpointChatMessage(item)
@@ -3538,17 +3540,25 @@ private struct SavedVoiceTextKey: Hashable {
         (run.toolRequests ?? []).map { runID + ":" + $0.id }
       })
       toolDecisionErrors = toolDecisionErrors.filter { requestKeys.contains($0.key) }
+      submittedNoteReviews = submittedNoteReviews.filter { requestKeys.contains($0.key) }
       toolDecisionKeys = toolDecisionKeys.filter { key, _ in
         requestKeys.contains(String(key.dropLast(key.hasSuffix(":true") ? 5 : 6)))
       }
     }
     for run in runs.reversed() where usesSharedConversation || run.agentID == nil || run.agentID == agentID { watch(run, agentID: run.agentID ?? agentID, conversationID: conversationID ?? (usesSharedConversation ? state?.sharedConversationID : nil)) }
   }
-  func decideTool(runID: String, requestID: String, approved: Bool) async {
+  func decideTool(runID: String, requestID: String, approved: Bool, noteText: String? = nil) async {
     let identity = runID + ":" + requestID
     guard config?.capabilities.chatTools == true, let client, session != nil,
-      runBelongsToSelection(runID), toolRuns[runID]?.toolRequests?.contains(where: { $0.id == requestID && $0.needsApproval }) == true,
+      runBelongsToSelection(runID), let request = toolRuns[runID]?.toolRequests?.first(where: { $0.id == requestID && $0.needsApproval }),
       !toolDecisionBusy.contains(identity) else { return }
+    let confirmation: String?
+    if approved, request.noteProposal != nil {
+      guard let exact = submittedNoteReviews[identity] ?? noteText,
+        !exact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, exact.utf8.count <= 16384 else { return }
+      submittedNoteReviews[identity] = exact
+      confirmation = exact
+    } else { confirmation = nil }
     let agentID = runAgentIDs[runID] ?? toolRuns[runID]?.agentID ?? "tormie"
     let conversationID = runConversationIDs[runID]
     let stamp = generation, operation = identity + ":" + String(approved)
@@ -3557,7 +3567,7 @@ private struct SavedVoiceTextKey: Hashable {
     toolDecisionBusy.insert(identity); toolDecisionErrors[identity] = nil
     defer { if stamp == generation { toolDecisionBusy.remove(identity) } }
     do {
-      let run = try await client.decideTool(runID: runID, requestID: requestID, approved: approved, key: key)
+      let run = try await client.decideTool(runID: runID, requestID: requestID, approved: approved, key: key, noteText: confirmation)
       guard stamp == generation else { return }
       watch(run, agentID: agentID, conversationID: conversationID)
       if run.status == "complete" {

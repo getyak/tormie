@@ -115,6 +115,37 @@ test('PRODUCT-23 DSH sends the exact opt-in same-day evidence on its first model
  assert.equal(envelope.includes(omitted.id),false);
 });
 
+test('PRODUCT-24 DSH proposes once and a reviewed local write needs no second model request', {skip:!ready}, async t=>{
+ const modelRequests=[];
+ const {app,user,request}=await fixture(t,async (_url,{body})=>{
+  const payload=JSON.parse(body);modelRequests.push(payload);
+  const tool=payload.tools.find(item=>item.name.endsWith('__tormie_create_note'));
+  assert.ok(tool);
+  return events({type:'tool_use',id:'synthetic-note-draft',name:tool.name,input:{text:'Synthetic DSH draft.'}},'tool_use');
+ });
+ const conversation_id=app.agents.sharedConversation(user).id;
+ const sent=await request('/messages',{text:'Please draft a new note to review.',conversation_id,note_create_review:true});
+ assert.equal(sent.status,201,JSON.stringify(sent.error));
+ let pending;
+ const deadline=Date.now()+25000;
+ while(Date.now()<deadline){
+  ({run:pending}=await request('/runs/'+sent.run.id));
+  if(['awaiting_approval','complete','failed'].includes(pending?.status))break;
+  await new Promise(resolve=>setTimeout(resolve,30));
+ }
+ assert.equal(pending.status,'awaiting_approval',JSON.stringify(pending.error));
+ assert.equal(app.store.listRecords(user).total,0);
+ const edited='Synthetic DSH approved original, edited by the person.';
+ const decision=await request(`/runs/${pending.id}/tools/${pending.tool_requests[0].id}/decision`,{
+  approved:true,confirmation:{type:'note_create',text:edited}});
+ assert.equal(decision.status,200,JSON.stringify(decision.error));
+ assert.equal(decision.run.status,'complete');
+ assert.equal(decision.run.tool_requests[0].status,'complete');
+ assert.equal(modelRequests.length,1);
+ assert.equal(JSON.stringify(modelRequests).includes(edited),false);
+ assert.deepEqual(app.store.listRecords(user).records.map(note=>note.text),[edited]);
+});
+
 test('the production DSH route serves Search Ask AI, exact card discussion, sidebar chat and card feedback',
   { skip: !ready }, async t => {
     let expected, failure, calls = 0;

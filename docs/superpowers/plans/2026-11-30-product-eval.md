@@ -523,3 +523,41 @@ Swift host passed 63 and `npm run check` passed. The targeted host and
 pinned DSH proof passed four checks. Logs, screenshots, the simulator
 result and checksums are archived at
 `/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-23-20261130`.
+
+## Case 24 implementation
+
+- [x] Require an interactive and explicit review. Keep the Agent's proposal
+  separate from the exact wording the owner approves.
+- [x] Cancel without writing to Notes. Commit the approved original,
+  decision and acknowledgement atomically. Exercise same-key concurrency,
+  a competing stale writer and recovery after the owner signs in again.
+- [x] Open the editable review in a real browser and in native iOS. Edit
+  and reopen the saved original. Recover the exact browser decision after
+  transport failure and refresh.
+- [x] Verify that the pinned DSH transport pauses for review and approval
+  completes without another model request.
+
+Chromium and WebKit each passed the review, cancellation, editable wording,
+failed delivery, refresh and exact retry. Both clients reopened the one
+resulting original. The iPhone 17 Pro Simulator passed native review,
+editing, cancellation and original readback. Local approval also passed
+the pinned DSH transport with a single model request. The targeted host
+suite passed 101 checks and Swift wire passed 10. `npm run check` passed.
+Logs, screenshots, the simulator result bundle and checksums are archived at
+`/Volumes/AgentArchive/Private/Evidence/TaskRuns/tormie-product-eval-24-20261130`.
+
+## Final regression
+
+All 21 specified Product Evals passed in their documented test environments.
+The repository-wide `npm test -- --test-concurrency=1` completed with 1,955
+passes, 31 skips, and three shortcut assertions that still expected the
+pre-Case-9 behavior. Those assertions were updated to check the requested
+shared Notes search and Escape behavior, while keeping the original draft,
+filter, and reading-position checks. The three corrected browser tests
+passed on rerun. The entire suite was not repeated after those test-only
+adjustments. Optional DSH cases used the separately verified pinned SDK.
+
+The product cases use synthetic records and provider fixtures. The native
+product cases ran on an iPhone 17 Pro Simulator. The Mac host and shared
+desktop interface were exercised in WebKit. Production deployment and
+physical-device acceptance were outside this run.

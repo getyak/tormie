@@ -80,6 +80,7 @@ struct ServiceConfig: Decodable, Sendable {
     var feedbackQuotation: Bool? = nil
     var noteResearch: Bool? = nil
     var referenceDayContext: Bool? = nil
+    var noteCreateReview: Bool? = nil
   }
   var auth: Auth
   var capabilities: Capabilities
@@ -1036,7 +1037,7 @@ struct ServiceClient: Sendable {
       method: "PUT", body: json(payload), idempotency: id.uuidString)
     return result.message
   }
-  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false, acceptWhileReplying: Bool = false, referenceDay: ChatReferenceDay? = nil) throws -> Data {
+  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false, acceptWhileReplying: Bool = false, referenceDay: ChatReferenceDay? = nil, noteCreateReview: Bool = false) throws -> Data {
     let refs = sources.map {
       var value: [String: Any] = ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote]
       if let purpose = $0.purpose { value["purpose"] = purpose }
@@ -1052,6 +1053,9 @@ struct ServiceClient: Sendable {
     if allowReaction { value["allow_reaction"] = true }
     if noteResearch { value["note_research"] = true }
     if requestAI && acceptWhileReplying { value["accept_while_replying"] = true }
+    if requestAI && noteCreateReview && !noteResearch && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      value["note_create_review"] = true
+    }
     if requestAI, let referenceDay, sources.contains(where: { $0.purpose != "attachment" }) {
       value["reference_day"] = ["date": referenceDay.date, "timezone": referenceDay.timezone]
     }
@@ -1367,6 +1371,17 @@ struct ChatToolRequest:Decodable,Identifiable,Equatable,Sendable {
  var result:MCPJSON?
  var error:MCPJSON?
  var referenceDayRead:Bool? = nil
+ var noteProposal:String? {
+  guard connectionID=="tormie-note-review",tool=="tormie_create_note",
+    case .object(let fields)=arguments, case .string(let text)=fields["text"] else{return nil}
+  return text
+ }
+ var savedNote:SourceReference? {
+  guard noteProposal != nil, status=="complete", case .object(let fields)=result,
+    case .string(let id)=fields["record_id"],UUID(uuidString:id) != nil,
+    case .number(let number)=fields["version"],number==1 else{return nil}
+  return SourceReference(recordID:id,version:1,quote:"",coordinate:"original_text")
+ }
  var needsApproval:Bool{["pending","awaiting_approval"].contains(status)}
  enum CodingKeys:String,CodingKey{case id,service,tool,arguments,status,result,error,referenceDayRead;case connectionID="connectionId"}
  var statusLabel:String {
@@ -1374,15 +1389,19 @@ struct ChatToolRequest:Decodable,Identifiable,Equatable,Sendable {
  }
 }
 enum ChatToolWire {
- static func decision(approved:Bool)throws->Data{try JSONSerialization.data(withJSONObject:["approved":approved])}
+ static func decision(approved:Bool,noteText:String?=nil)throws->Data {
+  var body:[String:Any]=["approved":approved]
+  if approved,let noteText {body["confirmation"]=["type":"note_create","text":noteText]}
+  return try JSONSerialization.data(withJSONObject:body)
+ }
  static func route(runID:String,requestID:String)throws->String {
   guard UUID(uuidString:runID) != nil,UUID(uuidString:requestID) != nil else{throw WorkspaceError.invalidResponse}
   return "runs/"+runID+"/tools/"+requestID+"/decision"
  }
 }
 extension ServiceClient {
- func decideTool(runID:String,requestID:String,approved:Bool,key:String)async throws->ServiceRun {
-  let response:RunResponse=try await request(ChatToolWire.route(runID:runID,requestID:requestID),method:"POST",body:ChatToolWire.decision(approved:approved),idempotency:key)
+ func decideTool(runID:String,requestID:String,approved:Bool,key:String,noteText:String?=nil)async throws->ServiceRun {
+  let response:RunResponse=try await request(ChatToolWire.route(runID:runID,requestID:requestID),method:"POST",body:ChatToolWire.decision(approved:approved,noteText:noteText),idempotency:key)
   return response.run
  }
 }

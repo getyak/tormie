@@ -911,3 +911,100 @@ for(const [optedIn,granted,description] of [[true,true,'includes permitted local
   assert.ok(JSON.stringify(observations.at(-1)).includes(own.text));
  });
 }
+
+test('PRODUCT-24 review edits and cancellation are atomic and a retried Chat approval saves one note', async t=>{
+ const planned='Synthetic proposed card. Keep the unedited proposal for review.';
+ const edited='Synthetic reviewed card. 改成三次试验。\n\nPreserve this exact text.';
+ let offers=0;
+ const f=await fixture(t,{fetchImpl:async(_url,{body})=>{
+  const input=JSON.parse(body);
+  const results=input.messages.filter(message=>message.role==='tool').map(message=>JSON.parse(message.content));
+  if(!results.length){
+   if(!input.tools?.some(tool=>tool.function.name==='tormie_create_note'))return say('Reviewed note creation was not available.');
+   offers++;
+   return toolReply('tormie_create_note',{text:planned});
+  }
+  assert.fail('A local note decision must finish without another model request.');
+ }});
+ const conversation_id=f.app.agents.sharedConversation(f.owner).id;
+ const create=async text=>{
+  const body={text,conversation_id,note_create_review:true};
+  const headers={'Idempotency-Key':randomUUID()};
+  const receipt=await f.post('/messages',body,headers);
+  assert.equal(receipt.status,201,JSON.stringify(receipt.error));
+  const repeated=await f.post('/messages',body,headers);
+  assert.equal(repeated.status,201);
+  assert.equal(repeated.message.id,receipt.message.id);
+  assert.equal(repeated.run.id,receipt.run.id);
+  const pending=await f.waitForRun(receipt.run.id);
+  assert.equal(pending.status,'awaiting_approval',JSON.stringify(pending.error));
+  assert.equal(pending.tool_requests.length,1);
+  const [request]=pending.tool_requests;
+  assert.equal(request.tool,'tormie_create_note');
+  assert.equal(request.arguments.text,planned);
+  return {run:pending,path:`/runs/${pending.id}/tools/${request.id}/decision`};
+ };
+ const cancelled=await create('Create a note, then wait for my approval.');
+ assert.equal((await f.request('/records')).total,0);
+ assert.equal((await f.post(cancelled.path,{approved:true})).status,400);
+ assert.equal((await f.post(cancelled.path,{approved:false})).status,200);
+ const declined=await f.waitForRun(cancelled.run.id);
+ assert.equal(declined.status,'complete',JSON.stringify(declined.error));
+ assert.equal(declined.tool_requests[0].status,'denied');
+ assert.equal((await f.request('/records')).total,0);
+
+ const review=await create('Please create one additional synthetic note in my account.');
+ const stale=f.app.runs.owned(f.owner,review.run.id);
+ assert.equal((await f.request('/records')).total,0);
+ const key=randomUUID(),headers={'Idempotency-Key':key};
+ const decision={approved:true,confirmation:{type:'note_create',text:edited}};
+ const receipts=await Promise.all([f.post(review.path,decision,headers),f.post(review.path,decision,headers)]);
+ assert.ok(receipts.every(reply=>reply.status===200),JSON.stringify(receipts.map(item=>item.error)));
+ const completed=await f.waitForRun(review.run.id);
+ assert.equal(completed.status,'complete',JSON.stringify(completed.error));
+ assert.equal(completed.tool_requests.length,1);
+ const [action]=completed.tool_requests;
+ assert.equal(action.status,'complete');
+ assert.equal(action.arguments.text,planned);
+ const {records,total}=await f.request('/records');
+ assert.equal(total,1);
+ const [record]=records;
+ assert.equal(record.version,1);
+ assert.equal(record.id,action.result.record_id);
+ assert.equal(record.text,edited);
+ assert.equal((await f.post(review.path,decision)).status,200);
+ assert.equal((await f.post(review.path,{approved:true,confirmation:{type:'note_create',text:'Different once decided.'}},headers)).status,409);
+ assert.equal((await f.post(review.path,{approved:true,confirmation:{type:'note_create',text:'Different once decided.'}})).status,409);
+ assert.equal((await f.post(review.path,{approved:false})).status,409);
+ assert.equal((await f.request('/records')).total,1);
+ const getOwned=f.app.runs.owned;
+ try {
+  // Simulate a worker that read the awaiting row before another worker
+  // committed. Its different decision key cannot insert a second original.
+  f.app.runs.owned=function(user,id){
+   f.app.runs.owned=getOwned;
+   return user===f.owner&&id===review.run.id?stale:getOwned.call(this,user,id);
+  };
+  assert.equal((await f.post(review.path,{approved:true,confirmation:{type:'note_create',text:'A stale competing approval.'}})).status,409);
+ }finally{f.app.runs.owned=getOwned;}
+ assert.equal((await f.request('/records')).total,1);
+ assert.equal(offers,2);
+ const old=await f.post('/messages',{text:'Please create a note from this legacy client.',conversation_id});
+ assert.equal(old.status,201);
+ const legacy=await f.waitForRun(old.run.id);
+ assert.equal(legacy.status,'complete');
+ assert.deepEqual(legacy.tool_requests,[]);
+ assert.equal((await f.request('/records')).total,1);
+ const context=f.app.agents.contexts.state(f.owner,conversation_id);
+ f.app.agents.contexts.replace(f.owner,f.app.agents.contexts.get(f.owner,conversation_id),{
+  expected_revision:context.revision,sources:[]});
+ f.app.store.db.prepare('DELETE FROM sessions WHERE user_id=?').run(f.owner);
+ const renewed=f.app.store.issueSession(f.owner);
+ const replay=await f.post(review.path,decision,{...headers,Authorization:'Bearer '+renewed.token});
+ assert.equal(replay.status,200,JSON.stringify(replay.error));
+ assert.equal(replay.run.tool_requests[0].result.record_id,record.id);
+ const other=f.app.store.createUser('other-product24@example.invalid','synthetic-password');
+ const foreign=f.app.store.issueSession(other.id);
+ assert.equal((await f.post(review.path,decision,{...headers,Authorization:'Bearer '+foreign.token})).status,404);
+ assert.equal(f.app.store.listRecords(f.owner).total,1);
+});

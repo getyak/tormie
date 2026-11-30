@@ -169,6 +169,15 @@ const server = createServer(async (req, res) => {
     providerRequests++;
 
     const latest = messages.findLast(message => message.role === 'user');
+    if (typeof latest?.content==='string' && latest.content.startsWith('Create a synthetic note for native review')) {
+      const definition=(input.tools||[]).find(tool=>tool.function.name==='tormie_create_note');
+      const message=definition?{content:null,tool_calls:[{id:randomUUID(),type:'function',function:{
+        name:definition.function.name,arguments:JSON.stringify({text:'Synthetic native proposal.'})}}]}:
+        {content:'The native note review was unavailable.'};
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({choices:[{message,
+        finish_reason:message.tool_calls?'tool_calls':'stop'}]}));
+      return;
+    }
     if (product23 && latest?.content === product23Question) {
       const message=mobileReferenceReply(input);
       res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify({choices:[{message,
@@ -255,6 +264,11 @@ const server = createServer(async (req, res) => {
       const count = table => store.db.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE user_id=?`).get(user.id).count;
       const source = store.db.prepare('SELECT id,version,text FROM records WHERE user_id=? AND id=?').get(user.id, fixtures.find(item => item.index === 0).id);
       res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({messages: count('messages'), runs: count('runs'), providerRequests, source})); return;
+    }
+    if (req.url === '/qa/product24-status') {
+      const drafts=store.db.prepare("SELECT id,text,version FROM records WHERE user_id=? AND text IN ('Synthetic native proposal.','Synthetic native edited note.')").all(user.id);
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({records:drafts}));
+      return;
     }
     if (req.method === 'POST' && req.url === '/qa/product23-reference') {
       req.resume();

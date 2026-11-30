@@ -87,6 +87,75 @@ async function openAgent(page){
  await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();
  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));
 }
+for(const engine of [chromium,webkit]){
+ test(`${engine.name()}: PRODUCT-24 review card cancels or saves exact edited words once after a failed request`,{timeout:50000},async t=>{
+  const proposed='Synthetic draft with the proposed comparison.';
+  const edited='Synthetic reviewed note. Include three trials.\n\n保留用户最后编辑的原文。';
+  const provider=async(_url,{body})=>{
+   const input=JSON.parse(body);
+   const results=input.messages.filter(message=>message.role==='tool').map(message=>JSON.parse(message.content));
+   assert.equal(results.length,0,'the local review must not send approval context back to the model');
+   assert.ok(input.tools.some(tool=>tool.function.name==='tormie_create_note'));
+   return Response.json({choices:[{finish_reason:'tool_calls',message:{content:null,tool_calls:[{
+    id:randomUUID(),type:'function',function:{name:'tormie_create_note',arguments:JSON.stringify({text:proposed})}
+   }]}}]});
+  };
+  const {page,context,app,user,origin}=await fixture(t,engine,{provider});
+  const starting=app.store.listRecords(user.id).total;
+  const attempts=[];
+  await context.route('**/api/v1/runs/*/tools/*/decision',async route=>{
+   const request=route.request();
+   const body=request.postDataJSON();
+   if(!body.approved)return route.continue();
+   attempts.push({url:request.url(),key:request.headers()['idempotency-key'],body});
+   if(attempts.length===1)return route.abort('failed');
+   return route.continue();
+  });
+  await openAgent(page);
+  const input=page.getByRole('textbox',{name:'Message',exact:true});
+  const submit=async text=>{await input.fill(text);await page.getByRole('button',{name:'Send',exact:true}).click();};
+  const review=page.locator('article.chat-tool-event').filter({has:page.getByRole('heading',{name:'Review new note',exact:true})});
+  const editor=review.getByRole('textbox',{name:'Note text'});
+  await submit('Please create this synthetic note for me to cancel.');
+  await editor.waitFor();
+  assert.equal(await editor.inputValue(),proposed);
+  assert.equal(app.store.listRecords(user.id).total,starting);
+  await review.getByRole('button',{name:'Cancel',exact:true}).click();
+  await page.getByText('Note cancelled',{exact:true}).waitFor();
+  await page.getByText('The proposed note was cancelled.',{exact:true}).waitFor();
+  assert.equal(app.store.listRecords(user.id).total,starting);
+
+  await submit('Please save a second synthetic note only after I review it.');
+  await editor.waitFor();
+  await editor.fill('   ');
+  assert.equal(await review.getByRole('button',{name:'Save note',exact:true}).isEnabled(),false);
+  await editor.fill(edited);
+  if(process.env.TORMIE_CASE24_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_CASE24_SCREENSHOTS,`product24-${engine.name()}-review.png`)});
+  await review.getByRole('button',{name:'Save note',exact:true}).click();
+  await review.getByRole('alert').waitFor();
+  assert.equal(app.store.listRecords(user.id).total,starting);
+  assert.equal(attempts.length,1);
+  assert.deepEqual(attempts[0].body,{approved:true,confirmation:{type:'note_create',text:edited}});
+  await page.reload();await openAgent(page);await editor.waitFor();
+  assert.equal(await editor.inputValue(),edited);
+  assert.equal(await editor.isEditable(),false);
+  await review.getByRole('button',{name:'Save note',exact:true}).click();
+  await page.getByText('Saved to Notes',{exact:true}).waitFor();
+  assert.deepEqual(attempts,[attempts[0],attempts[0]]);
+  const records=app.store.listRecords(user.id).records;
+  assert.equal(records.length,starting+1);
+  assert.equal(records.filter(record=>record.text===edited).length,1);
+  assert.equal(records.some(record=>record.text===proposed),false);
+  const opened=page.getByRole('button',{name:'Open saved note',exact:true});
+  await opened.click();
+  await page.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
+  assert.equal(await page.locator('.discussion-source-text').textContent(),edited);
+  const replay=await page.request.post(attempts[0].url,{headers:{'X-Tormie-User-ID':user.id,'Idempotency-Key':attempts[0].key},data:attempts[0].body});
+  assert.equal(new URL(attempts[0].url).origin,origin);
+  assert.equal(replay.status(),200);
+  assert.equal(app.store.listRecords(user.id).total,starting+1);
+ });
+}
 for(const [engine,mac] of [[chromium,false],[webkit,true]]){
  test(`${mac?'Mac host in WebKit':engine.name()}: PRODUCT-22 persisted citations survive Notes order, tags, pagination and refresh`,{timeout:50000},async t=>{
   const scope='architecture';
