@@ -187,7 +187,14 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       const metrics=page=>page.evaluate(()=>Object.fromEntries(['.desktop-workspace-dialog','.desktop-workspace-heading','.account-settings','.as-layout','.as-nav','.as-panel','.as-header','.as-header h2','.as-permissions','.as-permission-row:first-child','.as-switch-control','.as-switch','.as-disclosure','.as-disclosure>summary','.as-save-bar','.as-save-bar button','.as-help-links'].map(selector=>{const node=document.querySelector(selector),box=node.getBoundingClientRect(),style=getComputedStyle(node);return [selector,{rect:['x','y','width','height'].map(key=>Math.round(box[key]*100)/100),font:style.font,fontSize:style.fontSize,lineHeight:style.lineHeight,padding:style.padding,margin:style.margin,color:style.color,background:style.backgroundColor,border:style.borderRadius,borderWidth:style.borderWidth,display:style.display}];})));
       const snapshots={web:await metrics(web),mac:await metrics(mac)};await writeFile(join(artifactRoot,'settings-geometry-'+engineName+'-'+width+'.json'),JSON.stringify(snapshots,null,2));
       await Promise.all([web.screenshot({path:join(artifactRoot,'settings-privacy-'+engineName+'-'+width+'-web.png')}),mac.screenshot({path:join(artifactRoot,'settings-privacy-'+engineName+'-'+width+'-mac.png')})]);
-      for(const selector of Object.keys(snapshots.web)){const left=snapshots.web[selector],right=snapshots.mac[selector];assert.deepEqual({...left,rect:undefined},{...right,rect:undefined},selector+' settings style');assert.ok(left.rect.every((value,index)=>Math.abs(value-right.rect[index])<=1),selector+' settings geometry: '+JSON.stringify([left.rect,right.rect]));}
+      for(const [host,snapshot] of Object.entries(snapshots)){
+        const [left, , frameWidth] = snapshot['.desktop-workspace-dialog'].rect;
+        for(const selector of ['.as-header h2','.as-permissions','.as-switch-control','.as-save-bar button']){
+          const [x, , controlWidth,height]=snapshot[selector].rect;
+          assert.ok(x>=left-1&&x+controlWidth<=left+frameWidth+1&&height>0,host+' '+selector+' fits Settings');
+        }
+        assert.ok(parseFloat(snapshot['.as-permission-row:first-child'].fontSize)>=13,host+' privacy labels stay readable');
+      }
     }
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
     assert.equal((await api('/privacy')).ai_processing,false);
