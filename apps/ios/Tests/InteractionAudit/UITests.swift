@@ -313,15 +313,18 @@ import XCTest
       }, "Native pager must move >1 point, below page width, before this drag's touch-up; release-only paging does not qualify")
     } catch { XCTFail("Cannot inspect current-run QA events: \(error)") }
   }
-  func tapOpener(_ opener: XCUIElement, showing target: XCUIElement) {
-    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: opener)
+  func tapAndWait(_ control: XCUIElement, for target: XCUIElement, toAppear: Bool = true) {
+    func waitForTransition(_ timeout: TimeInterval) -> Bool {
+      toAppear ? target.waitForExistence(timeout: timeout) : target.waitForNonExistence(timeout: timeout)
+    }
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: control)
     XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed,
-      "The opener must be reachable before tapping it")
-    let originalPage = workspaceIdentity.value as? String
-    let frame = opener.frame
+      "The control must be reachable before tapping it")
+    let originalPage = workspaceIdentity.exists ? workspaceIdentity.value as? String : nil
+    let frame = control.frame
     let touchCount = try? currentRunEvents().filter { $0["event"] as? String == "touch" }.count
-    opener.tap()
-    if target.waitForExistence(timeout: 2) { return }
+    control.tap()
+    if waitForTransition(2) { return }
 
     // XCTest can lose a synthetic touch to UIKit cancellation before dispatch.
     // A delivered tap that does not open its target still fails without a retry.
@@ -333,16 +336,16 @@ import XCTest
        let x = events[touchCount]["x"] as? NSNumber,
        let y = events[touchCount]["y"] as? NSNumber,
        frame.contains(CGPoint(x: x.doubleValue, y: y.doubleValue)),
-       originalPage != nil, workspaceIdentity.value as? String == originalPage,
-       !target.exists, opener.isHittable {
-      print("Retrying one canceled XCTest touch for \(opener.identifier)")
-      opener.tap()
+       !toAppear || (originalPage != nil && workspaceIdentity.exists && workspaceIdentity.value as? String == originalPage),
+       target.exists != toAppear, control.isHittable {
+      print("Retrying one canceled XCTest touch for \(control.identifier)")
+      control.tap()
     }
-    XCTAssertTrue(target.waitForExistence(timeout: 5), "The expected action must appear after tapping the opener")
+    XCTAssertTrue(waitForTransition(5), "The expected accessibility change must follow the tap")
   }
   func conversation() {
     let action = app.buttons["Open conversation"]
-    tapOpener(app.buttons["workspace-menu"], showing: action)
+    tapAndWait(app.buttons["workspace-menu"], for: action)
     action.tap()
     snapshot("baseline-conversation-inspection")
     try? app.debugDescription.write(toFile: root + "/" + phase + "-conversation-hierarchy.txt", atomically: true, encoding: .utf8)
@@ -350,7 +353,7 @@ import XCTest
   }
   func records(requireFirstFixture: Bool = true) {
     let action = app.buttons["Back to records"]
-    tapOpener(app.buttons["workspace-menu"], showing: action)
+    tapAndWait(app.buttons["workspace-menu"], for: action)
     action.tap()
     let target = requireFirstFixture ? firstCard : app.descendants(matching: .any)["workspace-records"].firstMatch
     XCTAssertTrue(target.waitForExistence(timeout: 10))
@@ -1883,8 +1886,9 @@ import XCTest
       XCTAssertTrue(send.isEnabled, "The existing draft must remain ready to send without sending it")
       XCTAssertFalse(app.buttons["chat-voice"].exists, "Typed content keeps one Send primary")
       openChatAttachments()
-      XCTAssertTrue(app.buttons["chat-voice-fallback"].isHittable, "Typed drafts retain voice through +")
-      app.buttons["Done"].tap()
+      let voiceFallback = app.buttons["chat-voice-fallback"]
+      XCTAssertTrue(voiceFallback.isHittable, "Typed drafts retain voice through +")
+      tapAndWait(app.navigationBars["Add to message"].buttons["Done"], for: voiceFallback, toAppear: false)
       XCTAssertEqual(input.value as? String, draft)
 
       try await assertNoReferenceDispatch(since: before)
@@ -3091,7 +3095,7 @@ import XCTest
     XCTAssertFalse(app.buttons["capture-write"].exists, "Text belongs inside the configured three-button dock")
     snapshot("capture-three-buttons")
     let editor = app.textViews["record-draft"]
-    tapOpener(write, showing: editor)
+    tapAndWait(write, for: editor)
     XCTAssertFalse(app.buttons["record-save"].isEnabled)
     let draft = "## SYNTHETIC writing\n\n**A thought** to keep\n- Original item"
     editor.tap(); editor.typeText(draft)
@@ -3113,7 +3117,7 @@ import XCTest
     app.buttons["Close"].tap()
     app.terminate(); launch(requireFirstFixture: false)
     XCTAssertTrue(write.waitForExistence(timeout: 5))
-    tapOpener(write, showing: editor)
+    tapAndWait(write, for: editor)
     XCTAssertTrue((editor.value as? String ?? "").contains(draft))
     app.buttons["record-save"].tap()
     XCTAssertTrue(write.waitForExistence(timeout: 10))
