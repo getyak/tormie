@@ -88,7 +88,7 @@ struct LiveMessageComposer: View {
               holding: chatVoice.holding, locked: chatVoice.locked,
               maximumHeight: maximumVoiceHeight, progress: chatVoice.progress,
               finish: { chatVoice.finish(store) }, cancel: { chatVoice.interrupt(explicitCancel: true) },
-              allowDeferredTranscription: true, finishing: chatVoice.finishing)
+              allowDeferredTranscription: true, finishing: chatVoice.finishing, destination: .chat)
               .padding(.bottom, 68).transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
           }
         }

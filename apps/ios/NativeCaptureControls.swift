@@ -35,8 +35,8 @@ struct DirectVoiceControl: UIViewRepresentable {
       withConfiguration: UIImage.SymbolConfiguration(pointSize: 19)) : nil, for: .normal)
     view.tintColor = symbolTint ?? UIColor(liveInk)
     view.accessibilityLabel = label ?? (active ? "Finish recording" : shortcut.title)
-    view.accessibilityHint = hint ?? (active ? "Saves the recording and sends it in the background."
-      : (shortcut == .voice ? "Tap to record hands-free. Hold and release to send. Slide up to lock; left to cancel."
+    view.accessibilityHint = hint ?? (active ? "Saves the original to Notes on this device."
+      : (shortcut == .voice ? "Tap to record hands-free. Hold and release to save. Slide up to lock or left to cancel."
         : "Tap for this shortcut. Hold to record audio; slide up to lock or left to cancel."))
     view.accessibilityValue = recording ? "Recording" : (active ? "Starting" : "Ready")
     view.accessibilityIdentifier = identifier ?? (shortcut == .voice ? "capture-direct-voice" : "capture-shortcut-" + shortcut.rawValue)
@@ -45,6 +45,20 @@ struct DirectVoiceControl: UIViewRepresentable {
 }
 
 struct VoiceRecordingModule: View {
+  enum Destination {
+    case notes, chat
+
+    var actionTitle: String { self == .notes ? "Save" : "Send" }
+    var actionSymbol: String { self == .notes ? "checkmark" : "arrow.up" }
+    var accessibilityTitle: String { self == .notes ? "Save recording" : "Send recording" }
+    var detail: String {
+      switch self {
+      case .notes: "Saves the original to Notes on this device."
+      case .chat: "Saves on this device first, then sends to this chat."
+      }
+    }
+  }
+
   @Bindable var capture: VoiceCapture
   @Bindable var store: WorkspaceStore
   var cancelArmed: Bool
@@ -57,71 +71,147 @@ struct VoiceRecordingModule: View {
   var allowDeferredTranscription = false
   var allowAuthorizedOfflineTranscription = false
   var finishing = false
+  var destination: Destination = .notes
   @Environment(\.dynamicTypeSize) private var typeSize
-  @State private var contentHeight: CGFloat = 240
-  @State private var actionHeight: CGFloat = 52
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+  @ScaledMetric(relativeTo: .body) private var readingHeight: CGFloat = 236
+  @ScaledMetric(relativeTo: .body) private var transcriptHeight: CGFloat = 80
+  @ScaledMetric(relativeTo: .footnote) private var optionsHeight: CGFloat = 100
+  @AppStorage("tormie.voice.live-text-explanation-seen") private var hasSeenLiveExplanation = false
+  @AppStorage("tormie.voice.transcription-explanation-seen") private var hasSeenDeferredExplanation = false
+  @State private var showedLiveExplanation = false
+  @State private var showedDeferredExplanation = false
+  @State private var showingOptions = false
+  @State private var footerHeight: CGFloat = 72
+  private var compactHeight: Bool { maximumHeight < 260 }
+
   var body: some View {
-    VStack(spacing: 12) {
-      ScrollView {
-        content.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
-      }.scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden)
-        .frame(height: min(contentHeight, max(0, maximumHeight - actionHeight - 48)))
-      actions.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { actionHeight = $0 }
-    }.padding(18)
-      .modifier(VoiceModuleSurface())
+    VStack(spacing: 10) {
+      ScrollView { content }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: min(readingHeight + (showingOptions ? optionsHeight : 0), max(0, maximumHeight - footerHeight - 42)))
+        .accessibilityIdentifier("voice-recording-content")
+      footer.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { footerHeight = $0 }
+    }.padding(16)
+      .background(livePaper, in: RoundedRectangle(cornerRadius: 26))
+      .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(liveInk.opacity(0.10), lineWidth: 0.5).allowsHitTesting(false) }
+      .shadow(color: .black.opacity(0.08), radius: 16, y: 6)
       .accessibilityElement(children: .contain).accessibilityIdentifier("capture-voice-module")
       .sensoryFeedback(.selection, trigger: cancelArmed)
       .sensoryFeedback(.impact(weight: .light), trigger: locked) { _, next in next }
+      .onDisappear {
+        if showedLiveExplanation { hasSeenLiveExplanation = true }
+        if showedDeferredExplanation { hasSeenDeferredExplanation = true }
+      }
   }
+
   private var content: some View {
-    VStack(spacing: 14) {
+    VStack(alignment: .leading, spacing: 8) {
       ViewThatFits(in: .horizontal) {
-        HStack(spacing: 12) { status; Spacer(minLength: 0); timer }
-        VStack(alignment: .leading, spacing: 8) { status; timer }.frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 12) { status; recordingMode; Spacer(minLength: 0); timer }
+        VStack(alignment: .leading, spacing: 4) { status; recordingMode; timer }
       }
       VoiceInputLevel(capture: capture, cancelArmed: cancelArmed)
-      VStack(alignment: .leading, spacing: 8) {
+      if capture.liveCaptionsAvailable && capture.liveCaptions {
+        Text("Live text · Doubao").font(.caption.weight(.medium)).foregroundStyle(liveReadingAnnotation)
+          .accessibilityIdentifier("voice-live-provider")
+      }
+      if compactHeight { destinationNotice }
+      transcriptViewport
+      if let notice = capture.speechNotice { captionFailure(notice) }
+      transcriptionOptions
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var transcriptViewport: some View {
+    ScrollView {
+      Group {
         if !capture.liveTranscript.isEmpty {
-          Text(LiveCaptionWindow.preview(capture.liveTranscript)).font(.body).lineSpacing(4)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+          Text(LiveCaptionWindow.preview(capture.liveTranscript)).foregroundStyle(liveInk)
             .accessibilityIdentifier("voice-live-transcript")
         } else {
-          Text(capture.liveCaptions && capture.liveCaptionsAvailable
-            ? "Speak naturally. Your words appear here." : "Keep a thought, in your own voice.")
-            .font(.body).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
+          Text(capture.liveCaptionsAvailable && capture.liveCaptions ? "Live words will appear here." : "Audio only.")
+            .foregroundStyle(liveReadingAnnotation)
         }
-        if let notice = capture.speechNotice {
-          HStack(alignment: .center, spacing: 8) {
-            Text(notice).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Button(action: capture.retryLiveCaptions) { Image(systemName: "arrow.clockwise").frame(width: 44, height: 44) }
-              .accessibilityLabel("Retry live text").accessibilityIdentifier("voice-live-retry")
-          }
-        }
-      }.padding(.vertical, 4)
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 8) {
-          LiveCaptionControl(capture: capture)
-          Spacer(minLength: 0)
-          VoiceTranscriptionChoice(store: store, allowDeferred: allowDeferredTranscription,
-            allowAuthorizedOffline: allowAuthorizedOfflineTranscription)
-        }
-        VStack(alignment: .leading, spacing: 0) {
-          LiveCaptionControl(capture: capture)
-          VoiceTranscriptionChoice(store: store, allowDeferred: allowDeferredTranscription,
-            allowAuthorizedOffline: allowAuthorizedOfflineTranscription)
-        }.frame(maxWidth: .infinity, alignment: .leading)
       }
-      if !capture.liveCaptionsAvailable {
-        Text("Live text is unavailable. Your original audio will still be saved.")
-          .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-      }
-    }.buttonStyle(TormiePressStyle())
+      .font(.body).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, 12).padding(.vertical, 10)
+    }.defaultScrollAnchor(.bottom)
+      .defaultScrollAnchor(.topLeading, for: .alignment)
+      .scrollBounceBehavior(.basedOnSize)
+      .frame(height: transcriptHeight).background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
+      .clipShape(RoundedRectangle(cornerRadius: 12))
+      .accessibilityIdentifier("voice-transcript-viewport")
   }
+
+  private func captionFailure(_ notice: String) -> some View {
+    HStack(alignment: .center, spacing: 8) {
+      Text(notice).font(.footnote).foregroundStyle(liveInk)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("voice-live-failure")
+      Spacer(minLength: 0)
+      if capture.recording && capture.liveCaptionsAvailable && capture.liveCaptions && notice != capture.error {
+        Button(action: capture.retryLiveCaptions) {
+          Image(systemName: "arrow.clockwise").foregroundStyle(liveVoiceTint).frame(width: 44, height: 44)
+        }.buttonStyle(TormiePressStyle())
+          .accessibilityLabel("Retry live text").accessibilityIdentifier("voice-live-retry")
+      }
+    }
+  }
+
+  private var transcriptionOptions: some View {
+    let deferredChoice = VoiceTranscriptionChoice(store: store, allowDeferred: allowDeferredTranscription,
+      allowAuthorizedOffline: allowAuthorizedOfflineTranscription)
+    let hasChoices = capture.liveCaptionsAvailable || deferredChoice.isAvailable
+    return VStack(alignment: .leading, spacing: 6) {
+      Button { showingOptions.toggle() } label: {
+        HStack(alignment: .center, spacing: 8) {
+          VStack(alignment: .leading, spacing: 4) {
+            Text("Transcription options").font(.footnote.weight(.medium))
+            if capture.liveCaptionsAvailable && !hasSeenLiveExplanation {
+              Text("Live text streams audio to Doubao while you speak.")
+                .font(.caption).onAppear { showedLiveExplanation = true }
+            } else if !capture.liveCaptionsAvailable && deferredChoice.isAvailable && !hasSeenDeferredExplanation {
+              Text("Choose whether Doubao transcribes new recordings.")
+                .font(.caption).onAppear { showedDeferredExplanation = true }
+            }
+          }.fixedSize(horizontal: false, vertical: true)
+          Spacer(minLength: 0)
+          Image(systemName: showingOptions ? "chevron.up" : "chevron.down").font(.caption.weight(.medium))
+            .accessibilityHidden(true)
+        }.frame(minHeight: 44).contentShape(Rectangle()).foregroundStyle(liveReadingAnnotation)
+      }.buttonStyle(TormiePressStyle())
+        .accessibilityValue(showingOptions ? "Expanded" : "Collapsed")
+        .accessibilityIdentifier("voice-transcription-options")
+
+      if showingOptions {
+        if hasChoices {
+          LiveCaptionControl(capture: capture)
+          deferredChoice
+        } else {
+          Text("Transcription is unavailable for this recording.").font(.footnote)
+            .foregroundStyle(liveReadingAnnotation).fixedSize(horizontal: false, vertical: true)
+        }
+      }
+    }
+  }
+
+  private var footer: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      if !compactHeight { destinationNotice }
+      actions
+    }
+  }
+
+  private var destinationNotice: some View {
+    Text(destination.detail).font(.caption).foregroundStyle(liveReadingAnnotation)
+      .fixedSize(horizontal: false, vertical: true)
+      .accessibilityIdentifier("voice-save-destination")
+  }
+
   @ViewBuilder private var actions: some View {
-    if holding && !locked && !typeSize.isAccessibilitySize {
+    if holding && !locked && !typeSize.isAccessibilitySize && !voiceOver {
       HStack(spacing: 12) {
         Label(cancelArmed ? "Release to cancel" : "Slide to cancel", systemImage: "chevron.left")
           .foregroundStyle(cancelArmed ? Color.red : .secondary)
@@ -133,22 +223,32 @@ struct VoiceRecordingModule: View {
         }.frame(width: 32, height: 32)
         Text("Slide up").foregroundStyle(.secondary)
       }.font(.caption).frame(minHeight: 48)
-    } else if typeSize.isAccessibilitySize {
+    } else if typeSize.isAccessibilitySize && !compactHeight {
       VStack(spacing: 8) { finishButton; cancelButton }
     } else { HStack(spacing: 12) { cancelButton; finishButton } }
   }
   private var status: some View {
     HStack(spacing: 8) {
-      Circle().fill(cancelArmed ? Color.red : liveVoiceTint).frame(width: 6, height: 6).accessibilityHidden(true)
-      Text(finishing ? "Saving on this device…" : (cancelArmed ? "Release to cancel" : (capture.recording ? (locked ? "Hands-free" : "Listening") : "Starting…")))
-        .font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+      Circle().fill(cancelArmed ? Color.red : liveVoiceTint).frame(width: 7, height: 7).accessibilityHidden(true)
+      Text(finishing ? "Saving original…" : (capture.recording ? "Recording" : "Starting microphone…"))
+        .font(.headline).foregroundStyle(liveInk).fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("voice-recording-state")
     }
   }
-  @ViewBuilder private var timer: some View {
-    if let startedAt = capture.startedAt {
-      Text(startedAt, style: .timer).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-        .contentTransition(.identity).fixedSize()
+  @ViewBuilder private var recordingMode: some View {
+    if cancelArmed && (typeSize.isAccessibilitySize || voiceOver) {
+      Text("Release to cancel").font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+    } else if locked && capture.recording {
+      Text("Hands-free").font(.caption).foregroundStyle(liveReadingAnnotation).fixedSize(horizontal: false, vertical: true)
     }
+  }
+  private var timer: some View {
+    Group {
+      if let startedAt = capture.startedAt { Text(startedAt, style: .timer) }
+      else { Text(Duration.seconds(capture.duration).formatted(.time(pattern: .minuteSecond))) }
+    }.font(.subheadline.monospacedDigit()).foregroundStyle(liveReadingAnnotation)
+      .contentTransition(.identity).fixedSize()
+      .accessibilityIdentifier("voice-recording-elapsed")
   }
   private var cancelButton: some View {
     Button(role: .cancel, action: cancel) {
@@ -159,24 +259,11 @@ struct VoiceRecordingModule: View {
   }
   private var finishButton: some View {
     Button(action: finish) {
-      Label("Send", systemImage: "arrow.up").font(.subheadline.weight(.semibold))
+      Label(destination.actionTitle, systemImage: destination.actionSymbol).font(.subheadline.weight(.semibold))
         .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, minHeight: 48)
         .contentShape(Capsule())
     }.buttonStyle(TormiePressStyle()).foregroundStyle(Color(.systemBackground)).background(liveVoiceTint, in: Capsule()).disabled(!capture.recording)
-      .accessibilityLabel("Send recording").accessibilityIdentifier("capture-voice-finish")
-  }
-}
-
-private struct VoiceModuleSurface: ViewModifier {
-  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-  func body(content: Content) -> some View {
-    if #available(iOS 26, *), !reduceTransparency {
-      content.glassEffect(.regular.tint(liveVoiceTint.opacity(0.04)), in: .rect(cornerRadius: 30))
-        .shadow(color: .black.opacity(0.06), radius: 20, y: 8)
-    } else {
-      content.background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 30))
-        .overlay { RoundedRectangle(cornerRadius: 30).stroke(.primary.opacity(0.08), lineWidth: 0.5) }
-    }
+      .accessibilityLabel(destination.accessibilityTitle).accessibilityIdentifier("capture-voice-finish")
   }
 }
 
@@ -193,9 +280,9 @@ private struct VoiceInputLevel: View {
         let edge = 0.3 + 0.7 * sin(Double(index + 1) / Double(levels.count + 1) * .pi)
         Capsule().fill(cancelArmed ? Color.red : liveVoiceTint)
           .opacity(0.28 + edge * 0.65)
-          .frame(maxWidth: .infinity).frame(height: 3 + pow(max(0, min(1, levels[index])), 0.7) * 41 * edge)
+          .frame(maxWidth: .infinity).frame(height: 3 + pow(max(0, min(1, levels[index])), 0.7) * 29 * edge)
       }
-    }.frame(height: 52).padding(.horizontal, 8)
+    }.frame(height: 36).padding(.horizontal, 4)
       .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: levels)
       .accessibilityElement(children: .ignore).accessibilityLabel("Microphone input level")
       .task(id: capture.recording) {
@@ -273,7 +360,8 @@ private struct LiveCaptionControl: View {
     if capture.liveCaptionsAvailable {
       Toggle(isOn: Binding(get: { capture.liveCaptions }, set: { capture.setLiveCaptions($0) })) {
         Label("Live text · Doubao", systemImage: capture.liveCaptions ? "checkmark.circle.fill" : "circle")
-          .foregroundStyle(capture.liveCaptions ? liveVoiceTint : Color.secondary).frame(minHeight: 44)
+          .foregroundStyle(capture.liveCaptions ? liveVoiceTint : Color.secondary)
+          .fixedSize(horizontal: false, vertical: true).frame(minHeight: 44)
       }.font(.caption).toggleStyle(.button).tint(liveVoiceTint)
         .accessibilityHint("Streams this recording to Doubao while you speak. Language is recognized automatically.")
         .accessibilityIdentifier("voice-live-captions")
@@ -286,14 +374,25 @@ struct VoiceTranscriptionChoice: View {
   @Bindable var store: WorkspaceStore
   var allowDeferred = false
   var allowAuthorizedOffline = false
+  var isAvailable: Bool {
+    store.canTranscribeVoice || (allowDeferred && store.config == nil) ||
+      (allowAuthorizedOffline && store.canQueueVoiceTranscription)
+  }
+  private var hint: String {
+    if store.canTranscribeVoice { return "Sends this new recording to Doubao after it is saved on this device." }
+    if allowAuthorizedOffline && store.canQueueVoiceTranscription {
+      return "Keeps this new original’s transcription choice until the service is available."
+    }
+    return "Saves your transcription preference for when the service is available."
+  }
   var body: some View {
-    if store.canTranscribeVoice || (allowDeferred && store.config == nil) ||
-      (allowAuthorizedOffline && store.canQueueVoiceTranscription) {
+    if isAvailable {
       Toggle(isOn: $store.transcribeNewVoice) {
         Label(store.canTranscribeVoice ? "Transcribe · Doubao" : "Transcribe when available", systemImage: store.transcribeNewVoice ? "checkmark.circle.fill" : "circle")
-          .foregroundStyle(store.transcribeNewVoice ? liveVoiceTint : Color.secondary).frame(minHeight: 44)
+          .foregroundStyle(store.transcribeNewVoice ? liveVoiceTint : Color.secondary)
+          .fixedSize(horizontal: false, vertical: true).frame(minHeight: 44)
       }.font(.caption).toggleStyle(.button).tint(liveVoiceTint)
-        .accessibilityHint(store.canTranscribeVoice ? "Sends this new recording to Doubao after it is saved on this device." : "Keeps this new original's transcription choice until the service is available.")
+        .accessibilityHint(hint)
         .accessibilityIdentifier("voice-transcribe-choice")
         .accessibilityValue(store.transcribeNewVoice ? "On" : "Off")
         .onChange(of: store.transcribeNewVoice) { _, value in UserDefaults.standard.set(value, forKey: "tormie.voice.transcribe") }

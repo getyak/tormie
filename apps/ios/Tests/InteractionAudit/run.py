@@ -171,6 +171,7 @@ def prepare(root, revision, phase, *, product04=False):
     for name in names:
         text = source_text(name, revision)
         text = text.replace('@Environment(\\.accessibilityReduceMotion) private var reduceMotion', 'private var reduceMotion: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_REDUCE_MOTION"] == "1" || UIAccessibility.isReduceMotionEnabled }')
+        text = text.replace('@Environment(\\.accessibilityReduceTransparency) private var reduceTransparency', 'private var reduceTransparency: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_REDUCE_TRANSPARENCY"] == "1" || UIAccessibility.isReduceTransparencyEnabled }')
         if name == 'SystemCaptureCore.swift':
             text = text.replace('  static func live() throws -> Self {', """  static func live() throws -> Self {
     if ProcessInfo.processInfo.environment["TORMIE_QA_SYSTEM_JOURNAL"] == "1" {
