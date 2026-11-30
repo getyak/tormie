@@ -74,7 +74,7 @@ function normalizedSource(value) {
  * transport, Blob-capable WorkspaceDrafts and sharing. onOriginal receives
  * an exact source object {record_id,version,quote,...}. Opening/referencing never sends a message.
  */
-export function createAccountConversation({ root, request, getIdentity, drafts, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, readPastedImage, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, onReviewNoteEdit=null, onReviewNoteTarget=null, headerActions=null, contextBar=null, chatPage=false, onBack=null, onBackToMain=null, capabilities = {} } = {}) {
+export function createAccountConversation({ root, request, getIdentity, drafts, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, readPastedImage, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, onReviewNoteEdit=null, onReviewNoteTarget=null, headerActions=null, contextBar=null, chatPage=false, source, onBack=null, onBackToMain=null, capabilities = {} } = {}) {
   if (!root || typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Conversation requires a root, account request and identity.');
   drafts ||= new WorkspaceDrafts({ getIdentity });
   let disposed = false, epoch = 0, bound = null, agentID = 'tormie', conversationID = null;
@@ -88,7 +88,12 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   let contacts = [], previousDrafts = [], recoveryNotice = '', previousEditor = null;
   const messageRows = new Map();
   const dayFormatter = new Intl.DateTimeFormat(undefined,{year:'numeric',month:'long',day:'numeric'});
-  const emptyLabel=()=>contextBar?'No messages yet.':chatPage?(target?.kind==='topic'?'Send a message to start this side chat.':'Write to '+agentName+' to start chatting.'):'Leave a message when you want to talk.';
+  const emptyLabel=()=>{
+    if(contextBar)return 'No messages yet.';
+    if(!chatPage)return 'Leave a message when you want to talk.';
+    if(source==='macos')return '';
+    return target?.kind==='topic'?'Send a message to start this side chat.':'Write to '+agentName+' to start chatting.';
+  };
   const citationRuns = new Map();
   const announcedRunStatuses = new Map();
   const requests = new Set(), urls = new Set(), deliveryURLs = new Set(), runTimers = new Map(), runs = new Map();

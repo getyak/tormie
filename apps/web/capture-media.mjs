@@ -410,9 +410,9 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const camera = element('input', '', { type: 'file', accept: 'image/*', hidden: true }); camera.setAttribute('capture', 'environment'); camera.setAttribute('aria-label', 'Take or choose a photo'); camera.onchange = () => { const files = [...camera.files]; camera.value = ''; selectFiles(files); };
     const idle = !recording && !permission;
     const actions = [
-      ['files',moreTools?'Attach file':'Add files','paperclip',() => picker.click(),!identity],
+      ['files',toolbar?.recordingSetup?'Attach file':'Add files','paperclip',() => picker.click(),!identity],
       ['photo','Photo','camera',() => camera.click(),!identity],
-      ['voice',moreTools?'Record audio':'Record voice','mic',() => chooseRecording(false),!idle || !identity],
+      ['voice',toolbar?.recordingSetup?'Record audio':'Record voice','mic',() => chooseRecording(false),!idle || !identity],
       ['video','Record video','video',() => chooseRecording(true),!idle || !identity],
     ];
     const buttons=actions.map(([key,label,symbol,action,disabled])=>{

@@ -175,9 +175,10 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
 export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>null,host,onDiscuss=()=>{},onAskAI=()=>{},onReference=onDiscuss,onOriginal=()=>{},onRelated=()=>{},onShare=()=>{},onLibrary=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onTagScope=()=>{},onError=()=>{}}){
  const owner=identityKey(workspaceIdentity(host.getIdentity())),identity=()=>identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,composing=false,pendingRender=false,pins={},searchTimer,workSerial=0,workFlight=false,localRecords=new Map(),work=[];
  const current=()=>!disposed&&identity()===owner;
+ const mac=host.source==='macos';
  searchRoot.innerHTML=`
   <div class="desktop-search-field">
-   ${icon('search',16)}<input type="search" aria-label="Search Notes" aria-keyshortcuts="Meta+K Control+K" maxlength="500" placeholder="⌘K" title="Search Notes (⌘K)">
+   ${icon('search',16)}<input type="search" aria-label="Search Notes" aria-keyshortcuts="Meta+K Control+K" maxlength="500" placeholder="${mac?'Search':'⌘K'}" title="Search Notes (⌘K)">
    <button type="button" data-clear-search aria-label="Clear search" title="Clear search" hidden>${icon('close',14)}</button>
   </div>`;
  root.innerHTML=`<section class="desktop-notes-content">
@@ -469,7 +470,19 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    ? `<a class="desktop-record-place" href="${esc(place.url)}" target="_blank" rel="noopener noreferrer">${label}</a>`
    : `<span class="desktop-record-place">${label}</span>`;
  }
- function workMarkup(note){return work.filter(item=>item.record_id===note.id).map(item=>`<section class="record-work" aria-label="Agent work on this note"><button type="button" data-desktop-work="${esc(item.run_id)}"><small>${esc(item.agent_name||item.agent_id||'Tormie')} · ${esc(item.status==='complete'?'Completed':item.status)} · v${Number(item.version)}${item.scope==='local'?' · On this Mac':''}</small>${item.text?'<p>'+esc(workPreview(item))+'</p>':''}<span>${item.status==='complete'?'Read result':'Inspect work'}</span></button></section>`).join('');}
+ function workMarkup(note){
+  return work.filter(item=>item.record_id===note.id).map(item=>{
+   const name=esc(item.agent_name||item.agent_id||'Tormie'),finished=item.status==='complete',
+    status=esc(finished?'Completed':item.status),version=Number(item.version),
+    label=finished?'Read result':'Inspect work',preview=item.text?'<p>'+esc(workPreview(item))+'</p>':'';
+   if(mac){
+    const versionLabel=Number.isSafeInteger(version)&&version>0?'v'+version:'';
+    const metadata=[label,versionLabel,item.scope==='local'?'On this Mac':''].filter(Boolean).join(' · ');
+    return `<section class="record-work" aria-label="Agent work on this note"><button type="button" data-desktop-work="${esc(item.run_id)}" title="${metadata}"><span class="sr-only">${label}</span><small><strong>${name}</strong>${!finished?' · '+status:''}${versionLabel&&version!==Number(note.version)?' · '+versionLabel:''}</small>${preview}<span class="record-work-arrow">${icon('right',14)}</span></button></section>`;
+   }
+   return `<section class="record-work" aria-label="Agent work on this note"><button type="button" data-desktop-work="${esc(item.run_id)}"><small>${name} · ${status} · v${version}${item.scope==='local'?' · On this Mac':''}</small>${preview}<span>${label}</span></button></section>`;
+  }).join('');
+ }
  function libraryMarkup(note){
   if(host.capabilities?.()?.shared_library!==true||note.pendingSync)return '';
   const receipt=libraryReceipts.get(note.id);
@@ -573,7 +586,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  function noteMarkup(note,editing,hasDraft){
   const stamp=note.captured_at||note.created_at,id=esc(note.id),outbox=note.version===0;
   const syncLabel=note.pendingFailure?'Saved on this device · sync needs attention':'Saved on this device · syncing';
-  const badges=(pins[note.id]?'<span class="record-pinned">Pinned</span>':'')+
+  const badges=(pins[note.id]?(mac?'<span class="record-pinned" role="img" aria-label="Pinned" title="Pinned">'+icon('pin',13)+'</span>':'<span class="record-pinned">Pinned</span>'):'')+
    (note.pendingSync?'<span class="record-sync">'+esc(syncLabel)+'</span>':'')+placeMarkup(note);
   const actions=outbox?'':desktopInsightButton(note.id)+desktopShareButton(note.id)+
    `<button type="button" class="icon-button" data-desktop-menu="${id}" data-card-menu="${id}" aria-label="Note actions" title="Note actions">${icon('more',16)}</button>`;

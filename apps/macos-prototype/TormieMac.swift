@@ -120,7 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
-        window.backgroundColor = NSColor(calibratedWhite: 0.98, alpha: 1)
+        window.backgroundColor = .windowBackgroundColor
         window.minSize = NSSize(width: 380, height: 280)
         let root = NSView(frame: window.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 1200, height: 820))
         webView.frame = root.bounds; webView.autoresizingMask = [.width, .height]
@@ -144,7 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             window.titlebarAppearsTransparent = false
             window.styleMask.remove(.fullSizeContentView)
             window.toolbarStyle = .unifiedCompact
-            window.titlebarSeparatorStyle = .line
+            window.titlebarSeparatorStyle = .automatic
             window.toolbar = workspaceToolbar
         } else {
             window.toolbar = nil

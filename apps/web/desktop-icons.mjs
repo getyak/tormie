@@ -40,6 +40,7 @@ const paths = {
   down: '<path d="m6 9 6 6 6-6"/>', right: '<path d="m9 5 7 7-7 7"/>', left: '<path d="m15 5-7 7 7 7"/>',
   close: '<path d="m5 5 14 14M19 5 5 19"/>',
   send: '<path d="m3 3 18 9-18 9 4-9-4-9ZM7 12h14"/>',
+  drafts: '<rect x="7" y="3" width="13" height="16" rx="2"/><path d="M4 7v12a3 3 0 0 0 3 3h9M10.5 8h6m-6 4h6"/>',
   file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 12h8M8 16h8"/>',
   folder: '<path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
   open: '<path d="M7 4h13v13M20 4 4 20"/>',

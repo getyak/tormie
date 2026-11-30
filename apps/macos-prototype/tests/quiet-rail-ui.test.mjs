@@ -73,3 +73,33 @@ for(const engine of [chromium,webkit]) {
     assert.deepEqual(errors,[]);
   });
 }
+
+test('native account capture keeps infrequent tools reachable in a compact window',async t=>{
+  const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true});
+  await page.setViewportSize({width:380,height:280});
+  const capture=page.getByRole('region',{name:'Capture a note'});
+  const editor=capture.getByRole('textbox',{name:'New record',exact:true});
+  const more=capture.locator('summary[aria-label="More note tools"]');
+  await editor.fill('A synthetic draft that stays in place.');
+  assert.equal(await capture.getByRole('button',{name:'Add files',exact:true}).isVisible(),true);
+  assert.equal(await capture.getByRole('button',{name:'Record voice',exact:true}).isVisible(),true);
+  assert.equal(await capture.getByRole('button',{name:'Photo',exact:true}).isVisible(),false);
+  await more.focus();
+  await page.keyboard.press('Enter');
+  const panel=capture.locator('.capture-more-panel');
+  await panel.waitFor();
+  for(const name of ['Add a tag','Bold','Add a list','Markdown source','Photo','Record video']){
+    assert.equal(await panel.getByRole('button',{name,exact:true}).isVisible(),true);
+  }
+  assert.equal(await panel.getByRole('button',{name:'Add a tag',exact:true}).evaluate(element=>element===document.activeElement),true);
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await panel.getByRole('button',{name:'Bold',exact:true}).evaluate(element=>element===document.activeElement),true);
+  const bounds=await panel.boundingBox();
+  assert.ok(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=380&&bounds.y+bounds.height<=280);
+  await page.keyboard.press('Escape');
+  await panel.waitFor({state:'hidden'});
+  assert.equal(await more.evaluate(element=>element===document.activeElement),true);
+  assert.equal(await editor.innerText(),'A synthetic draft that stays in place.');
+  assert.equal(await capture.getByRole('button',{name:'Save',exact:true}).isEnabled(),true);
+  assert.deepEqual(errors,[]);
+});
