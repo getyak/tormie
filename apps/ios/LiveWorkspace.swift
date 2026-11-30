@@ -1034,6 +1034,17 @@ struct LiveRecords: View {
         if scope.selectedTag == nil { PendingRecordSection(store: store) }
         ForEach(sections) { section in
           Section {
+            Group {
+              if let date = section.date { Text(date, format: dayFormat) }
+              else { Text("Undated") }
+            }.font(.subheadline.weight(.semibold))
+              .foregroundStyle(.secondary)
+              .textCase(nil)
+              .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 8, trailing: 16))
+              .listRowSeparator(.hidden)
+              .listRowBackground(Color.clear)
+              .accessibilityAddTraits(.isHeader)
+              .accessibilityIdentifier("records-day-heading")
             ForEach(section.records) { item in
                 let isLocal = localIDs.contains(item.id)
                 LiveRecordRow(
@@ -1071,16 +1082,6 @@ struct LiveRecords: View {
                     }
                   }
             }
-          } header: {
-            Group {
-              if let date = section.date { Text(date, format: dayFormat) }
-              else { Text("Undated") }
-            }.font(.subheadline.weight(.semibold))
-              .foregroundStyle(.secondary)
-              .textCase(nil)
-              .padding(.vertical, 6)
-              .accessibilityAddTraits(.isHeader)
-              .accessibilityIdentifier("records-day-heading")
           }
         }
         if scope.selectedTag != nil, scope.snapshot.isEmpty, !scope.loading {

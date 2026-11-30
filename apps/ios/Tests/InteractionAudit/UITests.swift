@@ -770,8 +770,12 @@ import XCTest
     notes.tap()
     let viewport = app.descendants(matching: .any)["workspace-records"].firstMatch
     waitPage("Records", target: viewport)
-    XCTAssertTrue(app.staticTexts["records-day-heading"].firstMatch.exists)
+    let heading = app.staticTexts["records-day-heading"].firstMatch
+    XCTAssertTrue(heading.isHittable)
+    let firstDay = app.staticTexts.matching(NSPredicate(format: "identifier == %@ AND label == %@",
+      "records-day-heading", heading.label)).firstMatch
     app.swipeUp(velocity: .slow)
+    XCTAssertFalse(firstDay.isHittable, "The date heading scrolls away with the records")
     XCTAssertTrue(chat.isHittable, "Chat remains visible while reading older notes")
     let visible = viewport.descendants(matching: .any)
       .matching(NSPredicate(format: "identifier BEGINSWITH %@", "record-card-"))

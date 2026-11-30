@@ -10,7 +10,7 @@ Use the system body text style for notes and conversation prose so the platform 
 
 The iPhone header keeps Notes and Chat visible while reading. The switch and horizontal paging use the same mounted pages. Notes puts search beside the switch. Chat puts the current Agent there and keeps Search notes in the menu. A source opened from Chat offers Back to chat and returns to the mounted conversation and draft.
 
-The Notes feed groups records by local calendar day and shows the capture time inside each dated card. Individual readers and VoiceOver retain the full capture date and time. The signed-in workspace follows the system appearance. The page switch uses an opaque surface when Reduce Transparency is enabled.
+The Notes feed groups records by local calendar day. Date headings scroll with the feed, and each dated card shows its capture time. Individual readers and VoiceOver retain the full capture date and time. The signed-in workspace follows the system appearance. The page switch uses an opaque surface when Reduce Transparency is enabled.
 
 The Notes capture dock is a compact floating glass capsule with three visible, configurable icons and touch targets of at least 44 pt. Use sage for Voice. Keep the initiating touch target in place as recording opens above the dock. Leave enough scrolling room for the last note to clear the dock. In Chat, the glass composer sits on the conversation surface, which continues to the bottom safe area.
 
