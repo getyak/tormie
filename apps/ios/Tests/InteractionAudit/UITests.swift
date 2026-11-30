@@ -1,4 +1,5 @@
 import ImageIO
+import UIKit
 import XCTest
 
 @MainActor final class InteractionQATests: XCTestCase {
@@ -588,11 +589,17 @@ import XCTest
     XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 30)); conversation()
     XCTAssertTrue((input.value as? String ?? "").contains("SYNTHETIC GET-366"))
   }
-  func test04UnicodeExpansionAndLargeText() {
+  func test04UnicodeExpansionAndLargeText() throws {
     launch(large: true)
     let expand = app.buttons["record-expand-" + firstID]
-    XCTAssertTrue(expand.exists)
-    expand.tap(); waitLabel(expand, "Collapse")
+    XCTAssertTrue(expand.isHittable)
+    expand.tap()
+    // A cancelled synthetic touch never invoked the control.
+    if expand.label == "Show More",
+       try currentRunEvents().last(where: { $0["event"] as? String == "touch" })?["phase"] as? Int == UITouch.Phase.cancelled.rawValue {
+      expand.tap()
+    }
+    waitLabel(expand, "Collapse")
     snapshot("baseline-large-expanded")
     app.swipeUp(velocity: .slow); app.swipeDown(velocity: .slow)
     XCTAssertFalse(app.navigationBars["Edit record"].exists)
@@ -1542,6 +1549,13 @@ import XCTest
     XCTAssertTrue(app.buttons["capture-voice-finish"].isHittable)
     XCTAssertTrue(app.buttons["capture-voice-cancel"].isHittable)
     snapshot("synthetic-glass-voice-large-dark-settings")
+
+    launch(reduced: true, voice: true, dark: true, maximumText: true, reduceTransparency: true)
+    XCTAssertTrue(app.buttons["capture-voice-finish"].isHittable)
+    XCTAssertTrue(app.buttons["capture-voice-cancel"].isHittable)
+    snapshot("synthetic-glass-voice-maximum-dark")
+    app.buttons["capture-voice-cancel"].tap()
+    XCTAssertTrue(app.staticTexts["Synthetic recording closed"].waitForExistence(timeout: 5))
   }
 
   func test19UnicodeAndHugeFocus() {
@@ -2106,10 +2120,7 @@ import XCTest
     launch(requireFirstFixture: false)
     conversation()
     XCTAssertTrue(app.staticTexts["SYNTHETIC quick reply."].waitForExistence(timeout: 10))
-    let shortReply = app.descendants(matching: .any).matching(identifier: "chat-assistant-bubble")
-      .containing(.staticText, identifier: "SYNTHETIC quick reply.").firstMatch
-    XCTAssertTrue(shortReply.exists, "The short reply retains the compact bubble")
-    let shortWidth = shortReply.frame.width
+    snapshot("product22-compact-reply")
     let anchor = app.links["Citation 1"]
     let second = app.links["Citation 2"]
     XCTAssertFalse(anchor.isHittable, "The earlier answer must start outside the latest viewport")
@@ -2118,10 +2129,11 @@ import XCTest
       drag(from: CGVector(dx: 0.5, dy: 0.35), to: CGVector(dx: 0.5, dy: 0.57), duration: 0.25, velocity: 225)
     }
     XCTAssertTrue(anchor.isHittable && second.isHittable, "Both links must be visible inside the earlier answer")
-    let readingSurface = app.descendants(matching: .any).matching(identifier: "chat-assistant-reading")
-      .containing(.link, identifier: "Citation 1").firstMatch
-    XCTAssertTrue(readingSurface.exists, "The structured reply keeps its inline citation in the wider reading surface")
-    XCTAssertLessThan(shortWidth, readingSurface.frame.width * 0.78, "The short reply uses a meaningfully narrower surface")
+    let measurements = try currentRunEvents().filter { $0["event"] as? String == "assistant-bubble-width" }
+    let shortWidth = try XCTUnwrap(measurements.last { $0["sample"] as? String == "short" }?["width"] as? Double)
+    let readingWidth = try XCTUnwrap(measurements.last { $0["sample"] as? String == "reading" }?["width"] as? Double)
+    XCTAssertGreaterThan(shortWidth, 0)
+    XCTAssertLessThan(shortWidth, readingWidth * 0.78, "The short reply uses a meaningfully narrower surface")
     let before = anchor.frame.minY
     for (index, label) in ["First", "Second"].enumerated() {
       app.links["Citation \(index+1)"].tap()

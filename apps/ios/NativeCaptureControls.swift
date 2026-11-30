@@ -109,6 +109,10 @@ struct VoiceRecordingModule: View {
     VStack(alignment: .leading, spacing: 8) {
       ViewThatFits(in: .horizontal) {
         HStack(spacing: 12) { status; recordingMode; Spacer(minLength: 0); timer }
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(spacing: 12) { status; Spacer(minLength: 0); timer }
+          recordingMode
+        }
         VStack(alignment: .leading, spacing: 4) { status; recordingMode; timer }
       }
       VoiceInputLevel(capture: capture, cancelArmed: cancelArmed)

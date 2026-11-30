@@ -193,6 +193,14 @@ def prepare(root, revision, phase, *, product04=False):
             text = text.replace('TapGesture(count: 2).onEnded { onEdit() }', 'TapGesture(count: 2).onEnded { QAMetrics.mark("double-tap"); onEdit() }')
             text = text.replace('exclusively(before: TapGesture(count: 1).onEnded {', 'exclusively(before: TapGesture(count: 1).onEnded {\n          QAMetrics.mark("single-tap");')
         if name == 'LiveWorkspace.swift':
+            text = text.replace('var readingWidth = false', 'var readingWidth = false\n  var qaBubbleSample = ""', 1)
+            text = text.replace('ChatMessageSurface(fromUser: false, readingWidth: readingWidth) {', '''let qaBubbleSample = text == "SYNTHETIC quick reply." ? "short"
+      : text.hasPrefix("SYNTHETIC architecture answer.") ? "reading" : ""
+    ChatMessageSurface(fromUser: false, readingWidth: readingWidth, qaBubbleSample: qaBubbleSample) {''', 1)
+            text = text.replace('.frame(maxWidth: readingWidth ? 680 : nil, alignment: .leading)', '''.frame(maxWidth: readingWidth ? 680 : nil, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+          if !qaBubbleSample.isEmpty { QAMetrics.mark("assistant-bubble-width", ["sample": qaBubbleSample, "width": width]) }
+        }''', 1)
             text = text.replace(
                 'private func presentShare(_ document: ShareCardDocument, owner: WorkspaceIdentity?, session: UUID) {',
                 'private func presentShare(_ document: ShareCardDocument, owner: WorkspaceIdentity?, session: UUID) {\n'

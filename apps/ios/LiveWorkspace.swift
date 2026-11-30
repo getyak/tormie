@@ -1848,7 +1848,6 @@ struct ReferencePreviewContent: View {
 struct ChatMessageSurface<Content: View>: View {
   let fromUser: Bool
   var readingWidth = false
-  var surfaceIdentifier = ""
   @ViewBuilder var content: () -> Content
   var body: some View {
     HStack(alignment: .bottom, spacing: 0) {
@@ -1862,10 +1861,8 @@ struct ChatMessageSurface<Content: View>: View {
         .overlay {
           RoundedRectangle(cornerRadius: 20).strokeBorder(liveGreen.opacity(fromUser ? 0.1 : 0.12), lineWidth: 0.5)
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(surfaceIdentifier)
       if !fromUser { Spacer(minLength: readingWidth ? 0 : 22) }
-    }
+    }.accessibilityElement(children: .contain)
   }
 }
 struct ChatReplyPreview: View {
@@ -2014,8 +2011,7 @@ private struct LiveAssistantBubble: View {
   var body: some View {
     let text = message?.text ?? partialText ?? ""
     let readingWidth = text.prefix(241).count > 240 || text.contains(where: \.isNewline)
-    ChatMessageSurface(fromUser: false, readingWidth: readingWidth,
-      surfaceIdentifier: readingWidth ? "chat-assistant-reading" : "chat-assistant-bubble") {
+    ChatMessageSurface(fromUser: false, readingWidth: readingWidth) {
       Text(message.map(store.messageAuthor) ?? store.runAuthor(runID)).font(.caption.weight(.medium)).foregroundStyle(liveReadingAnnotation)
       // Keep this exact renderer path from the empty run through completion.
       AssistantMarkdown(text: text, sources: message?.inlineCitationSources ?? [],
