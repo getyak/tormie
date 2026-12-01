@@ -4,6 +4,50 @@ import {webkit} from 'playwright';
 import {fixture} from './helpers/mac-surface.mjs';
 import {join} from 'node:path';
 
+test('the Tormie shortcut returns from a local Agent to the account Chat page',async t=>{
+ const conversationID='98765432-1234-4234-8234-000000000001';
+ let holdNotes=false,releaseNotes;
+ const pendingNotes=new Promise(resolve=>{releaseNotes=resolve;});
+ t.after(releaseNotes);
+ const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,
+  capabilities:{conversation_context_management:true,shared_agent_conversation:true,ai:true},
+  searchPage:async({route,state})=>{
+   if(holdNotes)await pendingNotes;
+   return route.fulfill({json:{records:state.records,next_cursor:null}});
+  }});
+ const thread={id:'direct-one',direct:true,agentId:'one',agentRevision:1,messages:[]};
+ const tormie={id:'tormie',kind:'tormie',name:'Tormie',enabled:true,location:'cloud'};
+ state.threads.push(thread);
+ state.agents.push(tormie);
+ await page.route('**/api/agents/one/chat',route=>route.fulfill({json:{threadId:thread.id,state}}));
+ await page.route('**/api/shared/conversation-agents',route=>route.fulfill({json:{agents:[tormie]}}));
+ await page.route('**/api/shared/conversation',route=>route.fulfill({json:{conversation:{id:conversationID,agent_id:'tormie',kind:'daily',is_primary:true}}}));
+ await page.route('**/api/shared/conversations?*',route=>route.fulfill({json:{conversations:[]}}));
+ await page.route('**/api/shared/conversations/'+conversationID+'/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
+ await page.route('**/api/shared/messages?*',route=>route.fulfill({json:{conversation_id:conversationID,runs:[],messages:[]}}));
+ const pi=page.locator('[data-desktop-agent="one"]');
+ const localReply=page.getByRole('textbox',{name:'Reply to Pi',exact:true});
+
+ await pi.click();
+ await localReply.fill('Unsent local draft');
+ holdNotes=true;
+ await page.locator('#sidebar-agent-tormie').click();
+ const chat=page.locator('dialog.web-conversations-page[open] [data-chat-page]');
+ await chat.waitFor();
+ releaseNotes();
+ assert.equal(await page.locator('dialog.desktop-workspace-dialog:modal').count(),0);
+ assert.equal(await chat.locator('.conversation-directory[open]').count(),0);
+ const message=chat.getByRole('textbox',{name:'Message',exact:true});
+ await message.fill('Unsent Tormie draft');
+
+ await pi.click();
+ assert.equal(await localReply.inputValue(),'Unsent local draft');
+ await page.locator('#sidebar-agent-tormie').click();
+ await chat.waitFor();
+ assert.equal(await message.inputValue(),'Unsent Tormie draft');
+ assert.deepEqual(errors,[]);
+});
+
 test('Notes returns from a local Agent to the account feed and keeps local search explicit',async t=>{
  let holdNotes=false,releaseNotes;
  const pendingNotes=new Promise(resolve=>{releaseNotes=resolve;});

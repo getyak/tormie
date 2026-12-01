@@ -32,7 +32,9 @@ test('a sole exact reference can start and reopen an isolated note update withou
   const { page, setup } = await fixture(t);
   const open = () => page.evaluate(async () => {
     const { createAccountConversation } = await import('/account-conversation.mjs');
+    window.openedSource = null;
     window.chat = createAccountConversation({ root: document.querySelector('#chat'), drafts, request,
+      onOriginal: source => { window.openedSource = source; },
       getIdentity: () => identity, capabilities: { ai: true, note_edit_proposals: true, focused_card_discussions: true } });
     await chat.open();
   });
@@ -65,7 +67,12 @@ test('a sole exact reference can start and reopen an isolated note update withou
   await open();
   assert.equal(await input.inputValue(), 'Draft updated wording for this note based on what we just found.');
   const target = page.locator('.conversation-reference').filter({ hasText: 'Note update target' });
-  assert.equal(await target.locator('.sent-source').getAttribute('data-source-version'), '2');
+  const reference = target.getByRole('button', { name: /Note update target.*Original.*version 2/ });
+  assert.equal(await reference.getAttribute('data-source-version'), '2');
+  assert.ok((await target.boundingBox()).height < 48);
+  await reference.click();
+  assert.equal(await page.evaluate(() => window.openedSource?.version), 2);
+  await target.getByRole('button', { name: 'Remove reference' }).waitFor();
   const retained = await page.evaluate(async () => (await drafts.read('account-conversation:tormie')).references);
   assert.deepEqual(retained.map(({ version, quote }) => [version, quote]), [[2, 'Exact old original']]);
   assert.equal(await page.evaluate(() => calls.some(call => call.path === '/messages')), false);
@@ -1135,8 +1142,71 @@ test('native retained-original export keeps exact device bytes and invalidates a
 });
 
 test('empty conversation history reaches its terminal guidance after loading finishes',async t=>{
- const{page}=await fixture(t);await page.evaluate(async()=>{syntheticMessages=[];await makeChat().open();});assert.equal(await page.getByText('Loading conversation…',{exact:true}).count(),0);await page.getByText('Leave a message when you want to talk.',{exact:true}).waitFor();assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).isEnabled(),true);assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);
+ const {page}=await fixture(t);
+ await page.evaluate(()=>{
+  syntheticMessages=[];
+  const base=request;
+  const wait=new Promise(resolve=>{window.failHistory=resolve;});
+  let first=true;
+  request=async(path,options)=>{
+   if(first&&path.startsWith('/messages?')){
+    first=false;
+    window.historyRequestStarted=true;
+    await wait;
+    throw new Error('Synthetic history failure');
+   }
+   return base(path,options);
+  };
+  void makeChat().open();
+ });
+ const empty=page.getByText('Leave a message when you want to talk.',{exact:true});
+ const status=page.locator('.message-scroller').getByText('Loading conversation…',{exact:true});
+ await page.waitForFunction(()=>window.historyRequestStarted,null,{timeout:8000});
+ await status.waitFor({timeout:4000});
+ assert.equal(await page.getByText('Loading conversation…',{exact:true}).count(),1);
+ assert.equal(await empty.count(),0);
+ await page.evaluate(()=>window.failHistory());
+ const retry=page.getByRole('button',{name:'Try messages again'});
+ await retry.waitFor();
+ assert.equal(await empty.count(),0);
+ await page.getByRole('textbox',{name:'Message',exact:true}).fill('Unsent draft through history retry');
+ await retry.click();
+ await empty.waitFor();
+ assert.equal(await status.count(),0);
+ assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Unsent draft through history retry');
+ await page.getByRole('textbox',{name:'Message',exact:true}).clear();
+ assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);
  await page.getByRole('textbox',{name:'Message',exact:true}).fill('Explicit words');assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isEnabled(),true);
+});
+
+test('a quiet latest refresh keeps the retry for a failed earlier page',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  window.latestReads=0;
+  window.nextCursor='earlier';
+  const base=request;
+  request=async(path,options)=>{
+   if(path.startsWith('/messages?')){
+    if(new URLSearchParams(path.split('?')[1]).has('cursor')){
+     if(!window.allowEarlier)throw new Error('Synthetic earlier page failure');
+     return {conversation_id:ids.conversation,messages:[{id:crypto.randomUUID(),role:'user',text:'Recovered earlier message'}],runs:[]};
+    }
+    window.latestReads++;
+   }
+   return base(path,options);
+  };
+  await makeChat().open();
+ });
+ await page.getByRole('button',{name:'Earlier messages',exact:true}).click();
+ const retry=page.getByRole('button',{name:'Try messages again',exact:true});
+ await retry.waitFor();
+ const reads=await page.evaluate(()=>window.latestReads);
+ await page.waitForFunction(reads=>window.latestReads>reads,reads,{timeout:4000});
+ await retry.click({trial:true});
+ await page.evaluate(()=>{window.allowEarlier=true;});
+ await retry.click();
+ await page.getByText('Recovered earlier message',{exact:true}).waitFor();
+ assert.equal(await retry.isVisible(),false);
 });
 
 test('peer delivery appears without Refresh and keeps opened originals, selection and draft',async t=>{

@@ -1653,6 +1653,14 @@ document.addEventListener('click', async event => {
       if(accountNotesRoute&&control.dataset.page==='tags')await desktop?.navigate('tags');
       return;
     }
+    if(action==='open-tormie-conversation'){
+      const destination={shortcutAgent:{id:'tormie',name:'Tormie',location:'cloud'}};
+      if(hasAccountDesktop()){
+        const desktop=await returnToAccountDesktop(actionOwner,chatNavigation);
+        await desktop?.open('conversation',destination);
+      }else await openAccountWorkspace('conversation',destination);
+      return;
+    }
     if(action==='prepare-reinstall'){app.sidebarMoreOpen=false;render();void reinstallPanel.open();return;}
     if(action==='assistant-settings'){app.modal={type:'assistant-settings',returnFocus:control.id};renderModal();document.querySelector('#overlay [data-action=close-modal]')?.focus({preventScroll:true});return;}
     if(action==='nav'&&control.dataset.page==='conversations'){
@@ -1725,7 +1733,6 @@ document.addEventListener('click', async event => {
     if (action === 'nav' && ['conversation','account-agent'].includes(control.dataset.page)) {await openAccountWorkspace(control.dataset.page==='conversation'?'conversation':control.dataset.page==='account-agent'?'agent':'records');return;}
     if(action==='nav'&&control.dataset.page==='library'&&app.state.account?.capabilities?.unified_capabilities){await openUnifiedSettings();return;}
     if (action === 'nav') { await sharedWorkspaceHost?.close(); if (control.dataset.page === 'records') { tagNavigation.state.open=false; clearRecordFilter(); app.hideInspector = true; } app.page = control.dataset.page; app.modal = null; app.newlyCreated = false; render(); }
-    if(action==='open-tormie-conversation')await openAccountWorkspace('conversation',{shortcutAgent:{id:'tormie',name:'Tormie',location:'cloud'}});
     if(action==='agent-chat')await openAgentChat(control.dataset.id||app.selectedAgent);
     if(action==='connect-harness')startSetup(null,control.dataset.kind);
     if(action==='profile')inspectLocalAgent(control.dataset.id||app.selectedAgent);

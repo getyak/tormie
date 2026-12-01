@@ -314,7 +314,8 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
   listen(doc, 'focusout', event => {
     const value = current;
     if (!value || event.relatedTarget === value.anchor || value.panel.contains(event.relatedTarget)) return;
-    if (value.group && value.pinned && !event.relatedTarget && !value.tabbed) return;
+    // WebKit can focus the containing dialog before a pointer click reaches the preview.
+    if (value.group && value.pinned && !value.tabbed && (value.pressingPanel || !event.relatedTarget)) return;
     queueMicrotask(() => {
       if (current !== value || doc.activeElement === value.anchor || value.panel.contains(doc.activeElement)) return;
       if (value.group && value.pinned) close();
@@ -335,9 +336,13 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
   listen(doc, 'pointerdown', event => {
     if (!current) { if (!find(event.target)) clearTimeout(showTimer); return; }
     current.tabbed = false;
-    if (current.group && current.panel.contains(event.target)) current.pinned = true;
+    current.pressingPanel = current.panel.contains(event.target);
+    if (current.group && current.pressingPanel) current.pinned = true;
     else if (!current.anchor.contains(event.target) && !current.panel.contains(event.target)) close();
   }, true);
+  const endPress = () => { if (current) current.pressingPanel = false; };
+  listen(doc, 'pointerup', endPress, true);
+  listen(doc, 'pointercancel', endPress, true);
   listen(doc, 'keydown', event => {
     if (current) current.tabbed = event.key === 'Tab';
     if (event.key === 'Escape' && current) { event.preventDefault(); event.stopPropagation(); close({ focus: current.panel.contains(doc.activeElement) }); }
