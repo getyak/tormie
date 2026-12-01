@@ -488,10 +488,10 @@ struct AccountWorkspace: View {
           LiveConversation(store: store, setupAssistant: setupAssistant, isActive: tab == 1, latestRequest: chatLatestRequest, onCapture: { action in
             switch action {
             case .text: sheet = .capture
-            case .voice: openShortcut(.voice)
+            case .voice: sheet = .voice
             case .photo: sheet = .photos
             }
-          }, onConnections: { sheet = .connections })
+          })
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { chatVoiceHeight = max(140, $0 - 100) }
             .safeAreaInset(edge: .bottom, spacing: 0) {
               if !store.selectingMessages {
@@ -1399,7 +1399,6 @@ struct LiveConversation: View {
   var isActive = true
   var latestRequest = 0
   var onCapture: (OnboardingCaptureAction) -> Void = { _ in }
-  var onConnections: () -> Void = {}
   @State private var tracker = ConversationScrollTracker()
   @State private var source: SourcePresentation?
   @State private var latest = LatestScrollState()
@@ -1448,6 +1447,8 @@ struct LiveConversation: View {
       bindConversationPresentation(to: owner)
       await Task.yield()
       if await store.prepareOpeningConversation(), !Task.isCancelled, store.identity?.storageKey == owner { preparedOwner = owner }
+    }.task(id: isActive ? store.onboardingOriginalRequestKey : nil) {
+      if isActive { await store.loadFirstOnboardingOriginal() }
     }.onChange(of: store.identity) { _, _ in bindConversationPresentation(to: store.identity?.storageKey) }
   }
   private func bindConversationPresentation(to owner: String?) {
@@ -1570,9 +1571,21 @@ struct LiveConversation: View {
           }
         }
         SetupAssistantConversation(store:store,model:setupAssistant)
-        if store.selectedConversationAgentID == "tormie", !setupAssistant.active {
-        OnboardingGuidance(model: store.onboarding, connectionsAvailable: store.config?.capabilities.mcpConnections == true,
-          onCapture: onCapture, onConnections: onConnections)
+        if isActive, store.selectedConversationAgentID == "tormie", !setupAssistant.active,
+          !selecting, !store.conversationComposerBusy, !store.savingMessage,
+          store.messageDraft.isEmpty, store.references.isEmpty, store.chatMedia.isEmpty,
+          store.conversationPendingMessages.isEmpty, store.conversationActiveRuns.isEmpty,
+          !store.onboarding.awaitingFirstOriginal || store.onboarding.reopened || store.messages.isEmpty {
+          OnboardingGuidance(model: store.onboarding, original: store.firstOnboardingOriginal,
+            suggestion: store.firstRecordSuggestion, onCapture: onCapture, onOriginal: { original in
+              beforeOriginalPresentation()
+              if original.kind == "audio" {
+                Task { await store.open(original) }
+              } else {
+                let reference = original.kind == "text" ? original.reference : original.attachmentReference
+                source = SourcePresentation(reference: reference, originID: "onboarding:" + reference.contextKey)
+              }
+            }, onGenerate: { suggestion in Task { await store.generateFirstRecordSuggestion(suggestion) } })
         }
         if !store.selectedConversationAgentIsMac, store.config?.capabilities.ai != true, !store.messages.isEmpty {
           Text("\(store.selectedConversationAgentName) can’t reply right now. Your messages are still saved.")
@@ -1695,7 +1708,7 @@ struct LiveConversation: View {
         isCurrent: { store.identity == owner && store.connectionOwnerEpoch == epoch })
     }
     .sheet(item: $source) { selected in
-      if reduceMotion {
+      if reduceMotion || selected.originID.hasPrefix("onboarding:") {
         LiveSourceSheet(store: store, source: selected.reference,
           referencedAssets: store.referenceAssets(for: selected.reference), presentedFromChat: true)
       } else {
