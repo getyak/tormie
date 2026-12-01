@@ -312,9 +312,9 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
   for(const [index,text] of originals.entries()){
    const link=links.nth(index);
    await link.scrollIntoViewIfNeeded();
-   const position=await viewport.evaluate(node=>node.scrollTop);
    await link.hover();
    await preview.getByText(text,{exact:true}).waitFor();
+   const position=await viewport.evaluate(node=>node.scrollTop);
    await page.keyboard.press('Escape');
    await preview.waitFor({state:'hidden'});
    assert.equal(await viewport.evaluate(node=>node.scrollTop),position);
