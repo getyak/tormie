@@ -5,9 +5,15 @@ import {fixture} from './helpers/mac-surface.mjs';
 import {join} from 'node:path';
 
 test('Notes returns from a local Agent to the account feed and keeps local search explicit',async t=>{
+ let holdNotes=false,releaseNotes;
+ const pendingNotes=new Promise(resolve=>{releaseNotes=resolve;});
+ t.after(releaseNotes);
  const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,
-  searchPage:({route,params,state})=>route.fulfill({json:{records:state.records.filter(note=>
-   note.text.toLowerCase().includes((params.get('q')||'').toLowerCase())),tag_scope:null,next_cursor:null}})});
+  searchPage:async({route,params,state})=>{
+   if(holdNotes&&!params.get('q'))await pendingNotes;
+   return route.fulfill({json:{records:state.records.filter(note=>
+    note.text.toLowerCase().includes((params.get('q')||'').toLowerCase())),tag_scope:null,next_cursor:null}});
+  }});
  const thread={id:'direct-one',direct:true,agentId:'one',agentRevision:1,messages:[]};
  state.threads.push(thread);
  await page.route('**/api/agents/one/chat',route=>route.fulfill({json:{threadId:thread.id,state}}));
@@ -17,13 +23,20 @@ test('Notes returns from a local Agent to the account feed and keeps local searc
  await pi.click();
  const reply=page.getByRole('textbox',{name:'Reply to Pi',exact:true});
  await reply.fill('Synthetic unsent Pi reply');
- await page.locator('#sidebar-nav-records').click();
+ holdNotes=true;
+ const requestedNotes=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/shared/records');
+ await page.keyboard.press('Meta+k');
+ await requestedNotes;
 
  const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
- await search.waitFor({timeout:2500});
- await page.keyboard.press('Meta+k');
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
  assert.equal(await search.evaluate(node=>node===document.activeElement),true);
- await search.fill('ordinary');
+ await page.keyboard.type('ordinaryx');
+ await page.keyboard.press('Backspace');
+ await page.keyboard.press('Meta+k');
+ assert.equal(await search.count(),1);
+ assert.equal(await search.inputValue(),'ordinary');
+ releaseNotes();
  await search.press('Enter');
  const feed=page.getByRole('region',{name:'Saved notes'});
  await feed.getByText('An ordinary synthetic note.',{exact:true}).waitFor();
@@ -31,6 +44,7 @@ test('Notes returns from a local Agent to the account feed and keeps local searc
  assert.equal(await page.locator('#mac-note-search-panel').count(),0);
  assert.equal(await capture.evaluate(node=>node.value??node.textContent),'Synthetic account capture draft');
  await search.press('Escape');
+ assert.equal(await search.evaluate(node=>node!==document.activeElement),true);
  await feed.getByText('Synthetic current version.',{exact:true}).waitFor();
 
  await pi.click();

@@ -20,6 +20,7 @@ struct LocalRecordActions {
   let status: String
   let share: (() -> Void)?
   var retry: (() -> Void)? = nil
+  var edit: (() -> Void)? = nil
 }
 
 struct LiveRecordRow: View {
@@ -27,6 +28,7 @@ struct LiveRecordRow: View {
   var client: ServiceClient? = nil
   var identity: WorkspaceIdentity? = nil
   var isActive = true
+  var usesDayHeading = false
   var onReference: () -> Void
   var onOpen: () -> Void
   var onEdit: () -> Void = {}
@@ -48,6 +50,8 @@ struct LiveRecordRow: View {
   @Environment(\.selectRecordTag) private var selectTag
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.timeZone) private var timeZone
+  @Environment(\.locale) private var locale
+  @Environment(\.calendar) private var calendar
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.sharedVoiceJobsEnabled) private var sharedJobs
   private var record: ServiceRecord { item.record }
@@ -76,14 +80,20 @@ struct LiveRecordRow: View {
     default: "paperclip"
     }
   }
+  private func timestamp(_ date: Date) -> String {
+    guard usesDayHeading else { return RecordTimestamp.cardLabel(date, timeZone: timeZone) }
+    return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale,
+      calendar: calendar, timeZone: timeZone))
+  }
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 8) {
         VStack(alignment: .leading, spacing: 4) {
           if let date = item.capturedDate {
-            Text(RecordTimestamp.cardLabel(date, timeZone: timeZone))
+            Text(timestamp(date))
               .monospacedDigit().fixedSize(horizontal: false, vertical: true)
-              .accessibilityLabel(Text(date, format: .dateTime.year().month(.wide).day().hour().minute()))
+              .accessibilityLabel(Text(date, format: Date.FormatStyle(date: .long, time: .shortened, locale: locale,
+                calendar: calendar, timeZone: timeZone)))
           } else { Text("Time unavailable") }
         }.accessibilityIdentifier("record-timestamp-" + record.id)
         Spacer(minLength: 0)
@@ -92,8 +102,9 @@ struct LiveRecordRow: View {
         }
         if !showsFullText {
           if let localActions {
-            if localActions.share != nil || localActions.retry != nil {
+            if localActions.share != nil || localActions.retry != nil || localActions.edit != nil {
               Menu {
+                if let edit = localActions.edit { Button("Edit record", action: edit) }
                 if let share = localActions.share { Button("Share", action: share) }
                 if let retry = localActions.retry { Button("Retry syncing this original", action: retry) }
               } label: { moreLabel }
@@ -133,6 +144,7 @@ struct LiveRecordRow: View {
       .accessibilityAction(named: Text("Expand record")) { setExpansion(true) }
       .accessibilityActions {
         if let localActions {
+          if let edit = localActions.edit { Button("Edit record", action: edit) }
           if let share = localActions.share { Button("Share", action: share) }
           if let retry = localActions.retry { Button("Retry syncing this original", action: retry) }
         } else {
@@ -165,7 +177,8 @@ struct LiveRecordRow: View {
       }
       RecordPhotoGroup(client: client, identity: identity, assets: imageAssets, recordID: record.id,
         maximumHeight: showsFullText ? 360 : 260)
-      if audioAsset == nil && imageAssets.isEmpty && (record.kind != "text" || !(record.assets ?? []).isEmpty) {
+      let missingPhotoWithCaption = record.kind == "image" && !record.text.isEmpty && (record.assets ?? []).isEmpty
+      if !missingPhotoWithCaption && audioAsset == nil && imageAssets.isEmpty && (record.kind != "text" || !(record.assets ?? []).isEmpty) {
         Label(attachmentName, systemImage: attachmentSymbol)
           .font(record.text.isEmpty ? .body : .caption).foregroundStyle(.secondary)
           .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
@@ -209,7 +222,8 @@ struct LiveRecordRow: View {
       try? await Task.sleep(for: .milliseconds(30))
       guard !Task.isCancelled, isActive, attemptedAt - tagActivatedAt > 0.6,
         attemptedAt - longPressedAt > 0.6 else { return }
-      if editing && localActions == nil { onEdit() }
+      if editing, let edit = localActions?.edit { edit() }
+      else if editing, localActions == nil { onEdit() }
       else if canExpand || expanded { toggleExpansion() }
     }
   }

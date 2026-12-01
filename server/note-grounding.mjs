@@ -3,6 +3,9 @@ import {CARD_CONNECTION_ID} from './card-tool-routes.mjs';
 import {LIBRARY_CONNECTION_ID} from '../packages/knowledge/library-tools.mjs';
 import {sameNoteEditTarget} from './note-edit-proposal.mjs';
 import {inspectedNoteReads} from './citation-sources.mjs';
+import {scopedCitedSources} from './scoped-notes-analysis.mjs';
+import {confirmedEmptyNotes,emptyNotesReply} from './note-search-outcome.mjs';
+import {WEB_CONNECTION_ID} from './web-search.mjs';
 
 const key=ref=>`${ref.record_id}:${ref.version}:${ref.coordinate||'original_text'}`;
 const reading=new Set(['tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_related','tormie_notes_terms','tormie_context_build','tormie_eval','tormie_notes_compare_versions']);
@@ -44,8 +47,12 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
  const refs=quotedRefs(input.sources||[]);
  refs.push(...quotedRefs(input.context_sources||[]),...quotedRefs(input.history_sources||[]),...quotedRefs(input.conversation_record_sources||[]));
  refs.push(...quotedRefs(input.tool_state?.memory_sources||[]).filter(ref=>ref.quote));
- let retrieved=false,metadataResults=0,currentSources=0;
+ let retrieved=false,metadataResults=0,currentSources=0,nonemptyMetadata=false;
  let ambiguity;
+ if(input.scoped_analysis){
+  const cited=scopedCitedSources(store,user,text,input.scoped_analysis.inspected);
+  refs.push(...cited);currentSources+=cited.length;retrieved=true;
+ }
  for(const request of input.tool_state?.requests||[]){
   if(request.connection_id!==CARD_CONNECTION_ID||request.tool!=='tormie_notes_stats'||request.status!=='complete')continue;
   if(!cardTools)fail(403,'card_tools_unavailable','The note metadata cannot be verified.');
@@ -53,6 +60,7 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
   const result=request.result;
   if(!Number.isSafeInteger(result?.count)||result.count<0||!['library','selected'].includes(result.scope)||!Number.isFinite(Date.parse(result.as_of)))fail(409,'invalid_note_evidence','The note metadata receipt is incomplete.');
   metadataResults++;
+  nonemptyMetadata ||= result.count>0;
  }
  for(const request of input.tool_state?.requests||[]){
   if(request.connection_id===LIBRARY_CONNECTION_ID&&request.status==='complete'){
@@ -71,6 +79,20 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
  }
  const chosenEditSource = input.note_edit_target_admitted === true
   && refs.some(ref => sameNoteEditTarget(input.note_edit_target, ref) && ref.source_hash === input.note_edit_target.source_hash);
+ // Completed or declined operations remain independent evidence even when a
+ // separate Notes lookup finds nothing.
+ const outcomes=input.tools_authorized===true?(input.tool_state?.requests||[]).filter(request=>
+  request.id&&request.call_id&&request.connection_id&&request.tool&&![CARD_CONNECTION_ID,LIBRARY_CONNECTION_ID,'tormie_conversations'].includes(request.connection_id)&&
+  (request.status==='denied'||(request.status==='complete'&&request.result!==undefined&&request.result?.isError!==true))
+ ).map(request=>({request_id:request.id,connection_id:request.connection_id,tool:request.tool,status:request.status})):[];
+ const setupReceipts=input.tools_authorized===true?input.tool_state?.setup_receipts:[];
+ const emptyMetadata=metadataResults===0 || (input.scoped_notes_empty===true&&!nonemptyMetadata);
+ const explicitEvidence=input.sources?.length || input.reply_note_evidence===true;
+ if(!currentSources && !explicitEvidence && emptyMetadata && !ambiguity && !setupReceipts?.length && confirmedEmptyNotes(input)){
+  const otherOutcomes=outcomes.filter(outcome=>outcome.connection_id!==WEB_CONNECTION_ID);
+  const attemptedPublicResearch=input.tool_state?.requests?.some(request=>request.connection_id===WEB_CONNECTION_ID);
+  if(!otherOutcomes.length || attemptedPublicResearch)return emptyNotesReply(store,user,input,otherOutcomes);
+ }
  if(input.note_research&&!chosenEditSource&&!currentSources&&!metadataResults&&!ambiguity)
   return {text:retrieved?"I couldn't verify supporting notes for this search. Try another date or wording.":"I couldn't look up notes for this search. Try again or check Tormie's note access.",
     sources:[],receipt:{state:retrieved?'empty':'unavailable',checked_sources:0,included_sources:0,omitted_sources:0,truncated_quotes:0,retrieved}};
@@ -95,19 +117,11 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
   return {...ref,quote,...(range&&quote?{range_codepoints:[range[0],range[0]+[...quote].length]}:{})};
  });
  const receipt={state:sources.length?'verified_sources':metadataResults?'verified_metadata':retrieved?'empty':'unavailable',checked_sources:validated.length,included_sources:sources.length,omitted_sources:Math.max(0,validated.length-sources.length),truncated_quotes:truncatedQuotes,retrieved,...(metadataResults?{metadata_results:metadataResults}:{})};
- const setupReceipts=input.tools_authorized===true?input.tool_state?.setup_receipts:[];
  if(setupReceipts?.length){
   if(!connectionManagement)fail(409,'connection_metadata_unavailable','Connection metadata is unavailable.');
   const count=connectionManagement.metadataEvidence(user,input.agent_id||'tormie',input.tool_session_hash,input.capability_manifest,setupReceipts);
   if(!sources.length&&!metadataResults)return {text,sources,receipt:{...receipt,state:'connection_metadata',response_basis:'connection_setup',setup_metadata:count}};
  }
- // These are service-owned current-run receipts, never model-supplied events.
- // A confirmed external result or refusal is usable evidence of that operation,
- // while the note evidence still remains empty/unavailable.
- const outcomes=input.tools_authorized===true?(input.tool_state?.requests||[]).filter(request=>
-  request.id&&request.call_id&&request.connection_id&&request.tool&&![CARD_CONNECTION_ID,LIBRARY_CONNECTION_ID,'tormie_conversations'].includes(request.connection_id)&&
-  (request.status==='denied'||(request.status==='complete'&&request.result!==undefined&&request.result?.isError!==true))
- ).map(request=>({request_id:request.id,connection_id:request.connection_id,tool:request.tool,status:request.status})):[];
  if(!sources.length&&metadataResults)return {text,sources,receipt:{...receipt,response_basis:'scoped_metadata'}};
  if(!sources.length&&outcomes.length)return {text,sources,receipt:{...receipt,response_basis:'tool_outcome',tool_outcomes:outcomes}};
  if(!sources.length&&ambiguity){

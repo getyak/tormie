@@ -46,7 +46,8 @@ for(const width of [1440,390])test(`title date, tag and keyword search scopes in
  let response=responseFor('Synthetic');await search.fill('Synthetic');await response;
  response=page.waitForResponse(reply=>{const url=new URL(reply.url());return url.pathname.endsWith('/records')&&!url.searchParams.get('q')&&url.searchParams.has('captured_from');});
  if(width===1440)await page.getByRole('button',{name:'Clear search',exact:true}).click();else await search.press('Escape');
- await response;assert.equal(await search.inputValue(),'');assert.equal(await search.evaluate(node=>node===document.activeElement),true);
+ await response;assert.equal(await search.inputValue(),'');
+ assert.equal(await search.evaluate(node=>node===document.activeElement),width===1440);
  assert.match(await page.locator('[data-note-filter-status]').innerText(),/2026-10-30/);
  response=responseFor('travel');await search.fill('travel');await response;
  await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===1);
@@ -206,7 +207,7 @@ for(const width of [1440,390])test(`chronological selection reads complete pages
  await page.keyboard.press('Meta+k');const search=page.getByRole('searchbox',{name:'Search Notes'});await search.fill('Synthetic');await page.waitForTimeout(250);await search.press('Escape');
  await page.waitForFunction(()=>document.querySelector('input[type=search]')?.value==='');
  assert.match(await page.locator('[data-note-filter-status]').textContent(),/Oldest first/);assert.match(await page.locator('[data-note-filter-status]').textContent(),/2026-10-30/);
- assert.equal(await editor.evaluate(node=>node===window.orderEditor),true);assert.equal(await editor.evaluate(node=>node.value??node.textContent),'Synthetic order draft');assert.equal(await search.evaluate(node=>node===document.activeElement),true);
+ assert.equal(await editor.evaluate(node=>node===window.orderEditor),true);assert.equal(await editor.evaluate(node=>node.value??node.textContent),'Synthetic order draft');assert.equal(await search.evaluate(node=>node===document.activeElement),false);
  await title.click();await panel.getByRole('button',{name:'All notes',exact:true}).click();await page.waitForTimeout(200);assert.equal(reads.at(-1).sort,'oldest');assert.equal(reads.at(-1).captured_from,undefined);
  await title.click();await panel.getByRole('combobox',{name:'Note order'}).selectOption('newest');await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,records[0].id);
  await loadAll();assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(n=>n.dataset.record)),records.map(n=>n.id));
