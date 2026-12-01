@@ -77,6 +77,8 @@ async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,ma
   await page.locator('#auth-password').fill('synthetic-password');
   await page.getByRole('button',{name:'Sign in',exact:true}).click();
   await page.waitForFunction(()=>!!document.querySelector('#saved-notes [data-record]'));
+  const newNote=page.getByRole('button',{name:'New note',exact:true});
+  if(await newNote.isVisible())await newNote.click();
  }
  await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor().catch(async error=>{throw Error(error.message+'\nSynthetic page: '+await page.locator('body').innerText());});
  const capture=page.getByRole('textbox',{name:'New record',exact:true});await capture.waitFor();
@@ -114,7 +116,7 @@ for(const engine of [chromium,webkit]){
   await openAgent(page);
   const input=page.getByRole('textbox',{name:'Message',exact:true});
   const submit=async text=>{await input.fill(text);await page.getByRole('button',{name:'Send',exact:true}).click();};
-  const review=page.locator('article.chat-tool-event').filter({has:page.getByRole('heading',{name:'Review new note',exact:true})});
+  const review=page.locator('article[data-chat-tool]').filter({has:page.getByRole('heading',{name:'Review new note',exact:true})});
   const editor=review.getByRole('textbox',{name:'Note text'});
   await submit('Please create this synthetic note for me to cancel.');
   await editor.waitFor();
@@ -210,7 +212,7 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
   app.store.updateRecord(user.id,records[0].id,{expected_version:1,text:'Synthetic architecture first note changed after the reply.'},randomUUID());
 
   const filters=page.getByRole('dialog',{name:'Filter notes',exact:true});
-  await page.getByRole('button',{name:'Tormie, filter notes',exact:true}).click();
+  await page.getByRole('button',{name:mac?'Notes, filter notes':'Tormie, filter notes',exact:true}).click();
   await filters.getByRole('combobox',{name:'Note order'}).selectOption('oldest');
   await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,records[0].id);
   await open();await links.nth(1).waitFor({state:'attached'});assert.deepEqual(await citations(),expected);await close();

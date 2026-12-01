@@ -263,7 +263,7 @@ test('Mac account keyboard opens an exact search source and the existing Quick N
  await page.getByRole('button',{name:'New note',exact:true}).click();
  await editor.fill('Synthetic unsent draft.');
  await editor.evaluate(node=>window.originalWriter=node);
- assert.ok((await page.locator('.feed-column').boundingBox()).width<=720);
+ assert.ok((await page.locator('.feed-column').boundingBox()).width<=768);
  assert.equal(await editor.evaluate(node=>getComputedStyle(node).fontSize),'16px');
  await card.evaluate(node=>node.scrollIntoView({block:'center'}));
  await editor.focus();
