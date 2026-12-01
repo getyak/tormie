@@ -241,7 +241,8 @@ test('Mac account keyboard opens an exact search source and the existing Quick N
  const conversationID='98765432-1234-4234-8234-000000000001';
  const {page,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,capabilities:{conversation_context_management:true,focused_card_discussions:true,ai:true},
   searchPage:({route,params})=>route.fulfill({json:accountPage(records,params)})});
- await page.route('**/api/shared/records/'+source.id,route=>route.fulfill({json:{record:source,versions:[]}}));
+ const newer={...source,version:3,text:'Synthetic version saved after these search results.'};
+ await page.route('**/api/shared/records/'+source.id,route=>route.fulfill({json:{record:newer,versions:[source]}}));
  await page.route('**/api/shared/conversation',route=>route.fulfill({json:{conversation:{id:conversationID,agent_id:'tormie',kind:'daily',is_primary:true}}}));
  await page.route('**/api/shared/conversations?*',route=>route.fulfill({json:{conversations:[]}}));
  await page.route('**/api/shared/conversations/'+conversationID+'/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
@@ -286,8 +287,9 @@ test('Mac account keyboard opens an exact search source and the existing Quick N
  assert.equal(await focusOn(card),true);
  await card.press('Enter');
  const original=page.locator('dialog[data-workspace-kind="records"]');
- await original.getByText(source.text,{exact:true}).waitFor();
- assert.equal(await original.getByLabel('Saved version',{exact:true}).inputValue(),'2');
+ await original.getByRole('heading',{name:'Cited note',exact:true}).waitFor();
+ assert.equal(await original.locator('[data-record-text]').textContent(),source.text);
+ assert.equal(await original.getByRole('button',{name:'Open current note',exact:true}).count(),1);
  await page.keyboard.press('Escape');
  await original.waitFor({state:'hidden'});
  assert.equal(await search.inputValue(),'sparrow');

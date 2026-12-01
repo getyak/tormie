@@ -77,6 +77,8 @@ async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,ma
   await page.locator('#auth-password').fill('synthetic-password');
   await page.getByRole('button',{name:'Sign in',exact:true}).click();
   await page.waitForFunction(()=>!!document.querySelector('#saved-notes [data-record]'));
+  const newNote=page.getByRole('button',{name:'New note',exact:true});
+  if(await newNote.isVisible())await newNote.click();
   await page.getByRole('button',{name:'New note',exact:true}).click();
  }
  await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor().catch(async error=>{throw Error(error.message+'\nSynthetic page: '+await page.locator('body').innerText());});
@@ -186,7 +188,7 @@ for(const engine of [chromium,webkit]){
   await openAgent(page);
   const input=page.getByRole('textbox',{name:'Message',exact:true});
   const submit=async text=>{await input.fill(text);await page.getByRole('button',{name:'Send',exact:true}).click();};
-  const review=page.locator('article.chat-tool-event').filter({has:page.getByRole('heading',{name:'Review new note',exact:true})});
+  const review=page.locator('article[data-chat-tool]').filter({has:page.getByRole('heading',{name:'Review new note',exact:true})});
   const editor=review.getByRole('textbox',{name:'Note text'});
   await submit('Please create this synthetic note for me to cancel.');
   await editor.waitFor();
@@ -220,8 +222,9 @@ for(const engine of [chromium,webkit]){
   assert.equal(records.some(record=>record.text===proposed),false);
   const opened=page.getByRole('button',{name:'Open saved note',exact:true});
   await opened.click();
-  await page.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
-  assert.equal(await page.locator('.discussion-source-text').textContent(),edited);
+  const reader=page.getByRole('dialog',{name:'Source note',exact:true});
+  await reader.getByText(edited,{exact:true}).waitFor();
+  assert.equal(records.find(record=>record.text===edited).version,1);
   const replay=await page.request.post(attempts[0].url,{headers:{'X-Tormie-User-ID':user.id,'Idempotency-Key':attempts[0].key},data:attempts[0].body});
   assert.equal(new URL(attempts[0].url).origin,origin);
   assert.equal(replay.status(),200);
@@ -303,22 +306,23 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
   await page.reload();
   await searchNotes();await open();await links.nth(1).waitFor({state:'attached'});
   assert.deepEqual(await citations(),expected);
-  await links.first().scrollIntoViewIfNeeded();
   const viewport=pane.getByLabel('Conversation messages');
-  const position=await viewport.evaluate(node=>node.scrollTop);
   const preview=page.getByRole('dialog',{name:'Cited card',exact:true});
+  const reader=page.getByRole('dialog',{name:'Source note',exact:true});
   for(const [index,text] of originals.entries()){
    const link=links.nth(index);
+   await link.scrollIntoViewIfNeeded();
+   const position=await viewport.evaluate(node=>node.scrollTop);
    await link.hover();
    await preview.getByText(text,{exact:true}).waitFor();
    await page.keyboard.press('Escape');
    await preview.waitFor({state:'hidden'});
    assert.equal(await viewport.evaluate(node=>node.scrollTop),position);
    await link.click();
-   await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
-   await pane.locator('.discussion-source-text').getByText(text,{exact:true}).waitFor();
-   await pane.getByRole('button',{name:/Close details|Back to discussion/}).click();
-   await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor({state:'hidden'});
+   await reader.getByRole('heading',{name:index===0?'Cited note':'Note',exact:true}).waitFor();
+   await reader.getByText(text,{exact:true}).waitFor();
+   await reader.getByRole('button',{name:'Close details',exact:true}).click();
+   await reader.waitFor({state:'hidden'});
    assert.equal(await viewport.evaluate(node=>node.scrollTop),position);
   }
   assert.equal(providerCalls,1);

@@ -162,14 +162,14 @@ export function createConversationWorkspace(options) {
     const result=await request(path,{...opts,identity:owner,expectedOrigin:owner.origin,expectedGeneration:owner.generation,expectedUserID:owner.userId});
     assertLive(token);return result;
   }
-  async function readSnapshot(ref, token = serial) {
+  async function readSnapshot(ref, token = serial, signal) {
     const path = '/records/' + encodeURIComponent(ref.record_id);
     if (options.capabilities?.exact_record_versions !== true) {
-      const result = await call(path, {}, token);
+      const result = await call(path, { signal }, token);
       return { saved: snapshot(result, ref.version, !!ref.range_codepoints), current: { version: result.record.version, coordinate: coordinate(result.record) } };
     }
     try {
-      const { record, current } = await call(path + '/versions/' + encodeURIComponent(ref.version), {}, token);
+      const { record, current } = await call(path + '/versions/' + encodeURIComponent(ref.version), { signal }, token);
       return { saved: record?.id === ref.record_id && record.version === ref.version ? record : null, current };
     } catch (error) {
       assertLive(token);
@@ -459,17 +459,23 @@ export function createConversationWorkspace(options) {
     sourceOpener=opener;
     sourceCard.replaceChildren(card);
     if(!sourceCard.open)sourceCard.showModal();
-    const path='/records/'+encodeURIComponent(ref.record_id);
     sourceRequest?.abort();
     const controller=new AbortController();
     sourceRequest=controller;
     try {
-      const {record}=await call(path+(options.capabilities?.record_version_pages===true?'/versions':''),{signal:controller.signal},token);
+      const {saved:record,current}=await readSnapshot(ref,token,controller.signal);
+      const checkHash=ref.source_hash&&(options.capabilities?.exact_record_versions===true||ref.range_codepoints);
+      const verified=record?.id===ref.record_id&&record.version===ref.version
+        &&(!checkHash||await digest(JSON.stringify(record))===ref.source_hash);
       if(ticket!==panelRequest||!live(token))return;
-      if(record?.id!==ref.record_id||!Number.isSafeInteger(record.version))throw new Error('The current note could not be verified.');
+      if(!verified){
+        loading.textContent=record?'This saved source no longer matches the citation.':'This saved source is unavailable.';
+        return;
+      }
       const layer=ref.coordinate||coordinate(record);
       const text=layerText(record,layer);
       if(layer==='derived_transcript')title.textContent='Derived transcript';
+      else if(current?.version!==record.version)title.textContent='Cited note';
       if(Number.isFinite(Date.parse(record.captured_at))){
         const time=element('time',new Date(record.captured_at).toLocaleDateString([], {year:'numeric',month:'short',day:'numeric'}));
         time.dateTime=record.captured_at;
@@ -477,10 +483,10 @@ export function createConversationWorkspace(options) {
       }
       const words=element('p',text||'This note has no saved text in this layer.');
       loading.replaceWith(words);
-      const offset=typeof text==='string'&&record.version===ref.version?citationPassageOffset(text,ref):-1;
+      const offset=typeof text==='string'?citationPassageOffset(text,ref):-1;
       if(offset>=0)words.replaceChildren(text.slice(0,offset),element('mark',ref.quote),text.slice(offset+ref.quote.length));
-      if(options.capabilities?.note_edit_proposals===true&&chat?.isShowingMain()&&chat.selectedAgent().id==='tormie'&&layer==='original_text'&&text?.trim()){
-        const source={record_id:record.id,version:record.version,coordinate:layer,quote:text};
+      if(options.capabilities?.note_edit_proposals===true&&chat?.isShowingMain()&&chat.selectedAgent().id==='tormie'&&layer==='original_text'&&current?.version===record.version&&text?.trim()){
+        const source={...exact(ref),...(ref.source_hash?{source_hash:ref.source_hash}:{}),coordinate:layer,quote:text};
         const notice=element('p');
         notice.setAttribute('role','status');
         const draft=button('Draft note update',async()=>{
