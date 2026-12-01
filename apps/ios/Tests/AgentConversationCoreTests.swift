@@ -156,6 +156,14 @@ print(server.server_port,flush=True);server.serve_forever()
       && typedWire["request_ai"] as? Bool == true && typedSource?["version"] as? Int == 2
       && typedSource?["coordinate"] as? String == "derived_transcript"
       && typedSource?["source_hash"] as? String == transcript.sourceHash, "Explicit feedback and transcript reuse freezes the quote and exact layer")
+    check(typedWire["reference_day"] == nil, "A plain reference does not include any day context")
+    let utcEvening = ISO8601DateFormatter().date(from: "2026-11-28T17:00:00Z")!
+    let localDay = ChatReferenceDay(at: utcEvening, timeZone: TimeZone(identifier: "Asia/Shanghai")!)
+    let dayBody = try client.messageBody(text: "Compare this with today's notes.", sources: [transcript], requestAI: true,
+      id: messageID, referenceDay: localDay)
+    let dayWire = try JSONSerialization.jsonObject(with: dayBody) as! [String: Any]
+    check(dayWire["reference_day"] as? [String: String] == ["date": "2026-11-29", "timezone": "Asia/Shanghai"],
+      "Reference Send carries the local day across the UTC midnight boundary")
     let searchBody = try client.messageBody(text: "What did I write about travel?", sources: [],
       requestAI: true, id: messageID, agentID: "tormie", conversationID: conversationID, noteResearch: true)
     let searchWire = try JSONSerialization.jsonObject(with: searchBody) as! [String: Any]
@@ -164,7 +172,7 @@ print(server.server_port,flush=True);server.serve_forever()
       "Explicit Notes search reaches Tormie as a source-backed question, without attaching search results")
     let legacyBody = try client.messageBody(text: "Synthetic primary", sources: [], requestAI: false, id: UUID())
     let legacyWire = try JSONSerialization.jsonObject(with: legacyBody) as! [String: Any]
-    check(legacyWire["agent_id"] == nil && legacyWire["conversation_id"] == nil && legacyWire["note_research"] == nil,
+    check(legacyWire["agent_id"] == nil && legacyWire["conversation_id"] == nil && legacyWire["note_research"] == nil && legacyWire["reference_day"] == nil,
       "An ordinary message omits explicit route and research flags")
     let frozen = Data(#" { "text" : "Synthetic frozen", "agent_id" : "11111111-1111-4111-8111-111111111111", "conversation_id" : "22222222-2222-4222-8222-222222222222" } "#.utf8)
     var queued = QueuedMessage(id: messageID, text: "Synthetic editable", sources: [], requestAI: false, createdAt: "2026-11-11T00:00:00Z", wireBody: frozen, agentID: agentID, conversationID: conversationID)

@@ -22,9 +22,9 @@ struct SetupAssistantComposer:View {
       .focused($focused).frame(minHeight:44).fixedSize(horizontal:false,vertical:true).layoutPriority(1)
       .contentShape(Rectangle()).simultaneousGesture(TapGesture().onEnded{focused=true})
       .accessibilityIdentifier("setup-goal")
-     Button{submit()}label:{Image(systemName:"arrow.up").font(.body.weight(.semibold)).frame(width:44,height:44).background(liveGreen,in:Circle()).foregroundStyle(.white)}
+     Button{submit()}label:{Image(systemName:"arrow.up").font(.body.weight(.semibold)).frame(width:44,height:44).background(liveGreen,in:Circle()).foregroundStyle(Color(.systemBackground))}
       .disabled(model.busy || model.goal.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty).accessibilityLabel("Suggest setup").accessibilityIdentifier("setup-submit")
-    }.padding(10).background(.white,in:RoundedRectangle(cornerRadius:24)).overlay{RoundedRectangle(cornerRadius:24).strokeBorder(liveInk.opacity(0.08))}
+    }.padding(10).background(livePaper,in:RoundedRectangle(cornerRadius:24)).overlay{RoundedRectangle(cornerRadius:24).strokeBorder(liveInk.opacity(0.08))}
     Text("Only your goal and capability names go to AI.").font(.caption).foregroundStyle(liveInk.opacity(0.65))
    }.foregroundStyle(liveInk).tint(liveGreen).padding(.horizontal,16)
   }
@@ -76,7 +76,7 @@ struct SetupAssistantConversation:View {
        HStack{Button("Adjust"){adjusting=proposal};Spacer();Button("Review setup"){adjusting=proposal}.fontWeight(.medium)}.frame(minHeight:44)
       }
       if !proposal.suggestion.presets.isEmpty{Button("Connect apps"){connections=true}.frame(minHeight:44)}
-     }.padding(16).background(.white,in:RoundedRectangle(cornerRadius:18)).overlay{RoundedRectangle(cornerRadius:18).strokeBorder(liveInk.opacity(0.07))}.accessibilityElement(children:.contain).accessibilityIdentifier("setup-suggestion-card")
+     }.padding(16).background(livePaper,in:RoundedRectangle(cornerRadius:18)).overlay{RoundedRectangle(cornerRadius:18).strokeBorder(liveInk.opacity(0.07))}.accessibilityElement(children:.contain).accessibilityIdentifier("setup-suggestion-card")
     }
    }.foregroundStyle(liveInk).tint(liveGreen).frame(maxWidth:.infinity,alignment:.leading)
     .sheet(item:$adjusting){proposal in NavigationStack{CapabilitySettingsView(store:store,agentID:proposal.context.agentID,proposal:proposal).environment(\.closeSettings,{adjusting=nil})}}

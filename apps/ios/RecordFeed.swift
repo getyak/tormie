@@ -13,9 +13,12 @@ extension ServiceRecord {
 extension QueuedCapture {
   var presentsInRecordFeed: Bool { kind != "audio" && kind != "video" }
   var localRecord: ServiceRecord {
-    let originals = recordOriginals.map(\.previewAsset)
-    return ServiceRecord(id: id.uuidString.lowercased(), text: text, kind: kind ?? "text",
-      capturedAt: createdAt, version: 0, assets: originals.isEmpty ? asset.map { [$0] } : originals,
+    let originals = recordOriginals.isEmpty ? acknowledgedOriginal?.assets ?? asset.map { [$0] } : recordOriginals.map(\.previewAsset)
+    let reviewed = textRevisions?.last(where: { $0.comparedRemainingAssets != nil })?.comparedRemainingAssets
+    let removed = Set((textRevisions ?? []).flatMap { $0.removedImageIDs ?? [] })
+    let visible = (reviewed ?? originals)?.filter { !$0.isImage || !removed.contains($0.id) }
+    return ServiceRecord(id: id.uuidString.lowercased(), text: textRevisions?.last?.text ?? text, kind: kind ?? "text",
+      capturedAt: createdAt, version: 0, assets: visible,
       meta: RecordMetadata(captureContext: captureContext, timezone: timezone))
   }
 }
@@ -57,6 +60,21 @@ struct RecordDaySection: Equatable, Identifiable, Sendable {
   let date: Date?
   let records: [RecordCardItem]
   var id: String { date.map { String($0.timeIntervalSinceReferenceDate) } ?? "undated" }
+
+  static func group(_ rows: [RecordCardItem], calendar: Calendar) -> [Self] {
+    var days: [Date: [RecordCardItem]] = [:]
+    var undated: [RecordCardItem] = []
+    for row in rows {
+      if let date = row.capturedDate {
+        days[calendar.startOfDay(for: date), default: []].append(row)
+      } else {
+        undated.append(row)
+      }
+    }
+    var sections = days.keys.sorted(by: >).map { Self(date: $0, records: days[$0] ?? []) }
+    if !undated.isEmpty { sections.append(Self(date: nil, records: undated)) }
+    return sections
+  }
 }
 struct RecordFeedSnapshot: Equatable, Sendable {
   let identity: WorkspaceIdentity?
@@ -70,14 +88,17 @@ struct RecordFeedSnapshot: Equatable, Sendable {
     rows = sections.flatMap(\.records)
     positions = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
   }
-  func rows(including local: [RecordCardItem]) -> [RecordCardItem] {
+  func rows(including local: [RecordCardItem], replacingWithLocal ids: Set<String> = []) -> [RecordCardItem] {
     var seen = Set<String>()
-    let waiting = local.filter { positions[$0.id] == nil && seen.insert($0.id).inserted }.sorted(by: Self.newer)
+    let waiting = local.filter {
+      (positions[$0.id] == nil || ids.contains($0.id)) && seen.insert($0.id).inserted
+    }.sorted(by: Self.newer)
     guard !waiting.isEmpty else { return rows }
+    let replacements = Set(waiting.map(\.id)).intersection(ids)
     var merged: [RecordCardItem] = []
     merged.reserveCapacity(rows.count + waiting.count)
     var next = waiting.startIndex
-    for item in rows {
+    for item in rows where !replacements.contains(item.id) {
       while next < waiting.endIndex, Self.newer(waiting[next], item) {
         merged.append(waiting[next]); next += 1
       }
@@ -121,22 +142,15 @@ actor RecordFeedBuilder {
     if let prepared, preparedCalendar == calendar, prepared.records == records { return prepared }
     var current: [String: RecordCardItem] = [:]
     current.reserveCapacity(records.count)
-    var days: [Date: [RecordCardItem]] = [:]
-    var undated: [RecordCardItem] = []
-    for record in records {
+    let rows = records.map { record in
       let item: RecordCardItem
       if let saved = items[record.id], saved.record == record { item = saved }
       else { item = RecordCardItem(record) }
       current[record.id] = item
-      if let date = item.capturedDate {
-        days[calendar.startOfDay(for: date), default: []].append(item)
-      } else { undated.append(item) }
+      return item
     }
     items = current
-    var sections = days.keys.sorted(by: >).map {
-      RecordDaySection(date: $0, records: days[$0] ?? [])
-    }
-    if !undated.isEmpty { sections.append(RecordDaySection(date: nil, records: undated)) }
+    let sections = RecordDaySection.group(rows, calendar: calendar)
     let result = PreparedRecordFeed(records: records,
       snapshot: RecordFeedSnapshot(identity: identity, sections: sections, count: records.count))
     prepared = result

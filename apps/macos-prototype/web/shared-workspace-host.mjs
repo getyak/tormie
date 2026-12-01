@@ -57,7 +57,11 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
   const assetURL = (asset, record) => {
     const identity = getIdentity();
     const query = new URLSearchParams({ workspace: identity?.workspaceKey || '', epoch: identity?.generation ?? '' });
-    if (record) { query.set('record', record.id); query.set('version', record.version); }
+    if (record?.id && !record.pendingSync && record.syncState !== 'pending'
+      && Number.isSafeInteger(record.version) && record.version > 0) {
+      query.set('record', record.id);
+      if (getState()?.account?.capabilities?.exact_record_versions === true) query.set('version', record.version);
+    }
     return '/api/account/assets/' + encodeURIComponent(asset.id) + '?' + query;
   };
   const desktop=createDesktopWorkspace({hostNavigation:true,hasConversationDirectory,getCardMount,request,assetURL,getIdentity,drafts,sharing,deviceSettings,readPastedImage,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError,linkProvider,source:'macos',openExternal:external,

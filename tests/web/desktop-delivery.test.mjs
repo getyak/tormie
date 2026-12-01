@@ -180,6 +180,61 @@ for(const scenario of ['handoff','shared-card'])test(`offline delivery retains t
  assert.deepEqual(await delivery.list(),[]);
 });
 
+test('a scoped Notes draft waits for the service capability and retries with the same scope',async t=>{
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
+ let queue,supported=false;
+ const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{read:async()=>structuredClone(queue),save:async(_,value)=>{queue=structuredClone(value);}}});
+ const sent=[];
+ const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{body,idempotencyKey}={})=>{
+  if(path==='/config')return {capabilities:{note_research_scope:supported}};
+  assert.equal(path,'/messages');sent.push({body,idempotencyKey});
+  return {message:{...body,user_id:identity.userId}};
+ }});
+ t.after(()=>delivery.dispose());
+ const scope={q:'coastal assessment',tag:'#Coast',captured_from:'2026-10-30T00:00:00.000Z',sort:'oldest'};
+ const item=await delivery.enqueueMessage({body:{text:'Summarize those notes.',conversation_id:crypto.randomUUID(),
+  agent_id:'tormie',request_ai:true,note_research:true,note_research_scope:scope}});
+ await delivery.flush();
+ assert.deepEqual(sent,[]);
+ assert.deepEqual((await delivery.list())[0].body.note_research_scope,scope);
+ supported=true;
+ await delivery.retry(item.id);
+ await delivery.flush();
+ assert.equal(sent.length,1);
+ assert.deepEqual(sent[0].body.note_research_scope,scope);
+ assert.equal(sent[0].idempotencyKey,item.key);
+ assert.deepEqual(await delivery.list(),[]);
+});
+
+test('PRODUCT-14 queued saved card evidence waits for support and preserves its exact request',async t=>{
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
+ let queue;
+ const capabilities={};
+ const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{read:async()=>structuredClone(queue),
+  save:async(_,value)=>{queue=structuredClone(value);}}});
+ const sent=[];
+ const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{body,idempotencyKey}={})=>{
+  if(path==='/config')return {capabilities};
+  assert.equal(path,'/messages');sent.push({body,idempotencyKey});
+  return {message:{...body,user_id:identity.userId}};
+ }});
+ t.after(()=>delivery.dispose());
+ const item=await delivery.enqueueMessage({body:{text:'Review this saved note.',conversation_id:crypto.randomUUID(),
+  agent_id:'tormie',request_ai:true,analyze_card_images:true,include_card_text_layers:true}});
+ const frozen=(await delivery.list()).find(value=>value.id===item.id).body;
+ await delivery.flush();
+ assert.deepEqual(sent,[]);
+ capabilities.card_vision=true;
+ await delivery.retry(item.id);await delivery.flush();
+ assert.deepEqual(sent,[]);
+ capabilities.card_text_layers=true;
+ await delivery.retry(item.id);await delivery.flush();
+ assert.equal(sent.length,1);
+ assert.equal(sent[0].idempotencyKey,item.key);
+ assert.deepEqual(sent[0].body,frozen);
+ assert.deepEqual(await delivery.list(),[]);
+});
+
 test('selected feedback keeps post-ASR version and independent receipts through restart',async t=>{
  const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1},values=new Map(),calls=[],agents=[crypto.randomUUID(),crypto.randomUUID()];
  const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{read:async key=>structuredClone(values.get(key)||null),save:async(key,value)=>values.set(key,structuredClone(value)),remove:async key=>values.delete(key)}});
@@ -194,5 +249,9 @@ test('selected feedback keeps post-ASR version and independent receipts through 
  await delivery.enqueueRecord({body:{text:'Synthetic caption'},media:[{blob:new Blob(['original audio'],{type:'audio/wav'}),filename:'Synthetic.wav',transcriptionRequested:true}],askFeedback:true,feedbackAgents:agents});
  await delivery.flush();assert.equal((await delivery.list())[0].stage,'transcription_wait');complete=true;await delivery.flush();
  assert.deepEqual((await delivery.list())[0].feedbackDone,[agents[0]]);delivery.dispose();delivery=WorkspaceDelivery({drafts,request,getIdentity:()=>identity});await delivery.flush();
- assert.equal((await delivery.list()).length,0);assert.equal(calls.length,3);assert.deepEqual(calls.map(call=>call.body),[{agent_id:agents[0],expected_version:2,include_transcript:true},{agent_id:agents[1],expected_version:2,include_transcript:true},{agent_id:agents[1],expected_version:2,include_transcript:true}]);assert.deepEqual(calls[1],calls[2]);assert.notEqual(calls[0].key,calls[1].key);
+ assert.equal((await delivery.list()).length,0);assert.equal(calls.length,3);
+ assert.deepEqual(calls.map(call=>call.body),[agents[0],agents[1],agents[1]].map(agent_id=>({
+  agent_id,expected_version:2,include_transcript:true,trigger:'note.created',
+ })));
+ assert.deepEqual(calls[1],calls[2]);assert.notEqual(calls[0].key,calls[1].key);
 });

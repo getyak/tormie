@@ -187,7 +187,12 @@ final class WorkspacePagingController<Records: View, Conversation: View>: UIView
     page = next
     guard isViewLoaded, width > 0 else { return }
     interruptAnimation()
-    view.endEditing(true)
+    // Resigning a UIKit first responder can query its hosting view. Wait
+    // until SwiftUI finishes updating this representable to avoid reentry.
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.page == next else { return }
+      self.view.endEditing(true)
+    }
     let target = CGPoint(x: CGFloat(next) * width, y: 0)
     guard animated else { scroll.setContentOffset(target, animated: false); updateAccessibility(); return }
     let motion = UIViewPropertyAnimator(duration: 0.36, curve: .easeInOut) {

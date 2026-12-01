@@ -10,6 +10,11 @@ import Foundation
   check(run.toolRequests?.first?.needsApproval==true,"Only pending request shows consent")
   let body=try ChatToolWire.decision(approved:false)
   check(try JSONSerialization.jsonObject(with:body) as? [String:Bool]==["approved":false],"Decision sends no modified arguments or forged message")
+  let edited="Exact reviewed wording.\n\n三次试验。"
+  let note=try JSONSerialization.jsonObject(with:ChatToolWire.decision(approved:true,noteText:edited)) as? [String:Any]
+  check(note?["confirmation"] as? [String:String]==["type":"note_create","text":edited],"Reviewed note preserves exact edited text")
+  let cancelled=try JSONSerialization.jsonObject(with:ChatToolWire.decision(approved:false,noteText:edited)) as? [String:Any]
+  check(cancelled?["confirmation"]==nil,"Cancellation sends no note content")
   check(try ChatToolWire.route(runID:run.id!,requestID:run.toolRequests![0].id).hasSuffix("/decision"),"Decision has a scoped run and request route")
   check((try? ChatToolWire.route(runID:"../another",requestID:"synthetic"))==nil,"Reject malformed run or request routes")
   let legacy=try decoder.decode(ServiceRun.self,from:Data(#"{"status":"not_requested"}"#.utf8))

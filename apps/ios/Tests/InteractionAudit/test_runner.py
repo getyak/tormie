@@ -185,7 +185,7 @@ struct WorkspaceStore {
                  mock.patch.object(audit.subprocess, 'Popen') as launch:
                 with self.assertRaises(StopAtPreparation):
                     audit.run(args)
-                prepare.assert_called_once_with(root.resolve(), None, 'retry')
+                prepare.assert_called_once_with(root.resolve(), None, 'retry', product04=False)
                 launch.assert_not_called()
             marker = root / '.phase-retry.started.json'
             reserved = marker.read_bytes()

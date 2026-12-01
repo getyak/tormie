@@ -1,5 +1,5 @@
 import {createDesktopApplication} from '/desktop-application.mjs';
 
-export function mountMacDesktop({root,workspaceHost,onLocalWorkspace,onSignOut,onError}){
- return createDesktopApplication({root,host:{...workspaceHost.desktopHost(),onLocalWorkspace,onSignOut,onError}});
+export function mountMacDesktop({root,workspaceHost,onLocalWorkspace,onSignOut,onError,onExpandQuickNote}){
+ return createDesktopApplication({root,host:{...workspaceHost.desktopHost(),onLocalWorkspace,onSignOut,onError,onExpandQuickNote}});
 }

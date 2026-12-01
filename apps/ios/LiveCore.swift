@@ -180,6 +180,16 @@ struct RecordWritingDraft: Codable, Sendable {
 enum CaptureRoute: String, Codable, Sendable {
   case resolve, records, library
 }
+struct QueuedCaptureRevision: Codable, Equatable, Sendable {
+  let id: UUID
+  let text: String
+  var comparedVersion: Int? = nil
+  // IDs from the saved local note. Delivery uses that note's upload receipts.
+  var removedImageIDs: [String]? = nil
+  // An explicit comparison pins the subset still present on that version.
+  var comparedRemovedImageIDs: [String]? = nil
+  var comparedRemainingAssets: [ServiceAsset]? = nil
+}
 struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   static let maximumRecordPhotos = 9
   var id = UUID()
@@ -204,6 +214,11 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   var route: CaptureRoute? = nil
   // The first original retains the legacy field used by voice and video drafts.
   var additionalMedia: [ChatMediaDraft]? = nil
+  // Original creation bytes and each edited revision have separate receipts.
+  var textRevisions: [QueuedCaptureRevision]? = nil
+  var conflictedTextRevision: UUID? = nil
+  // The create may finish while an editor still holds its local snapshot.
+  var acknowledgedOriginal: ServiceRecord? = nil
   var recordOriginals: [ChatMediaDraft] {
     get { (localMedia.map { [$0] } ?? []) + (additionalMedia ?? []) }
     set {
@@ -298,9 +313,12 @@ struct QueuedRecordFeedback: Codable, Equatable, Sendable {
   var recordID: String
   var version: Int
   var includeTranscript = false
+  var captureEvent: Bool? = nil
   var retryRunID: String? = nil
   var runID: String? = nil
   var issue: String? = nil
+  // Older automatic requests used the original capture UUID as their key.
+  var isCaptureFeedback: Bool { captureEvent ?? (retryRunID == nil && UUID(uuidString: recordID) == id) }
 }
 
 struct RecordFeedbackWork: Codable, Equatable, Sendable {
@@ -384,6 +402,10 @@ struct CachedWorkspace: Codable, Sendable {
   var sentReplyStatuses: [String: SentReplyStatus]? = nil
   var pending = CaptureOutbox()
   var pendingTranscriptions: [QueuedVoiceTranscription]? = nil
+  // Lets already-enabled recording intent survive offline startup. Service
+  // permission remains authoritative when the durable job reaches the backend.
+  var lastVerifiedVoiceTranscriptionAvailability: Bool? = nil
+  var lastVerifiedSharedVoiceJobs: Bool? = nil
   var pendingVoiceFeedback: [QueuedVoiceFeedback]? = nil
   var pendingMessages: [QueuedMessage] = []
   var mediaDrafts: [QueuedCapture]? = nil
@@ -423,6 +445,20 @@ struct WorkspaceCache: Sendable {
 }
 // Wire models are defined alongside the service client.
 
+struct ChatReferenceDay: Codable, Equatable, Sendable {
+  let date: String
+  let timezone: String
+  init(at instant: Date = Date(), timeZone: TimeZone = .current) {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.timeZone = timeZone
+    formatter.dateFormat = "yyyy-MM-dd"
+    date = formatter.string(from: instant)
+    timezone = timeZone.identifier
+  }
+}
+
 struct QueuedMessage: Codable, Equatable, Identifiable, Sendable {
   var id = UUID()
   var text: String
@@ -439,6 +475,7 @@ struct QueuedMessage: Codable, Equatable, Identifiable, Sendable {
   var conversationID: String? = nil
   var feedbackReplyID: String? = nil
   var noteResearch: Bool? = nil
+  var referenceDay: ChatReferenceDay? = nil
   func canUndo(at now: Date) -> Bool { notBefore.map { $0 != .distantFuture && now < $0 } == true && wireBody == nil }
 }
 

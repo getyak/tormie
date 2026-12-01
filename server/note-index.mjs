@@ -1,4 +1,5 @@
 import { foldCardText, noteFilterTerms } from '../apps/web/note-filter-terms.mjs';
+import { hasSpellingMatch, supportsSpellingTolerance } from './card-search.mjs';
 
 const quoted = term => '"' + term.replaceAll('"', '""') + '"';
 const hanPair = /^\p{Script=Han}{2}$/u;
@@ -21,6 +22,7 @@ function hanPairs(text) {
 export function installNoteIndex(store) {
   const { db } = store;
   db.function('tormie_search_fold', { deterministic: true }, value => foldCardText(value ?? '').replaceAll('\0', ' '));
+  db.function('tormie_search_spelling', { deterministic: true }, (value, term) => Number(hasSpellingMatch(String(value ?? ''), term)));
   db.function('tormie_search_han', { deterministic: true }, hanPairs);
   store.transaction(() => {
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE name='note_fulltext'").get()) return;
@@ -83,7 +85,9 @@ export function noteIndexMatch(user, branches) {
 // Trigram candidates are verified against the owned note; terms may span fields.
 export function noteFeedTextFilter(store, user, query) {
   const terms = noteFilterTerms(query);
-  const match = noteIndexMatch(user, [terms]);
+  // A spelling correction can change every trigram in a short word.
+  // Exact required terms still narrow the candidates when present.
+  const match = noteIndexMatch(user, [terms.filter(term => !supportsSpellingTolerance(term))]);
   const where = [], parameters = [];
   if (match) {
     flushNoteIndex(store, user);
@@ -93,10 +97,15 @@ export function noteFeedTextFilter(store, user, query) {
     parameters.push(match, user, user);
   }
   for (const term of terms) {
+    const spelling = supportsSpellingTolerance(term);
     where.push(`(instr(tormie_search_fold(records.text),?)>0
       OR instr(tormie_search_fold(json_extract(records.meta,'$.transcript.text')),?)>0
-      OR EXISTS(SELECT 1 FROM json_each(records.tags) WHERE instr(tormie_search_fold(value),?)>0))`);
+      OR EXISTS(SELECT 1 FROM json_each(records.tags) WHERE instr(tormie_search_fold(value),?)>0)${spelling ? `
+      OR tormie_search_spelling(records.text,?)
+      OR tormie_search_spelling(json_extract(records.meta,'$.transcript.text'),?)
+      OR EXISTS(SELECT 1 FROM json_each(records.tags) WHERE tormie_search_spelling(value,?))` : ''})`);
     parameters.push(term, term, term);
+    if (spelling) parameters.push(term, term, term);
   }
-  return { where, parameters };
+  return { where, parameters, spelling: terms.some(supportsSpellingTolerance) };
 }

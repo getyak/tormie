@@ -643,6 +643,7 @@ private struct RecordSearchReader: View {
         if let record = current, record.version > 0 {
           ToolbarItem(placement: .topBarTrailing) {
             Button { onReference(record) } label: { Label("Reference in conversation", systemImage: "quote.bubble") }
+              .labelStyle(.iconOnly)
               .accessibilityIdentifier("record-search-reference")
           }
         }

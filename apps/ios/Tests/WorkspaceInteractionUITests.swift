@@ -46,20 +46,23 @@ final class WorkspaceInteractionUITests: XCTestCase {
         later.tap()
       }
     }
-    XCTAssertTrue(identity(app).waitForExistence(timeout: 15))
+    XCTAssertTrue(pageButton(app, "Records").waitForExistence(timeout: 15))
     return app
   }
-  private func identity(_ app: XCUIApplication) -> XCUIElement {
-    app.buttons.matching(NSPredicate(format: "identifier IN %@",
-      ["tormie-account-settings", "tormie-agent-space", "conversation-agent-picker"])).firstMatch
+  private func pageButton(_ app: XCUIApplication, _ page: String) -> XCUIElement {
+    app.buttons[page == "Records" ? "workspace-page-notes" : "workspace-page-chat"]
+  }
+  private func openAgentSpace(_ app: XCUIApplication) {
+    app.buttons["workspace-menu"].tap()
+    app.buttons["Agent Space"].tap()
   }
   private func drag(_ app: XCUIApplication, _ start: CGVector, _ end: CGVector) {
     app.coordinate(withNormalizedOffset: start).press(forDuration: 0.05,
       thenDragTo: app.coordinate(withNormalizedOffset: end))
   }
   private func expectPage(_ app: XCUIApplication, _ value: String) {
-    let condition = NSPredicate(format: "value == %@", value)
-    let settled = XCTNSPredicateExpectation(predicate: condition, object: identity(app))
+    let selected = NSPredicate { object, _ in (object as? XCUIElement)?.isSelected == true }
+    let settled = XCTNSPredicateExpectation(predicate: selected, object: pageButton(app, value))
     let result = XCTWaiter.wait(for: [settled], timeout: 4)
     if result != .completed { retainFailure(app) }
     XCTAssertEqual(result, .completed, "Expected page: \(value)")
@@ -88,9 +91,9 @@ final class WorkspaceInteractionUITests: XCTestCase {
     expectPage(app, "Records")
     // Native touch gestures exercise the scroll phase callback as well as offset.
     drag(app, CGVector(dx: 0.5, dy: 0.8), CGVector(dx: 0.5, dy: 0.3))
-    XCTAssertFalse(identity(app).isHittable, "Reading hides the floating header")
+    XCTAssertTrue(pageButton(app, "Conversation").isHittable, "The switch remains reachable while reading")
     drag(app, CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.5, dy: 0.7))
-    XCTAssertTrue(identity(app).waitForExistence(timeout: 4))
+    XCTAssertTrue(pageButton(app, "Records").waitForExistence(timeout: 4))
     // Cancel a slow, short adjustment. A short fast flick is deliberately left
     // to UIKit's velocity-based page settling, rather than a pixel threshold.
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.55)).press(forDuration: 0.05,
@@ -105,13 +108,11 @@ final class WorkspaceInteractionUITests: XCTestCase {
       drag(app, CGVector(dx: 0.5, dy: 0.8), CGVector(dx: 0.5, dy: 0.3))
       drag(app, CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.5, dy: 0.7))
     }
-    XCTAssertTrue(identity(app).waitForExistence(timeout: 4))
+    XCTAssertTrue(pageButton(app, "Records").waitForExistence(timeout: 4))
   }
   func testAgentSpaceAndAccountSettingsRemainDistinct() {
     let app = workspace()
-    let title = app.buttons["tormie-agent-space"]
-    XCTAssertTrue(title.waitForExistence(timeout: 4))
-    title.tap()
+    openAgentSpace(app)
     let space = app.navigationBars["Agent space"]
     guard space.waitForExistence(timeout: 5) else {
       XCTFail("The Tormie title must present its Agent space before testing its controls")
@@ -173,7 +174,7 @@ final class WorkspaceInteractionUITests: XCTestCase {
     XCTAssertTrue(task.label.contains("Paused"))
 
     app.navigationBars["Agent space"].buttons["Done"].tap()
-    app.buttons["tormie-agent-space"].tap()
+    openAgentSpace(app)
     XCTAssertTrue(space.waitForExistence(timeout: 5))
     app.buttons["agent-soul"].tap()
     XCTAssertTrue(soulEditor.waitForExistence(timeout: 4))

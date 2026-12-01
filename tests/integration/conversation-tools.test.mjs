@@ -25,6 +25,73 @@ function setup(t){
  t.after(async()=>{await app.close();rmSync(directory,{recursive:true,force:true});});
  return {app,owner,other,send};
 }
+test('filtered Notes analysis in Main keeps previous searches and Memory outside the model request',async t=>{
+ const {app,owner}=setup(t),main=app.agents.sharedConversation(owner);
+ const first=app.store.createRecord(owner,{text:'SYNTHETIC COAST FIRST unique tide evidence.',tags:['#Coast/First']},'scope-first');
+ const second=app.store.createRecord(owner,{text:'SYNTHETIC COAST SECOND unique shore evidence.',tags:['#Coast/Second']},'scope-second');
+ const historyTool='tormie_conversations_read';
+ app.conversationTools.save(owner,'tormie',{enabled:true,expected_generation:0,tools:[historyTool],auto_approved_tools:[historyTool]},'scope-history');
+ app.cardTools.save(owner,'tormie',{enabled:true,expected_generation:0,tools:['tormie_notes_list','tormie_notes_read'],scope:{kind:'library'}},'scope-notes');
+ const space=app.agents.spaces.get(owner);
+ app.agents.spaces.save(owner,{...space,expected_version:space.version,memory:[{id:randomUUID(),title:'Scoped fixture',
+  text:'SYNTHETIC OUTSIDE MEMORY',enabled:true,sources:[{record_id:first.id,version:1}]}]},'scope-memory');
+ Object.assign(app.runs.config.ai,{enabled:true,model:'synthetic',base_url:'http://127.0.0.1',key:'synthetic'});
+ grantSyntheticProcessing(app,owner);
+ const token=app.store.issueSession(owner).token;
+ const server=createServer(app.handle);
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+ const request=async(path,body)=>{
+  const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/v1'+path,{method:body?'POST':'GET',
+   headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-Tormie-User-ID':owner,
+    'X-Tormie-Chat-Tools':'1','Idempotency-Key':randomUUID()},...(body?{body:JSON.stringify(body)}:{})});
+  return {status:response.status,body:await response.json()};
+ };
+ const capabilities=(await request('/config')).body.capabilities;
+ assert.equal(capabilities.note_research_scope,true);
+ assert.ok(Object.keys(capabilities).slice(0,64).includes('voice_sentence_timing'));
+ const scope=tag=>({q:'coast',tag,sort:'newest'});
+ const send=(label,tag,extra={})=>request('/messages',{text:label,conversation_id:main.id,agent_id:'tormie',request_ai:true,
+  note_research:true,note_research_scope:scope(tag),...extra});
+ const rejected=await send('Synthetic rejected scope','#Coast/Second',{sources:[{record_id:first.id,version:1}]});
+ assert.equal(rejected.status,400);
+ assert.equal(rejected.body.error.code,'invalid_note_research_scope');
+ for(const [record,tag,label,excluded] of [[first,'#Coast/First','SYNTHETIC QUESTION FIRST',second],
+  [second,'#Coast/Second','SYNTHETIC QUESTION SECOND',first]]){
+  const bodies=[];
+  const answer='The matching note says '+record.text+' [Source](#tormie-source/'+record.id+'/1/original_text).';
+  app.runs.fetch=async(_url,{body})=>{
+   const input=JSON.parse(body);bodies.push(input);
+   const choice=bodies.length===1?['search_tools',{query:'tormie notes list read and conversation history'}]:
+    bodies.length===2?['tormie_notes_list',{}]:bodies.length===3?['tormie_notes_read',{record_id:record.id,version:1}]:null;
+   const message=choice?{content:null,tool_calls:[{id:randomUUID(),type:'function',function:{name:choice[0],arguments:JSON.stringify(choice[1])}}]}:{content:answer};
+   return Response.json({choices:[{message,finish_reason:choice?'tool_calls':'stop'}]});
+  };
+  const sent=await send(label,tag);
+  assert.equal(sent.status,201,JSON.stringify(sent.body));
+  const id=sent.body.run.id;
+  let run;
+  for(let count=0;count<160;count++){
+   run=(await request('/runs/'+id)).body.run;
+   if(['complete','failed'].includes(run.status))break;
+   await new Promise(resolve=>setTimeout(resolve,20));
+  }
+  assert.equal(run.status,'complete',JSON.stringify(run.error));
+  assert.equal(bodies.length,4);
+  assert.deepEqual(JSON.parse(app.runs.owned(owner,id).input).note_research_scope,scope(tag));
+  for(const input of bodies){
+   assert.equal(input.messages.some(message=>message.role==='user'&&message.content===label),true);
+   assert.equal(JSON.stringify(input).includes(excluded.text),false);
+   assert.equal(JSON.stringify(input).includes('SYNTHETIC OUTSIDE MEMORY'),false);
+   assert.ok(input.tools.every(tool=>tool.function.name!==historyTool));
+  }
+  const listed=run.tool_requests.find(tool=>tool.tool==='tormie_notes_list');
+  assert.deepEqual(listed.result.items.map(item=>item.ref.record_id),[record.id]);
+  assert.equal(run.grounding.state,'verified_sources');
+  const message=app.store.listMessages(owner,{conversation_id:main.id}).messages.find(item=>item.id===run.message_id);
+  assert.deepEqual(message.sources.map(source=>source.record_id),[record.id]);
+ }
+});
 test('MCP transport and CLI use one account reader and intersect token and local allowlist',async t=>{
  const {app,owner,other,send}=setup(t);
  const note=app.store.createRecord(owner,{text:'Synthetic private fixture'},'note');

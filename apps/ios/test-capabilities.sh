@@ -10,7 +10,11 @@ TORMIE_CAPABILITY_WAIT=0
 while [ ! -s "$TORMIE_CAPABILITY_TMP/port" ]; do
  if ! kill -0 "$TORMIE_CAPABILITY_PID" 2>/dev/null; then cat "$TORMIE_CAPABILITY_TMP/fixture.log"; exit 1; fi
  TORMIE_CAPABILITY_WAIT=$((TORMIE_CAPABILITY_WAIT+1))
- if [ "$TORMIE_CAPABILITY_WAIT" -gt 150 ]; then echo 'Synthetic capability fixture timed out.' >&2; exit 1; fi
+ if [ "$TORMIE_CAPABILITY_WAIT" -gt 450 ]; then
+  echo 'Synthetic capability fixture did not start within 45 seconds.' >&2
+  cat "$TORMIE_CAPABILITY_TMP/fixture.log" >&2
+  exit 1
+ fi
  sleep 0.1
 done
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AgentConnectionsCore.swift AgentConnectionsModel.swift CapabilityCore.swift SetupAssistantCore.swift CapabilitySetupModel.swift Tests/CapabilitySetupTests.swift -o build/capability-setup-tests

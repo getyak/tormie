@@ -1,12 +1,57 @@
 import SwiftUI
 import UIKit
 import ObjectiveC
-import AVFAudio
+import AVFoundation
 
 @MainActor enum QAMetrics {
   static var events: [[String: Any]] = []
   static var chatVoiceStandIn: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_CHAT_VOICE"] == "1" }
+  static var offlineVoiceStandIn: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_OFFLINE_RECORDER"] == "1" }
+  static var observeLocalSharing: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_OBSERVE_LOCAL_SHARING"] == "1" }
   static var chatVoiceAttempt: UUID?
+  static var product04PhotoImport: Bool {
+    ProcessInfo.processInfo.environment["TORMIE_QA_PRODUCT04"] == "1"
+      && FileManager.default.fileExists(atPath: root + "/product04-__AUDIT_PHASE__-import")
+  }
+
+  static func saveProduct04Outbox(_ pending: [QueuedCapture]) {
+    guard ProcessInfo.processInfo.environment["TORMIE_QA_PRODUCT04"] == "1", !pending.isEmpty else { return }
+    let captures = pending.map { capture -> [String: Any] in
+      let record = capture.localRecord
+      return ["id": record.id, "kind": record.kind, "text": record.text,
+        "captured_at": record.capturedAt, "timezone": capture.timezone ?? TimeZone.current.identifier,
+        "tags": Set(RecordTags.spans(record.text).map(\.tag)).sorted(),
+        "assets": capture.recordOriginals.map { ["sha256": $0.sha256, "mime_type": $0.mime, "size_bytes": $0.size] }]
+    }
+    guard let bytes = try? JSONSerialization.data(withJSONObject: captures, options: [.sortedKeys]) else { return }
+    try? bytes.write(to: URL(fileURLWithPath: root + "/product04-__AUDIT_PHASE__-outbox.json"), options: .atomic)
+  }
+
+  // Substitute only the microphone source. The product owns the recording
+  // manifest, durable capture, playback, upload, and transcription admission.
+  static func writeOfflineVoiceFixture(to target: URL) throws {
+    let original = URL(fileURLWithPath: root + "/SYNTHETIC-offline-original.m4a")
+    if !FileManager.default.fileExists(atPath: original.path) {
+      guard let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1),
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 96_000),
+        let samples = buffer.floatChannelData?[0] else { throw WorkspaceError.storage }
+      buffer.frameLength = buffer.frameCapacity
+      for index in 0..<Int(buffer.frameLength) {
+        samples[index] = Float(sin(2 * Double.pi * 440 * Double(index) / format.sampleRate)) * 0.2
+      }
+      let staging = original.deletingLastPathComponent().appendingPathComponent(
+        "SYNTHETIC-offline-writing-" + UUID().uuidString + ".m4a")
+      defer { try? FileManager.default.removeItem(at: staging) }
+      do {
+        let file = try AVAudioFile(forWriting: staging, settings: [
+          AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: format.sampleRate, AVNumberOfChannelsKey: 1,
+        ], commonFormat: format.commonFormat, interleaved: format.isInterleaved)
+        try file.write(from: buffer)
+      }
+      try FileManager.default.moveItem(at: staging, to: original)
+    }
+    try FileManager.default.copyItem(at: original, to: target)
+  }
   static func voiceReviewEntry(_ capture: VoiceCapture, active: Bool) {
     let id = capture.selectedID?.uuidString ?? ""
     let bytes = capture.savedURL.flatMap { try? Data(contentsOf: $0) }
@@ -15,7 +60,8 @@ import AVFAudio
       "phase": capture.selected?.phase ?? "missing",
       "bytesRetained": !id.isEmpty && bytes == Data(("SYNTHETIC recorder stand-in " + id).utf8)])
   }
-  static func chatVoicePermission() async -> Bool {
+  static func voicePermission() async -> Bool {
+    if offlineVoiceStandIn { return true }
     guard chatVoiceStandIn else { return await AVAudioApplication.requestRecordPermission() }
     mark("chat-voice-permission", ["synthetic": true])
     defer { mark("chat-voice-permission-returned", ["cancelled": Task.isCancelled]) }
@@ -179,11 +225,28 @@ extension UIApplication {
         }
       }
     }
+    let preference = "tormie.voice.transcribe"
+    let savedPreference = "qa.offline-recorder.saved-transcription-preference"
+    let defaults = UserDefaults.standard
+    if QAMetrics.offlineVoiceStandIn {
+      if defaults.object(forKey: savedPreference) == nil {
+        defaults.set(defaults.bool(forKey: preference), forKey: savedPreference)
+      }
+    } else if let previous = defaults.object(forKey: savedPreference) as? Bool {
+      defaults.set(previous, forKey: preference)
+      defaults.removeObject(forKey: savedPreference)
+    }
     if QAMetrics.chatVoiceStandIn {
       UserDefaults.standard.set(false, forKey: "tormie.voice.transcribe")
       UserDefaults.standard.set(false, forKey: "tormie.voice.live-captions.doubao")
     }
     DispatchQueue.main.async { QAMetrics.start() }
+  }
+  private var textSize: DynamicTypeSize {
+    let environment = ProcessInfo.processInfo.environment
+    if environment["TORMIE_QA_MAXIMUM_TEXT"] == "1" { return .accessibility5 }
+    if environment["TORMIE_QA_ACCESSIBILITY_TEXT"] == "1" { return .accessibility3 }
+    return environment["TORMIE_QA_LARGE_TEXT"] == "1" ? .xxxLarge : .large
   }
   var body: some Scene {
     WindowGroup {
@@ -202,7 +265,7 @@ extension UIApplication {
           }
         }
         .preferredColorScheme(ProcessInfo.processInfo.environment["TORMIE_QA_DARK"] == "1" ? .dark : .light)
-        .environment(\.dynamicTypeSize, ProcessInfo.processInfo.environment["TORMIE_QA_ACCESSIBILITY_TEXT"] == "1" ? .accessibility3 : (ProcessInfo.processInfo.environment["TORMIE_QA_LARGE_TEXT"] == "1" ? .xxxLarge : .large))
+        .environment(\.dynamicTypeSize, textSize)
     }
   }
 }
@@ -305,12 +368,14 @@ private struct QACaptureRecoveryScene: View {
       guard !store.captureDrafts.contains(where: { $0.id == id }), !store.pending.contains(where: { $0.id == id }),
         !store.records.contains(where: { $0.id == id.uuidString.lowercased() }) else { return }
       let file = URL(fileURLWithPath: QAMetrics.root).appendingPathComponent("SYNTHETIC-recovery.wav")
-      // Generated 1.6 s silence: actual decodable media, never private audio.
+      // Decodable audio long enough to observe actual offline playback.
+      let sampleRate: UInt32 = 16_000
+      let sampleBytes = sampleRate * 2 * 6
       var wave = Data()
       func word<T: FixedWidthInteger>(_ value: T) { var little = value.littleEndian; withUnsafeBytes(of: &little) { wave.append(contentsOf: $0) } }
-      wave.append(Data("RIFF".utf8)); word(UInt32(51_236)); wave.append(Data("WAVEfmt ".utf8))
-      word(UInt32(16)); word(UInt16(1)); word(UInt16(1)); word(UInt32(16_000)); word(UInt32(32_000)); word(UInt16(2)); word(UInt16(16))
-      wave.append(Data("data".utf8)); word(UInt32(51_200)); wave.append(Data(repeating: 0, count: 51_200))
+      wave.append(Data("RIFF".utf8)); word(sampleBytes + 36); wave.append(Data("WAVEfmt ".utf8))
+      word(UInt32(16)); word(UInt16(1)); word(UInt16(1)); word(sampleRate); word(sampleRate * 2); word(UInt16(2)); word(UInt16(16))
+      wave.append(Data("data".utf8)); word(sampleBytes); wave.append(Data(repeating: 0, count: Int(sampleBytes)))
       try? wave.write(to: file)
       // Seed a recent capture once, then retain that same timestamp through
       // draft recovery. A fixed calendar date eventually leaves the first page.
@@ -328,6 +393,8 @@ private struct QAVoiceFocusScene: View {
   @State private var capture = VoiceCapture()
   @State private var store = WorkspaceStore()
   @State private var closed = false
+  @Environment(\.dynamicTypeSize) private var typeSize
+  private var textFitsTranscriptControl: Bool { !typeSize.isAccessibilitySize }
   var body: some View {
     GeometryReader { geometry in
       ZStack(alignment: .bottom) {
@@ -336,6 +403,12 @@ private struct QAVoiceFocusScene: View {
           Text("SYNTHETIC · Voice design preview").font(.caption).foregroundStyle(.secondary)
           Text("A place for a passing thought.").font(.title2)
           Text("Generated text and meter. No microphone or speech recognition is active.").font(.body)
+          if textFitsTranscriptControl {
+            Button("Extend synthetic transcript") {
+              capture.liveTranscript += String(repeating: " More generated words as the recording continues.", count: 12)
+                + " Synthetic final words."
+            }.accessibilityIdentifier("qa-extend-voice-transcript")
+          }
           Spacer()
         }.padding(24)
         if closed { Text("Synthetic recording closed").padding(40) }

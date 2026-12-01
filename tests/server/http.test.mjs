@@ -7,6 +7,7 @@ import { createServer, request as httpRequest } from 'node:http';
 import { createApplication } from '../../server/http.mjs';
 import { configuration } from '../../server/config.mjs';
 import { Fault, sha } from '../../server/store.mjs';
+import { grantSyntheticProcessing } from '../helpers/privacy.mjs';
 
 async function fixture(t, { configValues = {}, ...options } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-http-'));
@@ -35,6 +36,114 @@ test('independent API clients share originals, messages and committed sync', asy
   const sent = await request('/messages', { text: 'A durable message.', request_ai: false }, token, 'message');
   assert.equal(sent.response.status, 201);
   assert.equal((await request('/messages', null, peer.data.access_token)).data.messages[0].text, 'A durable message.');
+});
+
+test('PRODUCT-12 three deliveries of one note.created event admit one feedback run', async t => {
+  const providerBodies = [];
+  const { app, request, token, user } = await fixture(t, {
+    configValues: { TORMIE_AI_PROVIDER: 'deepseek', DEEPSEEK_API_KEY: 'synthetic', DEEPSEEK_MODEL: 'synthetic' },
+    fetchImpl: async (_url, { body }) => {
+      providerBodies.push(JSON.parse(body));
+      return Response.json({ choices: [{ message: { content: 'Synthetic feedback for the saved note.' }, finish_reason: 'stop' }] });
+    },
+  });
+  grantSyntheticProcessing(app, user);
+  const create = await request('/records', { text: 'Synthetic note created for event replay.' }, token, 'note-created');
+  assert.equal(create.response.status, 201);
+  const note = create.data.record;
+  const path = `/records/${note.id}/feedback`;
+  const event = { trigger: 'note.created', expected_version: note.version };
+  const deliveries = await Promise.all([event, { ...event, agent_id: 'tormie' }, { trigger: 'note.created' }]
+    .map((body, index) => request(path, body, token, `event-delivery-${index}`)));
+  assert.deepEqual(deliveries.map(result => result.response.status), [202, 202, 202]);
+  const runID = deliveries[0].data.run.id;
+  assert.deepEqual(deliveries.map(result => result.data.run.id), [runID, runID, runID]);
+  let run;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    run = (await request(`/runs/${runID}`, null, token)).data.run;
+    if (['complete', 'failed'].includes(run.status)) break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal(run.status, 'complete', JSON.stringify(run.error));
+  assert.equal(providerBodies.length, 1);
+  assert.ok(!providerBodies[0].tools?.length);
+  assert.deepEqual((await request('/records', null, token)).data.records.map(record => record.id), [note.id]);
+  const count = app.store.db.prepare("SELECT COUNT(*) AS n FROM runs WHERE user_id=? AND kind='feedback' AND json_extract(input,'$.record_id')=?");
+  assert.equal(count.get(user.id, note.id).n, 1);
+
+  const mismatched = await request(path, { ...event, expected_version: note.version + 1 }, token, 'changed-event');
+  assert.equal(mismatched.response.status, 409);
+  assert.equal(count.get(user.id, note.id).n, 1);
+  const manual = await request(path, { expected_version: note.version }, token, 'deliberate-manual-reply');
+  assert.equal(manual.response.status, 202);
+  assert.notEqual(manual.data.run.id, runID);
+});
+
+test('PRODUCT-12 a creation event can adopt its receipt from an older client', async t => {
+  const { app, request, token, user } = await fixture(t);
+  grantSyntheticProcessing(app, user);
+  const saved = await request('/library/captures', { text: 'Synthetic capture from an older client.' }, token, 'legacy-capture');
+  assert.equal(saved.response.status, 201);
+  const note = saved.data.record;
+  const path = `/records/${note.id}/feedback`;
+  const oldBody = {};
+  const legacy = await request(path, oldBody, token, 'legacy-delivery');
+  assert.equal(legacy.response.status, 202);
+  const adopted = await request(path, { trigger: 'note.created', expected_version: note.version }, token, 'legacy-delivery');
+  const explicit = { expected_version: note.version, agent_id: 'tormie' };
+  const replay = await request(path, { ...explicit, trigger: 'note.created' }, token, 'new-delivery');
+  const fromOldClient = await request(path, explicit, token, 'new-delivery');
+  const results = [adopted, replay, fromOldClient];
+  assert.deepEqual(results.map(result => result.response.status), [202, 202, 202]);
+  assert.deepEqual(results.map(result => result.data.run.id), Array(3).fill(legacy.data.run.id));
+  assert.equal(app.store.db.prepare("SELECT COUNT(*) AS n FROM runs WHERE user_id=? AND kind='feedback'").get(user.id).n, 1);
+  const edited = app.store.createRecord(user.id, { text: 'Synthetic original awaiting delivery.' }, 'before-edit');
+  app.store.updateRecord(user.id, edited.id, { expected_version: edited.version, text: 'Synthetic peer edit after capture.' }, 'peer-edit');
+  const late = await request(`/records/${edited.id}/feedback`, { trigger: 'note.created' }, token, 'late-event');
+  assert.equal(late.response.status, 409);
+  assert.equal(late.data.error.code, 'version_conflict');
+  assert.equal(app.store.db.prepare("SELECT COUNT(*) AS n FROM runs WHERE user_id=? AND kind='feedback'").get(user.id).n, 1);
+});
+
+test('PRODUCT-01 replaying a synced offline edit preserves both original revisions', async t => {
+  for (const createPath of ['/records', '/library/captures']) {
+    await t.test(createPath, async t => {
+      const { request, origin, token, user } = await fixture(t);
+      const original = 'Synthetic original saved offline';
+      const edited = 'Synthetic revision saved offline';
+      const capture = { text: original, tags: ['#KeepTag'], meta: { source: 'ios' } };
+      const first = await request(createPath, capture, token, 'offline-text-create');
+      assert.equal(first.response.status, 201);
+      const id = first.data.record.id;
+      const path = '/records/' + id;
+      const patch = async () => {
+        const response = await fetch(origin + '/api/v1' + path, {
+          method: 'PATCH',
+          headers: {
+            Authorization: 'Bearer ' + token,
+            'Content-Type': 'application/json',
+            'Idempotency-Key': 'offline-text-edit',
+          },
+          body: JSON.stringify({ text: edited, expected_version: 1 }),
+        });
+        assert.equal(response.status, 200);
+        return (await response.json()).record;
+      };
+      assert.equal((await patch()).version, 2);
+      // Both requests may be retried after their original acknowledgements were lost.
+      const repeated = await request(createPath, capture, token, 'offline-text-create');
+      assert.equal(repeated.data.record.id, id);
+      assert.equal(repeated.data.record.version, 1);
+      assert.equal((await patch()).version, 2);
+      const { data: login } = await request('/auth/email/login', { email: user.email, password: 'synthetic-pass', client: 'native' });
+      const { data } = await request(path, null, login.access_token);
+      assert.equal(data.record.id, id);
+      assert.equal(data.record.text, edited);
+      assert.deepEqual(data.record.tags, ['#KeepTag']);
+      assert.deepEqual(data.versions.map(item => item.text), [original, edited]);
+      assert.equal((await request('/records', null, login.access_token)).data.records.length, 1);
+    });
+  }
 });
 
 test('interactive sign-in lasts 400 days and legacy browser sessions renew without rotating credentials', async t => {

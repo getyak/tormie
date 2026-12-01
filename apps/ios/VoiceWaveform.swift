@@ -216,8 +216,8 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     }
     CATransaction.begin(); CATransaction.setDisableActions(true)
     unplayed.path = path.cgPath; played.path = path.cgPath
-    unplayed.fillColor = UIColor.secondaryLabel.withAlphaComponent(0.35).cgColor
-    played.fillColor = UIColor(red: 0.22, green: 0.35, blue: 0.29, alpha: 1).resolvedColor(with: traitCollection).cgColor
+    unplayed.fillColor = UIColor.secondaryLabel.resolvedColor(with: traitCollection).withAlphaComponent(0.45).cgColor
+    played.fillColor = UIColor(liveVoiceTint).resolvedColor(with: traitCollection).cgColor
     playedMask.backgroundColor = UIColor.black.cgColor
     playhead.backgroundColor = UIColor.label.cgColor
     CATransaction.commit()

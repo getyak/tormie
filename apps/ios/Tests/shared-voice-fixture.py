@@ -1,4 +1,5 @@
 """Disposable synthetic-only job admission boundary; no provider, microphone or credentials."""
+import hashlib
 import json
 import pathlib
 import select
@@ -59,7 +60,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(data)
     def do_GET(self):
         if self.path.endswith('/config'):
-            if latest_mode == 'config-unavailable': return self.reply(503, {'error': 'synthetic_config_unavailable'})
+            if latest_mode in ('config-unavailable', 'offline-capture'): return self.reply(503, {'error': 'synthetic_config_unavailable'})
             return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {'ai': True, 'voice': True, 'sync': True, 'voice_jobs': True, 'voice_waveforms': True}, 'voice': {'provider': 'doubao', 'record_transcript': True}})
         if self.path.endswith('/qa-counts'): return self.reply(200, state)
         if self.path.endswith('/qa-stream-status'): return self.reply(200, stream_state)
@@ -86,6 +87,8 @@ class Handler(BaseHTTPRequestHandler):
         global latest_mode
         raw = self.rfile.read(int(self.headers.get('Content-Length', '0')))
         if self.path.endswith('/assets'):
+            if latest_mode == 'offline-capture': return self.reply(503, {'error': 'synthetic_transport_unavailable'})
+            state['last_upload_digest'] = hashlib.sha256(raw).hexdigest()
             return self.reply(201, {'asset': {'id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'mime_type': 'audio/wav'}})
         body = json.loads(raw or '{}')
         if self.path.endswith('/qa-stream-mode'):
@@ -111,6 +114,8 @@ class Handler(BaseHTTPRequestHandler):
             record_id = self.path.split('/')[4]
             state['admissions'] += 1; state['keys'].append(self.headers.get('Idempotency-Key', ''))
             state['selected_assets'].append(body.get('asset_id'))
+            if latest_mode == 'voice-consent-denied':
+                return self.reply(403, {'error': {'code': 'voice_consent_required', 'message': 'SYNTHETIC voice permission revoked'}})
             if latest_mode == 'admission-conflict': return self.reply(409, {'error': {'code': 'version_conflict', 'message': 'SYNTHETIC source changed before admission'}})
             if latest_mode == 'admission-uncertain' and record_id not in uncertain_records:
                 uncertain_records.add(record_id)
