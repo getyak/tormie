@@ -298,9 +298,17 @@ TORMIE_CONNECT_APPS_PID=$!
 trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" "$TORMIE_BOUNDARY_PID" "$TORMIE_AGENT_PID" "$TORMIE_ONBOARDING_PID" "$TORMIE_CONNECT_APPS_PID" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
 TORMIE_CONNECT_APPS_WAIT=0
 while [ ! -s "$TORMIE_CONNECT_APPS_PORT" ]; do
- if ! kill -0 "$TORMIE_CONNECT_APPS_PID" 2>/dev/null; then echo 'Connect Apps fixture stopped before readiness.' >&2; exit 1; fi
+ if ! kill -0 "$TORMIE_CONNECT_APPS_PID" 2>/dev/null; then
+  echo 'Connect Apps fixture stopped before readiness.' >&2
+  cat "$TORMIE_TEST_TMP/connect-apps-fixture.log" >&2
+  exit 1
+ fi
  TORMIE_CONNECT_APPS_WAIT=$((TORMIE_CONNECT_APPS_WAIT+1))
- if [ "$TORMIE_CONNECT_APPS_WAIT" -gt 150 ]; then echo 'Connect Apps fixture readiness timed out.' >&2; exit 1; fi
+ if [ "$TORMIE_CONNECT_APPS_WAIT" -gt 150 ]; then
+  echo 'Connect Apps fixture readiness timed out.' >&2
+  cat "$TORMIE_TEST_TMP/connect-apps-fixture.log" >&2
+  exit 1
+ fi
  sleep 0.1
 done
 build/connect-lifecycle-tests "http://127.0.0.1:$(cat "$TORMIE_CONNECT_APPS_PORT")"

@@ -432,6 +432,8 @@ const server = createServer(async (req, res) => {
         store.insertMessage(user.id, { conversation_id,
           text: `SYNTHETIC later reply ${index+1}. ` + 'This newer message puts the cited answer above the latest viewport. '.repeat(3) }, 'assistant');
       }
+      await new Promise(resolve => setTimeout(resolve, 2));
+      store.insertMessage(user.id, { conversation_id, text: 'SYNTHETIC quick reply.' }, 'assistant');
     }
     if (req.url === '/qa/delay') { let body = ''; for await (const chunk of req) body += chunk; delay = Number(JSON.parse(body).milliseconds) || 0; }
     if (req.url === '/qa/message') {
