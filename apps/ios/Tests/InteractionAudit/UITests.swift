@@ -2454,11 +2454,31 @@ import XCTest
     try await assertNoReferenceDispatch(since: before)
     app.buttons["chat-remove-quote"].tap()
     try assertComposerBytes(input, draft)
-    let caret = "marked=false;focused=true;exact=true;selection=\(draft.utf16.count):0"
-    let atEnd = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", caret),
-      object: app.staticTexts["chat-input-state"])
-    XCTAssertEqual(XCTWaiter.wait(for: [atEnd], timeout: 5), .completed, "Cleanup requires the exact draft and terminal caret")
-    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count) + old)
+    // XCTest can deliver only part of a long batch of synthesized delete keys.
+    let cleanupDeadline = ProcessInfo.processInfo.systemUptime + 15
+    func hasTerminalCaret(_ value: String) -> Bool {
+      let timeout = min(5, cleanupDeadline - ProcessInfo.processInfo.systemUptime)
+      guard timeout > 0 else { return false }
+      let caret = "marked=false;focused=true;exact=true;selection=\(value.utf16.count):0"
+      let atEnd = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", caret),
+        object: app.staticTexts["chat-input-state"])
+      return XCTWaiter.wait(for: [atEnd], timeout: timeout) == .completed
+    }
+    var remaining = draft
+    while !remaining.isEmpty {
+      guard hasTerminalCaret(remaining) else { XCTFail("Cleanup requires the exact draft and terminal caret"); return }
+      let keyCount = min(8, remaining.count)
+      input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: keyCount))
+      let next = try XCTUnwrap(composerDraftValue(input))
+      let removed = remaining.count - next.count
+      guard (1...keyCount).contains(removed), remaining.utf8.starts(with: next.utf8) else {
+        XCTFail("Cleanup must remove a nonempty suffix of the exact draft bytes")
+        return
+      }
+      remaining = next
+    }
+    guard hasTerminalCaret(remaining) else { XCTFail("Cleanup must clear the draft at the terminal caret"); return }
+    if !old.isEmpty { input.typeText(old) }
     let restored = try XCTUnwrap(composerDraftValue(input))
     XCTAssertEqual(Data(restored.utf8), Data(old.utf8), "Cleanup must restore the original draft bytes")
   }

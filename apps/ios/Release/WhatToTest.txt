@@ -1,18 +1,6 @@
-Tormie 1.0.0 — Production release candidate
+Tormie — First Chat
 
-Public service and a fresh workspace:
-• Sign in at the public production service without a private network. This release starts with a new production database. Earlier private-preview records and accounts are not imported.
-• An existing installation changes the exact legacy default service once. Custom service addresses remain available. Sign in again to create or open your production account; old local drafts remain associated with their original service and account.
-• Capture synthetic text, photos, files and voice originals. Check original readback, offline recovery, account switching and relaunch before using private data.
-
-Explicit processing and account controls:
-• Open App settings > Privacy & account. AI replies and cloud transcription start off and have separate, named provider disclosures. Allowing them does not process older notes automatically.
-• Request a reply or transcription deliberately. Check source references, cancellation and changing permission while work is pending. Original notes and audio remain separate from derived replies and transcripts.
-• Delete only a disposable account from Privacy & account. Read the permanent deletion confirmation and verify that other accounts remain unaffected.
-• Connect Apple Watch while audio processing is off: originals remain available and live text stays off. Allow or revoke audio on iPhone and verify the Watch follows immediately. Reconnecting or allowing it again must not replay old pending recordings for transcription.
-
-Native capture and conversations:
-• Check scrolling, large text, keyboard navigation, microphone/speaker behavior, widgets, the Share extension and optional Apple Watch capture.
-• Switch Agents and reopen a cited note. Conversations, drafts and source versions should retain their actual author and account. Mac Agents require a newly registered, online host in this production account.
-
-This eligible binary is intended for App Store review after release acceptance. The existing Private Preview internal group remains unchanged; no public TestFlight link or additional tester audience is created.
+• With a new test account, open Chat and look for Tormie’s opening question. Try the example, write a thought, or open the voice recorder.
+• Save a short text note about an upcoming meeting. Tormie should offer one next step with a link to the saved original. You can view the original or choose Not now.
+• Tap Draft questions to request a reply. If asked, review the processing disclosure and return to Chat to tap Draft questions again. The reply should cite your note.
+• Relaunch after completing the guide. Verify that Records opens and your original is still there.

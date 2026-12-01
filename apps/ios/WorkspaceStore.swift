@@ -66,6 +66,7 @@ private struct SavedVoiceTextKey: Hashable {
     return generation
   }
   private(set) var records: [ServiceRecord] = []
+  private var firstOnboardingOriginalSnapshot: ServiceRecord?
   private var pendingVoiceTranscriptions: [QueuedVoiceTranscription] = []
   private var pendingVoiceFeedback: [QueuedVoiceFeedback] = []
   private var recordFeedbackQueue: [String: QueuedRecordFeedback] = [:]
@@ -388,6 +389,9 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var chatDraftTaskOwner: WorkspaceIdentity?
   var aiAfterCapture =
     UserDefaults.standard.object(forKey: "tormie.live.capture-ai") as? Bool ?? false
+  private var requestCaptureFeedback: Bool {
+    aiAfterCapture && aiProcessingAllowed && !onboarding.awaitingFirstOriginal
+  }
   var transcribeNewVoice = UserDefaults.standard.object(forKey: "tormie.voice.transcribe") as? Bool ?? false
   var voiceCaptionContextKey: String { (identity?.storageKey ?? "") + "|" + String(canUseLiveCaptions) }
   var canTranscribeVoice: Bool { voiceProcessingAllowed && config?.capabilities.voice == true && config?.voice?.provider == "doubao" }
@@ -601,7 +605,10 @@ private struct SavedVoiceTextKey: Hashable {
     nextRecordCursor != nil && (loadingRecords || recordPageError != nil || totalRecords == 0 || recordFeed.count < totalRecords)
   }
   private func publishWorkspace(_ next: CachedWorkspace?, replacing previous: CachedWorkspace?) {
-    if identity != next?.identity { identity = next?.identity }
+    if identity != next?.identity {
+      firstOnboardingOriginalSnapshot = nil
+      identity = next?.identity
+    }
     if searchHistory != (next?.recordSearchHistory ?? RecordSearchHistory()) {
       searchHistory = next?.recordSearchHistory ?? RecordSearchHistory()
     }
@@ -1626,7 +1633,7 @@ private struct SavedVoiceTextKey: Hashable {
     guard let text = OriginalText.validate(recordDraft), let owner = state?.identity else { return false }
     let stamp = generation
     let capture = QueuedCapture(text: text, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier,
-      askFeedback: aiAfterCapture && aiProcessingAllowed, captureContext: recordContext, route: .resolve)
+      askFeedback: requestCaptureFeedback, captureContext: recordContext, route: .resolve)
     let previousDraft = state?.writingDraft
     // The visible in-memory row is not a saved receipt until its journal commits.
     committingCaptures.insert(capture.id)
@@ -1669,7 +1676,7 @@ private struct SavedVoiceTextKey: Hashable {
         return nil
       }
     }
-    let feedbackChoice = aiAfterCapture && aiProcessingAllowed
+    let feedbackChoice = requestCaptureFeedback
     do {
       let media = try await chatFiles.stage(url, owner: owner, mime: mime, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier)
       guard generation == stamp, state?.identity == owner, !Task.isCancelled,
@@ -1757,7 +1764,7 @@ private struct SavedVoiceTextKey: Hashable {
     committingCaptures.insert(id)
     defer { if !pending.contains(where: { $0.id == id }) { committingCaptures.remove(id) } }
     let stamp = generation
-    let feedbackChoice = aiAfterCapture && aiProcessingAllowed
+    let feedbackChoice = requestCaptureFeedback
     let autoTranscribe = recordingID != nil && transcribeNewVoice && canQueueVoiceTranscription
     let transcribeChoice = transcribe ?? autoTranscribe
     do {
@@ -1983,7 +1990,7 @@ private struct SavedVoiceTextKey: Hashable {
   func saveVoice(_ response: VoiceResponse) async throws {
     let capture = QueuedCapture(
       text: response.transcript.text, createdAt: Self.timestamp(), kind: "audio",
-      asset: response.asset, transcriptProvider: response.transcript.provider, askFeedback: aiAfterCapture && aiProcessingAllowed)
+      asset: response.asset, transcriptProvider: response.transcript.provider, askFeedback: requestCaptureFeedback)
     state?.pending.enqueue(capture)
     try await persist()
     notice = "Audio retained. Transcript is derived from the recording."
@@ -1991,7 +1998,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
   func saveAttachment(asset: ServiceAsset, kind: String) async throws {
     let capture = QueuedCapture(text: "", createdAt: Self.timestamp(), kind: kind, asset: asset,
-      askFeedback: aiAfterCapture && aiProcessingAllowed)
+      askFeedback: requestCaptureFeedback)
     state?.pending.enqueue(capture)
     try await persist()
     notice = "Saved on this device. Waiting to sync."
@@ -2037,6 +2044,58 @@ private struct SavedVoiceTextKey: Hashable {
       throw WorkspaceError.storage
     }
     return generation == stamp
+  }
+  var firstOnboardingOriginal: ServiceRecord? {
+    guard onboarding.isActive, onboarding.progress?.step == .connections,
+      let id = onboarding.progress?.firstRecordID, !recordTrashTombstones.contains(id) else { return nil }
+    return records.first { $0.id == id && $0.version == 1 }
+      ?? (firstOnboardingOriginalSnapshot?.id == id ? firstOnboardingOriginalSnapshot : nil)
+  }
+  var onboardingOriginalRequestKey: String? {
+    guard onboarding.isActive, onboarding.progress?.step == .connections, config?.capabilities.onboarding == true,
+      let owner = identity, let id = onboarding.progress?.firstRecordID, !recordTrashTombstones.contains(id),
+      firstOnboardingOriginal == nil else { return nil }
+    return owner.storageKey + "|" + id
+  }
+  func loadFirstOnboardingOriginal() async {
+    guard let key = onboardingOriginalRequestKey, let id = onboarding.progress?.firstRecordID,
+      UUID(uuidString: id) != nil, let client else { return }
+    let stamp = generation
+    guard let response = try? await client.record(id, version: 1), !Task.isCancelled, generation == stamp,
+      onboardingOriginalRequestKey == key, response.record.id == id, response.record.version == 1 else { return }
+    firstOnboardingOriginalSnapshot = response.record
+  }
+  var firstRecordSuggestion: FirstRecordSuggestion? {
+    guard selectedConversationAgentID == "tormie", selectedConversationCanReply,
+      let original = firstOnboardingOriginal,
+      let suggestion = FirstRecordSuggestion(record: original, firstRecordID: original.id),
+      !pendingMessages.contains(where: { $0.id == suggestion.requestID }),
+      !unsentMessageDrafts.contains(where: { $0.id == suggestion.requestID }),
+      !messages.contains(where: { $0.id == suggestion.requestID.uuidString.lowercased() }) else { return nil }
+    return suggestion
+  }
+  func generateFirstRecordSuggestion(_ suggestion: FirstRecordSuggestion) async {
+    guard hasCurrentComposer, onboarding.page == 1, !onboarding.busy, !savingMessage,
+      !conversationComposerBusy, !selectingMessages, !preparingChatMedia, conversationSendDisabledReason == nil,
+      messageDraft.isEmpty, references.isEmpty, chatMedia.isEmpty,
+      firstRecordSuggestion == suggestion else { return }
+    guard aiProcessingAllowed else { requestedProcessingPrivacy = true; return }
+    let stamp = generation
+    let item = QueuedMessage(id: suggestion.requestID, text: suggestion.request, sources: [suggestion.source],
+      requestAI: true, createdAt: Self.timestamp(), agentID: "tormie", conversationID: selectedConversationID)
+    savingMessage = true
+    do {
+      guard try await persistChatAdmission(item, generation: stamp) else { return }
+    } catch {
+      guard generation == stamp else { return }
+      savingMessage = false
+      self.error = error.localizedDescription
+      return
+    }
+    committingMessages.remove(item.id)
+    savingMessage = false
+    Task { await flush() }
+    _ = await onboarding.finish(skipped: false)
   }
   func sendMessage(undoWindow: TimeInterval? = nil, deliveryInBackground: Bool = false) async {
     updateConversationPresence()

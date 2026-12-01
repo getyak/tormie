@@ -824,7 +824,9 @@ struct ServiceClient: Sendable {
     try await request("records/" + receipt.recordID + "/restore", method: "POST",
       body: json(["expected_deleted_at": receipt.deletedAt]), idempotency: requestID.uuidString.lowercased())
   }
-  func record(_ id: String) async throws -> RecordResponse { try await request("records/" + id) }
+  func record(_ id: String, version: Int? = nil) async throws -> RecordResponse {
+    try await request("records/" + id + (version.map { "/versions/\($0)" } ?? ""))
+  }
   func recordFeedbackWork(_ ids: [String]) async throws -> [RecordFeedbackWork] {
     struct Response: Decodable, Sendable { var work: [RecordFeedbackWork] }
     let response: Response = try await request("record-work", query: [URLQueryItem(name: "record_ids", value: ids.joined(separator: ","))])
