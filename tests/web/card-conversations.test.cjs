@@ -111,8 +111,10 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   app.store.updateRecord(owner,record.id,{text:'Revised field observation',expected_version:1},randomUUID());
   await globalChat();await showList();await page.getByLabel('Conversation filter').selectOption('All');await page.locator('.conversation-directory').getByRole('button',{name:'First draft',exact:true}).click();
   await page.getByText('Based on an earlier version',{exact:true}).waitFor();await page.getByRole('button',{name:'View source',exact:true}).click();
-  await page.locator('.discussion-inspection').getByText('Synthetic field observation',{exact:true}).waitFor();assert.equal(providerCalls,3);
+  const source=page.getByRole('dialog',{name:'Source note',exact:true});
+  await source.getByText('Synthetic field observation',{exact:true}).waitFor();assert.equal(providerCalls,3);
   if(process.env.TORMIE_CARD_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_CARD_SCREENSHOTS,'discussion-'+name+'.png')});
+  await source.getByRole('button',{name:'Close details',exact:true}).click();
   await page.getByRole('button',{name:'Discuss latest'}).click();await page.getByRole('button',{name:'Start new discussion'}).click();await page.getByRole('heading',{name:'Discuss note'}).waitFor();await composerReady();assert.equal(await message.inputValue(),'');
   await notes();
   const requested=new Promise(resolve=>started=resolve);holdResponse=new Promise(resolve=>releaseHeld=resolve);failNext=true;await capture.fill('Recover failed feedback');await page.locator('#askAfterSave').check();await page.locator('#saveCapture').click();
@@ -273,9 +275,13 @@ test('attention filter opens both the daily approval and failed feedback on an a
  f.app.store.db.prepare("UPDATE runs SET status='awaiting_approval',input=? WHERE id=?").run(JSON.stringify(input),run.id);
  const projection=await f.request('/conversations?view=workspace&activity=attention');
  assert.ok(projection.note_work.some(row=>row.run_id===failed.id));assert.ok(projection.conversations.some(row=>row.id===daily.conversation.id));
- await f.page.locator('[data-card-nav=conversation]').click();await f.page.getByLabel('Conversation filter').selectOption('Needs attention');
+ await f.page.locator('[data-card-nav=conversation]').click();
+ const directory=f.page.locator('.conversation-directory');
+ await directory.locator(':scope > summary').click();
+ await f.page.getByLabel('Conversation filter').selectOption('Needs attention');
  await f.page.locator('.conversation-directory').getByRole('button',{name:'With Tormie',exact:true}).click();
  await f.page.getByRole('heading',{name:'review_daily',exact:true}).waitFor();
+ await directory.locator(':scope > summary').click();
  await f.page.getByLabel('Conversation filter').selectOption('Needs attention');
  await f.page.locator('.conversation-directory').getByRole('button',{name:/Needs attention · Review failed feedback/}).click();
  await f.page.getByRole('heading',{name:'Note feedback'}).waitFor();
@@ -320,6 +326,7 @@ test('provisional card requires explicit Send after IME confirmation and a delet
  await send.click();await f.page.locator('[data-account-messages]').getByText('未完成',{exact:true}).waitFor();assert.equal(f.writes.length,1);assert.equal(await send.isDisabled(),true);
  await f.back();await f.request('/records/'+f.a.id,'DELETE',{expected_version:1});
  await f.page.locator('[data-card-nav=conversation]').click();
+ await f.page.locator('.conversation-directory > summary').click();
  await f.page.locator('.conversation-directory').getByRole('button',{name:'未完成',exact:true}).click();
  await f.page.locator('[data-account-messages]').getByText('未完成',{exact:true}).waitFor();
  await f.page.getByText('The discussion source is unavailable.',{exact:true}).waitFor();
@@ -349,9 +356,9 @@ test('historical work opens its own settings-bound discussion and layer after th
  await disclosure.click();
  const transcript=f.page.getByRole('dialog',{name:'Sources',exact:true}).getByRole('button',{name:'Derived transcript · version 1'});
  await transcript.click();
- const panel=f.page.locator('.discussion-inspection');
+ const panel=f.page.getByRole('dialog',{name:'Source note',exact:true});
  await panel.getByText('Attached spoken words',{exact:true}).waitFor();assert.doesNotMatch(await panel.innerText(),/Written caption/);
- await panel.getByRole('button',{name:'Back to discussion',exact:true}).click();
+ await panel.getByRole('button',{name:'Close details',exact:true}).click();
  assert.equal(await disclosure.evaluate(control=>control===document.activeElement),true);
  await f.msg.fill('Continue original settings');await f.page.getByRole('button',{name:'Send',exact:true}).click();
  await messages.getByText('Continue original settings',{exact:true}).waitFor();

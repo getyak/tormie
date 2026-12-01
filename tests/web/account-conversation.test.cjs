@@ -1209,6 +1209,29 @@ test('a quiet latest refresh keeps the retry for a failed earlier page',async t=
  assert.equal(await retry.isVisible(),false);
 });
 
+test('a new save-only side chat refreshes messages from another client after its first send',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  syntheticMessages=[];
+  const transport=request;
+  request=async(path,options)=>{
+   const result=await transport(path,options);
+   if(path==='/messages')syntheticMessages.push(result.message);
+   return result;
+  };
+  await makeChat({chatPage:true,capabilities:{ai:false},
+   target:{kind:'topic',draftScope:'topic:synthetic-side-chat',prepareTopic:async()=>ids.conversation}}).open();
+ });
+ assert.equal(await page.evaluate(()=>calls.some(call=>call.path.startsWith('/messages?'))),false);
+ await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic first side chat message');
+ await page.getByRole('button',{name:'Send',exact:true}).click();
+ await page.locator('[data-account-messages]').getByText('Synthetic first side chat message',{exact:true}).waitFor();
+ await page.evaluate(()=>syntheticMessages.push({
+  id:crypto.randomUUID(),conversation_id:ids.conversation,role:'user',text:'Synthetic peer message in a new side chat',
+ }));
+ await page.locator('[data-account-messages]').getByText('Synthetic peer message in a new side chat',{exact:true}).waitFor({timeout:6000});
+});
+
 test('peer delivery appears without Refresh and keeps opened originals, selection and draft',async t=>{
  const{page}=await fixture(t);await page.evaluate(async()=>{await makeChat().open();});
  await page.locator('.conversation-message-menu summary').first().click();await page.getByRole('checkbox',{name:'Select message by Tormie'}).check();

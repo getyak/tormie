@@ -485,7 +485,11 @@ export function createConversationWorkspace(options) {
       const words=element('p',text||'This note has no saved text in this layer.');
       loading.replaceWith(words);
       const offset=typeof text==='string'?citationPassageOffset(text,ref):-1;
-      if(offset>=0)words.replaceChildren(text.slice(0,offset),element('mark',ref.quote),text.slice(offset+ref.quote.length));
+      if(offset>=0){
+        const passage=element('mark',ref.quote);
+        words.replaceChildren(text.slice(0,offset),passage,text.slice(offset+ref.quote.length));
+        body.scrollTop+=passage.getBoundingClientRect().top-body.getBoundingClientRect().top-16;
+      }
       if(options.capabilities?.note_edit_proposals===true&&chat?.isShowingMain()&&chat.selectedAgent().id==='tormie'&&layer==='original_text'&&current?.version===record.version&&text?.trim()){
         const source={...exact(ref),...(ref.source_hash?{source_hash:ref.source_hash}:{}),coordinate:layer,quote:text};
         const notice=element('p');

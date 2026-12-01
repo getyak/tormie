@@ -85,7 +85,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   const messageFlights = new Set();
   let composer = emptyComposer(), saveQueue = Promise.resolve(), deliveryRevision = 0;
   let noteDraftKey = null, retainedNoteDraft = null;
-  let status = '', opened = false, restoration = null, tools = null, lastPeerCheck = 0;
+  let opened = false, restoration = null, tools = null, lastPeerCheck = 0;
   let initialChatReady = !prepareContext, readingRestored = !prepareContext;
   let contacts = [], previousDrafts = [], recoveryNotice = '', previousEditor = null;
   const messageRows = new Map();
@@ -176,7 +176,6 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   }
   function emptyComposer() { return { text: '', references: [], reply: null, prepared: null, pendingRuns: [], reactionIntents: {}, toolDecisions: {} }; }
   function announce(text,error=false,{quiet=false}={}) {
-    status=text;
     if(ui.status){
       ui.status.textContent=text;
       ui.status.dataset.error=String(error);
@@ -341,7 +340,10 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         if (conversationID && message.conversation_id!==conversationID)return;
         if (pendingNewDiscussion===event.item.id) { pendingNewDiscussion=null; updateSendAvailability(); }
         if (message?.conversation_id === conversationID) {
-          requestSerial++; messages = [...messages.filter(m=>m.id!==message.id),message]; renderMessages();
+          // A history response started before this receipt may omit the message.
+          historyRequest=null;
+          messages = [...messages.filter(m=>m.id!==message.id),message];
+          renderMessages();
           if(chatPage&&cursor)void loadMessages(null,{quiet:true});
         }
         const run = event.receipt.run;
@@ -1445,7 +1447,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     }
     if(!initialChatReady)return;
     // Inspect only the visible latest page; never retry sends or disturb history.
-    if(opened&&historyLoaded&&conversationID&&current()&&!cursor&&!historyRequest&&!sending&&!document.hidden&&root.isConnected&&root.getClientRects().length&&Date.now()-lastPeerCheck>=1500){lastPeerCheck=Date.now();void loadMessages(null,{quiet:true});}
+    if(opened&&(historyLoaded||messages.length)&&conversationID&&current()&&!cursor&&!historyRequest&&!sending&&!document.hidden&&root.isConnected&&root.getClientRects().length&&Date.now()-lastPeerCheck>=1500){lastPeerCheck=Date.now();void loadMessages(null,{quiet:true});}
   },400);
   function dispose(){if(disposed)return;disposed=true;epoch++;messageMenuEvents.abort();chatKeyboard.reset();clearInterval(monitor);clearWork();citations.dispose();unbindCaptureInput?.();capture.dispose();if(messageFlights.size)void Promise.allSettled(messageFlights).then(()=>delivery.dispose());else delivery.dispose();root.replaceChildren();}
   mount();bound=workspaceIdentity(getIdentity());
