@@ -105,7 +105,12 @@ jobs:
           JS
       - run: npm run check
       - name: Run the canonical test suite
-        run: npm test -- ${{ runner.environment == 'self-hosted' && runner.os == 'Linux' && '--test-concurrency=1' || '' }}
+        # An explicitly routed Linux fallback preserves browser test isolation.
+        run: >-
+          npm test -- ${{ runner.os == 'Linux' &&
+          (runner.environment == 'self-hosted' || (github.event_name == 'pull_request' &&
+          fromJSON(vars[format('TORMIE_LOCAL_CHECK_ROUTE_PR_{0}', github.event.number)] || '{}')[format('{0}:{1}:{2}', github.event.number, github.event.pull_request.head.sha, github.event.pull_request.base.sha)])) &&
+          '--test-concurrency=1' || '' }}
         env:
           # Canonical tests retain their ordinary deadline. The complete private
           # graph/browser acceptance has its own bounded step below.

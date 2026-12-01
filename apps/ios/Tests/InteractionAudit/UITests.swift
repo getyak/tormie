@@ -1979,7 +1979,9 @@ import XCTest
     let recordList = app.descendants(matching: .any)["workspace-records"].firstMatch
     waitPage("Records", target: recordList)
     func safeReferenceViewport() -> CGRect? {
+      guard recordList.exists else { return nil }
       let viewport = recordList.frame.intersection(app.frame)
+      guard viewport.width >= app.frame.width - 2 else { return nil }
       let top = max(viewport.minY, app.buttons["workspace-menu"].frame.maxY) + 16
       let visibleDock = ["capture-shortcut-write", "capture-direct-voice", "capture-shortcut-add"]
         .map { app.buttons[$0] }.filter { $0.exists && $0.isHittable }

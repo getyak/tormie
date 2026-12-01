@@ -170,7 +170,7 @@ final class WorkspacePagingController<Records: View, Conversation: View>: UIView
     scroll.contentSize = CGSize(width: width * 2, height: view.bounds.height)
     if resized {
       interruptAnimation()
-      scroll.contentOffset.x = CGFloat(page) * width
+      alignToSelectedPage()
     }
     // Layout the neighboring surface now, rather than on its first visible frame.
     // Prewarm both surfaces on first layout and width changes. Keyboard height
@@ -180,25 +180,34 @@ final class WorkspacePagingController<Records: View, Conversation: View>: UIView
       records.view.layoutIfNeeded()
       conversation.view.layoutIfNeeded()
     }
-    updateAccessibility()
+    if animator == nil { updateAccessibility() }
   }
   func select(_ next: Int, animated: Bool) {
     guard next != page, (0...1).contains(next) else { return }
+    let previous = page
     page = next
     guard isViewLoaded, width > 0 else { return }
+    let outgoingView = previous == 0 ? records.view : conversation.view
     interruptAnimation()
     // Resigning a UIKit first responder can query its hosting view. Wait
     // until SwiftUI finishes updating this representable to avoid reentry.
-    DispatchQueue.main.async { [weak self] in
+    DispatchQueue.main.async { [weak self, weak outgoingView] in
       guard let self, self.page == next else { return }
-      self.view.endEditing(true)
+      outgoingView?.endEditing(true)
     }
     let target = CGPoint(x: CGFloat(next) * width, y: 0)
-    guard animated else { scroll.setContentOffset(target, animated: false); updateAccessibility(); return }
+    guard animated else { alignToSelectedPage(); updateAccessibility(); return }
     let motion = UIViewPropertyAnimator(duration: 0.36, curve: .easeInOut) {
       self.scroll.contentOffset = target
     }
-    motion.addCompletion { [weak self] _ in self?.updateAccessibility() }
+    motion.addCompletion { [weak self, weak motion] _ in
+      guard let self, let motion, self.animator === motion else { return }
+      self.animator = nil
+      guard self.page == next, !self.scroll.isDragging else { return }
+      // Keyboard relayout can alter the scroll offset during the animation.
+      self.alignToSelectedPage()
+      self.updateAccessibility()
+    }
     animator = motion
     motion.startAnimation()
   }
@@ -213,16 +222,21 @@ final class WorkspacePagingController<Records: View, Conversation: View>: UIView
   private func interruptAnimation() {
     guard let animator else { return }
     let visibleOffset = scroll.layer.presentation()?.bounds.origin ?? scroll.contentOffset
+    self.animator = nil
     animator.stopAnimation(true)
     scroll.layer.removeAllAnimations()
-    self.animator = nil
     scroll.setContentOffset(visibleOffset, animated: false)
   }
   private func settled() {
     guard width > 0 else { return }
     let next = min(1, max(0, Int((scroll.contentOffset.x / width).rounded())))
     if next != page { page = next; onSelect?(next) }
+    alignToSelectedPage()
     updateAccessibility()
+  }
+  private func alignToSelectedPage() {
+    let target = CGPoint(x: CGFloat(page) * width, y: 0)
+    if scroll.contentOffset != target { scroll.setContentOffset(target, animated: false) }
   }
   private func updateAccessibility() {
     records.view.accessibilityElementsHidden = page != 0
