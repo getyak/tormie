@@ -476,6 +476,11 @@ export function createConversationWorkspace(options) {
       const text=layerText(record,layer);
       if(layer==='derived_transcript')title.textContent='Derived transcript';
       else if(current?.version!==record.version)title.textContent='Cited note';
+      if(Number.isSafeInteger(current?.version)&&current.version!==record.version){
+        footer.prepend(button('Open current note',()=>sourceView({
+          record_id:record.id,version:current.version,coordinate:current.coordinate,
+        },back,opener)));
+      }
       if(Number.isFinite(Date.parse(record.captured_at))){
         const time=element('time',new Date(record.captured_at).toLocaleDateString([], {year:'numeric',month:'short',day:'numeric'}));
         time.dateTime=record.captured_at;

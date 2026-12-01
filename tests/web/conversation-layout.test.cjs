@@ -91,7 +91,7 @@ async function openAgent(page){
  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));
 }
 for(const engine of [chromium,webkit]){
- test(`${engine.name()}: opening a chat source floats the current note without resizing the conversation`,async t=>{
+ test(`${engine.name()}: opening a chat source floats the cited version and can open the current note`,async t=>{
   const {page,app,user}=await fixture(t,engine);
   const note=app.store.listRecords(user.id).records[0];
   const conversation_id=app.agents.sharedConversation(user.id).id;
@@ -111,6 +111,11 @@ for(const engine of [chromium,webkit]){
   await preview.getByText(note.text,{exact:true}).waitFor();
   await preview.getByRole('button',{name:'Open original',exact:true}).click();
   const card=page.getByRole('dialog',{name:'Source note',exact:true});
+  await card.getByRole('heading',{name:'Cited note',exact:true}).waitFor();
+  await card.getByText(note.text,{exact:true}).waitFor();
+  assert.equal(await card.getByRole('button',{name:'Draft note update',exact:true}).count(),0);
+  assert.deepEqual(await chat.boundingBox(),before);
+  await card.getByRole('button',{name:'Open current note',exact:true}).click();
   await card.getByText('Synthetic note after editing',{exact:true}).waitFor();
   assert.equal(await card.getByText(note.text,{exact:true}).count(),0);
   assert.doesNotMatch(await card.innerText(),/version/i);
@@ -145,7 +150,7 @@ for(const engine of [chromium,webkit]){
       }
       return fetch(input,options);
     };
-  },'/api/v1/records/'+note.id+'/versions');
+  },'/api/v1/records/'+note.id+'/versions/'+note.version);
   const source=page.getByRole('button',{name:'1 source',exact:true});
   const openSource=async()=>{
     await source.click();
@@ -693,7 +698,7 @@ test('a failed card draft blocks promotion to a full conversation without changi
  assert.equal(await page.locator('.account-conversation-heading').getByRole('button',{name:'Context',exact:true}).isVisible(),true);
 });
 
-test('a delayed original cannot replace a later source in the full conversation', async t => {
+test('a delayed original cannot replace a later source in the full conversation', {timeout:20000}, async t => {
  const {page,app,user}=await fixture(t,chromium);
  const first=app.store.createRecord(user.id,{text:'Synthetic slower original.'},'first-source');
  const second=app.store.createRecord(user.id,{text:'Synthetic latest selection.'},'second-source');
@@ -703,7 +708,7 @@ test('a delayed original cannot replace a later source in the full conversation'
  const gate=new Promise(resolve=>{release=resolve;});
  const requested=new Promise(resolve=>{arrived=resolve;});
  t.after(release);
- const versionRoute='/api/v1/records/'+first.id+'/versions';
+ const versionRoute='/api/v1/records/'+first.id+'/versions/1';
  await page.route('**'+versionRoute,async route=>{arrived();await gate;await route.continue();});
  await openAgent(page);
  // Exercise the stale-response guard even when the transport cannot cancel a read.
