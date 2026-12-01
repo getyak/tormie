@@ -325,7 +325,8 @@ struct LiveVoiceSheet: View {
           if capture.recording || capture.starting {
             VoiceRecordingModule(capture: capture, store: store, cancelArmed: false, holding: false,
               locked: true, maximumHeight: max(140, recordingViewport - 48),
-              finish: finishRecording, cancel: { recordingTask?.cancel(); capture.cancel(); dismiss() })
+              finish: finishRecording, cancel: { recordingTask?.cancel(); capture.cancel(); dismiss() },
+              allowAuthorizedOfflineTranscription: true)
           } else {
             TormieCompanion(state: .idle, size: 44, animated: false)
               .frame(maxWidth: .infinity).padding(.top, 24)
@@ -337,7 +338,7 @@ struct LiveVoiceSheet: View {
               Label("Start recording", systemImage: "mic.fill").frame(maxWidth: .infinity, minHeight: 52)
             }.buttonStyle(.borderedProminent).disabled(saving)
             LiveCaptionPreview(capture: capture)
-            VoiceTranscriptionChoice(store: store)
+            VoiceTranscriptionChoice(store: store, allowAuthorizedOffline: true)
           }
           if !capture.recording, !capture.drafts.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
@@ -436,7 +437,7 @@ struct LiveVoiceSheet: View {
       let id = capture.selectedID
       await capture.finish()
       saving = false
-      if capture.selectedID == id { await queueCompleted(transcribe: store.canTranscribeVoice && store.transcribeNewVoice) }
+      if capture.selectedID == id { await queueCompleted() }
     }
   }
   private var completedRecording: some View {
@@ -478,7 +479,7 @@ struct LiveVoiceSheet: View {
       }
     }.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 24)
   }
-  private func queueCompleted(transcribe: Bool = false) async {
+  private func queueCompleted(transcribe: Bool? = nil) async {
     guard let draft = capture.selected, let url = capture.savedURL, !saving else { return }
     saving = true
     defer { saving = false }
@@ -495,7 +496,7 @@ struct LiveVoiceSheet: View {
   }
   private func saveOriginal(_ draft: AudioDraft, url _: URL) async {
     guard capture.selected?.id == draft.id else { return }
-    await queueCompleted()
+    await queueCompleted(transcribe: false)
   }
 
 }
@@ -848,6 +849,7 @@ struct LiveSourceSheet: View {
   @Bindable var store: WorkspaceStore
   let source: SourceReference
   var referencedAssets: [ServiceAsset] = []
+  var presentedFromChat = false
   @Environment(\.dismiss) private var dismiss
   @State private var original: ServiceRecord?
   @State private var citedVersion: RecordVersion?
@@ -901,7 +903,12 @@ struct LiveSourceSheet: View {
         }.padding(24)
       }.navigationTitle("Source").navigationBarTitleDisplayMode(.inline).toolbar {
         ToolbarItem(placement: .topBarTrailing) {
-          Button("Done", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
+          if presentedFromChat {
+            Button("Back to chat") { dismiss() }
+              .accessibilityIdentifier("source-return-to-chat")
+          } else {
+            Button("Done", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
+          }
         }
       }
     }.tint(.primary)
@@ -1068,6 +1075,7 @@ struct LiveRecordEditor: View {
   @State private var comparing = false
   @State private var loadingLatest = false
   @State private var draft: String
+  @State private var removedPhotos: Set<String> = []
   @State private var saving = false
   @State private var failure: String?
   @State private var confirmDiscard = false
@@ -1082,20 +1090,28 @@ struct LiveRecordEditor: View {
     _draft = State(initialValue: record.text)
     _base = State(initialValue: record)
   }
-  private var changed: Bool { draft != base.text }
+  private var changed: Bool { !draft.utf8.elementsEqual(base.text.utf8) || !removedPhotos.isEmpty }
   private var isCurrent: Bool { owner != nil && store.identity == owner && store.writingSessionID == editorSession }
+  private var attachments: [ServiceAsset] { (base.assets ?? []).filter { !removedPhotos.contains($0.id) } }
   private var photos: [ServiceAsset] {
-    (base.assets ?? []).filter { $0.mimeType?.lowercased().hasPrefix("image/") == true }
+    attachments.filter(\.isImage)
   }
   @ViewBuilder private var savedPhotos: some View {
     if let owner, isCurrent, !photos.isEmpty {
       ScrollView(.horizontal) {
         LazyHStack(spacing: 8) {
-          ForEach(photos) { photo in
+          ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
             LiveImagePreview(client: store.client, identity: owner, asset: photo, height: 72,
               compact: true, cropsThumbnail: true, opensViewer: true, allowsRetry: true)
               .frame(width: 96, height: 72)
               .accessibilityIdentifier("record-edit-photo-" + photo.id)
+              .overlay(alignment: .topTrailing) {
+                Button { removedPhotos.insert(photo.id) } label: {
+                  Image(systemName: "xmark").font(.caption.weight(.semibold))
+                    .frame(width: 26, height: 26).background(.regularMaterial, in: Circle())
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(saving).accessibilityLabel("Remove photo \(index + 1)")
+              }
           }
         }
       }.frame(height: 72).scrollIndicators(.hidden)
@@ -1131,7 +1147,8 @@ struct LiveRecordEditor: View {
             }
           }.font(.footnote).frame(minHeight: 44).disabled(loadingLatest || saving)
         }
-        Text("Saving keeps version \(base.version) in your history.")
+        Text(base.version == 0 ? "Changes save on this device and sync when connected."
+          : "Saving keeps version \(base.version) in your history.")
           .font(.footnote).foregroundStyle(.secondary)
       }.padding(20).navigationTitle("Edit record").navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -1143,13 +1160,13 @@ struct LiveRecordEditor: View {
             Button {
               saving = true; failure = nil
               Task {
-                if await store.edit(record: base, text: draft, sessionID: editorSession) { dismiss() }
+                if await store.edit(record: base, text: draft, removingImages: removedPhotos, sessionID: editorSession) { dismiss() }
                 else { failure = store.error ?? "This version wasn’t saved. Your draft is still here." }
                 saving = false
               }
             } label: {
               if saving { ProgressView() } else { Text("Save") }
-            }.disabled(!isCurrent || saving || !changed || !OriginalText.canSaveEdit(draft, hasSavedAttachment: base.assets?.isEmpty == false))
+            }.disabled(!isCurrent || saving || !changed || !OriginalText.canSaveEdit(draft, hasSavedAttachment: !attachments.isEmpty))
               .accessibilityIdentifier("record-edit-save")
           }
         }.confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
@@ -1162,13 +1179,33 @@ struct LiveRecordEditor: View {
                 VStack(alignment: .leading, spacing: 20) {
                   Text("Latest · version \(latest.version)").font(.headline)
                   Text(latest.text).textSelection(.enabled)
+                  RecordPhotoGroup(client: store.client, identity: owner, assets: (latest.assets ?? []).filter(\.isImage),
+                    recordID: latest.id)
                   Divider()
                   Text("Your draft").font(.headline)
                   Text(draft).textSelection(.enabled)
-                  Button("Use my draft for the next version") {
-                    base = latest; failure = nil; comparing = false
-                  }.buttonStyle(.borderedProminent)
-                  Text("Review both texts before saving. The latest version will stay in your history.")
+                  if store.pendingTextEditNeedsComparison(base) {
+                    Button("Sync my edits after this version") {
+                      saving = true
+                      Task {
+                        let saved = await store.rebasePendingText(base, after: latest, text: draft,
+                          removingImages: removedPhotos, sessionID: editorSession)
+                        saving = false
+                        comparing = false
+                        if saved { dismiss() }
+                        else { failure = store.error ?? "Your changes couldn’t be saved." }
+                      }
+                    }.buttonStyle(.borderedProminent).disabled(saving || !isCurrent)
+                  } else {
+                    Button("Use my draft for the next version") {
+                      let selected = (base.assets ?? []).filter { removedPhotos.contains($0.id) }
+                      removedPhotos = Set((latest.assets ?? []).filter { photo in
+                        photo.isImage && selected.contains { $0.id == photo.id || (base.version == 0 && $0.representsSameUpload(as: photo)) }
+                      }.map(\.id))
+                      base = latest; failure = nil; comparing = false
+                    }.buttonStyle(.borderedProminent)
+                  }
+                  Text("Review the latest version before saving. It will stay in your history.")
                     .font(.footnote).foregroundStyle(.secondary)
                 }.padding(20)
               }.navigationTitle("Compare versions").navigationBarTitleDisplayMode(.inline)
@@ -1176,7 +1213,12 @@ struct LiveRecordEditor: View {
             }
           }
         }.interactiveDismissDisabled(changed || saving)
-        .task { focused = true }
+        .task {
+          if store.pendingTextEditNeedsComparison(base) {
+            failure = "This note changed on another device. Compare the latest version before syncing your edits."
+          }
+          focused = true
+        }
     }
   }
 }

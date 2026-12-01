@@ -146,6 +146,34 @@ export class Store {
       return result;
     });
   }
+  captureFeedbackReceipt(user, recordID, agentID, version, key, payload, create) {
+    const deliveryRoute = 'feedback:' + recordID;
+    const eventRoute = 'feedback:note.created:' + recordID + ':' + agentID;
+    const eventKey = 'note.created';
+    const eventPayload = { ...payload, agent_id: agentID, expected_version: version };
+    return this.transaction(() => {
+      let delivered;
+      try {
+        delivered = this.lookupReceipt(user, deliveryRoute, key, payload);
+      } catch (error) {
+        if (!(error instanceof Fault) || error.code !== 'idempotency_mismatch' || !Object.hasOwn(payload, 'expected_version')) throw error;
+        const {expected_version, ...legacyPayload} = payload;
+        delivered = this.lookupReceipt(user, deliveryRoute, key, legacyPayload);
+      }
+      const event = this.lookupReceipt(user, eventRoute, eventKey, eventPayload);
+      if (event && delivered && event.id !== delivered.id)
+        fail(409, 'idempotency_mismatch', 'This delivery already confirmed a different feedback request.');
+      if (delivered && !event) {
+        const source = this.db.prepare("SELECT json_extract(input,'$.sources[0].version') AS version FROM runs WHERE user_id=? AND id=? AND kind='feedback'").get(user, delivered.id);
+        if (source?.version !== version) fail(409, 'version_conflict', 'This delivery already used a different original version.');
+      }
+      const run = event ?? delivered ?? create();
+      const insert = this.db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)');
+      if (!event) insert.run(user, eventRoute, eventKey, this.receiptHash(eventPayload), json(run));
+      if (!delivered) insert.run(user, deliveryRoute, key, this.receiptHash(payload), json(run));
+      return run;
+    });
+  }
   createUser(email, password, verified = false) {
     email = emailAddress(email); const { salt, hash } = passwordHash(password); const id = randomUUID();
     try { this.db.prepare('INSERT INTO users VALUES(?,?,?,?,?,?)').run(id, email, hash, salt, verified ? 1 : 0, now()); }
@@ -397,11 +425,9 @@ export class Store {
     const row = this.db.prepare('SELECT count(*) AS total, min(captured_at) AS first_captured_at FROM records WHERE user_id=? AND deleted_at IS NULL').get(user);
     return { ...row, as_of: now() };
   }
-  listRecords(user, { limit = 60, cursor = null, q = '', tag = '', match = '', captured_from, captured_before, sort = 'newest', if_revision } = {}, { agent = false, revisionEpoch } = {}) {
+  recordFeedFilter(user, { q = '', tag = '', captured_from, captured_before, sort = 'newest' } = {}, { agent = false } = {}) {
     if (!['newest', 'oldest'].includes(sort)) fail(400, 'invalid_record_order', 'Choose newest or oldest record order.');
-    const direction = sort === 'oldest' ? 'ASC' : 'DESC';
-    const comparison = sort === 'oldest' ? '>' : '<';
-    limit = Math.min(100, Math.max(1, Number(limit) || 60)); q = String(q).slice(0, 500);
+    q = String(q).slice(0, 500);
     const where = ['user_id=?', 'deleted_at IS NULL']; const args = [user];
     if (agent) where.push(this.agentSourcePredicate('records'));
     let tagScope = null;
@@ -431,6 +457,31 @@ export class Store {
     if (captureBounds.captured_from >= captureBounds.captured_before) fail(400, 'invalid_record_date', 'Choose a positive capture range.');
     const responseScope = { tag_scope: tagScope, sort_scope: sort,
       ...(captured_from || captured_before ? { capture_scope: { from: captureBounds.captured_from ?? null, before: captureBounds.captured_before ?? null } } : {}) };
+    return { where, args, q, responseScope };
+  }
+  addRecordFeedQuery(user, filter, match) {
+    const { where, args, q } = filter;
+    if (q && match === 'keywords') {
+      const text = noteFeedTextFilter(this, user, q);
+      where.push(...text.where);
+      args.push(...text.parameters);
+      filter.spelling = text.spelling;
+    } else if (q) {
+      where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR json_extract(meta,'$.transcript.text') LIKE ? ESCAPE '\\')");
+      const literal = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'; args.push(literal, literal, literal);
+    }
+    return filter;
+  }
+  noteResearchRecords(user, scope) {
+    const {where,args} = this.addRecordFeedQuery(user, this.recordFeedFilter(user, scope, {agent:true}), 'keywords');
+    return {sql:`SELECT id,version FROM records WHERE ${where.join(' AND ')}`,args};
+  }
+  listRecords(user, { limit = 60, cursor = null, match = '', sort = 'newest', if_revision, ...scope } = {}, { agent = false, revisionEpoch } = {}) {
+    const filter = this.recordFeedFilter(user, { ...scope, sort }, { agent });
+    const { where, args, q, responseScope } = filter;
+    const direction = sort === 'oldest' ? 'ASC' : 'DESC';
+    const comparison = sort === 'oldest' ? '>' : '<';
+    limit = Math.min(100, Math.max(1, Number(limit) || 60));
     let notesRevision;
     if (revisionEpoch) {
       if (if_revision !== undefined && !/^[a-f0-9]{64}$/u.test(if_revision)) fail(400, 'invalid_notes_revision', 'Use a confirmed Notes revision.');
@@ -438,21 +489,37 @@ export class Store {
       notesRevision = sha(json([revisionEpoch, user, seq, limit, q, match === 'keywords', responseScope]));
       if (!cursor && if_revision === notesRevision) return { unchanged: true, notes_revision: notesRevision, server_time: now(), ...responseScope };
     }
-    if (q && match === 'keywords') {
-      const filter = noteFeedTextFilter(this, user, q);
-      where.push(...filter.where);
-      args.push(...filter.parameters);
-    } else if (q) { where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR json_extract(meta,'$.transcript.text') LIKE ? ESCAPE '\\')"); const match = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'; args.push(match, match, match); }
-    const total = this.db.prepare(`SELECT count(*) AS n FROM records WHERE ${where.join(' AND ')}`).get(...args).n;
+    this.addRecordFeedQuery(user, filter, match);
+    let cursorSQL = '';
+    const cursorArgs = [];
     if (cursor) {
       let position; try { position = parsed(Buffer.from(cursor, 'base64url').toString()); } catch { fail(400, 'invalid_cursor', 'Invalid record cursor.'); }
       if (!Array.isArray(position) || ![2, 3].includes(position.length) ||
           position.some(value => typeof value !== 'string') || (position[2] ?? 'newest') !== sort)
         fail(400, 'invalid_cursor', 'Invalid record cursor for this order.');
-      where.push(`(captured_at ${comparison} ? OR (captured_at = ? AND id ${comparison} ?))`);
-      args.push(position[0], position[0], position[1]);
+      cursorSQL = `(captured_at ${comparison} ? OR (captured_at = ? AND id ${comparison} ?))`;
+      cursorArgs.push(position[0], position[0], position[1]);
     }
-    const rows = this.db.prepare(`SELECT * FROM records WHERE ${where.join(' AND ')} ORDER BY captured_at ${direction},id ${direction} LIMIT ?`).all(...args, limit + 1);
+    let total, rows;
+    if (filter.spelling) {
+      // Count and page the same matched IDs without re-running spelling
+      // comparisons or carrying full note bodies through the temporary table.
+      const found = this.db.prepare(`WITH matched AS MATERIALIZED (
+        SELECT id,captured_at FROM records WHERE ${where.join(' AND ')}
+      ), page AS (
+        SELECT id,captured_at FROM matched ${cursorSQL ? 'WHERE ' + cursorSQL : ''}
+        ORDER BY captured_at ${direction},id ${direction} LIMIT ?
+      )
+      SELECT records.*,counts.n AS match_total FROM (SELECT count(*) AS n FROM matched) counts
+      LEFT JOIN page ON 1 LEFT JOIN records ON records.id=page.id
+      ORDER BY page.captured_at ${direction},page.id ${direction}`).all(...args, ...cursorArgs, limit + 1);
+      total = found[0].match_total;
+      rows = found.flatMap(({match_total,...row}) => row.id ? [row] : []);
+    } else {
+      total = this.db.prepare(`SELECT count(*) AS n FROM records WHERE ${where.join(' AND ')}`).get(...args).n;
+      if (cursorSQL) where.push(cursorSQL);
+      rows = this.db.prepare(`SELECT * FROM records WHERE ${where.join(' AND ')} ORDER BY captured_at ${direction},id ${direction} LIMIT ?`).all(...args, ...cursorArgs, limit + 1);
+    }
     const has = rows.length > limit; const records = rows.slice(0, limit).map(row => this.record(row)); const last = records.at(-1);
     const nextCursor = has ? Buffer.from(json([last.captured_at, last.id, ...(sort === 'oldest' ? [sort] : [])])).toString('base64url') : null;
     return { records, total, next_cursor: nextCursor, server_time: now(), ...responseScope,
@@ -697,7 +764,7 @@ export class Store {
     }
     const citationSources=projectCitationSources({sources:message.sources,input,remotePayload,remoteCalls});
     if (completedNoteEdit(message.text, input, message.sources)) authored.note_edit_proposal = true;
-    return {...authored,...(citationSources !== undefined ? {citation_sources:citationSources} : {}),context_revision:input.context_revision??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
+    return {...authored,...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:{}),...(citationSources !== undefined ? {citation_sources:citationSources} : {}),context_revision:input.context_revision??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
   }
   setMessageReaction(user, id, emoji, actor = 'user') {
     validateID(id); emoji = reactionEmoji(emoji);

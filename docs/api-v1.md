@@ -33,6 +33,29 @@ When `GET /config.capabilities.deepseek_harness` is enabled, new built-in Tormie
 
 `POST /messages` accepts optional `note_research: true` for an explicitly sent Notes Ask AI draft. An API token must also carry `records:read`. The request keeps the conversation ID and exact supplied sources. Note retrieval uses the built-in Agent's owned-library default or the Agent's saved policy. Date scoping, card versions, consent, exclusions and collection review still apply.
 
+When `/config` advertises `capabilities.note_research_scope`, Notes Ask AI can also send `note_research_scope` with `q`, optional `tag`, `captured_from`, `captured_before` and `sort`. For this mode, send the analysis question to Tormie without separate note references, image analysis or a quoted reply. The service applies the same keyword, tag and absolute capture bounds as the Notes feed within the existing Agent grant. The analysis uses the current question and matching notes. Clients check support again before retrying a queued analysis.
+
+For a search spanning multiple Notes pages whose authorized matches fit the
+model context, the service reads the exact saved versions for the analysis.
+The run and the saved reply expose `analysis_coverage` with `matched_records`,
+`inspected_records`, `batches`, and `complete`. Inline citations link the
+passages used in the reply to their saved versions. The same Notes list and
+read grants govern reuse of the answer as conversation context.
+
+When the full text exceeds the context budget, the service reads the matching
+versions in bounded groups and selects exact passages for the question. Its
+coverage includes `excerpted: true` and counts the notes supplying passages in
+`supplied_records`. A scan with an unavailable revision
+records the affected `failed_batches` and reports the reviewed subset.
+One scan can review up to 2,000 records and 64 MiB of saved text. The wire
+budget for each supported model transport is applied before sending excerpts.
+
+An exhaustive empty search has the grounding basis `empty_notes`. When the
+owner approves a public search and usable results arrive, the reply gives
+the empty Notes finding separately from the linked public evidence and uses
+the grounding basis `public_web`. A scoped Notes run makes built-in web
+research available after its authorized search range is confirmed empty.
+
 ## Agent connection setup and external tool reviews
 
 Service and scoped external Agents share the owned connection library. The
@@ -216,7 +239,7 @@ Cleanup starts with the service and runs independently of clients, draining boun
 
 Record shape: `{ "id": "uuid", "user_id": "uuid", "text": "unaltered original", "kind": "text|audio|image|video|file", "created_at": "ISO", "updated_at": "ISO", "captured_at": "ISO", "version": 1, "tags": [], "assets": [], "meta": { "schema_version": 1, "source": "web|ios|cli|mcp|flomo", "source_id": null, "source_hash": "sha256", "timezone": "Asia/Shanghai", "original_html": null }, "deleted_at": null }`.
 
-- `GET /records?limit=60&cursor=opaque&q=...` -> `{ "records": [], "next_cursor": null, "total": 0, "server_time": "ISO", "sort_scope": "newest" }`. Use `sort=newest|oldest` to choose descending or ascending capture time, with IDs ordered in the same direction to break ties. The default is `newest`. Unknown orders return 400. Each page echoes its order in `sort_scope`. Cursors apply to one order and changing order requires a fresh cursor. Existing newest cursors are still accepted. `q` performs bounded server-side text and tag search. Desktop Notes can pass `match=keywords` for normalized word segmentation and conjunctive terms. `captured_from` is inclusive and `captured_before` is exclusive. Both bounds accept valid absolute ISO timestamps. The response echoes supplied bounds in `capture_scope` as normalized `from` and `before` fields. Date, text and tag constraints intersect before pagination.
+- `GET /records?limit=60&cursor=opaque&q=...` -> `{ "records": [], "next_cursor": null, "total": 0, "server_time": "ISO", "sort_scope": "newest" }`. Use `sort=newest|oldest` to choose descending or ascending capture time, with IDs ordered in the same direction to break ties. The default is `newest`. Unknown orders return 400. Each page echoes its order in `sort_scope`. Cursors apply to one order and changing order requires a fresh cursor. Existing newest cursors are still accepted. `q` performs bounded server-side text and tag search. Desktop Notes can pass `match=keywords` for normalized word segmentation and conjunctive terms across text, tags and transcripts. Eligible Latin words allow one edit at lengths four through seven and two edits at lengths eight through 64, including adjacent transpositions. Matching and totals are computed before pagination. `captured_from` is inclusive and `captured_before` is exclusive. Both bounds accept valid absolute ISO timestamps. The response echoes supplied bounds in `capture_scope` as normalized `from` and `before` fields. Date, text and tag constraints intersect before pagination.
 - With `notes_page_revisions`, interactive list reads without `include_replies` return an opaque `notes_revision`. A quiet first-page refresh can send that value as `if_revision` after all loaded pages returned the same revision. An unchanged scope returns HTTP 200 `{unchanged:true,notes_revision,server_time,tag_scope,sort_scope,capture_scope?}`. Retain the existing pages and their cursor. Scope changes, workspace changes and server restarts return the normal page. Continuation requests always read a page.
 - `GET /records/:id` -> `{ "record": { ... }, "versions": [] }`.
 - `GET /records/:id/versions/:version` returns `{record,current:{version,coordinate}}` for one immutable snapshot. It requires `records:read` and an active owned record. API tokens respect Agent source exclusions. A missing version returns `404 source_version_missing`. Older services omit `exact_record_versions` from `/config`.
@@ -249,6 +272,10 @@ Films, people and books use the same tools and source shape. Each typed entry re
 - `GET /messages?conversation_id=uuid&limit=60&cursor=opaque` -> `{ "messages": [{ "id": "uuid", "conversation_id": "uuid", "role": "user|assistant", "text": "...", "sources": [{ "record_id": "uuid", "version": 1, "quote": "snapshot" }], "created_at": "ISO", "status": "complete|pending|failed" }], "next_cursor": null }`. Chronological items within a page; cursor paginates older messages.
   With `capabilities.message_context`, optional `around=message-uuid` locates a bounded page around a message in that owned conversation and echoes `around_message`. It cannot be combined with `cursor`. This restores an old result's context without scanning all conversation history; existing scope and source redaction still apply.
 - `POST /messages`: `{ "id": "optional-uuid", "conversation_id": "optional; primary conversation is default", "text": "...", "sources": [], "request_ai": true }` -> `{ "message": { ... }, "run": { "id": "uuid", "status": "pending|not_requested" } }`. Durable user message is acknowledged before model completion.
+
+On services advertising `reference_day_context`, a cloud AI message with a selected note reference accepts `reference_day: {"date":"YYYY-MM-DD","timezone":"IANA timezone"}`. iOS sets it when the sender enables **Include today's notes** on the referenced draft. It freezes the device-local day when the person sends and retains that day across delivery retries. When both the capture-date and exact-read tools are granted in the current Agent scope, the service reads a bounded set of that day's eligible originals before the first model request. The tool receipts identify the exact date bounds, read versions and available excerpts. Later model requests reuse the saved answer only when the person explicitly quotes it and its evidence is still authorized. Agent Space resolves through the saved conversation binding and current authorization.
+
+When `note_create_review` is advertised, interactive cloud chat clients that implement an editable review can send `note_create_review: true`. The `tormie_create_note` tool submits a draft with up to 16 KiB of UTF-8 text and pauses the run. The tool decision endpoint accepts `{ "approved": true, "confirmation": { "type": "note_create", "text": "exact reviewed wording" } }` or `{ "approved": false }`. The approval commits one owned original and its decision receipt together. The service completes the run without another model request. Exact retries can return the completed receipt after the owner signs in again. A later decision to save different text for that same reviewed proposal receives a conflict.
   Services advertising `continuous_chat` accept `accept_while_replying: true` on new messages. Each message is saved immediately with its own idempotency key. Cloud and Mac replies follow admission order in the same conversation and use that turn's pinned context. Existing requests without the flag retain their admission behavior.
 - `GET /runs/:id` -> `{ "run": { "id": "uuid", "status": "pending|running|complete|failed|cancelled", "error": null, "message_id": null, "metrics": {} } }`.
 - `POST /runs/:id/cancel` stops the owned active attempt. The execution lease must still be current before a partial or final result can be published.
@@ -256,6 +283,7 @@ Films, people and books use the same tools and source shape. Each typed entry re
 
 - `GET /record-activity?ids=uuid,uuid`: interactive sessions only, advertised by `capabilities.record_activity`. Accepts 1–50 owned, non-deleted record IDs and returns at most 100 related runs, active first and recent first within each group. Each activity contains `agent_name`, the public `run`, immutable `{record_id, version}` source pointers and an optional saved assistant `message`. Ordinary records return no activity. This read restores pending/failed states and saved result links; it never dispatches a model or grants additional API-token read scopes.
 - `POST /records/:id/feedback`: intentional request for brief AI expression based on this exact record -> `{ "run": { ... } }`.
+  A capture explicitly saved with feedback can send `trigger: "note.created"` and its saved `expected_version`. Version 1 is the creation default. Redeliveries return the same run for the owned note and selected Agent even when their transport keys differ. Keep each delivery's `Idempotency-Key` and payload stable. A separate manual request or a confirmed retry uses the ordinary feedback contract.
   An optional positive-integer `expected_version` refuses a changed original with 409 before creating a run. The expected version is part of the idempotent payload; replay of an acknowledged request returns its original receipt even if the record later changes. Clients without this field retain their existing behavior.
 - `POST /voice/transcribe`: binary audio with `Content-Type` and `X-Filename`; original audio is retained as an asset. -> `{ "asset": { ... }, "transcript": { "text": "...", "provider": "...", "derived": true } }`; transcript does not replace original media.
 - `POST /agent/run`: `{ "conversation_id": "...", "text": "...", "sources": [] }` -> same durable message/run shape. No arbitrary tool execution, external messages or shell commands.
@@ -278,6 +306,21 @@ A source may include `purpose: reference|attachment`. The server derives `kind`,
 The original record may retain `meta.viewing_copy: { asset_id, source_asset_id, derived: true }`. This is a separately stored, owner-validated viewing copy; it does not replace the original file. The native sender produces a bounded still preview (up to 1200 px, including supported HEIC input) and saves its upload checkpoint before creating the original record. A still viewing copy does not represent every frame of an animated image. Recovery excludes linked viewing copies from unattached uploads.
 
 `POST /messages` / `/agent/run` accept `analyze_images: true` as explicit current-message consent. The default is false. Image understanding requires `agent:run`, `messages:read`, `messages:write` and source `records:read` scopes as before. Only `purpose: attachment` sources with an owned immutable `viewing_asset` are eligible; ordinary note references and historical images are excluded even when combined with new photos. Up to four images, 8 MiB each, are read with integrity checks; no authenticated/private URLs are sent to a provider. Inline model requests are separately bounded to 48 MiB. Only metadata, source pointers and image counts are persisted; image request bytes remain ephemeral. The adapter uses the existing configured DeepSeek Flash model, not an automatic provider/model fallback.
+
+Services advertising `capabilities.card_vision` accept `analyze_card_images: true`
+on an AI send to a card discussion. This separate consent includes photos
+from the exact saved card version. Current message attachments use their own
+consent. The same four-image total applies across the
+card and explicit attachments. A supported saved card image up to 30 MiB can
+use a bounded viewing preview if the provider format or 8 MiB inline limit
+requires one. The saved original remains unchanged. Card discussions also send
+the selected version's capture time. Services advertising
+`capabilities.card_text_layers` accept `include_card_text_layers: true` to send
+the other saved text layer alongside the selected caption or transcript. A
+later send that selects only one layer excludes the other layer and any
+earlier content that depends on it from the model context.
+When the full quoted text does not fit the model budget, the source is marked
+truncated.
 
 Raw originals with no caption or transcript can be sent without an AI run. Audio transcription remains an explicit `/voice/transcribe` action. Its result is a derived, unreviewed source body alongside preserved original audio; it never silently replaces typed message text. A captionless voice message receives a generated context carrier referring to that derived snapshot, not a fabricated human-authored message in storage. Native sends freeze original-creation and message request bodies before their first request so retries survive lost acknowledgements without duplicate records/messages or repeated transcription.
 

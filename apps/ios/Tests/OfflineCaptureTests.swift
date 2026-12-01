@@ -77,6 +77,184 @@ extension WorkspaceDisk {
     check(try await eventually { !store.syncing && store.pending.isEmpty && store.records.contains { $0.text == "Synthetic second note during upload" } },
       "Both queued notes drain once the connection responds")
 
+    let editCache = WorkspaceCache(root: root.appendingPathComponent("offline-edit"))
+    let editing = makeStore("offline-edit", disk: WorkspaceDisk(cache: editCache))
+    editing.recordDraft = "Synthetic offline edit original"
+    check(await editing.saveRecord(), "PRODUCT-01 original saves while record delivery is unavailable")
+    let editID = editing.pending[0].id
+    let original = editing.pending[0].localRecord
+    check(try await eventually {
+      (try await control("status")["attempts"] as? [String])?.contains(original.text) == true && !editing.syncing
+    }, "PRODUCT-01 records a transport failure against the original frozen request")
+    check(!(await editing.edit(record: original, text: String(repeating: "过", count: 350_000))),
+      "PRODUCT-01 rejects an offline edit that the service can never accept")
+    check(!(await editing.edit(record: original, text: String(repeating: "\u{0001}", count: 720_000))),
+      "PRODUCT-01 rejects an encoded edit that exceeds the request limit")
+    let excessiveTags = (1...201).map { "#EvalTag\($0)" }.joined(separator: " ")
+    check(!(await editing.edit(record: original, text: excessiveTags)), "PRODUCT-01 rejects more than 200 tags offline")
+    check(await editing.edit(record: original, text: "Synthetic offline edit first revision"),
+      "PRODUCT-01 edits the locally saved record without a successful network request")
+    if let firstEdit = editing.pending.first?.localRecord {
+      check(firstEdit.text == "Synthetic offline edit first revision", "PRODUCT-01 shows edited words on the local card")
+      check(await editing.edit(record: firstEdit, text: "Synthetic offline edit final revision"),
+        "PRODUCT-01 accepts a second durable local revision")
+      check(!(await editing.edit(record: original, text: "Stale offline editor")),
+        "PRODUCT-01 a stale local editor cannot overwrite a newer revision")
+    }
+    editing.pause()
+    await Task.yield()
+    check(try await eventually { !editing.syncing }, "PRODUCT-01 the closed client has no outstanding network work")
+    editing.session = nil
+    let reopenedEditing = makeStore("offline-edit", disk: WorkspaceDisk(cache: editCache))
+    reopenedEditing.state = try await WorkspaceDisk(cache: editCache).load(identity: owner)
+    check(reopenedEditing.pending.first?.localRecord.text == "Synthetic offline edit final revision",
+      "PRODUCT-01 a freshly loaded workspace shows the last locally saved edit")
+    _ = try await control("release-offline-edit")
+    await reopenedEditing.flush()
+    check(!reopenedEditing.pending.isEmpty, "PRODUCT-01 a lost edit acknowledgement keeps the delivery queued")
+    await reopenedEditing.flush()
+    check(reopenedEditing.pending.isEmpty, "PRODUCT-01 reconnecting drains the locally edited capture")
+    let revisions = try? await reopenedEditing.client?.record(editID.uuidString.lowercased())
+    check(revisions?.record.version == 3 && revisions?.record.text == "Synthetic offline edit final revision"
+      && revisions?.versions?.map(\.text) == [original.text, "Synthetic offline edit first revision", "Synthetic offline edit final revision"],
+      "PRODUCT-01 an independent record read sees one ID with the original and both revisions")
+    reopenedEditing.pause()
+
+    let conflict = makeStore("offline-edit-conflict")
+    conflict.syncing = true
+    conflict.recordDraft = "Synthetic original for cross-device conflict"
+    check(await conflict.saveRecord(), "PRODUCT-01 saves an original before the conflict fixture runs")
+    let waiting = conflict.pending[0]
+    let editBase = waiting.localRecord
+    check(await conflict.edit(record: editBase, text: "Synthetic offline conflict edit"),
+      "PRODUCT-01 journals the upcoming conflicting local edit")
+    let peer = conflict.client!
+    var peerCapture = waiting
+    peerCapture.route = .records
+    let frozenCreate = try peer.captureBody(peerCapture)
+    conflict.state?.pending.items[0].route = .records
+    conflict.state?.pending.items[0].frozenBody = frozenCreate
+    let created = try await peer.create(peerCapture, frozenBody: frozenCreate).record
+    let changed = try await peer.edit(created, text: "Synthetic edit saved first on another device").record
+    conflict.syncing = false
+    await conflict.flush()
+    if let local = conflict.pending.first?.localRecord {
+      check(conflict.pendingTextEditNeedsComparison(local), "PRODUCT-01 detects a concurrent edit without replacing the peer version")
+      let unchanged = try await peer.record(local.id)
+      check(unchanged.record == changed, "PRODUCT-01 the service retains the other device’s newer version until review")
+      check(await conflict.rebasePendingText(local, after: changed, text: local.text, sessionID: conflict.writingSessionID),
+        "PRODUCT-01 only an explicit comparison requeues the offline revision against the newer version")
+      check(try await eventually { conflict.pending.isEmpty }, "PRODUCT-01 a reviewed revision completes automatically")
+      let merged = try await peer.record(local.id)
+      check(merged.versions?.map(\.text) == [editBase.text, changed.text, local.text],
+        "PRODUCT-01 the explicit comparison preserves both devices’ revisions")
+    } else {
+      check(false, "PRODUCT-01 keeps the conflicted edit on the device")
+    }
+    conflict.pause()
+
+    for (needsCaption, clearsCaption) in [(false, false), (true, false), (true, true)] {
+      let photoStore = makeStore(clearsCaption ? "photo-conflict-caption" : needsCaption ? "photo-conflict-last" : "photo-conflict-chain")
+      let stamp = "2026-11-30T00:00:00Z"
+      let originalCount = clearsCaption ? 1 : needsCaption ? 2 : 4
+      let originals = (0..<originalCount).map { index in
+        let filename = "synthetic-photo-\(index).png"
+        let digest = String(repeating: index == 3 ? "0" : String(index), count: 64)
+        let asset = ServiceAsset(id: UUID().uuidString.lowercased(), sha256: digest, filename: filename,
+          mimeType: "image/png", sizeBytes: 12, url: nil)
+        return ChatMediaDraft(owner: owner, filename: filename, fileExtension: "png", mime: "image/png",
+          size: 12, sha256: digest, createdAt: stamp, timezone: "UTC", asset: asset)
+      }
+      let originalCaption = clearsCaption ? "Synthetic current caption" : ""
+      var photoCapture = QueuedCapture(text: originalCaption, createdAt: stamp, kind: "image", asset: originals[0].asset, route: .records)
+      photoCapture.recordOriginals = originals
+      let photoClient = photoStore.client!
+      let frozenPhoto = try photoClient.captureBody(photoCapture)
+      photoCapture.frozenBody = frozenPhoto
+      let createdPhoto = try await photoClient.create(photoCapture, frozenBody: frozenPhoto).record
+      photoStore.state?.pending.enqueue(photoCapture)
+      photoStore.syncing = true
+      let firstCaption = needsCaption ? "" : "Synthetic first offline photo revision"
+      let lastCaption = needsCaption ? "Synthetic caption replaces the last photo" : "Synthetic second offline photo revision"
+      let localRemovals: Set<String> = clearsCaption ? [] : [originals[0].previewAsset.id]
+      check(await photoStore.edit(record: photoCapture.localRecord, text: firstCaption, removingImages: localRemovals),
+        "PRODUCT-03 a saved photo card can become photo-only or remove a specific local original")
+      if !needsCaption, let local = photoStore.pending.first?.localRecord {
+        check(local.assets?.contains(where: { $0.id == originals[3].previewAsset.id }) == true,
+          "PRODUCT-03 removing one photo leaves a different original with matching bytes")
+        check(await photoStore.edit(record: local, text: lastCaption, removingImages: [originals[1].previewAsset.id]),
+          "PRODUCT-03 journals a second exact removal against the remaining photos")
+      }
+      let peerPhoto = try await photoClient.edit(createdPhoto, text: originalCaption,
+        removingImages: [originals[clearsCaption ? 0 : 1].asset!.id]).record
+      photoStore.syncing = false
+      await photoStore.flush()
+      guard let local = photoStore.pending.first?.localRecord else {
+        check(false, "PRODUCT-03 keeps the conflicting photo edit local until review")
+        continue
+      }
+      let photoDelivery = photoStore.deliveryFailures[photoCapture.id] ?? photoStore.syncDeliveryIssue ?? "no error"
+      check(photoStore.pendingTextEditNeedsComparison(local), "PRODUCT-03 requires explicit review after a peer removal (\(photoDelivery))")
+      if needsCaption {
+        check(!(await photoStore.rebasePendingText(local, after: peerPhoto, text: "", sessionID: photoStore.writingSessionID)),
+          "PRODUCT-03 refuses to remove a peer version's last attachment without any text")
+        check(photoStore.pendingTextEditNeedsComparison(local), "PRODUCT-03 keeps an invalid comparison editable")
+      }
+      photoStore.syncing = true
+      check(await photoStore.rebasePendingText(local, after: peerPhoto, text: lastCaption, sessionID: photoStore.writingSessionID),
+        "PRODUCT-03 explicitly replays the photo edits against the compared attachment set")
+      let expected = needsCaption ? [] : Array(originals.dropFirst(2)).compactMap { $0.asset?.id }
+      if let reviewed = photoStore.pending.first?.localRecord {
+        check(reviewed.assets?.map(\.id) == expected, "PRODUCT-03 pending comparison shows only attachments that survive the peer and local changes")
+        if needsCaption {
+          check(!(await photoStore.edit(record: reviewed, text: "")),
+            "PRODUCT-03 rejects clearing the caption while the compared card has no remaining photos")
+        }
+      } else { check(false, "PRODUCT-03 retains the reviewed photo edit until it syncs") }
+      photoStore.syncing = false
+      await photoStore.flush()
+      check(try await eventually { photoStore.pending.isEmpty }, "PRODUCT-03 an already removed photo does not stall the outbox")
+      let result = try await photoClient.record(createdPhoto.id)
+      check(result.versions?.first?.assets?.map(\.id) == originals.compactMap { $0.asset?.id },
+        "PRODUCT-03 the first version retains every original image")
+      let history = [originalCaption, originalCaption] + (needsCaption ? [lastCaption] : [firstCaption, lastCaption])
+      check(result.versions?.map(\.text) == history, "PRODUCT-03 comparison preserves every valid intermediate local caption")
+      check(result.record.version == history.count && result.record.text == lastCaption && result.record.assets?.map(\.id) == expected,
+        "PRODUCT-03 an explicit comparison preserves the peer version and leaves exactly the selected remaining originals")
+      photoStore.pause()
+    }
+
+    let handoffCache = WorkspaceCache(root: root.appendingPathComponent("offline-edit-handoff"))
+    let editingThroughReconnect = makeStore("offline-edit-handoff", disk: WorkspaceDisk(cache: handoffCache))
+    editingThroughReconnect.syncing = true
+    editingThroughReconnect.recordDraft = "Synthetic original opened before reconnect"
+    check(await editingThroughReconnect.saveRecord(), "PRODUCT-01 opens a locally saved original")
+    var pinnedEditor = editingThroughReconnect.pending[0].localRecord
+    pinnedEditor.capturedAt = pinnedEditor.capturedAt.replacingOccurrences(of: "Z", with: ".000Z")
+    editingThroughReconnect.syncing = false
+    await editingThroughReconnect.flush()
+    check(editingThroughReconnect.pending.isEmpty, "PRODUCT-01 can acknowledge the original with its editor open")
+    let handoffText = "Synthetic draft saved after reconnect"
+    check(await editingThroughReconnect.edit(record: pinnedEditor, text: handoffText),
+      "PRODUCT-01 the open editor keeps its draft through create acknowledgement and time normalization")
+    editingThroughReconnect.pause()
+    await Task.yield()
+    check(try await eventually { !editingThroughReconnect.syncing }, "PRODUCT-01 the handed-off edit stays queued when PATCH cannot connect")
+    editingThroughReconnect.session = nil
+    let handoffDisk = WorkspaceDisk(cache: handoffCache)
+    let restoredHandoff = makeStore("offline-edit-handoff", disk: handoffDisk)
+    restoredHandoff.state = try await handoffDisk.load(identity: owner)
+    check(restoredHandoff.pending.first?.localRecord.text == handoffText,
+      "PRODUCT-01 a second outage and relaunch preserve the editor draft after create acknowledgement")
+    _ = try await control("release-offline-handoff")
+    await restoredHandoff.flush()
+    check(restoredHandoff.pending.isEmpty && restoredHandoff.records.first?.version == 2,
+      "PRODUCT-01 a resumed handoff creates the next revision")
+    let handoffAttempts = try await control("status")["capture_routes"] as! [[String: String]]
+    check(handoffAttempts.filter { $0["id"] == pinnedEditor.id }.count == 1,
+      "PRODUCT-01 replaying the handed-off edit never resubmits original creation")
+    restoredHandoff.pause()
+
     let slowDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("slow")))
     let slow = makeStore("slow", disk: slowDisk)
     let ready = AsyncStream<Void>.makeStream(), release = DispatchSemaphore(value: 0)
