@@ -5,9 +5,15 @@ const clock=value=>{const seconds=Math.max(0,Math.floor(value||0));return Math.f
 const owner=value=>JSON.stringify(value||null);
 let activeAudio=null;
 const audioAssets=record=>[...new Map((record.assets||[]).filter(asset=>asset&&typeof asset==='object'&&/^(audio|video)\//.test(String(asset.mime_type||asset.mimeType||''))).map(asset=>[asset.id,asset])).values()];
-export function voiceRecordMarkup(record){
+export function voiceRecordMarkup(record,{matchLocalOriginals=false}={}){
  const transcript=record.meta?.text_layer!=='derived_transcript'&&!record.derivedTranscript&&typeof record.meta?.transcript?.text==='string'?record.meta.transcript.text:'';
- return (transcript?'<section class="voice-transcript" aria-label="Derived transcript"><span class="voice-layer">Derived transcript</span><div>'+esc(transcript)+'</div></section>':'')+audioAssets(record).map(asset=>'<div data-voice-slot="'+esc(record.id+'/'+asset.id)+'" data-voice-record="'+esc(record.id)+'" data-voice-asset="'+esc(asset.id)+'"></div>').join('');
+ const slots=new Map();
+ for(const asset of audioAssets(record)){
+  // The service deduplicates originals by hash and filename within the account.
+  const key=matchLocalOriginals&&asset.sha256&&asset.filename?JSON.stringify([asset.sha256,asset.filename]):asset.id;
+  if(!slots.has(key))slots.set(key,asset);
+ }
+ return (transcript?'<section class="voice-transcript" aria-label="Derived transcript"><span class="voice-layer">Derived transcript</span><div>'+esc(transcript)+'</div></section>':'')+[...slots].map(([key,asset])=>'<div data-voice-slot="'+esc(record.id+'/'+key)+'" data-voice-record="'+esc(record.id)+'" data-voice-asset="'+esc(asset.id)+'"></div>').join('');
 }
 export function voiceStateLabel(job){return ({queued:'Transcription queued',processing:'Transcribing…',complete:'',failed:'Transcription did not finish.',needs_review:'Transcript needs review. Saved words retained.'})[job?.status]||'';}
 
@@ -74,7 +80,7 @@ export function createVoicePlayer({asset,request,loadAudio,audio=document.create
  if(observer)observer.observe(element);else{visible=true;void loadWave();}
  const visibility=()=>{if(document.hidden){cancelAnimationFrame(frame);frame=null;clearTimeout(timer);timer=null;}else if(visible){if(!waveform)void loadWave();animate();}};document.addEventListener('visibilitychange',visibility);
  update();
- return {element,audio,update,enableWaveform(){if(waveformEnabled)return;waveformEnabled=true;slider.hidden=false;audio.hidden=true;if(visible&&!document.hidden&&!waveform)void loadWave();},dispose(){if(disposed)return;disposed=true;requestController.abort();observer?.disconnect();resize.disconnect();theme.disconnect();clearTimeout(timer);cancelAnimationFrame(frame);audio.pause();if(audio.src?.startsWith('blob:'))URL.revokeObjectURL(audio.src);audio.removeAttribute('src');document.removeEventListener('visibilitychange',visibility);},fallback(){fallback();},setDuration(value){if(!Number.isFinite(value)||value<=0)return;duration=value;rangeEnd=value;update();}};
+ return {element,audio,update,setAsset(value){asset=value;},enableWaveform(){if(waveformEnabled)return;waveformEnabled=true;slider.hidden=false;audio.hidden=true;if(visible&&!document.hidden&&!waveform)void loadWave();},dispose(){if(disposed)return;disposed=true;requestController.abort();observer?.disconnect();resize.disconnect();theme.disconnect();clearTimeout(timer);cancelAnimationFrame(frame);audio.pause();if(audio.src?.startsWith('blob:'))URL.revokeObjectURL(audio.src);audio.removeAttribute('src');document.removeEventListener('visibilitychange',visibility);},fallback(){fallback();},setDuration(value){if(!Number.isFinite(value)||value<=0)return;duration=value;rangeEnd=value;update();}};
 }
 
 export function createVoiceRecords({request,getIdentity,capabilities=()=>({}),loadAudio,onRecord=()=>{},drafts,onError=()=>{}}){
@@ -143,9 +149,19 @@ export function createVoiceRecords({request,getIdentity,capabilities=()=>({}),lo
   for(const slot of root.querySelectorAll('[data-voice-slot]')){
    let record=records.find(item=>item.id===slot.dataset.voiceRecord);const asset=record&&audioAssets(record).find(item=>item.id===slot.dataset.voiceAsset);if(!asset)continue;
    const key=slot.dataset.voiceSlot;active.add(key);let entry=entries.get(key);
-   if(!entry){const player=createVoicePlayer({asset,request:cachedRequest,waveformEnabled:values.voice_waveforms===true,durationHint:record.meta?.audio_duration_seconds||asset.duration_seconds,loadAudio:()=>loadAudio(asset,record),isCurrent:()=>current(bound)});entry={player,record,busy:false,key:null};entries.set(key,entry);}
+   if(!entry){
+    entry={record,asset,busy:false,key:null,localAudio:asset.localAudio};
+    entry.player=createVoicePlayer({asset,request:cachedRequest,
+     waveformEnabled:!entry.localAudio&&values.voice_waveforms===true,
+     durationHint:record.meta?.audio_duration_seconds||asset.duration_seconds,
+     loadAudio:()=>entry.localAudio?URL.createObjectURL(entry.localAudio):loadAudio(entry.asset,entry.record),
+     isCurrent:()=>current(bound)});
+    entries.set(key,entry);
+   }
    if(entry.record?.version>record.version)record=entry.record;
-   entry.record=record;if(slot.firstChild!==entry.player.element)slot.replaceChildren(entry.player.element);
+   entry.record=record;entry.asset=asset;entry.localAudio=asset.localAudio;entry.player.setAsset(asset);
+   if(slot.firstChild!==entry.player.element)slot.replaceChildren(entry.player.element);
+   if(asset.localAudio){entry.player.update();continue;}
    let options=entry.player.element.querySelector('.voice-options');
    if(!options){options=document.createElement('details');options.className='voice-options';options.innerHTML='<summary role="button" aria-expanded="false" aria-label="Audio options" title="Audio options">⋯</summary><div class="voice-options-actions"></div>';options.addEventListener('toggle',()=>options.querySelector('summary').setAttribute('aria-expanded',String(options.open)));options.addEventListener('keydown',event=>{if(event.key==='Escape'&&options.open){event.preventDefault();event.stopPropagation();options.open=false;options.querySelector('summary').focus();}});entry.player.element.querySelector('.voice-controls').append(options);}
    entry.options=options;

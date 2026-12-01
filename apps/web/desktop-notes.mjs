@@ -175,9 +175,10 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
 export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>null,host,onDiscuss=()=>{},onAskAI=()=>{},onReference=onDiscuss,onOriginal=()=>{},onDismissSearch=()=>false,onRelated=()=>{},onShare=()=>{},onLibrary=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onTagScope=()=>{},onError=()=>{}}){
  const owner=identityKey(workspaceIdentity(host.getIdentity())),identity=()=>identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,composing=false,pendingRender=false,pins={},searchTimer,workSerial=0,workFlight=false,localRecords=new Map(),work=[];
  const current=()=>!disposed&&identity()===owner;
+ const mac=host.source==='macos';
  searchRoot.innerHTML=`
   <div class="desktop-search-field">
-   ${icon('search',16)}<input type="search" aria-label="Search Notes" aria-keyshortcuts="Meta+K Control+K" maxlength="500" placeholder="⌘K" title="Search Notes (⌘K)">
+   ${icon('search',16)}<input type="search" aria-label="Search Notes" aria-keyshortcuts="Meta+K Control+K" maxlength="500" placeholder="${mac?'Search':'⌘K'}" title="Search Notes (⌘K)">
    <button type="button" data-clear-search aria-label="Clear search" title="Clear search" hidden>${icon('close',14)}</button>
   </div>`;
  root.innerHTML=`<section class="desktop-notes-content">
@@ -193,7 +194,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  </section>`;
  const heading=titleRoot||document.createElement('div'),panelID='note-filters-'+crypto.randomUUID();
  heading.classList.add('desktop-note-heading');
- heading.innerHTML=`<h1><button type="button" class="desktop-feed-title" data-note-filter-toggle aria-label="Tormie, filter notes" aria-haspopup="dialog" aria-controls="${panelID}" aria-describedby="${panelID}-scope" aria-expanded="false"><span class="wordmark">Tormie</span>${icon('down',14)}</button></h1><span id="${panelID}-scope" class="desktop-filter-status" data-note-filter-status hidden></span>
+ heading.innerHTML=`<h1><button type="button" class="desktop-feed-title" data-note-filter-toggle aria-label="${mac?'Notes, filter notes':'Tormie, filter notes'}" aria-haspopup="dialog" aria-controls="${panelID}" aria-describedby="${panelID}-scope" aria-expanded="false"><span class="wordmark">${mac?'Notes':'Tormie'}</span>${icon('down',14)}</button></h1><span id="${panelID}-scope" class="desktop-filter-status" data-note-filter-status hidden></span>
   <section id="${panelID}" class="desktop-note-filters" popover="manual" role="dialog" aria-label="Filter notes" hidden>
    <button type="button" class="desktop-all-notes" data-all-notes>All notes<span data-all-check aria-hidden="true">${icon('check',14)}</span></button>
    <div class="desktop-note-scope"><span data-note-scope role="status"></span><button data-clear-scope type="button" hidden>Clear tag filter</button></div>
@@ -207,7 +208,6 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  if(!titleRoot)root.prepend(heading);
  const scroller=root.querySelector('[data-desktop-feed]'),list=root.querySelector('.records-list'),continuation=root.querySelector('[data-continuation]'),clear=heading.querySelector('[data-clear-scope]'),scopeLabel=heading.querySelector('[data-note-scope]');
  const search=searchRoot.querySelector('input'),searchClear=searchRoot.querySelector('[data-clear-search]');
- const mac=host.source==='macos';
  let searchOpener;
  searchRoot.querySelector('.desktop-search-field').onclick=event=>{if(!event.target.closest('button'))search.focus({preventScroll:true});};
  if(mac){
@@ -307,6 +307,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  let draftLookup=null,recoveryOpen=null,draftMarkup='';
  const positions=new Map();
  let outboxRecords=new Map(),newNoteID=null,viewNewNoteID=null,newCapture=null;
+ const checkingSync=new Set();
  const saveStatus=root.querySelector('[data-note-saved-status]');
  const viewNewNote=root.querySelector('[data-view-new-note]');
  let renderedScope=null,searchOrigin=null,loadingTimer,showInitialLoading=false;
@@ -407,12 +408,14 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   if(!photos.length)return mediaMarkup(note);
   const visibleCount=Math.min(photoLimit,photos.length);
   const columns=visibleCount===1?1:visibleCount===2||visibleCount===4?2:3;
+  let portrait=false;
   const tiles=photos.slice(0,photoLimit).map(({asset,key},index)=>{
    const original=host.assetURL(asset,note),filename=asset.filename||'Original image';
    const preview=photoPreview(host,asset,original,columns===1?960:480);
    const source=preview||original,recovery=thumbnailRecovery.get(source);
+   if(mac&&photos.length===1)portrait=recovery?.portrait===true;
    const responsive=preview&&columns===1&&!recovery?.src
-    ?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${esc(preview)} 960w" sizes="(max-width: 540px) 80vw, 460px"`:'';
+    ?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${esc(preview)} 960w" sizes="${mac?'(max-width: 760px) 92vw, 650px':'(max-width: 540px) 80vw, 460px'}"`:'';
    const remaining=index===visibleCount-1?photos.length-visibleCount:0;
    const label=remaining?`Open photo ${index+1} of ${photos.length}, ${remaining} more photos`
     :photos.length===1?`Open photo: ${filename}`:`Open photo ${index+1} of ${photos.length}: ${filename}`;
@@ -425,7 +428,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
     ${remaining?`<span class="desktop-photo-more" aria-hidden="true">+${remaining}</span>`:''}
    </button>`;
   }).join('');
-  return `<div class="desktop-note-photos" data-photo-columns="${columns}" role="group" aria-label="${photos.length===1?'Note photo':photos.length+' note photos'}">${tiles}</div>`+
+  return `<div class="desktop-note-photos" data-photo-columns="${columns}" ${portrait?'data-photo-portrait':''} role="group" aria-label="${photos.length===1?'Note photo':photos.length+' note photos'}">${tiles}</div>`+
    mediaMarkup({...note,assets:note.assets.filter(asset=>!String(asset.mime_type||'').startsWith('image/'))});
  }
  list.addEventListener('error',event=>{
@@ -454,7 +457,9 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   if(!tile||!current())return;
   const source=photo.dataset.photoSrc,previous=thumbnailRecovery.get(source);
   if(thumbnailRecovery.size>=256&&!previous)thumbnailRecovery.delete(thumbnailRecovery.keys().next().value);
-  thumbnailRecovery.set(source,{...previous,ready:true,unavailable:false});
+  const portrait=photo.naturalHeight>photo.naturalWidth;
+  thumbnailRecovery.set(source,{...previous,ready:true,unavailable:false,portrait});
+  if(mac)tile.closest('[data-photo-columns="1"]')?.toggleAttribute('data-photo-portrait',portrait);
   tile.dataset.photoState='ready';
   tile.removeAttribute('aria-describedby');
  },true);
@@ -475,7 +480,19 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    ? `<a class="desktop-record-place" href="${esc(place.url)}" target="_blank" rel="noopener noreferrer">${label}</a>`
    : `<span class="desktop-record-place">${label}</span>`;
  }
- function workMarkup(note){return work.filter(item=>item.record_id===note.id).map(item=>`<section class="record-work" aria-label="Agent work on this note"><button type="button" data-desktop-work="${esc(item.run_id)}"><small>${esc(item.agent_name||item.agent_id||'Tormie')} · ${esc(item.status==='complete'?'Completed':item.status)} · v${Number(item.version)}${item.scope==='local'?' · On this Mac':''}</small>${item.text?'<p>'+esc(workPreview(item))+'</p>':''}<span>${item.status==='complete'?'Read result':'Inspect work'}</span></button></section>`).join('');}
+ function workMarkup(note){
+  return work.filter(item=>item.record_id===note.id).map(item=>{
+   const name=esc(item.agent_name||item.agent_id||'Tormie'),finished=item.status==='complete',
+    status=esc(finished?'Completed':item.status),version=Number(item.version),
+    label=finished?'Read result':'Inspect work',preview=item.text?'<p>'+esc(workPreview(item))+'</p>':'';
+   if(mac){
+    const versionLabel=Number.isSafeInteger(version)&&version>0?'v'+version:'';
+    const metadata=[label,versionLabel,item.scope==='local'?'On this Mac':''].filter(Boolean).join(' · ');
+    return `<section class="record-work" aria-label="Agent work on this note"><button type="button" data-desktop-work="${esc(item.run_id)}" title="${metadata}"><span class="sr-only">${label}</span><small><strong>${name}</strong>${!finished?' · '+status:''}${versionLabel&&version!==Number(note.version)?' · '+versionLabel:''}</small>${preview}<span class="record-work-arrow">${icon('right',14)}</span></button></section>`;
+   }
+   return `<section class="record-work" aria-label="Agent work on this note"><button type="button" data-desktop-work="${esc(item.run_id)}"><small>${name} · ${status} · v${version}${item.scope==='local'?' · On this Mac':''}</small>${preview}<span>${label}</span></button></section>`;
+  }).join('');
+ }
  function libraryMarkup(note){
   if(host.capabilities?.()?.shared_library!==true||note.pendingSync)return '';
   const receipt=libraryReceipts.get(note.id);
@@ -578,14 +595,17 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
 
  function noteMarkup(note,editing,hasDraft){
   const stamp=note.captured_at||note.created_at,id=esc(note.id),outbox=note.version===0;
-  const syncLabel=note.pendingFailure?'Saved on this device · sync needs attention':'Saved on this device · syncing';
-  const badges=(pins[note.id]?'<span class="record-pinned">Pinned</span>':'')+
+  const syncLabel=note.pendingFailure?'Sync needs attention':'On this device';
+  const badges=(pins[note.id]?(mac?'<span class="record-pinned" role="img" aria-label="Pinned" title="Pinned">'+icon('pin',13)+'</span>':'<span class="record-pinned">Pinned</span>'):'')+
    (note.pendingSync?'<span class="record-sync">'+esc(syncLabel)+'</span>':'')+placeMarkup(note);
   const actions=outbox?'':desktopInsightButton(note.id)+desktopShareButton(note.id)+
    `<button type="button" class="icon-button" data-desktop-menu="${id}" data-card-menu="${id}" aria-label="Note actions" title="Note actions">${icon('more',16)}</button>`;
   const pendingMedia=note.pendingAttachments?`<p>${note.pendingAttachments} ${note.pendingAttachments===1?'attachment':'attachments'} saved on this device</p>`:'';
+  const media=editing?'':`<div class="record-media">${readingMediaMarkup(note)}</div>`;
+  const photoFirst=mac&&!editing&&note.assets?.some(asset=>String(asset.mime_type||'').startsWith('image/'));
+  const writing=editing?'':`${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
   const content=editing?inline.markup(note.id)+`<div class="record-media desktop-edit-originals" aria-label="Saved attachments">${mediaMarkup(note,true)}</div>`:
-   `<div class="record-body note-markdown">${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${pendingMedia}${voiceRecordMarkup(note)}<div class="record-media">${readingMediaMarkup(note)}</div></div>
+   `<div class="record-body note-markdown">${photoFirst?media+'<div class="mac-note-copy">'+writing+'</div>':writing+media}</div>
     ${hasDraft?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">Resume edit</button>':''}${libraryMarkup(note)}${workMarkup(note)}`;
   const canSwipe = !editing && !note.pendingSync && Number.isSafeInteger(note.version) && note.version > 0
    && host.capabilities?.()?.focused_card_discussions === true;
@@ -626,7 +646,10 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   for(const note of host.pendingRecords?.()||[])localRecords.set(note.id,note);for(const note of state.records)localRecords.delete(note.id);
   inline.beforeRender();
   const local=new Map([...localRecords,...outboxRecords]);
-  for(const saved of state.records)local.delete(saved.id);
+  for(const saved of state.records){
+   local.delete(saved.id);
+   outboxRecords.delete(saved.id);
+  }
   const showPending=isUnfilteredDesktopScope(state)&&(state.sort==='newest'||state.pages&&!state.hasMore);
   const pending=showPending?[...local.values()]:[];
   const records=[...pending,...state.records].sort((a,b)=>
@@ -639,7 +662,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    :'<p class="no-records">'+esc(emptyTag||(!isUnfilteredDesktopScope(state)?'No matching notes.':'A place for your first note.'))+'</p>';
   reconcileVoiceDOM(list,records.map(note=>noteMarkup(note,editing(note.id),drafts.has(note.id))).join('')||emptyMarkup);
   renderDrafts(drafts);
-  voices.sync(list,state.records);inline.attach();
+  voices.sync(list,records);inline.attach();
   if(showAtTop)scroller.scrollTop=0;
   else restoreReadingPosition(restore);
   updateSearchContext(state);
@@ -938,6 +961,22 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   }
   await feed.refresh({background:true,afterCurrent:true});
  }
+ async function confirmDeviceAudio(note){
+  if(checkingSync.has(note.id))return;
+  checkingSync.add(note.id);
+  const stillPending=()=>current()&&outboxRecords.get(note.id)===note;
+  try{
+   const {record}=await host.request('/records/'+encodeURIComponent(note.id));
+   if(stillPending()&&record?.id===note.id&&Number.isInteger(record.version)&&record.version>0)await saved(record);
+  }catch(error){
+   if(stillPending()&&[404,410].includes(error.status)){
+    outboxRecords.delete(note.id);
+    localRecords.delete(note.id);
+    if(newCapture?.id===note.id){newCapture=null;newNoteID=null;viewNewNoteID=null;}
+    render();
+   }
+  }finally{checkingSync.delete(note.id);}
+ }
  const ready=Promise.all([
   feed.open(),
   (async()=>{
@@ -960,9 +999,18 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   pending(records){
    if(!current())return;
    const next=new Map(records.map(note=>[note.id,note]));
+   // Keep playback attached while resolving a save drained by another window.
+   const confirming=[];
+   for(const [id,note] of new Map([...localRecords,...outboxRecords])){
+    if(!next.has(id)&&!feed.record(id)&&note.assets?.some(asset=>asset.localAudio)){
+     next.set(id,note);
+     confirming.push(note);
+    }
+   }
    for(const [id,note] of localRecords)if(note.version===0&&(!next.has(id)||next.get(id).pendingFailure))localRecords.delete(id);
    outboxRecords=next;
    render();
+   for(const note of confirming)void confirmDeviceAudio(note);
   },
   refreshWork,remove(id){
    localRecords.delete(id);outboxRecords.delete(id);
