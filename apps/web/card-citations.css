@@ -15,3 +15,121 @@
 .card-citation-open:focus-visible{outline:2px solid #4e6d5b;outline-offset:3px;border-radius:2px}
 @keyframes card-citation-arrive{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){.card-citation-preview{animation:none}}
+
+button.source-preview-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 27px;
+  margin-block-start: 5px;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #375a4b;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.source-preview-trigger:is(:hover,[aria-expanded=true]) { background: #dce7df; }
+.source-preview-trigger:focus-visible,.source-preview-panel :is(button,a):focus-visible {
+  outline: 2px solid #4e6d5b;
+  outline-offset: 2px;
+}
+.source-preview-panel {
+  position: fixed;
+  inset: auto;
+  z-index: 10050;
+  box-sizing: border-box;
+  width: 408px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #dce4dc;
+  border-radius: 16px;
+  background: #fff;
+  color: #252a28;
+  box-shadow: 0 12px 36px #25372b29,0 2px 8px #25372b0d;
+  font: 14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  text-align: start;
+  animation: card-citation-arrive 130ms ease-out;
+}
+.source-preview-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 12px 7px 16px;
+  border-bottom: 1px solid #e8ede8;
+}
+.source-preview-title { margin: 0; font: inherit; font-size: 14px; font-weight: 650; }
+.source-preview-dismiss,.source-preview-open,.source-preview-file {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #375a4b;
+  font: inherit;
+  cursor: pointer;
+}
+.source-preview-dismiss { justify-content: center; width: 29px; height: 29px; color: #66736b; }
+.source-preview-dismiss:hover,.source-preview-open:hover,.source-preview-file:hover { background: #edf3ee; }
+.source-preview-list {
+  display: grid;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 16px;
+}
+.source-preview-entry,.source-preview-memory { display: grid; gap: 7px; min-width: 0; padding: 12px 0; }
+.source-preview-list > * + *,.source-preview-memory > .source-preview-entry + .source-preview-entry { border-top: 1px solid #e8ede8; }
+.source-preview-memory-title { margin: 0; font: inherit; font-weight: 600; }
+.source-preview-memory > .source-preview-entry { padding: 8px 0 0; }
+.source-preview-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 7px; font-size: 12px; }
+.source-preview-meta svg,.source-preview-kind { color: #375a4b; }
+.source-preview-kind { font-weight: 600; }
+.source-preview-date { margin-inline-start: auto; color: #66736b; font-variant-numeric: tabular-nums; }
+.source-preview-excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+  margin: 0;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid #dce7df;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.source-preview-open {
+  justify-self: start;
+  gap: 5px;
+  padding: 4px 6px;
+  margin-inline-start: -6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.source-preview-attachment { display: grid; gap: 5px; min-width: 0; }
+.source-preview-file { gap: 7px; width: 100%; padding: 5px 8px; background: #f5f7f5; text-align: start; font-size: 12px; }
+.source-preview-file svg { flex: none; }
+.source-preview-file span { flex: 1; overflow-wrap: anywhere; }
+.source-preview-file[aria-disabled=true] { cursor: default; }
+.source-preview-attachment-name { display: flex; align-items: center; gap: 6px; margin: 0; color: #66736b; font-size: 12px; overflow-wrap: anywhere; }
+.source-preview-attachment-name svg { flex: none; }
+.source-preview-attachment-status { color: #66736b; font-size: 12px; }
+.source-preview-attachment-status:empty { display: none; }
+.source-preview-attachment :is(img,video,audio) { max-width: 100%; }
+.source-preview-attachment :is(img,video) { max-height: 200px; object-fit: contain; border-radius: 8px; }
+.source-preview-attachment :is(a,.quiet-button) { justify-self: start; color: #375a4b; font-size: 12px; }
+@media (any-pointer: coarse) {
+  .source-preview-trigger,.source-preview-panel :is(button,a) { min-height: 44px; }
+  .source-preview-dismiss { width: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .source-preview-panel { animation: none; }
+}

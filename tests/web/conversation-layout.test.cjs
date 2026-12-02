@@ -575,7 +575,7 @@ test('switching from Notes to an Agent finishes recording before hiding its cont
  const {page,context,capture}=await fixture(t,chromium);await context.grantPermissions(['microphone']);await capture.fill('Synthetic recording caption');
  // Retention needs a real nonempty original, rather than incidental navigation latency.
  await page.evaluate(()=>{const Recorder=MediaRecorder;window.MediaRecorder=class extends Recorder{constructor(...args){super(...args);this.addEventListener('dataavailable',event=>{if(event.data?.size)window.syntheticVoiceHasData=true;});}};});
- await page.getByRole('button',{name:'Record audio',exact:true}).click();await page.getByText('Recording voice · Finish keeps the original draft.',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Record audio',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
  await page.waitForFunction(()=>window.syntheticVoiceHasData===true);
  await openAgent(page);await page.locator('#sidebar-nav-records').click();await capture.waitFor();
  assert.equal(await page.getByRole('button',{name:'Finish recording',exact:true}).count(),0);
@@ -631,12 +631,19 @@ test('a delayed original cannot replace a later source in the full conversation'
  const versionRoute='/api/v1/records/'+first.id+'/versions/1';
  await page.route('**'+versionRoute,async route=>{arrived();await gate;await route.continue();});
  await openAgent(page);
- const slower=page.locator('.sent-source[data-source-record="'+first.id+'"]');
- const newer=page.locator('.sent-source[data-source-record="'+second.id+'"]');
  const panel=page.locator('.web-conversations-page .discussion-inspection');
- for(const source of [slower,newer])await page.locator('details.message-sources').filter({has:source}).locator('summary').click();
- await slower.click();await requested;
- await newer.click();
+ const triggers=page.getByRole('button',{name:'1 source',exact:true});
+ const selectOriginal=async record=>{
+   for(const trigger of await triggers.all()){
+     await trigger.click();
+     const source=page.getByRole('dialog',{name:'Sources',exact:true}).locator('[data-source-record="'+record.id+'"]');
+     if(await source.count()){await source.click();return;}
+     await trigger.press('Escape');
+   }
+   assert.fail('Could not find the source on its message');
+ };
+ await selectOriginal(first);await requested;
+ await selectOriginal(second);
  await panel.getByText(second.text,{exact:true}).waitFor();
  const olderResponse=page.waitForResponse(response=>new URL(response.url()).pathname===versionRoute);
  release();
