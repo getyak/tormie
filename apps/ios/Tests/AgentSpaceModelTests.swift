@@ -157,6 +157,12 @@ import Foundation
   check(model.loading,"An earlier same-activation refresh cannot clear the newest request’s loading state")
   await newerRefresh.value
   check(!model.loading && !model.dirty && model.document.version==acknowledged.version && model.document.prompt==acknowledged.prompt && model.document.profile==acknowledged.profile,"The newest same-activation refresh completes normally")
+
+  guard let task=model.tasks.first else{throw WorkspaceError.server("Synthetic task is missing")}
+  let run=await model.runTask(task.id,key:UUID().uuidString)
+  let history=try await model.history(task.id)
+  check(run?.kind=="scheduled" && run?.id != nil && history.filter{$0.run.id==run?.id}.count==1,
+    "Run now returns the exact admitted occurrence that task history later reconciles")
   print("\(checks) agent space model checks, 0 failures")
  }
 }

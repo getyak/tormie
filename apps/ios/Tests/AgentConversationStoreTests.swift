@@ -64,6 +64,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
    for run_id in q['id']:
     r=dict(runs[run_id],status='failed');changes.append(dict(seq=len(changes)+1,entity='run',id=run_id,operation='upsert',data=r))
    return self.reply({})
+  if p=='/qa/publish-task-run':
+   a=q['agent'][0];run_id=str(uuid.uuid4())
+   r=dict(id=run_id,agent_id=a,conversation_id=IDS[a],kind='scheduled',status='complete')
+   changes.append(dict(seq=len(changes)+1,entity='run',id=run_id,operation='upsert',data=r));return self.reply({})
   if p=='/qa/message-status':message_status=int(q.get('value',['200'])[0]);return self.reply({})
   if p=='/qa/mode':mode=q.get('value',['partial'])[0];return self.reply({})
   if p=='/qa/state':return self.reply(dict(beta_started=beta_history.is_set(),sync_reads=sync_reads,selection_started=selection.is_set(),send_started=send.is_set(),primary_started=primary_fetch.is_set(),sent=sent,decisions=decisions))
@@ -735,6 +739,36 @@ print(server.server_port,flush=True);server.serve_forever()
       && sentContinuously.last?["accept_while_replying"] == .bool(true),
       "The fresh follow-up is admitted with the negotiated flag while legacy requests omit it")
     continuous.pause()
+
+    let taskSync = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("task-sync"))))
+    taskSync.serverAddress = fixture.baseURL.absoluteString; taskSync.session = session
+    taskSync.state = CachedWorkspace(identity: owner, primaryConversationID: primary)
+    await taskSync.synchronize()
+    check(taskSync.scheduledRunSequence(for: alpha) == 0 && taskSync.scheduledRunSequence(for: beta) == 0,
+      "Conversation run events do not invalidate scheduled task history")
+    try await control("/qa/publish-task-run?agent=" + alpha)
+    await taskSync.synchronize()
+    let alphaRunSequence = taskSync.scheduledRunSequence(for: alpha)
+    check(alphaRunSequence > 0 && taskSync.state?.syncCursor == String(alphaRunSequence)
+      && taskSync.scheduledRunSequence(for: beta) == 0,
+      "A committed scheduled run invalidates history only for its Agent")
+    try await control("/qa/publish-task-run?agent=" + beta)
+    await taskSync.synchronize()
+    let betaRunSequence = taskSync.scheduledRunSequence(for: beta)
+    await taskSync.synchronize()
+    check(taskSync.scheduledRunSequence(for: alpha) == alphaRunSequence
+      && betaRunSequence > alphaRunSequence && taskSync.scheduledRunSequence(for: beta) == betaRunSequence,
+      "An unrelated Agent or an empty sync page does not request history again")
+
+    try await control("/qa/hold-primary")
+    try await control("/qa/publish-task-run?agent=tormie")
+    let retiredSync = Task { await taskSync.synchronize() }
+    try await waitUntil { try await probe().primaryStarted }
+    await taskSync.logout(revoke: false)
+    try await control("/qa/release-primary"); await retiredSync.value
+    check(taskSync.connectionOwnerEpoch == nil && taskSync.scheduledRunSequence(for: "tormie") == 0
+      && taskSync.scheduledRunSequence(for: alpha) == 0 && taskSync.scheduledRunSequence(for: beta) == 0,
+      "A delayed scheduled run cannot survive retirement of its account activation")
     delivery.pause(); store.pause(); reopened.pause()
     print("\(checks) Agent conversation controller checks, 0 failures")
   }

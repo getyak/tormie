@@ -583,6 +583,7 @@ indirect enum MCPJSON:Codable,Equatable,Sendable {
 struct ServiceRun: Decodable, Sendable {
   var id: String?
   var status: String
+  var kind: String? = nil
   var messageID: String?
   var partialText: String?
   var memorySources: [SourceReference]? = nil
@@ -596,7 +597,7 @@ struct ServiceRun: Decodable, Sendable {
   var retryOf: String? = nil
   var canRetry: Bool? = nil
   enum CodingKeys: String, CodingKey {
-    case id, status, partialText, memorySources, agentName, spaceVersion, toolRequests, retryOf, canRetry
+    case id, status, kind, partialText, memorySources, agentName, spaceVersion, toolRequests, retryOf, canRetry
     case conversationID = "conversationId"
     case triggerMessageID = "triggerMessageId"
     case messageID = "messageId"
