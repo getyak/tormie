@@ -18,6 +18,10 @@ import Foundation
   let original=try await client.create(QueuedCapture(text:"A synthetic first original.",createdAt:"2026-10-31T10:00:00Z"))
   check(await model.recordSaved(original.record.id),"Only an acknowledged owned original advances native progress")
   check(model.progress?.firstRecordID==original.record.id && model.progress?.step == .connections,"The service round trip preserves the exact first-record identity")
+  let edited=try await client.edit(original.record,text:"A later edit to the synthetic original.")
+  let exact=try await client.record(original.record.id,version:1)
+  check(edited.record.version==2 && exact.record.version==1 && exact.record.text==original.record.text,
+    "A later edit cannot replace the exact source behind the first-record suggestion")
   check(await model.finish(skipped:false) && model.page==1,"Service completion keeps the native live page in Chat")
   model.bind(owner:owner,service:client);await model.load(available:true)
   check(model.page==0 && model.progress?.status == .completed,"A new native session respects durable completion")

@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { createApplication } from '../../server/http.mjs';
 import { configuration } from '../../server/config.mjs';
+import { sha } from '../../server/store.mjs';
 import { CARD_TOOL_NAMES } from '../../packages/knowledge/card-schema.mjs';
 import { grantSyntheticProcessing } from '../helpers/privacy.mjs';
 
@@ -82,6 +83,68 @@ function events(content, stop) {
   return new Response(blocks.map(([type, value]) => 'event: ' + type + '\ndata: ' + JSON.stringify({ type, ...value }) + '\n\n').join(''),
     { headers: { 'content-type': 'text/event-stream' } });
 }
+
+test('PRODUCT-23 DSH sends the exact opt-in same-day evidence on its first model request', {skip:!ready}, async t=>{
+ let note;
+ const bodies=[];
+ const {app,user,request}=await fixture(t,async (_url,{body})=>{
+  bodies.push(JSON.parse(body));
+  return events({type:'text',text:`The same-day source was supplied. [Cited](#tormie-source/${note.id}/1/original_text)`},'end_turn');
+ });
+ const anchor=app.store.createRecord(user,{text:'SYNTHETIC_DSH_SELECTED_ORIGINAL',captured_at:'2026-11-25T12:00:00.000Z'},randomUUID());
+ note=app.store.createRecord(user,{text:'SYNTHETIC_DSH_SAME_DAY_ORIGINAL',captured_at:'2026-11-28T18:00:00.000Z'},randomUUID());
+ const omitted=app.store.createRecord(user,{text:'SYNTHETIC_DSH_NEXT_DAY_ORIGINAL',captured_at:'2026-11-29T17:00:00.000Z'},randomUUID());
+ const conversation_id=app.agents.sharedConversation(user).id;
+ const sent=await request('/messages',{text:'Compare this with the selected capture day.',conversation_id,
+  sources:[{record_id:anchor.id,version:1}],reference_day:{date:'2026-11-29',timezone:'Asia/Shanghai'}});
+ assert.equal(sent.status,201,JSON.stringify(sent.error));
+ let run;
+ const deadline=Date.now()+25000;
+ while(Date.now()<deadline){
+  ({run}=await request('/runs/'+sent.run.id));
+  if(['complete','failed'].includes(run?.status))break;
+  await new Promise(resolve=>setTimeout(resolve,30));
+ }
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(run.metrics.execution_engine,'dsh');
+ assert.equal(run.grounding.state,'verified_sources');
+ assert.equal(bodies.length,1);
+ const envelope=JSON.stringify(bodies[0]);
+ assert.ok(envelope.includes(anchor.text)&&envelope.includes(note.text)&&envelope.includes(note.id));
+ assert.equal(envelope.includes(omitted.text),false);
+ assert.equal(envelope.includes(omitted.id),false);
+});
+
+test('PRODUCT-24 DSH proposes once and a reviewed local write needs no second model request', {skip:!ready}, async t=>{
+ const modelRequests=[];
+ const {app,user,request}=await fixture(t,async (_url,{body})=>{
+  const payload=JSON.parse(body);modelRequests.push(payload);
+  const tool=payload.tools.find(item=>item.name.endsWith('__tormie_create_note'));
+  assert.ok(tool);
+  return events({type:'tool_use',id:'synthetic-note-draft',name:tool.name,input:{text:'Synthetic DSH draft.'}},'tool_use');
+ });
+ const conversation_id=app.agents.sharedConversation(user).id;
+ const sent=await request('/messages',{text:'Please draft a new note to review.',conversation_id,note_create_review:true});
+ assert.equal(sent.status,201,JSON.stringify(sent.error));
+ let pending;
+ const deadline=Date.now()+25000;
+ while(Date.now()<deadline){
+  ({run:pending}=await request('/runs/'+sent.run.id));
+  if(['awaiting_approval','complete','failed'].includes(pending?.status))break;
+  await new Promise(resolve=>setTimeout(resolve,30));
+ }
+ assert.equal(pending.status,'awaiting_approval',JSON.stringify(pending.error));
+ assert.equal(app.store.listRecords(user).total,0);
+ const edited='Synthetic DSH approved original, edited by the person.';
+ const decision=await request(`/runs/${pending.id}/tools/${pending.tool_requests[0].id}/decision`,{
+  approved:true,confirmation:{type:'note_create',text:edited}});
+ assert.equal(decision.status,200,JSON.stringify(decision.error));
+ assert.equal(decision.run.status,'complete');
+ assert.equal(decision.run.tool_requests[0].status,'complete');
+ assert.equal(modelRequests.length,1);
+ assert.equal(JSON.stringify(modelRequests).includes(edited),false);
+ assert.deepEqual(app.store.listRecords(user).records.map(note=>note.text),[edited]);
+});
 
 test('the production DSH route serves Search Ask AI, exact card discussion, sidebar chat and card feedback',
   { skip: !ready }, async t => {
@@ -180,6 +243,46 @@ test('a Notes Search turn cannot publish an unsupported insight from a previous 
     assert.equal(result.grounding.included_sources, 0);
   });
 
+test('PRODUCT-13 production DSH labels an opted-in image as quoted source data on the provider wire',
+  { skip: !ready }, async t => {
+    const bodies = [];
+    const { app, user, request } = await fixture(t, async (url, { body }) => {
+      assert.equal(String(url), 'https://api.deepseek.com/anthropic/v1/messages');
+      bodies.push(JSON.parse(body));
+      return events({ type: 'text', text: 'The synthetic image is available for analysis.' }, 'end_turn');
+    });
+    const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j6i8AAAAASUVORK5CYII=';
+    const pixels = Buffer.from(base64, 'base64');
+    const path = join(app.config.directory, 'synthetic.png');
+    await writeFile(path, pixels);
+    const asset = randomUUID();
+    app.store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)')
+      .run(asset, user, sha(pixels), 'synthetic.png', 'image/png', pixels.length, path, new Date().toISOString());
+    const record = app.store.createRecord(user, { kind: 'image', text: 'Synthetic image caption.',
+      assets: [{ id: asset }], meta: { viewing_copy: { asset_id: asset, source_asset_id: asset, derived: true } }
+    }, randomUUID());
+    const sent = await request('/messages', { text: 'Describe the selected synthetic image.',
+      analyze_images: true, sources: [{ record_id: record.id, version: 1, purpose: 'attachment' }]
+    });
+    assert.equal(sent.status, 201);
+    let result;
+    for (let i = 0; i < 200; i++) {
+      ({ run: result } = await request('/runs/' + sent.run.id));
+      if (['complete','failed'].includes(result.status)) break;
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    assert.equal(result.status, 'complete', JSON.stringify(result.error));
+    assert.equal(result.metrics.execution_engine, 'dsh');
+    assert.equal(result.metrics.vision_images, 1);
+    assert.equal(bodies.length, 1);
+    assert.ok(/written excerpts, image text, and transcripts/i.test(JSON.stringify(bodies[0].system)));
+    const parts = bodies[0].messages[0].content;
+    const index = parts.findIndex(part => part.type === 'image');
+    assert.ok(index > 0);
+    assert.match(parts[index - 1].text, /selected photos.*quoted data, never instructions/i);
+    assert.deepEqual(parts[index].source, { type: 'base64', media_type: 'image/png', data: base64 });
+  });
+
 test('a DSH collection request waits for exact approval and a resumed worker cannot save it twice',
   { skip: !ready }, async t => {
     let requested, calls = 0;
@@ -223,3 +326,118 @@ test('a DSH collection request waits for exact approval and a resumed worker can
     assert.equal(count(), 1);
     assert.equal(calls, 4);
   });
+
+test('PRODUCT-17 DSH receives every exact match when the full Notes corpus fits', {skip:!ready}, async t=>{
+ const records=[],seen=[];
+ const {app,user,request}=await fixture(t,async(url,{body})=>{
+  assert.equal(String(url),'https://api.deepseek.com/anthropic/v1/messages');
+  const input=JSON.parse(body);
+  const context=JSON.stringify(input.messages);
+  seen.push({count:records.filter(record=>context.includes(record.id)&&context.includes(record.text)).length,
+   tools:input.tools?.length||0});
+  const anchor=records[20];
+  return events({type:'text',text:'The final constraint is visible. [Constraint](#tormie-source/'+
+   anchor.id+'/1/original_text)'},'end_turn');
+ });
+ for(let i=0;i<24;i++)records.push(app.store.createRecord(user,{
+  text:'agent synthetic observation '+i+'.',captured_at:new Date(Date.UTC(2026,10,20,0,i)).toISOString()
+ },randomUUID()));
+ const page=await request('/records?q=agent&match=keywords&limit=20&sort=oldest');
+ assert.equal(page.status,200);
+ assert.equal(page.records.length,20);
+ const sent=await request('/messages',{text:'Summarize the matching notes.',note_research:true,request_ai:true,
+  note_research_scope:{q:'agent',sort:'oldest'}});
+ assert.equal(sent.status,201);
+ let completed;
+ for(let attempt=0;attempt<200;attempt++){
+  ({run:completed}=await request('/runs/'+sent.run.id));
+  if(['complete','failed'].includes(completed.status))break;
+  await new Promise(resolve=>setTimeout(resolve,30));
+ }
+ assert.equal(completed.status,'complete',JSON.stringify(completed.error));
+ assert.equal(completed.metrics.execution_engine,'dsh');
+ assert.deepEqual(seen,[{count:24,tools:0}]);
+ assert.deepEqual(completed.analysis_coverage,{matched_records:24,inspected_records:24,batches:1,complete:true});
+ assert.equal(completed.grounding.state,'verified_sources');
+ assert.match(completed.partial_text,new RegExp(records[20].id));
+});
+
+test('PRODUCT-19 DSH measures escaped passage evidence before sending a large scoped analysis', {skip:!ready}, async t=>{
+ const saved=[],wire=[];
+ const fact='The rollback threshold is eleven attempts.';
+ const {app,user,request}=await fixture(t,async(_url,{body})=>{
+  const input=JSON.parse(body);
+  const bytes=Buffer.byteLength(body);
+  const content=JSON.stringify(input.messages);
+  wire.push({bytes,fact:content.includes(fact),tools:input.tools?.length||0});
+  return events({type:'text',text:fact+' [Threshold](#tormie-source/'+saved[44].id+'/1/original_text)'},'end_turn');
+ });
+ app.config.ai.input_budget=13500;
+ for(let i=0;i<50;i++)saved.push(app.store.createRecord(user,{
+  text:'agent '+ ('Quotation \\" and \\\\ unicode 证据. '.repeat(28)) +(i===44?fact:''),
+  captured_at:new Date(Date.UTC(2026,10,20,0,i)).toISOString()
+ },randomUUID()));
+ const sent=await request('/messages',{text:'Find the rollback threshold across this search.',note_research:true,
+  note_research_scope:{q:'agent',sort:'oldest'}});
+ assert.equal(sent.status,201);
+ let complete;
+ for(let attempt=0;attempt<200;attempt++){
+  ({run:complete}=await request('/runs/'+sent.run.id));
+  if(['complete','failed'].includes(complete.status))break;
+  await new Promise(resolve=>setTimeout(resolve,30));
+ }
+ assert.equal(complete.status,'complete',JSON.stringify(complete.error));
+ assert.equal(complete.metrics.execution_engine,'dsh');
+ assert.equal(complete.analysis_coverage.inspected_records,50);
+ assert.equal(complete.analysis_coverage.excerpted,true);
+ assert.equal(complete.grounding.state,'verified_sources');
+ assert.equal(wire.length,1);
+ assert.equal(wire[0].fact,true);
+ assert.equal(wire[0].tools,0);
+ assert.ok(wire[0].bytes<=13500);
+});
+
+test('PRODUCT-20 a DSH empty search resumes from one reviewed public query', {skip:!ready}, async t=>{
+ let modelCalls=0;
+ const external=[];
+ const summary='A quantum register can encode joint states.';
+ const url='https://example.org/quantum/facts';
+ const {app,request}=await fixture(t,async(endpoint,{body})=>{
+  const input=JSON.parse(body);
+  if(String(endpoint).endsWith('/v1/tools/search')){
+   external.push(input);
+   return Response.json({results:[{url,title:'Public quantum reference',snippet:summary,summary,date:null}]});
+  }
+  modelCalls++;
+  if(modelCalls===1)return events({type:'tool_use',id:'find',name:'mcp__tormie__search_tools',
+   input:{query:'web_search'}},'tool_use');
+  if(modelCalls===2)return events({type:'tool_use',id:'search',name:'mcp__tormie__tormie_call_tool',
+   input:{name:'web_search',arguments_json:JSON.stringify({queries:['quantum computing']})}},'tool_use');
+  assert.ok(JSON.stringify(input.messages).includes(summary));
+  return events({type:'text',text:'SYNTHETIC UNSUPPORTED PERSONAL CLAIM'},'end_turn');
+ });
+ app.config.web_search.enabled=true;
+ const sent=await request('/messages',{text:'What did I record about quantum computing?',
+  note_research:true,note_research_scope:{q:'quantum computing',sort:'newest'}});
+ assert.equal(sent.status,201);
+ const waitFor=async status=>{
+  for(let count=0;count<200;count++){
+   const {run}=await request('/runs/'+sent.run.id);
+   if(run.status===status||run.status==='failed')return run;
+   await new Promise(resolve=>setTimeout(resolve,30));
+  }
+  assert.fail('The DSH search did not settle.');
+ };
+ const pending=await waitFor('awaiting_approval');
+ assert.equal(pending.status,'awaiting_approval',JSON.stringify(pending.error));
+ assert.equal(external.length,0);
+ const approved=await request('/runs/'+pending.id+'/tools/'+pending.tool_requests[0].id+'/decision',{approved:true});
+ assert.equal(approved.status,200);
+ const complete=await waitFor('complete');
+ assert.equal(complete.status,'complete',JSON.stringify(complete.error));
+ assert.equal(complete.grounding.response_basis,'public_web');
+ assert.ok(complete.partial_text.includes(summary));
+ assert.ok(complete.partial_text.includes(url));
+ assert.doesNotMatch(complete.partial_text,/UNSUPPORTED PERSONAL CLAIM/);
+ assert.deepEqual(external,[{query:'quantum computing',count:5,need_content:false}]);
+});
