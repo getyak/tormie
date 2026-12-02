@@ -210,6 +210,37 @@ test('MCP updates one saved note version and can replay a lost acknowledgement',
   assert.ok(f.requests.filter(request => request.method === 'PATCH').every(request => request.owner === f.user.id));
 });
 
+test('an MCP text edit can retain a former inline tag as explicitly requested metadata', async t => {
+  const f = await fixture(t);
+  const mcp = await f.connect();
+  const original = f.app.store.createRecord(f.user.id, {
+    text: 'Synthetic original #topic #remove',
+    tags: ['#topic', '#remove'],
+  }, 'inline-tags-original');
+  const text = 'Synthetic revised words #new';
+  const update = () => mcp.callTool({ name: 'tormie_notes_update', arguments: {
+    id: original.id, expected_version: original.version, text,
+    tags: ['#topic', '#manual'], idempotency_key: 'explicit-metadata-tags',
+  } });
+  const noteVersion = f.client.noteVersion.bind(f.client);
+  f.client.noteVersion = async (...args) => {
+    const { record, current } = await noteVersion(...args);
+    return { record, current };
+  };
+  const unsupported = await update();
+  assert.equal(unsupported.structuredContent.data.error.code, 'metadata_tag_edit_unavailable');
+  assert.equal(f.requests.some(request => request.method === 'PATCH'), false);
+  f.client.noteVersion = noteVersion;
+
+  const result = await update();
+  assert.equal(result.isError, undefined);
+  assert.equal(result.structuredContent.data.record.version, 2);
+  const saved = f.app.store.getCurrentRecord(f.user.id, original.id);
+  assert.equal(saved.text, text);
+  assert.deepEqual([...saved.tags].sort(), ['#manual', '#new', '#topic']);
+  assert.deepEqual(f.app.store.getRecordVersion(f.user.id, original.id, original.version).record.tags, original.tags);
+});
+
 test('MCP note updates require both granted scopes and an owned original', async t => {
   const f = await fixture(t);
   for (const scope of ['records:read', 'records:write']) {

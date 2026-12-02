@@ -529,6 +529,10 @@ export class Store {
     return this.receipt(user, 'records:edit:' + id, key, input, () => {
       const record = this.getCurrentRecord(user, id);
       if (input.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before saving.');
+      const replacesMetadataTags = Object.hasOwn(input, 'metadata_tags');
+      if (replacesMetadataTags && (!Object.hasOwn(input, 'text') || Object.hasOwn(input, 'tags') || !Array.isArray(input.metadata_tags))) {
+        fail(400, 'invalid_metadata_tags', 'Supply replacement metadata tags with edited text.');
+      }
       const isRestoration = Object.hasOwn(input, 'restore_text_from_version');
       const appliesNoteEdit = Object.hasOwn(input, 'apply_note_edit_message_id');
       const bodyDerived = !isRestoration && !appliesNoteEdit && hasDerivedBody(record);
@@ -579,12 +583,16 @@ export class Store {
           if (!known.has(assetID)) assets.push(asset);
         }
       }
-      const value = this.validateRecord({ ...record, ...input, meta: record.meta, assets: removesImages || input.append_asset_ids ? assets : (input.assets ?? assets) });
+      const value = this.validateRecord({ ...record, ...input, ...(replacesMetadataTags ? { tags: input.metadata_tags } : {}),
+        meta: record.meta, assets: removesImages || input.append_asset_ids ? assets : (input.assets ?? assets) });
       const version = record.version + 1; const updated_at = now();
       if (Object.hasOwn(input, 'text')) {
         const catalog = [...record.tags, ...value.tags];
-        const previousInline = new Set(extractTags(record.text, record.tags));
-        const metadata = value.tags.filter(tag => !previousInline.has(normalizeTag(tag)));
+        let metadata = value.tags;
+        if (!replacesMetadataTags) {
+          const previousInline = new Set(extractTags(record.text, record.tags));
+          metadata = metadata.filter(tag => !previousInline.has(normalizeTag(tag)));
+        }
         value.tags = mergeTags(metadata, extractTags(value.text, catalog));
         if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
       } else if (Object.hasOwn(input, 'tags')) {

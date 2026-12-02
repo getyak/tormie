@@ -151,11 +151,17 @@ export async function createTormieMcp({ client = new TormieClient(), requestedSc
       idempotency_key: key,
     }, async ({ id, idempotency_key, ...input }) => {
       if (input.text === undefined && input.tags === undefined) throw new ApiError(400, 'invalid_edit');
+      let patch = input;
       if (input.text !== undefined) {
-        const { record } = await client.noteVersion(id, input.expected_version);
+        const { record, edit_capabilities } = await client.noteVersion(id, input.expected_version);
         if (recordTextLayer(record).coordinate !== 'original_text') throw new ApiError(409, 'source_coordinate_missing');
+        if (input.tags !== undefined) {
+          if (edit_capabilities?.replace_metadata_tags !== true) throw new ApiError(409, 'metadata_tag_edit_unavailable');
+          const { tags, ...fields } = input;
+          patch = { ...fields, metadata_tags: tags };
+        }
       }
-      return savedNote(await client.updateNote(id, input, idempotency_key));
+      return savedNote(await client.updateNote(id, patch, idempotency_key));
     }, false, 'exact_record_versions');
 
   if(capabilities.conversation_tools===true){

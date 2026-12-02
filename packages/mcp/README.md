@@ -160,6 +160,9 @@ On services with `exact_record_versions`, `tormie_notes_update` takes an
 Include the full written text to change a Markdown heading. A successful edit
 keeps the ID and creates a new version. A version conflict requires reviewing
 the current original and using a new key for the revised change.
+To change text and metadata tags in one revision, the exact-version response
+must advertise `edit_capabilities.replace_metadata_tags`. Earlier services
+support individually reviewed text edits and tag edits.
 
 Operational errors retain `isError: true` and return redacted structured data
 under `data.error`: `code`, `http_status`, `retryable`, `write_outcome`,
