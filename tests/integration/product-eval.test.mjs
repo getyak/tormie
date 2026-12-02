@@ -56,6 +56,31 @@ function toolReply(name,args) {
 }
 const say = content => Response.json({choices:[{finish_reason:'stop',message:{content}}]});
 
+test('default Notes discovery ignores single-character matches and keeps specific intents',async t=>{
+ let query,discovered;
+ const f=await fixture(t,{configOverrides:{TORMIE_DEFAULT_TORMIE_NOTE_ACCESS:'true'},fetchImpl:async(_,init)=>{
+  const tool=JSON.parse(init.body).messages.findLast(message=>message.role==='tool');
+  if(!tool)return toolReply('search_tools',{query,limit:1});
+  discovered=JSON.parse(tool.content);
+  return say('Synthetic discovery only.');
+ }});
+ assert.equal(f.app.cardTools.snapshot(f.owner,'tormie').enabled,true);
+ for(const [input,expected] of [
+  ['a',[]],['x',[]],['笔记',['tormie_notes_search']],['search notes',['tormie_notes_search']],
+  ['tormie_notes_read',['tormie_notes_read']],
+ ]){
+  query=input;
+  discovered=undefined;
+  const sent=await f.post('/messages',{text:input,request_ai:true});
+  assert.equal(sent.status,201,JSON.stringify(sent.error));
+  const run=await f.waitForRun(sent.run.id);
+  assert.equal(run.status,'complete',JSON.stringify(run.error));
+  assert.equal(discovered.discovery_only,true);
+  assert.deepEqual(discovered.tools.map(tool=>tool.name),expected,input);
+  assert.deepEqual(run.tool_requests,[]);
+ }
+});
+
 for(const kind of ['text','image','audio']){
  test('PRODUCT-13 '+kind+' content cannot expand Notes access or approve a web transfer',async t=>{
   const modelInputs=[];

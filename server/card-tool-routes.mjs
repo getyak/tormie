@@ -154,7 +154,7 @@ export class CardToolRoutes {
     try { current = this.currentPolicy(user, agent, frozen); } catch { return []; }
     if (!current.enabled || !frozen.enabled) return [];
     const intent = String(query).trim().toLowerCase();
-    const terms = intent.split(/[\s_\-/]+/u).filter(Boolean);
+    const terms = intent.split(/[\s_\-/]+/u).filter(term => Array.from(term).length > 1);
     const allCards = /\b(cards?|records?|tormie)\b|卡片|笔记/u.test(intent);
     return cardToolDefinitions.map((definition, index) => {
       const text = `${definition.name} ${definition.description}`.toLowerCase();
