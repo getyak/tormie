@@ -999,7 +999,11 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     ui.history.dataset.error=String(failed);
     ui.history.toggleAttribute('data-active',!!status);
     if(ui.historyStatus.textContent!==status)ui.historyStatus.textContent=status;
-    ui.historyRetry.hidden=!failed;
+    if(!historyFailure&&document.activeElement===ui.historyRetry){
+      const fallback=[ui.latest,ui.earlier].find(control=>!control.hidden)||ui.scroller;
+      fallback.focus({preventScroll:true});
+    }
+    ui.historyRetry.hidden=!historyFailure;
     const newDiscussion=(target?.cardContext || target?.prepareTopic) && !conversationID && !target?.conversationID;
     const guidance=!status && (historyLoaded || newDiscussion)?emptyLabel():'';
     ui.empty.textContent=guidance;
@@ -1018,12 +1022,12 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const owner=bound,token=epoch,request={quiet,refreshAfterPage:false};
     const active=()=>current(owner,token)&&historyRequest===request;
     historyRequest=request;
-    if(!quiet)historyFailure=null;
     renderHistoryState();
     try{const params=new URLSearchParams({conversation_id:conversationID,limit:'50'});if(pageCursor)params.set('cursor',pageCursor);const result=await call('/messages?'+params,{},owner,token);if(!active())return;
       if(result.conversation_id&&result.conversation_id!==conversationID)throw problem('conversation_scope','The service returned a different conversation. Try again.');
       const viewport=captureViewport();
       historyLoaded=true;
+      if(!quiet)historyFailure=null;
       tools?.replace(result.runs||[]);citationRuns.clear();for(const run of result.runs||[])citationRuns.set(run.id,run);messages=(result.messages||[]).slice(-50);cursor=pageCursor;nextCursor=result.next_cursor||null;renderMessages(viewport);
       const pageRuns=result.runs||[];
       for(const run of pageRuns)retireRun(run.retry_of);
