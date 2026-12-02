@@ -9,6 +9,7 @@
   "desktop-feed.mjs",
   "record-order.mjs",
   "desktop-notes.mjs",
+  "mac-notes-refresh.mjs",
   "related-notes.mjs",
   "note-location.mjs",
   "browser-desktop-entry.mjs",

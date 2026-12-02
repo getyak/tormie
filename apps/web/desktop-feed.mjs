@@ -52,6 +52,7 @@ export class DesktopFeed{
  constructor({getIdentity,read,onChange=()=>{},onRefreshUnchanged=()=>{}}){
   Object.assign(this,{getIdentity,read,onChange,onRefreshUnchanged});
   this.serial=0;
+  this.scopeGeneration=0;
   this.owner='';
   this.state=empty();
   this.scopes=new Map();
@@ -78,6 +79,7 @@ export class DesktopFeed{
  async open(filters={}, {retainScope}={}){
   this.abort?.abort();
   this.serial++;
+  this.scopeGeneration++;
   const owner=identityKey(this.getIdentity());
   if(owner!==this.owner){this.scopes.clear();this.confirmedCaptures.clear();this.refreshQueued=false;}
   else if(this.state.pages){
@@ -96,7 +98,14 @@ export class DesktopFeed{
   if(this.state.loading||!this.state.hasMore||this.state.error&&!retry)return;
   await this.load('append');
  }
- async refresh({background=false,maxAge=0,afterCurrent=false}={}){
+ async refresh({background=false,maxAge=0,afterCurrent=false,manual=false}={}){
+  if(manual){
+   const generation=this.scopeGeneration,owner=this.owner;
+   const active=()=>!this.disposed&&generation===this.scopeGeneration&&owner&&owner===identityKey(this.getIdentity());
+   while(active()&&this.readFlight)await this.readFlight;
+   if(!active())return 'retired';
+   return this.load(this.state.pages?'refresh':'initial',{conditional:true});
+  }
   if(this.disposed||this.owner!==identityKey(this.getIdentity()))return;
   const explicitRetryPending=this.state.error&&(!this.state.pages||this.state.failedAppend);
   if(background&&(explicitRetryPending||this.state.attemptedAt!==null&&Date.now()-this.state.attemptedAt<maxAge))return;
@@ -106,8 +115,14 @@ export class DesktopFeed{
   }
   await this.load(this.state.pages?'refresh':'initial',{quiet:background&&!!this.state.pages,conditional:background});
  }
- async load(kind,{quiet=false,conditional=false,opening=false}={}){
-  if(!this.owner||this.disposed)return;
+ async load(kind,options){
+  const flight=this.performLoad(kind,options);
+  this.readFlight=flight;
+  try{return await flight;}
+  finally{if(this.readFlight===flight)this.readFlight=null;}
+ }
+ async performLoad(kind,{quiet=false,conditional=false,opening=false}={}){
+  if(!this.owner||this.disposed)return 'retired';
   const serial=++this.serial,owner=this.owner,identity=structuredClone(this.getIdentity());
   this.abort?.abort();
   const abort=this.abort=new AbortController();
@@ -136,12 +151,12 @@ export class DesktopFeed{
   };
   try{
    let result=await read(scope.cursor,knownRevision);
-   if(!this.current(serial,owner))return;
+   if(!this.current(serial,owner))return 'retired';
    if(result.unchanged===true){
     unchanged=true;
     if(writes.size)this.state.notesRevision=null;
     this.state.error='';this.state.failedAppend=false;
-    return;
+    return 'fresh';
    }
    let revision=verifiedRevision(result);
    if(append&&revision!==this.state.notesRevision)revision=null;
@@ -156,7 +171,7 @@ export class DesktopFeed{
      if(seen.has(cursor))throw Error('Earlier notes could not be verified.');
      seen.add(cursor);
      result=await read(cursor);
-     if(!this.current(serial,owner))return;
+     if(!this.current(serial,owner))return 'retired';
      if(verifiedRevision(result)!==revision)revision=null;
      incoming=mergeDesktopRecords(incoming,[...incoming,...(result.records||[])]);
      cursor=result.next_cursor??result.nextCursor??null;
@@ -189,11 +204,14 @@ export class DesktopFeed{
    this.state.cached=cached;
    this.state.error='';
    this.state.failedAppend=false;
+   return cached?'cached':'fresh';
   }catch(error){
    if(this.current(serial,owner)&&error.name!=='AbortError'){
     this.state.error=quiet?previousError:(error.message||'Notes could not be read.');
     this.state.failedAppend=quiet?previousFailedAppend:append;
+    return 'failed';
    }
+   return 'retired';
   }finally{
    if(this.current(serial,owner)){
     this.writesDuringRead=null;

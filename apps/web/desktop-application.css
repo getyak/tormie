@@ -232,6 +232,50 @@
   padding-bottom:24px;
   scroll-padding-block:8px 24px;
 }
+.mac-notes-scroll-frame {
+  display:flex;
+  flex:1;
+  min-height:0;
+  position:relative;
+}
+.mac-notes-refresh {
+  position:absolute;
+  z-index:2;
+  inset:4px auto auto 50%;
+  display:flex;
+  align-items:center;
+  gap:6px;
+  padding:5px 10px;
+  border:1px solid var(--hairline);
+  border-radius:999px;
+  background:var(--paper);
+  color:var(--ink);
+  box-shadow:0 3px 10px #00000012;
+  font-size:12px;
+  white-space:nowrap;
+  pointer-events:none;
+  opacity:0;
+  transform:translate(-50%,-7px);
+  transition:opacity 160ms ease-out,transform 220ms cubic-bezier(.2,.75,.2,1);
+}
+.mac-notes-refresh[data-stage]:not([data-stage=""]) { opacity:1; transform:translate(-50%,0); }
+.mac-notes-refresh:is([data-stage="pulling"],[data-stage="armed"]) {
+  opacity:min(1,calc(var(--pull-progress) * 4));
+  transform:translate(-50%,calc((1 - var(--pull-progress)) * -8px));
+  transition:none;
+}
+.mac-notes-refresh svg:nth-child(2),
+.mac-notes-refresh[data-stage="done"] svg:first-child { display:none; }
+.mac-notes-refresh[data-stage="done"] svg:nth-child(2) { display:block; }
+.mac-notes-refresh[data-stage="pulling"] svg:first-child { transform:rotate(calc(var(--pull-progress) * 160deg)); }
+.mac-notes-refresh[data-stage="armed"] svg:first-child { transform:rotate(180deg); }
+.mac-notes-refresh[data-stage="syncing"] svg:first-child { animation:mac-notes-spinning 900ms linear infinite; }
+@keyframes mac-notes-spinning { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce) {
+  .mac-notes-refresh,
+  .mac-notes-refresh[data-stage]:not([data-stage=""]) { transform:translateX(-50%); transition:none; }
+  .mac-notes-refresh[data-stage] svg:first-child { transform:none; animation:none; }
+}
 :is(#app,#application).common-desktop-root .records-list {
   display:grid;
   grid-template-columns:minmax(0,1fr);
@@ -655,6 +699,7 @@
   min-width:0;
 }
 :is(#app,#application).common-desktop-root .desktop-notes-tools > [data-desktop-drafts] { flex:none; }
+:is(#app,#application).common-desktop-root [data-note-refresh] { flex:none; width:30px; height:30px; padding:6px; color:var(--secondary); }
 :is(#app,#application).common-desktop-root .desktop-notes-search {
   flex:0 1 4.8rem;
   min-width:0;

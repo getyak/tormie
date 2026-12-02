@@ -188,9 +188,11 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   </div>
   <p class="desktop-note-cache" data-note-cache role="status" hidden>On this Mac · cached notes only</p>
   <div class="desktop-note-scope desktop-save-context"><span data-note-saved-status role="status" hidden></span><button data-view-new-note class="text-button" type="button" hidden>View note</button></div>
+  ${host.source==='macos'&&host.syncNotes?'<div class="mac-notes-scroll-frame">':''}
   <div data-desktop-feed id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0">
    <div class="records-list"></div><div data-continuation role="status"></div>
   </div>
+  ${host.source==='macos'&&host.syncNotes?'</div>':''}
  </section>`;
  const heading=titleRoot||document.createElement('div'),panelID='note-filters-'+crypto.randomUUID();
  heading.classList.add('desktop-note-heading');
@@ -287,7 +289,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   scroller.setAttribute('aria-busy',String(searching));
  }
  const storage=host.drafts.forIdentity?.(workspaceIdentity(host.getIdentity()))||host.drafts;
- let pendingPageScope=null;
+ let pendingPageScope=null,manualRevealScope=null;
  const feed=new DesktopFeed({getIdentity:host.getIdentity,onChange:state=>{render(state);resumeScrollPage(state);if(!state.loading)void refreshWork();},onRefreshUnchanged:()=>{resumeScrollPage(feed.summary());void refreshWork();},async read({query,tag,from,before,sort,cursor,signal,identity,knownRevision}){
   if(host.readNotes)return host.readNotes({query,tag,from,before,sort,cursor,signal,identity,knownRevision});
   const params=new URLSearchParams({limit:'50',sort});
@@ -668,7 +670,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   reconcileVoiceDOM(list,records.map(note=>noteMarkup(note,editing(note.id),drafts.has(note.id))).join('')||emptyMarkup);
   renderDrafts(drafts);
   voices.sync(list,state.records);inline.attach();
-  if(showAtTop)scroller.scrollTop=0;
+  if(showAtTop||!changed&&manualRevealScope===scope&&position.top<=1)scroller.scrollTop=0;
   else restoreReadingPosition(restore);
   updateSearchContext(state);
   const clearEmpty=list.querySelector('[data-empty-clear]');if(clearEmpty)clearEmpty.onclick=clearSearch;
@@ -980,6 +982,12 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  ]).catch(onError);
  return {
   ready,selectTag,closeFilters,prepareClose:inline.prepareClose,refresh:options=>feed.refresh(options),focusSearch,dismissSearch,saved,rememberReadingPosition,
+  scopeGeneration:()=>feed.scopeGeneration,
+  async refreshManually(){
+   manualRevealScope=desktopScopeKey(feed.summary());
+   try{return await feed.refresh({manual:true});}
+   finally{manualRevealScope=null;}
+  },
   closeDrafts(){
    retireDraftLookup();
    const details=getDraftRoot()?.closest('details');

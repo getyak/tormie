@@ -6,6 +6,28 @@ const owner={origin:'https://example.test',userId:'10000000-0000-4000-8000-00000
 const note=(id,version=1)=>({id,text:'Synthetic '+id,version,kind:'text'});
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 
+test('manual Notes refresh awaits a head read, reports cache and retires with its scope',async()=>{
+ const readStarted=deferred(),append=deferred(),calls=[];
+ let mode='online';
+ const feed=new DesktopFeed({getIdentity:()=>owner,read:async scope=>{
+  calls.push([scope.query,scope.cursor]);
+  if(scope.cursor){readStarted.resolve();return append.promise;}
+  if(mode==='error')throw Error('Offline');
+  return {records:[note('head')],next_cursor:mode==='online'?'older':null,cached:mode==='cache'};
+ }});
+ await feed.open();
+ const paging=feed.next();await readStarted.promise;
+ const manual=feed.refresh({manual:true});
+ mode='cache';append.resolve({records:[note('older')]});await paging;
+ assert.equal(await manual,'cached');
+ assert.deepEqual(calls.slice(0,3),[['',null],['','older'],['',null]]);
+ mode='error';assert.equal(await feed.refresh({manual:true}),'failed');
+ mode='online';const retired=feed.refresh({manual:true});
+ await feed.open({query:'another'});
+ assert.equal(await retired,'retired');
+ assert.equal(feed.summary().query,'another');
+});
+
 test('targeted Notes access keeps exact rows detached and resets on account change', async () => {
  let identity = owner;
  const chosen = {...note('chosen', 3), tags:['Research'], meta:{origin:'synthetic'}};
