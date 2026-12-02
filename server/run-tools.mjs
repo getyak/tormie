@@ -661,6 +661,8 @@ export class RunTools {
         this.checkBudget(); this.persist(); return true;
       }
       const query = args.query ?? namespace.query;
+      const requestedName = query.trim().toLowerCase();
+      const exactName = item => [item.name, item.function_name].some(name => typeof name === 'string' && name.toLowerCase() === requestedName);
       const includes = family => !namespace || namespace.family === family;
       const [agents, web, cards, connected] = await interruptible(Promise.all([
         includes('agents') && !this.readsOnly() ? this.service.agentTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) || [] : [],
@@ -677,7 +679,7 @@ export class RunTools {
         if(!manifest||['tormie-agents','tormie-web'].includes(item.connection_id))return true;
         const id=item.connection_id===CARD_CONNECTION_ID?'tormie-cards':item.connection_id===CONVERSATION_CONNECTION_ID?'account-conversations':item.connection_id;
         return manifest.connections.some(c=>c.id===id&&c.status==='connected'&&c.tools.some(t=>t.name===item.name&&t.schemaHash===item.schema_hash));
-      });
+      }).sort((left, right) => Number(exactName(right)) - Number(exactName(left)));
       if (signal.aborted || !this.service.current(this.row)) return false;
       this.authorize();
       const selected = [];

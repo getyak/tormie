@@ -1,5 +1,6 @@
 import { recordTextLayer } from '../../server/record-text.mjs';
 import { sha } from '../../server/store.mjs';
+import { recordLink } from '../../apps/web/desktop-card-menu.mjs';
 
 // Consumer context limits are independent of the backend model context budget.
 // These projections never mutate originals or return imported active markup.
@@ -117,7 +118,8 @@ export function savedNote(result, { readAllowed = true } = {}) {
   const record = noteSummary(result.record, 240);
   record.tags = []; record.assets = []; record.tags_truncated = Boolean(result.record.tags?.length); record.assets_truncated = Boolean(result.record.assets?.length);
   const verification = readAllowed ? { state: 'read_back_required', tool: 'tormie_notes_read', arguments: { id: record.id, version: record.version } } : { state: 'unavailable', required_scope: 'records:read' };
-  return { saved: true, record, verification, feedback: result.feedback ? { status: field(result.feedback.status, 32) } : undefined };
+  return { saved: true, record, verification, ...(readAllowed ? { open_url: recordLink(record) } : {}),
+    feedback: result.feedback ? { status: field(result.feedback.status, 32) } : undefined };
 }
 export function acceptedMessage(result) {
   const message = messageSummary(result.message);

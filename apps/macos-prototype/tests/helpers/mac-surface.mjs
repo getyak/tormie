@@ -78,7 +78,10 @@ export async function fixture(t, engine = chromium, options = {}) {
     try{const bytes=await readFile(file),extension=extname(file.pathname);return route.fulfill({body:bytes,contentType:['.js','.mjs'].includes(extension)?'text/javascript':extension==='.css'?'text/css':extension==='.png'?'image/png':'text/html'});}catch{return route.fulfill({status:404});}
   });
   await page.goto('http://localhost:57963/'+(options.native?'?native=1':''));
-  if(options.desktop)await page.locator('.common-desktop-root .feed-heading').waitFor();
+  if(options.desktop){
+    await page.locator('.common-desktop-root .feed-heading').waitFor();
+    if(options.openCapture!==false)await page.getByRole('button',{name:'New note',exact:true}).click();
+  }
   else await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();await page.waitForFunction(()=>typeof window.emitSyntheticState==='function');
   return {page,errors,mutations,old,state,drafts,writes};
 }
