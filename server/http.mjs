@@ -78,14 +78,33 @@ const cookies = request => Object.fromEntries((request.headers.cookie || '').spl
 const bearer = request => request.headers.authorization?.startsWith('Bearer ') ? request.headers.authorization.slice(7) : cookies(request)[cookieName];
 const key = request => request.headers['idempotency-key'] || null;
 
-export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, oauth = null, runs = null, voiceProvider = undefined, libraryExtract, startBackgroundWork = true, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata)) } = {}) {
+export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, ...options } = {}) {
   const apiOrigin = config.public_url ? new URL(config.public_url).origin : null;
   const webOrigin = config.web_url ? new URL(config.web_url) : null;
   const releaseInstance = acquireInstance(config.directory);
+  const ownsStore = store == null;
+  let connections;
+  try {
+    store ||= new Store(config.directory);
+    assertIdentityEmailIntegrity(store);
+    const agents = new AgentModule(store);
+    connections = createConnectionRoutes({ store, agents, config, fetchImpl });
+    return assembleApplication({ ...options, config, store, agents, connections, fetchImpl, releaseInstance, apiOrigin, webOrigin });
+  } catch (error) {
+    void connections?.close().catch(() => {});
+    if (ownsStore) {
+      try { store?.close(); } catch { /* Preserve the original initialization error. */ }
+    }
+    releaseInstance();
+    throw error;
+  }
+}
+
+function assembleApplication({
+  config, store, agents, connections, fetchImpl, releaseInstance, apiOrigin, webOrigin, oauth = null, runs = null,
+  voiceProvider, libraryExtract, startBackgroundWork = true, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata))
+}) {
   const originalVerifier = createOriginalVerifier();
-  let agents;
-  try { store ||= new Store(config.directory); assertIdentityEmailIntegrity(store); agents=new AgentModule(store); } catch (error) { try { store?.close(); } catch {} releaseInstance(); throw error; }
-  const connections = createConnectionRoutes({store,agents,config,fetchImpl});
   const privacy = new AccountPrivacy({store,config}); store.privacy=privacy;
   const library = new Library(store, { config, privacy, fetchImpl, extract: libraryExtract });
   store.library = library;
@@ -169,7 +188,21 @@ export function createApplication({ config = configuration(), store = null, fetc
   const voiceJobs = new VoiceJobService({ store, recognize });
   const waveforms = new AudioWaveformService({ store, ffmpegPath: config.voice.ffmpeg_path, autoStart:startBackgroundWork });
   const trashCleanup=new TrashCleanupService(store);
-  try { if(startBackgroundWork){library.start(); trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start();} } catch (error) { remoteChat.close(); agentTools.close(); trashCleanup.close(); void voiceJobs.close(); void waveforms.close(); store.close(); releaseInstance(); throw error; }
+  try {
+    if (startBackgroundWork) {
+      library.start(); trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start();
+    }
+  } catch (error) {
+    remoteChat.close();
+    agentTools.close();
+    trashCleanup.close();
+    tasks.close();
+    void library.stop().catch(() => {});
+    void voiceJobs.close().catch(() => {});
+    void waveforms.close().catch(() => {});
+    try { void runs.close()?.catch(() => {}); } catch { /* Preserve the startup error. */ }
+    throw error;
+  }
   const originOf = request => {
     if (webOrigin && request.headers.host === webOrigin.host) return webOrigin.origin;
     if (apiOrigin) return apiOrigin;
@@ -205,9 +238,17 @@ export function createApplication({ config = configuration(), store = null, fetc
       return session.user_id;
     },
   });
-  privacy.onRevoke=(user,{ai,voice})=>{
-    if(ai){setupSuggestions.revoke(user);for(const {id} of store.db.prepare("SELECT id FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval','waiting_for_agent')").all(user))runs.cancel(user,id);remoteChat.reconcile();}
-    if(voice){for(const controller of voiceControllers.get(user)||[])controller.abort('consent_revoked');voiceBridge.stopUser(user);for(const row of store.db.prepare("SELECT * FROM record_voice_jobs WHERE user_id=? AND status='queued'").all(user))voiceJobs.change(row,'failed',{code:'voice_consent_required',message:'Transcription permission was turned off. The original is retained.',retryable:false});}
+  privacy.onRevoke = (user, { ai, voice }) => {
+    if (ai) {
+      setupSuggestions.revoke(user);
+      runs.cancelActiveForOwner(user);
+      remoteChat.reconcile();
+    }
+    if (voice) {
+      for (const controller of voiceControllers.get(user) || []) controller.abort('consent_revoked');
+      voiceBridge.stopUser(user);
+      voiceJobs.revokeConsent(user);
+    }
   };
   const hasExcludedSource = (user, groups) => groups.flat().some(ref => typeof ref?.record_id === 'string' && library.isExcluded(user,ref.record_id));
   const contextView = (session, value) => {
@@ -280,8 +321,40 @@ export function createApplication({ config = configuration(), store = null, fetc
   function setCookie(response, origin, token, expires) {
     response.setHeader('Set-Cookie', `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.max(0, Math.floor((Date.parse(expires) - Date.now()) / 1000))}${origin.startsWith('https:') ? '; Secure' : ''}`);
   }
+  function workspaceConfiguration() {
+    return {
+      voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled },
+      // Older status clients retain the first 64 capability flags. Append new flags.
+      capabilities: {
+        shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true,
+        desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true,
+        setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true,
+        conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true,
+        card_handoff: true, terminal_read_tools: true, deepseek_harness: !!config.ai.dsh,
+        conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true,
+        typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true,
+        session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true,
+        capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true,
+        agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true,
+        record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true,
+        cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true,
+        shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true,
+        note_research: true, web_search: webTools.available, onboarding: true, mcp_connections: true,
+        shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true,
+        ai: !!config.ai.enabled, vision: !!config.ai.vision,
+        voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key,
+        sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true,
+        record_version_pages: true, record_text_restoration: true, related_note_sources: true,
+        notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true,
+        card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
+        note_create_review: true, agent_markdown_workspace: !!workspace,
+      },
+    };
+  }
   function sessionResult(user, token, origin, client = 'web') {
-    return { user, session: { expires_at: token.expires_at, realm: origin }, ...(['native', 'cli'].includes(client) ? { access_token: token.token, expires_at: token.expires_at } : {}) };
+    return { user, session: { expires_at: token.expires_at, realm: origin }, ...(['native', 'cli'].includes(client)
+      ? { access_token: token.token, expires_at: token.expires_at }
+      : { workspace: workspaceConfiguration() }) };
   }
   function limitRate(request, namespace, max = 20, address = clientAddress(request, config.trust_cloudflare_proxy)) {
     const id = namespace + ':' + address; const previous = rates.get(id);
@@ -360,8 +433,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if(method==='GET'&&/^\/connection-requests\/[0-9a-f-]{36}\/review$/.test(path))return connectionManagement.reviewPage(response);
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    // Older status clients retain the first 64 capability flags. Append new flags.
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true, card_handoff: true, terminal_read_tools: true, deepseek_harness: !!config.ai.dsh, conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, note_research: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true, record_version_pages: true, record_text_restoration: true, related_note_sources: true, notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true, card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true, note_create_review: true, agent_markdown_workspace: !!workspace }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, ...workspaceConfiguration(), limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -439,7 +511,11 @@ export function createApplication({ config = configuration(), store = null, fetc
     if (method === 'GET' && path === '/auth/session') {
       if (session && request.headers['x-tormie-user-id'] !== undefined) requireIdentityContext(request, session, path, url);
       renew(true);
-      return json(response, 200, session ? { user: session.user, session: { expires_at: session.expires_at, realm: origin }, ...(session.kind === 'api' ? { token: { kind: 'api', scopes: session.scopes, expires_at: session.expires_at } } : {}) } : { user: null });
+      if (!session) return json(response, 200, { user: null });
+      const extra = session.kind === 'api'
+        ? { token: { kind: 'api', scopes: session.scopes, expires_at: session.expires_at } }
+        : request.headers.authorization === undefined ? { workspace: workspaceConfiguration() } : {};
+      return json(response, 200, { user: session.user, session: { expires_at: session.expires_at, realm: origin }, ...extra });
     }
     if (method === 'POST' && ['/auth/email/login', '/auth/email/register'].includes(path)) {
       limitRate(request, 'password', 20); const input = await data(request);

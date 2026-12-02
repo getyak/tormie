@@ -1,12 +1,31 @@
 import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {existsSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
 import {createApplication} from '../../server/http.mjs';
 import {configuration} from '../../server/config.mjs';
+import {Store} from '../../server/store.mjs';
+
+test('failed privacy initialization releases the instance lock and leaves a borrowed store open', async t => {
+ const directory=mkdtempSync(join(tmpdir(),'tormie-startup-recovery-'));
+ t.after(()=>rmSync(directory,{recursive:true,force:true}));
+ const config=configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'});
+ const store=new Store(directory);
+ const exec=store.db.exec.bind(store.db);
+ store.db.exec=sql=>{
+  if(sql.includes('CREATE TABLE IF NOT EXISTS account_privacy')) throw new Error('Synthetic privacy initialization failure');
+  return exec(sql);
+ };
+ assert.throws(()=>createApplication({config,store,startBackgroundWork:false}),/Synthetic privacy initialization failure/);
+ assert.equal(store.db.isOpen,true);
+ store.close();
+ assert.equal(existsSync(join(directory,'.service-lock')),false);
+ const restarted=createApplication({config,startBackgroundWork:false});
+ await restarted.close();
+});
 
 test('a full database leaves chat delivery retryable with the same message identity', async t => {
  const directory = mkdtempSync(join(tmpdir(), 'tormie-chat-full-'));
