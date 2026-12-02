@@ -134,6 +134,7 @@ struct App {
     waiting_since: Option<Instant>,
     send: SendState,
     notice: Option<String>,
+    access_expired: bool,
     read_busy: bool,
     scroll: Option<usize>,
     visible_top: usize,
@@ -238,9 +239,12 @@ impl App {
     fn receive(&mut self, update: Update) -> Result<(), Failure> {
         match update {
             Update::State(snapshot) => {
-                self.snapshot = Some(snapshot);
-                self.transcript.invalidate_history();
+                self.apply_snapshot(snapshot);
                 self.read_busy = false;
+            }
+            Update::Synced(snapshot) => self.apply_snapshot(snapshot),
+            Update::SyncFailed(error) => {
+                self.report_read_failure(&error);
             }
             Update::Run(run) => {
                 if let Some(snapshot) = &mut self.snapshot {
@@ -262,6 +266,7 @@ impl App {
                 self.notice = None;
             }
             Update::SendFailed(error) => {
+                self.access_expired |= error.http_status == 401;
                 if let SendState::Sending(submission) = std::mem::take(&mut self.send) {
                     if error.retryable {
                         self.send = SendState::Retry(submission);
@@ -286,10 +291,7 @@ impl App {
                 });
             }
             Update::ReadFailed(error) => {
-                if error.http_status == 401 {
-                    return Err(error);
-                }
-                self.notice = Some(format!("{} Press F5 to refresh.", error_notice(&error)));
+                self.report_read_failure(&error);
                 self.read_busy = false;
             }
             Update::PollFailed(error, true) => {
@@ -314,9 +316,7 @@ impl App {
                 self.receive(Update::State(snapshot))?;
             }
             Update::CommandFailed(error) => {
-                if error.http_status == 401 {
-                    return Err(error);
-                }
+                self.access_expired |= error.http_status == 401;
                 self.controls.busy = false;
                 if matches!(self.controls.panel, Some(control::Panel::Sessions(_))) {
                     self.controls.panel = None;
@@ -326,6 +326,45 @@ impl App {
             Update::OpenFailed(error) => return Err(error),
         }
         Ok(())
+    }
+
+    fn apply_snapshot(&mut self, snapshot: Snapshot) {
+        if let SendState::Retry(submission) = &self.send
+            && snapshot
+                .messages
+                .iter()
+                .any(|message| message.id == submission.key && message.role == "user")
+        {
+            self.send = SendState::Ready;
+            if self
+                .notice
+                .as_deref()
+                .is_some_and(|notice| notice.starts_with("Could not confirm the send."))
+            {
+                self.notice = None;
+            }
+        }
+        if self
+            .snapshot
+            .as_ref()
+            .and_then(|previous| previous.messages.last())
+            .is_some_and(|last| {
+                !snapshot
+                    .messages
+                    .iter()
+                    .any(|message| message.id == last.id)
+            })
+        {
+            self.scroll = None;
+        }
+        self.snapshot = Some(snapshot);
+        self.access_expired = false;
+        self.transcript.invalidate_history();
+    }
+
+    fn report_read_failure(&mut self, error: &Failure) {
+        self.access_expired |= error.http_status == 401;
+        self.notice = Some(format!("{} Press F5 to refresh.", error_notice(error)));
     }
 
     fn key(&mut self, key: KeyEvent, requests: &Sender<Request>) -> Result<bool, Failure> {
@@ -478,6 +517,7 @@ impl App {
             commands::Input::Message(text) => text,
         };
         if self.snapshot.is_none()
+            || self.access_expired
             || self.controls.busy
             || !matches!(self.send, SendState::Ready)
             || self.active_run()
@@ -511,7 +551,7 @@ impl App {
     }
 
     fn retry_or_swap(&mut self, requests: &Sender<Request>) -> Result<(), Failure> {
-        if matches!(self.send, SendState::Retry(_)) && !self.active_run() {
+        if matches!(self.send, SendState::Retry(_)) && !self.active_run() && !self.access_expired {
             if let SendState::Retry(submission) = std::mem::take(&mut self.send) {
                 self.enqueue_send(submission, requests)?;
             }

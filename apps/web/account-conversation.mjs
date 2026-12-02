@@ -1100,8 +1100,10 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const failed=item.status==='failed',withdrawn=item.status==='withdrawn';
     if(!failed && !withdrawn){
       row.setAttribute('aria-busy','true');
-      if(chatPage)row.append(node('small',item.status==='queued'?(item.retryCount?'Waiting to retry…':'Queued…'):'Sending…','chat-send-status'));
-      else if(navigator.onLine===false)row.append(node('small','Waiting for connection'));
+      const label = navigator.onLine === false ? 'Waiting for connection'
+        : item.status === 'queued' ? (item.retryCount ? 'Waiting to retry…' : 'Queued…')
+        : 'Sending…';
+      row.append(node('small', label, chatPage ? 'chat-send-status' : undefined));
       return row;
     }
     if(chatPage && item.error?.code==='message_delivery_unconfirmed'){
