@@ -220,6 +220,8 @@ export async function readShareImage(asset, { signal, url, headers = {} } = {}) 
 }
 
 const png = canvas => new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('The image could not be saved. Try again.')), 'image/png'));
+const pngFile = (blob, page) => new File([blob], `Tormie-${String(page + 1).padStart(3, '0')}.png`, { type: 'image/png' });
+const canShareFile = file => typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] }) === true;
 export function openShareStudio({ document: sourceDocument, isCurrent = () => true, onClose = () => {}, exportFile, canCopyImage = false, ownerID, preferenceScope, loadStats, loadImage = (asset, options) => readShareImage(asset, { ...options, ...(ownerID ? { headers: { "X-Tormie-User-ID": ownerID } } : {}) }) }) {
   let document = sourceDocument;
   const hasContent = sourceDocument.blocks.some(block => block.text.trim() || block.images?.length);
@@ -248,9 +250,11 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     <p data-status role="status" class="share-status"></p><button type="button" class="quiet-button" data-retry-preview hidden>Retry preview</button></section></div>
     <footer class="share-actions"><details class="share-export-options"><summary>More ways</summary><div class="share-export-menu">
     <button class="quiet-button" data-save>Save image</button><button class="quiet-button" data-all hidden>Save all pages</button><button class="quiet-button" data-copy>Copy text</button>
-    ${note ? '<p class="share-scope">Public links unavailable</p>' : ''}</div></details>${canCopyImage ? '<button type="button" class="quiet-button" data-copy-image aria-label="Copy image">Copy image</button>' : ''}<button class="solid-button" data-share>Share image</button></footer>`;
+    ${note ? '<p class="share-scope">Public links unavailable</p>' : ''}</div></details>${canCopyImage ? '<button type="button" class="quiet-button" data-copy-image aria-label="Copy image">Copy image</button>' : ''}<button class="solid-button" data-share>${exportFile ? 'Share image' : 'Download image'}</button></footer>`;
   doc.body.append(dialog);
   const $ = selector => dialog.querySelector(selector), canvas = $('canvas');
+  const shareAction = $('[data-share]');
+  let shareCurrent = Boolean(exportFile);
   const copyImage = $('[data-copy-image]');
   const editor = $('#shareCardText'), reset = $('[data-reset-text]'), preview = $('.share-canvas-scroll');
   const proof = $('.share-proof'), paperEditor = $('.share-paper-editor'), editText = $('[data-edit-text]');
@@ -577,7 +581,10 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
       const encodingRevision = revision;
       if (!photosBlocked()) png(canvas).then(blob => {
         if (!alive() || revision !== encodingRevision) return;
-        currentBlob = blob; controls();
+        currentBlob = blob;
+        shareCurrent = Boolean(exportFile) || canShareFile(pngFile(blob, index));
+        shareAction.textContent = shareCurrent ? 'Share image' : 'Download image';
+        controls();
       }).catch(error => { if (alive() && revision === encodingRevision) { $('[data-retry-preview]').hidden = false; status(error.message); controls(); } });
       previewMode();
       $('.share-pages output').textContent = `${index + 1} / ${pages.length}`;
@@ -606,14 +613,14 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
         let blob = currentBlob;
         if (all) blob = await png(output);
         if (!alive() || expected !== revision) return;
-        const file = new File([blob], `Tormie-${String(page + 1).padStart(3, '0')}.png`, { type: 'image/png' });
+        const file = pngFile(blob, page);
         if (exportFile) {
           const result = await exportFile({ blob, filename: file.name, share, copy, isCurrent: () => alive() && expected === revision });
           if (!alive() || expected !== revision) { dispose(); return; }
           if (result?.cancelled) { status(''); return; }
           if (copy) copyImage.textContent = 'Copied';
           status(copy ? 'Image copied.' : share ? '' : 'Image saved.');
-        } else if (share && navigator.canShare?.({ files: [file] }) && navigator.share) {
+        } else if (share && canShareFile(file)) {
           // Some browsers lose transient activation while encoding. Their error
           // remains visible and Save image is always a usable separate action.
           await navigator.share({ files: [file] });
@@ -630,7 +637,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     $('.share-export-options').open = false;
     return exportImage({ copy: true });
   };
-  $('[data-share]').onclick = () => exportImage({ share: true });
+  shareAction.onclick = () => exportImage({ share: shareCurrent });
   $('[data-save]').onclick = () => exportImage();
   $('[data-all]').onclick = () => exportImage({ all: true });
   $('[data-copy]').onclick = async () => {
