@@ -329,6 +329,21 @@ impl App {
     }
 
     fn apply_snapshot(&mut self, snapshot: Snapshot) {
+        if let SendState::Retry(submission) = &self.send
+            && snapshot
+                .messages
+                .iter()
+                .any(|message| message.id == submission.key && message.role == "user")
+        {
+            self.send = SendState::Ready;
+            if self
+                .notice
+                .as_deref()
+                .is_some_and(|notice| notice.starts_with("Could not confirm the send."))
+            {
+                self.notice = None;
+            }
+        }
         if self
             .snapshot
             .as_ref()

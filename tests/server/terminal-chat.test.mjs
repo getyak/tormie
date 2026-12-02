@@ -218,10 +218,11 @@ test('an idle terminal discovers a peer turn and preserves the draft through the
 
 test('an expired idle session keeps its draft open and blocks sending',
  {skip:!cli,timeout:30000},async t=>{
-  let expired=false,sends=0;
+  let expired=false,sends=0,deniedReads=0;
   const f=await fixture(t,()=>response({content:'Synthetic response.'}),(request,res)=>{
    if(request.method==='POST'&&request.url==='/api/v1/agent/run')sends++;
    if(!expired||!request.url.startsWith('/api/v1/messages?'))return false;
+   deniedReads++;
    res.writeHead(401,{'Content-Type':'application/json'});
    res.end(JSON.stringify({error:{code:'unauthenticated',message:'Synthetic expired session.'}}));
    return true;
@@ -234,16 +235,55 @@ test('an expired idle session keeps its draft open and blocks sending',
   await session.visible('Session expired. Copy your draft',{attempts:320});
   session.key('\r\x1b[200~_STILL_EDITABLE\x1b[201~');
   await session.visible('_STILL_EDITABLE');
+  session.key('\x1b[15~');
+  await until(()=>deniedReads===2,'manual refresh after the blocked send');
   assert.equal(sends,0);
   await session.exit('\x03');
 });
 
+test('an idle terminal reconciles a committed message whose acknowledgement was lost',
+ {skip:!cli,timeout:30000},async t=>{
+  let f,sends=0,committed;
+  f=await fixture(t,()=>response({content:'SYNTHETIC_RECONCILED_REPLY'}),(request,res)=>{
+   if(request.method!=='POST'||request.url!=='/api/v1/agent/run'||request.headers.accept!=='application/json')return false;
+   sends++;
+   void (async()=>{
+    const chunks=[];
+    for await(const chunk of request)chunks.push(chunk);
+    const body=JSON.parse(Buffer.concat(chunks));
+    committed=await f.request('/agent/run',{method:'POST',body,key:request.headers['idempotency-key']});
+    res.destroy();
+   })().catch(error=>res.destroy(error));
+   return true;
+  });
+  const session=terminal(t,f);
+  await session.visible('Ready');
+  session.send('SYNTHETIC_LOST_ACK_MESSAGE');
+  await session.visible('Could not confirm the send');
+  await session.visible('SYNTHETIC_RECONCILED_REPLY',{attempts:320});
+  assert.equal(committed.status,201);
+  session.key('\x1b[17~');
+  await session.exit();
+  assert.equal(sends,1);
+  const page=await f.request('/messages?include_runs=true&conversation_id='+f.main);
+  assert.equal(page.messages.filter(message=>message.id===committed.message.id).length,1);
+  assert.equal(page.runs.length,1);
+});
+
 test('terminal history can page through a peer backlog larger than the latest window',
  {skip:!cli,timeout:30000},async t=>{
-  let olderReads=0;
-  const f=await fixture(t,()=>assert.fail('History sync must not start a provider request.'),request=>{
+  let olderReads=0,holdLatest=false;
+  const f=await fixture(t,()=>response({content:'SYNTHETIC_CONTINUITY_REPLY'}),(request,res)=>{
    const url=new URL(request.url,'http://127.0.0.1');
-   if(url.pathname==='/api/v1/messages'&&url.searchParams.has('cursor'))olderReads++;
+   if(url.pathname==='/api/v1/agent/run'&&request.method==='POST')holdLatest=false;
+   if(url.pathname==='/api/v1/messages'){
+    if(url.searchParams.has('cursor'))olderReads++;
+    else if(holdLatest){
+     res.writeHead(503,{'Content-Type':'application/json'});
+     res.end(JSON.stringify({error:{code:'synthetic_temporary_unavailable',message:'Hold history until the next send.'}}));
+     return true;
+    }
+   }
    return false;
   });
   function addMessage(text,offset){
@@ -258,11 +298,13 @@ test('terminal history can page through a peer backlog larger than the latest wi
   session.key(pageUp);
   await until(()=>olderReads>0,'previous history from the original window');
 
+  holdLatest=true;
   for(let index=0;index<120;index++){
-   const label=index===0?'SYNTHETIC_GAP_BOUNDARY':index===119?'SYNTHETIC_LATEST_PEER':'Synthetic peer message '+index;
+   const label=index===2?'SYNTHETIC_GAP_BOUNDARY':'Synthetic peer message '+index;
    addMessage(label,65+index);
   }
-  await session.visible('SYNTHETIC_LATEST_PEER',{attempts:320});
+  session.send('Send a terminal message after the peer backlog.');
+  await session.visible('SYNTHETIC_CONTINUITY_REPLY',{attempts:320});
   session.key(pageUp);
   await session.visible('SYNTHETIC_GAP_BOUNDARY',{attempts:320});
   await session.exit();

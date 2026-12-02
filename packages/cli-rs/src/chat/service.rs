@@ -138,6 +138,7 @@ struct ChatService {
     api: Api,
     state: Snapshot,
     next_cursor: Option<String>,
+    latest_paged_message: Option<Uuid>,
     new_key: Uuid,
     poll_paused: bool,
     poll_failures: u8,
@@ -379,6 +380,7 @@ impl ChatService {
                 ..Snapshot::default()
             },
             next_cursor: None,
+            latest_paged_message: None,
             new_key: Uuid::new_v4(),
             poll_paused: false,
             poll_failures: 0,
@@ -425,7 +427,14 @@ impl ChatService {
             .conversation
             .as_ref()
             .map(|conversation| conversation.id);
-        let response = send_agent_message(&self.api, text, id, &key.to_string(), self.tool_mode)?;
+        let response = send_agent_message(
+            &self.api,
+            text,
+            id,
+            &key.to_string(),
+            self.tool_mode,
+            Some(key),
+        )?;
         let sent: SendResponse = decode(response)?;
         merge_messages(&mut self.state.messages, vec![sent.message], false);
         self.state.run = Some(sent.run);
@@ -478,6 +487,7 @@ impl ChatService {
             ..Snapshot::default()
         };
         self.next_cursor = None;
+        self.latest_paged_message = None;
         self.new_key = Uuid::new_v4();
         self.poll_paused = false;
         self.poll_failures = 0;
@@ -551,18 +561,16 @@ impl ChatService {
         if let Some(conversation) = page.conversation {
             self.state.conversation = Some(conversation);
         }
-        // A gap larger than one page leaves the old cursor on the far side of
-        // missing messages. Restart from the latest window so Older can reach them.
-        if !older
-            && !page.messages.is_empty()
-            && !page.messages.iter().any(|message| {
-                self.state
-                    .messages
-                    .iter()
-                    .any(|existing| existing.id == message.id)
-            })
-        {
-            self.state.messages.clear();
+        if !older {
+            // A local send receipt can already be in the cache while the
+            // previous server window is more than one page behind.
+            if self
+                .latest_paged_message
+                .is_some_and(|previous| !page.messages.iter().any(|message| message.id == previous))
+            {
+                self.state.messages.clear();
+            }
+            self.latest_paged_message = page.messages.last().map(|message| message.id);
         }
         if older || self.state.messages.len() <= PAGE_SIZE as usize {
             self.next_cursor = page.next_cursor;
@@ -577,7 +585,7 @@ impl ChatService {
             self.state.run = tracked
                 .filter(|run| run.active())
                 .or_else(|| page.runs.iter().find(|run| run.active()))
-                .or(tracked)
+                .or_else(|| page.runs.first())
                 .cloned()
                 .or(previous);
         }
