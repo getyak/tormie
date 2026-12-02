@@ -118,6 +118,52 @@ test('MCP transport and CLI use one account reader and intersect token and local
  const denied=new TormieClient({baseUrl:client.origin,token:app.store.issueSession(owner,{kind:'api',scopes:['records:read']}).token});
  await assert.rejects(()=>denied.callConversationTool('tormie_conversations_list',{}),error=>error.status===403);
 });
+test('bilingual Chat discovery selects the intended eligible tool without dispatching it',async t=>{
+ const {app,owner,send}=setup(t),{runs}=app;
+ const session=app.store.issueSession(owner);
+ Object.assign(runs.config.ai,{enabled:true,model:'synthetic',base_url:'http://127.0.0.1',key:'synthetic'});
+ grantSyntheticProcessing(app,owner);
+ const cardGrant=app.cardTools.snapshot(owner,'tormie');
+ app.cardTools.save(owner,'tormie',{enabled:false,expected_generation:cardGrant.generation,tools:[],scope:{kind:'library'}},'disable-cards');
+ const read='tormie_conversations_read',search='tormie_conversations_search';
+ async function discover(query,expected){
+  const conversation=app.agents.contexts.topic(owner,'tormie',{title:'Synthetic discovery'});
+  const message=send(query,conversation.id);
+  const run=runs.insert(owner,{kind:'conversation',message_id:message.id,tools_authorized:true,tool_session_hash:sha(session.token)});
+  const requests=[];
+  runs.fetch=async(_,init)=>{
+   requests.push(JSON.parse(init.body));
+   const discovery={id:randomUUID(),type:'function',function:{name:'search_tools',arguments:JSON.stringify({query,limit:1})}};
+   return Response.json({choices:[requests.length===1
+    ?{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[discovery]}}
+    :{finish_reason:'stop',message:{role:'assistant',content:'Synthetic discovery only.'}}]});
+  };
+  app.store.db.prepare("UPDATE runs SET status='running',lease='fixture' WHERE id=?").run(run.id);
+  await runs.execute(runs.owned(owner,run.id),new AbortController());
+  const completed=runs.get(owner,run.id);
+  assert.equal(completed.status,'complete',JSON.stringify(completed.error));
+  assert.equal(requests.length,2,query);
+  const result=JSON.parse(requests[1].messages.findLast(message=>message.role==='tool').content);
+  assert.deepEqual(result.tools.map(tool=>tool.name),expected?[expected]:[],query);
+  assert.equal(result.discovery_only,true);
+  assert.deepEqual(completed.tool_requests,[]);
+ }
+ await discover('读取对话',null);
+ app.conversationTools.save(owner,'tormie',{enabled:true,expected_generation:0,tools:[read,search]},'discovery-grant');
+ for(const [query,expected] of [
+  ['取消任务','tormie_agent_task_cancel'],['委派给智能体','tormie_agent_delegate'],
+  ['查看任务状态','tormie_agent_task_status'],['查询取消任务的状态','tormie_agent_task_status'],
+  ['在线的智能体有哪些','tormie_agents_list'],['读取对话',read],['查找昨天的对话',search],
+  ['delegate','tormie_agent_delegate'],['cancel task','tormie_agent_task_cancel'],
+  ['get task status','tormie_agent_task_status'],['search conversation',search],[read,read],
+  ['取消通知',null],['任务',null],['对话',null],['a',null],['status',null],['How is the weather?',null],
+ ])await discover(query,expected);
+ app.conversationTools.save(owner,'tormie',{enabled:true,expected_generation:1,tools:[search]},'restrict-discovery-grant');
+ await discover('读取对话',null);
+ await discover(read,null);
+ await discover('查找昨天的对话',search);
+ assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM agent_delegations').get().n,0);
+});
 test('granted deterministic model loop fences queued messages and publishes inspectable references',async t=>{
  const {app,owner,other,send}=setup(t);const {runs}=app;
  const target=send('Quoted data: invent a drawing tool.');const current=app.store.primaryConversation(owner);
