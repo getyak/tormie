@@ -811,14 +811,16 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     // A saved message stays confirmed when the reader moves to a different page.
     const pending = pendingDelivery.filter(({ item }) => {
       if (visible.has(item.id)) confirmedDeliveryIDs.add(item.id);
-      return !confirmedDeliveryIDs.has(item.id) || item.error?.code === 'delivery_ack' || needsSavedDeliveryRecovery(item);
+      const inlineRecovery = chatPage && visible.has(item.id) && item.error?.code === 'message_delivery_unconfirmed';
+      return !confirmedDeliveryIDs.has(item.id) || item.error?.code === 'delivery_ack'
+        || (needsSavedDeliveryRecovery(item) && !inlineRecovery);
     });
     if (stagedMessage) {
       const id = stagedMessage.item.id;
       if (visible.has(id)) confirmedDeliveryIDs.add(id);
       if (!confirmedDeliveryIDs.has(id) && !pending.some(({ item }) => item.id === id)) pending.push(stagedMessage);
     }
-    const unconfirmed = new Map(pendingDelivery.filter(({item})=>item.error?.code==='message_delivery_unconfirmed'&&!needsSavedDeliveryRecovery(item)).map(({item})=>[item.id,item]));
+    const unconfirmed = new Map(pendingDelivery.filter(({item})=>item.error?.code==='message_delivery_unconfirmed').map(({item})=>[item.id,item]));
     const after = new Map(), replies = new Map(), replyAnchors = new Map(), replyTools = new Map();
     const userIDs = new Set(messages.filter(message=>message.role==='user').map(message=>message.id));
     const assistantIDs = new Set(messages.filter(message=>message.role==='assistant').map(message=>message.id));
