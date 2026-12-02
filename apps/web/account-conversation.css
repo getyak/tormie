@@ -127,6 +127,9 @@
 .chat-send-more::-webkit-details-marker { display:none; }
 .chat-send-failure details[open]>button { display:block; text-align:start; }
 .account-conversation .conversation-empty{color:#66736b;font-size:14px}.partial-reply>small{display:block;color:#66736b}.conversation-pages{display:flex;gap:8px;flex-wrap:wrap}
+.conversation-pages[hidden],.conversation-pages>button[hidden]{display:none}
+.conversation-pages>.conversation-page-error{flex-basis:100%;min-width:0;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.conversation-page-error:empty{display:none}
 @media(max-width:480px){.account-conversation-heading{padding:12px}.account-conversation .message-scroller{padding-inline:12px}.conversation-composer{padding:12px}.account-conversation .message{padding-block:16px}.conversation-selection{font-size:11px}.conversation-selection button{font-size:12px;padding:6px}}
 @media(prefers-reduced-motion:reduce){.account-conversation *{scroll-behavior:auto}}
 

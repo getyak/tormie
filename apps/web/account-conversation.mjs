@@ -78,14 +78,17 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   if (!root || typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Conversation requires a root, account request and identity.');
   drafts ||= new WorkspaceDrafts({ getIdentity });
   let disposed = false, epoch = 0, bound = null, agentID = 'tormie', conversationID = null;
-  let messages = [], selected = new Set(), nextCursor = null, cursor = null, sending = false, captureBusy = false;
-  let historyRequest = null, historyFailure = null, historyLoaded = false;
+  let messages = [], selected = new Set(), nextCursor = null, cursor = null, loading = 0, sending = false, captureBusy = false;
+  let failedPage = null, historyLoaded = false;
   let pendingDelivery = [];
+  const confirmedDeliveryIDs = new Set();
+  let checkingDeliveryID = null;
   let stagedMessage = null, localHandoff = null, pendingNewDiscussion = null;
   const messageFlights = new Set();
-  let composer = emptyComposer(), saveQueue = Promise.resolve(), deliveryRevision = 0;
+  let composer = emptyComposer(), saveQueue = Promise.resolve(), requestSerial = 0, deliveryRevision = 0;
+  let foregroundPageSerial = null, refreshAfterPage = false;
   let noteDraftKey = null, retainedNoteDraft = null;
-  let opened = false, restoration = null, tools = null, lastPeerCheck = 0;
+  let status = '', opened = false, restoration = null, tools = null, lastPeerCheck = 0;
   let initialChatReady = !prepareContext, readingRestored = !prepareContext;
   let contacts = [], previousDrafts = [], recoveryNotice = '', previousEditor = null;
   const messageRows = new Map();
@@ -115,6 +118,9 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   const activeMediaKey = () => noteDraftKey ? noteDraftKey + ':media' : mediaKey();
   const canSend = () => initialChatReady && !target?.sourceUnavailable && !pendingNewDiscussion && !!(conversationID || target?.cardContext || target?.prepareTopic);
   const hasContent = (attachments=capture.attachments()) => !!(composer.text.trim() || composer.references.length || attachments.length);
+  function updateSend(attachments) {
+    updateSendAvailability();
+  }
   const ownsItem = item => {
     const body=item.body;
     if(body.conversation_id)return body.conversation_id===conversationID;
@@ -176,6 +182,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   }
   function emptyComposer() { return { text: '', references: [], reply: null, prepared: null, pendingRuns: [], reactionIntents: {}, toolDecisions: {} }; }
   function announce(text,error=false,{quiet=false}={}) {
+    status=text;
     if(ui.status){
       ui.status.textContent=text;
       ui.status.dataset.error=String(error);
@@ -251,7 +258,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const height=ui.input.value?Math.min(ui.input.scrollHeight,Math.max(minimum,limit)):minimum;
     ui.input.style.height=height+'px';
   }
-  function edited() { updateSendAvailability();resizeInput();composer.prepared = null; saveDraft().then(()=>{ if(current()) announce('Draft kept on this device · not sent.',false,{quiet:true}); }).catch(error=>{if(current())announce(error.message,true);}); }
+  function edited() { updateSend();resizeInput();composer.prepared = null; saveDraft().then(()=>{ if(current()) announce('Draft kept on this device · not sent.',false,{quiet:true}); }).catch(error=>{if(current())announce(error.message,true);}); }
   async function call(path, options = {}, owner = bound, token = epoch) {
     if (!current(owner,token)) throw problem('conversation_identity','The account changed. Reopen this conversation.');
     const controller = new AbortController(); requests.add(controller);
@@ -264,9 +271,13 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   }
   function clearWork() {
     closePreviousDraft(false);
-    historyRequest=historyFailure=null;
-    historyLoaded=false;
+    failedPage = null;
+    historyLoaded = false;
+    foregroundPageSerial = null;
+    refreshAfterPage = false;
     pendingDelivery=[];
+    confirmedDeliveryIDs.clear();
+    checkingDeliveryID = null;
     stagedMessage=localHandoff=pendingNewDiscussion=null;
     messageRows.clear();
     citations.reset();citationRuns.clear();
@@ -279,7 +290,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   function resetForIdentity() {
     const next = workspaceIdentity(getIdentity());
     if (identityKey(next) === identityKey(bound)) return false;
-    epoch++; clearWork(); initialChatReady=readingRestored=!prepareContext; bound = next; agentID='tormie';agentName='Tormie';contacts=[];previousDrafts=[];recoveryNotice=''; messages = []; selected.clear(); composer = emptyComposer(); retainedNoteDraft = null; conversationID = null; nextCursor = cursor = null; sending = false; chatKeyboard.reset(); restoration = null;
+    epoch++; clearWork(); initialChatReady=readingRestored=!prepareContext; bound = next; agentID='tormie';agentName='Tormie';contacts=[];previousDrafts=[];recoveryNotice=''; messages = []; selected.clear(); composer = emptyComposer(); retainedNoteDraft = null; conversationID = null; nextCursor = cursor = null; sending = false; chatKeyboard.reset(); loading = 0; restoration = null;
     if (noteDraftKey) switchNoteDraft(null);
     else capture.refreshIdentity?.();
     if (ui.input) { updateAgentIdentity();renderDraftRecovery();if(ui.vision)ui.vision.checked=false;if(ui.cardVision)ui.cardVision.checked=false;if(ui.cardTextLayers)ui.cardTextLayers.checked=false;ui.emoji.hidden=true;ui.fields.disabled=false;ui.input.value = '';ui.attachments.open=false;resizeInput(); ui.input.disabled = false; renderMessages(); renderContexts(); announce(next ? 'Open this account’s conversation.' : 'Sign in to open your conversation.'); }
@@ -340,11 +351,8 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         if (conversationID && message.conversation_id!==conversationID)return;
         if (pendingNewDiscussion===event.item.id) { pendingNewDiscussion=null; updateSendAvailability(); }
         if (message?.conversation_id === conversationID) {
-          // A history response started before this receipt may omit the message.
-          historyRequest=null;
-          messages = [...messages.filter(m=>m.id!==message.id),message];
-          renderMessages();
-          if(chatPage&&cursor)void loadMessages(null,{quiet:true});
+          invalidateMessageRefresh(); messages = [...messages.filter(m=>m.id!==message.id),message]; renderMessages();
+          if(chatPage&&cursor&&foregroundPageSerial===null)void loadMessages(null,{quiet:true});
         }
         const run = event.receipt.run;
         if (run?.id && !['not_requested','complete'].includes(run.status)) {
@@ -362,7 +370,32 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         (event.type === 'withdrawn' || event.item.error?.permanent)) { pendingNewDiscussion=null; updateSendAvailability(); }
     void refreshDelivery();
   } });
-  async function refreshDelivery() {
+  async function checkUnconfirmedDelivery(items, savedIDs, owner, token) {
+    const conversation = conversationID;
+    if (!conversation || checkingDeliveryID) return;
+    // Older queues can have several uncertain failures in one conversation.
+    // Verify each in turn so one missing message cannot hide a later receipt.
+    for (const item of items) {
+      if (!current(owner, token) || conversationID !== conversation || navigator.onLine === false) return;
+      if (item.kind !== 'message' || item.body?.conversation_id !== conversation || item.status !== 'failed' ||
+        !item.error || item.error.permanent || item.error.code === 'delivery_ack' ||
+        savedIDs.has(item.id) || confirmedDeliveryIDs.has(item.id)) continue;
+      checkingDeliveryID = item.id;
+      let message;
+      try {
+        ({ message } = await call('/messages/' + item.id + '/inspection', { signal: AbortSignal.timeout(4000) }, owner, token));
+      } catch { /* Keep the retry available if the saved original cannot be verified. */ }
+      if (!current(owner, token) || checkingDeliveryID !== item.id) return;
+      checkingDeliveryID = null;
+      if (conversationID !== conversation) return;
+      if (message?.id === item.id && message.user_id === owner.userId &&
+        message.conversation_id === conversation && message.role === 'user' && message.text === item.body.text) {
+        confirmedDeliveryIDs.add(item.id);
+      }
+      void refreshDelivery();
+    }
+  }
+  async function refreshDelivery({ checkUnconfirmed = false } = {}) {
     const owner = bound, token = epoch, ticket = ++deliveryRevision;
     try {
       const items = await delivery.list();
@@ -380,7 +413,10 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       const localIDs = new Set(items.map(item => item.id)), savedIDs = new Set(messages.map(message => message.id));
       const deliveredByPeer = pendingDelivery.some(({item}) => !localIDs.has(item.id) && !savedIDs.has(item.id));
       if (deliveredByPeer && conversationID && !cursor) await loadMessages(null, {quiet:true});
-      if (current(owner, token) && ticket === deliveryRevision) renderDelivery(items);
+      if (current(owner, token) && ticket === deliveryRevision) {
+        if (checkUnconfirmed) void checkUnconfirmedDelivery(items, savedIDs, owner, token);
+        renderDelivery(items);
+      }
     } catch (error) { if (current(owner, token) && ticket === deliveryRevision) announce(error.message, true); }
   }
   async function recoverPreviousDrafts(owner, token, contactsReady) {
@@ -511,18 +547,24 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     ui.copy = button('Copy selected',runAction(copySelected)); ui.share = button('Share selected',runAction(shareSelected));
     ui.selectBar.append(ui.selectionCount,ui.copy,ui.share,button('Clear selection',()=>{selected.clear();renderMessages();}));
     ui.scroller = node('div',undefined,'message-scroller'); ui.scroller.setAttribute('aria-label','Conversation messages');
+    ui.scroller.tabIndex = -1;
     ui.paging = node('div',undefined,'conversation-pages');
     ui.history = node('div',undefined,'conversation-history-state');
     ui.historyStatus = node('p');
     ui.historyStatus.setAttribute('role','status');
-    ui.historyRetry = button('Try messages again',runAction(()=>loadMessages(historyFailure?.cursor ?? null)));
-    ui.history.append(ui.historyStatus,ui.historyRetry);
-    ui.empty = node('p',undefined,'conversation-empty');
+    ui.history.append(ui.historyStatus);
+
+    ui.earlier = button('Earlier messages', runAction(() => nextCursor && loadMessages(nextCursor)));
+    ui.latest = button('Latest messages', runAction(() => loadMessages(null)));
+    ui.pageError = node('span', '', 'conversation-page-error inline-error');
+    ui.pageError.setAttribute('role', 'status');
+    ui.retryPage = button('Try messages again', runAction(() => failedPage && loadMessages(failedPage.cursor)));
+    ui.paging.append(ui.earlier, ui.latest, ui.pageError, ui.retryPage);
     ui.list = node('div',undefined,'conversation-messages'); ui.list.dataset.accountMessages = '';
     ui.pending = node('div',undefined,'conversation-messages conversation-pending-messages');
     ui.partials = node('div',undefined,'conversation-partials'); ui.partials.setAttribute('aria-live','polite');
     ui.tools=node('section',undefined,'conversation-tools');ui.tools.setAttribute('aria-label','Connected service activity');
-    ui.scroller.append(ui.paging,ui.history);
+    ui.scroller.append(ui.history,ui.paging);
     if (chatPage) ui.scroller.append(ui.partials,ui.list,ui.pending);
     else ui.scroller.append(ui.list,ui.pending,ui.partials,ui.tools);
     const updateMessageMenu = () => {
@@ -550,8 +592,8 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       if(!composer.text.trim()&&!composer.noteResearchScope)delete composer.noteResearch;
       edited();
     });
-    ui.input.addEventListener('compositionstart',()=>{chatKeyboard.compositionStart();updateSendAvailability();});
-    ui.input.addEventListener('compositionend',event=>{chatKeyboard.compositionEnd(event);updateSendAvailability();});
+    ui.input.addEventListener('compositionstart',()=>{chatKeyboard.compositionStart();updateSend();});
+    ui.input.addEventListener('compositionend',event=>{chatKeyboard.compositionEnd(event);updateSend();});
     ui.input.addEventListener('keydown',chatKeyboard.keyDown);
     ui.attachments=node('details',undefined,'conversation-attachments');ui.attachmentsLabel=node('summary','Attachments');
     if(contextBar||chatPage)iconControl(ui.attachmentsLabel,'paperclip','Attachments');
@@ -628,7 +670,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     root.append(heading,...(contextBar?[contextBar]:[]),ui.selectBar,history,ui.recovery,ui.form);renderMessages();renderContexts();resizeInput();updateReplyAvailability();
   }
   function renderContexts() {
-    updateSendAvailability();ui.contexts.replaceChildren();
+    updateSend();ui.contexts.replaceChildren();
     if(composer.noteResearchScope){
       const scope=composer.noteResearchScope,context=node('section',undefined,'conversation-reference');
       context.append(node('small','Notes search'),node('span',[scope.q,scope.tag].filter(Boolean).join(' · ')),
@@ -745,6 +787,22 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     panel.style.maxHeight=(openBelow?below:above)+'px';
     panel.style.left=(Math.max(left,Math.min(trigger.right,right)-width)-trigger.left)+'px';
   }
+  function renderPageControls() {
+    const focused = document.activeElement;
+    const historyStatus=foregroundPageSerial!==null?'Loading conversation…':'';
+    ui.history.toggleAttribute('data-active',!!historyStatus);
+    if(ui.historyStatus.textContent!==historyStatus)ui.historyStatus.textContent=historyStatus;
+    ui.earlier.toggleAttribute('hidden', !nextCursor);
+    ui.latest.toggleAttribute('hidden', !cursor);
+    ui.retryPage.toggleAttribute('hidden', !failedPage);
+    ui.paging.toggleAttribute('hidden', !nextCursor && !cursor && !failedPage);
+    const error = failedPage?.message || '';
+    if (ui.pageError.textContent !== error) ui.pageError.textContent = error;
+    if (ui.paging.contains(focused) && focused.hidden) {
+      const fallback = [ui.latest, ui.earlier, ui.retryPage].find(control => !control.hidden) || ui.scroller;
+      fallback.focus({ preventScroll: true });
+    }
+  }
   function captureViewport() {
     const scroller=ui.scroller,atBottom=scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<64;
     if(atBottom)return {atBottom};
@@ -758,15 +816,22 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(atBottom)scroller.scrollTop=scroller.scrollHeight;
     else if(retained?.isConnected)scroller.scrollTop+=retained.getBoundingClientRect().top-anchorTop;
   }
+  const needsSavedDeliveryRecovery = item => confirmedDeliveryIDs.has(item.id) && item.status === 'failed'
+    && (item.manualRetry === true || item.error?.permanent === true);
   function renderMessages(viewport = captureViewport()) {
-    const ordered=[];ui.paging.replaceChildren();
-    if(nextCursor)ui.paging.append(button('Earlier messages',runAction(()=>loadMessages(nextCursor))));
-    if(cursor)ui.paging.append(button('Latest messages',runAction(()=>loadMessages(null))));
+    const ordered=[];renderPageControls();
     const visible=new Set(messages.map(message=>message.id));
-    const pending=pendingDelivery.filter(({ item }) => !visible.has(item.id) || item.error?.code === 'delivery_ack');
-    const unconfirmed = new Map(pendingDelivery.filter(({item})=>item.error?.code==='message_delivery_unconfirmed').map(({item})=>[item.id,item]));
-    if (stagedMessage && !pending.some(({item})=>item.id===stagedMessage.item.id) && !visible.has(stagedMessage.item.id))
-      pending.push(stagedMessage);
+    // A saved message stays confirmed when the reader moves to a different page.
+    const pending = pendingDelivery.filter(({ item }) => {
+      if (visible.has(item.id)) confirmedDeliveryIDs.add(item.id);
+      return !confirmedDeliveryIDs.has(item.id) || item.error?.code === 'delivery_ack' || needsSavedDeliveryRecovery(item);
+    });
+    if (stagedMessage) {
+      const id = stagedMessage.item.id;
+      if (visible.has(id)) confirmedDeliveryIDs.add(id);
+      if (!confirmedDeliveryIDs.has(id) && !pending.some(({ item }) => item.id === id)) pending.push(stagedMessage);
+    }
+    const unconfirmed = new Map(pendingDelivery.filter(({item})=>item.error?.code==='message_delivery_unconfirmed'&&!needsSavedDeliveryRecovery(item)).map(({item})=>[item.id,item]));
     const after = new Map(), replies = new Map(), replyAnchors = new Map(), replyTools = new Map();
     const userIDs = new Set(messages.filter(message=>message.role==='user').map(message=>message.id));
     const assistantIDs = new Set(messages.filter(message=>message.role==='assistant').map(message=>message.id));
@@ -793,7 +858,9 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         else if(!cursor||run.tool_requests.some(item=>['pending','awaiting_approval'].includes(item.status)))ordered.push(row);
       }
     }
-    if(!messages.length && !pending.length && !ordered.length)ordered.push(ui.empty);
+    const newDiscussion=(target?.cardContext || target?.prepareTopic) && !conversationID && !target?.conversationID;
+    if(!messages.length && !pending.length && !ordered.length && (historyLoaded || newDiscussion))
+      ordered.push(node('p',emptyLabel(),'conversation-empty'));
     selected=new Set([...selected].filter(id=>visible.has(id)));
     for(const id of messageRows.keys())if(!visible.has(id))messageRows.delete(id);
     let previousDay=null,previousMessage=null;
@@ -917,10 +984,13 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     let child=ui.list.firstChild;
     for(const row of ordered){if(row===child)child=child.nextSibling;else ui.list.insertBefore(row,child);}
     while(child){const next=child.nextSibling;child.remove();child=next;}
-    const pendingRows = pending.map(({ row }) => row);
+    const pendingRows = pending.map(entry => {
+      if (entry.row.hasAttribute('data-saved-delivery-recovery') !== needsSavedDeliveryRecovery(entry.item))
+        entry.row = pendingMessage(entry.item);
+      return entry.row;
+    });
     if (pendingRows.length !== ui.pending.children.length || pendingRows.some((row, index) => ui.pending.children[index] !== row))
       ui.pending.replaceChildren(...pendingRows);
-    renderHistoryState();
     if(toolFocus?.isConnected&&document.activeElement===document.body)toolFocus.focus({preventScroll:true});
     restoreViewport(viewport);
     renderSelection();
@@ -945,28 +1015,25 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     }
   }
   function insertEmoji(emoji){if(!current()||sending)return;const input=ui.input;const start=input.selectionStart,end=input.selectionEnd;input.setRangeText(emoji,start,end,'end');composer.text=input.value;edited();input.focus();ui.emoji.hidden=true;}
-  function renderHistoryState(){
-    const loading=historyRequest && !historyRequest.quiet;
-    const failed=!loading && !!historyFailure;
-    const status=loading?'Loading conversation…':failed?historyFailure.message:'';
-    ui.history.dataset.error=String(failed);
-    ui.history.toggleAttribute('data-active',!!status);
-    if(ui.historyStatus.textContent!==status)ui.historyStatus.textContent=status;
-    ui.historyRetry.hidden=!failed;
-    const newDiscussion=(target?.cardContext || target?.prepareTopic) && !conversationID && !target?.conversationID;
-    const guidance=!status && (historyLoaded || newDiscussion)?emptyLabel():'';
-    ui.empty.textContent=guidance;
-    ui.empty.hidden=!guidance;
+  function invalidateMessageRefresh() {
+    if (foregroundPageSerial !== null) refreshAfterPage = true;
+    else requestSerial++;
   }
   async function loadMessages(pageCursor = cursor,{quiet=false}={}){
-    if(quiet&&(historyRequest?.quiet===false || historyFailure?.cursor===pageCursor))return;
-    const owner=bound,token=epoch,request={quiet};
-    const active=()=>current(owner,token)&&historyRequest===request;
-    historyRequest=request;
-    if(!quiet)historyFailure=null;
-    renderHistoryState();
-    try{const params=new URLSearchParams({conversation_id:conversationID,limit:'50'});if(pageCursor)params.set('cursor',pageCursor);const result=await call('/messages?'+params,{},owner,token);if(!active())return;
+    if (quiet && failedPage?.cursor === pageCursor) return;
+    // Finish the user's page read before reconciling replies and local receipts.
+    if (quiet && foregroundPageSerial !== null) {
+      refreshAfterPage = true;
+      return;
+    }
+    const owner=bound,token=epoch,serial=++requestSerial;loading++;
+    if (!quiet) {
+      foregroundPageSerial = serial;
+      renderPageControls();
+    }
+    try{const params=new URLSearchParams({conversation_id:conversationID,limit:'50'});if(pageCursor)params.set('cursor',pageCursor);const result=await call('/messages?'+params,{},owner,token);if(!current(owner,token)||serial!==requestSerial)return;
       if(result.conversation_id&&result.conversation_id!==conversationID)throw problem('conversation_scope','The service returned a different conversation. Try again.');
+      if (!quiet || failedPage?.cursor === pageCursor) failedPage = null;
       const viewport=captureViewport();
       historyLoaded=true;
       tools?.replace(result.runs||[]);citationRuns.clear();for(const run of result.runs||[])citationRuns.set(run.id,run);messages=(result.messages||[]).slice(-50);cursor=pageCursor;nextCursor=result.next_cursor||null;renderMessages(viewport);
@@ -979,15 +1046,31 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       }
       renderPartials();
       return true;
-    }catch(error){
-      if(!quiet&&active())historyFailure={cursor:pageCursor,message:'Conversation did not load. Your draft is kept. '+(error.message||'')};
-    }finally{
-      if(active()){historyRequest=null;renderHistoryState();}
+    } catch (error) {
+      if (!quiet && current(owner,token) && serial === requestSerial) {
+        failedPage = { cursor: pageCursor, message: 'Conversation did not load. Your draft is kept.' + (error.message ? ' ' + error.message : '') };
+        renderPageControls();
+      }
+    } finally {
+      if (current(owner,token)) {
+        loading = Math.max(0,loading-1);
+        if (foregroundPageSerial === serial) {
+          foregroundPageSerial = null;
+          renderPageControls();
+          if (refreshAfterPage) {
+            refreshAfterPage = false;
+            void loadMessages(cursor, { quiet: true });
+          }
+        }
+      }
     }
   }
   function renderDelivery(items){
     for(const url of deliveryURLs)URL.revokeObjectURL(url);
     deliveryURLs.clear();
+    const outstanding = new Set(items.map(item => item.id));
+    if (stagedMessage) outstanding.add(stagedMessage.item.id);
+    for (const id of confirmedDeliveryIDs) if (!outstanding.has(id)) confirmedDeliveryIDs.delete(id);
     pendingDelivery=items.filter(item=>item.kind==='message' && visibleItem(item)).map(item=>({item,row:pendingMessage(item)}));
     if(stagedMessage && (pendingDelivery.some(({item})=>item.id===stagedMessage.item.id) || messages.some(message=>message.id===stagedMessage.item.id)))stagedMessage=null;
     renderMessages();
@@ -1014,11 +1097,20 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   function pendingMessage(item) {
     const row=node('article',undefined,'message user conversation-pending');
     if(chatPage)row.dataset.pendingMessageId=item.id;
-    const body=node('div',undefined,'message-body');
-    body.innerHTML=markdown(item.body.text||'Original attachment', {preserveLineBreaks:true});
-    row.append(body);
-    for(const original of item.media||[]){
-      if(original.blob instanceof Blob)row.append(originalDownload(original.blob,original.filename,'Download '+original.filename,deliveryURLs));
+    const savedRecovery = needsSavedDeliveryRecovery(item);
+    row.toggleAttribute('data-saved-delivery-recovery', savedRecovery);
+    if (!savedRecovery) {
+      const body=node('div',undefined,'message-body');
+      body.innerHTML=markdown(item.body.text||'Original attachment', {preserveLineBreaks:true});
+      row.append(body);
+      for(const original of item.media||[]){
+        if(original.blob instanceof Blob)row.append(originalDownload(original.blob,original.filename,'Download '+original.filename,deliveryURLs));
+      }
+    }
+    if (checkingDeliveryID === item.id && item.status === 'failed') {
+      row.setAttribute('aria-busy', 'true');
+      row.append(node('small', 'Checking delivery…'));
+      return row;
     }
     const failed=item.status==='failed',withdrawn=item.status==='withdrawn';
     if(!failed && !withdrawn){
@@ -1027,15 +1119,17 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       else if(navigator.onLine===false)row.append(node('small','Waiting for connection'));
       return row;
     }
-    if(chatPage && item.error?.code==='message_delivery_unconfirmed'){
+    if(!savedRecovery && chatPage && item.error?.code==='message_delivery_unconfirmed'){
       row.classList.add('chat-send-failed');
       row.append(sendFailure(item));
       return row;
     }
     const status=node('div',undefined,'conversation-delivery-status');
     status.setAttribute('role','status');
-    status.append(node('strong',withdrawn?'Retained on this device · retries stopped':'Account delivery did not finish'));
-    if(failed && item.error)status.append(node('p',item.error.message,'inline-error'));
+    const summary = savedRecovery ? 'Message saved. Finish delivery on this device.'
+      : withdrawn ? 'Retained on this device · retries stopped' : 'Account delivery did not finish';
+    status.append(node('strong',summary));
+    if(failed && item.error && !savedRecovery)status.append(node('p',item.error.message,'inline-error'));
     row.append(status);
     if(onReviewContext && ['card_context_changed','card_version_choice_required','context_revision_conflict','space_version_conflict'].includes(item.error?.code))row.append(button(item.error.code==='space_version_conflict'?'Review updated settings':'Review changed context',runAction(()=>onReviewContext(item))));
     if(onReviewNoteTarget && item.error?.code==='note_edit_target_changed')row.append(button('Review updated note',runAction(()=>onReviewNoteTarget(item))));
@@ -1070,7 +1164,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         if(chatPage){citationRuns.set(run.id,run);renderMessages();}
         if(['complete','failed','cancelled'].includes(run.status)){
           clearTimeout(runTimers.get(run.id));runTimers.delete(run.id);if(run.status==='complete')runs.delete(run.id);else runs.set(run.id,run);renderPartials();
-          composer.pendingRuns=composer.pendingRuns.filter(item=>item.id!==run.id);await saveDraft();if(valid())await loadMessages(cursor);
+          composer.pendingRuns=composer.pendingRuns.filter(item=>item.id!==run.id);await saveDraft();if(valid())await loadMessages(cursor,{quiet:true});
         }else watchRun(run);
       }
     });
@@ -1092,11 +1186,11 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       if(!current(owner,token))return;
       if(next?.conversation_id!==conversationID || (action==='retry'?next.retry_of!==run.id:next.id!==run.id))
         throw problem('conversation_scope','The service did not confirm this reply action.');
-      requestSerial++;
+      invalidateMessageRefresh();
       if(action==='retry')retireRun(run.id);
       else {clearTimeout(runTimers.get(run.id));runTimers.delete(run.id);runs.delete(run.id);}
       composer.pendingRuns=composer.pendingRuns.filter(item=>item.id!==run.id);
-      if(next.status==='complete')await loadMessages(cursor);
+      if(next.status==='complete')await loadMessages(cursor,{quiet:true});
       else if(terminalReply(next))runs.set(next.id,next);
       else {
         composer.pendingRuns.push({id:next.id,conversationID});
@@ -1182,7 +1276,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       try{const result=await call('/runs/'+id,{},owner,token);if(!current(owner,token))return;const run=result.run;if(run?.id!==id||(run.conversation_id&&run.conversation_id!==conversationID))throw problem('conversation_scope','The reply belongs to a different conversation.');
         if(!runTimers.has(id) || (runs.has(id)&&terminalReply(runs.get(id))&&!terminalReply(run)))return;
         if(!rememberRunUpdate(run)){runTimers.set(id,setTimeout(poll,500));return;}
-        if(run.status==='complete'){runTimers.delete(id);runs.delete(id);composer.pendingRuns=composer.pendingRuns.filter(item=>item.id!==id);await saveDraft();await finishNoteDraft(owner,token);if(!current(owner,token))return;renderPartials();await loadMessages(cursor);return;}
+        if(run.status==='complete'){runTimers.delete(id);runs.delete(id);composer.pendingRuns=composer.pendingRuns.filter(item=>item.id!==id);await saveDraft();await finishNoteDraft(owner,token);if(!current(owner,token))return;renderPartials();await loadMessages(cursor,{quiet:true});return;}
         runs.set(id,run);renderPartials();
         if(['failed','cancelled'].includes(run.status)){runTimers.delete(id);composer.pendingRuns=composer.pendingRuns.filter(item=>item.id!==id);await saveDraft();await finishNoteDraft(owner,token);return;}
         runTimers.set(id,setTimeout(poll,500));
@@ -1316,10 +1410,10 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(disposed)return;resetForIdentity();
     if(shared() && conversationID && agentID!==nextAgent){await selectAgent({id:nextAgent,name:nextAgentName,location:nextAgentLocation});return;}
     if(agentID!==nextAgent && !shared()){
-      epoch++;clearWork();agentID=nextAgent;agentName=nextAgentName||(nextAgent==='tormie'?'Tormie':'Agent');conversationID=null;messages=[];selected.clear();composer=emptyComposer();noteDraftKey=retainedNoteDraft=null;restoration=null;sending=false;chatKeyboard.reset();captureBusy=false;cursor=nextCursor=null;
+      epoch++;clearWork();agentID=nextAgent;agentName=nextAgentName||(nextAgent==='tormie'?'Tormie':'Agent');conversationID=null;messages=[];selected.clear();composer=emptyComposer();noteDraftKey=retainedNoteDraft=null;restoration=null;sending=false;chatKeyboard.reset();captureBusy=false;loading=0;cursor=nextCursor=null;
       ui.input.value='';ui.input.disabled=false;ui.fields.disabled=false;ui.send.disabled=true;ui.emoji.hidden=true;ui.attachments.open=false;resizeInput();if(ui.vision)ui.vision.checked=false;if(ui.cardVision)ui.cardVision.checked=false;if(ui.cardTextLayers)ui.cardTextLayers.checked=false;
       if(!suppliedMedia){capture.dispose();capture=makeCapture();mountCapture();}
-      renderMessages();renderContexts();announce('');
+      renderMessages();renderContexts();announce('Opening Agent conversation…');
     }
     if(!bound){announce('Sign in to open your conversation.');return;}
     // Agent discovery can yield before the owner-bound draft is restored.
@@ -1369,7 +1463,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       if(requested&&!delaySelection)await selectAgent(requested);
       if(!current(owner,token))return;
       if((target?.cardContext || target?.prepareTopic) && !target.conversationID){
-        updateSendAvailability();await refreshDelivery();
+        updateSend();await refreshDelivery();
         if(current(owner,token))await reconcileAcceptedDraft(owner,token);
         return;
       }
@@ -1394,7 +1488,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         if(!current(owner,token))return;
         if(error)throw error;
       }
-      await refreshDelivery();
+      await refreshDelivery({ checkUnconfirmed: true });
       if(!current(owner,token))return;
       if(chatPage)void delivery.scheduleMessageRetry().catch(()=>{});
       await reconcileAcceptedDraft(owner,token);
@@ -1447,7 +1541,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     }
     if(!initialChatReady)return;
     // Inspect only the visible latest page; never retry sends or disturb history.
-    if(opened&&(historyLoaded||messages.length)&&conversationID&&current()&&!cursor&&!historyRequest&&!sending&&!document.hidden&&root.isConnected&&root.getClientRects().length&&Date.now()-lastPeerCheck>=1500){lastPeerCheck=Date.now();void loadMessages(null,{quiet:true});}
+    if(opened&&conversationID&&current()&&!cursor&&!loading&&!sending&&!document.hidden&&root.isConnected&&root.getClientRects().length&&Date.now()-lastPeerCheck>=1500){lastPeerCheck=Date.now();void loadMessages(null,{quiet:true});}
   },400);
   function dispose(){if(disposed)return;disposed=true;epoch++;messageMenuEvents.abort();chatKeyboard.reset();clearInterval(monitor);clearWork();citations.dispose();unbindCaptureInput?.();capture.dispose();if(messageFlights.size)void Promise.allSettled(messageFlights).then(()=>delivery.dispose());else delivery.dispose();root.replaceChildren();}
   mount();bound=workspaceIdentity(getIdentity());

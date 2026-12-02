@@ -303,6 +303,7 @@ function beginAuthAttempt() {
   return attempt;
 }
 function authGate(message = '', unavailable = false) {
+  document.title = 'Tormie · Sign in';
   recordContinuation?.dispose(); recordContinuation = null;
   desktopApplication?.dispose();desktopApplication=null;
   capabilitySession?.configurationController?.abort();
@@ -656,6 +657,7 @@ async function openSession(result) {
   const verified = result.workspace;
   if (verified?.capabilities?.desktop_application === true)
     state.config = {...state.config, capabilities: verified.capabilities, voice: verified.voice};
+  document.title = 'Tormie · Records';
   api.bindUser(state.user.id);
   clearSelectedFiles(); discardVoice();
   state.recordWork=[];state.records = []; state.messages = []; state.contexts = []; state.previous = []; state.cursor = null; state.query = ''; state.tag = ''; state.tagReturn = null; state.renderedTag = null; state.messageCursor = null; state.messageNextCursor = null; state.failedMessage = null; state.captureMutation = null; state.messageMutation = null; state.queued = [];
@@ -960,12 +962,15 @@ async function request(path, options) {
   const epoch = state.epoch;
   const deletesAccount = path === '/auth/account' && options?.method === 'DELETE';
   if (deletesAccount) accountDeletionEpoch = epoch;
-  let deletionConfirmed = false;
   try {
     const result = await api.request(path, options);
     if (epoch !== state.epoch) throw new APIError('The account changed. Reopen the requested item.');
     if (path === '/auth/session' && state.user && result.user?.id !== state.user.id) throw new APIError('Your session ended. Sign in to continue.', 401);
-    deletionConfirmed = deletesAccount && result.deleted === true;
+    if (deletesAccount && result.deleted === true) {
+      const notice = 'Account deleted. All Tormie sessions and API tokens are revoked.' +
+        (result.originals_cleanup_pending === true ? ' Original-file cleanup will retry automatically.' : '');
+      await signOutBrowser({ accountDeleted: true, notice });
+    }
     return result;
   }
   catch (error) {
@@ -980,7 +985,7 @@ async function request(path, options) {
     }
     throw error;
   } finally {
-    if (deletesAccount && !deletionConfirmed && accountDeletionEpoch === epoch) accountDeletionEpoch = undefined;
+    if (deletesAccount && accountDeletionEpoch === epoch) accountDeletionEpoch = undefined;
   }
 }
 function recordScope() { return JSON.stringify([state.epoch, state.query, state.tag]); }

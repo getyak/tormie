@@ -81,14 +81,17 @@ for(const engine of [chromium,webkit]){
   });
   await f.page.reload();await f.ready();
   const sidebar=f.page.locator('[data-desktop-contacts]');
-  await sidebar.getByRole('button',{name:'Pi',exact:true}).waitFor();
-  assert.deepEqual(await sidebar.locator('[data-desktop-agent]').evaluateAll(rows=>rows.map(row=>row.getAttribute('aria-label'))),['Tormie','Pi']);
-  assert.equal(await sidebar.getByRole('button',{name:'Pi',exact:true}).locator('img').evaluate(image=>image.complete&&image.naturalWidth>0),true);
+  const pi=sidebar.getByRole('button',{name:/^Pi Synthetic Mac/});
+  const tormie=sidebar.getByRole('button',{name:'Tormie Your account',exact:true});
+  await pi.waitFor();
+  assert.equal(await tormie.count(),1);
+  assert.equal(await sidebar.getByRole('button').count(),2);
+  assert.equal(await pi.locator('img').evaluate(image=>image.complete&&image.naturalWidth>0),true);
   const primary=f.app.agents.sharedConversation(f.user.id);
   f.app.store.insertMessage(f.user.id,{conversation_id:primary.id,text:'What did I want to revisit this week?'});
   f.app.store.insertMessage(f.user.id,{conversation_id:primary.id,text:'You saved a note about making more room for reading.',agent_id:'tormie',agent_name:'Tormie'},'assistant');
   const routes=[];f.page.on('request',request=>routes.push(new URL(request.url()).pathname));
-  await sidebar.getByRole('button',{name:'Pi',exact:true}).click();
+  await pi.click();
   const conversation=f.page.locator('[data-workspace-kind=conversation][aria-busy=false]');
   const composer=conversation.locator('.conversation-composer textarea');
   await conversation.getByRole('heading',{name:'With Pi',exact:true}).waitFor();
@@ -96,7 +99,7 @@ for(const engine of [chromium,webkit]){
   await composer.fill('Synthetic shortcut draft');
   await composer.evaluate(node=>window.shortcutComposer=node);
   const remainingReads=routes.length;
-  await sidebar.getByRole('button',{name:'Tormie',exact:true}).click();
+  await tormie.click();
   await conversation.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();
   assert.equal(await composer.evaluate(node=>node===window.shortcutComposer),true);
   assert.equal(await composer.inputValue(),'Synthetic shortcut draft');
@@ -480,5 +483,31 @@ for(const engine of [chromium,webkit]){
   assert.equal(sentRevocation,true);
   assert.equal(logoutCalls,0);
   assert.throws(()=>app.store.publicUser(user.id),error=>error.status===401);
+ });
+ test(`${engine.name()}: a deletion receipt signs out after Settings retires`,async t=>{
+  const notes=gate(),deleteStarted=gate(),sendDelete=gate();
+  t.after(()=>{notes.release();sendDelete.release();});
+  const {app,page,user}=await fixture(t,engine,{entry:'/?view=chat',before:async page=>{
+   await page.route('**/api/v1/records?*',async route=>{await notes.promise;await route.continue();});
+   await page.route('**/api/v1/auth/account',async route=>{
+    deleteStarted.release();
+    await sendDelete.promise;
+    await route.continue();
+   });
+  }});
+  await page.locator('#accountButton').click();
+  await page.getByRole('button',{name:'Delete account…',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Delete your account?',exact:true});
+  await dialog.getByRole('textbox',{name:'Type DELETE to confirm',exact:true}).fill('DELETE');
+  await dialog.getByRole('button',{name:'Delete account',exact:true}).click();
+  await deleteStarted.promise;
+  notes.release();
+  await dialog.waitFor({state:'detached'});
+  const receipt=page.waitForResponse(response=>response.request().method()==='DELETE'&&new URL(response.url()).pathname==='/api/v1/auth/account');
+  sendDelete.release();
+  assert.equal((await (await receipt).json()).deleted,true);
+  assert.throws(()=>app.store.publicUser(user.id),error=>error.status===401);
+  await page.locator('#authForm').waitFor({timeout:5000});
+  await page.getByRole('status').filter({hasText:'Account deleted. All Tormie sessions and API tokens are revoked.'}).waitFor();
  });
 }

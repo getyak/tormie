@@ -1242,6 +1242,266 @@ test('peer delivery appears without Refresh and keeps opened originals, selectio
  assert.deepEqual(await page.evaluate(()=>({sameRow:document.querySelector('[data-message-id="'+ids.message+'"]')===retainedRow,sameAudio:retainedRow.querySelector('audio')===retainedAudio,sourceOpen:retainedSource.getAttribute('aria-expanded')==='true',selected:retainedRow.querySelector('input[type="checkbox"]').checked,draft:document.querySelector('textarea').value,posted:calls.filter(c=>c.path==='/messages').length})),{sameRow:true,sameAudio:true,sourceOpen:true,selected:true,draft:'Unsent synthetic draft',posted:0});
 });
 
+test('background message refresh preserves keyboard focus on Earlier messages', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    nextCursor = 'synthetic-previous-page';
+    await makeChat().open();
+  });
+  const earlier = page.getByRole('button', { name: 'Earlier messages', exact: true });
+  await earlier.focus();
+  await page.evaluate(() => syntheticMessages.push({ id: crypto.randomUUID(), role: 'user', text: 'Synthetic latest update' }));
+  await page.getByText('Synthetic latest update', { exact: true }).waitFor();
+  assert.equal(await earlier.evaluate(button => document.activeElement === button), true);
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Latest messages', exact: true }).waitFor();
+});
+
+test('retry for an earlier conversation page survives latest updates and repeated failures', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    nextCursor = 'synthetic-previous-page';
+    window.failOlderPages = 2;
+    const read = request;
+    window.request = async (path, options) => {
+      if (path.includes('cursor=synthetic-previous-page')) {
+        if (window.failOlderPages-- > 0) throw new Error('Synthetic history unavailable');
+        return { conversation_id: ids.conversation, messages: [{ id: crypto.randomUUID(), role: 'user', text: 'Synthetic earlier history' }] };
+      }
+      return read(path, options);
+    };
+    await makeChat().open();
+  });
+  const input = page.getByRole('textbox', { name: 'Message', exact: true });
+  await input.fill('Synthetic unsent draft');
+  await page.getByRole('button', { name: 'Earlier messages', exact: true }).click();
+  const retry = page.getByRole('button', { name: 'Try messages again', exact: true });
+  const failure = page.getByText('Conversation did not load. Your draft is kept. Synthetic history unavailable', { exact: true });
+  await retry.waitFor();
+  await retry.focus();
+  await page.evaluate(() => syntheticMessages.push({ id: crypto.randomUUID(), role: 'user', text: 'Synthetic latest while history is unavailable' }));
+  await page.getByText('Synthetic latest while history is unavailable', { exact: true }).waitFor();
+  assert.equal(await failure.isVisible(), true);
+  assert.equal(await retry.count(), 1);
+  assert.equal(await retry.evaluate(button => document.activeElement === button), true);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.failOlderPages === 0);
+  assert.equal(await retry.count(), 1);
+  assert.equal(await retry.evaluate(button => document.activeElement === button), true);
+  await page.keyboard.press('Enter');
+  await page.getByText('Synthetic earlier history', { exact: true }).waitFor();
+  assert.equal(await retry.count(), 0);
+  assert.equal(await failure.count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Latest messages', exact: true }).evaluate(button => document.activeElement === button), true);
+  assert.equal(await input.inputValue(), 'Synthetic unsent draft');
+  assert.equal(await page.evaluate(() => calls.filter(call => call.path === '/messages').length), 0);
+});
+
+for (const failEarlier of [false, true]) test(`a completed reply preserves ${failEarlier ? 'the earlier-page retry' : 'an in-flight earlier-page request'}`, async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async failEarlier => {
+    nextCursor = 'synthetic-previous-page';
+    const run = { id: ids.run, conversation_id: ids.conversation, status: 'running', kind: 'conversation' };
+    syntheticRuns = [run];
+    const completion = new Promise(resolve => { window.completeReply = resolve; });
+    const earlier = new Promise(resolve => { window.finishEarlier = resolve; });
+    const read = request;
+    let earlierReads = 0;
+    window.request = async (path, options) => {
+      if (path === '/runs/' + ids.run) {
+        await completion;
+        const saved = { id: crypto.randomUUID(), role: 'assistant', text: 'Synthetic completed reply' };
+        syntheticMessages.push(saved);
+        const completedRun = { ...run, status: 'complete', message_id: saved.id };
+        syntheticRuns = [completedRun];
+        return { run: completedRun };
+      }
+      if (path.includes('cursor=synthetic-previous-page')) {
+        if (++earlierReads === 1 && failEarlier) throw new Error('Synthetic unavailable history');
+        await earlier;
+        return { conversation_id: ids.conversation, messages: [{ id: ids.record, role: 'user', text: 'Synthetic history after reply' }] };
+      }
+      return read(path, options);
+    };
+    await makeChat().open();
+  }, failEarlier);
+  const input = page.getByRole('textbox', { name: 'Message', exact: true });
+  await input.fill('Synthetic kept draft');
+  await page.getByRole('button', { name: 'Earlier messages', exact: true }).click();
+  const retry = page.getByRole('button', { name: 'Try messages again', exact: true });
+  if (failEarlier) await retry.waitFor();
+  await page.evaluate(() => completeReply());
+  await page.locator('.partial-reply').waitFor({ state: 'detached' });
+  if (failEarlier) {
+    await page.getByText('Synthetic completed reply', { exact: true }).waitFor();
+    assert.equal(await retry.isVisible(), true);
+    await retry.click();
+  }
+  await page.evaluate(() => finishEarlier());
+  await page.getByText('Synthetic history after reply', { exact: true }).waitFor({ timeout: 5000 });
+  await page.getByRole('button', { name: 'Latest messages', exact: true }).click();
+  await page.getByText('Synthetic completed reply', { exact: true }).waitFor();
+  assert.equal(await input.inputValue(), 'Synthetic kept draft');
+});
+
+test('a saved message receipt does not invalidate an in-flight earlier-page request', async t => {
+  const { page } = await fixture(t);
+  const text = 'Synthetic send during pagination';
+  await page.evaluate(async () => {
+    chatAI = false;
+    nextCursor = 'synthetic-previous-page';
+    const earlier = new Promise(resolve => { window.finishEarlier = resolve; });
+    const read = request;
+    window.request = async (path, options) => {
+      if (path.includes('cursor=synthetic-previous-page')) {
+        await earlier;
+        return { conversation_id: ids.conversation, messages: [{ id: ids.record, role: 'user', text: 'Synthetic history after sending' }] };
+      }
+      const result = await read(path, options);
+      if (path === '/messages') syntheticMessages.push(result.message);
+      return result;
+    };
+    await makeChat().open();
+  });
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill(text);
+  await page.getByRole('button', { name: 'Earlier messages', exact: true }).click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.locator('[data-account-messages]').getByText(text, { exact: true }).waitFor();
+  await page.evaluate(() => finishEarlier());
+  await page.getByText('Synthetic history after sending', { exact: true }).waitFor({ timeout: 5000 });
+  await page.getByRole('button', { name: 'Latest messages', exact: true }).click();
+  const saved = page.locator('[data-account-messages]').getByText(text, { exact: true });
+  await saved.waitFor();
+  assert.equal(await saved.count(), 1);
+  assert.equal(await page.evaluate(() => calls.filter(call => call.path === '/messages').length), 1);
+});
+
+for (const invalidReceipt of [false, true]) test(`reopening older history ${invalidReceipt ? 'keeps the invalid receipt warning' : 'keeps a saved delivery confirmed'}`, async t => {
+  const { page } = await fixture(t);
+  const text = 'Synthetic message with a lost acknowledgement';
+  await page.evaluate(async invalidReceipt => {
+    chatAI = false;
+    nextCursor = 'synthetic-previous-page';
+    const read = request;
+    window.request = async (path, options) => {
+      if (path.endsWith('/inspection')) {
+        return { message: syntheticMessages.find(message => message.id === path.split('/')[2]) };
+      }
+      if (path.includes('cursor=synthetic-previous-page')) {
+        return { conversation_id: ids.conversation, messages: [{ id: crypto.randomUUID(), role: 'user', text: 'Synthetic earlier history' }] };
+      }
+      const result = await read(path, options);
+      if (path === '/messages') {
+        syntheticMessages.push(result.message);
+        if (invalidReceipt) return { ...result, message: { ...result.message, id: ids.other } };
+        throw new Error('Synthetic lost acknowledgement');
+      }
+      return result;
+    };
+    await makeChat({ target: { conversationID: ids.conversation, kind: 'topic' } }).open();
+  }, invalidReceipt);
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill(text);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.waitForFunction(async () => (await delivery.list()).some(item => item.status === 'failed'));
+  await page.locator('[data-account-messages]').getByText(text, { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Earlier messages', exact: true }).click();
+  await page.getByText('Synthetic earlier history', { exact: true }).waitFor();
+  const failure = page.getByText('Account delivery did not finish', { exact: true });
+  assert.equal(await failure.count(), invalidReceipt ? 1 : 0);
+  assert.equal(await page.getByText(text, { exact: true }).count(), invalidReceipt ? 1 : 0);
+  await page.evaluate(async () => {
+    await chat.prepareClose();
+    chat.dispose();
+    await makeChat({ target: { conversationID: ids.conversation, kind: 'topic' } }).open();
+  });
+  await page.getByText('Synthetic earlier history', { exact: true }).waitFor();
+  if (!invalidReceipt) await page.locator('.conversation-pending').waitFor({ state: 'detached' });
+  assert.equal(await failure.count(), invalidReceipt ? 1 : 0);
+  assert.equal(await page.evaluate(async () => (await delivery.list())[0]?.status), 'failed');
+  assert.equal(await page.evaluate(() => calls.filter(call => call.path === '/messages').length), 1);
+});
+
+test('reloading Main checks a lost acknowledgement beyond the latest 50 without sending again', async t => {
+  const { page, setup } = await fixture(t);
+  const text = 'Synthetic saved message outside the latest page';
+  const unresolved = 'Synthetic earlier undelivered message';
+  const openMain = state => page.evaluate(async state => {
+    const { saved, unresolvedID } = state || {};
+    const { createAccountConversation } = await import('/account-conversation.mjs');
+    const read = request;
+    const inspection = new Promise(resolve => { window.finishInspection = resolve; });
+    if (saved) {
+      syntheticMessages = Array.from({ length: 50 }, (_, index) => ({
+        id: crypto.randomUUID(), role: 'user', text: 'Synthetic peer message ' + index,
+      }));
+    }
+    window.request = async (path, options) => {
+      if (path === '/conversation') return { conversation: { id: ids.conversation } };
+      if (saved && path.endsWith('/inspection')) {
+        calls.push({ path, owner: options.expectedUserID, generation: options.expectedGeneration });
+        if (path === '/messages/' + unresolvedID + '/inspection') {
+          throw Object.assign(new Error('Synthetic message not found'), { status: 404 });
+        }
+        await inspection;
+        return { message: saved };
+      }
+      const result = await read(path, options);
+      if (path === '/messages' && !saved) {
+        syntheticMessages.push(result.message);
+        throw new Error('Synthetic lost acknowledgement');
+      }
+      return result;
+    };
+    window.chat = createAccountConversation({ root: document.querySelector('#chat'), drafts, request,
+      getIdentity: () => identity, capabilities: { ai: false, shared_agent_conversation: true } });
+    await chat.open();
+  }, state);
+  await openMain(null);
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill(text);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.waitForFunction(async () => (await delivery.list()).some(item => item.status === 'failed'));
+  await page.locator('[data-account-messages]').getByText(text, { exact: true }).waitFor();
+  const state = await page.evaluate(async ({ text, unresolved }) => {
+    const saved = syntheticMessages.find(message => message.text === text);
+    const { id: unresolvedID } = await delivery.enqueueMessage({ body: { text: unresolved, conversation_id: ids.conversation } });
+    const queue = await drafts.read('workspace-delivery-v1');
+    const [later, earlier] = queue.items;
+    later.manualRetry = true;
+    earlier.status = 'failed';
+    earlier.error = { code: 'delivery_unconfirmed', permanent: false, message: 'Synthetic failed delivery' };
+    [earlier.sequence, later.sequence] = [later.sequence, earlier.sequence];
+    queue.items = [earlier, later];
+    await drafts.save('workspace-delivery-v1', queue);
+    return { saved, unresolvedID };
+  }, { text, unresolved });
+
+  await page.reload();
+  await setup();
+  await openMain(state);
+  assert.equal(await page.locator('[data-account-messages] > [data-message-id]').count(), 50);
+  await page.waitForFunction(() => calls.filter(call => call.path.includes('/inspection')).length === 2, null, { timeout: 3500 });
+  await page.getByText('Checking delivery…', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('textbox', { name: 'Message', exact: true }).isEnabled(), true);
+  await page.evaluate(() => finishInspection());
+  await page.getByText(text, { exact: true }).waitFor({ state: 'detached' });
+  const retained = page.locator('.conversation-pending').filter({ hasText: unresolved });
+  await retained.getByRole('button', { name: 'Retry delivery', exact: true }).waitFor();
+  assert.equal(await page.getByText('Account delivery did not finish', { exact: true }).count(), 1);
+  assert.deepEqual(await page.evaluate(() => calls.filter(call => call.path.includes('/inspection'))), [
+    { path: '/messages/' + state.unresolvedID + '/inspection', owner: state.saved.user_id, generation: 1 },
+    { path: '/messages/' + state.saved.id + '/inspection', owner: state.saved.user_id, generation: 1 },
+  ]);
+  assert.equal(await page.evaluate(() => calls.filter(call => call.path === '/messages').length), 0);
+  const savedRecovery = page.locator('.conversation-pending').filter({ hasText: 'Message saved. Finish delivery on this device.' });
+  await savedRecovery.getByRole('button', { name: 'Retry delivery', exact: true }).waitFor();
+  await retained.getByRole('button', { name: 'Stop retrying; keep originals', exact: true }).click();
+  await savedRecovery.getByRole('button', { name: 'Stop retrying; keep originals', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Synthetic next message after recovery');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.locator('[data-account-messages]').getByText('Synthetic next message after recovery', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => calls.filter(call => call.path === '/messages').length), 1);
+});
+
 test('peer updates preserve a reading anchor and never detach an unchanged media row',async t=>{
  const{page}=await fixture(t);
  await page.evaluate(async()=>{syntheticMessages=Array.from({length:18},(_,i)=>({id:crypto.randomUUID(),role:'user',text:'Synthetic paragraph '+i+'\n'+('Readable words. '.repeat(40)),sources:[]}));await makeChat().open();const scroller=document.querySelector('.message-scroller');scroller.style.height='260px';scroller.style.flex='none';window.readerRow=document.querySelectorAll('[data-message-id]')[8];scroller.scrollTop=readerRow.getBoundingClientRect().top-scroller.getBoundingClientRect().top+20;window.readerTop=readerRow.getBoundingClientRect().top;const audio=document.createElement('audio');audio.controls=true;readerRow.append(audio);window.removedMedia=false;new MutationObserver(records=>{if(records.some(record=>[...record.removedNodes].some(node=>node===readerRow||node.contains?.(readerRow))))removedMedia=true;}).observe(document.querySelector('[data-account-messages]'),{childList:true});syntheticMessages[0].text='Updated synthetic earlier paragraph';syntheticMessages.push({id:crypto.randomUUID(),role:'user',text:'Second peer arrival',sources:[]});});
