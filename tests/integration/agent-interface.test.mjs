@@ -254,8 +254,11 @@ test('MCP-only writes appear in Web and semantic record actions preserve an unse
   const conversation = page.locator('.account-conversation');
   assert.equal(await conversation.getByRole('textbox', { name: 'Message', exact: true }).inputValue(), '');
   await page.getByRole('button',{name:'View source',exact:true}).click();
-  await page.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
-  assert.equal(await page.locator('.discussion-inspection p').textContent(),text);
+  const source=page.getByRole('dialog',{name:'Source note',exact:true});
+  await source.getByRole('heading',{name:'Note',exact:true}).waitFor();
+  await source.getByText(text,{exact:true}).waitFor();
+  assert.equal(await source.locator('article > div p').textContent(),text);
+  await source.getByRole('button',{name:'Close details',exact:true}).click();
   const lookup=f.app.agents.contexts.lookupCard(f.user.id,'tormie',{record_id:saved.structuredContent.data.record.id,version:1});
   assert.equal(lookup.conversation,null);
   await page.getByRole('button',{name:'Back to note'}).click();

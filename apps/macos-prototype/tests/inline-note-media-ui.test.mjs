@@ -320,6 +320,14 @@ test('webkit: remove one saved photo, cancel, then restore and save a removal-on
   ]);
   assert.deepEqual(record.assets, [second]);
   assert.deepEqual(await photos.evaluateAll(images => images.map(image => image.alt)), [second.filename]);
+  const portrait=card.locator('[data-photo-portrait] .desktop-photo-tile');
+  await portrait.waitFor();
+  const copy=card.locator('.mac-note-copy');
+  const [widePhoto,wideCopy]=await Promise.all([portrait.boundingBox(),copy.boundingBox()]);
+  assert.ok(wideCopy.x>=widePhoto.x+widePhoto.width);
+  await f.page.setViewportSize({width:430,height:640});
+  const [narrowPhoto,narrowCopy]=await Promise.all([portrait.boundingBox(),copy.boundingBox()]);
+  assert.ok(narrowCopy.y>=narrowPhoto.y+narrowPhoto.height);
   assert.equal(routes.shared.size, 0);
   assert.deepEqual(f.errors, []);
 });
