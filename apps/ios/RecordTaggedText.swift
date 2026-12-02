@@ -25,6 +25,7 @@ struct RecordTaggedText: View {
   var onTag: ((String) -> Void)? = nil
   var collapsedPreview: Bool = false
   var onOverflow: ((Bool) -> Void)? = nil
+  var proseFont: Font = .body
   @ScaledMetric(relativeTo: .body) private var paragraphGap: CGFloat = 8
   @Environment(\.colorScheme) private var colorScheme
   @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.bodyLineSpacing
@@ -42,15 +43,18 @@ struct RecordTaggedText: View {
         value[run.range].font = ReadingTypography.heading(heading)
       }
     }
-    let displayed = String(value.characters)
-    let tags = RecordTags.renderedSpans(original: sourceText ?? text, preview: text, rendered: displayed, catalog: catalog)
-    for span in tags {
-      guard let source = Range(span.range, in: displayed),
-        let start = AttributedString.Index(source.lowerBound, within: value),
-        let end = AttributedString.Index(source.upperBound, within: value),
-        let url = RecordTags.url(for: span.tag) else { continue }
-      value[start..<end].link = url
-      value[start..<end].foregroundColor = liveVoiceTint
+    var tags: [RecordTagSpan] = []
+    if text.utf8.contains(UInt8(ascii: "#")) {
+      let displayed = String(value.characters)
+      tags = RecordTags.renderedSpans(original: sourceText ?? text, preview: text, rendered: displayed, catalog: catalog)
+      for span in tags {
+        guard let source = Range(span.range, in: displayed),
+          let start = AttributedString.Index(source.lowerBound, within: value),
+          let end = AttributedString.Index(source.upperBound, within: value),
+          let url = RecordTags.url(for: span.tag) else { continue }
+        value[start..<end].link = url
+        value[start..<end].foregroundColor = liveVoiceTint
+      }
     }
     let gaps = value.runs.filter { $0[RecordMarkdown.ParagraphGap.self] == true }.map(\.range)
     for range in gaps { value[range].lineHeight = .exact(points: paragraphGap) }
@@ -59,7 +63,7 @@ struct RecordTaggedText: View {
   var body: some View {
     let reading = presentation
     let content = Text(reading.text)
-      .font(.body)
+      .font(proseFont)
       .lineSpacing(lineSpacing)
       .foregroundStyle(colorScheme == .dark ? Color.primary : liveInk)
     content.tint(liveVoiceTint)
@@ -68,7 +72,7 @@ struct RecordTaggedText: View {
       .fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: .infinity, alignment: .leading)
       .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
-        if collapsedPreview { textHeight = height }
+        if collapsedPreview && onOverflow != nil && textHeight != height { textHeight = height }
       }
       .background(alignment: .topLeading) {
         if collapsedPreview && onOverflow != nil {
@@ -77,7 +81,9 @@ struct RecordTaggedText: View {
           GeometryReader { geometry in
             content.lineLimit(7).fixedSize(horizontal: false, vertical: true)
               .frame(width: geometry.size.width, alignment: .leading)
-              .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { probeHeight = $0 }
+              .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                if probeHeight != height { probeHeight = height }
+              }
           }.hidden().accessibilityHidden(true).allowsHitTesting(false)
         }
       }

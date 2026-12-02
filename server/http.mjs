@@ -347,7 +347,7 @@ function assembleApplication({
         record_version_pages: true, record_text_restoration: true, related_note_sources: true,
         notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true,
         card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
-        note_create_review: true, agent_markdown_workspace: !!workspace,
+        note_create_review: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
       },
     };
   }

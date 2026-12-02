@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler
 from fixture_server import LoopbackHTTPServer
 
 USER = "12345678-1234-4234-8234-123456789012"
-GATED_TOKENS = {"synthetic-slow-valid", "synthetic-service-restart", "synthetic-slow-drift"}
+GATED_TOKENS = {"synthetic-slow-valid", "synthetic-service-restart", "synthetic-slow-drift", "synthetic-notes-startup"}
 GATES = {}
 GATES_LOCK = threading.Lock()
 
@@ -19,10 +19,14 @@ class ProofGate:
         self.entered = threading.Event()
         self.released = threading.Event()
         self.completed = threading.Event()
+        self.privacy_entered = threading.Event()
+        self.privacy_released = threading.Event()
+        self.records_entered = threading.Event()
 
     def snapshot(self):
         return {"round_id": self.round_id, "entered": self.entered.is_set(),
-                "released": self.released.is_set(), "completed": self.completed.is_set()}
+                "released": self.released.is_set(), "completed": self.completed.is_set(),
+                "privacy_entered": self.privacy_entered.is_set(), "records_entered": self.records_entered.is_set()}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -38,8 +42,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path.startswith("/__test__/proof-gates/"):
-            token = self.path.removeprefix("/__test__/proof-gates/")
+        test_path = self.path.removeprefix("/api/v1")
+        if test_path.startswith("/__test__/proof-gates/"):
+            token = test_path.removeprefix("/__test__/proof-gates/")
             with GATES_LOCK:
                 gate = GATES.get(token)
             return self.reply(200, gate.snapshot()) if gate else self.reply(404, {})
@@ -70,6 +75,15 @@ class Handler(BaseHTTPRequestHandler):
         if token.startswith("synthetic-context-"):
             code = "user_context_" + token.removeprefix("synthetic-context-")
             return self.reply(409, {"error": {"code": code, "message": "The account changed."}})
+        if token == "synthetic-notes-startup":
+            with GATES_LOCK:
+                gate = GATES.get(token)
+            if gate and self.path == "/api/v1/privacy":
+                gate.privacy_entered.set()
+                if not gate.privacy_released.wait(10):
+                    return self.reply(503, {})
+            if gate and self.path.startswith("/api/v1/records"):
+                gate.records_entered.set()
         if self.path.startswith("/api/v1/records"):
             return self.reply(200, {"records": [], "total": 0, "next_cursor": None, "expected_user": self.headers.get("X-Tormie-User-ID")})
         if self.path.startswith("/api/v1/messages"):
@@ -80,8 +94,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        if self.path.startswith("/__test__/proof-gates/"):
-            token = self.path.removeprefix("/__test__/proof-gates/")
+        test_path = self.path.removeprefix("/api/v1")
+        if test_path.startswith("/__test__/proof-gates/"):
+            token = test_path.removeprefix("/__test__/proof-gates/")
             if token not in GATED_TOKENS:
                 return self.reply(404, {})
             try:
@@ -99,6 +114,9 @@ class Handler(BaseHTTPRequestHandler):
                 elif (command.get("action") == "release" and gate
                       and command.get("round_id") == gate.round_id):
                     gate.released.set()
+                elif (command.get("action") == "release_privacy" and token == "synthetic-notes-startup"
+                      and gate and command.get("round_id") == gate.round_id):
+                    gate.privacy_released.set()
                 else:
                     return self.reply(409, {})
             return self.reply(200, gate.snapshot())
