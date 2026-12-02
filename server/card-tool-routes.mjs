@@ -153,12 +153,12 @@ export class CardToolRoutes {
     let current;
     try { current = this.currentPolicy(user, agent, frozen); } catch { return []; }
     if (!current.enabled || !frozen.enabled) return [];
-    const terms = String(query).toLowerCase().split(/[\s_\-/]+/u).filter(Boolean);
-    const allCards = /\b(cards?|records?|tormie)\b|卡片|笔记/u.test(String(query).toLowerCase());
+    const intent = String(query).trim().toLowerCase();
+    const terms = intent.split(/[\s_\-/]+/u).filter(Boolean);
+    const allCards = /\b(cards?|records?|tormie)\b|卡片|笔记/u.test(intent);
     return cardToolDefinitions.map((definition, index) => {
       const text = `${definition.name} ${definition.description}`.toLowerCase();
       let score = terms.reduce((count, term) => count + (text.includes(term) ? 1 : 0), 0);
-      const intent=String(query).toLowerCase();
       if(definition.name==='tormie_notes_stats'&&/\b(count|total|stats|how many)\b|统计|多少|总数/u.test(intent))score+=8;
       if(definition.name==='tormie_eval'&&/eval|calculat|comput|code|统计|计算|代码/u.test(intent))score+=4;
       if(definition.name==='tormie_notes_list'&&/list|all notes|every note|全部|所有|遍历/u.test(intent))score+=3;
@@ -166,7 +166,8 @@ export class CardToolRoutes {
       if(definition.name==='tormie_notes_related'&&/related|similar|相似|相关/u.test(intent))score+=3;
       return { definition, score: score || (allCards ? 0.5 : 0), index };
     }).filter(({ definition, score }) => score && current.tools.includes(definition.name) && frozen.tools.includes(definition.name) && (definition.name !== WRITE_TOOL || current.allow_collection_save && frozen.allow_collection_save))
-      .sort((a, b) => b.score - a.score || a.index - b.index).slice(0, limit).map(({ definition }) => ({ ...definition, function_name: definition.name, connection_id: CARD_CONNECTION_ID, service: 'Tormie cards', generation: current.generation, schema_hash: schemaHash(definition) }));
+      .sort((a, b) => Number(b.definition.name === intent) - Number(a.definition.name === intent) || b.score - a.score || a.index - b.index)
+      .slice(0, limit).map(({ definition }) => ({ ...definition, function_name: definition.name, connection_id: CARD_CONNECTION_ID, service: 'Tormie cards', generation: current.generation, schema_hash: schemaHash(definition) }));
   }
   narrowedScope(user, granted, requested, options) {
     if (requested === undefined) return this.scope(user, granted, options);

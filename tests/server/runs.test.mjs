@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Store } from '../../server/store.mjs';
 import { RunService } from '../../server/runs.mjs';
+import { readSse } from '../../server/model-transport.mjs';
 
 const delay = ms => new Promise(done => setTimeout(done, ms));
 async function until(predicate) {
@@ -339,7 +340,7 @@ test('an earlier actor cannot carry another actor’s future reaction into an ol
 });
 
 test('streaming accepts an absent reasoning delta represented by null while preserving strict non-null types',async()=>{
- const parser=Object.create(RunService.prototype);const response=value=>streamResponse(['data: '+JSON.stringify({choices:[{delta:{reasoning_content:value,content:'Synthetic visible reply.'},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n']);
- let text='';await parser.readSse(response(null),new AbortController().signal,value=>{text+=value;},{});assert.equal(text,'Synthetic visible reply.');
- await assert.rejects(parser.readSse(response(42),new AbortController().signal,()=>{},{}),error=>error.code==='provider_protocol');
+ const response=value=>streamResponse(['data: '+JSON.stringify({choices:[{delta:{reasoning_content:value,content:'Synthetic visible reply.'},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n']);
+ let text='';await readSse(response(null),new AbortController().signal,value=>{text+=value;},{});assert.equal(text,'Synthetic visible reply.');
+ await assert.rejects(readSse(response(42),new AbortController().signal,()=>{},{}),error=>error.code==='provider_protocol');
 });

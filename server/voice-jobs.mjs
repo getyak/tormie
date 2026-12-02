@@ -125,6 +125,11 @@ export class VoiceJobService {
       this.emitRecord(job.user_id, job.record_id);
     });
   }
+  revokeConsent(user) {
+    const queued = this.store.db.prepare("SELECT * FROM record_voice_jobs WHERE user_id=? AND status='queued'").all(user);
+    const error = { code: 'voice_consent_required', message: 'Transcription permission was turned off. The original is retained.', retryable: false };
+    for (const job of queued) this.change(job, 'failed', error);
+  }
   start() { if (this.closed) return; this.started = true; this.wake(); }
   wake() {
     if (this.closed || !this.started || this.running || this.scheduled || this.retryTimer) return;

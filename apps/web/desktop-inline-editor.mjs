@@ -1,5 +1,10 @@
 import {createCaptureMedia} from './capture-media.mjs';
 import {hasSingleLineOrderedListItem} from './workspace-markdown.mjs';
+import {createCaptureEditor,noteFormattingTools} from './writing-editor.mjs';
+import {loadEditor} from './capture-workspace.mjs';
+
+// Saved Notes never load Markdown images or raw HTML as remote resources.
+const canRenderLive = text => !/!\[|<[!/]|<[a-z][\w-]*[\s/>]/i.test(text);
 
 function continueNumberedList(input) {
   const { value, selectionStart: caret, selectionEnd } = input;
@@ -30,7 +35,7 @@ function continueNumberedList(input) {
 
 // Unsent human edits remain distinct from the saved original and its versions.
 export function createInlineCardEditor({
-  getIdentity,getRecord,saveRecord,storage,editMedia=()=>null,onChange,onSaved,onDiscard=()=>{},icon,escape
+  getIdentity,getRecord,saveRecord,storage,editMedia=()=>null,liveFormatting=false,onChange,onSaved,onDiscard=()=>{},icon,escape
 }
 ) {
   const drafts=new Map();
@@ -38,7 +43,7 @@ export function createInlineCardEditor({
   const current=draft=>draft.owner===getIdentity()&&drafts.get(draft.id)===draft;
   const savedText=record=>record.pendingEdit?.status==='pending'?record.pendingEdit.text:record.text;
   const key=id=>'account-record-edit:'+id;
-  const field=draft=>draft.host?.querySelector('textarea');
+  const field=draft=>draft.editor?.input();
   const hasMediaEdits=draft=>!!(draft.removedImages.size||draft.media?.attachments().length);
   const remainingAssets=(draft,record)=>(record?.assets||[]).filter(asset=>!draft.removedImages.has(asset.id));
   const hasContent=(draft,record)=>!!(draft.media?.attachments().length||remainingAssets(draft,record).length
@@ -87,24 +92,35 @@ export function createInlineCardEditor({
   function grow(draft){
     const node=field(draft);
     if(!node?.isConnected)return;
+    if(node.tagName!=='TEXTAREA'){
+      node.style.setProperty('min-height',Math.max(draft.minimum||0,54)+'px','important');
+      return;
+    }
     const ports=[...draft.host.closest('.records-pane')?.querySelectorAll('.record-scroll')||[],draft.host.closest('.records-pane')].filter(Boolean).map(node=>[node,node.scrollTop]);
     node.style.height='0px';
     node.style.height=Math.max(draft.minimum||0,node.scrollHeight,54)+'px';
-    node.scrollTop=0;
-    for(const [port,top]of ports)port.scrollTop=top;
+    for(const [port,scrollTop] of ports)port.scrollTop=scrollTop;
   }
   function refresh(draft){
     if(!current(draft)||!draft.host)return;
     const record=getRecord(draft.id),changed=record&&record.version!==draft.expectedVersion;
     draft.host.querySelector('[data-inline-save]').disabled=draft.saving||draft.closing||draft.loading||draft.restoreError||draft.composing||draft.pasting||!canSaveContent(draft)||!!changed||!!record?.pendingEdit||!record||record.remoteDeleted;
     draft.host.querySelector('[data-inline-cancel]').disabled=draft.saving||draft.closing||draft.composing;
-    field(draft).readOnly=!!(draft.closing||draft.loading||draft.restoreError||draft.savingMedia);
+    const readOnly=!!(draft.closing||draft.loading||draft.restoreError||draft.savingMedia);
+    const input=field(draft);
+    if(input?.tagName==='TEXTAREA')input.readOnly=readOnly;
+    else if(input){
+      input.contentEditable=String(!readOnly);
+      input.setAttribute('aria-readonly',String(readOnly));
+    }
+    for(const tool of draft.host.querySelectorAll('[data-inline-format]')){
+      tool.disabled=readOnly||draft.composing||tool.dataset.inlineFormat==='source'&&!draft.canSwitchMode;
+    }
     const mediaSlot=draft.host.querySelector('[data-inline-media]');
     if(mediaSlot){
       mediaSlot.inert=!!(draft.saving||draft.closing||draft.loading||draft.restoreError);
       draft.host.querySelector('[data-inline-attach]').disabled=mediaSlot.inert||draft.composing;
     }
-    for(const button of draft.host.querySelectorAll('[data-inline-format]'))button.disabled=!!(draft.closing||draft.loading||draft.restoreError||draft.composing||draft.savingMedia);
     draft.host.querySelector('[data-inline-count]').textContent=String([...draft.text].length);
     const status=draft.host.querySelector('[data-inline-status]');
     const emptyAfterRemoval=draft.removedImages.size&&!hasContent(draft,record);
@@ -141,9 +157,9 @@ export function createInlineCardEditor({
     }
     );
   }
-  function change(draft){
-    if(!current(draft)||draft.loading||draft.restoreError||draft.closing)return;
-    draft.text=field(draft).value;
+  function change(draft,value){
+    if(!current(draft)||draft.loading||draft.restoreError||draft.closing||draft.composing||value===draft.text)return;
+    draft.text=value;
     draft.minimum=0;
     draft.revision++;
     draft.error='';
@@ -155,45 +171,73 @@ export function createInlineCardEditor({
     const host=document.createElement('div');
     host.className='inline-editor';
     host.dataset.inlineEditor=draft.id;
-    host.innerHTML='<textarea aria-label="Edit note" spellcheck="true"></textarea><div class="inline-edit-footer"><div class="inline-edit-tools" role="toolbar" aria-label="Edit note tools"><button type="button" data-inline-format="tag" aria-label="Add a tag">'+icon('hash',18)+'</button><button type="button" data-inline-format="bold" aria-label="Bold">'+icon('type',18)+'</button><button type="button" data-inline-format="list" aria-label="Add a list">'+icon('records',18)+'</button><button type="button" data-inline-format="code" aria-label="Code">'+icon('code',18)+'</button></div><span data-inline-count aria-hidden="true"></span><button type="button" data-inline-cancel aria-label="Cancel editing">Cancel</button><button type="button" data-inline-save aria-label="Save edit" title="Save edit (⌘ Return)">'+icon('save',18)+'</button></div><p data-inline-status role="status"></p><button type="button" data-inline-retry hidden>Retry draft</button><div data-inline-conflict></div>';
-    const input=host.querySelector('textarea');
-    input.value=draft.text;
-    input.addEventListener('input',()=>change(draft));
-    input.addEventListener('compositionstart',()=>draft.composing=true);
+    host.innerHTML='<div data-inline-writing></div><div class="inline-edit-footer"><div class="inline-edit-tools" role="toolbar" aria-label="Edit note tools"></div><span data-inline-count aria-hidden="true"></span><button type="button" data-inline-cancel aria-label="Cancel editing">Cancel</button><button type="button" data-inline-save title="Save changes (⌘ Return)">Save changes</button></div><p data-inline-status role="status"></p><button type="button" data-inline-retry hidden>Retry draft</button><div data-inline-conflict></div>';
+    if(!liveFormatting)host.querySelector('[data-inline-save]').setAttribute('aria-label','Save edit');
+    const writing=host.querySelector('[data-inline-writing]');
+    const tools=host.querySelector('.inline-edit-tools');
+    const slot=writing.appendChild(document.createElement('div'));
+    for(const [label,symbol,kind] of noteFormattingTools){
+      const button=document.createElement('button');
+      button.type='button';
+      button.dataset.inlineFormat=kind;
+      button.setAttribute('aria-label',label);
+      button.title=label;
+      button.innerHTML=icon(symbol,18);
+      tools.append(button);
+    }
+    const source=tools.querySelector('[data-inline-format="source"]');
+    draft.host=host;
+    const writerIdentity={key:draft.id,generation:draft.owner};
+    const writer=draft.editor=createCaptureEditor({
+      owner:()=>current(draft)?writerIdentity:null,
+      inputID:'edit-note-'+draft.id,accessibilityName:'Edit note',
+      sourceAccessibilityName:liveFormatting?'Edit note Markdown source':'Edit note',
+      placeholder:'',startInSource:!liveFormatting,canRenderLive,losslessSource:liveFormatting,loadRuntime:liveFormatting?loadEditor:undefined,
+      change:value=>change(draft,value),save:()=>void save(draft),
+      modeChanged(sourceMode,initialized,canSwitchMode){
+        draft.canSwitchMode=canSwitchMode;
+        source.hidden=!initialized;
+        source.title=canSwitchMode?'Markdown source':'Use Markdown source to preserve this note’s formatting.';
+        source.setAttribute('aria-pressed',String(sourceMode));
+        grow(draft);
+        refresh(draft);
+      }
+    });
+    writer.mount(slot,writerIdentity,draft.text);
     let compositionEndedAt=-Infinity;
-    input.addEventListener('compositionend',event=>{
+    writing.addEventListener('compositionstart',()=>{
+      draft.composing=true;
+      refresh(draft);
+    },true);
+    writing.addEventListener('compositionend',event=>{
       draft.composing=false;
       compositionEndedAt=event.timeStamp;
-      change(draft);
-    }
-    );
-    input.addEventListener('keydown',event=>{
+      queueMicrotask(()=>{
+        if(!current(draft))return;
+        change(draft,writer.read());
+        refresh(draft);
+      });
+    });
+    writing.addEventListener('keydown',event=>{
       if(event.isComposing||draft.composing||event.keyCode===229)return;
-      if(event.key==='Enter'){
-        const saveShortcut=event.metaKey||event.ctrlKey;
-        // Safari can dispatch the IME confirmation Enter just after compositionend.
-        const sinceComposition=event.timeStamp-compositionEndedAt;
-        const recentlyComposed=sinceComposition>=0&&sinceComposition<50;
-        const plainReturn=!saveShortcut&&!event.shiftKey&&!event.altKey&&!recentlyComposed;
-        if(plainReturn&&continueNumberedList(input)){
-          event.preventDefault();
-          event.stopPropagation();
-          return;
-        }
-        const closeUnchanged=plainReturn&&canCloseUnchanged(draft);
-        if(!saveShortcut&&!closeUnchanged)return;
-        event.preventDefault();
-        event.stopPropagation();
-        if(closeUnchanged)void cancel(draft);
-        else void save(draft);
-      }
-      else if(event.key==='Escape'){
+      if(event.key==='Escape'){
         event.preventDefault();
         event.stopPropagation();
         void cancel(draft);
+        return;
       }
-    }
-    );
+      const sinceComposition=event.timeStamp-compositionEndedAt;
+      const recentlyComposed=sinceComposition>=0&&sinceComposition<50;
+      if(event.key!=='Enter'||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||recentlyComposed)return;
+      const input=field(draft);
+      const anchor=document.getSelection()?.anchorNode;
+      const liveList=input?.tagName!=='TEXTAREA'&&(anchor instanceof Element?anchor:anchor?.parentElement)?.closest('li');
+      const continued=input?.tagName==='TEXTAREA'&&continueNumberedList(input);
+      if(!continued&&(liveList||!canCloseUnchanged(draft)))return;
+      event.preventDefault();
+      event.stopPropagation();
+      if(!continued)void cancel(draft);
+    },true);
     host.addEventListener('click',event=>{
       const button=event.target.closest('button');
       if(!button)return;
@@ -201,26 +245,14 @@ export function createInlineCardEditor({
       if(button.hasAttribute('data-inline-save'))void save(draft);
       if(button.hasAttribute('data-inline-rebase'))void save(draft,true);
       if(button.hasAttribute('data-inline-cancel'))void cancel(draft);
-      if(button.dataset.inlineFormat){
-        if(draft.loading||draft.restoreError||draft.closing||draft.composing)return;
-        const kind=button.dataset.inlineFormat,from=input.selectionStart,to=input.selectionEnd,selected=input.value.slice(from,to),value=kind==='tag'?'#':kind==='bold'?'**'+selected+'**':kind==='list'?'- '+selected:'`'+selected+'`';
-        input.focus({
-          preventScroll:true
-        }
-        );
-        input.setSelectionRange(from,to);
-        if(!document.execCommand('insertText',false,value)){
-          input.setRangeText(value,from,to,'end');
-          change(draft);
-        }
-      }
-    }
-    );
-    draft.host=host;
+      const format=button.dataset.inlineFormat;
+      if(format==='source')writer.toggleSource();
+      else if(format)writer.insert(format);
+    });
     if(draft.mediaOptions){
       const slot=document.createElement('div');
       slot.dataset.inlineMedia='';
-      input.after(slot);
+      writing.after(slot);
       draft.media=createCaptureMedia({...draft.mediaOptions,draftKey:key(draft.id)+':media',compact:true,
         onChange:(items,details)=>{
           if(!current(draft))return;
@@ -241,11 +273,11 @@ export function createInlineCardEditor({
       attach.setAttribute('aria-label','Attach a file');attach.title='Attach a file';
       attach.innerHTML=icon('paperclip',18);
       attach.onclick=()=>draft.media.chooseFiles();
-      host.querySelector('.inline-edit-tools').append(attach);
+      tools.prepend(attach);
       draft.media.mount(slot);
-      draft.media.bindInput(input,{canReceive:()=>!draft.loading&&!draft.restoreError&&!draft.closing&&!draft.saving});
+      draft.media.bindInput(writing,{canReceive:()=>!draft.loading&&!draft.restoreError&&!draft.closing&&!draft.saving});
     }
-    if(window.ResizeObserver){let width=0;draft.resize=new ResizeObserver(()=>{if(!current(draft)||!host.isConnected)return;const next=input.getBoundingClientRect().width;if(next!==width){width=next;grow(draft);}});draft.resize.observe(input);}
+    if(window.ResizeObserver){let width=0;draft.resize=new ResizeObserver(()=>{if(!current(draft)||!host.isConnected)return;const next=writing.getBoundingClientRect().width;if(next!==width){width=next;grow(draft);}});draft.resize.observe(writing);}
     return host;
   }
   async function restore(draft){
@@ -260,13 +292,13 @@ export function createInlineCardEditor({
         draft.savedKey=value.key??null;
         draft.removedImages=new Set(draft.mediaOptions&&Array.isArray(value.removedImages)
           ? value.removedImages.filter(id=>typeof id==='string') : []);
-        field(draft).value=value.text;draft.dirty=true;
+        draft.editor.setValue(value.text,true);draft.dirty=true;
       }
       draft.loading=false;grow(draft);refresh(draft);
       if(draft.removedImages.size)onChange();
     }catch(error){if(current(draft)&&draft.restoreAttempt===attempt){draft.loading=false;draft.restoreError=true;draft.error=error.message||'This edit draft could not be restored. Retry before writing.';refresh(draft);}}
   }
-  function retire(draft){draft.media?.dispose();draft.resize?.disconnect();draft.host.remove();drafts.delete(draft.id);if(active===draft.id)active=null;}
+  function retire(draft){draft.media?.dispose();draft.resize?.disconnect();draft.editor.dispose();draft.host.remove();drafts.delete(draft.id);if(active===draft.id)active=null;}
   function resume(id){const draft=drafts.get(id);if(draft&&current(draft)){active=id;draft.focus=true;onChange();}}
   async function start(record,minimum=0){
     if(!record||record.remoteDeleted)return;
@@ -316,7 +348,9 @@ export function createInlineCardEditor({
     }
   }
   async function save(draft,rebase=false){
-    if(!current(draft)||draft.saving||draft.closing||draft.loading||draft.restoreError||draft.composing||draft.pasting||!canSaveContent(draft))return;
+    if(!current(draft)||draft.saving||draft.closing||draft.loading||draft.restoreError||draft.composing||draft.pasting)return;
+    change(draft,draft.editor.read());
+    if(!canSaveContent(draft))return;
     const record=getRecord(draft.id);
     if(!record||record.remoteDeleted){
       draft.error='This original is unavailable. Your edit is kept.';
@@ -399,13 +433,9 @@ export function createInlineCardEditor({
   }
   function beforeRender(){
     for(const draft of drafts.values()){
-      const input=field(draft);
-      draft.focusTarget=draft.host?.contains(document.activeElement)?document.activeElement:null;
-      if(input&&input===document.activeElement)draft.selection={
-        start:input.selectionStart,end:input.selectionEnd,direction:input.selectionDirection
-      }
-      ;
-      else draft.selection=null;
+      const focused=document.activeElement;
+      draft.focusTarget=draft.host?.contains(focused)&&!draft.editor.contains(focused)?focused:null;
+      draft.editor.beforeRender();
     }
   }
   function attach(){
@@ -417,19 +447,10 @@ export function createInlineCardEditor({
     else if(!draft.host.isConnected)return;
     grow(draft);
     refresh(draft);
-    const input=field(draft);
-    if(draft.focusTarget&&draft.focusTarget!==input){
-      draft.focusTarget.focus({
-        preventScroll:true
-      }
-      );
-    }
-    if(draft.selection||draft.focus){
-      input.focus({
-        preventScroll:true
-      }
-      );
-      if(draft.selection)input.setSelectionRange(draft.selection.start,draft.selection.end,draft.selection.direction);
+    draft.editor.restoreFocus();
+    if(draft.focusTarget)draft.focusTarget.focus({preventScroll:true});
+    if(draft.focus){
+      draft.editor.focus();
       draft.focus=false;
     }
   }
@@ -437,7 +458,7 @@ export function createInlineCardEditor({
     sequence++;
     for(const draft of drafts.values()){
       if(draft.host){
-        draft.media?.dispose();draft.resize?.disconnect();field(draft).value='';
+        draft.media?.dispose();draft.resize?.disconnect();draft.editor.dispose();
         draft.host.remove();
       }
     }
