@@ -960,12 +960,15 @@ async function request(path, options) {
   const epoch = state.epoch;
   const deletesAccount = path === '/auth/account' && options?.method === 'DELETE';
   if (deletesAccount) accountDeletionEpoch = epoch;
-  let deletionConfirmed = false;
   try {
     const result = await api.request(path, options);
     if (epoch !== state.epoch) throw new APIError('The account changed. Reopen the requested item.');
     if (path === '/auth/session' && state.user && result.user?.id !== state.user.id) throw new APIError('Your session ended. Sign in to continue.', 401);
-    deletionConfirmed = deletesAccount && result.deleted === true;
+    if (deletesAccount && result.deleted === true) {
+      const notice = 'Account deleted. All Tormie sessions and API tokens are revoked.' +
+        (result.originals_cleanup_pending === true ? ' Original-file cleanup will retry automatically.' : '');
+      await signOutBrowser({ accountDeleted: true, notice });
+    }
     return result;
   }
   catch (error) {
@@ -980,7 +983,7 @@ async function request(path, options) {
     }
     throw error;
   } finally {
-    if (deletesAccount && !deletionConfirmed && accountDeletionEpoch === epoch) accountDeletionEpoch = undefined;
+    if (deletesAccount && accountDeletionEpoch === epoch) accountDeletionEpoch = undefined;
   }
 }
 function recordScope() { return JSON.stringify([state.epoch, state.query, state.tag]); }
