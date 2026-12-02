@@ -107,6 +107,8 @@ private struct SavedVoiceTextKey: Hashable {
   private(set) var syncFeedIssue: String?
   private(set) var syncDeliveryIssue: String?
   private(set) var lastSuccessfulSync: Date?
+  private var scheduledRunSequences: [String: Int] = [:]
+  func scheduledRunSequence(for agentID: String) -> Int { scheduledRunSequences[agentID, default: 0] }
   var syncIssue: String? { workspaceRefreshIssue ?? syncFeedIssue ?? syncDeliveryIssue }
   var workspaceActionError: String? { workspaceError }
   var conversationHistoryIssue: String? { conversationHistoryErrors[selectedConversationAgentID] }
@@ -115,6 +117,7 @@ private struct SavedVoiceTextKey: Hashable {
     syncFeedIssue = nil
     syncDeliveryIssue = nil
     lastSuccessfulSync = nil
+    scheduledRunSequences = [:]
   }
   var error: String? {
     get { workspaceError ?? conversationHistoryErrors[selectedConversationAgentID] ?? selectedMessageDeliveryFailure }
@@ -3982,6 +3985,13 @@ private struct SavedVoiceTextKey: Hashable {
         if error is RecordTrashSyncRestart { try await persist() }
       }
       throw error
+    }
+    // Wake the visible task history after a committed, account-scoped change.
+    // Empty feeds and ordinary conversation runs do not need another request.
+    for change in page.changes {
+      guard let run = change.run, run.kind == "scheduled" else { continue }
+      let agent = run.agentID ?? "tormie"
+      if change.seq > scheduledRunSequence(for: agent) { scheduledRunSequences[agent] = change.seq }
     }
   }
   private func applyRecords(_ values: [ServiceRecord], deleting: Set<String> = [],
