@@ -13,7 +13,7 @@ async function fixture(t,{local=false}={}){
   const library=window.library={agents:[{id:'tormie',name:'Tormie'},{id:'contact',name:'Synthetic Pi',location:'mac'}],connections:[{id:'tormie-cards',name:'Tormie notes',status:'connected',kind:'cards',generation:1,tools:[{name:'tormie_notes_stats',schemaHash:'synthetic-stats-schema',description:'Count notes',inputSchema:{type:'object'}},{name:'tormie_notes_read',schemaHash:'synthetic-read-schema',description:'Read an original',inputSchema:{type:'object'}}]}],skills:[{id:'method',version:1,name:'Synthetic method',description:'Read a source',instructions:'Read the synthetic original.',requires:['tormie-cards'],resources:[]}]};
   if(addLocal)library.connections.push({id:'synthetic-host',name:'Synthetic local service',location:'host',hostStatus:'online',status:'unavailable',catalogHash:'synthetic-local-catalog',hostCatalogHash:'synthetic-host-catalog',hostCatalogRevision:2,tools:[{name:'echo',schemaHash:'synthetic-local-schema',description:'Synthetic local echo',inputSchema:{type:'object'}}]});
   const {createCapabilitySettings}=await import('/capability-settings.mjs');
-  window.manager=createCapabilitySettings({getIdentity:()=>owner,...(addLocal?{manageLocal:()=>{window.localOpened=(window.localOpened||0)+1;}}:{}),request:async(path,options={})=>{calls.push({path,...options});if(window.unsupported)throw Object.assign(Error('Unavailable on this service'),{status:window.failureStatus||404});if(path==='/capability-library')return {library};if(path==='/workspace-setup'){if(options.method)window.setup=options.body.setup;return {revision:window.workspaceRevision||3,setup:structuredClone(setup)};}if(path.endsWith('/capabilities'))return window.agentSelection||{revision:1,mode:'custom',setup:{connections:[],skills:[],links:[]}};if(path.endsWith('/space'))return {space:window.migrationSpace};if(path.startsWith('/capability-migrations/'))return {selected:false,legacyUnchanged:true};if(path.startsWith('/skills/')&&!options.method)return {skill:window.skillVersion};if(path==='/skills'||path.startsWith('/skills/'))return {skill:window.savedSkill||library.skills[0]};if(path.startsWith('/connections/'))return window.connectionResponse||{connection:library.connections[0]};if(path==='/connections')return window.connectionResponse||{connection:library.connections[0]};throw Error('Unexpected route '+path);}});await manager.open();
+  window.manager=createCapabilitySettings({getIdentity:()=>owner,...(addLocal?{manageLocal:()=>{window.localOpened=(window.localOpened||0)+1;}}:{}),request:async(path,options={})=>{calls.push({path,...options});if(window.unsupported)throw Object.assign(Error('Unavailable on this service'),{status:window.failureStatus||404});if(path==='/capability-library')return {library};if(path==='/workspace-setup'){if(options.method)window.setup=options.body.setup;return {revision:window.workspaceRevision||3,setup:structuredClone(setup)};}if(path.endsWith('/capabilities')){if(window.agentSelectionGate)await window.agentSelectionGate;return window.agentSelection||{revision:1,mode:'custom',setup:{connections:[],skills:[],links:[]}};}if(path.endsWith('/space'))return {space:window.migrationSpace};if(path.startsWith('/capability-migrations/'))return {selected:false,legacyUnchanged:true};if(path.startsWith('/skills/')&&!options.method)return {skill:window.skillVersion};if(path==='/skills'||path.startsWith('/skills/'))return {skill:window.savedSkill||library.skills[0]};if(path.startsWith('/connections/'))return window.connectionResponse||{connection:library.connections[0]};if(path==='/connections')return window.connectionResponse||{connection:library.connections[0]};throw Error('Unexpected route '+path);}});await manager.open();
  },local);await page.locator('summary').filter({hasText:'Tormie notes'}).click();return page;
 }
 
@@ -27,6 +27,90 @@ test('one workspace setup selects note scope and Skills then explicitly applies 
 
 test('a failed save keeps selected tools and setup draft',async t=>{
  const page=await fixture(t);await page.getByLabel('Read an original',{exact:true}).check();await page.getByLabel('I reviewed the access and selected Agents').check();await page.evaluate(()=>{window.unsupported=true;});await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Unavailable'}).waitFor();assert.equal(await page.getByLabel('Read an original',{exact:true}).isChecked(),true);
+});
+
+test('the selected capability section keeps focus for the next Tab key', async t => {
+ const page = await fixture(t);
+ const skills = page.getByRole('button', {name: 'Skills', exact: true});
+ await skills.press('Enter');
+ assert.equal(await skills.getAttribute('aria-pressed'), 'true');
+ assert.equal(await skills.evaluate(node => document.activeElement === node), true);
+ await page.keyboard.press('Tab');
+ const links = page.getByRole('button', {name: 'Reference links', exact: true});
+ assert.equal(await links.evaluate(node => document.activeElement === node), true);
+});
+
+test('keyboard users can select and deselect a tool without finding the control again', async t => {
+ const page = await fixture(t);
+ const tool = page.getByRole('checkbox', {name: 'Read an original', exact: true});
+ await tool.press('Space');
+ assert.equal(await tool.isChecked(), true);
+ assert.equal(await tool.evaluate(node => document.activeElement === node), true);
+ await page.keyboard.press('Space');
+ assert.equal(await tool.isChecked(), false);
+ assert.equal(await page.evaluate(() => calls.some(call => call.method === 'PATCH')), false);
+});
+
+async function holdAgentSelection(page) {
+ await page.evaluate(() => {
+  window.agentSelectionGate = new Promise((resolve, reject) => {
+   window.settleAgentSelection = failed => failed ? reject(Error('Synthetic Agent setup unavailable.')) : resolve();
+  });
+ });
+}
+
+async function waitForConfigureToSettle(page) {
+ await page.waitForFunction(() => !document.querySelector('[aria-label="Configure"]').matches(':disabled,[aria-disabled="true"]'));
+}
+
+for (const failed of [false, true]) {
+ test(`Configure keeps keyboard focus through a ${failed ? 'failed' : 'successful'} Agent setup request`, async t => {
+  const page = await fixture(t);
+  const configure = page.getByRole('combobox', {name: 'Configure', exact: true});
+  await holdAgentSelection(page);
+  await configure.press('ArrowDown');
+  assert.equal(await configure.inputValue(), 'tormie');
+  assert.equal(await configure.isDisabled(), true);
+  assert.equal(await configure.evaluate(node => document.activeElement === node), true);
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await configure.inputValue(), 'tormie');
+  assert.equal(await page.evaluate(() => calls.filter(call => call.path.endsWith('/capabilities')).length), 1);
+  await page.evaluate(failed => settleAgentSelection(failed), failed);
+  await waitForConfigureToSettle(page);
+  if (failed) {
+   await page.getByRole('status').filter({hasText: 'Synthetic Agent setup unavailable.'}).waitFor();
+   assert.equal(await page.getByRole('button', {name: 'Apply to Agent', exact: true}).isDisabled(), true);
+  }
+  assert.equal(await configure.evaluate(node => document.activeElement === node), true);
+  await page.keyboard.press('Tab');
+  const mode = page.getByRole('combobox', {name: 'Capability setup', exact: true});
+  assert.equal(await mode.evaluate(node => document.activeElement === node), true);
+ });
+}
+
+test('an Agent setup response respects focus moved while waiting', async t => {
+ const page = await fixture(t);
+ await holdAgentSelection(page);
+ await page.getByRole('combobox', {name: 'Configure', exact: true}).press('ArrowDown');
+ await page.keyboard.press('Shift+Tab');
+ const close = page.getByRole('button', {name: 'Close settings', exact: true});
+ assert.equal(await close.evaluate(node => document.activeElement === node), true);
+ await page.evaluate(() => settleAgentSelection(false));
+ await waitForConfigureToSettle(page);
+ assert.equal(await close.evaluate(node => document.activeElement === node), true);
+});
+
+test('changing Capability setup keeps focus and lets Tab reach the sections', async t => {
+ const page = await fixture(t);
+ await page.getByRole('combobox', {name: 'Configure', exact: true}).selectOption('tormie');
+ await waitForConfigureToSettle(page);
+ const mode = page.getByRole('combobox', {name: 'Capability setup', exact: true});
+ await mode.press('ArrowUp');
+ assert.equal(await mode.inputValue(), 'workspace');
+ assert.equal(await mode.evaluate(node => document.activeElement === node), true);
+ await page.keyboard.press('Tab');
+ const apps = page.getByRole('button', {name: 'Connect Apps', exact: true});
+ assert.equal(await apps.evaluate(node => document.activeElement === node), true);
 });
 
 test('account replacement closes settings and removes the previous owner content',async t=>{

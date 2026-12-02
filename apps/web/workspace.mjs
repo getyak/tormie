@@ -303,6 +303,7 @@ function beginAuthAttempt() {
   return attempt;
 }
 function authGate(message = '', unavailable = false) {
+  document.title = 'Tormie · Sign in';
   recordContinuation?.dispose(); recordContinuation = null;
   desktopApplication?.dispose();desktopApplication=null;
   capabilitySession?.configurationController?.abort();
@@ -656,6 +657,7 @@ async function openSession(result) {
   const verified = result.workspace;
   if (verified?.capabilities?.desktop_application === true)
     state.config = {...state.config, capabilities: verified.capabilities, voice: verified.voice};
+  document.title = 'Tormie · Records';
   api.bindUser(state.user.id);
   clearSelectedFiles(); discardVoice();
   state.recordWork=[];state.records = []; state.messages = []; state.contexts = []; state.previous = []; state.cursor = null; state.query = ''; state.tag = ''; state.tagReturn = null; state.renderedTag = null; state.messageCursor = null; state.messageNextCursor = null; state.failedMessage = null; state.captureMutation = null; state.messageMutation = null; state.queued = [];
