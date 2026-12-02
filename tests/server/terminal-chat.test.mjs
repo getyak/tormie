@@ -162,6 +162,36 @@ async function until(predicate,description,{attempts=200,delay=25}={}){
  }
  assert.fail('Timed out waiting for '+description);
 }
+function terminalScreen(){
+ // Ratatui updates individual cells at absolute positions. Joining the
+ // output chunks would lose unchanged characters between cursor movements.
+ const height=32,width=120;
+ const lines=Array.from({length:height},()=>Array(width).fill(' '));
+ let row=0,column=0,remainder='';
+ return {
+  write(chunk){
+   const segments=(remainder+chunk).split(/(\x1b\[[0-?]*[ -/]*[@-~])/g);
+   remainder='';
+   for(let index=0;index<segments.length;index++){
+    const segment=segments[index];
+    if(index%2){
+     const position=/^\x1b\[(\d*);?(\d*)[Hf]$/.exec(segment);
+     if(position){row=(Number(position[1])||1)-1;column=(Number(position[2])||1)-1;}
+     if(segment==='\x1b[2J')for(const line of lines)line.fill(' ');
+     continue;
+    }
+    const escape=segment.indexOf('\x1b');
+    if(escape!==-1)remainder=segment.slice(escape);
+    for(const character of escape===-1?segment:segment.slice(0,escape)){
+     if(character==='\r')column=0;
+     else if(character==='\n'){row++;column=0;}
+     else if(character>=' '&&row<height&&column<width)lines[row][column++]=character;
+    }
+   }
+  },
+  contains(text){return lines.some(line=>line.join('').includes(text));}
+ };
+}
 function terminal(t,fixture,options=[]){
  const conversation=options.includes('--new')?[]:['--conversation-id',fixture.main];
  const process=spawn('python3',['-c',ptyDriver,cli,'chat',...conversation,...options],{
@@ -169,15 +199,14 @@ function terminal(t,fixture,options=[]){
    TORMIE_API_URL:fixture.origin,TORMIE_EXPECTED_USER_ID:fixture.user,TORMIE_TOKEN:fixture.token},
   stdio:['pipe','pipe','ignore']
  });
- let screen='';
+ const screen=terminalScreen();
  const exited=once(process,'exit');
  process.stdin.on('error',()=>{});
- process.stdout.setEncoding('utf8').on('data',chunk=>{
-  screen=(screen+chunk.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'')).slice(-65536);
- });
+ process.stdout.setEncoding('utf8').on('data',chunk=>screen.write(chunk));
  t.after(()=>{if(process.exitCode===null && process.signalCode===null)process.stdin.end();});
  return {key:sequence=>process.stdin.write(sequence),send:text=>process.stdin.write(text+'\r'),
-  visible:(text,options)=>until(()=>screen.includes(text),text,options),
+  sees:text=>screen.contains(text),
+  visible:(text,options)=>until(()=>screen.contains(text),text,options),
   async exit(sequence='/exit\r'){process.stdin.write(sequence);assert.deepEqual(await exited,[0,null]);}};
 }
 
@@ -186,17 +215,18 @@ test('an idle terminal discovers a peer turn and preserves the draft through the
   let calls=0,release;
   const gate=new Promise(resolve=>{release=resolve;});
   const f=await fixture(t,async()=>{
-   if(++calls===1){await gate;return response({content:'SYNTHETIC_PEER_REPLY'});}
-   return response({content:'SYNTHETIC_DRAFT_REPLY'});
+   if(++calls===1){await gate;return response({content:'Hi! What’s on your mind?'});}
+   return response({content:'How can I help?'});
   });
   t.after(release);
-  const credential=f.issue(['messages:read','messages:write','agent:run']);
+  const scopes=['messages:read','messages:write','agent:run'];
+  const credential=f.issue(scopes),peerCredential=f.issue(scopes);
   const session=terminal(t,{...f,token:credential});
   await session.visible('Ready');
   session.key('\x1b[200~DRAFT_AFTER_PEER_TURN\x1b[201~');
   await session.visible('DRAFT_AFTER_PEER_TURN');
 
-  const peer=await f.request('/agent/run',{method:'POST',body:{
+  const peer=await f.request('/agent/run',{credential:peerCredential,method:'POST',body:{
    conversation_id:f.main,text:'SYNTHETIC_PEER_MESSAGE'
   }});
   assert.equal(peer.status,201,JSON.stringify(peer.error));
@@ -205,9 +235,9 @@ test('an idle terminal discovers a peer turn and preserves the draft through the
 
   release();
   const completed=await f.wait(peer.run.id,run=>run.status==='complete');
-  await session.visible('SYNTHETIC_PEER_REPLY');
+  await session.visible('Hi! What’s on your mind?');
   session.key('\r');
-  await session.visible('SYNTHETIC_DRAFT_REPLY');
+  await session.visible('How can I help?');
   const state=await f.request('/messages?conversation_id='+f.main);
   assert.equal(state.messages.filter(message=>message.id===peer.message.id).length,1);
   assert.equal(state.messages.filter(message=>message.id===completed.message_id).length,1);
@@ -244,7 +274,7 @@ test('an expired idle session keeps its draft open and blocks sending',
 test('an idle terminal reconciles a committed message whose acknowledgement was lost',
  {skip:!cli,timeout:30000},async t=>{
   let f,sends=0,committed;
-  f=await fixture(t,()=>response({content:'SYNTHETIC_RECONCILED_REPLY'}),(request,res)=>{
+  f=await fixture(t,()=>response({content:'Hey! What would you like to talk about?'}),(request,res)=>{
    if(request.method!=='POST'||request.url!=='/api/v1/agent/run'||request.headers.accept!=='application/json')return false;
    sends++;
    void (async()=>{
@@ -260,7 +290,8 @@ test('an idle terminal reconciles a committed message whose acknowledgement was 
   await session.visible('Ready');
   session.send('SYNTHETIC_LOST_ACK_MESSAGE');
   await session.visible('Could not confirm the send');
-  await session.visible('SYNTHETIC_RECONCILED_REPLY',{attempts:320});
+  await session.visible('Hey! What would you like to talk about?',{attempts:320});
+  assert.equal(session.sees('You · send unconfirmed'),false);
   assert.equal(committed.status,201);
   session.key('\x1b[17~');
   await session.exit();
@@ -273,7 +304,7 @@ test('an idle terminal reconciles a committed message whose acknowledgement was 
 test('terminal history can page through a peer backlog larger than the latest window',
  {skip:!cli,timeout:30000},async t=>{
   let olderReads=0,holdLatest=false;
-  const f=await fixture(t,()=>response({content:'SYNTHETIC_CONTINUITY_REPLY'}),(request,res)=>{
+  const f=await fixture(t,()=>response({content:'I’m here'}),(request,res)=>{
    const url=new URL(request.url,'http://127.0.0.1');
    if(url.pathname==='/api/v1/agent/run'&&request.method==='POST')holdLatest=false;
    if(url.pathname==='/api/v1/messages'){
@@ -304,7 +335,7 @@ test('terminal history can page through a peer backlog larger than the latest wi
    addMessage(label,65+index);
   }
   session.send('Send a terminal message after the peer backlog.');
-  await session.visible('SYNTHETIC_CONTINUITY_REPLY',{attempts:320});
+  await session.visible('I’m here',{attempts:320});
   session.key(pageUp);
   await session.visible('SYNTHETIC_GAP_BOUNDARY',{attempts:320});
   await session.exit();
