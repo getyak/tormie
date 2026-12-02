@@ -6,8 +6,12 @@ const {join}=require('node:path');
 const {tmpdir}=require('node:os');
 const {randomUUID}=require('node:crypto');
 const {chromium,webkit}=require('playwright');
+const {withoutDesktopSessionContract}=require('./helpers/legacy-capabilities.cjs');
 // Retain older-service shell compatibility; client-parity exercises both current shipping entries.
-async function legacyShell(page){await page.route('**/api/v1/config',async route=>{const response=await route.fetch(),config=await response.json();config.capabilities.desktop_application=false;delete config.capabilities.exact_record_versions;await route.fulfill({response,json:config});});}
+async function legacyShell(page){
+ await withoutDesktopSessionContract(page);
+ await page.route('**/api/v1/config',async route=>{const response=await route.fetch(),config=await response.json();config.capabilities.desktop_application=false;delete config.capabilities.exact_record_versions;await route.fulfill({response,json:config});});
+}
 
 for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,390]]) {
  test('legacy entry: '+name+' opens exact card drafts without dispatch, keeps capture and sends to a separate conversation',async t=>{

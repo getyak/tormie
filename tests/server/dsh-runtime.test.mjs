@@ -137,9 +137,9 @@ test('the pinned DSH runner gives a synthetic provider exactly one permitted MCP
  assert.deepEqual(calls,[{name:'read_note',args:{id:'synthetic-note'}}]);
 });
 
-for(const mode of ['complete','cancel','revoke','baseline']) test(`the matched harness Eval handles ${mode} with exact card evidence`,
- {skip:!(node&&bin&&artifact)},async t=>{
- const directory=await mkdtemp(join(artifact,'dsh-service-'));
+for(const mode of ['complete','cancel','revoke','baseline']) test(`the configured production transport handles ${mode} with exact card evidence`,
+ {skip:mode!=='baseline' && !(node&&bin&&artifact)},async t=>{
+ const directory=await mkdtemp(join(mode==='baseline'?tmpdir():artifact,'dsh-service-'));
  const store=new Store(directory);
  const user=store.createUser('dsh-eval@example.invalid','synthetic-password').id;
  const session=store.issueSession(user);
@@ -151,20 +151,21 @@ for(const mode of ['complete','cancel','revoke','baseline']) test(`the matched h
  cards.save(user,'tormie',{expected_generation:0,...policy},'dsh-eval-cards');
  const requests=[];
  const answer='The note says SYNTHETIC_DSH_EXACT_ORIGINAL.';
- const dshEval={user,conversation,runtime:{node,bin,artifact,version:'0.2.1-rc.2'},dispatch:async body=>{
-  requests.push(body);
-  assert.deepEqual(body.tools.map(tool=>tool.name),['mcp__tormie__tormie_notes_read']);
-  if(requests.length===1)
-   return anthropic({type:'tool_use',id:'call_exact',name:body.tools[0].name,input:{record_id:note.id,version:1}},'tool_use');
-  assert.match(JSON.stringify(body.messages),/SYNTHETIC_DSH_EXACT_ORIGINAL/);
-  if(mode==='cancel')runs.cancel(user,run.id);
-  if(mode==='revoke')cards.save(user,'tormie',{...policy,expected_generation:1,enabled:false},'dsh-eval-revoke');
-  return anthropic({type:'text',text:answer},'end_turn');
- }};
  const baseline=mode==='baseline';
- const fetchImpl=async(_url,{body})=>{
-  assert.ok(baseline,'Unexpected legacy model dispatch');
+ const fetchImpl=async(url,{body})=>{
   const input=JSON.parse(body);requests.push(input);
+  if(!baseline) {
+   assert.equal(url,'https://api.deepseek.com/anthropic/v1/messages');
+   const read=input.tools.find(tool=>tool.name.endsWith('__tormie_notes_read'));
+   assert.ok(read);
+   if(requests.length===1)
+    return anthropic({type:'tool_use',id:'call_exact',name:read.name,input:{record_id:note.id,version:1}},'tool_use');
+   assert.match(JSON.stringify(input.messages),/SYNTHETIC_DSH_EXACT_ORIGINAL/);
+   if(mode==='cancel')runs.cancel(user,run.id);
+   if(mode==='revoke')cards.save(user,'tormie',{...policy,expected_generation:1,enabled:false},'dsh-eval-revoke');
+   return anthropic({type:'text',text:answer},'end_turn');
+  }
+  assert.equal(url,'https://model.invalid/chat/completions');
   const toolCall=({name,args})=>({tool_calls:[{id:'matched_'+requests.length,type:'function',function:{name,arguments:JSON.stringify(args)}}]});
   let message;
   if(requests.length===1)message=toolCall({name:'search_tools',args:{query:'tormie notes read'}});
@@ -177,8 +178,9 @@ for(const mode of ['complete','cancel','revoke','baseline']) test(`the matched h
   }
   return Response.json({choices:[{message,finish_reason:message.tool_calls?'tool_calls':'stop'}]});
  };
- const runs=new RunService({store,agents,cardTools:cards,connections:{searchTools:async()=>[]},dshEval:baseline?null:dshEval,fetchImpl,
-  config:{ai:{enabled:true,key:'synthetic',base_url:'https://model.invalid',model:'deepseek-v4-flash',input_budget:24000,timeout_ms:10000}}});
+ const runs=new RunService({store,agents,cardTools:cards,connections:{searchTools:async()=>[]},fetchImpl,
+  config:{ai:{enabled:true,key:'synthetic',base_url:baseline?'https://model.invalid':'https://api.deepseek.com',
+   dsh:baseline?undefined:{node,bin,artifact},model:'deepseek-v4-flash',input_budget:24000,timeout_ms:10000}}});
  t.after(async()=>{await runs.close();store.close();await rm(directory,{recursive:true,force:true});});
  const message=store.createMessage(user,{text:'Read the selected synthetic note.',conversation_id:conversation},'dsh-eval-message');
  const run=runs.insert(user,{kind:'conversation',conversation_id:conversation,message_id:message.id,tools_authorized:true,tool_session_hash:sha(session.token)});

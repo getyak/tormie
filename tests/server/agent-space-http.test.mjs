@@ -1,12 +1,31 @@
 import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {existsSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
 import {createApplication} from '../../server/http.mjs';
 import {configuration} from '../../server/config.mjs';
+import {Store} from '../../server/store.mjs';
+
+test('failed privacy initialization releases the instance lock and leaves a borrowed store open', async t => {
+ const directory=mkdtempSync(join(tmpdir(),'tormie-startup-recovery-'));
+ t.after(()=>rmSync(directory,{recursive:true,force:true}));
+ const config=configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'});
+ const store=new Store(directory);
+ const exec=store.db.exec.bind(store.db);
+ store.db.exec=sql=>{
+  if(sql.includes('CREATE TABLE IF NOT EXISTS account_privacy')) throw new Error('Synthetic privacy initialization failure');
+  return exec(sql);
+ };
+ assert.throws(()=>createApplication({config,store,startBackgroundWork:false}),/Synthetic privacy initialization failure/);
+ assert.equal(store.db.isOpen,true);
+ store.close();
+ assert.equal(existsSync(join(directory,'.service-lock')),false);
+ const restarted=createApplication({config,startBackgroundWork:false});
+ await restarted.close();
+});
 
 test('a full database leaves chat delivery retryable with the same message identity', async t => {
  const directory = mkdtempSync(join(tmpdir(), 'tormie-chat-full-'));
@@ -190,7 +209,15 @@ test('message pages name their requested conversation even when empty while sync
  const run=app.tasks.runNow(user,task.id,'manual');
  app.store.db.prepare("UPDATE runs SET status='running',lease='synthetic' WHERE id=?").run(run.id);
  const row=app.runs.owned(user,run.id),input=JSON.parse(row.input);
- app.runs.context(row,input);app.runs.complete(row,input,'SYNTHETIC_CUSTOM_AGENT_RESULT',{});
+ app.runs.context(row,input);
+ const syncBeforeProgress=await request('/sync?cursor=0');
+ for(const text of ['Synthetic','Synthetic partial','Synthetic partial task reply']) {
+  app.runs.progress(row,input,text,{});
+  assert.equal((await request('/runs/'+run.id)).run.partial_text,text);
+ }
+ const whileRunning=await request('/sync?cursor='+syncBeforeProgress.cursor);
+ assert.deepEqual(whileRunning.changes,[]);
+ app.runs.complete(row,input,'SYNTHETIC_CUSTOM_AGENT_RESULT',{});
  const primary=await request('/messages');
  assert.equal(primary.conversation_id,empty.conversation_id);assert.deepEqual(primary.messages,[]);
  assert.notEqual(run.conversation_id,primary.conversation_id);
@@ -198,5 +225,10 @@ test('message pages name their requested conversation even when empty while sync
  assert.equal(other.conversation_id,run.conversation_id);assert.equal(other.messages.length,1);
  assert.match(other.messages[0].text,/SYNTHETIC_CUSTOM_AGENT_RESULT/);
  const sync=await request('/sync?cursor=0');
- assert.ok(sync.changes.some(change=>change.entity==='message'&&change.data.conversation_id===run.conversation_id&&/SYNTHETIC_CUSTOM_AGENT_RESULT/.test(change.data.text)));
+ const replyChanges=sync.changes.filter(change=>change.entity==='message'&&change.id===other.messages[0].id);
+ assert.equal(replyChanges.length,1);
+ assert.equal(replyChanges[0].data.conversation_id,run.conversation_id);
+ assert.equal(replyChanges[0].data.context_revision,other.messages[0].context_revision);
+ assert.match(replyChanges[0].data.text,/SYNTHETIC_CUSTOM_AGENT_RESULT/);
+ assert.ok(sync.changes.some(change=>change.entity==='run'&&change.id===run.id&&change.data.status==='complete'));
 });

@@ -23,7 +23,7 @@ async function fixture(t,engine,{before,entry='/'}={}){
  return {page,app,user,text,origin,ready:()=>page.locator('[data-capture-ready][data-editor-ready=true]').waitFor({state:'attached'})};
 }
 function harnessHTML({origin,user},{desktop=false,initial='agent',source='web',hostNavigation=false}={}){
- return `<!doctype html><meta charset="utf-8"><div id="application" class="card-main-frame app-loading"></div><script type="module">const identity={origin:${JSON.stringify(origin)},userId:${JSON.stringify(user.id)},generation:1,workspaceKey:'synthetic-transitions'};const getIdentity=()=>identity;const {TormieAPI}=await import('/api.mjs');const api=new TormieAPI();api.bindUser(identity.userId);window.harnessCalls=[];const request=(path,options={})=>{window.harnessCalls.push(path);return api.request(path,options);};const config=await request('/config');${desktop?`const {mountBrowserDesktop}=await import('/browser-desktop-entry.mjs');window.desktop=await mountBrowserDesktop({root:document.getElementById('application'),getIdentity,request,user:${JSON.stringify(user)},config,onError:()=>{}});window.readyResult='pending';window.desktop.ready.then(()=>window.readyResult='resolved',()=>window.readyResult='rejected');`:`const {createDesktopWorkspace}=await import('/desktop-workspace.mjs');const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');window.drafts=new WorkspaceDrafts({getIdentity});window.workspace=createDesktopWorkspace({request,getIdentity,drafts:window.drafts,source:${JSON.stringify(source)},hostNavigation:${hostNavigation},presentation:'desktop',capabilities:config.capabilities});if(${JSON.stringify(initial)})await window.workspace.open(${JSON.stringify(initial)});`}document.body.dataset.harnessReady='true';</script>`;
+ return `<!doctype html><meta charset="utf-8"><div id="application" class="card-main-frame app-loading"></div><script type="module">const identity={origin:${JSON.stringify(origin)},userId:${JSON.stringify(user.id)},generation:1,workspaceKey:'synthetic-transitions'};const getIdentity=()=>identity;const {TormieAPI}=await import('/api.mjs');const api=new TormieAPI();api.bindUser(identity.userId);window.harnessCalls=[];const request=(path,options={})=>{window.harnessCalls.push(path);return api.request(path,options);};const config=await request('/config');${desktop?`const {mountBrowserDesktop}=await import('/browser-desktop-entry.mjs');window.desktop=await mountBrowserDesktop({root:document.getElementById('application'),getIdentity,request,user:${JSON.stringify(user)},getConfig:()=>config,onError:()=>{}});window.readyResult='pending';window.desktop.ready.then(()=>window.readyResult='resolved',()=>window.readyResult='rejected');`:`const {createDesktopWorkspace}=await import('/desktop-workspace.mjs');const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');window.drafts=new WorkspaceDrafts({getIdentity});window.workspace=createDesktopWorkspace({request,getIdentity,drafts:window.drafts,source:${JSON.stringify(source)},hostNavigation:${hostNavigation},presentation:'desktop',capabilities:config.capabilities});if(${JSON.stringify(initial)})await window.workspace.open(${JSON.stringify(initial)});`}document.body.dataset.harnessReady='true';</script>`;
 }
 async function agent(page){await page.locator('#sidebar-nav-conversation').click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.getByRole('button',{name:'Side chats',exact:true}).click();await page.getByRole('searchbox',{name:'Search side chats',exact:true}).waitFor();}
 for(const engine of [chromium,webkit]){
@@ -439,5 +439,46 @@ for(const engine of [chromium,webkit]){
   for(let i=0;i<3;i++){await agent(f.page);await f.page.locator('#sidebar-nav-records').click();await capture.waitFor();assert.equal(await capture.innerText(),draft);}
   const bodies=await f.page.locator('[data-record-text],.record-body').allTextContents();assert.ok(bodies.some(text=>text.includes(f.text)));
   assert.equal(await f.page.locator('body').evaluate(node=>node.textContent.includes('\uFFFD')),false);
+ });
+ test(`${engine.name()}: deletion confirms signed-out state without another logout request`,async t=>{
+  const {app,page,user,ready}=await fixture(t,engine);
+  await ready();
+  await page.locator('#accountButton').click();
+  await page.getByRole('button',{name:'Delete account…',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Delete your account?',exact:true});
+  const revokedRead=gate();
+  let deleting=false,sentRevocation=false,logoutCalls=0;
+  const cleanupPending=engine===chromium;
+  page.on('request',request=>{
+   if(request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/auth/logout')logoutCalls++;
+  });
+  await page.route('**/api/v1/records?*',async route=>{
+   if(!deleting||sentRevocation)return route.continue();
+   sentRevocation=true;
+   await route.fulfill({status:401,json:{error:{code:'session_required',message:'Synthetic concurrent session revocation'}}});
+   revokedRead.release();
+  });
+  await page.route('**/api/v1/auth/account',async route=>{
+   const response=await route.fetch();
+   const data=await response.json();
+   if(!response.ok())return route.fulfill({response});
+   deleting=true;
+   // A foreground poll can observe revoked authority before the explicit
+   // deletion response arrives. The receipt still owns signed-out navigation.
+   let timer;
+   try { await Promise.race([revokedRead.promise,new Promise(resolve=>{timer=setTimeout(resolve,6500);})]); }
+   finally { clearTimeout(timer); }
+   await route.fulfill({response,json:{...data,...(cleanupPending?{originals_cleanup_pending:true}:{})}});
+  });
+  await dialog.getByRole('textbox',{name:'Type DELETE to confirm',exact:true}).fill('DELETE');
+  await dialog.getByRole('button',{name:'Delete account',exact:true}).click();
+  await page.locator('#authForm').waitFor();
+  const notice='Account deleted. All Tormie sessions and API tokens are revoked.'+
+   (cleanupPending?' Original-file cleanup will retry automatically.':'');
+  await page.getByRole('status').filter({hasText:notice}).waitFor();
+  assert.equal(await page.getByText('Your session ended. Sign in to continue.',{exact:true}).count(),0);
+  assert.equal(sentRevocation,true);
+  assert.equal(logoutCalls,0);
+  assert.throws(()=>app.store.publicUser(user.id),error=>error.status===401);
  });
 }

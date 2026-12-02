@@ -76,6 +76,7 @@ import AVFoundation
   static weak var pager: UIScrollView?
   static var previous: CFTimeInterval = 0
   static var lastChatGeometry: CFTimeInterval = 0
+  static var lastRecordsGeometry: CFTimeInterval = 0
   static var completedReplies: Set<String> = []
   static var playheadTicks = 0
   static var playheadSamples = 0
@@ -94,7 +95,13 @@ import AVFoundation
   static var run: String { ProcessInfo.processInfo.environment["TORMIE_QA_RUN"] ?? "manual" }
   static func mark(_ name: String, _ fields: [String: Any] = [:]) {
     var row = fields; row["event"] = name; row["time"] = CACurrentMediaTime(); events.append(row)
-    if name != "frame" { flush() }
+    if name != "frame" && name != "records-scroll" { flush() }
+  }
+  static func recordsGeometry(offset: Double, height: Double, top: Double, bottom: Double, visible: Bool) {
+    let now = CACurrentMediaTime()
+    guard now - lastRecordsGeometry >= 0.1 else { return }
+    lastRecordsGeometry = now
+    mark("records-scroll", ["offset": offset, "height": height, "top": top, "bottom": bottom, "visible": visible])
   }
   static func microphoneLevel(_ measured: Double) -> Double {
     guard ProcessInfo.processInfo.environment["TORMIE_QA_VOICE_FOCUS"] == "1" else { return measured }
