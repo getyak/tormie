@@ -269,11 +269,14 @@ struct RecordReplySummary: Codable, Equatable, Sendable {
   enum CodingKeys: String, CodingKey {
     case recordID = "recordId", count, latestMessageID = "latestMessageId", latestCreatedAt
   }
+  static func isCitedReply(_ message: ServiceMessage, in conversationID: String) -> Bool {
+    message.role == "assistant" && (message.status == nil || message.status == "complete")
+      && message.conversationID == conversationID && message.sources?.isEmpty == false
+  }
   static func index(messages: [ServiceMessage], conversationID: String?, summaries: [String: Self] = [:]) -> [String: Self] {
     guard let conversationID else { return [:] }
     var grouped: [String: [String: ServiceMessage]] = [:]
-    for message in messages where message.role == "assistant" && (message.status == nil || message.status == "complete")
-      && message.conversationID == conversationID {
+    for message in messages where isCitedReply(message, in: conversationID) {
       for id in Set((message.sources ?? []).map(\.recordID)) { grouped[id, default: [:]][message.id] = message }
     }
     var result: [String: Self] = [:]

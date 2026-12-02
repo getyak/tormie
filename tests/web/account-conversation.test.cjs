@@ -1101,7 +1101,7 @@ test('reloading Main checks a lost acknowledgement beyond the latest 50 without 
         return { message: saved };
       }
       const result = await read(path, options);
-      if (path === '/messages') {
+      if (path === '/messages' && !saved) {
         syntheticMessages.push(result.message);
         throw new Error('Synthetic lost acknowledgement');
       }
@@ -1121,6 +1121,7 @@ test('reloading Main checks a lost acknowledgement beyond the latest 50 without 
     const { id: unresolvedID } = await delivery.enqueueMessage({ body: { text: unresolved, conversation_id: ids.conversation } });
     const queue = await drafts.read('workspace-delivery-v1');
     const [later, earlier] = queue.items;
+    later.manualRetry = true;
     earlier.status = 'failed';
     earlier.error = { code: 'delivery_unconfirmed', permanent: false, message: 'Synthetic failed delivery' };
     [earlier.sequence, later.sequence] = [later.sequence, earlier.sequence];
@@ -1146,6 +1147,14 @@ test('reloading Main checks a lost acknowledgement beyond the latest 50 without 
     { path: '/messages/' + state.saved.id + '/inspection', owner: state.saved.user_id, generation: 1 },
   ]);
   assert.equal(await page.evaluate(() => calls.filter(call => call.path === '/messages').length), 0);
+  const savedRecovery = page.locator('.conversation-pending').filter({ hasText: 'Message saved. Finish delivery on this device.' });
+  await savedRecovery.getByRole('button', { name: 'Retry delivery', exact: true }).waitFor();
+  await retained.getByRole('button', { name: 'Stop retrying; keep originals', exact: true }).click();
+  await savedRecovery.getByRole('button', { name: 'Stop retrying; keep originals', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Synthetic next message after recovery');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.locator('[data-account-messages]').getByText('Synthetic next message after recovery', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => calls.filter(call => call.path === '/messages').length), 1);
 });
 
 test('peer updates preserve a reading anchor and never detach an unchanged media row',async t=>{

@@ -29,7 +29,6 @@ import Observation
  @ObservationIgnored private var reloadRequest=UUID()
  var dirty:Bool {document != baseline}
  var isRemote:Bool {runtime?.location == "mac"}
- func canEdit(_ field:String)->Bool { !isRemote || runtime?.editableFields?.contains(field) == true }
  var pendingStatus:String? {
   guard let pendingUpdate else{return nil}
   switch pendingUpdate.status {

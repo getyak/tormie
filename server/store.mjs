@@ -75,6 +75,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS message_owner_time ON messages(user_id,conversation_id,created_at DESC,id DESC);
       CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,entity TEXT NOT NULL,id TEXT NOT NULL,operation TEXT NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS changes_owner ON changes(user_id,seq);
+      CREATE INDEX IF NOT EXISTS changes_notes_revision ON changes(user_id,seq) WHERE entity='record';
       CREATE INDEX IF NOT EXISTS changes_record_sequence ON changes(user_id,entity,id,seq);
       CREATE TABLE IF NOT EXISTS receipts(user_id TEXT,route TEXT,key TEXT,payload_hash TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(user_id,route,key));
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,conversation_id TEXT,kind TEXT NOT NULL,input TEXT NOT NULL,status TEXT NOT NULL,attempt INTEGER NOT NULL DEFAULT 0,lease TEXT,error TEXT,message_id TEXT,partial_text TEXT DEFAULT '',metrics TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
@@ -485,7 +486,9 @@ export class Store {
     let notesRevision;
     if (revisionEpoch) {
       if (if_revision !== undefined && !/^[a-f0-9]{64}$/u.test(if_revision)) fail(400, 'invalid_notes_revision', 'Use a confirmed Notes revision.');
-      const { seq } = this.db.prepare('SELECT max(seq) AS seq FROM changes WHERE user_id=?').get(user);
+      // Chat and run activity do not change Notes. Record events also cover
+      // derived voice-job state returned on the record, without a version edit.
+      const { seq } = this.db.prepare("SELECT max(seq) AS seq FROM changes WHERE user_id=? AND entity='record'").get(user);
       notesRevision = sha(json([revisionEpoch, user, seq, limit, q, match === 'keywords', responseScope]));
       if (!cursor && if_revision === notesRevision) return { unchanged: true, notes_revision: notesRevision, server_time: now(), ...responseScope };
     }
@@ -779,7 +782,22 @@ export class Store {
     this.event(user,'message',id,message);
     return {message,action:{type:emoji === null ? 'message.reaction.remove':'message.reaction.set',message_id:id,actor,emoji,updated_at:date}};
   }
-  insertMessage(user, input, role = 'user', reply = null, { includeInspectedRange = false } = {}) {
+  insertMessage(user, input, role = 'user', reply = null, options) {
+    const id = this.#insertMessage(user, input, role, reply, options);
+    return this.#publishMessage(user, id);
+  }
+  insertAssistantResult(user, input, bindRun, options) {
+    if (!this.db.isTransaction) throw new Error('An assistant result requires a run transaction.');
+    const id = this.#insertMessage(user, input, 'assistant', null, options);
+    bindRun(id);
+    return this.#publishMessage(user, id);
+  }
+  #publishMessage(user, id) {
+    const message = this.message(this.db.prepare('SELECT * FROM messages WHERE id=? AND user_id=?').get(id, user));
+    this.event(user, 'message', id, message);
+    return message;
+  }
+  #insertMessage(user, input, role, reply, { includeInspectedRange = false } = {}) {
     const text = input.text ?? ''; if (typeof text !== 'string' || Buffer.byteLength(text) > 256000 || (!text.trim() && !input.sources?.length)) fail(400, 'invalid_message', 'A message needs bounded text or a reference.');
     const conversation = this.conversation(user, input.conversation_id); const sources = this.validateSources(user, input.sources, { includeInspectedRange });
     const id = input.id ? validateID(input.id) : randomUUID(); const created_at = now();
@@ -790,7 +808,7 @@ export class Store {
     }
     if(reply)this.db.prepare('INSERT INTO message_replies(message_id,user_id,target_id,evidence) VALUES(?,?,?,?)').run(id,user,reply.target_id,json(reply.evidence));
     this.db.prepare('UPDATE conversations SET updated_at=? WHERE id=?').run(created_at, conversation.id);
-    const message = this.message(this.db.prepare('SELECT * FROM messages WHERE id=?').get(id)); this.event(user, 'message', id, message); return message;
+    return id;
   }
   createMessage(user, input, key) { return this.receipt(user, 'messages:create', key, input, () => this.insertMessage(user, input)); }
   listMessages(user, { conversation_id, limit = 60, cursor = null, around = null } = {}) {

@@ -336,11 +336,14 @@ export class RemoteAgentChat {
       sources=this.tools.finalSources(user,id);const grounding=this.tools.finalGrounding(user,id);frozen.note_grounding_receipt=grounding;
       if(!sources.length&&!grounding.external_results&&!grounding.metadata_results&&!grounding.setup_metadata&&!grounding.tool_errors&&!grounding.history_results&&grounding.state!=='conversation_only')reply=grounding.state==='empty'?"I couldn't find supporting notes for this question. Try another date or wording, or select a note.":'Select a note or enable note access in Agent Space so I can answer from your notes.';
     }
-    const message=this.store.insertMessage(user,{conversation_id:run.conversation_id,text:reply,sources,agent_id:row.agent_id,agent_name:frozen.agent_name||'Assistant'},'assistant');
-    this.store.db.prepare("UPDATE runs SET status='complete',message_id=?,partial_text=?,input=?,updated_at=? WHERE id=?").run(message.id,reply,JSON.stringify(frozen),this.stamp(),run.id);
-    this.runs.appendWorkspaceJournal(run,frozen,message,reply,sources);
-    if(frozen.workspace_journal_status)this.store.db.prepare('UPDATE runs SET input=? WHERE id=? AND user_id=?').run(JSON.stringify(frozen),run.id,user);
-    this.store.event(user,'message',message.id,this.store.message(this.store.db.prepare('SELECT * FROM messages WHERE id=?').get(message.id)));
+    this.store.insertAssistantResult(user, {
+      conversation_id: run.conversation_id, text: reply, sources, agent_id: row.agent_id, agent_name: frozen.agent_name || 'Assistant'
+    }, messageID => {
+      this.store.db.prepare("UPDATE runs SET status='complete',message_id=?,partial_text=?,input=?,updated_at=? WHERE id=?")
+        .run(messageID, reply, JSON.stringify(frozen), this.stamp(), run.id);
+      this.runs.appendWorkspaceJournal(run, frozen, messageID, reply, sources);
+      if (frozen.workspace_journal_status) this.store.db.prepare('UPDATE runs SET input=? WHERE id=? AND user_id=?').run(JSON.stringify(frozen), run.id, user);
+    });
    }else{
     this.tools?.closeTask(user,id);
     const status=confirmedStatus==='cancelled'?'cancelled':'failed';

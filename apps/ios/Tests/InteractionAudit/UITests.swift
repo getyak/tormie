@@ -654,6 +654,7 @@ import XCTest
     conversation()
     let draft = "SYNTHETIC ordinary chat draft"
     let chatInput = app.textFields["Message Tormie"]
+    tapAndWait(chatInput, for: app.keyboards.firstMatch)
     replaceChatDraft(chatInput, with: draft)
     browseChatHistory()
     records(requireFirstFixture: false)
@@ -833,9 +834,12 @@ import XCTest
     launch(dark: true, requireFirstFixture: false, maximumText: true, reduceTransparency: true)
     XCTAssertTrue(notes.isHittable && chat.isHittable)
     snapshot("notes-maximum-text-opaque-switch")
-    chat.tap()
+    tapAndWait(chat, for: composer)
     waitPage("Conversation", target: composer)
     XCTAssertTrue(notes.isHittable)
+    let voice = app.buttons["chat-voice"]
+    XCTAssertTrue(voice.isHittable)
+    XCTAssertGreaterThanOrEqual(voice.frame.width, 44)
     snapshot("chat-maximum-text-opaque-switch")
     notes.tap()
     waitPage("Records", target: viewport)

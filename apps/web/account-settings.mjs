@@ -221,7 +221,10 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
         try{
           const result=await call('/auth/account',{method:'DELETE',body:{confirmation:'DELETE'}},token);
           if(result.deleted!==true)throw new Error('Account deletion was not confirmed.');
-          status('Account deleted. All Tormie sessions and API tokens are revoked.');await onSignOut?.();
+          const notice = 'Account deleted. All Tormie sessions and API tokens are revoked.' +
+            (result.originals_cleanup_pending === true ? ' Original-file cleanup will retry automatically.' : '');
+          status(notice);
+          await onSignOut?.({accountDeleted:true,notice});
         }catch(error){if(valid(token))deleteError=error.message||'Account deletion was not confirmed. Try again.';throw error;}
       });
     });

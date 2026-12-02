@@ -9,11 +9,13 @@ test('an installed shell worker upgrades its manifest and retains the order modu
  const {createPreviewServer}=await import('../../scripts/serve.mjs');
  const preview=createPreviewServer();
  const worker=await readFile(new URL('../../apps/web/sw.js','file://'+__filename),'utf8');
+ const previousWorker=worker.replace(/^const CACHE=PREFIX\+'[^']+';$/m,"const CACHE=PREFIX+'synthetic-previous-manifest';");
+ assert.notEqual(previousWorker,worker,'The fixture needs a distinct previous worker cache');
  const manifest=JSON.parse(await readFile(new URL('../../apps/web/desktop-assets.json','file://'+__filename),'utf8'));
  let upgraded=false;
  const server=createServer((req,res)=>{
   if(req.url==='/worker-harness'){res.writeHead(200,{'content-type':'text/html'});res.end('<!doctype html><title>Synthetic worker upgrade</title>');return;}
-  if(req.url==='/sw.js'){res.writeHead(200,{'content-type':'text/javascript','cache-control':'no-store'});res.end(upgraded?worker:worker.replace('20261127-note-order','20261127-friendly-opening'));return;}
+  if(req.url==='/sw.js'){res.writeHead(200,{'content-type':'text/javascript','cache-control':'no-store'});res.end(upgraded?worker:previousWorker);return;}
   if(req.url==='/desktop-assets.json'){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(upgraded?manifest:manifest.filter(name=>name!=='record-order.mjs')));return;}
   preview.emit('request',req,res);
  });
@@ -25,8 +27,16 @@ test('an installed shell worker upgrades its manifest and retains the order modu
  await page.evaluate(async()=>{await navigator.serviceWorker.register('/sw.js',{scope:'/'});await navigator.serviceWorker.ready;});
  await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
  assert.equal(await page.evaluate(async()=>!!await caches.match('/record-order.mjs')),false);
- upgraded=true;await page.evaluate(async()=>{const controlling=new Promise(resolve=>navigator.serviceWorker.addEventListener('controllerchange',resolve,{once:true}));await (await navigator.serviceWorker.getRegistration()).update();await controlling;});
- await page.waitForFunction(async()=>!!await caches.match('/record-order.mjs'),null,{timeout:30000});
+ upgraded=true;await page.evaluate(async()=>{
+  const registration=await navigator.serviceWorker.getRegistration();
+  const controlling=new Promise((resolve,reject)=>{
+   const deadline=setTimeout(()=>reject(new Error('The updated worker did not take control')),15000);
+   navigator.serviceWorker.addEventListener('controllerchange',()=>{clearTimeout(deadline);resolve();},{once:true});
+  });
+  await Promise.all([registration.update(),controlling]);
+ });
+ await page.waitForFunction(async()=>!!await caches.match('/record-order.mjs')&&
+  !(await caches.keys()).some(key=>key.endsWith(':synthetic-previous-manifest')),null,{timeout:30000});
  await context.setOffline(true);
  const body=await page.evaluate(async()=>{const response=await fetch('/record-order.mjs');return {ok:response.ok,text:await response.text()};});
  assert.equal(body.ok,true);assert.match(body.text,/export function compareRecordOrder/);

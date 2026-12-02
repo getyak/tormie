@@ -1,6 +1,6 @@
-Tormie — First Chat
+Tormie — Notes and conversation continuity
 
-• With a new test account, open Chat and look for Tormie’s opening question. Try the example, write a thought, or open the voice recorder.
-• Save a short text note about an upcoming meeting. Tormie should offer one next step with a link to the saved original. You can view the original or choose Not now.
-• Tap Draft questions to request a reply. If asked, review the processing disclosure and return to Chat to tap Draft questions again. The reply should cite your note.
-• Relaunch after completing the guide. Verify that Records opens and your original is still there.
+• Save a short synthetic note. Switch between Notes and Chat, then return to the note and verify its text and reading position.
+• Search Notes and choose Ask Tormie. Verify that you can review your question before sending and that your regular chat draft is still present afterward.
+• Try Dark Mode and the largest accessibility text size. Check that Notes and Chat remain reachable and that the Chat input and microphone button are visible.
+• Save a synthetic note offline, reconnect, and relaunch. Verify that the original appears once and retains its exact text.
