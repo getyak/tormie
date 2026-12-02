@@ -207,12 +207,14 @@ function legacyEntry(item) {
   return { id: item.id, title: item.title, text: item.text, enabled: item.enabled, sources: item.sources || [], author: 'owner' };
 }
 
-function memoryEntries(content, before = [], metadata = [], namespace = MEMORY, newSources = []) {
+function memoryEntries(content, before, visible, metadata = [], namespace = MEMORY, newSources = []) {
   const entries = [];
   const matches = [...content.matchAll(ENTRY_HEADER)];
   const existing = new Map(before.map(item => [item.id, item]));
   const imported = new Map(metadata.map(item => [item.id, item]));
-  const rendered = new Set(renderMemory(before.filter(entry => entry.enabled)).included.map(entry => entry.id));
+  // A replacement can remove entries visible to the owner at this revision.
+  // Disabled, unavailable and over-limit entries were never in the draft.
+  const rendered = new Set(visible.map(entry => entry.id));
   function add(content, id = stableEntryID(namespace, content)) {
     const trimmed = content.trim();
     if (!trimmed) return;
@@ -582,7 +584,9 @@ export class AgentWorkspace {
       }
       let entries = null;
       if (path === MEMORY) {
-        entries = op === 'delete' ? [] : memoryEntries(content, before?.entries, imported.memory, `${user}:${agent}:${path}`, proposalSources);
+        const visible = before ? this.display(user, before).included : [];
+        entries = op === 'delete' ? [] : memoryEntries(content, before?.entries || [], visible, imported.memory,
+          `${user}:${agent}:${path}`, proposalSources);
         const known = new Set(entries.map(item => item.id));
         for (const item of imported.memory || []) {
           if (known.has(item.id) || !item.overflow || entries.length >= 32) continue;

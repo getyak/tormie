@@ -84,6 +84,56 @@ function events(content, stop) {
     { headers: { 'content-type': 'text/event-stream' } });
 }
 
+test('saved Soul and Memory reach consecutive DSH chat turns from the same workspace', { skip: !ready }, async t => {
+  const bodies = [];
+  const { app, user, request } = await fixture(t, async (_url, { body }) => {
+    bodies.push(JSON.parse(body));
+    return events({ type: 'text', text: 'Synthetic delivery confirmed.' }, 'end_turn');
+  });
+  const path = '/agents/tormie/workspace';
+  const conversation_id = app.agents.sharedConversation(user).id;
+  for (const version of ['FIRST', 'SECOND']) {
+    const { workspace } = await request(path);
+    const documents = {
+      'SOUL.md': 'SYNTHETIC_SOUL_' + version,
+      'MEMORY.md': '## Synthetic memory\n\nSYNTHETIC_MEMORY_' + version
+    };
+    const saved = await request(path, {
+      expected_revision: workspace.revision,
+      changes: Object.entries(documents).map(([path, content]) => ({
+        op: 'replace', path, content,
+        base_hash: workspace.files.find(file => file.path === path).hash
+      }))
+    }, 'PATCH');
+    assert.equal(saved.status, 200, JSON.stringify(saved.error));
+    const sent = await request('/messages', { text: 'Check my workspace context.', conversation_id });
+    assert.equal(sent.status, 201, JSON.stringify(sent.error));
+    let run;
+    const deadline = Date.now() + 25_000;
+    while (Date.now() < deadline) {
+      ({ run } = await request('/runs/' + sent.run.id));
+      if (['complete', 'failed'].includes(run?.status)) break;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.equal(run?.status, 'complete', JSON.stringify(run?.error));
+    assert.equal(run.metrics.execution_engine, 'dsh');
+    assert.equal(run.workspace_manifest.revision, saved.workspace.revision);
+    const body = bodies.at(-1);
+    const system = JSON.stringify(body.system);
+    const inputs = JSON.stringify(body.messages);
+    assert.ok(system.includes('SYNTHETIC_SOUL_' + version), 'Soul reaches the system instructions');
+    assert.ok(inputs.includes('SYNTHETIC_MEMORY_' + version), 'Memory reaches the quoted context data');
+    assert.doesNotMatch(system, /SYNTHETIC_MEMORY_/);
+    if (version === 'SECOND') assert.doesNotMatch(JSON.stringify(body), /SYNTHETIC_(SOUL|MEMORY)_FIRST/);
+    for (const file of Object.keys(documents)) {
+      const admitted = run.workspace_manifest.files.find(entry => entry.path === file);
+      assert.equal(admitted.status, 'included');
+      assert.equal(admitted.hash, saved.workspace.files.find(entry => entry.path === file).hash);
+    }
+  }
+  assert.equal(bodies.length, 2);
+});
+
 test('PRODUCT-23 DSH sends the exact opt-in same-day evidence on its first model request', {skip:!ready}, async t=>{
  let note;
  const bodies=[];

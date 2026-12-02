@@ -28,7 +28,6 @@ struct LiveRecordRow: View {
   var client: ServiceClient? = nil
   var identity: WorkspaceIdentity? = nil
   var isActive = true
-  var usesDayHeading = false
   var onReference: () -> Void
   var onOpen: () -> Void
   var onEdit: () -> Void = {}
@@ -80,17 +79,12 @@ struct LiveRecordRow: View {
     default: "paperclip"
     }
   }
-  private func timestamp(_ date: Date) -> String {
-    guard usesDayHeading else { return RecordTimestamp.cardLabel(date, timeZone: timeZone) }
-    return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale,
-      calendar: calendar, timeZone: timeZone))
-  }
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 8) {
         VStack(alignment: .leading, spacing: 4) {
           if let date = item.capturedDate {
-            Text(timestamp(date))
+            Text(RecordTimestamp.cardLabel(date, timeZone: timeZone))
               .monospacedDigit().fixedSize(horizontal: false, vertical: true)
               .accessibilityLabel(Text(date, format: Date.FormatStyle(date: .long, time: .shortened, locale: locale,
                 calendar: calendar, timeZone: timeZone)))
@@ -190,7 +184,7 @@ struct LiveRecordRow: View {
       VStack(alignment: .leading, spacing: 4) {
         Text(record.meta?.transcript?.edited == true ? "Corrected from audio" : "From audio").font(.caption).foregroundStyle(.secondary)
         Text(showsFullText || expanded ? recognized : item.attachedTranscriptPreview?.text ?? recognized)
-          .font(.body).lineSpacing(lineSpacing).textSelection(.enabled)
+          .font(showsFullText ? .body : .subheadline).lineSpacing(lineSpacing).textSelection(.enabled)
           .fixedSize(horizontal: false, vertical: true)
       }.padding(.bottom, 4)
     }
@@ -206,7 +200,8 @@ struct LiveRecordRow: View {
       catalog: record.tags ?? [], onTag: { tag in
         tagActivatedAt = ProcessInfo.processInfo.systemUptime
         selectTag(tag)
-      }, collapsedPreview: !expanded, onOverflow: item.preview.hasOmittedText ? nil : { overflows = $0 })
+      }, collapsedPreview: !expanded, onOverflow: item.preview.hasOmittedText ? nil : { overflows = $0 },
+        proseFont: .subheadline)
       .frame(maxWidth: .infinity, alignment: .leading)
       // Only reading text waits for double-tap recognition. Sibling buttons,
       // menus and image previews retain their own native press/tap handling.

@@ -18,14 +18,16 @@ struct AgentMarkdownWorkspaceView: View {
   @State private var exportType: UTType = .folder
   @State private var restoreRevision = ""
   private let remote: Bool
+  private let safeMemoryFileEdits: Bool
   private let prompt: String
   private let soul: String
   private let runners: [String: String]
 
-  init(client: ServiceClient, agentID: String, remote: Bool, prompt: String, soul: String,
+  init(client: ServiceClient, agentID: String, remote: Bool, safeMemoryFileEdits: Bool, prompt: String, soul: String,
     runners: [String: String], isCurrent: @escaping @MainActor () -> Bool) {
     _model = State(initialValue: .init(client: client, agentID: agentID, isCurrent: isCurrent))
     self.remote = remote
+    self.safeMemoryFileEdits = safeMemoryFileEdits
     self.prompt = prompt
     self.soul = soul
     self.runners = runners
@@ -68,7 +70,9 @@ struct AgentMarkdownWorkspaceView: View {
     .task { if model.workspace == nil { await model.load() } }
     .sheet(item: $sheet) { target in
       switch target {
-      case .editor: MarkdownFileEditor(model: model)
+      case .editor:
+        MarkdownFileEditor(model: model,
+          allowsEditing: model.draft?.path != AgentOverviewDocument.memory.rawValue || safeMemoryFileEdits)
       case .proposal(let proposal): MarkdownProposalReview(model: model, proposal: proposal)
       case .grant: MarkdownGrantEditor(model: model)
       case .settings: MarkdownSettingsEditor(model: model, remote: remote)
@@ -190,14 +194,48 @@ struct AgentMarkdownWorkspaceView: View {
   }
 }
 
+struct AgentOverviewDocumentEditor: View {
+  @State private var model: MarkdownWorkspaceModel
+  let document: AgentOverviewDocument
+  let allowsEditing: Bool
+  let memoryFallback: AgentMemoryList?
+  let didSave: @MainActor () async -> Void
+
+  init(client: ServiceClient, agentID: String, document: AgentOverviewDocument,
+    allowsEditing: Bool, memoryFallback: AgentMemoryList?,
+    isCurrent: @escaping @MainActor () -> Bool, didSave: @escaping @MainActor () async -> Void) {
+    _model = State(initialValue: .init(client: client, agentID: agentID, isCurrent: isCurrent))
+    self.document = document
+    self.allowsEditing = allowsEditing
+    self.memoryFallback = memoryFallback
+    self.didSave = didSave
+  }
+
+  var body: some View {
+    MarkdownFileEditor(model: model, document: document, allowsEditing: allowsEditing,
+      memoryFallback: memoryFallback, didSave: didSave)
+      .task { await model.load(opening: document) }
+  }
+}
+
 private struct MarkdownFileEditor: View {
   @Bindable var model: MarkdownWorkspaceModel
+  var document: AgentOverviewDocument? = nil
+  var allowsEditing = true
+  var memoryFallback: AgentMemoryList? = nil
+  var didSave: (@MainActor () async -> Void)? = nil
   @Environment(\.dismiss) private var dismiss
   @State private var removing = false
   var body: some View {
     NavigationStack {
       Form {
         if let draft = model.draft {
+          if let document {
+            Section {
+              LabeledContent(document.rawValue, value: "v\(draft.revision)")
+              Text(document.contextDescription).font(.footnote).foregroundStyle(.secondary)
+            }
+          }
           if let conflict = draft.conflict {
             Section("The saved file changed") {
               LabeledContent("Original draft base") { Text(draft.original).textSelection(.enabled) }
@@ -207,27 +245,64 @@ private struct MarkdownFileEditor: View {
             }
           }
           Section("Markdown") {
-            TextEditor(text: Binding(get: { model.draft?.text ?? "" }, set: { model.draft?.text = $0 }))
-              .font(.system(.body, design: .monospaced)).frame(minHeight: 220)
-              .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel("Markdown")
+            if allowsEditing {
+              TextEditor(text: Binding(get: { model.draft?.text ?? "" }, set: { model.draft?.text = $0 }))
+                .font(.system(.body, design: .monospaced)).frame(minHeight: 220)
+                .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel("Markdown")
+                .accessibilityIdentifier(document == nil ? "workspace-file-editor" : "agent-workspace-document-editor")
+                .disabled(model.busy)
+            } else {
+              Text(draft.text.isEmpty ? "No eligible memories." : draft.text).textSelection(.enabled)
+                .accessibilityIdentifier("agent-workspace-document-preview")
+            }
           }
-          if draft.hash != nil { Button(markdownRoots.contains(draft.path) ? "Reset file" : "Remove file", role: .destructive) { removing = true }.disabled(draft.conflict != nil || model.busy) }
+          if !allowsEditing {
+            if let memoryFallback {
+              NavigationLink("Edit curated memories") {
+                memoryFallback.onDisappear { Task { await model.load(opening: .memory) } }
+              }.accessibilityIdentifier("agent-workspace-curated-memory")
+            } else {
+              Text("This service needs an update to safely edit the Memory file.").foregroundStyle(.secondary)
+            }
+          }
+          if allowsEditing, draft.hash != nil, document != .memory {
+            Button(markdownRoots.contains(draft.path) ? "Reset file" : "Remove file", role: .destructive) { removing = true }
+              .disabled(draft.conflict != nil || model.busy)
+          }
+        } else if let document {
+          if model.enrollmentRequired {
+            Text("Enroll this Mac Agent in Markdown workspace to edit its files.").foregroundStyle(.secondary)
+          } else if model.busy || model.error == nil {
+            ProgressView("Opening \(document.rawValue)…")
+          } else {
+            Button("Try again") { Task { await model.load(opening: document) } }
+          }
         }
         if let error = model.error { Text(error).foregroundStyle(.secondary) }
       }
-      .navigationTitle(model.draft?.path ?? "Edit file").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(document?.title ?? model.draft?.path ?? "Edit file").navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(model.busy) }
+        ToolbarItem(placement: .cancellationAction) { Button(document == nil ? "Close" : "Cancel") { dismiss() }.disabled(model.busy) }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Save") { Task { await model.save(); if model.draft == nil { dismiss() } } }
-            .disabled(model.busy || model.draft?.conflict != nil)
+          if allowsEditing {
+            Button("Save") { Task { await save() } }
+              .disabled(model.busy || model.draft == nil || model.draft?.conflict != nil)
+              .accessibilityIdentifier(document == nil ? "workspace-file-save" : "agent-workspace-document-save")
+          }
         }
       }
       .confirmationDialog("Apply a new revision to this file?", isPresented: $removing, titleVisibility: .visible) {
-        Button("Apply", role: .destructive) { Task { await model.save(remove: true); if model.draft == nil { dismiss() } } }
+        Button("Apply", role: .destructive) { Task { await save(remove: true) } }
       }
     }
     .interactiveDismissDisabled(model.busy)
+  }
+
+  private func save(remove: Bool = false) async {
+    await model.save(remove: remove, refreshLists: document == nil)
+    guard model.draft == nil else { return }
+    dismiss()
+    await didSave?()
   }
 }
 

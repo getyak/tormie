@@ -4,6 +4,28 @@ import UniformTypeIdentifiers
 let markdownRoots = ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md", "MEMORY.md", "HEARTBEAT.md", "BOOTSTRAP.md"]
 let markdownDirectories = ["memory/", "skills/", "tools/", "blogs/"]
 
+enum AgentOverviewDocument: String, Identifiable {
+  case soul = "SOUL.md"
+  case memory = "MEMORY.md"
+  case instructions = "AGENTS.md"
+
+  var id: String { rawValue }
+  var title: String {
+    switch self {
+    case .soul: "Soul"
+    case .memory: "Memory"
+    case .instructions: "Instructions"
+    }
+  }
+  var contextDescription: String {
+    switch self {
+    case .soul: "The saved character and boundaries guide new regular chat turns. Focused discussions keep their reviewed instructions."
+    case .memory: "New regular chat turns can use eligible saved memories as reference data. Keep entry markers to preserve links to originals."
+    case .instructions: "Saved guidance applies to new regular chat turns. Focused discussions keep their reviewed instructions."
+    }
+  }
+}
+
 struct MarkdownWorkspace: Decodable, Sendable {
   struct Settings: Decodable, Sendable {
     let timezone: String?
@@ -246,7 +268,18 @@ struct MarkdownArchive: Codable, Sendable, FileDocument {
     if let grantsResultValue { grants = grantsResultValue.grants } else { failedLists.append("external access") }
     if let heartbeatResultValue { heartbeat = heartbeatResultValue.tasks } else { failedLists.append("heartbeat") }
   }
-  func load() async { await run { try await fetch(); if workspace != nil { await reloadLists() } } }
+  func load(opening document: AgentOverviewDocument? = nil) async {
+    await run {
+      try await fetch()
+      if let document {
+        if let workspace {
+          guard workspace.file(document.rawValue) != nil else { throw WorkspaceError.invalidResponse }
+          open(document.rawValue)
+        }
+      }
+      else if workspace != nil { await reloadLists() }
+    }
+  }
   func enroll(prompt: String, soul: String) async {
     await run {
       let response: MarkdownRevisionResponse = try await send("/enroll", method: "POST", body: encoded([
@@ -290,7 +323,7 @@ struct MarkdownArchive: Codable, Sendable, FileDocument {
     self.draft = draft
     error = nil
   }
-  func save(remove: Bool = false) async {
+  func save(remove: Bool = false, refreshLists: Bool = true) async {
     guard let draft else { return }
     await run {
       var change: [String: Any] = ["op": remove ? "delete" : draft.hash == nil ? "create" : "replace", "path": draft.path]
@@ -303,7 +336,7 @@ struct MarkdownArchive: Codable, Sendable, FileDocument {
         workspace = response.workspace
         self.draft = nil
         status = remove ? "File removed." : "File saved."
-        await reloadLists()
+        if refreshLists { await reloadLists() }
       } catch let conflict as ServiceRequestError where conflict.status == 409 {
         try await fetch()
         self.draft?.conflict = workspace?.file(draft.path)?.content ?? "File removed."

@@ -129,6 +129,31 @@ test('Memory rendering respects the 200-line cap and recalled sources stay live-
   assert.doesNotMatch(file(workspace.export(user, 'tormie'), 'workspace.manifest.json').content, /Source-linked synthetic personal detail/);
 });
 
+test('editing the visible Memory file retains an entry hidden by an unavailable original', t => {
+  const { store, agents, user, workspace } = fixture(t);
+  const original = store.createRecord(user, { text: 'Synthetic original' }, 'memory-original');
+  const entry = { id: randomUUID(), title: 'Linked', enabled: true, text: 'Synthetic linked memory',
+    sources: [{ record_id: original.id, version: original.version }] };
+  const legacy = agents.readSpace(user);
+  agents.writeSpace(user, { ...legacy, expected_version: legacy.version, memory: [entry] }, 'memory-with-source');
+  const initial = workspace.snapshot(user, 'tormie');
+  assert.match(file(initial, 'MEMORY.md').content, /Synthetic linked memory/);
+  const trashed = store.deleteRecord(user, original.id, {}, 'hide-memory-original');
+  const visible = workspace.snapshot(user, 'tormie');
+  assert.equal(file(visible, 'MEMORY.md').content, '');
+  const saved = save(workspace, user, visible, [replacement(visible, 'MEMORY.md', '## New\n\nSynthetic standalone memory')]);
+  assert.doesNotMatch(file(saved, 'MEMORY.md').content, /Synthetic linked memory/);
+  const kept = agents.readSpace(user).memory.find(item => item.id === entry.id);
+  assert.equal(kept?.text, entry.text);
+  assert.equal(kept.sources[0].record_id, original.id);
+  assert.match(workspace.context(user, 'tormie').data, /Synthetic standalone memory/);
+  assert.doesNotMatch(workspace.context(user, 'tormie').data, /Synthetic linked memory/);
+  store.restoreRecord(user, original.id, { expected_deleted_at: trashed.deleted_at }, 'restore-memory-original');
+  const restored = workspace.context(user, 'tormie');
+  assert.match(restored.data, /Synthetic linked memory/);
+  assert.equal(restored.manifest.source_refs[0].record_id, original.id);
+});
+
 test('bootstrap completes once without consuming or regenerating its document', t => {
   const { store, user, workspace } = fixture(t);
   const newUser = store.createUser('new-workspace@example.invalid', 'synthetic-password').id;
