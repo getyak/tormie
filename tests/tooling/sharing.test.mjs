@@ -88,6 +88,24 @@ test('Chinese punctuation wraps with its sentence and exact originals survive pa
   assert.ok(lines.every(line => Array.from(line.text).length <= 10));
 });
 
+test('mixed Chinese and Latin share text wraps at the last fitting boundary', () => {
+  const text = '今天和朋友沿着海岸散步， ego 随后被风吹散，大家继续沿着海岸往前走。\r\n\r\n把地图交给Alex再往前走。';
+  const measure = value => Array.from(value).reduce((width, char) => width + (/^[\p{ASCII}]$/u.test(char) ? 1 : 2), 0);
+  const lines = module.wrapText(text, 28, measure);
+  assert.equal(lines[0].text, '今天和朋友沿着海岸散步， ego');
+  assert.ok(lines.every(line => measure(line.text) <= 28));
+  assert.equal(lines.filter(line => !line.text).length, 1);
+  assert.equal(lines.map(line => line.raw).join(''), text);
+
+  const mixed = module.wrapText('今天出去散步Alex随后跟上我们。', 15, measure);
+  assert.equal(mixed[0].text, '今天出去散步');
+  assert.match(mixed[1].text, /^Alex/u);
+
+  const tail = module.wrapText('今天出去Alex找到。', 12, measure);
+  assert.deepEqual(tail.map(line => line.text), ['今天出去', 'Alex找到。']);
+  assert.ok(tail.every(line => measure(line.text) <= 12));
+});
+
 test('note cards keep a numbered item with its body and preserve the original text', () => {
   const text = '1.查看地图\r\n2. 记录天气\r\n3.\r\n   沿着山间的小路步行看到很多不同颜色的花和树\r\n\r\n4.';
   const document = module.noteDocument(text);
