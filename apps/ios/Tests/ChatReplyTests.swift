@@ -90,13 +90,28 @@ extension WorkspaceDisk {
     let blocked = Task.detached { await disk.holdReplyActivation(ready: ready.continuation, release: release) }
     var iterator = ready.stream.makeAsyncIterator(); _ = await iterator.next()
     let session = store.session!
+    let epoch = store.connectionOwnerEpoch
+    store.processingPrivacy = ProcessingPrivacy(userId: owner.userID, aiProcessing: true, voiceTranscription: true,
+      disclosure: .init(version: "synthetic", ai: .init(provider: "Synthetic", description: "Synthetic"),
+        voice: .init(provider: "Synthetic", description: "Synthetic"), terms: "Synthetic",
+        policyUrl: "https://synthetic.example.test/privacy"))
+    check(store.aiProcessingAllowed && store.voiceProcessingAllowed, "The outgoing session has a verified processing decision")
+    store.requestedProcessingPrivacy = true
+    store.requestedConnectionSetup = true
     let activating = Task { try await store.activate(session) }
     while store.client != nil { await Task.yield() }
     let beforeActivation = store.messageDraft, activationRevision = store.replySelectionRevision
     check(!store.prepareReply(messageID: attached.id, owner: owner)
       && store.messageDraft == beforeActivation && store.replySelectionRevision == activationRevision,
       "An in-progress activation cannot reuse a still-visible cached Reply owner")
+    check(store.connectionOwnerEpoch == nil && !store.aiProcessingAllowed && !store.voiceProcessingAllowed,
+      "Retiring a session immediately removes its processing authority")
     release.signal(); await blocked.value; try await activating.value
+    check(store.connectionOwnerEpoch != nil && store.connectionOwnerEpoch != epoch
+      && !store.aiProcessingAllowed && !store.voiceProcessingAllowed,
+      "A later activation of the same account awaits a fresh processing decision")
+    check(!store.requestedProcessingPrivacy && !store.requestedConnectionSetup,
+      "A later activation does not reopen prompts from the retired session")
     print("\(checks) chat Reply checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }

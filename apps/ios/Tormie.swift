@@ -36,7 +36,7 @@ struct MemorySnapshot:Codable {
  var carry="The photography book"
 }
 enum Route:Hashable {case record(String),memory}
-enum Modal:String,Identifiable {case composer,chat,about,sources,profile,functions,memory,edit,original,search;var id:String{rawValue}}
+enum Modal:String,Identifiable {case composer,about,sources,profile,functions,memory,edit,original,search;var id:String{rawValue}}
 enum InputMode {case voice,text}
 
 struct ImportedMovie:Transferable {
@@ -189,7 +189,6 @@ extension TormieModel {
 }
 
 @MainActor @Observable final class TormieModel {
- var tab=0
  var page=0
  var profile=AgentProfile()
  var profileTab=0
@@ -239,11 +238,8 @@ extension TormieModel {
  var expandedTranscript:Set<String>=[]
  var memorySourcesExpanded=false
  var homeTarget=""
- var detailTarget=""
  var memoryTarget=""
- var chatScope="All records"
  var chatDraft=""
- var chatAnswered=false
  var records:[Record]=[]
  var memory=MemorySnapshot()
  var previewReply=""
@@ -315,7 +311,7 @@ extension TormieModel {
    if !demo{UserDefaults.standard.set(replies,forKey:"tormie.prototype.record-replies")}
   }
  }
- func chat(_ scope:String){palette=false;chatScope=scope;modal=nil;chatScrollTarget="bottom";jumpToConversation()}
+ func openConversation(){palette=false;modal=nil;chatScrollTarget="bottom";jumpToConversation()}
 
  func homeBrief(_ id:String)->String {
   switch id {
@@ -344,8 +340,6 @@ extension TormieModel {
   }
   return ids.compactMap{id in records.first{$0.id==id}}.filter{profile.enabled("files") || $0.kind != .file}
  }
- func chatFor(_ id:String){activeContextID=id;let r=entry(id);chat("This record · "+r.time)}
- func openCorner(){if let id=activeContextID{chatFor(id)}else{chat(tab==0 ? "Today's records":"Recent Memory")}}
  func importFile(_ url:URL){
   let access=url.startAccessingSecurityScopedResource();defer{if access {url.stopAccessingSecurityScopedResource()}}
   do {let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask).first!;let out=folder.appendingPathComponent(UUID().uuidString+"-"+url.lastPathComponent);try FileManager.default.copyItem(at:url,to:out)
@@ -436,7 +430,6 @@ struct TormieRoot:View {
    case .edit:EditNoteView(model:model)
    case .original:NoteOriginalView(model:model,id:model.inspectingID ?? "window",citedSnapshot:model.inspectingSnapshot)
    case .search:NoteSearchView(model:model)
-   case .chat:ConversationRoom(model:model).safeAreaInset(edge:.bottom){ConversationComposer(model:model)}
    case .sources:TormieSources(model:model)
    case .about:Text("Tormie is a companion for your records.\n\nThis is a local interaction prototype with synthetic examples. Replies and Skills use rules. Settings and conversations are saved locally. No AI service, sync or microphone is connected.").font(prototypeFont(16)).lineSpacing(6).padding(28).presentationDetents([.medium])
   }
@@ -623,33 +616,6 @@ struct CaptureComposer:View {
  }.padding(.horizontal,25).padding(.top,32).padding(.bottom,25).presentationDetents(model.inputMode == .voice ? [.height(370)]:[.height(385),.large]).presentationDragIndicator(.visible).task{if model.inputMode == .text && !model.demo{focused=true}}.onChange(of:model.inputMode){_,mode in focused = mode == .text}}
 }
 
-struct RecordDetail:View {
- @Bindable var model:TormieModel;let id:String
- @State private var player:AVPlayer?
- @State private var continueDraft=""
- var record:Record{model.entry(id)}
- var body:some View {ScrollViewReader{proxy in ScrollView{VStack(alignment:.leading,spacing:24){
-  HStack{Text(record.date+" · "+record.time);Spacer();Button{model.modal = .about}label:{Image(systemName:"info.circle")}.buttonStyle(.plain)}.font(.system(size:11)).foregroundStyle(.secondary)
-  if record.kind == .video {VideoPlayer(player:player).frame(height:235).clipShape(RoundedRectangle(cornerRadius:24))}
-  if record.kind == .photo {Photo(data:record.poster).frame(height:235).clipShape(RoundedRectangle(cornerRadius:24))}
-  if record.kind == .voice {HStack(spacing:14){Image(systemName:"play.fill").foregroundStyle(clay);Wave();Spacer();Text(clock(record.duration ?? 18)).font(.system(size:12)).foregroundStyle(.secondary)}.padding(.vertical,12)}
-  if record.kind == .file {Label(record.filename,systemImage:"doc.text").font(.system(size:20,weight:.medium))}
-  if !record.words.isEmpty {Text(record.words).font(prototypeFont(record.kind == .video ? 21:20)).tracking(-0.4).lineSpacing(7).textSelection(.enabled)}
-  Divider().padding(.vertical,2)
-  VStack(alignment:.leading,spacing:15){
-   HStack(spacing:9){TormieMark();Text("Tormie").font(.system(size:13,weight:.semibold));if model.observing.contains(id){ProgressView().controlSize(.mini)};Spacer()}
-   if let reply=model.replies[id] {Text(reply).font(prototypeFont(15)).lineSpacing(6).transition(.opacity);NavigationLink(value:Route.memory){HStack{Text("View this Memory").font(.system(size:13,weight:.medium));Spacer();Image(systemName:"arrow.up.right").font(.system(size:12))}.foregroundStyle(moss).padding(.vertical,12)}.buttonStyle(.plain)}
-   else {Text("Reading this record…").font(.system(size:14)).foregroundStyle(.secondary)}
-  }.id("mori")
- }.padding(.horizontal,24).padding(.top,15).padding(.bottom,30)}.scrollIndicators(.hidden).background(paper).onChange(of:model.detailTarget){_,target in withAnimation(.smooth(duration:0.9)){proxy.scrollTo(target,anchor:.center)}}}
- .navigationBarTitleDisplayMode(.inline)
- .toolbar{ToolbarItem(placement:.principal){Text("Original record").font(.system(size:13,weight:.medium))};ToolbarItem(placement:.topBarTrailing){Button{model.chat("This record")}label:{Image(systemName:"sparkle")}}}
- .safeAreaInset(edge:.bottom){HStack(spacing:12){TormieMark(size:25);TextField("Continue with Tormie",text:$continueDraft).font(.system(size:15));Button{model.chatDraft=continueDraft;model.chatScope="This record";model.chatAnswered=true;model.modal = .chat}label:{Image(systemName:"arrow.up").font(.system(size:17,weight:.semibold))}.buttonStyle(.plain)}.padding(.horizontal,18).frame(height:53).glassEffect(.regular.interactive(),in:.capsule).padding(.horizontal,22).padding(.bottom,9)}
- .task{model.observe(id);if record.kind == .video,let url=record.url{player=AVPlayer(url:url);player?.isMuted=true;player?.play()}}
- .onDisappear{player?.pause()}
- }
-}
-
 struct MemoryIndex:View {
  @Bindable var model:TormieModel
  var body:some View {ScrollView{VStack(alignment:.leading,spacing:11){
@@ -675,33 +641,11 @@ struct CompiledMemory:View {
   Button{withAnimation(.spring(response:0.4,dampingFraction:0.9)){model.memorySourcesExpanded.toggle()}}label:{HStack{Text("\(model.sources.count) original records").font(.system(size:14,weight:.medium));Spacer();Image(systemName:model.memorySourcesExpanded ? "chevron.up":"chevron.down").font(.system(size:12))}.padding(.vertical,12)}.buttonStyle(.plain).id("sources")
   if model.memorySourcesExpanded {VStack(alignment:.leading,spacing:22){ForEach(model.sources){r in NavigationLink(value:Route.record(r.id)){HStack(alignment:.top,spacing:13){Image(systemName:r.kind == .video ? "play.rectangle":r.kind == .voice ? "waveform":r.kind == .file ? "doc.text":"photo").font(.system(size:18)).foregroundStyle(moss).frame(width:25);VStack(alignment:.leading,spacing:6){Text(r.words.isEmpty ? r.filename:r.words).font(.system(size:14)).lineSpacing(4).lineLimit(2);Text(r.date+" · "+r.time).font(.system(size:10)).foregroundStyle(.secondary)};Spacer();Image(systemName:"arrow.up.right").font(.system(size:11)).foregroundStyle(.secondary)}}.buttonStyle(.plain)}}.transition(.opacity)}
  }.padding(.horizontal,25).padding(.bottom,35)}.scrollIndicators(.hidden).background(paper).onChange(of:model.memoryTarget){_,target in withAnimation(.smooth(duration:0.8)){proxy.scrollTo(target,anchor:.top)}}}
- .navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.principal){Text("Memory").font(.system(size:13,weight:.semibold))};ToolbarItem(placement:.topBarTrailing){Button{model.chat("This Memory")}label:{Image(systemName:"sparkle")}}}
+ .navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.principal){Text("Memory").font(.system(size:13,weight:.semibold))};ToolbarItem(placement:.topBarTrailing){Button{model.openConversation()}label:{Image(systemName:"sparkle")}}}
  }
  func fact(_ key:String,_ value:String)->some View {VStack(alignment:.leading,spacing:5){Text(key).font(.system(size:10,weight:.medium)).foregroundStyle(.secondary);Text(value).font(.system(size:17,weight:.medium))}}
 }
 
-struct TormieChat:View {
- @Bindable var model:TormieModel
- var context:Record?{model.activeContextID.map{model.entry($0)}}
- var body:some View {
-  VStack(alignment:.leading,spacing:21){
-   HStack(spacing:10){TormieMark(size:34);VStack(alignment:.leading,spacing:4){Text("Tormie").font(.system(size:19,weight:.semibold));Menu{Button("All of today's records"){model.activeContextID=nil;model.chatScope="Today's records"}}label:{HStack(spacing:5){Text(model.chatScope);Image(systemName:"chevron.down").font(.system(size:8))}.font(prototypeFont(10.5)).foregroundStyle(.secondary)}};Spacer();Button{model.modal=nil}label:{Image(systemName:"xmark").font(.system(size:13)).frame(width:32,height:32).glassEffect(.regular,in:.circle)}.buttonStyle(.plain)}
-   ScrollView {VStack(alignment:.leading,spacing:21){
-    if let r=context {Text(r.words).font(prototypeFont(14)).foregroundStyle(Color(white:0.43)).lineSpacing(4).lineLimit(3).frame(maxWidth:.infinity,alignment:.leading).padding(13).background(cardPaper,in:RoundedRectangle(cornerRadius:12))}
-    if model.chatAnswered {
-     Text(model.chatDraft).font(prototypeFont(14)).foregroundStyle(.secondary)
-     Text(context.map{model.homeFull($0.id)} ?? "The bookshop, Alex and the photography book connect these records. The date follows your later words, next Monday. Friday remains in the original record.").font(prototypeFont(17)).lineSpacing(7)
-     Button{model.modal=nil;Task{try? await Task.sleep(for:.milliseconds(450));model.path=[.memory]}}label:{HStack{Text("Back to this Memory").font(prototypeFont(13));Spacer();Image(systemName:"arrow.up.right").font(.system(size:12))}.padding(14).background(cardPaper,in:RoundedRectangle(cornerRadius:12))}.buttonStyle(.plain)
-    }else{
-     Text(context.map{model.homeBrief($0.id)} ?? "The bookshop and photography book appear again in today's records.").font(prototypeFont(18)).lineSpacing(6)
-     VStack(alignment:.leading,spacing:1){suggestion(context == nil ? "How are these records connected?":"How does this connect to earlier records?");suggestion("What is this Memory based on?")}
-    }
-   }.frame(maxWidth:.infinity,alignment:.leading)}.scrollIndicators(.hidden)
-   HStack{TextField("Talk with Tormie",text:$model.chatDraft).font(prototypeFont(15));Button{model.chatAnswered=true}label:{Image(systemName:"arrow.up").font(.system(size:17,weight:.semibold)).frame(width:30,height:36)}.buttonStyle(.plain)}.padding(.horizontal,16).frame(height:50).glassEffect(.regular.interactive(),in:.capsule)
-  }.foregroundStyle(sourceInk).padding(.horizontal,22).padding(.top,30).padding(.bottom,19).presentationDetents(model.chatAnswered ? [.large]:[.height(450),.large]).presentationDragIndicator(.visible)
- }
- func suggestion(_ title:String)->some View {Button{model.chatDraft=title;withAnimation(.easeInOut(duration:0.3)){model.chatAnswered=true}}label:{HStack{Text(title).font(prototypeFont(13));Spacer();Image(systemName:"arrow.up.left").font(.system(size:11))}.padding(.vertical,14)}.buttonStyle(.plain)}
-}
 struct TormieSources:View {
  @Bindable var model:TormieModel
  var body:some View {VStack(alignment:.leading,spacing:20){HStack{TormieMark(size:27);Text("Sources for this reply").font(prototypeFont(17,medium:true));Spacer();Button{model.modal=nil}label:{Image(systemName:"xmark").font(.system(size:13)).frame(width:30,height:30).glassEffect(.regular,in:.circle)}.buttonStyle(.plain)}
