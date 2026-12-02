@@ -26,3 +26,138 @@
 .mac-update-copy small { font-size: 11px; color: #546955; }
 .shell[data-sidebar-state="rail"] .mac-update-button { justify-content: center; padding-inline: 0; }
 .shell[data-sidebar-state="rail"] .mac-update-copy { display: none; }
+
+
+/* The AppKit toolbar owns the leading sidebar control after the bridge confirms it. */
+html.native[data-native-workspace-toolbar] #app.common-desktop-root > .desktop-app-titlebar { display: none; }
+html.native #app.common-desktop-root {
+  --writing-size: 16px;
+  --writing-leading: 1.7;
+}
+html.native #app.common-desktop-root .shell.quick-note .records-pane { padding: 10px 14px 12px; }
+html.native #app.common-desktop-root .shell.quick-note .capture-dock {
+  flex: 1;
+  max-height: none;
+}
+html.native #app.common-desktop-root .shell.quick-note .capture {
+  --editor-min-height: clamp(60px, calc(100dvh - 170px), 260px);
+  --capture-min-height: var(--editor-min-height);
+}
+html.native #app.common-desktop-root .desktop-quick-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 2px 8px;
+}
+html.native #app.common-desktop-root .desktop-quick-heading h1 { font-size: 14px; font-weight: 600; }
+html.native[data-native-workspace-toolbar] #app.common-desktop-root [data-expand-quick-note] { display: none; }
+html.native body:has(#app.common-desktop-root .shell.quick-note) > .web-conversations-page,
+html.native .web-conversations-page[data-desktop-notes-search] { visibility: hidden; pointer-events: none; }
+html.native[data-native-workspace-toolbar] #app.common-desktop-root .shell > .sidebar {
+  padding-block-start: 10px;
+  background: #f4f5f5;
+  border-inline-end-color: #dfe2e5;
+}
+html.native[data-native-workspace-toolbar] #app.common-desktop-root .sidebar [data-desktop-navigation] > button.selected {
+  background: #e5ebf2;
+  background: color-mix(in srgb, AccentColor 15%, #f4f5f5);
+  color: #233749;
+}
+html.native[data-native-workspace-toolbar] .discussion-workspace[data-chat-page] {
+  --chat-frame-inset: clamp(7px, 1.2vw, 16px);
+  --chat-header-height: 56px;
+  --chat-paper: #fbfcfd;
+  --chat-line: #dce2e8;
+  background: #f2f4f6;
+}
+html.native[data-native-workspace-toolbar] [data-chat-page] .discussion-detail {
+  border-radius: 17px;
+  box-shadow: 0 1px 1px #ffffff inset, 0 14px 38px #35465e12, 0 2px 6px #35465e0c;
+}
+html.native[data-native-workspace-toolbar] [data-chat-page] .account-conversation-heading {
+  padding-block: 7px;
+  background: linear-gradient(150deg, #fff 18%, #f5f8fb);
+}
+html.native[data-native-workspace-toolbar] [data-chat-page] .account-conversation .conversation-agent-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(145deg, #fff, #e3edf7);
+  box-shadow: 0 1px 0 #fff inset, 0 3px 8px #35465e18;
+}
+html.native[data-native-workspace-toolbar] [data-chat-page] .conversation-header-tools .side-chats-toggle {
+  background: #ecf0f4;
+  color: #294157;
+}
+html.native[data-native-workspace-toolbar] [data-chat-page] .conversation-fields {
+  border-radius: 17px;
+  background: linear-gradient(165deg, #fff 45%, #f7fafc);
+  box-shadow: 0 1px 0 #fff inset, 0 8px 19px #293f5610, 0 2px 4px #293f560d;
+}
+html.native[data-native-workspace-toolbar] [data-chat-page] .message.user[data-message-id] {
+  background: linear-gradient(145deg, #e5f1fc, var(--chat-outgoing));
+  box-shadow: 0 1px 0 #ffffffa8 inset, 0 3px 9px #557fa019;
+}
+html.native[data-native-workspace-toolbar] [data-chat-page] .message.assistant[data-message-id] {
+  background: linear-gradient(155deg, #f5f7f8, var(--chat-incoming));
+  box-shadow: 0 1px 0 #fff inset, 0 3px 9px #394b5510;
+}
+@supports (color: AccentColor) {
+  html.native[data-native-workspace-toolbar] [data-chat-page] .account-conversation .solid-button:enabled {
+    background: AccentColor;
+    color: AccentColorText;
+  }
+  html.native[data-native-workspace-toolbar] [data-chat-page] .account-conversation .solid-button:enabled:hover {
+    background: color-mix(in srgb, AccentColor 87%, #233749);
+  }
+  html.native[data-native-workspace-toolbar] [data-chat-page] .account-conversation :focus-visible { outline-color: AccentColor; }
+  html.native[data-native-workspace-toolbar] [data-chat-page] .conversation-directory :is(.side-chats-create, button[aria-current=page]),
+  html.native[data-native-workspace-toolbar] [data-chat-page] .account-conversation .chat-jump {
+    background: color-mix(in srgb, AccentColor 14%, #f7f8fa);
+    color: #233749;
+  }
+  html.native[data-native-workspace-toolbar] [data-chat-page] .conversation-directory :is(.side-chats-create, button[aria-current=page]):hover,
+  html.native[data-native-workspace-toolbar] [data-chat-page] .account-conversation .chat-jump:hover {
+    background: color-mix(in srgb, AccentColor 22%, #f7f8fa);
+  }
+  html.native[data-native-workspace-toolbar] [data-chat-page] .conversation-fields:focus-within {
+    border-color: AccentColor;
+    box-shadow: 0 0 0 1px color-mix(in srgb, AccentColor 68%, transparent), 0 10px 24px #293f561b;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html.native[data-native-workspace-toolbar] [data-chat-page] .conversation-fields {
+    transition: box-shadow 190ms ease, border-color 190ms ease;
+  }
+  html.native[data-native-workspace-toolbar] [data-chat-page] .conversation-composer-actions > .solid-button {
+    transition: transform 160ms cubic-bezier(.2,.8,.3,1), background-color 160ms ease;
+  }
+  html.native[data-native-workspace-toolbar] [data-chat-page] .conversation-composer-actions > .solid-button:active:enabled {
+    transform: perspective(400px) translateZ(-14px) scale(.92);
+  }
+  html.native[data-native-workspace-toolbar] [data-chat-page] .chat-message-enter {
+    transform-origin: bottom right;
+    animation: native-outgoing-enter 260ms cubic-bezier(.2,.76,.25,1);
+  }
+  html.native[data-native-workspace-toolbar] [data-chat-page] > .conversation-directory[open] {
+    transform-origin: top right;
+    animation: native-side-chats-enter 240ms cubic-bezier(.2,.74,.25,1);
+  }
+}
+@keyframes native-outgoing-enter {
+  from { opacity: 0; transform: perspective(650px) translate3d(0, 13px, -36px) rotateX(-10deg) scale(.97); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes native-side-chats-enter {
+  from { opacity: 0; transform: perspective(750px) translate3d(0, -9px, -42px) rotateX(-7deg) scale(.97); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-transparency: no-preference) {
+  html.native[data-native-workspace-toolbar] [data-chat-page] > .conversation-directory[open] {
+    background: rgb(250 252 254 / 94%);
+    -webkit-backdrop-filter: blur(20px);
+    backdrop-filter: blur(20px);
+  }
+}

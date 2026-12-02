@@ -503,7 +503,7 @@ struct ChatVoiceSheet: View {
             VoiceRecordingModule(capture: capture, store: store, cancelArmed: voice.cancelArmed, holding: false,
               locked: true, maximumHeight: max(140, recordingViewport - 40),
               finish: { voice.finish(store) }, cancel: { voice.interrupt(explicitCancel: true) },
-              allowDeferredTranscription: true, finishing: voice.finishing)
+              allowDeferredTranscription: true, finishing: voice.finishing, destination: .chat)
           } else {
             Label("A voice message", systemImage: "mic").font(.title2).padding(.top, 12)
             Button { attachedID = nil; voice.handsFree(store) } label: {

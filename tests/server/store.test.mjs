@@ -40,6 +40,81 @@ test('originals, revisions and idempotency survive reopening the actual store', 
   second.close();
 });
 
+test('history version pages contain only identifiers, with a stable exclusive cursor', t => {
+  const { store, user } = fixture(t);
+  const created = store.createRecord(user.id, { text: 'Original historical words.' }, 'history');
+  for (let version = 2; version <= 106; version++) {
+    store.updateRecord(user.id, created.id, { expected_version: version - 1, text: `Revision ${version}.` }, `revision-${version}`);
+  }
+  const first = store.getRecordVersionPage(user.id, created.id);
+  assert.equal(first.record.version, 106);
+  assert.deepEqual(first.versions, Array.from({ length: 100 }, (_, index) => 106 - index));
+  assert.equal(first.next_before_version, 7);
+  store.updateRecord(user.id, created.id, { expected_version: 106, text: 'A concurrent new version.' }, 'revision-107');
+  const last = store.getRecordVersionPage(user.id, created.id, first.next_before_version);
+  assert.deepEqual(last, { current_version: 107, versions: [6, 5, 4, 3, 2, 1], next_before_version: null });
+  assert.equal(store.getRecordVersion(user.id, created.id, 1).record.text, created.text);
+});
+
+test('exact version preview reads only current text metadata and preserves legacy values', t => {
+  const { store, user } = fixture(t);
+  let nested = { synthetic: true };
+  for (let depth = 0; depth < 1100; depth++) nested = { child: nested };
+  const original = store.createRecord(user.id, { kind: 'audio', text: 'Exact first version.', meta: {
+    source: 9007199254740992, text_layer: 'derived_transcript\u0000suffix', transcript: { derived: true }, nested,
+  } }, 'exact-preview');
+  store.updateRecord(user.id, original.id, { text: 'A larger current note.', expected_version: 1 }, 'newer-preview');
+  const full = store.getRecordVersion(user.id, original.id, 1);
+  const preview = store.getRecordVersion(user.id, original.id, 1, { currentTextMetadataOnly: true });
+  assert.equal(preview.record.text, original.text);
+  assert.equal(preview.current.version, 2);
+  assert.equal(preview.current.kind, 'audio');
+  assert.equal(JSON.stringify(preview.current.meta), JSON.stringify(full.current.meta));
+  assert.equal(Object.hasOwn(preview.current, 'text'), false);
+  assert.equal(Object.hasOwn(preview.current, 'assets'), false);
+});
+
+test('restoring historical wording creates one new version from the exact owned snapshot', t => {
+  const { store, user } = fixture(t);
+  const peer = store.createUser('historical-peer@synthetic.invalid', 'synthetic-password');
+  const original = store.createRecord(user.id, { text: '  Earlier #decision.\n', tags: ['pinned'], meta: { text_restoration: { from_version: 9, to_version: 1 } } }, 'original');
+  const edited = store.updateRecord(user.id, original.id, { expected_version: 1, text: 'Later #review.' }, 'edit');
+  const restore = { expected_version: edited.version, restore_text_from_version: original.version };
+  assert.throws(() => store.updateRecord(peer.id, original.id, restore, 'peer-restore'), { code: 'not_found' });
+  assert.throws(() => store.updateRecord(user.id, original.id, { ...restore, expected_version: 1 }, 'stale'), { code: 'version_conflict' });
+  assert.throws(() => store.updateRecord(user.id, original.id, { ...restore, text: 'Injected text.' }, 'mixed'), { code: 'invalid_restoration' });
+  assert.throws(() => store.updateRecord(user.id, original.id, { ...restore, restore_text_from_version: 2 }, 'current'), { code: 'invalid_restoration' });
+
+  const restored = store.updateRecord(user.id, original.id, restore, 'restore');
+  assert.equal(restored.version, 3);
+  assert.equal(restored.text, original.text);
+  assert.equal(restored.meta.text_sha256, sha(original.text));
+  assert.equal(restored.meta.source_hash, original.meta.source_hash);
+  assert.equal(restored.meta.parent_version, 2);
+  assert.deepEqual(restored.meta.text_restoration, { from_version: 1, to_version: 3 });
+  assert.equal(original.meta.text_restoration, undefined);
+  assert.deepEqual([...restored.tags].sort(), [...original.tags].sort());
+  assert.deepEqual(store.updateRecord(user.id, original.id, restore, 'restore'), restored);
+  assert.throws(() => store.updateRecord(user.id, original.id, { ...restore, expected_version: 3 }, 'restore'), { code: 'idempotency_mismatch' });
+  const next = store.updateRecord(user.id, original.id, { expected_version: 3, text: 'A new edit.' }, 'next');
+  assert.equal(next.meta.text_restoration, undefined);
+  assert.deepEqual(store.getRecord(user.id, original.id).versions.map(version => version.text), [original.text, edited.text, restored.text, next.text]);
+  assert.deepEqual(store.getRecordVersion(user.id, original.id, 3).record.meta.text_restoration, { from_version: 1, to_version: 3 });
+
+  const transcript = store.createRecord(user.id, { kind: 'audio', text: 'Derived words.', meta: { source: 'ios', transcript: { derived: true } } }, 'audio');
+  store.updateRecord(user.id, transcript.id, { expected_version: 1, text: 'Corrected derived words.' }, 'audio-edit');
+  assert.throws(() => store.updateRecord(user.id, transcript.id, restore, 'audio-restore'), { code: 'source_coordinate_missing' });
+
+  const image = store.createRecord(user.id, { kind: 'image', text: 'Written caption.', meta: { source: 'ios', transcript: { derived: true, text: 'Separate words.' } } }, 'image');
+  store.updateRecord(user.id, image.id, { expected_version: 1, text: 'Later caption.' }, 'image-edit');
+  const corrected = store.updateRecord(user.id, image.id, { expected_version: 2, transcript_text: 'Current separate words.' }, 'transcript-edit');
+  // Legacy image edits may have previously changed transcript metadata. This
+  // restoration uses the source layer and retains the current separate data.
+  const restoredImage = store.updateRecord(user.id, image.id, { ...restore, expected_version: 3 }, 'image-restore');
+  assert.equal(restoredImage.text, 'Written caption.');
+  assert.deepEqual(restoredImage.meta.transcript, corrected.meta.transcript);
+});
+
 test('account ownership and failed writes never produce sync events', t => {
   const { store, user } = fixture(t);
   const other = store.createUser('other@example.invalid', 'synthetic-password-456');
@@ -90,6 +165,32 @@ test('references open immutable versions and cannot quote another owner', t => {
   const message = store.createMessage(user.id, { text: 'Reference this.', sources: [{ record_id: record.id, version: 1, quote: 'First synthetic version.' }] }, 'message');
   assert.equal(message.sources[0].quote, 'First synthetic version.');
   assert.throws(() => store.createMessage(user.id, { text: 'Bad quote.', sources: [{ record_id: record.id, version: 1, quote: 'Invented quote.' }] }, 'badquote'), /source|quote/i);
+});
+
+test('editing and sending exact references avoid a full record history read', t => {
+  const { store, user } = fixture(t);
+  const record = store.createRecord(user.id, { text: 'First synthetic version.' }, 'one');
+  const original = store.getRecord(user.id, record.id).versions[0];
+  const prepare = store.db.prepare.bind(store.db);
+  const historyReads = [];
+  t.mock.method(store.db, 'prepare', sql => {
+    if (/SELECT snapshot FROM revisions .*ORDER BY version/i.test(sql)) historyReads.push(sql);
+    return prepare(sql);
+  });
+
+  store.updateRecord(user.id, record.id, { text: 'Second synthetic version.', expected_version: 1 }, 'edit');
+  const message = store.createMessage(user.id, {
+    text: 'Compare the two decisions.',
+    sources: [{ record_id: record.id, version: 1 }, { record_id: record.id }],
+  }, 'message');
+
+  assert.deepEqual(message.sources.map(({ version, quote }) => [version, quote]), [
+    [1, 'First synthetic version.'], [2, 'Second synthetic version.'],
+  ]);
+  assert.equal(message.sources[0].source_hash, sha(JSON.stringify(original)));
+  assert.equal(historyReads.length, 0);
+  assert.deepEqual(store.getRecord(user.id, record.id).versions.map(version => version.version), [1, 2]);
+  assert.equal(historyReads.length, 1);
 });
 
 test('same-email provider linking preserves one account after email normalization', t => {

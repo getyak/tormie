@@ -83,7 +83,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   await step('shipping entrypoints sign in to the same synthetic UUID and expose common workspace navigation',async()=>{
     await web.goto(origin,{waitUntil:'domcontentloaded'});await web.locator('#authEmail').fill(accounts[0].user.email);await web.locator('#authPassword').fill('synthetic-password');await web.locator('#authSubmit').click();await web.locator('#captureForm').waitFor({state:'attached'});await web.locator('[data-card-nav="records"]').waitFor();
     await mac.goto(helperURL,{waitUntil:'domcontentloaded'});await mac.locator('#auth-email').fill(accounts[0].user.email);await mac.locator('#auth-password').fill('synthetic-password');await mac.locator('#sign-in-form button[type="submit"]').click();await mac.locator('#sidebar-more-toggle').waitFor();
-    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await visible(page)).includes(accounts[0].user.id));assert.deepEqual(await page.locator('.sidebar [id^=sidebar-nav-]:visible > span:first-of-type').allTextContents(),['Notes','Conversations','Library','Tags']);await close(page);}
+    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await visible(page)).includes(accounts[0].user.id));assert.deepEqual(await page.locator('.sidebar [id^=sidebar-nav-]:visible > span:first-of-type').allTextContents(),['Notes','Chat','Library','Tags']);await close(page);}
     const status=await mac.request.get(helperURL+'/api/account/status');assert.equal((await status.json()).account.userId,accounts[0].user.id);
   });
   await step('shared Notes surfaces use the same controls and material in Web and Mac',async()=>{
@@ -108,13 +108,19 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   await step('full conversations share navigation, frame and readable controls on both actual hosts',async()=>{
     for(const page of [web,mac]){await commonPage(page,'conversation');await common(page).getByRole('heading',{name:'With Tormie',exact:true}).waitFor();assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'false');assert.equal(await page.locator('#sidebar-nav-conversation').getAttribute('aria-current'),'page');assert.equal(await page.locator('.records-pane').isVisible(),false);}
     for(const width of [1440,820]){
-      for(const page of [web,mac]){await page.setViewportSize({width,height:1000});await page.evaluate(()=>document.fonts.ready);await page.waitForFunction(()=>document.querySelector('.conversation-directory')?.open===(innerWidth>=1120));}
+      for(const page of [web,mac]){await page.setViewportSize({width,height:1000});await page.evaluate(()=>document.fonts.ready);await page.waitForFunction(()=>document.querySelector('.conversation-directory')?.open===false);}
       const metrics=page=>page.evaluate(()=>Object.fromEntries(['.desktop-workspace-dialog','.desktop-workspace-content','.discussion-workspace','.conversation-directory','.discussion-detail','.account-conversation','.account-conversation-heading','.account-conversation-heading h2','.account-conversation-actions','.conversation-header-tools','.message-scroller','.conversation-composer','.conversation-composer textarea','.conversation-composer-actions','.conversation-send-options','.conversation-composer .solid-button'].map(selector=>{const node=document.querySelector(selector),box=node.getBoundingClientRect(),style=getComputedStyle(node);return [selector,{rect:['x','y','width','height'].map(key=>Math.round(box[key]*100)/100),font:style.font,fontSize:style.fontSize,lineHeight:style.lineHeight,padding:style.padding,margin:style.margin,color:style.color,background:style.backgroundColor,border:style.borderRadius,borderWidth:style.borderWidth,display:style.display}];})));
       const snapshots={web:await metrics(web),mac:await metrics(mac)};await writeFile(join(artifactRoot,'conversation-geometry-'+engineName+'-'+width+'.json'),JSON.stringify(snapshots,null,2));
       await Promise.all([web.screenshot({path:join(artifactRoot,'conversation-'+engineName+'-'+width+'-web.png')}),mac.screenshot({path:join(artifactRoot,'conversation-'+engineName+'-'+width+'-mac.png')})]);
       for(const selector of Object.keys(snapshots.web)){const left=snapshots.web[selector],right=snapshots.mac[selector];assert.deepEqual({...left,rect:undefined},{...right,rect:undefined},selector+' conversation style');assert.ok(left.rect.every((value,index)=>Math.abs(value-right.rect[index])<=1),selector+' conversation geometry: '+JSON.stringify([left.rect,right.rect]));}
     }
-    for(const page of [web,mac]){await page.setViewportSize({width:1440,height:1000});await close(page);}
+    for(const page of [web,mac]){
+      await page.setViewportSize({width:1440,height:1000});
+      const toggle=common(page).getByRole('button',{name:'Side chats',exact:true});
+      await toggle.click();await common(page).getByRole('searchbox',{name:'Search side chats',exact:true}).waitFor();
+      await page.keyboard.press('Escape');assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+      await close(page);
+    }
   });
   let note;
   await step('common Web Notes save exact Unicode/whitespace and binary original; Mac shows the actual note',async()=>{
@@ -196,8 +202,8 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     const history=async()=>(await api('/messages')).messages;
     const saved=await waitUntil(async()=>(await history()).find(m=>m.text===message),Boolean,'Web chat');
     assert.equal((await history()).length,before+1);assert.equal((await api('/conversations/card-context?record_id='+note.id+'&version=1')).conversation,null);assert.equal(saved.sources[0].version,1);assert.equal(saved.sources[0].record_id,note.id);assert.equal(saved.sources[0].quote,exact);
-    await commonPage(mac,'conversation');const row=common(mac).locator('[data-message-id="'+saved.id+'"]');await row.waitFor();assert.match(await row.innerText(),/Synthetic shared chat/);await row.locator('.conversation-message-menu summary').click();await row.getByRole('button',{name:'React',exact:true}).click();await row.getByRole('button',{name:'React 👍',exact:true}).click();await row.getByText('You reacted 👍',{exact:true}).waitFor();
-    await common(web).getByRole('button',{name:'Refresh',exact:true}).click();await common(web).locator('[data-message-id="'+saved.id+'"]').getByText('You reacted 👍',{exact:true}).waitFor();assert.equal((await history()).find(m=>m.id===saved.id).text,message);await Promise.all([web.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-chat-web.png')}),mac.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-chat-mac.png')})]);
+    await commonPage(mac,'conversation');const row=common(mac).locator('[data-message-id="'+saved.id+'"]');await row.waitFor();assert.match(await row.innerText(),/Synthetic shared chat/);await row.locator('.conversation-message-menu summary').click();await row.getByRole('button',{name:'React',exact:true}).click();await row.getByRole('button',{name:'React 👍',exact:true}).click();await row.getByRole('img',{name:'You reacted 👍',exact:true}).waitFor();
+    await common(web).getByRole('button',{name:'Refresh',exact:true}).click();await common(web).locator('[data-message-id="'+saved.id+'"]').getByRole('img',{name:'You reacted 👍',exact:true}).waitFor();assert.equal((await history()).find(m=>m.id===saved.id).text,message);await Promise.all([web.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-chat-web.png')}),mac.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-chat-mac.png')})]);
   });
   await step('shared Agent space and paused task edits cross actual UI adapters with saved versions',async()=>{
     await commonPage(web,'agent');await common(web).getByRole('textbox',{name:'Name',exact:true}).waitFor();await common(web).getByRole('textbox',{name:'Tagline',exact:true}).fill('Synthetic cross-client identity');await common(web).getByRole('button',{name:'Save space',exact:true}).click();await common(web).getByText('Space saved.',{exact:true}).waitFor();
@@ -300,8 +306,8 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       await input.press('Escape');
       assert.equal(await input.inputValue(),'');
     }
-    const find = async heading=>{
-      await mac.locator(heading).getByRole('button',{name:'Search Notes',exact:true}).click();
+    const find = async ()=>{
+      await mac.locator('.mac-notes-heading').getByRole('button',{name:'Search Notes',exact:true}).click();
       const search = mac.getByRole('region',{name:'Search notes',exact:true});
       const query = search.getByRole('searchbox');
       await query.fill('Mac v2');
@@ -315,10 +321,9 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     };
     const menu=mac.locator('.desktop-more');
     if(await menu.getAttribute('open')===null)await menu.locator('summary').click();
-    await menu.locator('[data-desktop-route="local"]').click();
+    await menu.getByRole('menuitem',{name:'Local notes',exact:true}).click();
     await mac.getByRole('button',{name:'Account workspace',exact:true}).waitFor();
-    await mac.locator('#sidebar-nav-records').click();
-    await find('.mac-notes-heading');
+    await find();
     await mac.getByRole('button',{name:'Account workspace',exact:true}).click();
     await mac.locator('[data-desktop-application]').waitFor();
   });
@@ -348,7 +353,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     await mac.locator('[data-desktop-application]').waitFor();
   });
   await step('switch to distinct synthetic UUID redacts previous common UI, sources and original records',async()=>{
-    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByRole('button',{name:'Sign out',exact:true}).click();if(page===web){await page.locator('#authEmail').fill(accounts[1].user.email);await page.locator('#authPassword').fill('synthetic-password');await page.locator('#authSubmit').click();await page.locator('#captureForm').waitFor({state:'attached'});await close(page);}else{await page.locator('#auth-email').fill(accounts[1].user.email);await page.locator('#auth-password').fill('synthetic-password');await page.locator('#sign-in-form button[type="submit"]').click();await page.locator('#sidebar-more-toggle').waitFor();}await commonPage(page,'conversation');await common(page).getByText('Leave a message when you want to talk.',{exact:true}).waitFor();assert.doesNotMatch(await common(page).innerText(),/Synthetic shared chat|Mac v2|Original · version 1/);await commonPage(page,'settings');await common(page).getByText(accounts[1].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await common(page).innerText()).includes(accounts[1].user.id));assert.ok(!(await common(page).innerText()).includes(accounts[0].user.id));await close(page);assert.equal(await page.locator('[data-record="'+note.id+'"]').count(),0);assert.doesNotMatch(await visible(page),/Synthetic shared chat|Mac v2|Synthetic pending Mac note/);}
+    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByRole('button',{name:'Sign out',exact:true}).click();if(page===web){await page.locator('#authEmail').fill(accounts[1].user.email);await page.locator('#authPassword').fill('synthetic-password');await page.locator('#authSubmit').click();await page.locator('#captureForm').waitFor({state:'attached'});await close(page);}else{await page.locator('#auth-email').fill(accounts[1].user.email);await page.locator('#auth-password').fill('synthetic-password');await page.locator('#sign-in-form button[type="submit"]').click();await page.locator('#sidebar-more-toggle').waitFor();}await commonPage(page,'conversation');await common(page).getByText('Write to Tormie to start chatting.',{exact:true}).waitFor();assert.doesNotMatch(await common(page).innerText(),/Synthetic shared chat|Mac v2|Original · version 1/);await commonPage(page,'settings');await common(page).getByText(accounts[1].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await common(page).innerText()).includes(accounts[1].user.id));assert.ok(!(await common(page).innerText()).includes(accounts[0].user.id));await close(page);assert.equal(await page.locator('[data-record="'+note.id+'"]').count(),0);assert.doesNotMatch(await visible(page),/Synthetic shared chat|Mac v2|Synthetic pending Mac note/);}
     assert.deepEqual((await api('/records',{account:accounts[1]})).records,[]);assert.deepEqual((await api('/messages',{account:accounts[1]})).messages,[]);
   });
   await step('no external provider/private-service requests or unhandled UI errors',async()=>{assert.deepEqual(network,[]);assert.deepEqual(errors,[]);assert.deepEqual(moduleFailures,[]);assert.equal(app.store.db.prepare('SELECT COUNT(*) AS total FROM runs').get().total,0);});

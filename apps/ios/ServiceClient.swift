@@ -67,6 +67,7 @@ struct ServiceConfig: Decodable, Sendable {
     var setupSuggestions: Bool? = nil
     var chatTools: Bool? = nil
     var sharedAgentConversation: Bool? = nil
+    var continuousChat: Bool? = nil
     var recordTrash: Bool? = nil
     var recordTags: Bool? = nil
     var voiceJobs: Bool? = nil
@@ -78,6 +79,9 @@ struct ServiceConfig: Decodable, Sendable {
     var conversationRunRetry: Bool? = nil
     var feedbackQuotation: Bool? = nil
     var noteResearch: Bool? = nil
+    var referenceDayContext: Bool? = nil
+    var noteCreateReview: Bool? = nil
+    var agentMarkdownWorkspace: Bool? = nil
   }
   var auth: Auth
   var capabilities: Capabilities
@@ -164,6 +168,11 @@ struct ServiceAsset: Codable, Equatable, Identifiable, Sendable {
   var sizeBytes: Int?
   var url: String?
   var userID: String? = nil
+  var isImage: Bool { mimeType?.lowercased().hasPrefix("image/") == true }
+  func representsSameUpload(as other: ServiceAsset) -> Bool {
+    guard let sha256, let filename, let otherFilename = other.filename else { return false }
+    return other.sha256 == sha256 && filename.utf8.elementsEqual(otherFilename.utf8)
+  }
   enum CodingKeys: String, CodingKey {
     case id, sha256, filename, mimeType, sizeBytes, url
     case userID = "userId"
@@ -815,7 +824,9 @@ struct ServiceClient: Sendable {
     try await request("records/" + receipt.recordID + "/restore", method: "POST",
       body: json(["expected_deleted_at": receipt.deletedAt]), idempotency: requestID.uuidString.lowercased())
   }
-  func record(_ id: String) async throws -> RecordResponse { try await request("records/" + id) }
+  func record(_ id: String, version: Int? = nil) async throws -> RecordResponse {
+    try await request("records/" + id + (version.map { "/versions/\($0)" } ?? ""))
+  }
   func recordFeedbackWork(_ ids: [String]) async throws -> [RecordFeedbackWork] {
     struct Response: Decodable, Sendable { var work: [RecordFeedbackWork] }
     let response: Response = try await request("record-work", query: [URLQueryItem(name: "record_ids", value: ids.joined(separator: ","))])
@@ -974,11 +985,24 @@ struct ServiceClient: Sendable {
     else { throw WorkspaceError.invalidResponse }
     return LibrarySourceSnapshot(text: words, assets: exact.assets ?? [])
   }
-  func edit(_ record: ServiceRecord, text: String) async throws -> RecordResponse {
-    try await request(
+  func edit(_ record: ServiceRecord, text: String, removingImages: [String] = []) async throws -> RecordResponse {
+    var input: [String: Any] = ["text": text, "expected_version": record.version, "tags": record.tags ?? []]
+    if !removingImages.isEmpty { input["remove_image_asset_ids"] = removingImages }
+    return try await request(
       "records/" + record.id, method: "PATCH",
-      body: json(["text": text, "expected_version": record.version, "tags": record.tags ?? []]),
+      body: json(input),
       idempotency: UUID().uuidString)
+  }
+  func replayCaptureRevision(_ revision: QueuedCaptureRevision, of record: ServiceRecord,
+    removingImages: Set<String>) async throws -> RecordResponse {
+    var input: [String: Any] = [
+      "text": revision.text, "expected_version": revision.comparedVersion ?? record.version,
+    ]
+    let images = revision.comparedRemovedImageIDs
+      ?? (record.assets ?? []).filter { $0.isImage && removingImages.contains($0.id) }.map(\.id)
+    if !images.isEmpty { input["remove_image_asset_ids"] = images }
+    let body = try JSONSerialization.data(withJSONObject: input, options: .sortedKeys)
+    return try await request("records/" + record.id, method: "PATCH", body: body, idempotency: revision.id.uuidString)
   }
   func editTranscript(_ record: ServiceRecord, text: String) async throws -> RecordResponse {
     try await request("records/" + record.id, method: "PATCH",
@@ -1016,7 +1040,7 @@ struct ServiceClient: Sendable {
       method: "PUT", body: json(payload), idempotency: id.uuidString)
     return result.message
   }
-  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false) throws -> Data {
+  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false, acceptWhileReplying: Bool = false, referenceDay: ChatReferenceDay? = nil, noteCreateReview: Bool = false) throws -> Data {
     let refs = sources.map {
       var value: [String: Any] = ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote]
       if let purpose = $0.purpose { value["purpose"] = purpose }
@@ -1031,6 +1055,13 @@ struct ServiceClient: Sendable {
     if analyzeImages { value["analyze_images"] = true }
     if allowReaction { value["allow_reaction"] = true }
     if noteResearch { value["note_research"] = true }
+    if requestAI && acceptWhileReplying { value["accept_while_replying"] = true }
+    if requestAI && noteCreateReview && !noteResearch && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      value["note_create_review"] = true
+    }
+    if requestAI, let referenceDay, sources.contains(where: { $0.purpose != "attachment" }) {
+      value["reference_day"] = ["date": referenceDay.date, "timezone": referenceDay.timezone]
+    }
     return try json(value)
   }
   func send(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, frozenBody: Data? = nil, agentID: String? = nil, conversationID: String? = nil) async throws -> SendResponse {
@@ -1048,13 +1079,16 @@ struct ServiceClient: Sendable {
       method: "POST", body: json([String: String]()))
     return response.run
   }
-  func feedback(_ record: ServiceRecord, idempotency: UUID? = nil, includeTranscript: Bool = false) async throws -> ServiceRun {
-    try await feedback(recordID: record.id, version: record.version, idempotency: idempotency ?? UUID(), includeTranscript: includeTranscript)
+  func feedback(_ record: ServiceRecord, idempotency: UUID? = nil, includeTranscript: Bool = false, captureEvent: Bool = false) async throws -> ServiceRun {
+    try await feedback(recordID: record.id, version: record.version, idempotency: idempotency ?? UUID(), includeTranscript: includeTranscript, captureEvent: captureEvent)
   }
-  func feedback(recordID: String, version: Int, idempotency: UUID, includeTranscript: Bool = false, retryRunID: String? = nil) async throws -> ServiceRun {
+  func feedback(recordID: String, version: Int, idempotency: UUID, includeTranscript: Bool = false, captureEvent: Bool = false, retryRunID: String? = nil) async throws -> ServiceRun {
     var payload: [String: Any] = ["expected_version": version]
     if let retryRunID { payload["retry_run_id"] = retryRunID }
-    else if includeTranscript { payload["include_transcript"] = true }
+    else {
+      if includeTranscript { payload["include_transcript"] = true }
+      if captureEvent { payload["trigger"] = "note.created" }
+    }
     let response: RunResponse = try await request(
       "records/" + recordID + "/feedback", method: "POST", body: json(payload),
       idempotency: idempotency.uuidString)
@@ -1339,22 +1373,38 @@ struct ChatToolRequest:Decodable,Identifiable,Equatable,Sendable {
  var status:String
  var result:MCPJSON?
  var error:MCPJSON?
+ var referenceDayRead:Bool? = nil
+ var noteProposal:String? {
+  guard connectionID=="tormie-note-review",tool=="tormie_create_note",
+    case .object(let fields)=arguments, case .string(let text)=fields["text"] else{return nil}
+  return text
+ }
+ var savedNote:SourceReference? {
+  guard noteProposal != nil, status=="complete", case .object(let fields)=result,
+    case .string(let id)=fields["record_id"],UUID(uuidString:id) != nil,
+    case .number(let number)=fields["version"],number==1 else{return nil}
+  return SourceReference(recordID:id,version:1,quote:"",coordinate:"original_text")
+ }
  var needsApproval:Bool{["pending","awaiting_approval"].contains(status)}
- enum CodingKeys:String,CodingKey{case id,service,tool,arguments,status,result,error;case connectionID="connectionId"}
+ enum CodingKeys:String,CodingKey{case id,service,tool,arguments,status,result,error,referenceDayRead;case connectionID="connectionId"}
  var statusLabel:String {
   switch status{case "pending","awaiting_approval":"Permission needed";case "approved":"Allowed · waiting for service";case "running","dispatching":"Running on connected service…";case "waiting_for_agent":"Waiting for delegated Agent…";case "complete":"External result";case "cancelled":"Cancelled · no further tool will run";case "denied":"Declined · no tool was run";case "failed":"Tool failed";case "uncertain":"Outcome unconfirmed · check the external service before trying again";default:"Status unavailable"}
  }
 }
 enum ChatToolWire {
- static func decision(approved:Bool)throws->Data{try JSONSerialization.data(withJSONObject:["approved":approved])}
+ static func decision(approved:Bool,noteText:String?=nil)throws->Data {
+  var body:[String:Any]=["approved":approved]
+  if approved,let noteText {body["confirmation"]=["type":"note_create","text":noteText]}
+  return try JSONSerialization.data(withJSONObject:body)
+ }
  static func route(runID:String,requestID:String)throws->String {
   guard UUID(uuidString:runID) != nil,UUID(uuidString:requestID) != nil else{throw WorkspaceError.invalidResponse}
   return "runs/"+runID+"/tools/"+requestID+"/decision"
  }
 }
 extension ServiceClient {
- func decideTool(runID:String,requestID:String,approved:Bool,key:String)async throws->ServiceRun {
-  let response:RunResponse=try await request(ChatToolWire.route(runID:runID,requestID:requestID),method:"POST",body:ChatToolWire.decision(approved:approved),idempotency:key)
+ func decideTool(runID:String,requestID:String,approved:Bool,key:String,noteText:String?=nil)async throws->ServiceRun {
+  let response:RunResponse=try await request(ChatToolWire.route(runID:runID,requestID:requestID),method:"POST",body:ChatToolWire.decision(approved:approved,noteText:noteText),idempotency:key)
   return response.run
  }
 }

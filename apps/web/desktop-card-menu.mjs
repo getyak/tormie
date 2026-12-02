@@ -2,9 +2,19 @@ export function recordLink(record){
  if(!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(record?.id||'')||!Number.isSafeInteger(record.version)||record.version<1)throw new Error('Choose a saved note version.');
  return 'tormie://record/'+record.id+'?version='+record.version;
 }
+let segmenter;
+function wordSegments(text) {
+ segmenter ??= new Intl.Segmenter(undefined, { granularity: 'word' });
+ return segmenter.segment(text);
+}
 export function countWords(text){
- if(globalThis.Intl?.Segmenter)return [...new Intl.Segmenter(undefined,{granularity:'word'}).segment(String(text||''))].filter(part=>part.isWordLike).length;
- return String(text||'').trim().split(/\s+/u).filter(Boolean).length;
+ const words = String(text || '');
+ if (globalThis.Intl?.Segmenter) {
+  let total = 0;
+  for (const part of wordSegments(words)) if (part.isWordLike) total++;
+  return total;
+ }
+ return words.trim().split(/\s+/u).filter(Boolean).length;
 }
 const groups=record=>[
  [['share','Share','share'],['edit','Edit','edit']],
@@ -19,11 +29,11 @@ const more=[['original','Original and versions','records'],['reminder','Remind m
 /** A transient source-bound menu, separate from the page's mounted editors. */
 export function createCardMenu({getIdentity,onAction,icon=()=>'',unavailable=()=>null}){
  let scrollAnchors=new Map();
- let main=null,sub=null,anchor=null,owner=null,record=null,timer=null,moreButton=null,resolveAnchor=null;
+ let main=null,sub=null,anchor=null,owner=null,record=null,timer=null,moreButton=null,resolveAnchor=null,wordCountFrame=0;
  const stamp=value=>typeof value==='string'?value:JSON.stringify(value??null);
  const current=()=>owner!==null&&owner===stamp(getIdentity());
  function close({focus=false}={}){
-  const entrance=anchor;clearInterval(timer);timer=null;main?.remove();sub?.remove();main=null;sub=null;moreButton=null;anchor=null;owner=null;record=null;resolveAnchor=null;
+  const entrance=anchor;clearInterval(timer);timer=null;cancelAnimationFrame(wordCountFrame);wordCountFrame=0;main?.remove();sub?.remove();main=null;sub=null;moreButton=null;anchor=null;owner=null;record=null;resolveAnchor=null;
   entrance?.setAttribute('aria-expanded','false');if(focus&&entrance?.isConnected)entrance.focus({preventScroll:true});
  }
  let styleReady;
@@ -76,13 +86,36 @@ export function createCardMenu({getIdentity,onAction,icon=()=>'',unavailable=()=
   if(!current())return close();if(sub){sub.remove();sub=null;moreButton.setAttribute('aria-expanded','false');return;}
   sub=document.createElement('div');sub.className='card-menu card-menu-sub';sub.role='menu';sub.setAttribute('aria-label','More note actions');sub.addEventListener('keydown',keydown);sub.append(...more.map(item));if(record.canOpenLibrary)sub.append(item(['library','View in Library','library']));document.body.append(sub);position(sub,moreButton.getBoundingClientRect(),true);moreButton.setAttribute('aria-expanded','true');items(sub)[0]?.focus();
  }
+ function countAfterOpening(text, opening, update) {
+  const segments = wordSegments(text)[Symbol.iterator]();
+  let total = 0;
+  const countSlice = () => {
+   wordCountFrame = 0;
+   if (main !== opening || !current()) return;
+   const until = performance.now() + 4;
+   do {
+    const part = segments.next();
+    if (part.done) { update(total); return; }
+    if (part.value.isWordLike) total++;
+   } while (performance.now() < until);
+   wordCountFrame = requestAnimationFrame(countSlice);
+  };
+  wordCountFrame = requestAnimationFrame(countSlice);
+ }
  function open({anchor:entrance,record:value,resolveAnchor:resolve}){
   if(main&&anchor===entrance)return close({focus:true});close();if(!entrance?.isConnected||!value)return;
   anchor=entrance;resolveAnchor=resolve;owner=stamp(getIdentity());record=structuredClone(value);main=document.createElement('div');main.className='card-menu';main.dataset.recordId=record.id;main.dataset.version=record.version;main.role='menu';main.hidden=true;main.setAttribute('aria-label','Note actions');main.addEventListener('keydown',keydown);
   for(const [index,group]of groups(record).entries()){if(index){const divider=document.createElement('div');divider.role='separator';main.append(divider);}main.append(...group.map(item));}
-  const meta=document.createElement('footer');meta.className='card-menu-meta';const count=document.createElement('span');count.textContent=countWords(record.text)+' words · Version '+record.version;meta.append(count);
+  const meta=document.createElement('footer'),count=document.createElement('span');
+  meta.className='card-menu-meta';
+  const text = String(record.text || ''), version = 'Version ' + record.version;
+  const deferCount = text.length > 32768 && globalThis.Intl?.Segmenter;
+  const showCount = total => { count.textContent = total + ' words · ' + version; };
+  if (deferCount) count.textContent = version;
+  else showCount(countWords(text));
+  meta.append(count);
   const changed=record.updatedAt||record.updated_at||record.createdAt||record.created_at||record.captured_at;const date=new Date(changed);if(Number.isFinite(date.valueOf())){const when=document.createElement('time');when.dateTime=date.toISOString();when.textContent='Updated '+new Intl.DateTimeFormat('en',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(date);meta.append(when);}
-  main.append(meta);document.body.append(main);scrollAnchors=new Map();for(let node=anchor;node;node=node.parentElement)scrollAnchors.set(node,[node.scrollTop,node.scrollLeft]);scrollAnchors.set(document,[document.scrollingElement.scrollTop,document.scrollingElement.scrollLeft]);const opening=main;void style().then(()=>{if(main!==opening||!current()||!anchor?.isConnected)return;main.hidden=false;position(main,anchor.getBoundingClientRect());anchor.setAttribute('aria-haspopup','menu');anchor.setAttribute('aria-expanded','true');items(main)[0]?.focus({preventScroll:true});},()=>{if(main===opening)close();});
+  main.append(meta);document.body.append(main);scrollAnchors=new Map();for(let node=anchor;node;node=node.parentElement)scrollAnchors.set(node,[node.scrollTop,node.scrollLeft]);scrollAnchors.set(document,[document.scrollingElement.scrollTop,document.scrollingElement.scrollLeft]);const opening=main;void style().then(()=>{if(main!==opening||!current()||!anchor?.isConnected)return;main.hidden=false;position(main,anchor.getBoundingClientRect());anchor.setAttribute('aria-haspopup','menu');anchor.setAttribute('aria-expanded','true');items(main)[0]?.focus({preventScroll:true});if(deferCount)countAfterOpening(text,opening,showCount);},()=>{if(main===opening)close();});
   timer=setInterval(()=>{if(!current())return close();if(!anchor?.isConnected){const next=resolveAnchor?.();if(!next?.isConnected)return close();anchor=next;anchor.setAttribute('aria-expanded','true');position(main,anchor.getBoundingClientRect());}},100);
  }
  const outside=event=>{if(main&&!main.contains(event.target)&&!sub?.contains(event.target)&&!anchor?.contains(event.target))close();};

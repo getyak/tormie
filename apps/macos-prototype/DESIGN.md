@@ -12,6 +12,8 @@ The explicit example workspace starts with three synthetic records. A signed-in 
 
 ## Visual contract
 
+In the signed-in account workspace, AppKit owns the compact toolbar, sidebar toggle and View menu command. WebKit hides its toolbar once the native window acknowledges the handoff. The chat surface uses a smaller inset and denser controls. The primary Send button and focused composer follow the macOS accent. Content stays on opaque surfaces and the side-chat picker respects Reduce Transparency.
+
 Reference concepts are saved outside Git in the current chat's pi-macos-suite/concepts directory. The accepted earlier workspace supplies the three-column structure. The creation and result references supply the two added states. Current Mac tokens: paper #ffffff, field #fafafa, sidebar #f7f7f5, ink #292929, secondary #73736f and line #e9e9e7. Sage is reserved for focus and meaningful state; large navigation fills and vertical rails are removed. Main text 15px/1.65; UI 13px/1.45; metadata 12px; pane headings 23px semibold. Use the system font, thin consistent outline icons, 12px card/input radii and 8px button radii. No cards around ordinary form labels. Dividers separate genuine objects. Save/Send are disabled when empty. Reduced-motion removes spinner/transition motion.
 
 ## State and authority

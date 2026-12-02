@@ -133,7 +133,7 @@ export class Outbox {
         if(!ids.length||ids.some(id=>!UUID.test(id)))throw new OutboxError('outbox_selection','Original saved. Review the selected recordings before transcription.');
         return {...item,stage:'transcription',transcriptionVersion:record.version,transcriptionBody:{expected_version:record.version,asset_ids:ids},media:[],size:new TextEncoder().encode(JSON.stringify(item.body)).byteLength,status:'pending',error:null};
       }
-      return item.kind==='record'&&item.askFeedback?{...item,media:[],size:new TextEncoder().encode(JSON.stringify(item.body)).byteLength,stage:'feedback',status:'pending',error:null}:null;
+      return item.kind==='record'&&item.askFeedback?{...item,media:[],size:new TextEncoder().encode(JSON.stringify(item.body)).byteLength,stage:'feedback',feedbackVersion:record.version,status:'pending',error:null}:null;
     });
   }
   transcriptionAdmitted(userId,id,receipt){return this.update(userId,id,item=>{

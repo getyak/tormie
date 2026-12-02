@@ -4,7 +4,7 @@ import {connectionManagementNames} from '../packages/capabilities/connection-man
 import {LIBRARY_CONNECTION_ID} from '../packages/knowledge/library-tools.mjs';
 
 export const memoryRevision=item=>digest(JSON.stringify([item.id,item.title,item.text,item.sources||[]]));
-export const historyScopes=['messages:read','records:read','space:read'];
+export const historyScopes=['messages:read','records:read','space:read','workspace:history'];
 export function memoryAvailable(spaces,user,manifest){
  const cache=new Map();
  return manifest.every(ref=>{
@@ -177,6 +177,10 @@ export class ConversationEvidence {
   const inherited=this.agents.contexts.messageEvidence(user,message.id);
   const input=this.store.db.prepare("SELECT input FROM runs WHERE user_id=? AND conversation_id=? AND message_id=? AND status='complete' AND ?='assistant' ORDER BY rowid DESC LIMIT 1").get(user,message.conversation_id,message.id,message.role);
   const run=input?JSON.parse(input.input):{};
+  // Same-day excerpts were admitted for one reviewed draft. A later model
+  // turn may reuse that answer only when the person explicitly quotes it.
+  if(context && context.reply_to_message_id!==message.id && run.tool_state?.requests?.some(request=>
+    request.reference_day_read && request.status==='complete' && request.result?.items?.length))return unavailable;
   // Setup links and account connection metadata remain visible originals, but
   // cannot become fresh note/history evidence after their authority changes.
   if(run.tool_state?.setup_receipts?.length||run.tool_state?.turns?.some(turn=>turn.tool_calls?.some(call=>connectionManagementNames.has(call.function?.name))))return unavailable;
@@ -197,6 +201,9 @@ export class ConversationEvidence {
   if(!contextAllows(context,sources,history))return unavailable;
   if(message.role==='assistant' && !Array.isArray(run.memory_manifest) && (context?.excluded_sources?.length || context?.excluded_conversations?.length))return unavailable;
   if(sources.length&&!scopes.includes('records:read')||((requiresSpace||inherited.memory_sources.length||inherited.space_references.length)&&!scopes.includes('space:read')))return {state:'scope_required'};
+  const workspaceUse=!!(run.workspace_manifest||run.workspace_tool_reads?.length);
+  if(workspaceUse&&(!scopes.includes('workspace:history')||context?.workspace_history_authorized===false))return {state:'scope_required'};
+  if(workspaceUse&&!this.workspaceEvidenceAllows?.(user,message,run,context,proof))return unavailable;
   // Historical external tool payloads have no owned source contract. Only the
   // canonical conversation adapter can bind external excerpts to messages.
   if(run.tool_state?.requests?.some(req=>req.status==='complete'&&req.connection_id!==LIBRARY_CONNECTION_ID&&req.connection_id!=='tormie_conversations'&&
@@ -205,7 +212,7 @@ export class ConversationEvidence {
   if(!this.libraryEvidenceAvailable(user,recalled,context))return unavailable;
   if(!this.sourcesAvailable(user,sources)||!memoryAvailable(this.agents.spaces,user,mem)||!this.checkReferences(user,history,scopes,context))return unavailable;
   for(const ref of history)if(ref.message_id&&this.inspect(user,this.message(user,ref.message_id),scopes,context,proof).state!=='eligible')return unavailable;
-  const capability_evidence=direct||recalled.length||capabilitySources.length?{sources:unique([...capabilitySources,messageReference(message)])}:null;
+  const capability_evidence=direct||workspaceUse||recalled.length||capabilitySources.length?{sources:unique([...capabilitySources,messageReference(message)])}:null;
   return {state:'eligible',sources,memory:mem,history,requiresSpace,...(capability_evidence?{capability_evidence}:{})};
  }
  validate(user,refs,scopes=historyScopes,context){

@@ -1,3 +1,4 @@
+import { recordTextLayer } from './record-text.mjs';
 import {CapabilityLibrary} from './capability-library.mjs';
 import {capabilityRoute} from './capability-routes.mjs';
 import {clientAddress} from './client-address.mjs';
@@ -20,11 +21,12 @@ import { terminalToolScopes } from './run-tools.mjs';
 import {configurationHash} from './agent-space.mjs';
 import { AgentModule } from './agents.mjs';
 import { personalityVersion } from './personality.mjs';
-import { transcribeAudio } from './voice.mjs';
+import { supportsSentenceTiming, transcribeAudio } from './voice.mjs';
 import { VoiceJobService } from './voice-jobs.mjs';
 import { AudioWaveformService } from './audio-waveform.mjs';
 import { sendAsset } from './asset-stream.mjs';
 import { ImagePreviewService, sendImagePreview } from './image-previews.mjs';
+import { MAX_VISION_IMAGES } from './vision.mjs';
 import { createVoiceBridge } from './voice-stream.mjs';
 import { acquireInstance } from './instance.mjs';
 import { sharedSignIn } from './shared-sign-in.mjs';
@@ -32,6 +34,7 @@ import { OnboardingStore } from './onboarding.mjs';
 import { createConnectionRoutes } from './connections.mjs';
 import { ConversationTools } from './conversation-tools.mjs';
 import { CardToolRoutes } from './card-tool-routes.mjs';
+import { chatReferenceDay } from './card-tools.mjs';
 import {AgentCollaboration} from './agent-collaboration.mjs';
 import {WebSearchTools} from './web-search.mjs';
 import {collaborationRoute} from './collaboration-http.mjs';
@@ -46,6 +49,9 @@ import {ConnectionManagement} from './connection-management.mjs';
 import {SetupSuggestions} from './setup-suggestions.mjs';
 import { Library } from './library.mjs';
 import { libraryRoute } from './library-routes.mjs';
+import { createOriginalVerifier, importBundleRecords } from './record-bundle-import.mjs';
+import { AgentWorkspace } from './agent-workspace.mjs';
+import { AgentWorkspaceRoutes, workspaceCredential, workspaceCredentialRoute } from './agent-workspace-routes.mjs';
 
 const KNOWLEDGE_SCOPE = 'knowledge:read';
 const SCOPES = ['feedback:read', 'feedback:write', 'records:read', 'records:write', 'library:read', 'library:write', 'collections:write', 'messages:read', 'messages:write', 'agent:run', 'space:read', 'connections:read', 'connections:write', 'tools:run', KNOWLEDGE_SCOPE];
@@ -76,6 +82,7 @@ export function createApplication({ config = configuration(), store = null, fetc
   const apiOrigin = config.public_url ? new URL(config.public_url).origin : null;
   const webOrigin = config.web_url ? new URL(config.web_url) : null;
   const releaseInstance = acquireInstance(config.directory);
+  const originalVerifier = createOriginalVerifier();
   let agents;
   try { store ||= new Store(config.directory); assertIdentityEmailIntegrity(store); agents=new AgentModule(store); } catch (error) { try { store?.close(); } catch {} releaseInstance(); throw error; }
   const connections = createConnectionRoutes({store,agents,config,fetchImpl});
@@ -98,7 +105,8 @@ export function createApplication({ config = configuration(), store = null, fetc
   agentTools.remoteSettings=remoteSettings;
   const webTools = new WebSearchTools({config,fetchImpl});
   const spaces = agents.spaces;
-  runs ||= new RunService({ store, config, fetchImpl, spaces, agents, onboarding, connections, cardTools, conversationTools, agentTools, webTools, capabilities });
+  const imagePreviews = new ImagePreviewService(store, { heifConvertPath: config.heif_convert_path });
+  runs ||= new RunService({ store, config, fetchImpl, spaces, agents, onboarding, connections, cardTools, conversationTools, agentTools, webTools, capabilities, imagePreviews });
   agentTools.setRuns(runs);
   runs.connectionManagement=connectionManagement;
   runs.library=library;
@@ -110,10 +118,23 @@ export function createApplication({ config = configuration(), store = null, fetc
   remoteChat.tools=remoteAgentTools;
   runs.remoteTools=remoteAgentTools;
   const tasks = new AgentTaskService({store,runs});
+  const workspace = config.agent_markdown_workspace === false ? null : new AgentWorkspace({store,agents});
+  const workspaceRoutes = workspace && new AgentWorkspaceRoutes({store,workspace,tasks,capabilities,remoteChat});
+  if (workspace) {
+    runs.workspace = workspace;
+    remoteChat.workspace = workspace;
+    remoteSettings.workspace = workspace;
+    agents.contexts.agentWorkspace = workspace;
+    workspace.tasks = tasks;
+    workspace.capabilities = capabilities;
+    workspace.conversationEvidence = conversationTools.evidence;
+    workspace.onHeartbeatChange = (user, agent, file) => tasks.reconcileWorkspaceHeartbeat(user, agent, file);
+  }
   const discoverSharedSignIn = !config.public_url && config.shared_service_url ? sharedSignIn(config.shared_service_url, fetchImpl) : null;
   // Warm only the public configuration while the local preview starts.
   if (discoverSharedSignIn) void discoverSharedSignIn();
   const rates = new Map(); const metrics = [];
+  const notesRevisionEpoch = randomUUID();
   const voiceActive = new Set();
   const voiceOwners = new Map();
   const voiceShutdown = new AbortController();
@@ -124,7 +145,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     let released = false;
     return () => { if (!released) { released = true; voiceActive.delete(kind);if(user)voiceOwners.set(user,Math.max(0,(voiceOwners.get(user)||0)-1)); } };
   }
-  async function recognize(user, asset, { signal } = {}) {
+  async function recognize(user, asset, { signal, includeTimestamps } = {}) {
     const controller = new AbortController();
     const activeControllers=voiceControllers.get(user)||new Set();
     const allowed = () => !voiceShutdown.signal.aborted && !signal?.aborted && !controller.signal.aborted;
@@ -141,13 +162,12 @@ export function createApplication({ config = configuration(), store = null, fetc
         requireActive();
         return fetchImpl(url, { ...options, signal: AbortSignal.any([voiceShutdown.signal, controller.signal, signal, options.signal].filter(Boolean)) });
       };
-      const result = await transcribeAudio({ bytes, filename: asset.filename, mime: asset.mime_type, userId: user }, config.voice, providerFetch);
+      const result = await transcribeAudio({ bytes, filename: asset.filename, mime: asset.mime_type, userId: user, includeTimestamps }, config.voice, providerFetch);
       requireActive();return result;
     } finally { activeControllers.delete(controller);if(!activeControllers.size)voiceControllers.delete(user);release(); }
   }
   const voiceJobs = new VoiceJobService({ store, recognize });
   const waveforms = new AudioWaveformService({ store, ffmpegPath: config.voice.ffmpeg_path, autoStart:startBackgroundWork });
-  const imagePreviews = new ImagePreviewService(store, { heifConvertPath: config.heif_convert_path });
   const trashCleanup=new TrashCleanupService(store);
   try { if(startBackgroundWork){library.start(); trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start();} } catch (error) { remoteChat.close(); agentTools.close(); trashCleanup.close(); void voiceJobs.close(); void waveforms.close(); store.close(); releaseInstance(); throw error; }
   const originOf = request => {
@@ -163,6 +183,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     scope(session,'agent:run');
     scope(session,'messages:read');
     if(session.kind!=='api')return;
+    if(input.workspace_manifest || input.workspace_selection)fail(403,'session_required','Use an interactive sign-in to inspect this Agent workspace run.');
     if(input.tools_authorized && !input.terminal_read_tools)fail(403,'session_required','Use an interactive sign-in to inspect tool-enabled runs.');
     if(input.terminal_read_tools)for(const required of terminalToolScopes)scope(session,required);
     if(Number.isInteger(input.space_version)||input.context_requires_space||input.memory_manifest?.length)scope(session,'space:read');
@@ -217,20 +238,27 @@ export function createApplication({ config = configuration(), store = null, fetc
     if(session.kind!=='api'||!value)return value;
     const user=session.user_id;
     const groups=[value.sources||[],value.history_sources||[],value.memory_sources||[],value.citation_sources||[]];
-    if (value.role && value.id) groups.push(...Object.values(agents.contexts.messageEvidence(user,value.id)));
+    let workspacePrivate = false;
+    if (value.role && value.id) {
+      groups.push(...Object.values(agents.contexts.messageEvidence(user,value.id)));
+      workspacePrivate = value.role === 'assistant' && Boolean(store.db.prepare(`SELECT 1 FROM runs WHERE user_id=? AND message_id=?
+        AND conversation_id=? AND json_extract(input,'$.workspace_manifest') IS NOT NULL`).get(user,value.id,value.conversation_id));
+    }
     if (value.kind && value.id && !value.role) {
       const row=store.db.prepare('SELECT input FROM runs WHERE user_id=? AND id=?').get(user,value.id);
-      if(row){const input=JSON.parse(row.input);groups.push(input.sources||[],input.context_sources||[],input.card_record_sources||[],
+      if(row){const input=JSON.parse(row.input);workspacePrivate=Boolean(input.workspace_manifest || input.workspace_selection);groups.push(input.sources||[],input.context_sources||[],input.card_record_sources||[],
         input.conversation_record_sources||[],input.memory_sources||[],input.space_references||[]);}
     }
-    if(hasExcludedSource(user,groups)){
+    if(workspacePrivate || hasExcludedSource(user,groups)){
       const {id,conversation_id,agent_id,role,status,kind,created_at}=value;
-      return {id,conversation_id,agent_id,role,status,kind,created_at,...(role?{text:'',evidence_state:'unavailable'}:{partial_text:''}),sources:[],evidence_withheld:true};
+      return {id,conversation_id,agent_id,role,status,kind,created_at,...(role?{text:'',evidence_state:'unavailable'}:{partial_text:''}),sources:[],evidence_withheld:true,
+        ...(workspacePrivate?{history_sources:[],history_sources_redacted:true,memory_sources:[],memory_sources_redacted:true}:{})};
     }
     const view={...value};
     if(!session.scopes.includes('space:read')){
       if(value.memory_manifest?.length)view.memory_manifest=[];
       if(value.memory_space_version!=null)view.memory_space_version=null;
+      delete view.workspace_manifest;
     }
     if(value.history_sources?.length&&(!session.scopes.includes('records:read')||((value.context_requires_space||value.memory_manifest?.length)&&!session.scopes.includes('space:read'))))Object.assign(view,{history_sources:[],history_sources_redacted:true});
     if(value.memory_sources?.length&&(!session.scopes.includes('space:read')||!session.scopes.includes('records:read')))Object.assign(view,{memory_sources:[],memory_sources_redacted:true});
@@ -268,20 +296,38 @@ export function createApplication({ config = configuration(), store = null, fetc
     const bytes = await body(request, 100 * 1024 * 1024); if (!bytes.length) fail(400, 'empty_asset', 'The original file is empty.');
     const hash = sha(bytes); const expected = request.headers['x-content-sha256'];
     if (expected && (!/^[0-9a-f]{64}$/.test(expected) || expected !== hash)) fail(422, 'asset_hash_mismatch', 'Original bytes do not match their checksum.');
-    const previous = store.db.prepare('SELECT id FROM assets WHERE user_id=? AND sha256=? AND filename=?').get(user, hash, filename);
-    if (previous) { const asset = store.asset(user, previous.id); store.recordTrash.holdUpload(user,asset.id); delete asset.path; return asset; }
+    const find = store.db.prepare('SELECT id FROM assets WHERE user_id=? AND sha256=? AND filename=?');
+    const owned = () => { const row = find.get(user, hash, filename); return row && store.asset(user, row.id); };
+    const finish = asset => {
+      store.recordTrash.holdUpload(user, asset.id);
+      delete asset.path;
+      return asset;
+    };
+    const previous = owned();
+    if (previous && await originalVerifier.verify(previous)) {
+      request.assertActive?.();
+      return finish(previous);
+    }
     const directory = join(config.directory, 'assets', user); await mkdir(directory, { recursive: true, mode: 0o700 });request.assertActive?.();
     const target = join(directory, hash); const temporary = target + '.' + randomUUID() + '.tmp';
-    try { await writeFile(temporary, bytes, { mode: 0o600, flag: 'wx' });request.assertActive?.(); } catch(error) { await unlink(temporary).catch(()=>{});throw error; }
-    const concurrent=store.db.prepare('SELECT id FROM assets WHERE user_id=? AND sha256=? AND filename=?').get(user,hash,filename);
-    if(concurrent){store.recordTrash.holdUpload(user,concurrent.id);await unlink(temporary);const asset=store.asset(user,concurrent.id);delete asset.path;return asset;}
-    renameSync(temporary, target);
-    const id = randomUUID();
-    store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(id, user, hash, filename, String(request.headers['content-type'] || 'application/octet-stream').split(';')[0].slice(0, 120), bytes.length, target, date());
-    store.recordTrash.holdUpload(user,id);
-    const asset = store.asset(user, id);
-    if (/^image\/(jpeg|png|webp|gif|avif|heic|heif)$/i.test(asset.mime_type)) void imagePreviews.read(user, id).catch(() => {});
-    delete asset.path; return asset;
+    let promoted = false;
+    try {
+      await writeFile(temporary, bytes, { mode: 0o600, flag: 'wx' });
+      request.assertActive?.();
+      const existing = owned();
+      if (existing && (existing.path !== target || existing.size_bytes !== bytes.length)) fail(409, 'asset_storage_mismatch', 'The saved original information does not match this upload.');
+      renameSync(temporary, target);
+      promoted = true;
+      if (existing) { originalVerifier.rememberWrite(existing); return finish(existing); }
+      const id = randomUUID();
+      store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(id, user, hash, filename, String(request.headers['content-type'] || 'application/octet-stream').split(';')[0].slice(0, 120), bytes.length, target, date());
+      const asset = store.asset(user, id);
+      originalVerifier.rememberWrite(asset);
+      if (/^image\/(jpeg|png|webp|gif|avif|heic|heif)$/i.test(asset.mime_type)) void imagePreviews.read(user, id).catch(() => {});
+      return finish(asset);
+    } finally {
+      if (!promoted) await unlink(temporary).catch(() => {});
+    }
   }
   async function route(request, response) {
     const origin = originOf(request); const url = new URL(request.url, origin); let path = url.pathname.slice('/api/v1'.length); const method = request.method;
@@ -303,6 +349,9 @@ export function createApplication({ config = configuration(), store = null, fetc
       try { session = store.authenticate(supplied); }
       catch (error) { if (error.status !== 401) throw error; }
     }
+    if (workspaceCredential(session) && (!request.headers.authorization?.startsWith('Bearer ') || !workspaceCredentialRoute(method, path))) {
+      fail(403, 'scope_denied', 'This credential only allows workspace reads and proposals.');
+    }
     const knowledge = isKnowledgeToken(session);
     const knowledgeCall = method === 'POST' && path === '/card-tools/call';
     if (knowledge && (session.scopes.length !== 1 || !request.headers.authorization?.startsWith('Bearer ') ||
@@ -311,7 +360,8 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if(method==='GET'&&/^\/connection-requests\/[0-9a-f-]{36}\/review$/.test(path))return connectionManagement.reviewPage(response);
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true, card_handoff: true, terminal_read_tools: true, deepseek_harness: !!config.ai.dsh, conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, note_research: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
+    // Older status clients retain the first 64 capability flags. Append new flags.
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true, card_handoff: true, terminal_read_tools: true, deepseek_harness: !!config.ai.dsh, conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, note_research: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true, record_version_pages: true, record_text_restoration: true, related_note_sources: true, notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true, card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true, note_create_review: true, agent_markdown_workspace: !!workspace }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -447,6 +497,15 @@ export function createApplication({ config = configuration(), store = null, fetc
       try{return json(response,200,await setupSuggestions.suggest(session,input,{reauth:()=>store.authenticate(supplied),signal:controller.signal}));}
       finally{response.removeListener('close',closed);}
     }
+    if (workspaceRoutes && await workspaceRoutes.handle(request, response, { path, method, session, url, json, data, key, sessionOnly })) return;
+    const workspaceHost = method === 'POST' && /^\/agent-hosts\/([0-9a-f-]{36})\/workspace\/(context|tool)$/i.exec(path);
+    if (workspaceHost && workspace) {
+      sessionOnly(session);
+      const [,host,operation] = workspaceHost;
+      const result = operation.toLowerCase() === 'context' ? remoteChat.workspaceForHost(user, session.hash, host, await data(request, 8192))
+        : remoteChat.workspaceToolForHost(user, session.hash, host, await data(request, 48 * 1024));
+      return json(response, 200, result);
+    }
     if (await libraryRoute(library, request, response, { path, method, session, origin, url, json, data, key, scope, sessionOnly, reauth:() => store.authenticate(supplied) })) return;
     if(await collaborationRoute(agentTools,request,response,{path,method,session,json,data,remoteChat}))return;
     if(await capabilityRoute(capabilities,request,response,{path,method,session,json,data,url,reauth:()=>store.authenticate(supplied)}))return;
@@ -504,14 +563,21 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if (path === '/agent-space' && method === 'GET') {
       scope(session, 'space:read');
-      if(agents.resolve(user,agentID).location==='mac')return json(response,200,remoteSettings.read(user,agentID));
+      if(agents.resolve(user,agentID).location==='mac'){
+        const result=session.kind==='session'&&remoteSettings.managed(user,agentID);
+        if(result){const {space,runtime}=result;return json(response,200,{space,runtime});}
+        return json(response,200,remoteSettings.read(user,agentID));
+      }
       const document=agents.readSpace(user,agentID);
       if(document.memory.some(item=>item.sources.length)) scope(session,'records:read');
       return json(response, 200, {space: {...document,memory:memoryItemsView(session,document.memory)}, runtime: {configured: !!config.ai.enabled, provider: config.ai.provider || 'none', model: config.ai.model || null, behavior_version: personalityVersion, skills_mode: 'instructions', external_tools: !!config.ai.enabled, tool_discovery:config.ai.tool_namespaces?'load_tool_namespace':'search_tools', scheduled_tasks:true, agent_collaboration:true, web_search:webTools.available}});
     }
     if (path === '/agent-space' && method === 'PUT') {
       sessionOnly(session); const input = await data(request);
-      if(agents.resolve(user,agentID).location==='mac'){const result=remoteSettings.update(user,session.hash,agentID,input,key(request));return json(response,['queued','applying'].includes(result.pending_update?.status)?202:200,result);}
+      if(agents.resolve(user,agentID).location==='mac'){
+        const result=remoteSettings.updateManaged(user,agentID,input,key(request))||remoteSettings.update(user,session.hash,agentID,input,key(request));
+        return json(response,['queued','applying'].includes(result.pending_update?.status)?202:200,result);
+      }
       const space = agents.writeSpace(user, input, key(request),agentID);
       return json(response, 200, {space});
     }
@@ -564,8 +630,10 @@ export function createApplication({ config = configuration(), store = null, fetc
       scope(session, 'records:read');
       const includeReplies=url.searchParams.get('include_replies')==='true';
       if(includeReplies)scope(session,'messages:read');
-      const page=store.listRecords(user,Object.fromEntries(url.searchParams), { agent:session.kind==='api' });
-      if (session.kind==='session') page.records=page.records.map(record=>library.decorate(user, record));
+      const revisionEpoch = session.kind === 'session' && !includeReplies ? notesRevisionEpoch + ':' + library.notesRevision(user) : undefined;
+      if (revisionEpoch && url.searchParams.getAll('if_revision').length > 1) fail(400, 'invalid_notes_revision', 'Use one confirmed Notes revision.');
+      const page=store.listRecords(user,Object.fromEntries(url.searchParams), { agent:session.kind==='api', revisionEpoch });
+      if (session.kind==='session' && page.records) page.records=page.records.map(record=>library.decorate(user, record));
       if(includeReplies)page.reply_summaries=recordReplySummaries(store,user,page.records);
       return json(response,200,page);
     }
@@ -580,8 +648,15 @@ export function createApplication({ config = configuration(), store = null, fetc
       if(session.kind==='api')result.record_ids=result.record_ids.filter(id=>!library.isExcluded(user,id));
       return json(response, 200, result);
     }
-    const transcriptionPath = path.match(/^\/records\/([0-9a-f-]+)\/transcription$/i);
-    if (transcriptionPath && ['GET', 'POST'].includes(method)) {
+    if (path === '/records/bundle-import' && method === 'POST') {
+      scope(session, 'records:read'); scope(session, 'records:write');
+      const input = await data(request, 9 * 1024 * 1024);
+      const result = await importBundleRecords(store, user, input, { origin, agent: session.kind === 'api', originalVerifier, assertActive: request.assertActive });
+      return json(response, 200, result);
+    }
+    const transcriptionPath = path.match(/^\/records\/([0-9a-f-]+)\/(transcription|timed-transcription)$/i);
+    const includeTimestamps = transcriptionPath?.[2].toLowerCase() === 'timed-transcription';
+    if (transcriptionPath && (method === 'POST' || method === 'GET' && !includeTimestamps)) {
       scope(session, 'records:read');
       const id = validateID(transcriptionPath[1]);
       agentSource(id);
@@ -589,7 +664,12 @@ export function createApplication({ config = configuration(), store = null, fetc
       scope(session, 'records:write'); scope(session, 'agent:run');
       const input = await data(request);
       agentSource(id);
-      privacy.require(user,'voice_transcription'); return json(response, 202, voiceJobs.submit(user, id, input, key(request)));
+      if (!includeTimestamps) privacy.require(user, 'voice_transcription');
+      const authorizeTimedAdmission = () => {
+        if (!supportsSentenceTiming(config.voice)) fail(503, 'voice_sentence_timing_unavailable', 'Sentence timing is unavailable for the configured transcription service.');
+        privacy.require(user, 'voice_transcription');
+      };
+      return json(response, 202, voiceJobs.submit(user, id, input, key(request), { includeTimestamps, authorizeTimedAdmission }));
     }
     const transcriptPath = path.match(/^\/records\/([0-9a-f-]+)\/transcript$/i);
     if (transcriptPath && method === 'POST') {
@@ -616,6 +696,75 @@ export function createApplication({ config = configuration(), store = null, fetc
       result.messages=result.messages.map(message=>provenanceView(session,message));
       return json(response,200,result);
     }
+    const recordVersionPath = path.match(/^\/records\/([0-9a-f-]+)\/versions\/([0-9]+)$/i);
+    if (recordVersionPath && method === 'GET') {
+      scope(session, 'records:read');
+      const id = validateID(recordVersionPath[1]);
+      agentSource(id);
+      const { record, current } = store.getRecordVersion(user, id, Number(recordVersionPath[2]), { currentTextMetadataOnly: true });
+      return json(response, 200, { record, current: { version: current.version, coordinate: recordTextLayer(current).coordinate } });
+    }
+    const relatedNotesPath = path.match(/^\/records\/([0-9a-f-]+)\/related$/i);
+    if (relatedNotesPath && method === 'GET') {
+      scope(session, 'records:read'); sessionOnly(session);
+      const recordID = validateID(relatedNotesPath[1]);
+      const version = url.searchParams.get('version'), coordinate = url.searchParams.get('coordinate');
+      if (url.searchParams.getAll('version').length !== 1 || !/^[1-9]\d*$/.test(version) || !Number.isSafeInteger(Number(version))
+        || url.searchParams.getAll('coordinate').length > 1 || [...url.searchParams.keys()].some(name => !['version', 'coordinate'].includes(name))) {
+        fail(400, 'invalid_version', 'Choose an exact saved note version.');
+      }
+      const seed = { record_id: recordID, version: Number(version), ...(coordinate === null ? {} : { coordinate }) };
+      const { items } = cardTools.executor.related(user, { seeds: [seed], sort: 'relevance', limit: 8 },
+        { kind: 'library', includeAttachments: false }, 8192, { allowEmpty: true });
+      return json(response, 200, { items: items.map(({ ref, captured_at, preview, matched_terms }) => ({ ref, captured_at, preview, matched_terms })) });
+    }
+    const recordVersionsPath = path.match(/^\/records\/([0-9a-f-]+)\/versions$/i);
+    if (recordVersionsPath && method === 'GET') {
+      scope(session, 'records:read');
+      const id = validateID(recordVersionsPath[1]);
+      agentSource(id);
+      const before = url.searchParams.get('before_version');
+      if (url.searchParams.size && (url.searchParams.size !== 1 || before === null || !/^[1-9]\d*$/.test(before))) {
+        fail(400, 'invalid_version', 'Choose a saved record version.');
+      }
+      const page = store.getRecordVersionPage(user, id, before === null ? null : Number(before));
+      if (page.record && session.kind === 'session') page.record = library.decorate(user, page.record);
+      return json(response, 200, page);
+    }
+    const recordTextRestorationPath = path.match(/^\/records\/([0-9a-f-]+)\/text-restoration$/i);
+    if (recordTextRestorationPath && method === 'POST') {
+      scope(session, 'records:read'); scope(session, 'records:write');
+      const id = validateID(recordTextRestorationPath[1]);
+      const input = await data(request);
+      if (!Object.hasOwn(input, 'restore_text_from_version')) fail(400, 'invalid_restoration', 'Choose one earlier version to restore its written text.');
+      agentSource(id);
+      return json(response, 200, { record: store.updateRecord(user, id, input, key(request)) });
+    }
+    const noteEditPath = path.match(/^\/records\/([0-9a-f-]+)\/note-edit$/i);
+    if (noteEditPath && method === 'POST') {
+      sessionOnly(session);
+      const { message_id, expected_version, ...rest } = await data(request);
+      if (Object.keys(rest).length) fail(400, 'invalid_note_edit', 'Choose the suggested update and reviewed version.');
+      return json(response, 200, { record: store.updateRecord(user, validateID(noteEditPath[1]), {
+        apply_note_edit_message_id: validateID(message_id), expected_version,
+      }, key(request)) });
+    }
+    const noteEditPreviewPath = path.match(/^\/messages\/([0-9a-f-]+)\/note-edit$/i);
+    if (noteEditPreviewPath && method === 'GET') {
+      sessionOnly(session);
+      const edit = store.getNoteEditProposal(user, validateID(noteEditPreviewPath[1]));
+      const current = store.getCurrentRecord(user, edit.target.record_id);
+      const original = recordTextLayer(current, 'original_text');
+      let applied_version;
+      if (current.version > edit.target.version) {
+        const { record } = store.getRecordVersion(user, current.id, edit.target.version + 1);
+        if (record.meta.note_edit?.message_id === edit.message.id && record.meta.note_edit.to_version === record.version) applied_version = record.version;
+      }
+      return json(response, 200, { proposal: {
+        record_id: current.id, base_version: edit.target.version, current_version: current.version, current_text: original.text, text: edit.text,
+        ...(applied_version ? { applied_version } : {}),
+      } });
+    }
     const recordPath = path.match(/^\/records\/([0-9a-f-]+)(\/feedback)?$/i);
     if (recordPath) {
       const id = validateID(recordPath[1]);
@@ -628,15 +777,22 @@ export function createApplication({ config = configuration(), store = null, fetc
         if (Object.hasOwn(input, 'include_transcript') && typeof input.include_transcript !== 'boolean') fail(400, 'invalid_feedback_sources', 'Choose whether to include the derived transcript.');
         if (input.include_transcript === true && !expected) fail(400, 'source_version_required', 'Choose the saved transcript version before requesting feedback.');
         const retryID=Object.hasOwn(input,'retry_run_id')?validateID(input.retry_run_id):null;
+        const captureEvent=input.trigger==='note.created';
+        if(Object.hasOwn(input,'trigger')&&(!captureEvent||retryID))
+          fail(400,'invalid_feedback_trigger','Choose a note creation event or a separate retry.');
+        const selectedVersion=captureEvent?(input.expected_version??1):input.expected_version;
         if(retryID&&(!expected||Object.hasOwn(input,'include_transcript')))fail(400,'invalid_feedback_retry','Retry the selected attempt and saved version.');
         if(retryID&&Object.hasOwn(input,'agent_id'))fail(400,'invalid_feedback_retry','Retry retains its original Agent.');
         const payload = { record_id: id,...(Object.hasOwn(input,'agent_id')?{agent_id:input.agent_id}:{}),...(retryID?{retry_run_id:retryID}:{}), ...(expected ? { expected_version: input.expected_version } : {}), ...(input.include_transcript === true ? { include_transcript: true } : {}) };
         const receiptKey=key(request);
         if(retryID&&(!receiptKey||receiptKey.length>200))fail(400,'idempotency_required','A bounded Idempotency-Key is required.');
-        const run = store.receipt(user, retryID?'feedback-retry:'+retryID:'feedback:'+id, retryID?'retry':receiptKey, payload, () => {
-          if (expected && store.getRecord(user, id).record.version !== input.expected_version) fail(409, 'version_conflict', 'This record changed. Review it before requesting feedback.');
-          return runs.insert(user, { kind: 'feedback', agent_id: input.agent_id||'tormie', record_id: id, retry_run_id:retryID, include_transcript: input.include_transcript === true, include_onboarding: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') });
-        });
+        const create = () => {
+          if (selectedVersion!==undefined && store.getCurrentRecord(user, id).version !== selectedVersion) fail(409, 'version_conflict', 'This record changed. Review it before requesting feedback.');
+          return runs.insert(user, { kind: 'feedback', agent_id: input.agent_id||'tormie', record_id: id, retry_run_id:retryID, include_transcript: input.include_transcript === true, include_onboarding: session.kind === 'session', include_workspace: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') });
+        };
+        const run = captureEvent
+          ? store.captureFeedbackReceipt(user,id,agents.resolve(user,input.agent_id||'tormie').id,selectedVersion,receiptKey,payload,create)
+          : store.receipt(user,retryID?'feedback-retry:'+retryID:'feedback:'+id,retryID?'retry':receiptKey,payload,create);
         runs.wake(); return json(response, 202, { run });
       }
       if (method === 'GET') {
@@ -648,6 +804,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       if (method === 'PATCH') {
         scope(session, 'records:write'); const input = await data(request);
         agentSource(id);
+        if (['restore_text_from_version', 'apply_note_edit_message_id'].some(field => Object.hasOwn(input, field))) fail(400, 'invalid_edit', 'Use the dedicated version update endpoint.');
         if (['transcript_text', 'append_asset_ids', 'remove_image_asset_ids'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
         if (Object.hasOwn(input, 'append_asset_ids')) checkAssetReferences([{ assets: input.append_asset_ids }]);
         return json(response, 200, { record: store.updateRecord(user, id, input, key(request)) });
@@ -842,12 +999,49 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if (['/messages', '/agent/run'].includes(path) && method === 'POST') {
       scope(session, 'messages:write'); const input = await data(request); const useAI = path === '/agent/run' || input.request_ai !== false; if(useAI)privacy.require(user,'ai_processing');
+      const acceptWhileReplying = path === '/messages' && input.accept_while_replying === true;
+      if (Object.hasOwn(input, 'note_edit_target')) {
+        sessionOnly(session);
+        if (!useAI || input.note_research !== true || (input.agent_id ?? 'tormie') !== 'tormie' || !input.note_edit_target) {
+          fail(400, 'invalid_note_edit', 'Choose a written note and request an update from Tormie.');
+        }
+      }
       if(Object.hasOwn(input,'card_context') && Object.hasOwn(input,'conversation_id')) fail(400,'ambiguous_context','Choose a card or an existing conversation.');
       if(input.card_context && Object.hasOwn(input.card_context,'space_version'))scope(session,'space:read');
       const requested=input.conversation_id?contexts.get(user,input.conversation_id):null;
+      if (Object.hasOwn(input,'analyze_card_images') && typeof input.analyze_card_images !== 'boolean')
+        fail(400,'invalid_card_vision','Choose whether to include the saved card images.');
+      const cardVision=input.analyze_card_images===true;
+      if (Object.hasOwn(input,'include_card_text_layers') && typeof input.include_card_text_layers !== 'boolean')
+        fail(400,'invalid_card_text_layers','Choose whether to include both saved text layers.');
+      const cardTextLayers=input.include_card_text_layers===true;
+      if(cardTextLayers && (!useAI || remoteChat.binding(user,input.agent_id)))
+        fail(400,'invalid_card_text_layers','Send with an account Agent to inspect both saved text layers.');
+      if(cardVision && (!useAI || !config.ai.vision || remoteChat.binding(user,input.agent_id)))
+        fail(400,'vision_unavailable','Choose a vision-capable account Agent to inspect saved card images.');
       if (Object.hasOwn(input,'note_research') && typeof input.note_research !== 'boolean')
         fail(400,'invalid_note_research','Choose whether this request should search notes.');
-      if (input.note_research === true || input.card_context || requested?.anchor || requested?.sources?.length || input.sources?.length || input.analyze_images === true) scope(session, 'records:read');
+      if (input.note_research === true || input.card_context || requested?.anchor || requested?.sources?.length || input.sources?.length || input.analyze_images === true || cardVision || cardTextLayers) scope(session, 'records:read');
+      let noteResearchScope;
+      if(Object.hasOwn(input,'note_research_scope')){
+        const search=input.note_research_scope;
+        const keys=['q','tag','captured_from','captured_before','sort'];
+        if(!useAI||input.note_research!==true||input.note_edit_target||input.card_context||requested?.anchor||
+            input.reply_to_message_id||input.sources?.length||input.analyze_images===true||cardVision||cardTextLayers||(input.agent_id??requested?.agent_id??'tormie')!=='tormie'||
+            !search||typeof search!=='object'||Array.isArray(search)||Object.keys(search).some(key=>!keys.includes(key)||typeof search[key]!=='string')||
+            !search.q?.trim()||search.q.length>500)
+          fail(400,'invalid_note_research_scope','Choose the keyword, tag, date range and order for this Notes analysis.');
+        const {q,responseScope}=store.recordFeedFilter(user,search);
+        const {tag_scope,sort_scope,capture_scope}=responseScope;
+        noteResearchScope={q,sort:sort_scope,...(tag_scope?{tag:tag_scope}:{}),
+          ...(capture_scope?.from?{captured_from:capture_scope.from}:{}),...(capture_scope?.before?{captured_before:capture_scope.before}:{})};
+      }
+      let referenceDay;
+      if(Object.hasOwn(input,'reference_day')){
+        if(!useAI || !Array.isArray(input.sources) || !input.sources.some(source=>source && source.purpose!=='attachment'))
+          fail(400,'invalid_reference_day','Send a selected note reference to use a local reference day.');
+        referenceDay=chatReferenceDay(input.reference_day);
+      }
       if(Object.hasOwn(input,'reply_to_message_id')){scope(session,'messages:read');validateID(input.reply_to_message_id);}
       if(Object.hasOwn(input,'card_handoff')){
         sessionOnly(session);
@@ -860,7 +1054,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       if(useAI && !input.card_context)runs.reconcileWaiting(user,requested?.id||store.primaryConversation(user).id);
       if(remoteChat.binding(user,input.agent_id)){
         sessionOnly(session);if(!useAI)fail(400,'remote_reply_required','Send this message when the Mac Agent is online.');
-        remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>remoteChat.send(user,session.hash,input,origin,{defaultToPrimary:true}));
+        remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>remoteChat.send(user,session.hash,input,origin,{defaultToPrimary:true,acceptWhileReplying}));
         return json(response,201,{...result,message:provenanceView(session,result.message)});
       }
       const result = store.receipt(user, 'messages:withrun', key(request), terminalReadTools?{input,terminal_read_tools:true}:input, () => {
@@ -875,8 +1069,17 @@ export function createApplication({ config = configuration(), store = null, fetc
         }
         if(Object.hasOwn(input,'context_revision'))contexts.checkRevision(input.context_revision,contexts.state(user,conversation.id).revision);
         if(conversation.anchor||conversation.sources?.length)scope(session,'records:read');
-        const sources=contexts.sendSources(user,conversation,input.sources);
-        const replyContext=input.reply_to_message_id?{...contexts.state(user,conversation.id),agent_id:agent.id,capability_manifest:capabilities.resolve(user,agent.id)}:null;
+        if(cardVision){
+          const anchor=conversation.anchor;
+          const source=anchor&&store.readAgentSourceRevision(user,anchor.record_id,anchor.version).reference;
+          const photoCount=source?.assets?.filter(asset=>asset?.mime_type?.startsWith('image/')).length||0;
+          if(photoCount>MAX_VISION_IMAGES)fail(400,'image_limit','Select up to four photos for one request.');
+          if(!photoCount)
+            fail(400,'no_vision_images','Choose a saved card with images to inspect.');
+        }
+        const sources=noteResearchScope?[]:contexts.sendSources(user,conversation,input.sources,{includeAnchorLayers:cardTextLayers});
+        const replyContext=input.reply_to_message_id?{...contexts.state(user,conversation.id),agent_id:agent.id,
+          reply_to_message_id:input.reply_to_message_id,capability_manifest:capabilities.resolve(user,agent.id)}:null;
         const reply=input.card_handoff
           ? conversationTools.evidence.cardHandoff(user,conversation.id,input.reply_to_message_id,undefined,replyContext)
           : input.reply_to_message_id?conversationTools.evidence.reply(user,conversation.id,input.reply_to_message_id,session.kind==='api'?session.scopes:undefined,replyContext):null;
@@ -884,13 +1087,14 @@ export function createApplication({ config = configuration(), store = null, fetc
         const signedIn=session.kind==='session';
         const canReadSources=signedIn||session.scopes.includes('records:read');
         const run=useAI?runs.insert(user,{
-          kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,
-          sources:message.sources,reply_to_message_id:input.reply_to_message_id,
-          note_research:input.note_research===true,analyze_images:input.analyze_images===true,allow_reaction:!terminalReadTools&&input.allow_reaction===true,
+          kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,
+          sources:message.sources,reply_to_message_id:input.reply_to_message_id,reference_day:referenceDay,
+          note_create_review:signedIn && input.note_create_review===true,
+          note_research:input.note_research===true,note_research_scope:noteResearchScope,note_edit_target:input.note_edit_target,analyze_images:input.analyze_images===true,analyze_card_images:cardVision,allow_reaction:!input.note_edit_target&&!terminalReadTools&&input.allow_reaction===true,
           tools_authorized:terminalReadTools||signedIn&&request.headers['x-tormie-chat-tools']==='1',terminal_read_tools:terminalReadTools,
           builtin_tools_only:input.builtin_tools_only===true,
-          tool_session_hash:signedIn||terminalReadTools?session.hash:null,tool_origin:origin,include_onboarding:signedIn,
-          include_space:signedIn||session.scopes.includes('space:read'),
+          tool_session_hash:signedIn||terminalReadTools?session.hash:null,tool_origin:origin,include_onboarding:signedIn&&!noteResearchScope,
+          include_space:signedIn||session.scopes.includes('space:read'),include_workspace:signedIn&&!noteResearchScope,
           history_space_authorized:signedIn||session.scopes.includes('space:read'),history_sources_authorized:canReadSources,space_sources_authorized:canReadSources
         }):{id:null,status:'not_requested'};
         return {conversation:contexts.get(user,conversation.id),message,run,...(discussion_resolution?{discussion_resolution}:{})};
@@ -983,11 +1187,13 @@ export function createApplication({ config = configuration(), store = null, fetc
       } catch { /* A diagnostic sink cannot change the public response. */ }
       if (response.headersSent) { response.destroy(); return; }
       if (error instanceof Fault) json(response, error.status, { error: { code: error.code, message: error.message, retryable: error.retryable }, request_id: response.getHeader('X-Request-ID') });
+      else if (error?.code === 'ENOSPC' || (error?.code === 'ERR_SQLITE_ERROR' && (error.errcode & 0xff) === 13))
+        json(response, 503, { error: { code: 'storage_unavailable', message: 'Tormie storage is full. Retry after space becomes available.', retryable: true }, request_id: response.getHeader('X-Request-ID') });
       else json(response, 500, { error: { code: 'internal_error', message: 'The service could not complete this request.', retryable: true }, request_id: response.getHeader('X-Request-ID') });
     } finally {request.releasePrivacy?.();}
   };
   let closed = false;
-  return { handle, upgrade: voiceBridge.upgrade, store, library, config, agents, runs, tasks, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,imagePreviews,trashCleanup,
+  return { handle, upgrade: voiceBridge.upgrade, store, library, config, agents, runs, tasks, workspace, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,imagePreviews,trashCleanup,
     async close() {
       if (closed) return; closed = true; setupSuggestions.close(); trashCleanup.close(); voiceShutdown.abort(); voiceBridge.close(); tasks.close(); agentTools.close(); remoteChat.close();
       try { await library.stop(); await imagePreviews.close(); await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }

@@ -1,16 +1,20 @@
 import {compactSources, contextAllows, memoryRevision, mergeCapabilityEvidence} from './conversation-evidence.mjs';
 import { randomUUID } from 'node:crypto';
 import { emailReviewDigest, confirmEmailReview } from './gmail.mjs';
-import { Fault, fail } from './store.mjs';
+import { Fault, fail, sha } from './store.mjs';
+import { NOTE_REVIEW_CONNECTION, noteReviewTool, noteReviewSchema, proposedNote, reviewedNote } from './chat-note-review.mjs';
 import { unique } from '../packages/conversation-tools/contract.mjs';
 import { CONVERSATION_CONNECTION_ID, resultReferences } from './conversation-tools.mjs';
 import { publicURL, WEB_CONNECTION_ID } from './web-search.mjs';
+import { confirmedEmptyNotes } from './note-search-outcome.mjs';
 import { CARD_TOOL_NAMES } from '../packages/knowledge/card-schema.mjs';
 import { CARD_CONNECTION_ID } from './card-tool-routes.mjs';
 import { cardToolBudget } from './card-tools.mjs';
+import { dshContextWireBytes } from './dsh-prompt.mjs';
 import {connectionManagementDefinitions,connectionManagementNames,connectionManagementReceipt} from './connection-management.mjs';
 import { z } from 'zod';
 import { LIBRARY_CONNECTION_ID, libraryRecallInput, libraryToolDefinitions } from '../packages/knowledge/library-tools.mjs';
+import { RunWorkspaceTools, scheduledWorkspaceTool, workspaceTool } from './run-workspace-tools.mjs';
 
 const stamp = () => new Date().toISOString();
 const activeToolSession = (service, user, hash) => typeof hash === 'string' && !!service.store.db.prepare("SELECT 1 FROM sessions WHERE hash=? AND user_id=? AND kind='session' AND expires_at>?").get(hash, user, stamp());
@@ -97,7 +101,7 @@ const fetchReferenceLink = {
   }
 };
 export function publicToolRequests(input) {
-  return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error, review, evidence_withheld, prepared_call_id }) => ({ id, connection_id, service, tool, arguments: args, status, ...(evidence_withheld?{evidence_withheld:true}:{}), ...(prepared_call_id?{prepared_call_id}:{}), ...(review ? { review, review_digest: emailReviewDigest(review) } : {}), ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
+  return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error, review, evidence_withheld, prepared_call_id, reference_day_read }) => ({ id, connection_id, service, tool, arguments: args, status, ...(evidence_withheld?{evidence_withheld:true}:{}), ...(prepared_call_id?{prepared_call_id}:{}), ...(reference_day_read?{reference_day_read:true}:{}), ...(review ? { review, review_digest: emailReviewDigest(review) } : {}), ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
 }
 function assistantToolTurn(calls, text) {
   const reasoning = calls.reasoning_content;
@@ -148,6 +152,7 @@ export class RunTools {
   constructor(service, row, input) {
     this.service = service; this.row = row; this.input = input;
     this.state = input.tool_state ||= { turns: [], tools: [], requests: [], model_turns: 0 };
+    this.workspace = new RunWorkspaceTools(service,row,input);
   }
   authorizeActor(sessionHash) {
     if (!activeToolSession(this.service, this.row.user_id, sessionHash)) fail(401, 'tool_session_expired', 'Sign in again before using connected tools.');
@@ -159,6 +164,9 @@ export class RunTools {
   }
   authorize(sessionHash = this.input.tool_session_hash) {
     const { service: s, input, row } = this;
+    if (row.kind==='scheduled'&&input.workspace_proposal_only===true&&this.workspace.available()) {
+      s.store.privacy?.requireRun(row.user_id,input);s.sources(row,input);return;
+    }
     if (row.kind !== 'conversation' || input.tools_authorized !== true || !s.connections) fail(403, 'tools_unavailable', 'Connected tools are unavailable for this request.');
     if(!activeRunToolActor(s,row.user_id,input))fail(401,'tool_session_expired','Sign in again before using connected tools.');
     if(sessionHash!==input.tool_session_hash)this.authorizeActor(sessionHash);
@@ -168,12 +176,27 @@ export class RunTools {
   }
   terminalReadAllowed(connection,name) {
     return connection===CONVERSATION_CONNECTION_ID ||
-      (connection===CARD_CONNECTION_ID && CARD_TOOL_NAMES.includes(name) && name!=='tormie_collection_save');
+      (connection===CARD_CONNECTION_ID && CARD_TOOL_NAMES.includes(name) && name!=='tormie_collection_save') ||
+      this.publicFallbackAllowed(connection,name);
   }
+  publicFallbackAllowed(connection,name) {
+    return connection===WEB_CONNECTION_ID && ['web_search','web_fetch'].includes(name) &&
+      !!this.input.note_research_scope && this.input.terminal_read_tools!==true && confirmedEmptyNotes(this.input);
+  }
+  readsOnly() { return this.input.terminal_read_tools === true || !!this.input.note_edit_target || !!this.input.note_research_scope; }
+  canReviewNote() { return this.input.note_create_review===true && !this.readsOnly() && !this.input.note_research; }
   policy(request) {
-    if(this.input.terminal_read_tools && !this.terminalReadAllowed(request.connection_id,request.tool))
-      fail(403,'tool_scope_denied','This terminal Run permits Tormie reads only.');
+    if(this.input.note_research_scope && request.connection_id!==CARD_CONNECTION_ID &&
+        !this.publicFallbackAllowed(request.connection_id,request.tool))
+      fail(403,'tool_scope_denied','This analysis uses the active Notes search.');
+    if(this.readsOnly() && !this.terminalReadAllowed(request.connection_id,request.tool))
+      fail(403,'tool_scope_denied','This request permits Tormie reads only.');
     if(this.input.capability_manifest?.mode==='none')fail(403,'tools_unavailable','This Agent is configured for conversation only.');
+    if(request.connection_id===NOTE_REVIEW_CONNECTION){
+      if(!this.canReviewNote() || request.tool!==noteReviewTool.function.name || request.generation!==1 || request.schema_hash!==noteReviewSchema)
+        fail(403,'note_review_unavailable','This chat cannot review a new note.');
+      return {auto_approved:false,requires_confirmation:true};
+    }
     if(request.connection_id===CONVERSATION_CONNECTION_ID){
       const policy=this.service.conversationTools.toolPolicy(this.row.user_id,this.input.agent_id,request.tool,this.input.conversation_tool_grant);
       if(request.generation!==policy.generation||request.schema_hash!==policy.schema_hash)fail(409,'tool_permission_changed','Conversation access changed.');
@@ -211,14 +234,15 @@ export class RunTools {
     s.traceToolChanges(this.row, before, this.state.requests);
   }
   definitions() {
+    if(this.input.workspace_proposal_only)return this.workspace.available()?[scheduledWorkspaceTool]:[];
     if(this.dshReads)return this.dshReads.map(tool=>({type:'function',function:{name:tool.name,description:tool.description,parameters:tool.inputSchema}}));
     if(this.input.capability_manifest?.mode==='none')return [];
-    const workspaceTools = this.service.library?.settings(this.row.user_id).agent_read_enabled ? [libraryRecallTool] : [];
+    const workspaceTools = !this.input.note_research_scope && this.service.library?.settings(this.row.user_id).agent_read_enabled ? [libraryRecallTool] : [];
     const loadedMemory = this.state.memory_namespace_loaded && this.service.deferMemory(this.input) ? [memorySearch] : [];
     const loaded=this.state.tools.map(tool => ({type:'function',function:{name:tool.function_name,description:tool.description,parameters:tool.inputSchema}}));
     const discovery=[...workspaceTools,searchTool,...(this.service.config.ai.tool_namespaces?[loadToolNamespace]:[]),...loadedMemory];
-    if(this.input.terminal_read_tools)return [...discovery,...loaded];
-    return [...discovery,...this.referenceLinkDefinitions(),...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]),...this.skillDefinitions(),...loaded];
+    if(this.readsOnly())return [...discovery,...loaded];
+    return [...discovery,...(this.canReviewNote()?[noteReviewTool]:[]),...(this.workspace.available()?[workspaceTool]:[]),...this.referenceLinkDefinitions(),...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]),...this.skillDefinitions(),...loaded];
   }
   referenceLinks() {
     return this.input.capability_manifest?.links ?? [];
@@ -254,7 +278,34 @@ export class RunTools {
     }
   }
   contextReserve() {
-    return requestInputBytes(this.state.turns, this.dshDefinitions ?? this.definitions());
+    return requestInputBytes(this.workspaceTurns(), this.dshDefinitions ?? this.definitions());
+  }
+  async prefetchReferenceDay(budget,signal) {
+    const {input,row,service,state}=this;
+    if(!input.reference_day || this.readsOnly() || state.turns.length || state.requests.length || budget<12000 || !input.card_tool_grant?.enabled) return;
+    const tools=service.cardTools?.searchTools(row.user_id,input.agent_id,'tormie notes',CARD_TOOL_NAMES.length,input.card_tool_grant)||[];
+    const onDate=tools.find(tool=>tool.name==='tormie_notes_on_date'), read=tools.find(tool=>tool.name==='tormie_notes_read');
+    if(!onDate || !read || ![onDate,read].every(tool=>this.cardToolGranted(tool)))return;
+    const use=async(tool,args)=>{
+      signal.throwIfAborted();
+      if(!service.current(row))return;
+      this.authorize();
+      const call={id:randomUUID(),type:'function',function:{name:tool.function_name,arguments:JSON.stringify(args)}};
+      const request={id:randomUUID(),call_id:call.id,connection_id:CARD_CONNECTION_ID,service:tool.service,
+        tool:tool.name,arguments:args,generation:tool.generation,schema_hash:tool.schema_hash,
+        automatic:true,status:'approved',reference_day_read:true,result_budget:Math.min(3000,Math.floor(budget/12))};
+      const policy=this.policy(request);
+      if(!policy.auto_approved || policy.requires_confirmation)return;
+      state.turns.push(assistantToolTurn([call],''));
+      state.requests.push(request);
+      await this.dispatch(request,signal);
+      if(request.status==='complete')return request.result;
+    };
+    const listed=await use(onDate,{...input.reference_day,field:'captured_at',limit:6});
+    const selected=new Set(input.sources.map(source=>`${source.record_id}:${source.version}`));
+    const requests=(listed?.items||[]).filter(item=>!selected.has(`${item.ref.record_id}:${item.ref.version}`))
+      .map(item=>({...item.ref,length:400}));
+    if(requests.length)await use(read,{requests});
   }
   prepareDshTools() {
     this.authorize();
@@ -262,13 +313,13 @@ export class RunTools {
     const { service, row, input, state } = this;
     const direct = (service.cardTools?.searchTools(row.user_id, input.agent_id, 'tormie notes',
       CARD_TOOL_NAMES.length, input.card_tool_grant) || [])
-      .filter(tool => dshDirectNames.has(tool.name) && this.dshCardGranted(tool));
+      .filter(tool => dshDirectNames.has(tool.name) && this.cardToolGranted(tool));
     for (const tool of direct) {
       this.policy({ ...tool, tool: tool.name });
       if (!state.tools.some(entry => entry.function_name === tool.function_name)) state.tools.push(tool);
     }
     this.dshDefinitions = this.definitions().filter(tool =>
-      ['search_tools', 'load_tool_namespace'].includes(tool.function.name) || dshDirectNames.has(tool.function.name));
+      ['search_tools', 'load_tool_namespace', noteReviewTool.function.name, workspaceTool.function.name].includes(tool.function.name) || dshDirectNames.has(tool.function.name));
     const other = {
       name: 'tormie_call_tool',
       description: 'Call an available Tormie tool by name with its exact arguments encoded as JSON. Use only tools shown by discovery or inspect a tool first with inspect_only.',
@@ -285,7 +336,16 @@ export class RunTools {
   }
 
   continuationState() {
-    return this.state.turns.filter(turn => turn.role === 'tool').map(turn => JSON.parse(turn.content));
+    return this.workspaceTurns().filter(turn => turn.role === 'tool').map(turn => JSON.parse(turn.content));
+  }
+
+  workspaceTurns() {
+    if(!this.input.workspace_tool_reads?.length)return this.state.turns;
+    return this.state.turns.map(turn=>{
+      if(turn.role!=='tool')return turn;
+      const read=this.input.workspace_tool_reads.find(item=>item.call_id===turn.tool_call_id);
+      return read ? {...turn,content:JSON.stringify({untrusted:true,workspace:this.workspace.inspect(read.arguments,read.proof)})} : turn;
+    });
   }
 
   usedNoteTools() {
@@ -328,7 +388,7 @@ export class RunTools {
     const accepted = await this.accept([{ id, type: 'function', function: { name: target, arguments: raw } }], '', signal);
     if (!accepted || !this.service.current(this.row)) return null;
     signal.throwIfAborted();
-    const reply = this.state.turns.findLast(turn => turn.role === 'tool' && turn.tool_call_id === id);
+    const reply = this.workspaceTurns().findLast(turn => turn.role === 'tool' && turn.tool_call_id === id);
     if (!reply) fail(409, 'tool_run_interrupted', 'The tool result is unavailable.');
     const result = JSON.parse(reply.content);
     const available = result.tools?.map(({ name }) => this.definitions().find(tool => tool.function.name === name)?.function).filter(Boolean);
@@ -336,7 +396,7 @@ export class RunTools {
       invoke_with: 'tormie_call_tool', inspect_schema_with: 'tormie_call_tool inspect_only=true' } : result;
   }
 
-  dshCardGranted(tool) {
+  cardToolGranted(tool) {
     const manifest = this.input.capability_manifest;
     return !manifest || manifest.connections.some(connection =>
       connection.id === 'tormie-cards' && connection.status === 'connected' &&
@@ -351,7 +411,7 @@ export class RunTools {
       fail(409,'dsh_scope','DSH evaluation requires a fresh tool-enabled conversation turn.');
     const tools=service.cardTools?.searchTools(row.user_id,agent,'tormie cards',CARD_TOOL_NAMES.length,input.card_tool_grant)||[];
     this.dshReads=tools.filter(tool=>{
-      if(!dshReadNames.has(tool.name) || !this.dshCardGranted(tool))return false;
+      if(!dshReadNames.has(tool.name) || !this.cardToolGranted(tool))return false;
       const policy=this.policy({...tool,tool:tool.name});
       return policy.auto_approved && !policy.requires_confirmation;
     });
@@ -377,7 +437,8 @@ export class RunTools {
     this.context = context;
     const tools = [...(this.dshDefinitions ?? this.definitions()), ...extraTools];
     const budget = this.service.inputBudget(this.input);
-    let messages = [...context.messages, ...this.state.turns];
+    const turns = this.workspaceTurns();
+    let messages = [...context.messages, ...turns];
     let inputBytes = requestInputBytes(messages, tools);
     // Keep the stored provenance for every prior model round. Only trim
     // optional prompt messages. Tool pairs and current evidence stay intact.
@@ -385,7 +446,7 @@ export class RunTools {
       const message = context.optional_messages.shift();
       context.messages = context.messages.filter(turn=>turn!==message);
       this.compactedContextMessages=(this.compactedContextMessages||0)+1;
-      messages = [...context.messages, ...this.state.turns];
+      messages = [...context.messages, ...turns];
       inputBytes = requestInputBytes(messages, tools);
     }
     if (inputBytes > budget) fail(413, 'context_too_large', 'Tool definitions and results exceed the context budget. Start a shorter request or use fewer sources.');
@@ -410,10 +471,17 @@ export class RunTools {
     return !this.input.terminal_read_tools && !this.dshDefinitions && !this.service.dshEvaluation(this.row);
   }
 
-  parallelResultBudget(calls, text) {
+  rememberDshPrompt(messages) {
+    this.dshPromptBytes = dshContextWireBytes(messages);
+  }
+
+  noteResultBudget(calls, text) {
+    const messages = this.context.messages;
+    const workerOverhead = this.dshDefinitions
+      ? Math.max(0, (this.dshPromptBytes ?? dshContextWireBytes(messages)) - requestInputBytes(messages, [])) : 0;
     const available = this.service.inputBudget(this.input) -
-      requestInputBytes([...this.context.messages, ...this.state.turns, assistantToolTurn(calls,text)],
-        [...this.definitions(), ...(this.extraTools || [])]);
+      requestInputBytes([...messages, ...this.workspaceTurns(), assistantToolTurn(calls,text)],
+        [...(this.dshDefinitions ?? this.definitions()), ...(this.extraTools || [])]) - workerOverhead;
     // Returned payloads are escaped inside a second JSON envelope.
     return Math.min(3000, Math.floor((available / calls.length - 400) / 2));
   }
@@ -423,7 +491,7 @@ export class RunTools {
     const aliases = new Set(this.state.tools.filter(tool => tool.connection_id === CARD_CONNECTION_ID &&
       parallelNoteTools.has(tool.name)).map(tool => tool.function_name));
     return calls.every(call => aliases.has(call?.function?.name)) &&
-      this.parallelResultBudget(calls,text) >= MIN_PARALLEL_RESULT_BYTES;
+      this.noteResultBudget(calls,text) >= MIN_PARALLEL_RESULT_BYTES;
   }
 
   async acceptParallelSearch(calls, text, signal) {
@@ -446,7 +514,7 @@ export class RunTools {
       return request;
     });
     const turn = assistantToolTurn(calls,text);
-    const resultBudget = this.parallelResultBudget(calls,text);
+    const resultBudget = this.noteResultBudget(calls,text);
     for (const request of requests) request.result_budget = resultBudget;
     this.state.turns.push(turn);
     this.state.requests.push(...requests);
@@ -484,9 +552,27 @@ export class RunTools {
     if (call.type !== 'function' || typeof call.id !== 'string' || !call.id || call.id.length > 200 || this.state.turns.some(turn => turn.tool_calls?.some(prior => prior.id === call.id))) fail(502, 'tool_protocol', 'The requested tool call is invalid.');
     let args = argsObject(call.function?.arguments);
     const name = call.function?.name;
-    if(this.input.terminal_read_tools && !this.definitions().some(tool=>tool.function.name===name))
-      fail(403,'tool_scope_denied','This terminal Run permits loaded Tormie reads only.');
+    if(this.readsOnly() && !this.definitions().some(tool=>tool.function.name===name))
+      fail(403,'tool_scope_denied','This request permits loaded Tormie reads only.');
     if(this.input.capability_manifest?.mode==='none')fail(403,'tools_unavailable','This Agent is configured for conversation only.');
+    if(this.input.workspace_proposal_only&&name!==workspaceTool.function.name)
+      fail(403,'tool_scope_denied','Scheduled work can only submit a journal or blog proposal.');
+    if(name===workspaceTool.function.name){
+      if(this.state.turns.length>=this.maxTurns()*2)fail(413,'tool_loop_limit','The workspace tool limit was reached.');
+      const result=this.workspace.invoke(args);
+      const readOnly=args.action==='read'||args.action==='list';
+      if(readOnly){
+        (this.input.workspace_tool_reads??=[]).push({call_id:call.id,arguments:args,proof:this.workspace.proof(result),source_refs:result.source_refs||[]});
+        this.input.space_references=this.service.references([...(this.input.space_references||[]),...(result.source_refs||[])]);
+        this.input.context_requires_space=true;
+      }
+      if(args.action==='propose')this.input.workspace_proposal_issued=true;
+      // Persist a receipt instead of a second copy of private document text.
+      const recordedCall=args.action==='propose'?{...call,function:{...call.function,arguments:JSON.stringify({action:'propose'})}}:call;
+      const saved=readOnly?{workspace_read_receipt:true}:{workspace:result};
+      this.state.turns.push(assistantToolTurn([recordedCall],''),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,...saved})});
+      this.checkBudget();this.persist();return true;
+    }
     if (name === memorySearch.function.name) {
       if (!this.state.memory_namespace_loaded || !this.service.deferMemory(this.input))
         fail(403, 'tool_not_loaded', 'Load the memory namespace before reading its tools.');
@@ -507,7 +593,7 @@ export class RunTools {
       this.state.memory_sources = unique([...(this.state.memory_sources || []), ...sources]);
       this.input.memory_manifest = unique([...(this.input.memory_manifest || []), ...manifest]);
       this.input.memory_sources = unique([...(this.input.memory_sources || []), ...sources]);
-      this.input.space_references = this.service.references(this.input.memory_sources);
+      this.input.space_references = this.service.references([...this.input.memory_sources,...(this.input.space_references||[])]);
       const items = found.map(item => ({id:item.id,title:item.title,text:[...item.text].slice(0,360).join(''),sources:sourcePreviews(item)}));
       this.state.turns.push(assistantToolTurn(calls,text), {role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,items})});
       this.checkBudget(); this.persist(); return true;
@@ -537,6 +623,7 @@ export class RunTools {
       this.checkBudget(); this.persist(); return true;
     }
     if (name === libraryRecall.name) {
+      if(this.input.note_research_scope)fail(403,'tool_not_available','Use the Notes tools for this filtered search.');
       if (!this.service.library?.settings(this.row.user_id).agent_read_enabled) fail(403,'library_agent_access_disabled','Enable Library access in workspace settings.');
       if (this.state.requests.length >= this.maxCalls()) fail(413, 'tool_call_limit', 'This run reached its connected-tool limit.');
       const parsed = libraryRecallInput.safeParse(args);
@@ -585,7 +672,7 @@ export class RunTools {
         fail(502, 'tool_arguments', 'Choose an available tool namespace or a short search query and a valid limit.');
       const limit = args.limit || max;
       if(namespace?.family==='metadata'){
-        const available=!this.input.terminal_read_tools && (args.namespace==='references'?this.referenceLinks().length:this.input.capability_manifest?.skills.length);
+        const available=!this.readsOnly() && (args.namespace==='references'?this.referenceLinks().length:this.input.capability_manifest?.skills.length);
         if(available)this.state.metadata_namespaces=unique([...(this.state.metadata_namespaces||[]),args.namespace]);
         const definitions=available?(args.namespace==='references'?this.referenceLinkDefinitions():this.skillDefinitions()):[];
         const tools=definitions.slice(0,limit).map(({function:{name,description}})=>({name,description}));
@@ -604,14 +691,15 @@ export class RunTools {
       const query = args.query ?? namespace.query;
       const includes = family => !namespace || namespace.family === family;
       const [agents, web, cards, connected] = await interruptible(Promise.all([
-        includes('agents') && !this.input.terminal_read_tools ? this.service.agentTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) || [] : [],
-        includes('web') && !this.input.terminal_read_tools ? this.service.webTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) || [] : [],
+        includes('agents') && !this.readsOnly() ? this.service.agentTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) || [] : [],
+        includes('web') && (!this.readsOnly() || this.publicFallbackAllowed(WEB_CONNECTION_ID,'web_search'))
+          ? this.service.webTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) || [] : [],
         includes('cards') ? this.service.cardTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, namespace ? CARD_TOOL_NAMES.length : limit, this.input.card_tool_grant) || [] : [],
-        includes('connected') && !this.input.builtin_tools_only && !this.input.terminal_read_tools ? this.service.connections.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) : [],
+        includes('connected') && !this.input.builtin_tools_only && !this.readsOnly() ? this.service.connections.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) : [],
       ]),signal);
-      const history = includes('history') ? this.service.conversationTools.searchTools(this.row.user_id,this.input.agent_id,query,limit,this.input.conversation_tool_grant) : [];
+      const history = !this.input.note_research_scope && includes('history') ? this.service.conversationTools.searchTools(this.row.user_id,this.input.agent_id,query,limit,this.input.conversation_tool_grant) : [];
       const found = [...agents,...web,...history,...cards, ...(Array.isArray(connected) ? connected : [])].filter(item=>{
-        if(this.input.terminal_read_tools && !this.terminalReadAllowed(item.connection_id,item.name))return false;
+        if(this.readsOnly() && !this.terminalReadAllowed(item.connection_id,item.name))return false;
         if (namespace?.accepts && (typeof item.function_name !== 'string' || !namespace.accepts(item.function_name))) return false;
         const manifest=this.input.capability_manifest;
         if(!manifest||['tormie-agents','tormie-web'].includes(item.connection_id))return true;
@@ -637,6 +725,16 @@ export class RunTools {
       }) });
       this.checkBudget(); this.persist(); return true;
     }
+    if(name===noteReviewTool.function.name){
+      if(!this.canReviewNote())fail(403,'note_review_unavailable','This chat cannot review a new note.');
+      if(this.state.requests.some(item=>item.connection_id===NOTE_REVIEW_CONNECTION))
+        fail(409,'note_review_already_requested','This message already has a note review.');
+      if(this.state.requests.length>=this.maxCalls())fail(413,'tool_call_limit','This run reached its connected-tool limit.');
+      const request={id:randomUUID(),call_id:call.id,connection_id:NOTE_REVIEW_CONNECTION,service:'Tormie Notes',tool:name,
+        arguments:proposedNote(args),generation:1,schema_hash:noteReviewSchema,status:'awaiting_approval'};
+      this.policy(request);this.state.turns.push(assistantToolTurn(calls,text));this.state.requests.push(request);
+      this.checkBudget();this.persist('awaiting_approval');return false;
+    }
     let tool = this.state.tools.find(item => item.function_name === name);
     let referenceLinkID;
     if (name === fetchReferenceLink.function.name) {
@@ -657,6 +755,11 @@ export class RunTools {
     const request = { id: randomUUID(), call_id: call.id, connection_id: tool.connection_id, service: tool.service, tool: tool.name, arguments: args, generation: tool.generation, schema_hash: tool.schema_hash, status: 'awaiting_approval' };
     if (referenceLinkID) request.reference_link_id = referenceLinkID;
     const policy = this.policy(request);
+    if (this.context?.expanded_note_edit && request.connection_id === CARD_CONNECTION_ID) {
+      const budget = this.noteResultBudget(calls,text);
+      if (budget < 512) fail(413, 'context_too_large', 'The complete note and earlier evidence leave no room for another note result. Ask a narrower question.');
+      request.result_budget = budget;
+    }
     if (policy.grant_revision !== undefined) request.grant_revision = policy.grant_revision;
     if (![CARD_CONNECTION_ID,CONVERSATION_CONNECTION_ID].includes(tool.connection_id) && !this.adapter(tool.connection_id) && this.service.connections.reviewTool) {
       const review = await this.service.connections.reviewTool(this.row.user_id, this.input.agent_id || 'tormie', tool.connection_id, tool.name, structuredClone(args));
@@ -689,6 +792,10 @@ export class RunTools {
       const history=request.connection_id===CONVERSATION_CONNECTION_ID;
       const firstParty = history||request.connection_id === CARD_CONNECTION_ID;
       const invocation = { user: this.row.user_id, agent: this.input.agent_id || 'tormie', connection_id: request.connection_id, name: request.tool, arguments: structuredClone(request.arguments), key: `${this.row.id}:${request.id}`, session_hash: this.input.tool_session_hash, origin: this.input.tool_origin, signal, excludedSources:structuredClone(this.input.excluded_sources||[]), expected_generation: request.generation, expected_schema_hash: request.schema_hash, require_auto_approved: request.automatic === true, reviewed_call: { run_id: this.row.id, request_id: request.id }, check_context: () => { this.authorize(); this.policy(request); } };
+      if (this.input.note_research && request.connection_id === CARD_CONNECTION_ID &&
+          request.tool === 'tormie_notes_search' && invocation.arguments.mode === undefined) {
+        invocation.arguments.mode = 'hybrid';
+      }
       const adapter = this.adapter(request.connection_id);
       if(!firstParty&&!adapter)invocation.on_confirmed=value=>{
         request.confirmed_result=boundedResult(value);request.status='complete';request.evidence_withheld=true;
@@ -704,7 +811,8 @@ export class RunTools {
         : adapter
         ? adapter.invokeTool({ ...invocation, runId: this.row.id, approved: request.automatic !== true })
         : firstParty
-        ? this.service.cardTools.invokeTool({ ...invocation, frozen: this.input.card_tool_grant, runId: this.row.id, resultBudget: request.result_budget, approved: request.status === 'dispatching' && request.automatic !== true })
+        ? this.service.cardTools.invokeTool({ ...invocation, frozen: this.input.card_tool_grant, runId: this.row.id, resultBudget: request.result_budget,
+          noteResearchScope:this.input.note_research_scope, approved: request.status === 'dispatching' && request.automatic !== true })
         : this.service.connections.invokeTool(invocation),signal);
       if (signal.aborted || !this.service.current(this.row)) return;
       this.authorize(); this.policy(request);
@@ -788,8 +896,23 @@ export function decideRunTool(service, user, runID, requestID, approved, key, se
   runtime.authorizeActor(sessionHash);
   const request = runtime.state.requests.find(item => item.id === requestID);
   if (!request) fail(404, 'not_found', 'Tool request not found.');
-  let canResume=true,changedContext,confirmedDigest;
-  try {runtime.authorize(sessionHash);if(approved && runtime.policy(request).requires_confirmation)confirmedDigest=confirmEmailReview(request.review,confirmation);}
+  const createsNote=request.connection_id===NOTE_REVIEW_CONNECTION;
+  const receiptRoute=`run-tool:${runID}:${requestID}`;
+  if(createsNote && before.status==='complete'){
+    const text=approved?reviewedNote(confirmation):undefined;
+    service.store.lookupReceipt(user,receiptRoute,key,{approved,...(approved?{confirmation}:{})});
+    if((approved && request.status==='complete' && request.approved_note_hash===sha(text)) || (!approved && request.status==='denied'))
+      return service.get(user,runID);
+    fail(409,'tool_already_decided','This note review has already been decided.');
+  }
+  let canResume=true,changedContext,confirmedDigest,approvedText;
+  try {
+    runtime.authorize(sessionHash);
+    if(approved && runtime.policy(request).requires_confirmation){
+      if(createsNote)approvedText=reviewedNote(confirmation);
+      else confirmedDigest=confirmEmailReview(request.review,confirmation);
+    }
+  }
   catch(error){
     if(error.code==='context_revision_conflict')changedContext=error;
     else if(approved)throw error;
@@ -798,17 +921,40 @@ export function decideRunTool(service, user, runID, requestID, approved, key, se
   const expired=before.status==='failed' && request.status==='cancelled' && JSON.parse(before.error||'{}').code==='context_revision_conflict';
   if(changedContext && !expired && !(before.status==='awaiting_approval' && request.status==='awaiting_approval'))
     fail(409,'context_revision_conflict',changedContext.message);
-  const result = service.store.receipt(user, `run-tool:${runID}:${requestID}`, key, { approved,...(confirmedDigest?{confirmation}:{}) }, () => {
+  const result = service.store.receipt(user, receiptRoute, key, { approved,...(confirmedDigest||approvedText!==undefined?{confirmation}:{}) }, () => {
     if(changedContext){
       return expired?service.get(user,runID):expireApproval(service,before,input,changedContext);
     }
     if (request.status !== 'awaiting_approval') {
+      if(createsNote && approved && request.status==='complete' && request.approved_note_hash!==sha(approvedText))
+        fail(409,'note_already_saved','This approved note has already been saved.');
       if ((approved && ['approved', 'dispatching', 'waiting_for_agent', 'complete'].includes(request.status)) || (!approved && ['denied','cancelled'].includes(request.status))) return service.get(user, runID);
       fail(409, 'tool_already_decided', 'This tool request has already been decided.');
     }
     if (before.status !== 'awaiting_approval') fail(409, 'tool_run_interrupted', 'This run is no longer waiting for a tool decision.');
     if (confirmedDigest) request.confirmed_review_digest = confirmedDigest;
     request.status = approved ? 'approved' : 'denied';
+    if(createsNote){
+      // The original and the reviewed decision commit in the same SQLite
+      // receipt. An acknowledgement is authored locally so edited text never
+      // becomes part of a model continuation after approval.
+      if(approved){
+        const record=service.store.insertRecord(user,{text:approvedText});
+        const source=service.store.validateSources(user,[{record_id:record.id,version:record.version,quote:''}])[0];
+        request.approved_note_hash=sha(approvedText);
+        request.status='complete';
+        request.result={record_id:record.id,version:record.version,sources:[source]};
+      }
+      runtime.state.turns.push(quotedResult(request));
+      const text=approved?'Your reviewed note was saved.':'The proposed note was cancelled.';
+      const message=service.store.insertMessage(user,{conversation_id:before.conversation_id,text,
+        agent_id:input.agent_id||'tormie',agent_name:input.agent_name||'Tormie'},'assistant');
+      const updated=service.store.db.prepare("UPDATE runs SET input=?,status='complete',lease=NULL,error=NULL,message_id=?,partial_text=?,updated_at=? WHERE id=? AND user_id=? AND status='awaiting_approval' AND input=?")
+        .run(JSON.stringify(input),message.id,text,stamp(),runID,user,before.input);
+      if(updated.changes!==1)fail(409,'tool_already_decided','This tool request has already been decided.');
+      service.store.event(user,'message',message.id,service.store.message(message));
+      const run=service.get(user,runID);service.store.event(user,'run',runID,run);return run;
+    }
     if (!approved) runtime.state.turns.push(quotedResult(request));
     runtime.state.resume = canResume;
     const status = canResume ? 'pending' : 'cancelled';
