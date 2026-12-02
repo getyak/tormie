@@ -89,6 +89,14 @@ private final class ReplyIndexInvalidation: @unchecked Sendable {
     store.state?.messages.append(later)
     check(replyChange.value && store.recordReplyIndex[record.id]?.latestMessageID == later.id,
       "A new cited reply publishes the changed index and its latest unread identity")
+    let pageIDs = (0..<50).map { _ in UUID().uuidString.lowercased() }
+    let pageSummaries = pageIDs.map { RecordReplySummary(recordID: $0, count: 2, latestMessageID: "summary-" + $0) }
+    let unrequested = RecordReplySummary(recordID: "unrequested", count: 2, latestMessageID: "not-on-page")
+    store.receiveRecordReplySummaries(pageSummaries + [unrequested], recordIDs: pageIDs)
+    check(pageSummaries.allSatisfy { store.recordReplyIndex[$0.recordID] == $0 }
+      && store.recordReplyIndex[unrequested.recordID] == nil
+      && store.recordReplyIndex[record.id]?.latestMessageID == later.id,
+      "A summary page publishes every requested result and preserves the unrelated cached index")
     let timeline = RecordReplyTimeline.merging([message], with: [newest, message])
     check(timeline.map(\.id) == [newest.id, message.id], "A fresh reply precedes older cached pages and overlapping page identities stay unique")
     let otherOwner = try WorkspaceIdentity(baseURL: origin, userID: UUID())
@@ -158,5 +166,16 @@ private final class ReplyIndexInvalidation: @unchecked Sendable {
     }.sorted()
     print(String(format: "Notes reply index, %d cited replies: read p50 %.4f ms, p95 %.4f ms (80 samples)",
       count, samples[39], samples[75]))
+    let pageIDs = (0..<50).map { "record-\($0)" }
+    let ingestion = (0..<30).map { iteration in
+      let summaries = pageIDs.map { RecordReplySummary(recordID: $0, count: 2, latestMessageID: "page-\(iteration)-\($0)") }
+      let began = ContinuousClock.now
+      store.receiveRecordReplySummaries(summaries, recordIDs: pageIDs)
+      precondition(store.recordReplyIndex[pageIDs[0]] == summaries[0])
+      let elapsed = began.duration(to: .now).components
+      return Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15
+    }.sorted()
+    print(String(format: "Notes reply index, %d cited replies: 50-summary ingestion p50 %.4f ms, p95 %.4f ms (30 samples)",
+      count, ingestion[14], ingestion[28]))
   }
 }
