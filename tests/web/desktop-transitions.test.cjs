@@ -436,4 +436,30 @@ for(const engine of [chromium,webkit]){
   assert.equal(logoutCalls,0);
   assert.throws(()=>app.store.publicUser(user.id),error=>error.status===401);
  });
+ test(`${engine.name()}: a deletion receipt signs out after Settings retires`,async t=>{
+  const notes=gate(),deleteStarted=gate(),sendDelete=gate();
+  t.after(()=>{notes.release();sendDelete.release();});
+  const {app,page,user}=await fixture(t,engine,{entry:'/?view=chat',before:async page=>{
+   await page.route('**/api/v1/records?*',async route=>{await notes.promise;await route.continue();});
+   await page.route('**/api/v1/auth/account',async route=>{
+    deleteStarted.release();
+    await sendDelete.promise;
+    await route.continue();
+   });
+  }});
+  await page.locator('#accountButton').click();
+  await page.getByRole('button',{name:'Delete account…',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Delete your account?',exact:true});
+  await dialog.getByRole('textbox',{name:'Type DELETE to confirm',exact:true}).fill('DELETE');
+  await dialog.getByRole('button',{name:'Delete account',exact:true}).click();
+  await deleteStarted.promise;
+  notes.release();
+  await dialog.waitFor({state:'detached'});
+  const receipt=page.waitForResponse(response=>response.request().method()==='DELETE'&&new URL(response.url()).pathname==='/api/v1/auth/account');
+  sendDelete.release();
+  assert.equal((await (await receipt).json()).deleted,true);
+  assert.throws(()=>app.store.publicUser(user.id),error=>error.status===401);
+  await page.locator('#authForm').waitFor({timeout:5000});
+  await page.getByRole('status').filter({hasText:'Account deleted. All Tormie sessions and API tokens are revoked.'}).waitFor();
+ });
 }
