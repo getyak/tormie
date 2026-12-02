@@ -242,6 +242,12 @@ extension UIApplication {
     }
     DispatchQueue.main.async { QAMetrics.start() }
   }
+  private var textSize: DynamicTypeSize {
+    let environment = ProcessInfo.processInfo.environment
+    if environment["TORMIE_QA_MAXIMUM_TEXT"] == "1" { return .accessibility5 }
+    if environment["TORMIE_QA_ACCESSIBILITY_TEXT"] == "1" { return .accessibility3 }
+    return environment["TORMIE_QA_LARGE_TEXT"] == "1" ? .xxxLarge : .large
+  }
   var body: some Scene {
     WindowGroup {
       Group {
@@ -259,7 +265,7 @@ extension UIApplication {
           }
         }
         .preferredColorScheme(ProcessInfo.processInfo.environment["TORMIE_QA_DARK"] == "1" ? .dark : .light)
-        .environment(\.dynamicTypeSize, ProcessInfo.processInfo.environment["TORMIE_QA_ACCESSIBILITY_TEXT"] == "1" ? .accessibility3 : (ProcessInfo.processInfo.environment["TORMIE_QA_LARGE_TEXT"] == "1" ? .xxxLarge : .large))
+        .environment(\.dynamicTypeSize, textSize)
     }
   }
 }
@@ -387,6 +393,8 @@ private struct QAVoiceFocusScene: View {
   @State private var capture = VoiceCapture()
   @State private var store = WorkspaceStore()
   @State private var closed = false
+  @Environment(\.dynamicTypeSize) private var typeSize
+  private var textFitsTranscriptControl: Bool { !typeSize.isAccessibilitySize }
   var body: some View {
     GeometryReader { geometry in
       ZStack(alignment: .bottom) {
@@ -395,6 +403,12 @@ private struct QAVoiceFocusScene: View {
           Text("SYNTHETIC · Voice design preview").font(.caption).foregroundStyle(.secondary)
           Text("A place for a passing thought.").font(.title2)
           Text("Generated text and meter. No microphone or speech recognition is active.").font(.body)
+          if textFitsTranscriptControl {
+            Button("Extend synthetic transcript") {
+              capture.liveTranscript += String(repeating: " More generated words as the recording continues.", count: 12)
+                + " Synthetic final words."
+            }.accessibilityIdentifier("qa-extend-voice-transcript")
+          }
           Spacer()
         }.padding(24)
         if closed { Text("Synthetic recording closed").padding(40) }

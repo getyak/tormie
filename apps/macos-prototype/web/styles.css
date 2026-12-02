@@ -30,6 +30,30 @@
 
 /* The AppKit toolbar owns the leading sidebar control after the bridge confirms it. */
 html.native[data-native-workspace-toolbar] #app.common-desktop-root > .desktop-app-titlebar { display: none; }
+html.native #app.common-desktop-root {
+  --writing-size: 16px;
+  --writing-leading: 1.7;
+}
+html.native #app.common-desktop-root .shell.quick-note .records-pane { padding: 10px 14px 12px; }
+html.native #app.common-desktop-root .shell.quick-note .capture-dock {
+  flex: 1;
+  max-height: none;
+}
+html.native #app.common-desktop-root .shell.quick-note .capture {
+  --editor-min-height: clamp(60px, calc(100dvh - 170px), 260px);
+  --capture-min-height: var(--editor-min-height);
+}
+html.native #app.common-desktop-root .desktop-quick-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 2px 8px;
+}
+html.native #app.common-desktop-root .desktop-quick-heading h1 { font-size: 14px; font-weight: 600; }
+html.native[data-native-workspace-toolbar] #app.common-desktop-root [data-expand-quick-note] { display: none; }
+html.native body:has(#app.common-desktop-root .shell.quick-note) > .web-conversations-page,
+html.native .web-conversations-page[data-desktop-notes-search] { visibility: hidden; pointer-events: none; }
 html.native[data-native-workspace-toolbar] #app.common-desktop-root .shell > .sidebar {
   padding-block-start: 10px;
   background: #f4f5f5;

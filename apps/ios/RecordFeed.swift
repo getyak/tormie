@@ -60,6 +60,21 @@ struct RecordDaySection: Equatable, Identifiable, Sendable {
   let date: Date?
   let records: [RecordCardItem]
   var id: String { date.map { String($0.timeIntervalSinceReferenceDate) } ?? "undated" }
+
+  static func group(_ rows: [RecordCardItem], calendar: Calendar) -> [Self] {
+    var days: [Date: [RecordCardItem]] = [:]
+    var undated: [RecordCardItem] = []
+    for row in rows {
+      if let date = row.capturedDate {
+        days[calendar.startOfDay(for: date), default: []].append(row)
+      } else {
+        undated.append(row)
+      }
+    }
+    var sections = days.keys.sorted(by: >).map { Self(date: $0, records: days[$0] ?? []) }
+    if !undated.isEmpty { sections.append(Self(date: nil, records: undated)) }
+    return sections
+  }
 }
 struct RecordFeedSnapshot: Equatable, Sendable {
   let identity: WorkspaceIdentity?
@@ -127,22 +142,15 @@ actor RecordFeedBuilder {
     if let prepared, preparedCalendar == calendar, prepared.records == records { return prepared }
     var current: [String: RecordCardItem] = [:]
     current.reserveCapacity(records.count)
-    var days: [Date: [RecordCardItem]] = [:]
-    var undated: [RecordCardItem] = []
-    for record in records {
+    let rows = records.map { record in
       let item: RecordCardItem
       if let saved = items[record.id], saved.record == record { item = saved }
       else { item = RecordCardItem(record) }
       current[record.id] = item
-      if let date = item.capturedDate {
-        days[calendar.startOfDay(for: date), default: []].append(item)
-      } else { undated.append(item) }
+      return item
     }
     items = current
-    var sections = days.keys.sorted(by: >).map {
-      RecordDaySection(date: $0, records: days[$0] ?? [])
-    }
-    if !undated.isEmpty { sections.append(RecordDaySection(date: nil, records: undated)) }
+    let sections = RecordDaySection.group(rows, calendar: calendar)
     let result = PreparedRecordFeed(records: records,
       snapshot: RecordFeedSnapshot(identity: identity, sections: sections, count: records.count))
     prepared = result

@@ -42,7 +42,8 @@ export function createDesktopWorkspace(options) {
     const bounds=frame.getBoundingClientRect();
     dialog.style.setProperty('--workspace-start',bounds.left+'px');
     dialog.style.setProperty('--workspace-top',Math.max(0,bounds.top)+'px');
-    dialog.dataset.cardDiscussionLayout=frame.clientWidth>=680?'split':'stacked';
+    const splitWidth=source==='macos'&&options.hostNavigation?800:680;
+    dialog.dataset.cardDiscussionLayout=frame.clientWidth>=splitWidth?'split':'stacked';
   }
   function inspectorLayout(){if(!content)return;const main=content.querySelector('.workspace-conversation-panel');if(main){main.inert=!!inspector&&(narrow.matches||dialog?.classList.contains('card-discussion-pane'));if(main.inert)main.setAttribute('aria-hidden','true');else main.removeAttribute('aria-hidden');}}
   narrow.addEventListener('change',inspectorLayout);
@@ -112,8 +113,9 @@ export function createDesktopWorkspace(options) {
     return inspector;
     }catch(error){if(!current())return;throw error;}
   }
-  const reminders=createWorkspaceReminders({getIdentity,drafts,scheduleReminder,cancelReminder,onOpenSource:source=>open('records',{source}).catch(showError),onError:error=>options.onError?options.onError(error):showError(error)});
-  void reminders.refresh().catch(error=>options.onError?options.onError(error):showError(error));
+  const ownsReminders=!options.reminders;
+  const reminders=options.reminders||createWorkspaceReminders({getIdentity,drafts,scheduleReminder,cancelReminder,onOpenSource:source=>open('records',{source}).catch(showError),onError:error=>options.onError?options.onError(error):showError(error)});
+  if(ownsReminders)void reminders.refresh().catch(error=>options.onError?options.onError(error):showError(error));
   loadWorkspaceStyles();
   function disposeController(){const previous=controller;controller=null;historyAbort?.abort();historyAbort=null;inspector?.dispose();inspector=null;inspectorRoot=null;if(content)delete content.dataset.agentInspectorOpen;content?.replaceChildren();return previous?.dispose();}
   async function close(){
@@ -230,7 +232,7 @@ export function createDesktopWorkspace(options) {
     options.onViewChange?.({kind:next,mode:side?'card':workspacePage?'page':'overlay'});
       const common={capturePreferences:options.capturePreferences,cardPane:side,composeConversationHeader:options.hostNavigation===true&&!!workspacePage,onBack:options.onNotes?async()=>{const committed=await close();if(committed&&expected===fingerprint(getIdentity()))await options.onNotes();}:close,hasConversationDirectory:options.hasConversationDirectory,embedded:true,deviceSettings,readPastedImage:options.readPastedImage,onDeviceTools:typeof onMoreSettings==='function'?async()=>{const expected=fingerprint(getIdentity());const committed=await close();if(committed&&expected===fingerprint(getIdentity()))await onMoreSettings();}:undefined,onSignOut:typeof onSignOut==='function'?async()=>{const expected=fingerprint(getIdentity());const committed=await close();if(!committed||expected!==fingerprint(getIdentity()))return;try{await onSignOut();}catch(error){await open('settings');showError(error);}}:undefined,request,getIdentity,drafts,sharing,onSaved,onQueued,onChanged:onSaved,openExternal,getLocation,liveCaptions:typeof liveCaptions==='function'?liveCaptions():liveCaptions,source,onClose:close,reminders,onTag:typeof onBrowseTags==='function'?tag=>open('records',{tag}):undefined,
       onOriginal:source=>open('records',{source}).catch(showError),
-      onReference:source=>reference(source,identity),
+      onReference:source=>(options.onReferenceSource||reference)(source,identity),
       onConversation:(agentID,agent)=>open('conversation',{agentID,agentName:agent?.name}).catch(showError),onAgentSpace:openInspector,onPreviousConversation:async agent=>{const conversation=await open('conversation');if(!conversation||conversation!==controller||expected!==fingerprint(getIdentity()))return;const current=generation;const opened=await openInspector({agentID:agent.id});if(opened&&current===generation&&conversation===controller)await previousConversation(agent);},
       onNavigate:(page,detail)=>{
         const next=page==='chat'?'conversation':page;
@@ -272,5 +274,5 @@ export function createDesktopWorkspace(options) {
     return destination;
   }
   function showError(error){if(content){let p=content.querySelector(':scope > [data-workspace-error]');if(!p){p=document.createElement('p');p.role='alert';p.dataset.workspaceError='';content.append(p);}p.textContent=error.message;}}
-  return {open,close,reference,retire(){closed=true;generation++;clearInterval(monitor);monitor=null;frameObserver?.disconnect();frameObserver=null;dialog?.close();dialog?.remove();disposeController();dialog=null;content=null;controllerKey=null;owner='';restoreView=null;reminders.dispose();narrow.removeEventListener('change',inspectorLayout);},dispose(){closed=true;narrow.removeEventListener('change',inspectorLayout);reminders.dispose();return close();},async refresh(){await reminders.refresh();return controller?.refresh();}};
+  return {open,close,reference,reminders,retire(){closed=true;generation++;clearInterval(monitor);monitor=null;frameObserver?.disconnect();frameObserver=null;dialog?.close();dialog?.remove();disposeController();dialog=null;content=null;controllerKey=null;owner='';restoreView=null;if(ownsReminders)reminders.dispose();narrow.removeEventListener('change',inspectorLayout);},dispose(){closed=true;narrow.removeEventListener('change',inspectorLayout);if(ownsReminders)reminders.dispose();return close();},async refresh(){if(ownsReminders)await reminders.refresh();return controller?.refresh();}};
 }

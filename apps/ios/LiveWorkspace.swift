@@ -5,20 +5,30 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-let liveInk = Color(red: 0.145, green: 0.165, blue: 0.157)
-let liveGreen = Color(red: 0.216, green: 0.353, blue: 0.294)
-let liveVoiceTint = Color(uiColor: UIColor { traits in
-  traits.userInterfaceStyle == .dark
-    ? UIColor(red: 0.58, green: 0.76, blue: 0.65, alpha: 1)
-    : UIColor(red: 0.216, green: 0.353, blue: 0.294, alpha: 1)
-})
-let liveSurface = Color(red: 0.961, green: 0.969, blue: 0.961)
-let liveReadingAnnotation = Color(red: 0.37, green: 0.42, blue: 0.39)
-private let conversationCanvas = Color(white: 0.975)
-
-private func notesCanvas(_ colorScheme: ColorScheme) -> Color {
-  colorScheme == .dark ? Color(.systemBackground) : Color(red: 0.961, green: 0.957, blue: 0.941)
+private func workspaceColor(light: UIColor, dark: UIColor) -> Color {
+  Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? dark : light })
 }
+
+let liveInk = workspaceColor(
+  light: UIColor(red: 0.145, green: 0.165, blue: 0.157, alpha: 1),
+  dark: UIColor(red: 0.91, green: 0.93, blue: 0.91, alpha: 1))
+let liveGreen = workspaceColor(
+  light: UIColor(red: 0.216, green: 0.353, blue: 0.294, alpha: 1),
+  dark: UIColor(red: 0.58, green: 0.76, blue: 0.65, alpha: 1))
+let liveVoiceTint = liveGreen
+let liveSurface = workspaceColor(
+  light: UIColor(red: 0.961, green: 0.969, blue: 0.961, alpha: 1),
+  dark: UIColor(red: 0.14, green: 0.16, blue: 0.15, alpha: 1))
+let liveReadingAnnotation = workspaceColor(
+  light: UIColor(red: 0.37, green: 0.42, blue: 0.39, alpha: 1),
+  dark: UIColor(red: 0.67, green: 0.72, blue: 0.68, alpha: 1))
+private let conversationCanvas = workspaceColor(light: UIColor(white: 0.975, alpha: 1), dark: .black)
+private let notesCanvas = workspaceColor(
+  light: UIColor(red: 0.961, green: 0.957, blue: 0.941, alpha: 1), dark: .black)
+let livePaper = workspaceColor(light: .white, dark: UIColor(red: 0.11, green: 0.12, blue: 0.11, alpha: 1))
+private let userMessageSurface = workspaceColor(
+  light: UIColor(red: 0.91, green: 0.94, blue: 0.92, alpha: 1),
+  dark: UIColor(red: 0.16, green: 0.22, blue: 0.18, alpha: 1))
 
 // Authentication and reading chrome use finite motion; paging and scrolling stay native.
 private struct AuthenticationHandoff: ViewModifier {
@@ -66,7 +76,7 @@ struct WorkspaceStateView: View {
       ProgressView().tint(liveGreen).accessibilityHidden(true)
     } else {
       Image(systemName: symbol).font(compact ? .body : .largeTitle)
-        .foregroundStyle(kind == .error ? Color(red: 0.55, green: 0.25, blue: 0.23) : liveGreen)
+        .foregroundStyle(kind == .error ? .red : liveGreen)
         .accessibilityHidden(true)
     }
   }
@@ -128,7 +138,7 @@ struct LiveWorkspace: View {
     .animation(reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.24, bounce: 0),
                value: store.session != nil)
     .sensoryFeedback(.success, trigger: store.session != nil) { _, signedIn in signedIn }
-    .tint(liveGreen).preferredColorScheme(.light)
+    .tint(liveGreen)
     .task {
       RecordReminders.shared.register()
       store.onIdentityChange = { expected in
@@ -246,7 +256,7 @@ struct AccountSignIn: View {
           }.modifier(SignInEntrance(appeared: appeared, delay: 0.2, reduceMotion: reduceMotion))
         }.padding(.horizontal, 24).padding(.top, 48).padding(.bottom, 32)
           .frame(maxWidth: 440).frame(maxWidth: .infinity)
-      }.scrollDismissesKeyboard(.interactively).background(.white)
+      }.scrollDismissesKeyboard(.interactively).background(Color(.systemBackground))
         .task { appeared = true; await store.discoverConfiguration() }
     }
   }
@@ -263,10 +273,10 @@ struct AccountSignIn: View {
         .accessibilityLabel("Password").accessibilityIdentifier("auth-password")
       Button(action: submitEmail) {
         HStack(spacing: 10) {
-          if store.busy { ProgressView().tint(.white) }
+          if store.busy { ProgressView().tint(Color(.systemBackground)) }
           Text(store.busy ? "Signing in…" : (register ? "Create account" : "Sign in"))
         }.font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 52)
-          .background(liveGreen, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(.white)
+          .background(liveGreen, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(Color(.systemBackground))
       }.buttonStyle(TormiePressStyle()).disabled(busy || email.isEmpty || password.isEmpty)
         .accessibilityIdentifier("auth-submit")
       Button(register ? "Already have an account? Sign in" : "Create an account") {
@@ -325,35 +335,58 @@ private struct SignInEntrance: ViewModifier {
         : .spring(duration: 0.24, bounce: 0).delay(delay), value: appeared)
   }
 }
-// Gesture accumulation is deliberately unobserved. Only visible state changes
-// invalidate the workspace, not every point of a reading gesture.
+// Keep gesture accumulation outside SwiftUI observation to avoid rebuilding
+// the mounted pages during a reading gesture.
 @MainActor private final class ReadingControlsTracker {
-  let appearance = ReadingChromeState()
-  var header = DockPolicy()
   var editIntent = RecordEditIntent()
-  var reading = false
 }
 
-private struct WorkspaceHeaderChrome<Content: View>: View {
-  let appearance: ReadingChromeState
-  let isRecords: Bool
-  var recording = false
-  @ViewBuilder var content: () -> Content
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-  private var hidden: Bool { isRecords && appearance.headerCollapsed && !voiceOver && !reduceMotion }
+private struct WorkspacePageSwitch: View {
+  let selection: Int
+  let select: (Int) -> Void
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
   var body: some View {
-    content().background {
-      if !isRecords {
-        conversationCanvas.ignoresSafeArea(edges: .top)
-          .overlay(alignment: .bottom) {
-            LinearGradient(colors: [conversationCanvas, conversationCanvas.opacity(0)], startPoint: .top, endPoint: .bottom)
-              .frame(height: 20).offset(y: 20)
-          }.allowsHitTesting(false)
+    Group {
+      if reduceTransparency {
+        switchContent.background(Color(.secondarySystemBackground), in: .capsule)
+      } else {
+        switchContent.glassEffect(.regular, in: .capsule)
       }
-    }.opacity(hidden ? 0 : 1).offset(y: hidden ? -12 : 0)
-      .allowsHitTesting(!hidden && !recording).accessibilityHidden(hidden || recording)
-      .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: hidden)
+    }.accessibilityElement(children: .contain)
+  }
+
+  private var switchContent: some View {
+    ViewThatFits(in: .horizontal) {
+      choices(symbolsOnly: false).fixedSize(horizontal: true, vertical: false)
+      choices(symbolsOnly: true)
+    }.padding(3)
+  }
+
+  private func choices(symbolsOnly: Bool) -> some View {
+    HStack(spacing: 2) {
+      button("Notes", symbol: "rectangle.stack", page: 0, id: "workspace-page-notes", symbolsOnly: symbolsOnly)
+      button("Chat", symbol: "bubble.left.and.bubble.right", page: 1, id: "workspace-page-chat", symbolsOnly: symbolsOnly)
+    }
+  }
+
+  private func button(_ title: LocalizedStringKey, symbol: String, page: Int, id: String, symbolsOnly: Bool) -> some View {
+    let selected = selection == page
+    return Button { select(page) } label: {
+      Group {
+        if symbolsOnly { Image(systemName: symbol) }
+        else { Text(title).fixedSize() }
+      }.font(.subheadline.weight(selected ? .semibold : .medium))
+        .foregroundStyle(selected ? liveGreen : liveInk)
+        .padding(.horizontal, 12)
+        .frame(minWidth: 44, minHeight: 44)
+        .background {
+          if selected { Capsule().fill(liveGreen.opacity(0.13)).padding(.vertical, 4) }
+        }.contentShape(Capsule())
+    }.buttonStyle(TormiePressStyle())
+      .accessibilityLabel(Text(title))
+      .accessibilityAddTraits(selected ? .isSelected : [])
+      .accessibilityIdentifier(id)
   }
 }
 
@@ -393,15 +426,12 @@ struct AccountWorkspace: View {
   @State private var voicePanelHeight: CGFloat = 620
   @State private var voiceNotice: String?
   @Environment(\.scenePhase) private var scenePhase
-  @Environment(\.colorScheme) private var colorScheme
   @State private var controls = ReadingControlsTracker()
   @AppStorage(CaptureShortcuts.key) private var storedShortcuts = ""
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var typeSize
-  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   private let captureDockHeight: CGFloat = 52
   private let captureDockBottomPadding: CGFloat = 8
-  private var headerInk: Color { tab == 0 && colorScheme == .dark ? .primary : liveInk }
   private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
   private var canSuggestScreenshotShare: Bool {
     tab == 0 && store.identity != nil && !voiceActive && sheet == nil && editingRecord == nil
@@ -430,8 +460,7 @@ struct AccountWorkspace: View {
           stopVoiceForNavigation()
           presentShare(document, owner: owner, session: session)
         },
-        onScrollGeometry: scrollGeometry,
-        onScrollActivity: scrollActivity, onReturnLatest: restoreControls)
+        onScrollActivity: scrollActivity)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { voicePanelHeight = max(140, $0 - captureDockHeight - captureDockBottomPadding - 24) }
         .clipped()
         .overlay {
@@ -449,51 +478,52 @@ struct AccountWorkspace: View {
   }
   private var workspaceNavigation: some View {
     NavigationStack {
-      WorkspacePager(selection: Binding(get: { tab }, set: { changePage($0) }), reduceMotion: reduceMotion) {
-        recordsPage
-      } conversation: {
-        LiveConversation(store: store, setupAssistant: setupAssistant, isActive: tab == 1, latestRequest: chatLatestRequest, onCapture: { action in
-          switch action {
-          case .text: sheet = .capture
-          case .voice: openShortcut(.voice)
-          case .photo: sheet = .photos
+      VStack(spacing: 0) {
+        workspaceHeader
+          .allowsHitTesting(!voiceActive)
+          .accessibilityHidden(voiceActive)
+        WorkspacePager(selection: Binding(get: { tab }, set: { changePage($0) }), reduceMotion: reduceMotion) {
+          recordsPage
+        } conversation: {
+          LiveConversation(store: store, setupAssistant: setupAssistant, isActive: tab == 1, latestRequest: chatLatestRequest, onCapture: { action in
+            switch action {
+            case .text: sheet = .capture
+            case .voice: sheet = .voice
+            case .photo: sheet = .photos
+            }
+          })
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { chatVoiceHeight = max(140, $0 - 100) }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+              if !store.selectingMessages {
+                LiveMessageComposer(store: store, chatVoice: chatVoice, setupAssistant: setupAssistant, isActive: tab == 1,
+                  maximumVoiceHeight: chatVoiceHeight).padding(.vertical, 8)
+              }
+            }
+            .background(conversationCanvas)
+            .id(store.conversationPresentationKey)
+            .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-conversation").environment(\.dynamicTypeSize, typeSize)
+            .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
+        }
+          // A sheet's keyboard must not resize the background List and pager.
+          // Chat still avoids the keyboard when it is the active workspace page.
+          .ignoresSafeArea(tab == 0 ? .keyboard : [], edges: .bottom)
+          // The hosting controllers end above the home indicator. Paint the
+          // safe area from the workspace, where the full window is available.
+          .background {
+            (tab == 0 ? notesCanvas : conversationCanvas)
+              .ignoresSafeArea(.container, edges: .bottom)
           }
-        }, onConnections: { sheet = .connections })
-          .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { chatVoiceHeight = max(140, $0 - 100) }
-          .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !store.selectingMessages {
-              LiveMessageComposer(store: store, chatVoice: chatVoice, setupAssistant: setupAssistant, isActive: tab == 1,
-                maximumVoiceHeight: chatVoiceHeight).padding(.vertical, 8)
+          .overlay(alignment: .bottom) {
+            if tab == 1 { systemRecordingBanner.padding(.bottom, 72) }
+          }
+          .overlay(alignment: .top) {
+            if let due = reminders.foregroundReminder {
+              Button("Your Reminder Is Ready") { reminders.open(due) }
+                .font(.subheadline).padding(12).glassEffect(.regular.interactive(), in: .capsule).padding(.top, 8)
             }
           }
-          .background(conversationCanvas)
-          .id(store.conversationPresentationKey)
-          .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-conversation").environment(\.dynamicTypeSize, typeSize)
-          .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
       }
-        // A sheet's keyboard must not resize the background List and pager.
-        // Chat still avoids the keyboard when it is the active workspace page.
-        .ignoresSafeArea(tab == 0 ? .keyboard : [], edges: .bottom)
-        // The hosting controllers end above the home indicator. Paint the
-        // safe area from the workspace, where the full window is available.
-        .background {
-          (tab == 0 ? notesCanvas(colorScheme) : conversationCanvas)
-            .ignoresSafeArea(.container, edges: .bottom)
-        }
-        // The header floats above content. Hiding it never resizes the List.
-        .toolbar(.hidden, for: .navigationBar)
-        .overlay(alignment: .top) {
-          WorkspaceHeaderChrome(appearance: controls.appearance, isRecords: tab == 0, recording: voiceActive) { workspaceHeader }
-        }
-        .overlay(alignment: .bottom) {
-          if tab == 1 { systemRecordingBanner.padding(.bottom, 72) }
-        }
-        .overlay(alignment: .top) {
-          if let due = reminders.foregroundReminder {
-            Button("Your Reminder Is Ready") { reminders.open(due) }
-              .font(.subheadline).padding(12).glassEffect(.regular.interactive(), in: .capsule).padding(.top, 62)
-          }
-        }
+      .toolbar(.hidden, for: .navigationBar)
     }
   }
   @Sendable private func loadRecordPhoto(_ asset: ServiceAsset, owner: WorkspaceIdentity) async throws -> Data? {
@@ -573,7 +603,7 @@ struct AccountWorkspace: View {
   }
   private var workspaceCaptureLifecycle: some View {
     workspacePresentation.task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.identity, client: store.client, liveCaptionsAvailable: store.canUseLiveCaptions) }
-    .onChange(of: tab) { _, next in stopVoiceForNavigation(); store.setChatVoiceActive(next == 1 && scenePhase == .active); restoreControls() }
+    .onChange(of: tab) { _, next in stopVoiceForNavigation(); store.setChatVoiceActive(next == 1 && scenePhase == .active) }
     .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: systemCapture.route?.id) { _, _ in consumePendingEntry() }
     .onChange(of: reminders.pendingOpen?.id) { _, _ in consumePendingEntry() }
@@ -592,7 +622,6 @@ struct AccountWorkspace: View {
       if next == .background { focusedRecord = nil }
     }
     .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
-    .onChange(of: voiceOver) { _, _ in restoreControls() }
     .onChange(of: store.identity) { _, _ in
       chatVoice.interrupt(); store.invalidateChatVoice()
       editingRecord = nil; focusedRecord = nil; focusedIdentity = nil; recordShare = nil; showCaptureAttachments = false
@@ -681,6 +710,8 @@ struct AccountWorkspace: View {
           Button(tab == 0 ? "Open conversation" : "Back to records",
             systemImage: tab == 0 ? "bubble.left.and.bubble.right" : "rectangle.stack") { changePage(tab == 0 ? 1 : 0) }
           if tab == 1 {
+            Button("Search notes", systemImage: "magnifyingglass") { sheet = .search }
+              .keyboardShortcut("f", modifiers: .command)
             Button("Set up with Tormie", systemImage: "slider.horizontal.3") {
               guard let context = store.setupAssistantContext else { return }
               setupAssistant.start(context: context)
@@ -728,36 +759,30 @@ struct AccountWorkspace: View {
           .accessibilityLabel("Open menu")
           .accessibilityValue(store.syncIssue != nil ? "Sync will retry" : store.savedPendingCount > 0 ? "Saved items waiting to sync" : "")
           .accessibilityIdentifier("workspace-menu")
-        Spacer(minLength: 0)
-        Button { sheet = .identityButton(onChat: tab == 1, agentID: store.selectedConversationAgentID) } label: {
-          HStack(spacing: 6) {
-            ConversationAgentMark(agentID: tab == 1 ? store.selectedConversationAgentID : "tormie",
-              name: tab == 1 ? store.selectedConversationAgentName : "Tormie",
-              kind: tab == 1 ? store.selectedConversationAgent?.kind : nil, size: 22,
-              muted: tab == 1 && store.selectedConversationAgentIsMac && !store.selectedConversationAvailability.canSend)
-            Text(tab == 1 ? store.selectedConversationAgentName : "Tormie")
-              .font(.subheadline.weight(.semibold)).lineLimit(1)
-              .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            if tab == 1 { Image(systemName: "chevron.down").font(.caption2.weight(.semibold)) }
-          }.foregroundStyle(headerInk).padding(.horizontal, 12).frame(height: 34)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .padding(.vertical, 5).contentShape(Capsule())
-        }.frame(minHeight: 44).buttonStyle(TormiePressStyle())
-          .accessibilityLabel(tab == 1 ? store.selectedConversationAgentName + ", open Agent space" : "Tormie, open agent space")
-          .accessibilityIdentifier(tab == 1 ? "conversation-agent-picker" : "tormie-agent-space")
-          .accessibilityValue(tab == 0 ? "Records" : "Conversation")
-        Spacer(minLength: 0)
-        Button { sheet = .search } label: { headerSymbol("magnifyingglass") }
-          .buttonStyle(.plain).frame(width: 44, height: 44)
-          .keyboardShortcut("f", modifiers: .command)
-          .accessibilityLabel("Search records").accessibilityIdentifier("workspace-search")
-      }.padding(.horizontal, 16).frame(height: 56)
+        WorkspacePageSwitch(selection: tab, select: changePage)
+          .frame(maxWidth: .infinity)
+        if tab == 1 {
+          Button { sheet = .identityButton(onChat: true, agentID: store.selectedConversationAgentID) } label: {
+            ConversationAgentMark(agentID: store.selectedConversationAgentID, name: store.selectedConversationAgentName,
+              kind: store.selectedConversationAgent?.kind, size: 26,
+              muted: store.selectedConversationAgentIsMac && !store.selectedConversationAvailability.canSend)
+              .frame(width: 44, height: 44).contentShape(Rectangle())
+          }.buttonStyle(TormiePressStyle())
+            .accessibilityLabel(store.selectedConversationAgentName + ", open Agent space")
+            .accessibilityIdentifier("conversation-agent-picker")
+        } else {
+          Button { sheet = .search } label: { headerSymbol("magnifyingglass") }
+            .buttonStyle(.plain).frame(width: 44, height: 44)
+            .keyboardShortcut("f", modifiers: .command)
+            .accessibilityLabel("Search notes").accessibilityIdentifier("workspace-search")
+        }
+      }.padding(.horizontal, 16).padding(.vertical, 3)
+        .background((tab == 0 ? notesCanvas : conversationCanvas).ignoresSafeArea(edges: .top))
     }
   }
   private func consumeSystemRoute() {
     guard let route = systemCapture.route, sheet == nil, editingRecord == nil,
       editingCapture == nil, store.selectedRecord == nil, systemCaptureSheet == nil, remindedRecord == nil, !showSystemRecording, !reviewVoice else { return }
-    restoreControls()
     switch route.mode {
     case .write, .attachment: systemCaptureSheet = route
     case .voice:
@@ -781,7 +806,7 @@ struct AccountWorkspace: View {
     stopVoiceForNavigation(); remindedRecord = next
   }
   private func headerSymbol(_ symbol: String) -> some View {
-    Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(headerInk)
+    Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(liveInk)
       .frame(width: 34, height: 34)
       .glassEffect(.regular.interactive(), in: .circle)
       .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -851,7 +876,6 @@ struct AccountWorkspace: View {
   }
   private func openShortcut(_ action: CaptureShortcut) {
     guard !voiceActive else { return }
-    restoreControls()
     switch action {
     case .write: sheet = .capture
     case .voice: handleVoice(.start); handleVoice(.lock)
@@ -900,35 +924,13 @@ struct AccountWorkspace: View {
     voiceStartTask?.cancel(); voiceCapture.stop(); voiceCancelArmed = false
     voiceHolding = false; voiceLocked = false; voiceNotice = nil
   }
-  private func applyControls() {
-    controls.appearance.update(header: controls.header.collapsed)
-  }
-  private func restoreControls() {
-    controls.header.restore()
-    applyControls()
-  }
-  private func scrollGeometry(_ old: ReadingScrollMetrics, _ new: ReadingScrollMetrics) {
-    guard tab == 0, !voiceOver else { return }
-    if new.offset.isFinite, new.offset < 20 {
-      restoreControls()
-      return
-    }
-    guard controls.reading else { return }
-    guard let movement = new.movement(since: old) else {
-      controls.header.resetTravel()
-      return
-    }
-    controls.header.move(from: movement.from, to: movement.to)
-    applyControls()
-  }
   private func changePage(_ next: Int) {
     guard tab != next else { return }
     // Both UIKit settlement and menu routes revoke voice synchronously before
     // publishing a page. Mounted hidden composers retain no microphone authority.
     stopVoiceForNavigation()
     store.setChatVoiceActive(next == 1 && scenePhase == .active)
-    if reduceMotion { restoreControls(); store.onboarding.choosePage(next) }
-    else { restoreControls(); store.onboarding.choosePage(next) }
+    store.onboarding.choosePage(next)
   }
   private func reference(_ record: ServiceRecord) {
     store.referenceRecord(record)
@@ -936,7 +938,6 @@ struct AccountWorkspace: View {
   }
   private func scrollActivity(_ active: Bool) {
     controls.editIntent.scrollActivity(active, at: ProcessInfo.processInfo.systemUptime)
-    controls.reading = active
   }
 }
 struct WorkspaceRetryControl: View {
@@ -986,12 +987,9 @@ struct LiveRecords: View {
   var onEdit: (ServiceRecord) -> Void = { _ in }
   var onFocus: (RecordCardItem) -> Void = { _ in }
   var onShareLocal: (ShareCardDocument) -> Void = { _ in }
-  var onScrollGeometry: (ReadingScrollMetrics, ReadingScrollMetrics) -> Void = { _, _ in }
   var onScrollActivity: (Bool) -> Void = { _ in }
-  var onReturnLatest: () -> Void = {}
   @Environment(\.calendar) private var calendar
   @Environment(\.timeZone) private var timeZone
-  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var latest = LatestScrollState()
   @State private var systemCapture = SystemCaptureBridge.shared
@@ -1008,6 +1006,10 @@ struct LiveRecords: View {
     localCalendar.timeZone = timeZone
     return localCalendar
   }
+  private var dayFormat: Date.FormatStyle {
+    Date.FormatStyle(date: .abbreviated, time: .omitted, calendar: readingCalendar, timeZone: timeZone)
+  }
+
   var body: some View {
     let replyIndex = store.recordReplyIndex
     let owner = feed.identity ?? store.identity
@@ -1018,9 +1020,10 @@ struct LiveRecords: View {
     let localIDs = Set(localRecords.map(\.id))
     let editableLocalIDs = Set(localNotes.filter { store.canEditPendingRecord($0) }.map { $0.id.uuidString.lowercased() })
     let rows = feed.rows(including: localRecords.map(RecordCardItem.init), replacingWithLocal: editableLocalIDs)
+    let sections = localRecords.isEmpty ? feed.sections : RecordDaySection.group(rows, calendar: readingCalendar)
     ScrollViewReader { proxy in
     List {
-        Color.clear.frame(height: 64).id("records-start").accessibilityHidden(true)
+        Color.clear.frame(height: 8).id("records-start").accessibilityHidden(true)
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
         WorkspaceStatus(store: store)
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
@@ -1029,42 +1032,57 @@ struct LiveRecords: View {
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
         if scope.selectedTag == nil { PendingRecordSection(store: store) }
-        ForEach(rows) { item in
-            let isLocal = localIDs.contains(item.id)
-            LiveRecordRow(
-              item: item, client: isLocal ? nil : store.client, identity: owner, isActive: isActive,
-              onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
-              onEdit: { onEdit(item.record) }, onFocus: { onFocus(item) },
-              replyState: store.recordFeedbackIndicator(item.id, local: isLocal ? localNotes.first { $0.localRecord.id == item.id } : nil),
-              replySummary: replyIndex[item.id],
-              replyUnread: replyIndex[item.id]?.hasUnread(lastReadMessageID: store.recordReplyReadIDs[item.id]) == true,
-              onReplies: isLocal ? nil : {
-                guard let owner = feed.identity, owner == store.state?.identity else { return }
-                replyContext = RecordReplyContext(record: item.record, owner: owner, sessionID: store.writingSessionID)
-              },
-              onRetryTranscription: { request in await store.transcribeSavedVoice(item.record, requestID: request) },
-              transcriptionState: store.voiceTextState(for: item.record),
-              localActions: isLocal ? localActions(for: item, native: localNotes) : nil,
-              onRecordAnchor: { screenshotRows.setObject($0, forKey: item.id as NSString) })
-              .onDisappear { screenshotRows.removeObject(forKey: item.id as NSString) }
-              // ForEach already supplies the stable record ID. An additional
-              // row ID forces List to discover IDs through the row content.
-              .task(id: !isLocal && isActive && scope.selectedTag == nil) {
-                if !isLocal { await store.prefetchRecords(near: item.id, isActive: isActive && scope.selectedTag == nil) }
-              }
-              .environment(\.selectRecordTag, { tag in
-                if scope.selectedTag == nil { returnRecordID = item.id }
-                selectTag(tag)
-              })
-              .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
-              .listRowSeparator(.hidden).listRowBackground(Color.clear)
-              .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                if !isLocal {
-                  Button { onReference(item.record) } label: {
-                    Label("Reference", systemImage: "quote.bubble")
-                  }.tint(liveGreen).accessibilityIdentifier("record-reference-" + item.id)
-                }
-              }
+        ForEach(sections) { section in
+          Section {
+            Group {
+              if let date = section.date { Text(date, format: dayFormat) }
+              else { Text("Undated") }
+            }.font(.subheadline.weight(.semibold))
+              .foregroundStyle(.secondary)
+              .textCase(nil)
+              .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 8, trailing: 16))
+              .listRowSeparator(.hidden)
+              .listRowBackground(Color.clear)
+              .accessibilityAddTraits(.isHeader)
+              .accessibilityIdentifier("records-day-heading")
+            ForEach(section.records) { item in
+                let isLocal = localIDs.contains(item.id)
+                LiveRecordRow(
+                  item: item, client: isLocal ? nil : store.client, identity: owner, isActive: isActive, usesDayHeading: section.date != nil,
+                  onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
+                  onEdit: { onEdit(item.record) }, onFocus: { onFocus(item) },
+                  replyState: store.recordFeedbackIndicator(item.id, local: isLocal ? localNotes.first { $0.localRecord.id == item.id } : nil),
+                  replySummary: replyIndex[item.id],
+                  replyUnread: replyIndex[item.id]?.hasUnread(lastReadMessageID: store.recordReplyReadIDs[item.id]) == true,
+                  onReplies: isLocal ? nil : {
+                    guard let owner = feed.identity, owner == store.state?.identity else { return }
+                    replyContext = RecordReplyContext(record: item.record, owner: owner, sessionID: store.writingSessionID)
+                  },
+                  onRetryTranscription: { request in await store.transcribeSavedVoice(item.record, requestID: request) },
+                  transcriptionState: store.voiceTextState(for: item.record),
+                  localActions: isLocal ? localActions(for: item, native: localNotes) : nil,
+                  onRecordAnchor: { screenshotRows.setObject($0, forKey: item.id as NSString) })
+                  .onDisappear { screenshotRows.removeObject(forKey: item.id as NSString) }
+                  // ForEach already supplies the stable record ID. An additional
+                  // row ID forces List to discover IDs through the row content.
+                  .task(id: !isLocal && isActive && scope.selectedTag == nil) {
+                    if !isLocal { await store.prefetchRecords(near: item.id, isActive: isActive && scope.selectedTag == nil) }
+                  }
+                  .environment(\.selectRecordTag, { tag in
+                    if scope.selectedTag == nil { returnRecordID = item.id }
+                    selectTag(tag)
+                  })
+                  .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
+                  .listRowSeparator(.hidden).listRowBackground(Color.clear)
+                  .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                    if !isLocal {
+                      Button { onReference(item.record) } label: {
+                        Label("Reference", systemImage: "quote.bubble")
+                      }.tint(liveGreen).accessibilityIdentifier("record-reference-" + item.id)
+                    }
+                  }
+            }
+          }
         }
         if scope.selectedTag != nil, scope.snapshot.isEmpty, !scope.loading {
           Text(scope.cachedOnly ? "No cached records match this tag and search." : "No records match this tag and search.")
@@ -1102,7 +1120,6 @@ struct LiveRecords: View {
         viewportHeight: Double($0.containerSize.height), contentHeight: Double($0.contentSize.height))
     }) { old, new in
       latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)
-      onScrollGeometry(old, new)
       if isActive, scope.selectedTag == nil, store.hasEarlierRecords,
         paging.policy.request(cursor: store.nextRecordCursor, loading: store.loadingRecords,
           offset: new.offset, previousOffset: old.offset, viewport: new.viewportHeight,
@@ -1115,7 +1132,7 @@ struct LiveRecords: View {
       onScrollActivity(phase == .interacting || phase == .decelerating)
     }.overlay { if scope.selectedTag == nil && rows.isEmpty { RecordListPlaceholder(store: store) } }
       .refreshable { if scope.selectedTag != nil { await scope.reload() } else { await store.refresh() } }.scrollDismissesKeyboard(.interactively)
-      .background(notesCanvas(colorScheme))
+      .background(notesCanvas)
       .onChange(of: scope.selectedTag) { _, next in
         paging.policy = RecordPagingPolicy()
         if next == nil, let id = returnRecordID { proxy.scrollTo(id, anchor: .top) }
@@ -1123,7 +1140,6 @@ struct LiveRecords: View {
       }
       .overlay(alignment: .bottomTrailing) {
         ReturnToLatestButton(state: latest, symbol: "arrow.up", identifier: "records-latest") {
-          onReturnLatest()
           if reduceMotion { proxy.scrollTo("records-start", anchor: .top) }
           else { withAnimation(.smooth(duration: 0.32)) { proxy.scrollTo("records-start", anchor: .top) } }
         }.padding(.trailing, 20).padding(.bottom, 12)
@@ -1383,7 +1399,6 @@ struct LiveConversation: View {
   var isActive = true
   var latestRequest = 0
   var onCapture: (OnboardingCaptureAction) -> Void = { _ in }
-  var onConnections: () -> Void = {}
   @State private var tracker = ConversationScrollTracker()
   @State private var source: SourcePresentation?
   @State private var latest = LatestScrollState()
@@ -1432,6 +1447,8 @@ struct LiveConversation: View {
       bindConversationPresentation(to: owner)
       await Task.yield()
       if await store.prepareOpeningConversation(), !Task.isCancelled, store.identity?.storageKey == owner { preparedOwner = owner }
+    }.task(id: isActive ? store.onboardingOriginalRequestKey : nil) {
+      if isActive { await store.loadFirstOnboardingOriginal() }
     }.onChange(of: store.identity) { _, _ in bindConversationPresentation(to: store.identity?.storageKey) }
   }
   private func bindConversationPresentation(to owner: String?) {
@@ -1554,9 +1571,21 @@ struct LiveConversation: View {
           }
         }
         SetupAssistantConversation(store:store,model:setupAssistant)
-        if store.selectedConversationAgentID == "tormie", !setupAssistant.active {
-        OnboardingGuidance(model: store.onboarding, connectionsAvailable: store.config?.capabilities.mcpConnections == true,
-          onCapture: onCapture, onConnections: onConnections)
+        if isActive, store.selectedConversationAgentID == "tormie", !setupAssistant.active,
+          !selecting, !store.conversationComposerBusy, !store.savingMessage,
+          store.messageDraft.isEmpty, store.references.isEmpty, store.chatMedia.isEmpty,
+          store.conversationPendingMessages.isEmpty, store.conversationActiveRuns.isEmpty,
+          !store.onboarding.awaitingFirstOriginal || store.onboarding.reopened || store.messages.isEmpty {
+          OnboardingGuidance(model: store.onboarding, original: store.firstOnboardingOriginal,
+            suggestion: store.firstRecordSuggestion, onCapture: onCapture, onOriginal: { original in
+              beforeOriginalPresentation()
+              if original.kind == "audio" {
+                Task { await store.open(original) }
+              } else {
+                let reference = original.kind == "text" ? original.reference : original.attachmentReference
+                source = SourcePresentation(reference: reference, originID: "onboarding:" + reference.contextKey)
+              }
+            }, onGenerate: { suggestion in Task { await store.generateFirstRecordSuggestion(suggestion) } })
         }
         if !store.selectedConversationAgentIsMac, store.config?.capabilities.ai != true, !store.messages.isEmpty {
           Text("\(store.selectedConversationAgentName) can’t reply right now. Your messages are still saved.")
@@ -1591,7 +1620,7 @@ struct LiveConversation: View {
     .environment(\.defaultMinListRowHeight, 0)
     .scrollContentBackground(.hidden)
     .contentMargins(.horizontal, 0, for: .scrollContent)
-    .contentMargins(.top, 76, for: .scrollContent)
+    .contentMargins(.top, 8, for: .scrollContent)
     .contentMargins(.bottom, 0, for: .scrollContent)
     .defaultScrollAnchor(.bottom, for: .alignment)
     .defaultScrollAnchor(nil, for: .sizeChanges)
@@ -1663,7 +1692,7 @@ struct LiveConversation: View {
           } label: {
             Label("Latest", systemImage: "arrow.down").font(.footnote.weight(.semibold))
               .padding(.horizontal, 14).padding(.vertical, 8)
-              .background(.white, in: Capsule()).overlay { Capsule().strokeBorder(liveGreen.opacity(0.12), lineWidth: 0.5) }
+              .background(Color(.secondarySystemBackground), in: Capsule()).overlay { Capsule().strokeBorder(liveGreen.opacity(0.12), lineWidth: 0.5) }
           }.buttonStyle(TormiePressStyle()).frame(minHeight: 44)
             .accessibilityLabel("Return to latest").accessibilityIdentifier("chat-latest")
         }.padding(.horizontal, 16)
@@ -1679,12 +1708,12 @@ struct LiveConversation: View {
         isCurrent: { store.identity == owner && store.connectionOwnerEpoch == epoch })
     }
     .sheet(item: $source) { selected in
-      if reduceMotion {
+      if reduceMotion || selected.originID.hasPrefix("onboarding:") {
         LiveSourceSheet(store: store, source: selected.reference,
-          referencedAssets: store.referenceAssets(for: selected.reference))
+          referencedAssets: store.referenceAssets(for: selected.reference), presentedFromChat: true)
       } else {
         LiveSourceSheet(store: store, source: selected.reference,
-          referencedAssets: store.referenceAssets(for: selected.reference))
+          referencedAssets: store.referenceAssets(for: selected.reference), presentedFromChat: true)
           .navigationTransition(.zoom(sourceID: selected.originID, in: sourceZoom))
       }
     }
@@ -1831,19 +1860,21 @@ struct ReferencePreviewContent: View {
 }
 struct ChatMessageSurface<Content: View>: View {
   let fromUser: Bool
+  var readingWidth = false
   @ViewBuilder var content: () -> Content
   var body: some View {
     HStack(alignment: .bottom, spacing: 0) {
       if fromUser { Spacer(minLength: 38) }
       VStack(alignment: .leading, spacing: 10, content: content)
-        .padding(14)
+        .padding(readingWidth ? 16 : 14)
+        .frame(maxWidth: readingWidth ? 680 : nil, alignment: .leading)
         .foregroundStyle(liveInk)
-        .background(fromUser ? Color(red: 0.91, green: 0.94, blue: 0.92) : Color.white,
+        .background(fromUser ? userMessageSurface : livePaper,
           in: RoundedRectangle(cornerRadius: 20))
         .overlay {
           RoundedRectangle(cornerRadius: 20).strokeBorder(liveGreen.opacity(fromUser ? 0.1 : 0.12), lineWidth: 0.5)
         }
-      if !fromUser { Spacer(minLength: 22) }
+      if !fromUser { Spacer(minLength: readingWidth ? 0 : 22) }
     }.accessibilityElement(children: .contain)
   }
 }
@@ -1953,7 +1984,7 @@ struct LiveMessageBubble: View {
             } else {
             Button { onSource(ref) } label: {
               ReferencePreviewContent(store: store, reference: ref)
-                .padding(12).background(Color.white.opacity(0.7), in: RoundedRectangle(cornerRadius: 13))
+                .padding(12).background(livePaper, in: RoundedRectangle(cornerRadius: 13))
             }.buttonStyle(TormiePressStyle())
               .matchedTransitionSource(id: "message:" + message.id + ":" + ref.contextKey, in: sourceZoom)
               .accessibilityLabel("Open source, version \(ref.version). " + ref.quote)
@@ -1991,16 +2022,18 @@ private struct LiveAssistantBubble: View {
   var onSelect: (() -> Void)? = nil
   var onReact: (() -> Void)? = nil
   var body: some View {
-    ChatMessageSurface(fromUser: false) {
+    let text = message?.text ?? partialText ?? ""
+    let readingWidth = text.prefix(241).count > 240 || text.contains(where: \.isNewline)
+    ChatMessageSurface(fromUser: false, readingWidth: readingWidth) {
       Text(message.map(store.messageAuthor) ?? store.runAuthor(runID)).font(.caption.weight(.medium)).foregroundStyle(liveReadingAnnotation)
       // Keep this exact renderer path from the empty run through completion.
-      AssistantMarkdown(text: message?.text ?? partialText ?? "", sources: message?.inlineCitationSources ?? [],
-        allowsTextSelection: false, onSource: onSource)
+      AssistantMarkdown(text: text, sources: message?.inlineCitationSources ?? [],
+        allowsTextSelection: false, fillsWidth: readingWidth, onSource: onSource)
       if let message {
         ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
       } else {
         if let error = failure {
-          Text(error).font(.footnote).foregroundStyle(Color(red: 0.55, green: 0.25, blue: 0.23))
+          Text(error).font(.footnote).foregroundStyle(.red)
             .fixedSize(horizontal: false, vertical: true)
           if store.failedReplyMessage(runID) != nil {
             Button("Edit message text") { store.editFailedReply(runID) }.font(.footnote).frame(minHeight: 44)

@@ -27,6 +27,7 @@ struct ShareCardStudio: View {
   @State private var photoRetry = 0
   @State private var preparedKey: ShareCardPreviewKey?
   @State private var previewRevision = 0
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
   @Environment(\.recordPhotoLoader) private var recordPhotoLoader
@@ -205,7 +206,7 @@ struct ShareCardStudio: View {
           }
         }.padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity).disabled(exporting)
       }.accessibilityIdentifier("share-card-content")
-        .background(Color(red: 0.965, green: 0.969, blue: 0.957))
+        .background(colorScheme == .dark ? Color(.secondarySystemBackground) : Color(red: 0.965, green: 0.969, blue: 0.957))
         .navigationTitle("Share").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }

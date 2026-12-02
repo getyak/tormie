@@ -79,7 +79,8 @@ test('Product 09 opens the same Notes search from Library and Chat',async t=>{
  await context.route('**/api/v1/conversations/'+conversationID+'/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
  const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
  const saved=page.getByRole('region',{name:'Saved notes'});
- const message=page.locator('.web-conversations-page textarea[name="message"]');
+ const messageSelector='.web-conversations-page textarea[name="message"]';
+ const message=page.locator(messageSelector);
  for(const route of ['library','conversation']){
   await page.locator('#sidebar-nav-'+route).click();
   await saved.waitFor({state:'hidden'});
@@ -106,7 +107,7 @@ test('Product 09 opens the same Notes search from Library and Chat',async t=>{
   await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===3);
  }
  await page.locator('#sidebar-nav-conversation').click();
- await message.waitFor();
+ await page.locator(messageSelector+':enabled').waitFor();
  assert.equal(await message.inputValue(),'Synthetic unsent Chat draft.');
  assert.equal(calls.some(call=>call.endpoint==='/messages'&&call.method==='POST'),false);
 });

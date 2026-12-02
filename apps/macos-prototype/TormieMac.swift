@@ -99,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     })
     var regularFrame: NSRect?
     var lastWindowState = ""
+    private var quickNoteActive = false
     private var resolvingCommandW = false
     var isCompact: Bool { window != nil && window.frame.width <= 600 && window.frame.height <= 480 }
 
@@ -154,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
         window.isMovableByWindowBackground = !enabled
         workspaceDragRegion?.isHidden = enabled
-        workspaceSidebarMenuItem?.isEnabled = enabled && window.isKeyWindow
+        refreshWorkspaceToolbar()
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.sidebarToolbarItem] }
@@ -163,17 +164,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         guard identifier == Self.sidebarToolbarItem else { return nil }
         let item = NSToolbarItem(itemIdentifier: identifier)
-        item.label = "Toggle Sidebar"
-        item.paletteLabel = "Toggle Sidebar"
-        item.toolTip = "Toggle Sidebar"
-        item.image = NSImage(systemSymbolName: "sidebar.leading", accessibilityDescription: "Toggle Sidebar")
         item.target = self
         item.action = #selector(toggleWorkspaceSidebar)
+        configureWorkspaceToolbarItem(item)
         return item
+    }
+
+    private func configureWorkspaceToolbarItem(_ item: NSToolbarItem) {
+        let title = quickNoteActive ? "Expand workspace" : "Toggle Sidebar"
+        item.label = title
+        item.paletteLabel = title
+        item.toolTip = title
+        item.image = NSImage(systemSymbolName: quickNoteActive ? "arrow.up.left.and.arrow.down.right" : "sidebar.leading", accessibilityDescription: title)
+    }
+
+    private func refreshWorkspaceToolbar() {
+        workspaceSidebarMenuItem?.isEnabled = window.toolbar != nil && window.isKeyWindow && !quickNoteActive
+        if let item = window.toolbar?.items.first(where: { $0.itemIdentifier == Self.sidebarToolbarItem }) {
+            configureWorkspaceToolbarItem(item)
+        }
     }
 
     @objc private func toggleWorkspaceSidebar() {
         guard NSApp.keyWindow === window, window.toolbar != nil else { return }
+        if quickNoteActive { expandWorkspace(); return }
         webView.evaluateJavaScript("window.dispatchEvent(new Event('tormie-toggle-workspace-sidebar'))", completionHandler: nil)
     }
 
@@ -198,6 +212,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let editRoot = NSMenuItem(); editRoot.title = "Edit"
         let edit = NSMenu(title: "Edit")
         for (title, selector, key) in [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] { edit.addItem(withTitle: title, action: Selector(selector), keyEquivalent: key) }
+        edit.addItem(.separator())
+        let searchNotes = edit.addItem(withTitle: "Search Notes", action: #selector(openNotesSearch), keyEquivalent: "k")
+        searchNotes.target = self
         editRoot.submenu = edit; main.addItem(editRoot)
         let viewRoot = NSMenuItem(); viewRoot.title = "View"
         let viewMenu = NSMenu(title: "View")
@@ -262,6 +279,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         window.makeKeyAndOrderFront(nil)
         webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-open-settings'))", completionHandler: nil)
     }
+    var canOpenNotesSearch: Bool { NSApp.keyWindow === window && webView?.url != nil }
+    @objc func openNotesSearch() {
+        guard canOpenNotesSearch else { return }
+        focusWorkspaceKeyboard()
+        webView.evaluateJavaScript("window.dispatchEvent(new Event('tormie-open-notes-search'))", completionHandler: nil)
+    }
+    private func focusWorkspaceKeyboard() {
+        let responder = window.firstResponder as? NSView
+        if responder !== webView && responder?.isDescendant(of: webView) != true {
+            window.makeFirstResponder(webView)
+        }
+    }
     @objc func expandWorkspace() { setWindowMode("expand", focus: true) }
     @objc func mediumWindow() { setWindowMode("medium", focus: true) }
     @objc func toggleOnTop() { setWindowMode("pin", focus: false) }
@@ -272,10 +301,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             let screen = window.screen?.visibleFrame ?? NSScreen.main!.visibleFrame
             var target: NSRect
             if action == "quick" {
-                if !isCompact { regularFrame = window.frame }
+                if !quickNoteActive { regularFrame = window.frame }
                 target = NSRect(x: window.frame.maxX - 420, y: window.frame.maxY - 340, width: 420, height: 340)
             } else if action == "medium" {
-                if !isCompact { regularFrame = window.frame }
+                if !quickNoteActive { regularFrame = window.frame }
                 target = NSRect(x: window.frame.midX - 410, y: window.frame.maxY - min(760, screen.height), width: 820, height: min(760, screen.height))
             } else {
                 target = regularFrame ?? NSRect(x: screen.midX - min(1200, screen.width - 50) / 2, y: screen.midY - min(820, screen.height - 50) / 2, width: min(1200, screen.width - 50), height: min(820, screen.height - 50))
@@ -283,20 +312,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             target.size.width = min(target.width, screen.width); target.size.height = min(target.height, screen.height)
             target.origin.x = min(max(target.minX, screen.minX), screen.maxX - target.width)
             target.origin.y = min(max(target.minY, screen.minY), screen.maxY - target.height)
+            // Let Notes remember the full-width reading position before Quick Note reflows it.
+            if action == "quick" && !quickNoteActive {
+                quickNoteActive = true
+                refreshWorkspaceToolbar()
+                reportWindow(force: true)
+            }
             window.setFrame(target, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            quickNoteActive = action == "quick"
+            refreshWorkspaceToolbar()
+            if quickNoteActive && focus {
+                window.makeKeyAndOrderFront(nil)
+                focusWorkspaceKeyboard()
+            }
         }
         reportWindow(focus: focus, force: true)
     }
     func reportWindow(focus: Bool = false, force: Bool = false) {
-        let state = "\(isCompact)-\(window.level == .floating)"
+        let state = "\(isCompact)-\(quickNoteActive)-\(window.level == .floating)"
         guard force || state != lastWindowState else { return }; lastWindowState = state
-        let object: [String: Any] = ["compact": isCompact, "pinned": window.level == .floating, "focusCapture": focus]
+        let object: [String: Any] = ["compact": isCompact, "quickNote": quickNoteActive, "pinned": window.level == .floating, "focusCapture": focus]
         if let data = try? JSONSerialization.data(withJSONObject: object), let text = String(data: data, encoding: .utf8) {
             webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-window-state',{detail:" + text + "}));", completionHandler: nil)
         }
     }
     func windowDidResize(_ notification: Notification) { reportWindow() }
-    func windowDidBecomeKey(_ notification: Notification) { workspaceSidebarMenuItem?.isEnabled = window.toolbar != nil }
+    func windowDidBecomeKey(_ notification: Notification) { refreshWorkspaceToolbar() }
     func windowDidResignKey(_ notification: Notification) { workspaceSidebarMenuItem?.isEnabled = false }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if webView === self.webView { setWorkspaceToolbar(enabled: false) }

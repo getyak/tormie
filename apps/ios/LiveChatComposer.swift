@@ -88,7 +88,7 @@ struct LiveMessageComposer: View {
               holding: chatVoice.holding, locked: chatVoice.locked,
               maximumHeight: maximumVoiceHeight, progress: chatVoice.progress,
               finish: { chatVoice.finish(store) }, cancel: { chatVoice.interrupt(explicitCancel: true) },
-              allowDeferredTranscription: true, finishing: chatVoice.finishing)
+              allowDeferredTranscription: true, finishing: chatVoice.finishing, destination: .chat)
               .padding(.bottom, 68).transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
           }
         }
@@ -120,7 +120,13 @@ struct LiveMessageComposer: View {
       .onChange(of: store.chatMedia) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.analyzeChatImages) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.replySelectionRevision) { _, _ in attachments = false; if !chatVoice.active { focused = true } }
-      .onChange(of: isActive) { _, active in if !active { chatVoice.interrupt(); invalidateEmoji() } }
+      .onChange(of: isActive) { _, active in
+        if !active {
+          focused = false
+          chatVoice.interrupt()
+          invalidateEmoji()
+        }
+      }
       .onChange(of: chatVoice.capture.recording) { old, recording in
         if old, !recording, !chatVoice.finishing { chatVoice.interrupt() }
       }
@@ -150,7 +156,8 @@ struct LiveMessageComposer: View {
       .sheet(isPresented: $voice) { ChatVoiceSheet(store: store, voice: chatVoice) }
       .sheet(isPresented: $editor) { ChatFullDraftEditor(store: store) }
       .sheet(item: $source) { selected in
-        LiveSourceSheet(store: store, source: selected.reference, referencedAssets: store.referenceAssets(for: selected.reference))
+        LiveSourceSheet(store: store, source: selected.reference,
+          referencedAssets: store.referenceAssets(for: selected.reference), presentedFromChat: true)
       }
   }
   private func dismissAttachmentPanel() {
@@ -219,7 +226,7 @@ struct LiveMessageComposer: View {
       get: { draftBody }, set: { value in
         store.messageDraft = ChatReplyText.split(store.messageDraft)?.replacingBody(value) ?? value
       }), selection: $textSelection, prompt: Text(offersInputVoice ? "Type or hold to talk" : "Message \(store.selectedConversationAgentName)")
-        .foregroundColor(Color(red: 0.40, green: 0.45, blue: 0.42)), axis: .vertical)
+        .foregroundColor(liveReadingAnnotation), axis: .vertical)
       .textFieldStyle(.plain)
       .scrollContentBackground(.hidden)
       .font(.callout).lineSpacing(3).lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 6))
@@ -328,7 +335,7 @@ struct LiveMessageComposer: View {
         action: { chatVoice.handle($0, store: store) }, cancelArmed: { chatVoice.cancelArmed = $0 },
         holding: { chatVoice.holding = $0 }, progress: { chatVoice.progress = $0 },
         tap: { focused = false; chatVoice.handsFree(store) }, activation: .hold,
-        interrupted: { chatVoice.interrupt() }, symbolTint: .white,
+        interrupted: { chatVoice.interrupt() }, symbolTint: UIColor.systemBackground,
         label: chatVoice.active ? "Send recording" : "Record a voice message",
         hint: "Hold and release to send. Slide up to lock or left to cancel. Tap to record hands-free.", identifier: "chat-voice")
         .frame(width: 44, height: 44).background(liveInk, in: Circle())
@@ -338,9 +345,9 @@ struct LiveMessageComposer: View {
   private var sendButton: some View {
     Button(action: send) {
       Group {
-        if store.savingMessage { ProgressView().tint(.white) }
+        if store.savingMessage { ProgressView().tint(Color(.systemBackground)) }
         else { Image(systemName: "arrow.up").font(.body.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
-      }.frame(width: 44, height: 44).background(liveInk, in: Circle()).foregroundStyle(.white)
+      }.frame(width: 44, height: 44).background(liveInk, in: Circle()).foregroundStyle(Color(.systemBackground))
     }.buttonStyle(TormiePressStyle()).disabled(busy || !store.canSendChat)
       .accessibilityLabel(store.savingMessage ? "Saving message" : "Send message")
       .accessibilityHint(store.conversationWaitingForReply ? "Available after the current reply." : "")
