@@ -14,9 +14,9 @@ import Observation
   @ObservationIgnored private var owner: WorkspaceIdentity?
   @ObservationIgnored private var client: ServiceClient?
   @ObservationIgnored private var cache: [ServiceRecord] = []
-  @ObservationIgnored private var canonicalIDs: Set<String> = []
+  @ObservationIgnored private var canonicalRecords: [ServiceRecord] = []
+  @ObservationIgnored private var hasScopedPages = false
   @ObservationIgnored private var results: [ServiceRecord] = []
-  @ObservationIgnored private var calendar = Calendar.current
   @ObservationIgnored private var requestID = UUID()
   @ObservationIgnored private var presentationID = UUID()
   @ObservationIgnored private let builder = RecordFeedBuilder()
@@ -25,7 +25,7 @@ import Observation
   func bind(owner: WorkspaceIdentity?, client: ServiceClient?) {
     requestID = UUID(); presentationID = UUID()
     self.owner = owner; self.client = client
-    cache = []; canonicalIDs = []; clear()
+    cache = []; canonicalRecords = []; hasScopedPages = false; clear()
   }
   func clear() {
     requestID = UUID(); presentationID = UUID()
@@ -38,13 +38,20 @@ import Observation
     selectedTag = value
     await reload()
   }
-  func updateCache(_ records: [ServiceRecord], calendar: Calendar, deleting: Set<String> = [],
+  func updateCache(_ records: [ServiceRecord], deleting: Set<String> = [],
     restoring: Set<String> = []) async {
+    if selectedTag == nil && !hasScopedPages {
+      // Until a tag page arrives, both caches can share the original array.
+      canonicalRecords = records
+      cache = records
+      return
+    }
     let ids = Set(records.map(\.id))
-    let removed = canonicalIDs.subtracting(ids).union(deleting)
-    canonicalIDs = ids
-    cache = RecordMerge.apply(existing: cache.filter { !removed.contains($0.id) }, incoming: records)
-    self.calendar = calendar
+    let removed = Set(canonicalRecords.lazy.map(\.id).filter { !ids.contains($0) }).union(deleting)
+    canonicalRecords = records
+    if hasScopedPages {
+      cache = RecordMerge.apply(existing: cache.filter { !removed.contains($0.id) }, incoming: records)
+    } else { cache = records }
     guard let tag = selectedTag else { return }
     if !deleting.isEmpty || !restoring.isEmpty {
       // A page fetched before this acknowledged mutation cannot replay an old
@@ -90,6 +97,7 @@ import Observation
       }
       onReplyPage?(page)
       results = page.records; total = page.total; nextCursor = page.nextCursor
+      hasScopedPages = true
       cache = RecordMerge.apply(existing: cache, incoming: page.records)
       cachedOnly = false; error = nil
       await render()
@@ -118,6 +126,7 @@ import Observation
       }
       onReplyPage?(page)
       results = RecordMerge.apply(existing: results, incoming: page.records)
+      hasScopedPages = true
       cache = RecordMerge.apply(existing: cache, incoming: page.records)
       total = page.total; nextCursor = page.nextCursor
       await render()
@@ -147,7 +156,7 @@ import Observation
     let requested = UUID(); presentationID = requested
     let search = query
     let values = (cachedOnly ? cache : results).filter { matches($0, tag: tag, query: search) }
-    let prepared = await builder.merge(existing: [], incoming: values, deleting: [], identity: owner, calendar: calendar)
+    let prepared = await builder.merge(existing: [], incoming: values, deleting: [], identity: owner)
     guard presentationID == requested, self.owner == owner,
       RecordTags.same(selectedTag ?? "", tag), RecordTags.same(query, search) else { return }
     snapshot = prepared.snapshot

@@ -780,13 +780,20 @@ import XCTest
     notes.tap()
     let viewport = app.descendants(matching: .any)["workspace-records"].firstMatch
     waitPage("Records", target: viewport)
-    let heading = app.staticTexts["records-day-heading"].firstMatch
-    XCTAssertTrue(heading.isHittable)
-    let firstDay = app.staticTexts.matching(NSPredicate(format: "identifier == %@ AND label == %@",
-      "records-day-heading", heading.label)).firstMatch
+    XCTAssertFalse(app.staticTexts["records-day-heading"].exists)
+    let timestamp = viewport.descendants(matching: .any)
+      .matching(NSPredicate(format: "identifier BEGINSWITH %@", "record-timestamp-"))
+      .allElementsBoundByIndex.first(where: { $0.isHittable })
+    XCTAssertNotNil(timestamp, "The visible cards show their timestamps")
     app.swipeUp(velocity: .slow)
-    XCTAssertFalse(firstDay.isHittable, "The date heading scrolls away with the records")
-    XCTAssertTrue(chat.isHittable, "Chat remains visible while reading older notes")
+    let headerHidden = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      !chat.exists || chat.frame.maxY <= viewport.frame.minY
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [headerHidden], timeout: 4), .completed,
+      "The header leaves the reading viewport while scrolling into older notes")
+    drag(from: CGVector(dx: 0.5, dy: 0.35), to: CGVector(dx: 0.5, dy: 0.42), velocity: 150)
+    XCTAssertTrue(chat.waitForExistence(timeout: 4))
+    XCTAssertTrue(chat.isHittable, "A short reverse drag restores navigation")
     let visible = viewport.descendants(matching: .any)
       .matching(NSPredicate(format: "identifier BEGINSWITH %@", "record-card-"))
       .allElementsBoundByIndex.first { $0.isHittable && viewport.frame.contains($0.frame) }
@@ -1959,7 +1966,8 @@ import XCTest
       guard recordList.exists else { return nil }
       let viewport = recordList.frame.intersection(app.frame)
       guard viewport.width >= app.frame.width - 2 else { return nil }
-      let top = max(viewport.minY, app.buttons["workspace-menu"].frame.maxY) + 16
+      let menu = app.buttons["workspace-menu"]
+      let top = (menu.exists && menu.isHittable ? max(viewport.minY, menu.frame.maxY) : viewport.minY) + 16
       let visibleDock = ["capture-shortcut-write", "capture-direct-voice", "capture-shortcut-add"]
         .map { app.buttons[$0] }.filter { $0.exists && $0.isHittable }
       guard let dockTop = visibleDock.map({ $0.frame.minY }).min() else { return nil }
@@ -3124,6 +3132,8 @@ import XCTest
     XCTAssertTrue(app.buttons["agent-space-continue"].isEnabled, "Loaded Space must leave the opening state")
     soul.tap()
     XCTAssertTrue(app.navigationBars["Soul"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.textViews["agent-workspace-document-editor"].waitForExistence(timeout: 5),
+      "The Soul card opens the versioned workspace file")
     app.buttons["Cancel"].tap()
     XCTAssertTrue(app.buttons["agent-soul"].isEnabled, "Returning from an editor keeps the Space active")
     app.buttons["Done"].tap()
@@ -3180,7 +3190,9 @@ import XCTest
     guard continueIsVisible() else { return }
     memory.tap()
     XCTAssertTrue(app.navigationBars["Memory"].waitForExistence(timeout: 5))
-    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(app.textViews["agent-workspace-document-editor"].waitForExistence(timeout: 5),
+      "The Memory card opens the versioned context file")
+    app.buttons["Cancel"].tap()
     XCTAssertTrue(app.buttons["agent-space-continue"].isEnabled)
     snapshot("agent-space-accessibility-return")
     guard continueIsVisible() else { return }
@@ -3191,44 +3203,78 @@ import XCTest
     XCTAssertEqual(currentPage, "Records", "Continue preserves the page that opened Space")
   }
 
+  func testAgentSpaceDocumentsSaveAndReopen() {
+    launch(requireFirstFixture: false)
+    openAgentSpace()
+    let input = app.textViews["agent-workspace-document-editor"]
+    let save = app.buttons["agent-workspace-document-save"]
+    for (card, text) in [
+      ("agent-soul", "SYNTHETIC_SOUL_EDITOR_ROUND_TRIP"),
+      ("agent-memory", "SYNTHETIC_MEMORY_EDITOR_ROUND_TRIP")
+    ] {
+      let entry = app.buttons[card]
+      XCTAssertTrue(entry.waitForExistence(timeout: 8))
+      entry.tap()
+      XCTAssertTrue(input.waitForExistence(timeout: 6))
+      input.tap()
+      input.typeText("\n\n" + text)
+      save.tap()
+      XCTAssertTrue(input.waitForNonExistence(timeout: 8))
+      entry.tap()
+      XCTAssertTrue(input.waitForExistence(timeout: 6))
+      XCTAssertTrue((input.value as? String)?.contains(text) == true)
+      app.buttons["Cancel"].tap()
+      XCTAssertTrue(input.waitForNonExistence(timeout: 5))
+    }
+  }
+
   func test60MemoReadingAndCaptureBar() {
     control("memo-reading", [:])
     let id = "61700000-0000-4000-8000-000000000001"
     let expand = app.buttons["record-expand-" + id]
     let list = app.collectionViews.firstMatch
     let actions = ["capture-shortcut-write", "capture-direct-voice", "capture-shortcut-add"].map { app.buttons[$0] }
-    func assertFloatingDock() {
+    func assertCaptureDock() {
       XCTAssertTrue(list.exists)
       for action in actions {
         XCTAssertTrue(action.isHittable)
         XCTAssertGreaterThanOrEqual(action.frame.width, 44)
         XCTAssertGreaterThanOrEqual(action.frame.height, 44)
-        XCTAssertGreaterThan(list.frame.maxY, action.frame.minY)
+        XCTAssertGreaterThan(list.frame.maxY, action.frame.maxY + 4,
+          "The feed remains visible through and below the dock")
       }
       XCTAssertEqual(actions[1].frame.midX, list.frame.midX, accuracy: 2)
-      XCTAssertLessThan(actions[2].frame.maxX - actions[0].frame.minX, 180)
+      XCTAssertLessThan(actions[2].frame.maxX - actions[0].frame.minX, 156)
     }
     launch(requireFirstFixture: false, resetCaptureShortcuts: true)
     XCTAssertTrue(expand.waitForExistence(timeout: 10))
+    let search = app.buttons["workspace-search"]
+    let card = list.descendants(matching: .any)["record-card-" + id].firstMatch
+    let date = card.descendants(matching: .any)["record-timestamp-" + id].firstMatch
+    XCTAssertTrue(date.isHittable)
+    XCTAssertFalse(app.staticTexts["records-day-heading"].exists)
+    let gap = card.frame.minY - search.frame.maxY
+    XCTAssertGreaterThanOrEqual(gap, -1)
+    XCTAssertLessThan(gap, 24)
     snapshot("memo-collapsed")
     expand.tap(); waitLabel(expand, "Collapse")
     snapshot("memo-expanded")
-    assertFloatingDock()
+    assertCaptureDock()
     list.swipeUp(velocity: .slow)
     XCTAssertTrue(expand.isHittable)
     XCTAssertLessThanOrEqual(expand.frame.maxY, actions[0].frame.minY + 1)
-    assertFloatingDock()
+    assertCaptureDock()
     snapshot("memo-end")
     expand.tap(); waitLabel(expand, "Show More")
     app.terminate()
 
     launch(dark: true, accessibility: true, requireFirstFixture: false, resetCaptureShortcuts: true)
-    assertFloatingDock()
+    assertCaptureDock()
     snapshot("memo-dark-large-text")
     app.terminate()
 
     launch(dark: true, accessibility: true, composerVoice: true, requireFirstFixture: false, resetCaptureShortcuts: true)
-    assertFloatingDock()
+    assertCaptureDock()
     let voice = actions[1]
     let idleFrame = voice.frame
     let writeFrame = actions[0].frame
@@ -3244,7 +3290,7 @@ import XCTest
     XCTAssertTrue(cancel.isHittable, "The Write slot cannot accidentally send an active recording")
     cancel.tap()
     XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
-    assertFloatingDock()
+    assertCaptureDock()
 
     let hold = actions[0].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     hold.press(forDuration: 0.5, thenDragTo: hold.withOffset(CGVector(dx: 0, dy: -116)),
@@ -3253,6 +3299,46 @@ import XCTest
       "A side shortcut keeps tracking its original hold after the recording panel appears")
     XCTAssertTrue(cancel.isHittable)
     cancel.tap()
+  }
+
+  func testNotesHomeLaunchPerformance() {
+    let options = XCTMeasureOptions()
+    options.iterationCount = 3
+    options.invocationOptions = [.manuallyStart]
+    measure(metrics: [XCTApplicationLaunchMetric(waitUntilResponsive: true), XCTClockMetric()], options: options) {
+      if app.state != .notRunning { app.terminate() }
+      startMeasuring()
+      launch(requireFirstFixture: false)
+      stopMeasuring()
+    }
+  }
+
+  func testNotesHomeScrollPerformance() {
+    launch(requireFirstFixture: false)
+    let list = app.collectionViews.firstMatch
+    XCTAssertTrue(list.exists)
+    let search = app.buttons["workspace-search"]
+    let firstVisible = list.descendants(matching: .any)
+      .matching(NSPredicate(format: "identifier BEGINSWITH %@", "record-card-")).firstMatch
+    guard firstVisible.exists else { return XCTFail("The Notes feed is missing its first card") }
+    let anchor = list.descendants(matching: .any)[firstVisible.identifier].firstMatch
+    let startY = anchor.frame.minY
+    list.swipeUp(velocity: .fast)
+    XCTAssertTrue(search.waitForNonExistence(timeout: 4), "The feed scrolled far enough to hide its header")
+    let options = XCTMeasureOptions()
+    options.iterationCount = 3
+    options.invocationOptions = [.manuallyStart]
+    measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
+      for _ in 0..<3 where !anchor.exists || abs(anchor.frame.minY - startY) > 2 {
+        list.swipeDown(velocity: .fast)
+      }
+      XCTAssertTrue(search.exists)
+      XCTAssertTrue(anchor.exists)
+      XCTAssertEqual(anchor.frame.minY, startY, accuracy: 2, "Each measurement starts at the same note")
+      startMeasuring()
+      list.swipeUp(velocity: .fast)
+      stopMeasuring()
+    }
   }
 
   func test61ChineseEnglishAndMixedReading() {

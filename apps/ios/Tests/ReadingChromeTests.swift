@@ -34,6 +34,37 @@ private final class InvalidationCounter: @unchecked Sendable {
     check(duplicateInvalidations.value == 0, "Repeated geometry cannot publish an unchanged chrome state")
     chrome.update(header: false)
     check(!chrome.headerCollapsed, "Page changes can restore the header")
+
+    func scroll(_ offset: Double, height: Double = 2_000) -> ReadingScrollMetrics {
+      ReadingScrollMetrics(offset: offset, topInset: 0, bottomInset: 12, viewportHeight: 700, contentHeight: height)
+    }
+    check(chrome.recordScroll(from: scroll(0), to: scroll(80)) == nil, "A programmatic jump does not reveal incoming cards")
+    check(!chrome.headerCollapsed, "A programmatic jump cannot hide the Notes header")
+    let gestureInvalidations = InvalidationCounter()
+    withObservationTracking { _ = chrome.headerCollapsed }
+      onChange: { gestureInvalidations.increment() }
+    chrome.setReading(true)
+    check(chrome.recordScroll(from: scroll(80), to: scroll(98)) == 18, "Reading reports the distance into the viewport")
+    check(gestureInvalidations.value == 0 && !chrome.headerCollapsed,
+      "Starting a gesture and short scroll travel leave header visibility unchanged")
+    chrome.recordScroll(from: scroll(98), to: scroll(112))
+    check(chrome.headerCollapsed, "Reading older notes hides the header after accumulated travel")
+    check(chrome.recordScroll(from: scroll(112), to: scroll(88, height: 2_100)) == nil,
+      "Appending records never triggers an entrance on its own")
+    check(chrome.headerCollapsed, "Appending records cannot bring the header back")
+    chrome.recordScroll(from: scroll(88, height: 2_100), to: scroll(78, height: 2_100))
+    check(chrome.headerCollapsed, "Small reverse movement keeps the header hidden")
+    chrome.recordScroll(from: scroll(78, height: 2_100), to: scroll(72, height: 2_100))
+    check(!chrome.headerCollapsed, "Reversing direction restores the header in place")
+    chrome.recordScroll(from: scroll(72), to: scroll(92))
+    chrome.setReading(false)
+    chrome.setReading(true)
+    chrome.recordScroll(from: scroll(92), to: scroll(106))
+    check(!chrome.headerCollapsed, "Separate short gestures do not accumulate collapse travel")
+    chrome.recordScroll(from: scroll(106), to: scroll(150))
+    chrome.setReading(false)
+    chrome.recordScroll(from: scroll(150), to: scroll(-12))
+    check(!chrome.headerCollapsed, "Returning to the start shows the header before pull to refresh")
     if failures > 0 { exit(1) }
   }
 }

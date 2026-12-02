@@ -8,6 +8,8 @@ struct RecordTagSpan: Equatable, Sendable {
 /// Presentation-only ranges. Saved source strings and imported labels are never rewritten.
 enum RecordTags {
   private static let delimiters = Set(" \t\r\n#.,;:!?，。、；：！？…()（）【】[]{}<>《》「」“”\"'")
+  private static let urlPattern = try! NSRegularExpression(
+    pattern: "(?:[a-z][a-z0-9+.-]{0,31}://|mailto:|www\\.)\\S*", options: .caseInsensitive)
   private static func boundary(_ character: Character) -> Bool {
     character.isWhitespace || delimiters.contains(character)
   }
@@ -20,12 +22,12 @@ enum RecordTags {
     return tag
   }
   static func spans(_ text: String, catalog: [String] = []) -> [RecordTagSpan] {
+    guard text.utf8.contains(UInt8(ascii: "#")) else { return [] }
     var labels: [Data: String] = [:]
     for tag in catalog.compactMap(normalize) { labels[Data(tag.utf8)] = tag }
     let known = labels.values.sorted { $0.utf16.count > $1.utf16.count }
-    let urls = (try? NSRegularExpression(pattern: "(?:[a-z][a-z0-9+.-]{0,31}://|mailto:|www\\.)\\S*", options: .caseInsensitive))?
-      .matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text))
-      .compactMap { Range($0.range, in: text) } ?? []
+    let urls = urlPattern.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text))
+      .compactMap { Range($0.range, in: text) }
     var urlIndex = 0
     var values: [RecordTagSpan] = []
     var index = text.startIndex
@@ -60,13 +62,13 @@ enum RecordTags {
   }
   static func same(_ lhs: String, _ rhs: String) -> Bool { lhs.utf8.elementsEqual(rhs.utf8) }
   static func visibleSpans(original: String, displayed: String, catalog: [String] = []) -> [RecordTagSpan] {
-    guard original.utf8.starts(with: displayed.utf8) else { return [] }
+    guard displayed.utf8.contains(UInt8(ascii: "#")), original.utf8.starts(with: displayed.utf8) else { return [] }
     // A tag is at most 200 UTF-16 units. This look-ahead can determine whether
     // the last visible span is complete without lexing an entire long record.
     let end = original.index(original.startIndex, offsetBy: displayed.count + 200, limitedBy: original.endIndex)
       ?? original.endIndex
-    return spans(String(original[..<end]), catalog: catalog)
-      .filter { NSMaxRange($0.range) <= displayed.utf16.count }
+    let visibleLength = displayed.utf16.count
+    return spans(String(original[..<end]), catalog: catalog).filter { NSMaxRange($0.range) <= visibleLength }
   }
   /// Reading projections change offsets. Validate whole tags against the raw
   /// visible source first, then resolve their ranges in the rendered text.
