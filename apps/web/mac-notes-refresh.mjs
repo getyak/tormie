@@ -1,13 +1,14 @@
 import {icon} from './desktop-icons.mjs';
 
 const releaseDistance=72;
+const directionDistance=8;
 const labels={
  pulling:'Pull to sync',armed:'Release to sync',syncing:'Syncing notes…',done:'Notes synced',
  cached:'Offline · showing saved notes',failed:'Couldn’t refresh notes',incomplete:'Notes refreshed · sync incomplete',
  pending:'Notes refreshed · saves pending',review:'Notes refreshed · saves need review',
 };
 
-export function mountMacNotesRefresh({scroller,button,canRefresh,getScope,sync,refresh,signal}){
+export function mountMacNotesRefresh({scroller,button,canRefresh,getScope,sync,refresh,keepTop,signal}){
  const indicator=document.createElement('div'),live=document.createElement('span');
  indicator.className='mac-notes-refresh';
  indicator.setAttribute('aria-hidden','true');
@@ -15,7 +16,7 @@ export function mountMacNotesRefresh({scroller,button,canRefresh,getScope,sync,r
  live.className='sr-only';
  live.setAttribute('role','status');
  scroller.before(indicator,live);
- let pull,flight,timer;
+ let pull,flight,timer,visibilityRevision=0;
 
  function show(stage,progress=1){
   indicator.dataset.stage=stage;
@@ -29,17 +30,17 @@ export function mountMacNotesRefresh({scroller,button,canRefresh,getScope,sync,r
  }
  function updateVisibility(visible){
   button.hidden=!visible;
-  if(button.hidden){cancelPull();clearTimeout(timer);show('');}
+  if(button.hidden){visibilityRevision++;cancelPull();clearTimeout(timer);show('');}
  }
  async function syncNotes(){
   if(!canRefresh()||flight)return;
   clearTimeout(timer);
   cancelPull();
-  const scope=getScope(),ticket={};
-  flight=ticket;
+  const scope=getScope(),visibility=visibilityRevision,releaseTop=keepTop();
+  flight=true;
   button.setAttribute('aria-disabled','true');
   show('syncing');
-  const active=()=>!signal.aborted&&canRefresh()&&getScope()===scope;
+  const active=()=>!signal.aborted&&canRefresh()&&getScope()===scope&&visibilityRevision===visibility;
   let stage='failed';
   try{
    const account=await sync().catch(()=>null);
@@ -63,11 +64,10 @@ export function mountMacNotesRefresh({scroller,button,canRefresh,getScope,sync,r
     timer=setTimeout(()=>show(''),4200);
    }
   }finally{
-   if(flight===ticket){
-    flight=null;
-    button.removeAttribute('aria-disabled');
-    if(indicator.dataset.stage==='syncing')show('');
-   }
+   releaseTop();
+   flight=false;
+   button.removeAttribute('aria-disabled');
+   if(indicator.dataset.stage==='syncing')show('');
   }
  }
  function canStart({x,y}){
@@ -93,12 +93,17 @@ export function mountMacNotesRefresh({scroller,button,canRefresh,getScope,sync,r
   if(event.phase==='begin'){
    cancelPull();
    if(!canStart(event))return;
-   pull={scope:getScope(),distance:0};
+   pull={scope:getScope(),distance:0,horizontal:0,directionLocked:false};
   }
   if(!pull||!Number.isFinite(event.dx)||!Number.isFinite(event.dy))return;
-  if(!pull.distance&&(event.dy<0||Math.abs(event.dx)>Math.abs(event.dy))){cancelPull();return;}
   if(scroller.scrollTop>1){cancelPull();return;}
-  pull.distance=Math.max(0,Math.min(releaseDistance*1.25,pull.distance+event.dy));
+  if(!pull.directionLocked){
+   pull.horizontal+=Math.abs(event.dx);
+   pull.distance+=event.dy;
+   if(Math.max(pull.horizontal,Math.abs(pull.distance))<directionDistance)return;
+   if(pull.distance<pull.horizontal){cancelPull();return;}
+   pull.directionLocked=true;
+  }else pull.distance=Math.max(0,pull.distance+event.dy);
   if(pull.distance>0){
    clearTimeout(timer);
    const progress=Math.min(1,pull.distance/releaseDistance);

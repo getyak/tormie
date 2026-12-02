@@ -105,7 +105,7 @@ function mountDesktopApplication({root,host}){
  const notesRefresh=hasNotesSync?mountMacNotesRefresh({
   scroller:notesPane.querySelector('[data-desktop-feed]'),button:notesPane.querySelector('[data-note-refresh]'),
   canRefresh:()=>current()&&!notesPane.hidden&&!quickNote&&!chatNotesSearch&&!document.querySelector(':modal,.desktop-note-filters:popover-open'),
-  getScope:notes.scopeGeneration,sync:host.syncNotes,refresh:notes.refreshManually,signal:events.signal,
+  getScope:notes.scopeGeneration,sync:host.syncNotes,refresh:notes.refreshManually,keepTop:notes.keepRefreshAtTop,signal:events.signal,
  }):null;
  const capturePreferences=createCapturePreferences({drafts:host.drafts,getIdentity:host.getIdentity,receivingRules:!!host.receivingRules,web:host.source==='web'});
  const capture=createDesktopCapture({capturePreferences,root:root.querySelector('[data-desktop-capture]'),draftRoot:root.querySelector('[data-desktop-drafts]'),host,onPending:records=>notes.pending(records),onSaved:(record,receipt)=>{void notes.saved(record,receipt);if(receipt?.scope!=='device')host.onSaved?.({record});},onError:report});

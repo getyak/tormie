@@ -289,7 +289,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   scroller.setAttribute('aria-busy',String(searching));
  }
  const storage=host.drafts.forIdentity?.(workspaceIdentity(host.getIdentity()))||host.drafts;
- let pendingPageScope=null,manualRevealScope=null;
+ let pendingPageScope=null,manualRevealGeneration=null;
  const feed=new DesktopFeed({getIdentity:host.getIdentity,onChange:state=>{render(state);resumeScrollPage(state);if(!state.loading)void refreshWork();},onRefreshUnchanged:()=>{resumeScrollPage(feed.summary());void refreshWork();},async read({query,tag,from,before,sort,cursor,signal,identity,knownRevision}){
   if(host.readNotes)return host.readNotes({query,tag,from,before,sort,cursor,signal,identity,knownRevision});
   const params=new URLSearchParams({limit:'50',sort});
@@ -670,7 +670,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   reconcileVoiceDOM(list,records.map(note=>noteMarkup(note,editing(note.id),drafts.has(note.id))).join('')||emptyMarkup);
   renderDrafts(drafts);
   voices.sync(list,state.records);inline.attach();
-  if(showAtTop||!changed&&manualRevealScope===scope&&position.top<=1)scroller.scrollTop=0;
+  if(showAtTop||!changed&&manualRevealGeneration===feed.scopeGeneration&&position.top<=1)scroller.scrollTop=0;
   else restoreReadingPosition(restore);
   updateSearchContext(state);
   const clearEmpty=list.querySelector('[data-empty-clear]');if(clearEmpty)clearEmpty.onclick=clearSearch;
@@ -983,10 +983,10 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  return {
   ready,selectTag,closeFilters,prepareClose:inline.prepareClose,refresh:options=>feed.refresh(options),focusSearch,dismissSearch,saved,rememberReadingPosition,
   scopeGeneration:()=>feed.scopeGeneration,
-  async refreshManually(){
-   manualRevealScope=desktopScopeKey(feed.summary());
-   try{return await feed.refresh({manual:true});}
-   finally{manualRevealScope=null;}
+  refreshManually:()=>feed.refresh({manual:true}),
+  keepRefreshAtTop(){
+   manualRevealGeneration=feed.scopeGeneration;
+   return ()=>{manualRevealGeneration=null;};
   },
   closeDrafts(){
    retireDraftLookup();
