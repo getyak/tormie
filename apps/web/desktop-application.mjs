@@ -51,11 +51,12 @@ function mountDesktopApplication({root,host}){
  const shortcuts=()=>agentShortcuts(agents,host.localAgentShortcuts?.());
  let quickNote=false,quickReturn,quickNoteRevision=0,chatNotesSearch;
  const email=host.user?.email,name=email?.split('@')[0]||'Your account';
+ const browserHost = host.source === 'web';
  const supportControl = host.source === 'web'
   ? `<button type="button" class="web-support-trigger" data-web-support aria-haspopup="dialog" aria-label="Help & support" title="Help & support">${icon('conversation',17)}<span>Help &amp; support</span></button>`
   : '';
  root.className='common-desktop-root';root.dataset.desktopApplication='';
- root.innerHTML=`<header class="topbar desktop-app-titlebar"><span class="native-window-space" aria-hidden="true"></span><button type="button" class="icon-button" id="sidebar-toggle" data-desktop-route="sidebar" aria-label="Toggle sidebar" aria-controls="workspace-sidebar">${icon('sidebar',18)}</button><span class="titlebar-drag"></span></header><main class="shell desktop-surface" data-capture-position="pinned">${desktopSidebar({navigation:'<div data-desktop-navigation></div>',contacts:'<div data-desktop-contacts></div>',footer:`${supportControl}<button type="button" id="accountButton" class="account-row" data-desktop-route="settings" aria-label="Open Settings" title="${esc(email||name)}">${desktopAccountContents({email,name,status:mac?"":"Signed in",chevron:"right"})}</button>`})}<div id="sidebar-resize" class="sidebar-resize" data-sidebar-resize role="separator" aria-label="Resize sidebar" aria-orientation="vertical" tabindex="0"></div><button id="sidebar-scrim" class="sidebar-scrim" type="button" aria-label="Close navigation"></button><div class="workspace card-main-frame"><section class="records-pane" aria-label="Notes" ${mac?'data-mac-notes':''}><div class="feed-column"><div class="capture-dock">
+ root.innerHTML=`<header class="topbar desktop-app-titlebar"><span class="native-window-space" aria-hidden="true"></span><button type="button" class="icon-button" id="sidebar-toggle" data-desktop-route="sidebar" aria-label="Toggle sidebar" aria-controls="workspace-sidebar">${icon('sidebar',18)}</button><span class="titlebar-drag"></span></header><main class="shell desktop-surface" data-capture-position="pinned">${desktopSidebar({navigation:'<div data-desktop-navigation></div>',contacts:'<div data-desktop-contacts></div>',footer:`${supportControl}<button type="button" id="accountButton" class="account-row" data-desktop-route="settings"${browserHost?'':' aria-label="Open Settings"'} title="${esc(email||name)}">${desktopAccountContents({email,name,status:mac?"":"Signed in",chevron:"right"})}${browserHost?'<span class="sr-only">Open Settings</span>':''}</button>`})}<div id="sidebar-resize" class="sidebar-resize" data-sidebar-resize role="separator" aria-label="Resize sidebar" aria-orientation="vertical" tabindex="0"></div><button id="sidebar-scrim" class="sidebar-scrim" type="button" aria-label="Close navigation"></button><div class="workspace card-main-frame"><section class="records-pane" aria-label="Notes" ${mac?'data-mac-notes':''}><div class="feed-column"><div class="capture-dock">
   <header class="pane-header feed-heading">
    <div data-desktop-note-heading></div>
    <div class="desktop-notes-tools">
@@ -190,7 +191,8 @@ function mountDesktopApplication({root,host}){
    const caption=agent.local?'On this Mac':agent.location==='mac'?(agent.host_name||'Mac')+' · '+agent.status:'Your account';
    const showCaption=!mac||(!agent.local&&agent.location==='mac'&&agent.status!=='online');
    const tooltip=mac?' title="'+esc(agent.name+' · '+caption)+'"':'';
-   return `<button type="button" class="agent-nav"${tooltip} data-desktop-agent="${esc(agent.id)}" aria-label="${esc(agent.name)}"><span class="agent-nav-avatar" aria-hidden="true">${agentPortrait(agent)}</span><span class="agent-nav-copy"><span class="name">${esc(agent.name)}</span>${showCaption?'<span class="agent-nav-caption">'+esc(caption)+'</span>':''}</span></button>`;
+   const accessibleName=browserHost?' title="'+esc(agent.name)+'"':' aria-label="'+esc(agent.name)+'"';
+   return `<button type="button" class="agent-nav"${tooltip}${accessibleName} data-desktop-agent="${esc(agent.id)}"><span class="agent-nav-avatar" aria-hidden="true">${agentPortrait(agent)}</span><span class="agent-nav-copy"><span class="name">${esc(agent.name)}</span>${showCaption?'<span class="agent-nav-caption">'+esc(caption)+'</span>':''}</span></button>`;
   }).join('');
   if(next!==contactMarkup){const focused=document.activeElement?.dataset.desktopAgent;contacts.innerHTML=next;contactMarkup=next;if(focused)contacts.querySelector('[data-desktop-agent="'+CSS.escape(focused)+'"]')?.focus({preventScroll:true});}
  }

@@ -782,6 +782,7 @@
 :is(#app,#application).common-desktop-root .desktop-notes-content:has([data-search-pending]) [data-note-scope] {
   visibility:hidden;
 }
+:is(#app,#application).common-desktop-root .no-records { color:var(--secondary); }
 :is(#app,#application).common-desktop-root .no-records [data-empty-clear] {
   min-height:32px;
   padding:4px 10px;
@@ -971,6 +972,7 @@
 }
 @media (pointer:coarse) {
   :is(#app,#application).common-desktop-root .desktop-search-field input { min-height:40px; }
+  #application.common-desktop-root .desktop-search-field input:not(:focus)::placeholder { color:transparent; }
   :is(#app,#application).common-desktop-root .desktop-other-drafts > summary { min-width:42px; min-height:42px; }
   :is(#app,#application).common-desktop-root :is(#sidebar-toggle,[data-desktop-navigation] > button,.desktop-more summary,.desktop-more button) { min-height:42px; }
   :is(#app,#application).common-desktop-root .record-actions > button { min-height:34px; }
