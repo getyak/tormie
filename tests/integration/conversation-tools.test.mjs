@@ -127,7 +127,7 @@ test('granted deterministic model loop fences queued messages and publishes insp
  Object.assign(runs.config.ai,{model:'synthetic',base_url:'http://127.0.0.1',key:'synthetic'});
  grantSyntheticProcessing(app,owner);
  const run=runs.insert(owner,{kind:'conversation',message_id:msg.id,tools_authorized:true,tool_session_hash:sha(session.token)});
- const replies=[['search_tools',{query:read}],[read,{conversation_id:current.id}],[read,{conversation_id:other.id}],null];const bodies=[];
+ const replies=[['search_tools',{query:read,limit:1}],[read,{conversation_id:current.id}],[read,{conversation_id:other.id}],null];const bodies=[];
  runs.fetch=async(_,init)=>{
   const body=JSON.parse(init.body);bodies.push(body);
   if(bodies.length===1)send('SYNTHETIC_FUTURE_MESSAGE',current.id);
@@ -136,6 +136,8 @@ test('granted deterministic model loop fences queued messages and publishes insp
  app.store.db.prepare("UPDATE runs SET status='running',lease='fixture' WHERE id=?").run(run.id);
  await runs.execute(runs.owned(owner,run.id),new AbortController());
  const completed=runs.get(owner,run.id);assert.equal(completed.status,'complete',JSON.stringify(completed.error));
+ const discovery=JSON.parse(bodies[1].messages.findLast(message=>message.role==='tool').content);
+ assert.deepEqual(discovery.tools.map(tool=>tool.name),[read]);
  assert.doesNotMatch(JSON.stringify(bodies),/SYNTHETIC_FUTURE_MESSAGE/);
  assert.ok(bodies.at(-1).messages.some(m=>m.role==='tool'&&m.content.includes('invent a drawing tool')));
  assert.ok(!bodies.at(-1).tools.some(tool=>tool.function.name.includes('drawing')));

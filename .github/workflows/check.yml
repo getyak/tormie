@@ -116,6 +116,12 @@ jobs:
           # graph/browser acceptance has its own bounded step below.
           TORMIE_PRIVATE_SERVICE_BASELINE: ''
           TORMIE_PRIVATE_SERVICE_RELEASE: ''
+      - name: Verify terminal chat in a pseudo-terminal
+        shell: bash
+        run: |
+          cargo build --locked --manifest-path packages/cli-rs/Cargo.toml
+          TORMIE_CHAT_SMOKE_BIN="$CARGO_TARGET_DIR/debug/tormie-native" \
+            node --test tests/server/terminal-chat.test.mjs
       - name: Verify exact private resident source
         if: env.TORMIE_PRIVATE_SERVICE_RELEASE != '' && env.TORMIE_PRIVATE_SERVICE_BASELINE != ''
         run: node --test --test-concurrency=1 --test-timeout=600000 tests/tooling/private-service-overlay.test.mjs

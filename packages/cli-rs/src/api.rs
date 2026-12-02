@@ -433,7 +433,20 @@ impl Api {
     }
 
     pub fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, Failure> {
-        decode(send(self.request(Method::GET, path)?.query(query))?)
+        self.get_with_timeout(path, query, None)
+    }
+
+    pub fn get_with_timeout(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        timeout: Option<Duration>,
+    ) -> Result<Value, Failure> {
+        let mut request = self.request(Method::GET, path)?.query(query);
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
+        }
+        decode(send(request)?)
     }
 
     pub fn create(&self, note: &Value, key: &str) -> Result<Value, Failure> {

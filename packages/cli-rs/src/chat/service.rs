@@ -19,6 +19,9 @@ const FIRST_POLL: Duration = Duration::from_millis(160);
 const LIVE_POLL: Duration = Duration::from_millis(250);
 const IDLE_POLL: Duration = Duration::from_secs(1);
 const BLOCKED_POLL: Duration = Duration::from_millis(1500);
+const CONVERSATION_POLL: Duration = Duration::from_secs(4);
+const CONVERSATION_POLL_MAX: Duration = Duration::from_secs(32);
+const CONVERSATION_POLL_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) enum Request {
     Send { text: String, key: Uuid },
@@ -38,6 +41,8 @@ pub(super) enum Target {
 
 pub(super) enum Update {
     State(Snapshot),
+    Synced(Snapshot),
+    SyncFailed(Failure),
     Sent(Snapshot),
     Run(Run),
     SendFailed(Failure),
@@ -50,7 +55,7 @@ pub(super) enum Update {
     OpenFailed(Failure),
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Snapshot {
     pub account: Option<String>,
     pub conversation: Option<Conversation>,
@@ -60,13 +65,13 @@ pub(super) struct Snapshot {
     pub older: bool,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 pub(super) struct Conversation {
     pub id: Uuid,
     pub title: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 pub(super) struct Message {
     pub id: Uuid,
     pub created_at: Option<String>,
@@ -156,7 +161,7 @@ pub(super) fn serve(
         return;
     }
 
-    let mut interval = FIRST_POLL;
+    let mut interval = chat.initial_poll_interval();
     let mut next_poll = Instant::now() + interval;
     loop {
         let request = if chat.polling() {
@@ -166,8 +171,8 @@ pub(super) fn serve(
         };
         let result = match request {
             Ok(Request::Send { text, key }) => {
-                interval = FIRST_POLL;
                 let result = chat.send(text, key);
+                interval = chat.initial_poll_interval();
                 next_poll = Instant::now() + interval;
                 match result {
                     Ok(()) => updates
@@ -181,14 +186,14 @@ pub(super) fn serve(
             Ok(Request::Refresh) => {
                 chat.poll_paused = false;
                 chat.poll_failures = 0;
-                interval = FIRST_POLL;
-                let result = chat.refresh(None);
+                let result = chat.refresh(None, None);
+                interval = chat.initial_poll_interval();
                 next_poll = Instant::now() + interval;
                 read_update(&chat, &updates, result)
             }
             Ok(Request::Older) => {
                 let result = match chat.next_cursor.clone() {
-                    Some(cursor) => chat.refresh(Some(&cursor)),
+                    Some(cursor) => chat.refresh(Some(&cursor), None),
                     None => Ok(()),
                 };
                 read_update(&chat, &updates, result)
@@ -198,7 +203,7 @@ pub(super) fn serve(
                 let result = chat
                     .switch(target)
                     .map(|()| Update::Switched(chat.state.clone()));
-                interval = FIRST_POLL;
+                interval = chat.initial_poll_interval();
                 next_poll = Instant::now() + interval;
                 command_update(&updates, result)
             }
@@ -214,18 +219,26 @@ pub(super) fn serve(
                     .and_then(|()| reconcile_finished(&mut chat, &updates)),
                 Err(error) => updates.send(Update::CommandFailed(error)),
             },
-            Err(RecvTimeoutError::Timeout) => match chat.poll() {
+            Err(RecvTimeoutError::Timeout) if chat.has_active_run() => match chat.poll() {
                 Ok(changed) => {
                     let run = chat.state.run.as_ref().expect("polling requires a run");
-                    interval = poll_interval(run, changed, interval);
-                    next_poll = Instant::now() + interval;
-                    if changed {
+                    let result = if changed {
                         updates
                             .send(Update::Run(run.clone()))
                             .and_then(|()| reconcile_finished(&mut chat, &updates))
                     } else {
                         Ok(())
-                    }
+                    };
+                    interval = chat
+                        .state
+                        .run
+                        .as_ref()
+                        .filter(|run| run.active())
+                        .map_or(CONVERSATION_POLL, |run| {
+                            poll_interval(run, changed, interval)
+                        });
+                    next_poll = Instant::now() + interval;
+                    result
                 }
                 Err(error) => {
                     interval = (interval * 2).clamp(IDLE_POLL, Duration::from_secs(8));
@@ -233,6 +246,28 @@ pub(super) fn serve(
                     updates.send(Update::PollFailed(error, !chat.poll_paused))
                 }
             },
+            Err(RecvTimeoutError::Timeout) => {
+                let result = match chat.sync_conversation() {
+                    Ok(changed) => {
+                        interval = chat.initial_poll_interval();
+                        if changed {
+                            updates.send(Update::Synced(chat.state.clone()))
+                        } else {
+                            Ok(())
+                        }
+                    }
+                    Err(error) if error.retryable => {
+                        interval = (interval * 2).min(CONVERSATION_POLL_MAX);
+                        Ok(())
+                    }
+                    Err(error) => {
+                        chat.poll_paused = true;
+                        updates.send(Update::SyncFailed(error))
+                    }
+                };
+                next_poll = Instant::now() + interval;
+                result
+            }
             Err(RecvTimeoutError::Disconnected) => return,
         };
         if result.is_err() {
@@ -267,7 +302,7 @@ fn reconcile_finished(
 ) -> Result<(), SendError<Update>> {
     if chat.state.run.as_ref().is_some_and(|run| !run.active()) {
         // The run or send receipt is visible while the saved message and its sources load.
-        let result = chat.refresh(None);
+        let result = chat.refresh(None, None);
         read_update(chat, updates, result)?;
     }
     Ok(())
@@ -349,12 +384,24 @@ impl ChatService {
             poll_failures: 0,
             tool_mode,
         };
-        chat.refresh(None)?;
+        chat.refresh(None, None)?;
         Ok(chat)
     }
 
     fn polling(&self) -> bool {
-        !self.poll_paused && self.state.run.as_ref().is_some_and(Run::active)
+        !self.poll_paused && self.state.conversation.is_some()
+    }
+
+    fn has_active_run(&self) -> bool {
+        self.state.run.as_ref().is_some_and(Run::active)
+    }
+
+    fn initial_poll_interval(&self) -> Duration {
+        if self.has_active_run() {
+            FIRST_POLL
+        } else {
+            CONVERSATION_POLL
+        }
     }
 
     fn send(&mut self, text: String, key: Uuid) -> Result<(), Failure> {
@@ -420,7 +467,7 @@ impl ChatService {
         let page = conversation
             .as_ref()
             .map(|conversation| {
-                message_page(&self.api, conversation.id, PAGE_SIZE, None, true)
+                message_page(&self.api, conversation.id, PAGE_SIZE, None, true, None)
                     .and_then(decode::<MessagePage>)
             })
             .transpose()?;
@@ -478,7 +525,13 @@ impl ChatService {
         Ok(())
     }
 
-    fn refresh(&mut self, cursor: Option<&str>) -> Result<(), Failure> {
+    fn sync_conversation(&mut self) -> Result<bool, Failure> {
+        let previous = self.state.clone();
+        self.refresh(None, Some(CONVERSATION_POLL_TIMEOUT))?;
+        Ok(self.state != previous)
+    }
+
+    fn refresh(&mut self, cursor: Option<&str>, timeout: Option<Duration>) -> Result<(), Failure> {
         let Some(conversation) = self.state.conversation.as_ref() else {
             return Ok(());
         };
@@ -488,6 +541,7 @@ impl ChatService {
             PAGE_SIZE,
             cursor,
             true,
+            timeout,
         )?)?;
         self.apply_page(page, cursor.is_some());
         Ok(())
@@ -496,6 +550,19 @@ impl ChatService {
     fn apply_page(&mut self, page: MessagePage, older: bool) {
         if let Some(conversation) = page.conversation {
             self.state.conversation = Some(conversation);
+        }
+        // A gap larger than one page leaves the old cursor on the far side of
+        // missing messages. Restart from the latest window so Older can reach them.
+        if !older
+            && !page.messages.is_empty()
+            && !page.messages.iter().any(|message| {
+                self.state
+                    .messages
+                    .iter()
+                    .any(|existing| existing.id == message.id)
+            })
+        {
+            self.state.messages.clear();
         }
         if older || self.state.messages.len() <= PAGE_SIZE as usize {
             self.next_cursor = page.next_cursor;

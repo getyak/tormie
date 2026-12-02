@@ -177,9 +177,96 @@ function terminal(t,fixture,options=[]){
  });
  t.after(()=>{if(process.exitCode===null && process.signalCode===null)process.stdin.end();});
  return {key:sequence=>process.stdin.write(sequence),send:text=>process.stdin.write(text+'\r'),
-  visible:text=>until(()=>screen.includes(text),text),
-  async exit(){process.stdin.write('/exit\r');assert.deepEqual(await exited,[0,null]);}};
+  visible:(text,options)=>until(()=>screen.includes(text),text,options),
+  async exit(sequence='/exit\r'){process.stdin.write(sequence);assert.deepEqual(await exited,[0,null]);}};
 }
+
+test('an idle terminal discovers a peer turn and preserves the draft through the reply',
+ {skip:!cli,timeout:30000},async t=>{
+  let calls=0,release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const f=await fixture(t,async()=>{
+   if(++calls===1){await gate;return response({content:'SYNTHETIC_PEER_REPLY'});}
+   return response({content:'SYNTHETIC_DRAFT_REPLY'});
+  });
+  t.after(release);
+  const credential=f.issue(['messages:read','messages:write','agent:run']);
+  const session=terminal(t,{...f,token:credential});
+  await session.visible('Ready');
+  session.key('\x1b[200~DRAFT_AFTER_PEER_TURN\x1b[201~');
+  await session.visible('DRAFT_AFTER_PEER_TURN');
+
+  const peer=await f.request('/agent/run',{method:'POST',body:{
+   conversation_id:f.main,text:'SYNTHETIC_PEER_MESSAGE'
+  }});
+  assert.equal(peer.status,201,JSON.stringify(peer.error));
+  await session.visible('SYNTHETIC_PEER_MESSAGE',{attempts:320});
+  await session.visible('Tormie is replying');
+
+  release();
+  const completed=await f.wait(peer.run.id,run=>run.status==='complete');
+  await session.visible('SYNTHETIC_PEER_REPLY');
+  session.key('\r');
+  await session.visible('SYNTHETIC_DRAFT_REPLY');
+  const state=await f.request('/messages?conversation_id='+f.main);
+  assert.equal(state.messages.filter(message=>message.id===peer.message.id).length,1);
+  assert.equal(state.messages.filter(message=>message.id===completed.message_id).length,1);
+  assert.equal(state.messages.filter(message=>message.text==='DRAFT_AFTER_PEER_TURN').length,1);
+  assert.equal(calls,2);
+  await session.exit();
+});
+
+test('an expired idle session keeps its draft open and blocks sending',
+ {skip:!cli,timeout:30000},async t=>{
+  let expired=false,sends=0;
+  const f=await fixture(t,()=>response({content:'Synthetic response.'}),(request,res)=>{
+   if(request.method==='POST'&&request.url==='/api/v1/agent/run')sends++;
+   if(!expired||!request.url.startsWith('/api/v1/messages?'))return false;
+   res.writeHead(401,{'Content-Type':'application/json'});
+   res.end(JSON.stringify({error:{code:'unauthenticated',message:'Synthetic expired session.'}}));
+   return true;
+  });
+  const session=terminal(t,f);
+  await session.visible('Ready');
+  session.key('\x1b[200~EXPIRY_DRAFT\x1b[201~');
+  await session.visible('EXPIRY_DRAFT');
+  expired=true;
+  await session.visible('Session expired. Copy your draft',{attempts:320});
+  session.key('\r\x1b[200~_STILL_EDITABLE\x1b[201~');
+  await session.visible('_STILL_EDITABLE');
+  assert.equal(sends,0);
+  await session.exit('\x03');
+});
+
+test('terminal history can page through a peer backlog larger than the latest window',
+ {skip:!cli,timeout:30000},async t=>{
+  let olderReads=0;
+  const f=await fixture(t,()=>assert.fail('History sync must not start a provider request.'),request=>{
+   const url=new URL(request.url,'http://127.0.0.1');
+   if(url.pathname==='/api/v1/messages'&&url.searchParams.has('cursor'))olderReads++;
+   return false;
+  });
+  function addMessage(text,offset){
+   const message=f.app.store.createMessage(f.user,{conversation_id:f.main,text},randomUUID());
+   f.app.store.db.prepare('UPDATE messages SET created_at=? WHERE id=?')
+    .run(new Date(Date.UTC(2026,0,1,0,0,offset)).toISOString(),message.id);
+  }
+  for(let index=0;index<65;index++)addMessage('Synthetic existing message '+index,index);
+  const session=terminal(t,f);
+  await session.visible('Synthetic existing message 64');
+  const pageUp='\x1b[5~'.repeat(20);
+  session.key(pageUp);
+  await until(()=>olderReads>0,'previous history from the original window');
+
+  for(let index=0;index<120;index++){
+   const label=index===0?'SYNTHETIC_GAP_BOUNDARY':index===119?'SYNTHETIC_LATEST_PEER':'Synthetic peer message '+index;
+   addMessage(label,65+index);
+  }
+  await session.visible('SYNTHETIC_LATEST_PEER',{attempts:320});
+  session.key(pageUp);
+  await session.visible('SYNTHETIC_GAP_BOUNDARY',{attempts:320});
+  await session.exit();
+});
 
 test('the built terminal CLI reopens a long run, recovers a poll failure and cancels the next run',
  {skip:!cli,timeout:30000},async t=>{
