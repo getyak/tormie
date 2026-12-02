@@ -778,7 +778,8 @@ function assembleApplication({
       const id = validateID(recordVersionPath[1]);
       agentSource(id);
       const { record, current } = store.getRecordVersion(user, id, Number(recordVersionPath[2]), { currentTextMetadataOnly: true });
-      return json(response, 200, { record, current: { version: current.version, coordinate: recordTextLayer(current).coordinate } });
+      return json(response, 200, { record, current: { version: current.version, coordinate: recordTextLayer(current).coordinate },
+        edit_capabilities: { replace_metadata_tags: true } });
     }
     const relatedNotesPath = path.match(/^\/records\/([0-9a-f-]+)\/related$/i);
     if (relatedNotesPath && method === 'GET') {
@@ -881,7 +882,7 @@ function assembleApplication({
         scope(session, 'records:write'); const input = await data(request);
         agentSource(id);
         if (['restore_text_from_version', 'apply_note_edit_message_id'].some(field => Object.hasOwn(input, field))) fail(400, 'invalid_edit', 'Use the dedicated version update endpoint.');
-        if (['transcript_text', 'append_asset_ids', 'remove_image_asset_ids'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
+        if (['transcript_text', 'append_asset_ids', 'remove_image_asset_ids', 'metadata_tags'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
         if (Object.hasOwn(input, 'append_asset_ids')) checkAssetReferences([{ assets: input.append_asset_ids }]);
         return json(response, 200, { record: store.updateRecord(user, id, input, key(request)) });
       }
