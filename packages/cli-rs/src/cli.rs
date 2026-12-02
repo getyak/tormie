@@ -345,6 +345,10 @@ pub(crate) fn discovery() -> Value {
         ("auth disconnect", "credential_revocation", &[][..]),
         ("agent guide", "observe", &[][..]),
         ("agent status", "observe", &[][..]),
+        ("agent workspace context", "read", &["agent-workspace:read"][..]),
+        ("agent workspace files", "read", &["agent-workspace:read"][..]),
+        ("agent workspace propose", "proposal", &["agent-workspace:propose"][..]),
+        ("agent workspace proposals", "read", &["agent-workspace:propose"][..]),
         (
             "agent run",
             "provider_run",

@@ -1,5 +1,6 @@
 """Disposable HTTP scheduling fixture; contains synthetic metadata only."""
 import json
+import socketserver
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -90,6 +91,13 @@ class Handler(BaseHTTPRequestHandler):
         self.respond({"error": {"message": "Synthetic route not found"}}, 404)
 
 
-server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+class LoopbackServer(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer looks up the bound address even for local test traffic.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
+
+server = LoopbackServer(("127.0.0.1", 0), Handler)
 Path(sys.argv[1]).write_text(str(server.server_address[1]))
 server.serve_forever()

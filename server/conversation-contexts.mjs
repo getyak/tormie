@@ -2,6 +2,7 @@ import {configurationHash} from './agent-space.mjs';
 import {installContextSchema} from './conversation-context-schema.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,validateID} from './store.mjs';
+import {recordTextLayer} from './record-text.mjs';
 
 const active = "('pending','running','awaiting_approval','waiting_for_agent')";
 const now = () => new Date().toISOString();
@@ -32,6 +33,8 @@ export class ConversationContexts {
  constructor(store,spaces) {
   this.store=store;this.db=store.db;this.spaces=spaces;
   installContextSchema(store);
+  if (!this.db.prepare('PRAGMA table_info(conversation_contexts)').all().some(column => column.name === 'workspace_instruction_revision'))
+   this.db.exec('ALTER TABLE conversation_contexts ADD COLUMN workspace_instruction_revision INTEGER');
   this.db.exec(`CREATE INDEX IF NOT EXISTS context_runs_by_owner ON runs(user_id,conversation_id,status);
    CREATE INDEX IF NOT EXISTS feedback_by_record ON runs(user_id,json_extract(input,'$.record_id')) WHERE kind='feedback';
    CREATE INDEX IF NOT EXISTS completed_run_message ON runs(user_id,message_id) WHERE status='complete';
@@ -81,11 +84,23 @@ export class ConversationContexts {
   if(ref.source_hash!=null&&ref.source_hash!==source.source_hash)fail(409,'source_version_conflict','The saved source hash differs. Review its exact version.');
   return source;
  }
+ companionTextSource(user,anchor) {
+  const {record_id,version,coordinate}=anchor;
+  const {original}=this.store.readAgentSourceRevision(user,record_id,version);
+  const primary=recordTextLayer(original);
+  const transcript=original.meta?.transcript;
+  if(coordinate==='original_text' && transcript?.derived===true && typeof transcript.text==='string')
+   return {record_id,version,coordinate:'derived_transcript'};
+  if(coordinate==='derived_transcript' && primary.coordinate==='original_text')
+   return {record_id,version,coordinate:'original_text'};
+  return null;
+ }
  create(user,agent,kind,title,anchor=null,sources=null,space=null,branch=false) {
   const id=randomUUID();
+  const workspaceRevision = ['card', 'topic'].includes(kind) ? this.agentWorkspace?.current(user,agent,{paths:[],metadataOnly:true})?.revision ?? null : null;
   this.db.prepare('INSERT INTO conversations VALUES(?,?,?,?,0)').run(id,user,title,now());
   this.db.prepare('INSERT INTO agent_conversations VALUES(?,?,?)').run(user,agent,id);
-  this.db.prepare('INSERT INTO conversation_contexts(conversation_id,user_id,agent_id,kind,record_id,version,coordinate,sources,space_version,configuration_hash,is_default) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(id,user,agent,kind,anchor?.record_id??null,anchor?.version??null,anchor?.coordinate??null,sources?JSON.stringify(sources):null,space?.version??null,space&&!branch?configurationHash(space):null,branch?0:1);
+  this.db.prepare('INSERT INTO conversation_contexts(conversation_id,user_id,agent_id,kind,record_id,version,coordinate,sources,space_version,configuration_hash,is_default,workspace_instruction_revision) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(id,user,agent,kind,anchor?.record_id??null,anchor?.version??null,anchor?.coordinate??null,sources?JSON.stringify(sources):null,space?.version??null,space&&!branch?configurationHash(space):null,branch?0:1,workspaceRevision);
   const result=this.get(user,id);this.store.event(user,'conversation',id,result);return result;
  }
  // Callers that create or change a binding run inside the human Send receipt.
@@ -213,14 +228,16 @@ export class ConversationContexts {
   const row=this.db.prepare('SELECT * FROM conversation_contexts WHERE user_id=? AND conversation_id=?').get(user,id);
   return {revision:row?.revision??1,anchor:conversation.anchor??null,sources:JSON.parse(row?.sources||'[]'),
    excluded_sources:JSON.parse(row?.excluded_sources||'[]'),excluded_conversations:JSON.parse(row?.excluded_conversations||'[]'),
-   space_version:row?.space_version??null};
+   space_version:row?.space_version??null, ...(row?.workspace_instruction_revision!=null?{workspace_instruction_revision:row.workspace_instruction_revision}:{})};
  }
  settings(user,conversation) {
   const state=this.state(user,conversation.id),space=this.spaces.get(user,conversation.agent_id);
   const latestKey=configurationHash(space);
   const savedKey=state.space_version===null?null:state.space_version===space.version?latestKey:
    configurationHash(this.spaces.version(user,state.space_version,conversation.agent_id));
-  return {...state,latest_space_version:space.version,saved_configuration_key:savedKey,configuration_changed:savedKey!==null && savedKey!==latestKey};
+  const workspaceRevision = ['card', 'topic'].includes(conversation.kind) ? this.agentWorkspace?.current(user,conversation.agent_id,{paths:[],metadataOnly:true})?.revision : null;
+  return {...state,latest_space_version:space.version,saved_configuration_key:savedKey,configuration_changed:savedKey!==null && savedKey!==latestKey,
+   ...(workspaceRevision!=null?{latest_workspace_revision:workspaceRevision}:{})};
  }
  checkRevision(expected,actual) {
   if(!Number.isSafeInteger(expected)||expected<1)fail(400,'invalid_context_revision','Choose a positive context revision.');
@@ -228,8 +245,8 @@ export class ConversationContexts {
  }
  replace(user,conversation,input) {
   if(conversation.kind==='feedback')fail(400,'feedback_context','Open a discussion to edit context.');
-  if(!input||Object.keys(input).some(key=>!['expected_revision','sources','excluded_conversations'].includes(key)))
-   fail(400,'invalid_context','Only additional sources and conversation exclusions can be changed.');
+  if(!input||Object.keys(input).some(key=>!['expected_revision','sources','excluded_conversations','adopt_workspace_revision'].includes(key)))
+   fail(400,'invalid_context','Only sources, exclusions, and the reviewed workspace revision can be changed.');
   const state=this.state(user,conversation.id);
   this.checkRevision(input.expected_revision,state.revision);
   const selected=this.selected(user,input.sources,state.anchor);
@@ -248,14 +265,21 @@ export class ConversationContexts {
     if(id===conversation.id)fail(400,'invalid_excluded_conversations','Choose other conversations to exclude.');
    }
   }
+  let instructionRevision = state.workspace_instruction_revision ?? null;
+  if (Object.hasOwn(input,'adopt_workspace_revision')) {
+   const head = ['card','topic'].includes(conversation.kind) && this.agentWorkspace?.current(user,conversation.agent_id,{paths:[],metadataOnly:true});
+   if (!head || input.adopt_workspace_revision !== head.revision)
+    fail(409,'workspace_revision_conflict','Review the current workspace revision before adopting it.');
+   instructionRevision = head.revision;
+  }
   this.db.prepare('INSERT OR IGNORE INTO conversation_contexts(conversation_id,user_id,agent_id,kind) VALUES(?,?,?,?)')
    .run(conversation.id,user,conversation.agent_id,conversation.kind);
-  this.db.prepare('UPDATE conversation_contexts SET revision=revision+1,sources=?,excluded_sources=?,excluded_conversations=? WHERE user_id=? AND conversation_id=?')
-   .run(JSON.stringify(selected),JSON.stringify(exclusions),JSON.stringify(omitted),user,conversation.id);
+  this.db.prepare('UPDATE conversation_contexts SET revision=revision+1,sources=?,excluded_sources=?,excluded_conversations=?,workspace_instruction_revision=? WHERE user_id=? AND conversation_id=?')
+   .run(JSON.stringify(selected),JSON.stringify(exclusions),JSON.stringify(omitted),instructionRevision,user,conversation.id);
   this.store.event(user,'conversation',conversation.id,this.get(user,conversation.id));
   return this.settings(user,conversation);
  }
- sendSources(user,conversation,sources=[]) {
+ sendSources(user,conversation,sources=[],{includeAnchorLayers=false}={}) {
   if(conversation.kind==='feedback') fail(400,'feedback_context','Open a card discussion to send a message.');
   if(!Array.isArray(sources)||sources.length>20)fail(400,'invalid_sources','Use at most 20 source references.');
   const explicit=sources.map(ref=>{
@@ -266,7 +290,16 @@ export class ConversationContexts {
   if(explicit.some(source=>state.excluded_sources.some(ref=>sameSource(source,ref))))
    fail(409,'source_excluded','Add the removed source back to the context before sending.');
   const required=[...(state.anchor?[state.anchor]:[]),...state.sources];
-  return [...required,...explicit.filter(source=>!required.some(item=>sameSource(item,source) && (item.purpose||'reference')===source.purpose && (item.quote===undefined || item.quote===source.quote)))];
+  const selected=[...required,...explicit.filter(source=>!required.some(item=>sameSource(item,source) && (item.purpose||'reference')===source.purpose && (item.quote===undefined || item.quote===source.quote)))];
+  if(includeAnchorLayers){
+   if(!state.anchor)fail(400,'invalid_card_text_layers','Choose a saved card with two text layers.');
+   const reference=this.companionTextSource(user,state.anchor);
+   if(!reference)fail(400,'invalid_card_text_layers','Choose a saved card with two text layers.');
+   if(state.excluded_sources.some(source=>sameSource(source,reference)))
+    fail(409,'source_excluded','Add the removed source back to the context before sending.');
+   if(!selected.some(source=>sameSource(source,reference)))selected.push(reference);
+  }
+  return selected;
  }
  patch(user,id,input) {
   const value=this.get(user,id);

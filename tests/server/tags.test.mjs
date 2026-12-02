@@ -15,9 +15,13 @@ function fixture(t) {
   return { store, user, directory };
 }
 
-test('tag membership avoids an owner-wide tag scan for every original', t => {
+test('tag membership looks up exact and descendant paths through the owned tag index', t => {
   const { store, user } = fixture(t);
-  store.createRecord(user.id, { text: 'Synthetic #scope/child' }, 'scope');
+  const direct = store.createRecord(user.id, { text: 'Saved directly', tags: ['#scope', '#scope/children'] }, 'direct');
+  const child = store.createRecord(user.id, { text: 'Saved below the scope', tags: ['#scope/项目/一'] }, 'child');
+  store.createRecord(user.id, { text: 'Nearby paths', tags: ['#scope0', '#scope-other/child', '#Scope/child'] }, 'nearby');
+  const peer = store.createUser('other-tags@example.invalid', 'synthetic-password');
+  store.createRecord(peer.id, { text: 'Unrelated workspace', tags: ['#scope/children'] }, 'peer');
   const prepare = store.db.prepare.bind(store.db), plans = [];
   store.db.prepare = sql => {
     const statement = prepare(sql);
@@ -31,13 +35,10 @@ test('tag membership avoids an owner-wide tag scan for every original', t => {
     return statement;
   };
   const result = store.listRecords(user.id, { tag: '#scope' });
-  assert.equal(result.total, 1);
-  assert.equal(result.records.length, 1);
-  assert.ok(plans.length > 0);
-  const ownerScan = plans.some(plan => /SEARCH t .*tag_owner_path.*\(user_id=\?\)$/.test(plan));
-  const perOriginal = plans.some(plan => /CORRELATED|SEARCH t EXISTS/.test(plan));
-  assert.equal(ownerScan && perOriginal, false,
-    'A correlated owner-only lookup scans all account tags for each note: ' + plans.join('; '));
+  assert.equal(result.total, 2);
+  assert.deepEqual(new Set(result.records.map(record => record.id)), new Set([direct.id, child.id]));
+  assert.ok(plans.some(plan => /tag_owner_path.*user_id=\? AND tag=\?/.test(plan)), plans.join(' · '));
+  assert.ok(plans.some(plan => /tag_owner_path.*user_id=\? AND tag>\? AND tag<\?/.test(plan)), plans.join(' · '));
 });
 
 test('tag lexer retains Unicode/source spans and ignores URL fragments, word joins and headings', () => {

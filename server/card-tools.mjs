@@ -3,12 +3,39 @@ import { fail, sha, validateID } from './store.mjs';
 import { normalizeTag } from './tags.mjs';
 import { recordTextLayer } from './record-text.mjs';
 import {evaluateNotes} from './note-eval.mjs';
-import { prepareCardQuery, matchCardLayer, cardExcerpt, conceptQuery, matchConceptLayer, rankCardMatch, noteFilterTerms } from './card-search.mjs';
+import { prepareCardQuery, matchCardLayer, cardExcerpt, conceptQuery, matchConceptLayer, rankCardMatch, noteFilterTerms, partialCardQueryTerms, supportsSpellingTolerance } from './card-search.mjs';
 import { flushNoteIndex, noteIndexMatch } from './note-index.mjs';
 import { cardMetadata, omitCardDetails } from './card-evidence.mjs';
+import { relatedNoteTerms } from '../apps/web/note-filter-terms.mjs';
 
+const researchFeed = Symbol('note research feed');
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
+const compareBinary = (left, right) => left === right ? 0 : left < right ? -1 : 1;
 const points = value => [...value];
+const surrogatePair = /[\uD800-\uDBFF][\uDC00-\uDFFF]/;
+function pointWidth(text, unit) {
+  const high = text.charCodeAt(unit);
+  if (high < 0xd800 || high > 0xdbff) return 1;
+  const low = text.charCodeAt(unit + 1);
+  return low >= 0xdc00 && low <= 0xdfff ? 2 : 1;
+}
+function measureCodePoints(text) {
+  if (!surrogatePair.test(text)) return { total: text.length, supplementary: false };
+  let total = 0;
+  for (let unit = 0; unit < text.length; unit += pointWidth(text, unit)) total++;
+  return { total, supplementary: true };
+}
+function codeUnitAfter(text, unit, count) {
+  for (let point = 0; point < count; point++) unit += pointWidth(text, unit);
+  return unit;
+}
+function boundedExcerpt(text, offset, length, supplementary) {
+  if (!supplementary) return count => text.slice(offset, offset + count);
+  const start = codeUnitAfter(text, 0, offset);
+  const end = codeUnitAfter(text, start, length);
+  const selection = points(text.slice(start, end));
+  return count => selection.slice(0, count).join('');
+}
 const fold = value => String(value).normalize('NFKC').toLowerCase();
 const recordIdentity = value => `${value.record_id}:${value.version}`;
 const identity = value => `${recordIdentity(value)}:${value.coordinate ?? 'default'}`;
@@ -77,6 +104,11 @@ function calendarDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(value) || !Number.isFinite(Date.parse(`${value}T00:00:00Z`)) || new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) !== value) fail(400, 'invalid_card_date', 'Use a valid calendar date, YYYY-MM-DD.');
   return value;
 }
+export function chatReferenceDay(value) {
+  if (!plain(value) || Object.keys(value).length !== 2) fail(400, 'invalid_reference_day', 'Provide the reference date and timezone.');
+  timezoneFormatter(value.timezone);
+  return { date:calendarDate(value.date), timezone:value.timezone };
+}
 function nextDate(value) { return new Date(Date.parse(`${value}T00:00:00Z`) + 86400000).toISOString().slice(0, 10); }
 function dateBoundary(value, formatter, requireDate = false) {
   const localDate = timestamp => {
@@ -124,23 +156,38 @@ export class CardTools {
   resolve(user, value, scope) {
     const requested = reference(value);
     if (scope.kind === 'selected' && !scope.refs.some(item => recordIdentity(item) === recordIdentity(requested))) fail(403, 'card_out_of_scope', 'This exact card version is outside the granted scope.');
-    // validateSources checks current ownership/deletion and then the immutable
-    // revision. An edit preserves that revision; deletion never resurrects it.
-    const checked = this.store.validateSources(user, [{ record_id: requested.record_id, version: requested.version, quote: '' }])[0];
+    const feed = scope[researchFeed];
+    if (feed && !this.store.db.prepare(`SELECT 1 FROM (${feed.sql}) WHERE id=? AND version=?`).get(...feed.args, requested.record_id, requested.version))
+      fail(403, 'card_out_of_scope', 'This exact note is outside the active Notes search.');
+    // The checked snapshot already has owned current-row and viewing-copy
+    // validation. Consume that immutable revision without reading it again.
+    const { original: record, reference: checked } = this.store.readAgentSourceRevision(user, requested.record_id, requested.version);
     if (requested.source_hash !== undefined && requested.source_hash !== checked.source_hash) fail(409, 'source_hash_mismatch', 'The source hash does not match this saved revision.');
     const grant = scope.kind === 'selected' && scope.refs.find(item => recordIdentity(item) === recordIdentity(requested));
     if (grant?.source_hash !== undefined && grant.source_hash !== checked.source_hash) fail(409, 'source_hash_mismatch', 'The granted source hash no longer matches.');
-    const row = this.store.db.prepare('SELECT snapshot,hash FROM revisions WHERE user_id=? AND record_id=? AND version=?').get(user, requested.record_id, requested.version);
-    if (!row) fail(409, 'source_version_missing', 'The cited source version is unavailable.');
-    const record = JSON.parse(row.snapshot), layer = recordTextLayer(record, requested.coordinate);
-    return { record, text: layer.text, ref: { record_id: requested.record_id, version: requested.version, source_hash: row.hash, coordinate: layer.coordinate }, coordinate: layer.coordinate };
+    const layer = recordTextLayer(record, requested.coordinate);
+    return { record, text: layer.text, ref: { record_id: requested.record_id, version: requested.version, source_hash: checked.source_hash, coordinate: layer.coordinate }, coordinate: layer.coordinate };
   }
   resolveMany(user, values, scope, options) {
     const resolved = referenceList(values, options).map(value => this.resolve(user, value, scope));
     return [...new Map(resolved.map(source => [identity(source.ref), source])).values()];
   }
-  execute(user, name, args = {}, { scope: rawScope, budget = 4000, key, runId, allowCollectionSave = false, signal, excludedSources = [] } = {}) {
+  scopedResearchCandidates(user, rawScope, search, excludedSources, limit) {
     const scope = this.scope(rawScope);
+    scope[researchFeed] = this.store.noteResearchRecords(user, search);
+    const hidden = referenceList(excludedSources, { empty: true, max: 100 });
+    const eligible = this.eligible(user, scope, hidden);
+    const direction = search.sort === 'oldest' ? 'ASC' : 'DESC';
+    const rows = this.store.db.prepare(`SELECT id AS record_id,version,hash AS source_hash,COUNT(*) OVER () AS total
+      FROM (${eligible.sql}) ORDER BY captured_at ${direction},id ${direction} LIMIT ?`).all(...eligible.parameters, limit);
+    return { total: rows[0]?.total ?? 0, refs: rows.map(({total,...reference})=>reference) };
+  }
+  execute(user, name, args = {}, { scope: rawScope, budget = 4000, key, runId, allowCollectionSave = false, signal, excludedSources = [], noteResearchScope } = {}) {
+    const scope = this.scope(rawScope);
+    if (noteResearchScope) {
+      scope.noteResearchScope = noteResearchScope;
+      scope[researchFeed] = this.store.noteResearchRecords(user, noteResearchScope);
+    }
     if (allowCollectionSave === true) scope.allowCollectionSave = true;
     if (!CARD_TOOL_NAMES.includes(name)) fail(404, 'unknown_card_tool', 'Unknown card tool.');
     if (!plain(args) || bytes(args) > 64000) fail(400, 'invalid_card_arguments', 'Use bounded card-tool arguments.');
@@ -158,7 +205,8 @@ export class CardTools {
       case 'tormie_collection_save': result = this.save(user, args, scope, budget, key, runId); break;
       case 'tormie_notes_list': {
         if(Object.keys(args).some(key=>!['filters','limit','cursor'].includes(key)))fail(400,'invalid_card_arguments','Listing accepts only filters, limit and cursor.');
-        result=this.query(user,{...args,query:''},scope,budget);break;
+        const sort=scope[researchFeed]&&scope.noteResearchScope.sort==='oldest'?'captured_asc':'captured_desc';
+        result=this.query(user,{...args,query:'',sort},scope,budget,{excludedSources});break;
       }
       case 'tormie_notes_stats': result = this.stats(user,args,scope,excludedSources); break;
       case 'tormie_eval': return this.evaluate(user,args,scope,budget,signal);
@@ -194,6 +242,11 @@ export class CardTools {
     if(scope.kind==='selected'){
       where.push(scope.refs.length?'('+scope.refs.map(ref=>{parameters.push(ref.record_id,ref.version);return '(v.record_id=? AND v.version=?)';}).join(' OR ')+')':'0');
     }else where.push('v.version=r.version');
+    const feed = scope[researchFeed];
+    if (feed) {
+      where.push(`v.version=r.version AND r.id IN (SELECT id FROM (${feed.sql}))`);
+      parameters.push(...feed.args);
+    }
     // Only metadata from the authorized exact revision participates. A later
     // edit cannot reveal new tags/kind/dates through a selected old version.
     const sql=`SELECT r.id,v.version,json_extract(v.snapshot,'$.tags') AS tags,json_extract(v.snapshot,'$.kind') AS kind,${[...fields].map(field=>`json_extract(v.snapshot,'$.${field}') AS ${field}`).join(',')} FROM records r JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id WHERE ${where.join(' AND ')}`;
@@ -229,6 +282,11 @@ export class CardTools {
     for (const ref of hidden) {
       selected += ' AND NOT (v.record_id=? AND v.version=?)';
       parameters.push(ref.record_id, ref.version);
+    }
+    const feed = scope[researchFeed];
+    if (feed) {
+      selected += ` AND v.version=r.version AND r.id IN (SELECT id FROM (${feed.sql}))`;
+      parameters.push(...feed.args);
     }
     // Every selectable field comes from the frozen revision, never the current
     // text/tags of a selected historical card.
@@ -275,26 +333,32 @@ export class CardTools {
     const excluded = { self: 0, duplicates: 0 };
     const relaxed = effectiveMode === 'hybrid' && !concept && plan.terms.length >= 2 &&
       (/[?？]/u.test(rawQuery) || plan.terms.length >= 5);
-    const partialPlan = { literal: plan.terms, segmented: false };
+    const partialTerms = relaxed ? partialCardQueryTerms(rawQuery, plan.terms) : [];
+    const partialPlan = { literal: partialTerms, segmented: false };
     const matchLayer = (text, tags) => {
       const lexical = effectiveMode === 'semantic' ? null : matchCardLayer(text, tags, plan, extra.any === true);
       const expanded = lexical ? null : matchConceptLayer(text, tags, concept);
       const partial = !lexical && !expanded && relaxed ? matchCardLayer(text, tags, partialPlan, true) : null;
-      const acceptable = partial?.matches.length >= 2 && partial.matches.length >= Math.ceil(plan.terms.length / 2);
+      const acceptable = partial?.matches.length >= 2 && partial.matches.length >= Math.ceil(partialTerms.length / 2);
       return rankCardMatch(lexical || expanded || (acceptable ? { ...partial, kind: 'partial', score: 1600 + partial.matches.length * 100 } : null), plan, text);
     };
-    const lexicalBranches = effectiveMode === 'semantic' ? [] : [plan.literal, ...(plan.segmented ? [plan.terms] : [])];
+    const lexicalPlans = effectiveMode === 'semantic' ? [] : [plan.literal, ...(plan.segmented ? [plan.terms] : [])];
+    const lexicalBranches = extra.any ? lexicalPlans.flatMap(terms => terms.map(term => [term])) : lexicalPlans;
     // A concept branch is an OR of candidate aliases. Exact matching of all
     // concept/entity groups runs against an individual frozen layer below.
-    if (relaxed) lexicalBranches.push(...plan.terms.map(term => [term]));
+    if (relaxed) lexicalBranches.push(...partialTerms.map(term => [term]));
     if (concept) lexicalBranches.push(...concept.groups[0].map(alias => [alias]));
-    const useIndex = scope.kind === 'library' && !extra.any &&
-      (!plan.fuzzy || !plan.terms.some(term => /^[a-z][a-z0-9_-]{3,63}$/u.test(term)));
+    const useIndex = scope.kind === 'library' && (!plan.fuzzy || !plan.terms.some(supportsSpellingTolerance));
     const indexMatch = useIndex ? noteIndexMatch(user, lexicalBranches) : null;
     const base = `WITH eligible AS (${eligible.sql}) SELECT * FROM eligible`;
     const condition = where.length ? ' WHERE ' + where.join(' AND ') : '';
     const filteredCount = this.store.db.prepare(`SELECT count(*) AS count FROM (${base}${condition})`).get(...parameters).count;
-    const compare = (a, b) => (sort === 'relevance' ? b.score - a.score : 0) || (sort === 'captured_asc' ? a.captured_at.localeCompare(b.captured_at) : b.captured_at.localeCompare(a.captured_at)) || b.id.localeCompare(a.id) || b.version - a.version;
+    const compareIDs = scope[researchFeed]
+      ? (a, b) => sort === 'captured_asc' ? compareBinary(a.id,b.id) : compareBinary(b.id,a.id)
+      : (a, b) => b.id.localeCompare(a.id);
+    const compare = (a, b) => (sort === 'relevance' ? b.score - a.score : 0) ||
+      (sort === 'captured_asc' ? a.captured_at.localeCompare(b.captured_at) : b.captured_at.localeCompare(a.captured_at)) ||
+      compareIDs(a,b) || b.version - a.version;
     // Rank coordinates only. Cache current-library results briefly and key them
     // by the existing record/exclusion change sequence and complete grant.
     const cache = this.searchCache;
@@ -302,7 +366,10 @@ export class CardTools {
     let candidates = cached?.until > Date.now() ? cached.candidates : null;
     if (!candidates) {
       candidates = [];
-      if (indexMatch) flushNoteIndex(this.store, user);
+      // Related lookups keep the click read-only. Its fallback already
+      // includes every pending owned row, so warming a large index can wait
+      // for the normal search path without losing newly saved notes.
+      if (indexMatch && !extra.any) flushNoteIndex(this.store, user);
       const sql = base + condition + (indexMatch ? (condition ? ' AND' : ' WHERE') +
         ' (id IN (SELECT record_id FROM note_fulltext WHERE note_fulltext MATCH ? AND user_id=?)' +
         ' OR id IN (SELECT record_id FROM note_fulltext_pending WHERE user_id=?))' : '');
@@ -328,7 +395,8 @@ export class CardTools {
     const rows = extra.seedRefs ? candidates.filter(row => { if (duplicates.has(row.text_hash)) { excluded.duplicates++; return false; } duplicates.add(row.text_hash); return true; }) : candidates;
     const position = after ? rows.findIndex(row => row.id === after.i && row.version === after.v && row.score === after.r && row.captured_at === after.t) : -1;
     if (after && position < 0) fail(409, 'invalid_card_cursor', 'The cursor position is unavailable. Restart this search.');
-    const remaining = rows.slice(position + 1), eligibleCount = this.store.db.prepare(`SELECT count(*) AS count FROM (${eligible.sql})`).get(...eligible.parameters).count;
+    const remaining = rows.slice(position + 1), eligibleCount = condition
+      ? this.store.db.prepare(`SELECT count(*) AS count FROM (${eligible.sql})`).get(...eligible.parameters).count : filteredCount;
     const result = { items: [], next_cursor: null, effective_mode: effectiveMode, semantic_available: hybrid, ...(hybrid ? { semantic_method: 'local_concepts' } : {}),
       query_info: { terms: (plan.segmented ? plan.terms : plan.literal).slice(0, 20).map(term => points(term).slice(0, 80).join('')), ...((plan.segmented ? plan.terms : plan.literal).some(term => points(term).length > 80) ? { terms_truncated: true } : {}), sort, ...(effectiveMode === 'literal' && mode === 'semantic' ? { fallback_reason: 'no_supported_concept' } : {}) },
       coverage: { eligible_revisions: eligibleCount, filtered_revisions: filteredCount, matched_revisions: rows.length, indexed_revisions: indexMatch ? filteredCount : 0, exhaustive: false },
@@ -373,23 +441,24 @@ export class CardTools {
     return { ref: resolved.ref, preview: chars.slice(0, length).join(''), coordinate: resolved.coordinate, range_codepoints: [0, Math.min(chars.length, length)], text_truncated: chars.length > length, captured_at: resolved.record.captured_at, matched_terms: words.filter(word => fold(resolved.text).includes(word) || resolved.record.tags.some(tag => fold(tag).includes(word))), match_kind: 'literal' };
   }
   shortenPreview(item, length) { item.preview = points(item.preview).slice(0, length).join(''); item.range_codepoints[1] = item.range_codepoints[0] + points(item.preview).length; item.text_truncated = true; }
-  chunk(resolved, args, budget, { metadataOnly = false, batch = false, includeAttachments = true } = {}) {
-    const chars = points(resolved.text);
-    const offset = integer(args.offset ?? args.offset_codepoints, 0, 0, chars.length), length = integer(args.length ?? args.limit_codepoints, 4000, 1, MAX_TEXT_POINTS);
+  chunk(resolved, args, budget, { metadataOnly = false, batch = false, includeAttachments = true, measure = measureCodePoints(resolved.text) } = {}) {
+    const { total, supplementary } = measure;
+    const offset = integer(args.offset ?? args.offset_codepoints, 0, 0, total), length = integer(args.length ?? args.limit_codepoints, 4000, 1, MAX_TEXT_POINTS);
     const result = { ref: resolved.ref, coordinate: resolved.coordinate, metadata: cardMetadata(resolved.record, undefined, includeAttachments) };
     if (metadataOnly) {
       return requireFits(result, budget);
     }
-    Object.assign(result, { text: '', range_codepoints: [offset, offset], total_codepoints: chars.length });
+    Object.assign(result, { text: '', range_codepoints: [offset, offset], total_codepoints: total });
+    const maximum = Math.min(length, total - offset);
+    const excerpt = boundedExcerpt(resolved.text, offset, maximum, supplementary);
     const apply = count => {
-      result.text = chars.slice(offset, offset + count).join('');
+      result.text = excerpt(count);
       result.range_codepoints[1] = offset + count;
-      result.next_offset = offset + count < chars.length ? offset + count : null;
+      result.next_offset = offset + count < total ? offset + count : null;
       result.text_truncated = offset > 0 || result.next_offset !== null;
       if (!batch && result.next_offset !== null && !result.omitted_fields?.includes('next_read')) result.next_read = { ...resolved.ref, offset: result.next_offset, length };
       else delete result.next_read;
     };
-    const maximum = Math.min(length, chars.length - offset);
     apply(Math.min(maximum, 16));
     while (bytes(result) > budget && omitCardDetails(result)) apply(Math.min(maximum, 16));
     let low = 0, high = maximum;
@@ -398,7 +467,9 @@ export class CardTools {
       if (bytes(result) <= budget) low = middle; else high = middle - 1;
     }
     apply(low);
-    if (offset < chars.length && !result.text.length) fail(413, 'card_budget_too_small', 'A source reference and text do not fit this budget.');
+    // Retained tool receipts must not hold the backing string of a large note.
+    if (!supplementary) result.text = points(result.text).join('');
+    if (offset < total && !result.text.length) fail(413, 'card_budget_too_small', 'A source reference and text do not fit this budget.');
     return requireFits(result, budget);
   }
   read(user, args, scope, budget) {
@@ -411,13 +482,14 @@ export class CardTools {
     // Validate ALL refs and chunk ranges before any budget-based omission.
     const sources = args.requests.map(request => {
       const resolved = this.resolve(user, request, scope);
-      integer(request.offset, 0, 0, points(resolved.text).length);
+      const measure = measureCodePoints(resolved.text);
+      integer(request.offset, 0, 0, measure.total);
       integer(request.length, 4000, 1, MAX_TEXT_POINTS);
       if (request.metadata_only !== undefined && typeof request.metadata_only !== 'boolean') fail(400, 'invalid_card_arguments', 'metadata_only must be boolean.');
-      return resolved;
+      return { resolved, measure };
     });
     const result = { items: [], next_requests: [], coverage: { requested: sources.length, returned: 0, omitted: sources.length }, truncated: false };
-    const next = args.requests.map((request, index) => ({ ...sources[index].ref, offset: request.offset ?? 0, length: request.length ?? 4000, ...(args.metadata_only === true || request.metadata_only === true ? { metadata_only: true } : {}) }));
+    const next = args.requests.map((request, index) => ({ ...sources[index].resolved.ref, offset: request.offset ?? 0, length: request.length ?? 4000, ...(args.metadata_only === true || request.metadata_only === true ? { metadata_only: true } : {}) }));
     result.next_requests = next;
     requireFits(result, budget);
     const fairShare = Math.max(512, Math.floor((budget - bytes(result) - 256) / Math.min(sources.length, 4)));
@@ -429,8 +501,9 @@ export class CardTools {
       if (available < 512) break;
       let item;
       try {
-        item = this.chunk(sources[index], request, available, {
-          metadataOnly: request.metadata_only === true, batch: true, includeAttachments: scope.includeAttachments,
+        const { resolved, measure } = sources[index];
+        item = this.chunk(resolved, request, available, {
+          metadataOnly: request.metadata_only === true, batch: true, includeAttachments: scope.includeAttachments, measure,
         });
       }
       catch (error) { if (error.code === 'card_budget_too_small') break; throw error; }
@@ -471,15 +544,25 @@ export class CardTools {
     while (bytes(result) > budget && result.terms.length) { result.terms.pop(); result.coverage.omitted_terms++; result.truncated = true; }
     return requireFits(result, budget);
   }
-  related(user, args, scope, budget) {
+  related(user, args, scope, budget, { allowEmpty = false } = {}) {
     const sources = this.resolveMany(user, args.seeds ?? args.seed_refs ?? args.refs, scope);
     const expansions = args.expansions ?? args.query_expansions ?? [];
     if (!Array.isArray(expansions) || expansions.length > 10) fail(400, 'invalid_card_arguments', 'Use at most 10 explicit query expansions.');
     for (const expansion of expansions) boundedText(expansion, 'Query expansion', 100, false);
     const query = args.query ?? args.task ?? '';
     let words = queryWords(query);
-    if (!words.length) words = [...new Set(sources.flatMap(source => (fold(points(source.text).slice(0, MAX_TEXT_POINTS).join('')).match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]+/gu) || []).slice(0, 8)))].slice(0, 10);
+    if (!words.length) {
+      const bySource = sources.map(({ text, record }) => {
+        const topics = relatedNoteTerms(text);
+        const tags = (record.tags || []).slice(0, 3).map(normalizeTag).filter(Boolean).map(fold);
+        return [...topics, ...tags];
+      });
+      // Each selected version contributes before deeper terms from a long seed.
+      const byRank = Array.from({ length: 11 }, (_, rank) => bySource.flatMap(terms => terms[rank] ? [terms[rank]] : []));
+      words = [...new Set(byRank.flat())].slice(0, 10);
+    }
     words = [...new Set([...words, ...expansions.map(fold)])].slice(0, 20);
+    if (!words.length && allowEmpty) return { items: [] };
     if (!words.length) fail(400, 'invalid_card_arguments', 'Add a literal query for seeds without extractable words.');
     return this.query(user, args, scope, budget, { words, any: true, seedRefs: sources.map(source => source.ref), seedTexts: sources.map(source => source.text) });
   }

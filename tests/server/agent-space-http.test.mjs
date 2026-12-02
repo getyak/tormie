@@ -8,6 +8,41 @@ import {createServer} from 'node:http';
 import {createApplication} from '../../server/http.mjs';
 import {configuration} from '../../server/config.mjs';
 
+test('a full database leaves chat delivery retryable with the same message identity', async t => {
+ const directory = mkdtempSync(join(tmpdir(), 'tormie-chat-full-'));
+ const app = createApplication({ config: configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'}), startBackgroundWork: false });
+ const server = createServer(app.handle);
+ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+ t.after(async () => {
+  await new Promise(resolve => server.close(resolve));
+  await app.close();
+  rmSync(directory, {recursive:true,force:true});
+ });
+ const user = app.store.createUser('synthetic-chat-storage@example.invalid', 'synthetic-password').id;
+ const conversation = app.store.primaryConversation(user).id;
+ const token = app.store.issueSession(user).token;
+ const message = { id: crypto.randomUUID(), conversation_id: conversation, text: 'Synthetic storage test '.repeat(4000), request_ai: false };
+ const send = async () => {
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/messages`, {
+   method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'Idempotency-Key': message.id },
+   body: JSON.stringify(message),
+  });
+  return { status: response.status, body: await response.json() };
+ };
+ const db = app.store.db;
+ const {page_count: pages} = db.prepare('PRAGMA page_count').get();
+ db.exec('PRAGMA max_page_count=' + pages);
+ const rejected = await send();
+ assert.equal(rejected.status, 503);
+ assert.equal(rejected.body.error.code, 'storage_unavailable');
+ assert.equal(rejected.body.error.retryable, true);
+ assert.equal(app.store.listMessages(user, {conversation_id: conversation}).messages.length, 0);
+ db.exec('PRAGMA max_page_count=' + (pages + 200));
+ assert.equal((await send()).status, 201);
+ assert.equal((await send()).body.message.id, message.id);
+ assert.equal(app.store.listMessages(user, {conversation_id: conversation}).messages.length, 1);
+});
+
 test('agent space API is versioned, private, and explicit about token access',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'tormie-space-http-'));
  let providerCalls=0;

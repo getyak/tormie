@@ -34,9 +34,12 @@ test('Mac account work keeps the Agent, CID and attached transcript through resu
  const work=page.locator('[data-action=read-account-work]');await work.getByText('Synthetic Cedar',{exact:true}).waitFor();await work.click();
  const panel=page.locator('.discussion-inspection');await panel.getByRole('button',{name:/Attached transcript wording/}).click();
  await panel.getByText(source.quote,{exact:true}).waitFor();assert.doesNotMatch(await panel.innerText(),/Original caption wording/);
- const messages=page.locator('[data-account-messages]');await messages.locator('.message-sources summary').click();
- await messages.getByRole('button',{name:/Derived transcript/}).click();await panel.getByText(source.quote,{exact:true}).waitFor();
+ await panel.getByRole('button',{name:'Back to discussion',exact:true}).click();
+ const messageSource=page.locator('[data-account-messages] .discussion-inline-source[data-source-record="'+id+'"][data-source-version="'+source.version+'"]');
+ assert.equal(await messageSource.getAttribute('aria-description'),'Derived transcript · version '+source.version);
+ await messageSource.click();await panel.getByText(source.quote,{exact:true}).waitFor();
  assert.ok(lookups.includes('/conversations/'+cid+'/context'));assert.ok(!lookups.includes('/conversations/card-context'));assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
+ await panel.getByRole('button',{name:'Back to discussion',exact:true}).click();
  let retainedBytes;
  await page.route('**/api/client-drafts/assets/*',route=>{
    retainedBytes=route.request().postDataBuffer();return route.fulfill({json:{saved:true}});

@@ -6,6 +6,97 @@ const owner={origin:'https://example.test',userId:'10000000-0000-4000-8000-00000
 const note=(id,version=1)=>({id,text:'Synthetic '+id,version,kind:'text'});
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 
+test('targeted Notes access keeps exact rows detached and resets on account change', async () => {
+ let identity = owner;
+ const chosen = {...note('chosen', 3), tags:['Research'], meta:{origin:'synthetic'}};
+ const feed = new DesktopFeed({getIdentity: () => identity,
+  read: async () => ({records:[chosen,note('another')], tag_scope:'Research'})});
+ await feed.open({query:'Agent 审批',tag:'Research'});
+ const read = feed.record('chosen');
+ assert.deepEqual(read, chosen);
+ read.tags.push('Temporary');
+ read.meta.origin = 'changed locally';
+ assert.deepEqual(feed.record('chosen'), chosen);
+ assert.equal(feed.record('missing'), undefined);
+ const summary = feed.summary();
+ assert.equal(summary.query, 'Agent 审批');
+ assert.equal(summary.tag, 'Research');
+ assert.equal(summary.pages, 1);
+ assert.equal(Object.hasOwn(summary, 'records'), false);
+ identity = {...owner,userId:'10000000-0000-4000-8000-000000000002'};
+ assert.equal(feed.record('chosen'), undefined);
+ assert.equal(feed.summary().tag, '');
+ assert.deepEqual(feed.snapshot().records, []);
+ feed.dispose();
+});
+
+test('an unchanged quiet revision keeps loaded pages and still checks their work', async () => {
+ const first = 'a'.repeat(64), second = 'b'.repeat(64), calls = [], changes = [];
+ let revision = first, checks = 0;
+ const feed = new DesktopFeed({ getIdentity: () => owner, onChange: value => changes.push(value), onRefreshUnchanged: () => checks++,
+  read: async scope => {
+   calls.push([scope.cursor, scope.knownRevision]);
+   if (scope.knownRevision === revision) return { unchanged: true, notes_revision: revision };
+   return { records: [note(scope.cursor ? 'tail' : 'head', revision === second ? 2 : 1)], notes_revision: revision,
+    next_cursor: scope.cursor ? null : 'next', total: 2 };
+  },
+ });
+ await feed.open(); await feed.next();
+ const previousPaints = changes.length;
+ await feed.refresh({ background: true });
+ assert.deepEqual(calls.at(-1), [null, first]);
+ assert.equal(calls.length, 3);
+ assert.equal(changes.length, previousPaints);
+ assert.equal(checks, 1);
+ assert.deepEqual(feed.snapshot().records.map(record => record.id), ['head', 'tail']);
+ revision = second;
+ await feed.refresh({ background: true });
+ assert.deepEqual(calls.slice(-2), [[null, first], ['next', undefined]]);
+ assert.deepEqual(feed.snapshot().records.map(record => record.version), [2, 2]);
+ await feed.refresh({ background: true });
+ assert.deepEqual(calls.at(-1), [null, second]);
+ assert.equal(checks, 2);
+});
+
+test('different page revisions and an unconfirmed acknowledgement force a normal refresh', async () => {
+ const first = 'a'.repeat(64), second = 'b'.repeat(64), calls = [];
+ let mixed = true, mismatched = false;
+ const feed = new DesktopFeed({ getIdentity: () => owner, read: async scope => {
+  calls.push(scope.knownRevision);
+  if (mismatched && scope.knownRevision) return { unchanged: true, notes_revision: second };
+  return { records: [note(scope.cursor ? 'tail' : 'head')], notes_revision: mixed && scope.cursor ? second : first,
+   next_cursor: scope.cursor ? null : 'next', total: 2 };
+ } });
+ await feed.open(); await feed.next();
+ mixed = false;
+ await feed.refresh({ background: true });
+ assert.deepEqual(calls, [undefined, undefined, undefined, undefined]);
+ mismatched = true;
+ await feed.refresh({ background: true });
+ assert.equal(calls.at(-1), first);
+ assert.deepEqual(feed.snapshot().records.map(record => record.id), ['head', 'tail']);
+ await feed.refresh({ background: true });
+ assert.deepEqual(calls.slice(-2), [undefined, undefined]);
+});
+
+test('a late same-version local receipt cannot pin obsolete status behind an unchanged token', async () => {
+ const revision = 'a'.repeat(64), calls = [];
+ const canonical = { ...note('original', 2), voice_processing: { status: 'complete' } };
+ const feed = new DesktopFeed({ getIdentity: () => owner, read: async scope => {
+  calls.push(scope.knownRevision);
+  return scope.knownRevision === revision ? { unchanged: true, notes_revision: revision } : { records: [canonical], notes_revision: revision };
+ } });
+ await feed.open();
+ feed.replace({ ...canonical, voice_processing: { status: 'processing' } });
+ await feed.refresh({ background: true });
+ assert.equal(calls.at(-1), undefined);
+ assert.equal(feed.snapshot().records[0].voice_processing.status, 'complete');
+ feed.remove(canonical.id);
+ await feed.refresh({ background: true });
+ assert.equal(calls.at(-1), undefined);
+ assert.equal(feed.snapshot().records.length, 1);
+});
+
 test('continuous reading appends distinct pages and never replaces a newer original version',async()=>{
  const pages=[{records:[note('one',2)],next_cursor:'two',total:3},{records:[note('one',1),note('two')],next_cursor:'three',total:3},{records:[note('three')],next_cursor:null,total:3}];
  const calls=[];const feed=new DesktopFeed({getIdentity:()=>owner,read:async scope=>{calls.push(scope);return pages.shift();}});

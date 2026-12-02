@@ -29,7 +29,14 @@ export function createDiscussionLayout({getIdentity=()=>null,onClose=()=>{},onCh
   }
   function sync(){
     if(!root)return;const next=!panel||root.closest('.quick-note')?'hidden':root.clientWidth>=680?'split':'stacked';
+    const active=root.ownerDocument.activeElement;
+    const composer=mode==='split'&&next==='stacked'&&panel?.contains(active)?active.closest('.reply-composer'):null;
     if(next!==mode){settle(false);mode=next;}paint();
+    // Chromium keeps focus while moving the composer below the new scroll viewport.
+    if(composer&&root.contains(composer)){
+      const bottom=root.getBoundingClientRect().top+root.clientTop+root.clientHeight;
+      root.scrollTop+=Math.max(0,composer.getBoundingClientRect().bottom-bottom);
+    }
   }
   const listen=(node,name,fn,options)=>{node.addEventListener(name,fn,options);listeners.push(()=>node.removeEventListener(name,fn,options));};
   function detach(){settle(false);observer?.disconnect();for(const remove of listeners)remove();listeners=[];root=notes=panel=divider=win=observer=undefined;}

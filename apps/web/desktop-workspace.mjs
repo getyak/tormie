@@ -42,7 +42,8 @@ export function createDesktopWorkspace(options) {
     const bounds=frame.getBoundingClientRect();
     dialog.style.setProperty('--workspace-start',bounds.left+'px');
     dialog.style.setProperty('--workspace-top',Math.max(0,bounds.top)+'px');
-    dialog.dataset.cardDiscussionLayout=frame.clientWidth>=680?'split':'stacked';
+    const splitWidth=source==='macos'&&options.hostNavigation?800:680;
+    dialog.dataset.cardDiscussionLayout=frame.clientWidth>=splitWidth?'split':'stacked';
   }
   function inspectorLayout(){if(!content)return;const main=content.querySelector('.workspace-conversation-panel');if(main){main.inert=!!inspector&&(narrow.matches||dialog?.classList.contains('card-discussion-pane'));if(main.inert)main.setAttribute('aria-hidden','true');else main.removeAttribute('aria-hidden');}}
   narrow.addEventListener('change',inspectorLayout);
@@ -102,7 +103,7 @@ export function createDesktopWorkspace(options) {
       }else inspectorRoot.append(closeButton);
       inspectorRoot.append(mount);content.append(inspectorRoot);content.dataset.agentInspectorOpen='true';
       inspectorRoot.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();event.stopPropagation();void closeInspector();}});
-      inspector=createAgentWorkspace({root:mount,capabilities:options.capabilities,request,getIdentity,drafts,onOriginal:source=>open('records',{source}),onPreviousConversation:previousConversation,getSelectedAgent:()=>conversation.selectedAgent(),onConversation:async(id,agent)=>{if(conversation.selectedAgent()?.id!==id)await conversation.selectAgent(agent||{id});if(inspectorRoot?.contains(mount))await closeInspector();}});
+      inspector=createAgentWorkspace({root:mount,capabilities:options.capabilities,request,getIdentity,drafts,sharing,onOriginal:source=>open('records',{source}),onPreviousConversation:previousConversation,getSelectedAgent:()=>conversation.selectedAgent(),onConversation:async(id,agent)=>{if(conversation.selectedAgent()?.id!==id)await conversation.selectAgent(agent||{id});if(inspectorRoot?.contains(mount))await closeInspector();}});
     }
     historyAbort?.abort();historyAbort=null;inspectorRoot?.querySelector('[data-agent-history]')?.remove();const settings=inspectorRoot?.querySelector('.agent-workspace');if(settings){settings.hidden=false;settings.inert=false;}
     const opened=inspector;inspectorLayout();inspectorRoot?.querySelector('.agent-inspector-close')?.focus({preventScroll:true});await opened.open({agentID:detail.agentID||conversation.selectedAgent().id,tab:detail.tab,taskSource:detail.taskSource,isCurrent:current});
@@ -112,8 +113,9 @@ export function createDesktopWorkspace(options) {
     return inspector;
     }catch(error){if(!current())return;throw error;}
   }
-  const reminders=createWorkspaceReminders({getIdentity,drafts,scheduleReminder,cancelReminder,onOpenSource:source=>open('records',{source}).catch(showError),onError:error=>options.onError?options.onError(error):showError(error)});
-  void reminders.refresh().catch(error=>options.onError?options.onError(error):showError(error));
+  const ownsReminders=!options.reminders;
+  const reminders=options.reminders||createWorkspaceReminders({getIdentity,drafts,scheduleReminder,cancelReminder,onOpenSource:source=>open('records',{source}).catch(showError),onError:error=>options.onError?options.onError(error):showError(error)});
+  if(ownsReminders)void reminders.refresh().catch(error=>options.onError?options.onError(error):showError(error));
   loadWorkspaceStyles();
   function disposeController(){const previous=controller;controller=null;historyAbort?.abort();historyAbort=null;inspector?.dispose();inspector=null;inspectorRoot=null;if(content)delete content.dataset.agentInspectorOpen;content?.replaceChildren();return previous?.dispose();}
   async function close(){
@@ -203,8 +205,8 @@ export function createDesktopWorkspace(options) {
       dialog.addEventListener('keydown',event=>{if(event.key==='Escape' && !event.isComposing && event.keyCode!==229 && !event.defaultPrevented && !dialog.matches(':modal')){event.preventDefault();void close().catch(()=>{});}});
       monitor=setInterval(()=>{if(owner!==fingerprint(getIdentity()))void close().catch(()=>{});},100);
     }
-    const asking=next==='conversation'&&!!detail.askNotes;
-    const side=next==='conversation' && (!!detail.card||asking);dialog.classList.toggle('card-discussion-pane',side);
+    const asking=next==='conversation'&&!!detail.askNotes, related=next==='related';
+    const side=related || next==='conversation' && (!!detail.card||asking);dialog.classList.toggle('card-discussion-pane',side);
     const available=typeof options.capabilities==='function'?options.capabilities():options.capabilities;
     const workspacePage=next==='conversation' && !side && (source==='web'||options.presentation==='desktop') && available?.conversation_context_management;dialog.classList.toggle('web-conversations-page',!!workspacePage);
     dialog.querySelector('[data-workspace-close]').hidden=!!workspacePage&&options.hostNavigation!==true;
@@ -222,7 +224,7 @@ export function createDesktopWorkspace(options) {
     if(side){back.innerHTML=icon('left',16);back.append(asking?'Back to Notes':'Back to note');}else back.textContent='Close';
     back.setAttribute('aria-label',side?(asking?'Back to Notes':'Back to note'):'Close workspace');
     if(owner!==expected){close();throw new Error('The account changed. Reopen your workspace.');}
-    dialog.setAttribute('aria-busy','true');dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':side?(asking?'Ask AI':'Note discussion'):'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':workspacePage?'Conversations':'Tormie';dialog.querySelector('nav').hidden=options.hostNavigation===true||next==='settings'||side||workspacePage&&innerWidth>=700;
+    dialog.setAttribute('aria-busy','true');dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':related?'Related notes':side?(asking?'Ask AI':'Note discussion'):'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':workspacePage?'Conversations':'Tormie';dialog.querySelector('nav').hidden=options.hostNavigation===true||next==='settings'||side||workspacePage&&innerWidth>=700;
     if(controllerKey!==nextKey){disposeController();controllerKey=nextKey;content.innerHTML='<p role="status">Opening…</p>';}
     dialog.querySelectorAll('[data-workspace-page]').forEach(button=>button.setAttribute('aria-current',button.dataset.workspacePage===next?'page':'false'));
     dialog.querySelector('[data-workspace-signout]').hidden=true;
@@ -230,7 +232,7 @@ export function createDesktopWorkspace(options) {
     options.onViewChange?.({kind:next,mode:side?'card':workspacePage?'page':'overlay'});
       const common={capturePreferences:options.capturePreferences,cardPane:side,composeConversationHeader:options.hostNavigation===true&&!!workspacePage,onBack:options.onNotes?async()=>{const committed=await close();if(committed&&expected===fingerprint(getIdentity()))await options.onNotes();}:close,hasConversationDirectory:options.hasConversationDirectory,embedded:true,deviceSettings,readPastedImage:options.readPastedImage,onDeviceTools:typeof onMoreSettings==='function'?async()=>{const expected=fingerprint(getIdentity());const committed=await close();if(committed&&expected===fingerprint(getIdentity()))await onMoreSettings();}:undefined,onSignOut:typeof onSignOut==='function'?async()=>{const expected=fingerprint(getIdentity());const committed=await close();if(!committed||expected!==fingerprint(getIdentity()))return;try{await onSignOut();}catch(error){await open('settings');showError(error);}}:undefined,request,getIdentity,drafts,sharing,onSaved,onQueued,onChanged:onSaved,openExternal,getLocation,liveCaptions:typeof liveCaptions==='function'?liveCaptions():liveCaptions,source,onClose:close,reminders,onTag:typeof onBrowseTags==='function'?tag=>open('records',{tag}):undefined,
       onOriginal:source=>open('records',{source}).catch(showError),
-      onReference:source=>reference(source,identity),
+      onReference:source=>(options.onReferenceSource||reference)(source,identity),
       onConversation:(agentID,agent)=>open('conversation',{agentID,agentName:agent?.name}).catch(showError),onAgentSpace:openInspector,onPreviousConversation:async agent=>{const conversation=await open('conversation');if(!conversation||conversation!==controller||expected!==fingerprint(getIdentity()))return;const current=generation;const opened=await openInspector({agentID:agent.id});if(opened&&current===generation&&conversation===controller)await previousConversation(agent);},
       onNavigate:(page,detail)=>{
         const next=page==='chat'?'conversation':page;
@@ -244,18 +246,20 @@ export function createDesktopWorkspace(options) {
       else if(next==='conversation'){module=await import('./workspace-conversations.mjs');create=module.createConversationWorkspace;}
       else if(next==='agent'){module=await import('./agent-workspace.mjs');create=module.createAgentWorkspace;}
       else if(next==='records'){module=await import('./account-records.mjs');create=module.createAccountRecords;}
+      else if(next==='related'){module=await import('./related-notes.mjs');create=module.createRelatedNotes;}
       else if(next==='settings'){module=await import('./account-settings.mjs');create=module.createAccountSettings;}
       else if(next==='onboarding'){module=await import('./account-onboarding.mjs');create=module.createAccountOnboarding;}
       else throw new Error('Choose an available workspace.');
       if(token!==generation||owner!==fingerprint(getIdentity()))return;
       const mount=document.createElement('section');content.replaceChildren(mount);
       if(next==='conversation')mount.className='workspace-conversation-panel';
-      controller=create({...common,...(annotationSource?{draftKey:nextKey,annotationSource,heading:'Annotation'}:{}),root:mount,capabilities:typeof options.capabilities==='function'?options.capabilities():options.capabilities,linkProvider,scheduleReminder,cancelReminder});
+      controller=create({...common,...(annotationSource?{draftKey:nextKey,annotationSource,heading:'Annotation'}:{}),root:mount,assetURL:options.assetURL,capabilities:typeof options.capabilities==='function'?options.capabilities():options.capabilities,linkProvider,scheduleReminder,cancelReminder});
     }
     await controller.open(next==='annotation'?{}:detail);
     if(token!==generation||owner!==fingerprint(getIdentity()))return;
     dialog.setAttribute('aria-busy','false');
-    if(side&&[document.body,back].includes(document.activeElement))
+    if(related&&document.activeElement===document.body)back.focus({preventScroll:true});
+    else if(side&&[document.body,back].includes(document.activeElement))
       content.querySelector('.account-conversation-heading .conversation-back')?.focus({preventScroll:true});
     return controller;
     }catch(error){if(token!==generation||expected!==fingerprint(getIdentity()))return;throw error;}
@@ -270,5 +274,5 @@ export function createDesktopWorkspace(options) {
     return destination;
   }
   function showError(error){if(content){let p=content.querySelector(':scope > [data-workspace-error]');if(!p){p=document.createElement('p');p.role='alert';p.dataset.workspaceError='';content.append(p);}p.textContent=error.message;}}
-  return {open,close,reference,retire(){closed=true;generation++;clearInterval(monitor);monitor=null;frameObserver?.disconnect();frameObserver=null;dialog?.close();dialog?.remove();disposeController();dialog=null;content=null;controllerKey=null;owner='';restoreView=null;reminders.dispose();narrow.removeEventListener('change',inspectorLayout);},dispose(){closed=true;narrow.removeEventListener('change',inspectorLayout);reminders.dispose();return close();},async refresh(){await reminders.refresh();return controller?.refresh();}};
+  return {open,close,reference,reminders,retire(){closed=true;generation++;clearInterval(monitor);monitor=null;frameObserver?.disconnect();frameObserver=null;dialog?.close();dialog?.remove();disposeController();dialog=null;content=null;controllerKey=null;owner='';restoreView=null;if(ownsReminders)reminders.dispose();narrow.removeEventListener('change',inspectorLayout);},dispose(){closed=true;narrow.removeEventListener('change',inspectorLayout);if(ownsReminders)reminders.dispose();return close();},async refresh(){if(ownsReminders)await reminders.refresh();return controller?.refresh();}};
 }

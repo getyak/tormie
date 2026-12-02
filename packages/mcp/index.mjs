@@ -64,6 +64,24 @@ export async function createTormieMcp({ client = new TormieClient(), requestedSc
       return { ...action, available, ...(available === false ? { unavailable_reason: 'service_capability_unavailable' } : available === null ? { unavailable_reason: 'service_capability_unknown' } : {}) };
     }) };
   });
+  if (capabilities.agent_markdown_workspace === true) {
+    const workspaceAgent = z.union([z.literal('tormie'), z.string().uuid()]).default('tormie');
+    const workspaceRevision = z.number().int().nonnegative();
+    const fileHash = z.string().regex(/^[0-9a-f]{64}$/);
+    const workspacePath = z.string().min(1).max(240);
+    tool('tormie_agent_workspace_context', 'agent-workspace:read', 'Read the authorized Agent workspace context at the start of each turn. Use the instruction and quoted-data sections separately.', { agent_id: workspaceAgent },
+      ({ agent_id }) => client.agentWorkspaceContext(agent_id), true, 'agent_markdown_workspace');
+    tool('tormie_agent_workspace_files', 'agent-workspace:read', 'List approved paths or read one authorized file chunk. For later pages reuse the returned revision and file hash.',
+      { agent_id: workspaceAgent, path: workspacePath.optional(), query: z.string().min(1).max(240).optional(), revision: workspaceRevision.optional(), hash: fileHash.optional(), offset: workspaceRevision.optional() },
+      ({ agent_id, ...input }) => client.agentWorkspaceFiles(agent_id, input), true, 'agent_markdown_workspace');
+    tool('tormie_agent_workspace_propose', 'agent-workspace:propose', 'Request owner review of exact file changes. This operation cannot commit, grant access, enable a task or publish content.', {
+      agent_id: workspaceAgent, idempotency_key: key, base_revision: workspaceRevision, rationale: z.string().min(1).max(2000),
+      changes: z.array(z.object({ op: z.enum(['create', 'replace', 'delete']), path: workspacePath, content: z.string().max(65536).optional(), base_hash: fileHash.optional() })).min(1).max(32),
+      sources: z.array(z.object({ record_id: id, version: z.number().int().positive(), coordinate, source_hash: fileHash.optional() })).max(4).optional()
+    }, ({ agent_id, idempotency_key, ...input }) => client.proposeWorkspaceChange(agent_id, input, idempotency_key), false, 'agent_markdown_workspace');
+    tool('tormie_agent_workspace_proposals', 'agent-workspace:propose', 'Read the review status of proposals submitted by this recipient.',
+      { agent_id: workspaceAgent }, ({ agent_id }) => client.agentWorkspaceProposals(agent_id), true, 'agent_markdown_workspace');
+  }
   tool('tormie_notes_list', 'records:read', 'List at most 20 original-record previews (240 Unicode code points), bounded metadata and actual API cursor. Pages shrink for the 32 KiB budget. No raw HTML is returned; use note chunks for full text.', page, args => adaptivePage(query => client.notes(query), notesPage, args, 20));
   if (capabilities.shared_library === true) {
     for (const definition of libraryToolDefinitions) {

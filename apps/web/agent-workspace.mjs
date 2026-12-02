@@ -1,5 +1,6 @@
 import {agentPortrait} from './agent-identity.mjs';
 import {createCapabilitySettings} from './capability-settings.mjs';
+import {createAgentMarkdownPanel} from './agent-markdown-panel.mjs';
 // Shared account configuration. Local execution remains on its registered host.
 const copy = value => structuredClone(value);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -10,7 +11,7 @@ function safeLink(value) {
  try { const url=new URL(value);const forbidden=/^(token|access_token|api_key|secret|password|authorization)$/i;
  return url.protocol==='https:'&&!url.username&&!url.password&&url.href.length<=2000&&![...url.searchParams.keys(),...new URLSearchParams(url.hash.slice(1).replaceAll('?','&')).keys()].some(key=>forbidden.test(key)); } catch{return false;}
 }
-export function createAgentWorkspace({root,request,getIdentity,drafts,onConversation=()=>{},getSelectedAgent=()=>null,onPreviousConversation=()=>{},capabilities={},onOriginal=()=>{},openExternal=url=>window.open(url,'_blank','noopener,noreferrer')}) {
+export function createAgentWorkspace({root,request,getIdentity,drafts,sharing,onConversation=()=>{},getSelectedAgent=()=>null,onPreviousConversation=()=>{},capabilities={},onOriginal=()=>{},openExternal=url=>window.open(url,'_blank','noopener,noreferrer')}) {
  let disposed=false,revision=0,owner='',agentID='tormie',tab='overview',baseline=null,document=null,incoming=null,runtime=null,agents=[],tasks=[],taskDraft=null,taskIncoming=null,history=[],spaceHistory=null,connections=[],presets=[],message='',busy=false,keys={},writeQueue=Promise.resolve(),readRevision=0;
  let rosterRead=0,rosterError=false,spaceError=false,taskRead=0,taskStatus='idle',pendingTaskSource=null,draftReadError='';
  let pendingUpdate=null,cardGrant=null,cardDefinitions=[],policyDraft=null,policyConflict=false;
@@ -28,6 +29,9 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,onConversa
    <option value="exact" ${taskDraft.source_mode!=='watch'?'selected':''}>On schedule with these exact versions</option></select></label></fieldset>`;
  }
  const unifiedSettings=createCapabilitySettings({request,getIdentity,openExternal});
+ const markdownPanel=createAgentMarkdownPanel({request,onExport:sharing?.exportFile,onOriginal,isCurrent:id=>agentID===id&&valid(),
+  macSeed:()=>document&&(remote()||selected()?.location==='mac')?{prompt:document.prompt,soul:document.soul}:null,
+  availableRunners:()=>agents.filter(agent=>agent.location!=='mac')});
  const capability=name=>(typeof capabilities==='function'?capabilities():capabilities)?.[name];
  const remote=()=>runtime?.location==='mac';
  const selected=()=>agents.find(a=>a.id===agentID);
@@ -109,9 +113,12 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,onConversa
   root.classList.add('agent-workspace');
   const statusText=pendingMessage()||message;
   const tabs=remote()?[['overview','Overview'],['tools','Tools'],['activity','Activity']]:[['overview','Overview'],['tools','Tools'],['tasks','Tasks'],['connections','Connections'],['activity','Activity']];
-  const content=document?comparison()+(tab==='overview'?overview():tab==='tools'?noteToolsView():remote()?`<h2>Mac activity</h2><p>${esc(pendingMessage()||'No pending settings change.')}</p><p>Confirmed version ${baseline.version}</p>`:tab==='tasks'?tasksView():tab==='connections'?connectionsView():`<h2>Space history</h2><p>Current saved version ${baseline.version}. Earlier versions are read-only.</p><form data-version>${field('Space version','version',baseline.version,{type:'number',extra:`min="0" max="${baseline.version}" required`})}<button>Inspect space version</button></form>${spaceHistory?`<pre>${esc(JSON.stringify(spaceHistory,null,2))}</pre>`:''}`):spaceError?'':'<p>Loading Agent space…</p>';
+  if(capability('agent_markdown_workspace'))tabs.splice(1,0,['workspace','Workspace']);
+  const content=tab==='workspace'&&capability('agent_markdown_workspace')?'<div data-markdown-workspace></div>':document?comparison()+(tab==='overview'?overview():tab==='tools'?noteToolsView():remote()?`<h2>Mac activity</h2><p>${esc(pendingMessage()||'No pending settings change.')}</p><p>Confirmed version ${baseline.version}</p>`:tab==='tasks'?tasksView():tab==='connections'?connectionsView():`<h2>Space history</h2><p>Current saved version ${baseline.version}. Earlier versions are read-only.</p><form data-version>${field('Space version','version',baseline.version,{type:'number',extra:`min="0" max="${baseline.version}" required`})}<button>Inspect space version</button></form>${spaceHistory?`<pre>${esc(JSON.stringify(spaceHistory,null,2))}</pre>`:''}`):spaceError?'':'<p>Loading Agent space…</p>';
   root.innerHTML=`<header><h1>Agent space</h1><div class="aw-roster" role="group" aria-label="Agents" hidden></div><div class="aw-actions aw-header-actions"><button type="button" data-chat></button><button type="button" data-previous-conversation>Previous conversation</button><button type="button" data-refresh aria-label="Refresh space">Refresh</button></div>${!remote()?`<details><summary>Create shared Agent</summary><form data-create-agent>${field('New Agent name','name','',{extra:'required maxlength="120"'})}<button>Create Agent</button></form></details>`:''}<nav aria-label="Agent space sections">${tabs.map(([id,label])=>`<button type="button" data-tab="${id}" aria-pressed="${tab===id}">${label}</button>`).join('')}</nav></header><p role="status" aria-live="polite" data-space-status>${esc(statusText)}</p><div class="aw-content">${content}</div>`;
   wire();
+  const workspaceMount=root.querySelector('[data-markdown-workspace]');
+  if(workspaceMount)markdownPanel.mount(workspaceMount,agentID);else markdownPanel.unmount();
   renderRoster();
   root.querySelector('.aw-roster').scrollLeft=scroll;
   if(inputFocus){
@@ -139,7 +146,7 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,onConversa
  async function connect(payload){const token=revision;try{const result=await mutation(path()+'/connections','POST',payload,{durable:false});if(!valid(token))return;await loadConnections();if(valid(token))authorization(result.authorization_url);}finally{payload=null;}}
  function wire(){
   bind('[data-tab]','click',async(_,node)=>{if(capability('unified_capabilities')&&['tools','connections'].includes(node.dataset.tab)){await persist();await unifiedSettings.open({agentId:agentID});return;}tab=node.dataset.tab;render();await loadSection();});
-  bind('[data-refresh]','click',()=>refresh());
+  bind('[data-refresh]','click',()=>tab==='workspace'?markdownPanel.refresh():refresh());
   bind('[data-retry-tasks]','click',()=>loadTasks());
   bind('[data-previous-conversation]','click',()=>onPreviousConversation(copy(selected()||{id:agentID,name:document?.profile.name||'Agent'})));
   bind('[data-chat]','click',()=>{
@@ -266,6 +273,7 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,onConversa
   await writeQueue.catch(()=>{});
   if(disposed||options.isCurrent?.()===false)return;
   revision++;
+  markdownPanel.reset();
   const nextOwner=stamp(getIdentity());
   if(owner!==nextOwner)agents=[];
   owner=nextOwner;
@@ -298,5 +306,5 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,onConversa
  const poll=setInterval(()=>{
   if(!disposed&&valid()&&['queued','applying','uncertain'].includes(pendingUpdate?.status)&&!busy&&root.isConnected&&root.getClientRects().length)void refresh({poll:true});
  },1500);
- return {open,refresh,async prepareClose(){await writeQueue;},dispose(){unifiedSettings.dispose();clearInterval(poll);disposed=true;revision++;root.replaceChildren();document=null;baseline=null;taskDraft=null;keys={};volatileKeys.clear();}};
+ return {open,refresh,async prepareClose(){await writeQueue;},dispose(){unifiedSettings.dispose();markdownPanel.reset();clearInterval(poll);disposed=true;revision++;root.replaceChildren();document=null;baseline=null;taskDraft=null;keys={};volatileKeys.clear();}};
 }

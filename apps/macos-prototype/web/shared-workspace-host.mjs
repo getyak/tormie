@@ -54,7 +54,17 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
   const liveCaptions=createLiveCaptionBridge({connect:createCaptionTransport({getIdentity,path:'/api/live-captions'})});
   const availableCaptions=()=>getState()?.account?.configuration?.voice?.live_captions===true?{...liveCaptions,enabled:true}:null;
   const deviceSettings=createMacDeviceSettings({getState,getIdentity,request:createMacDeviceRequest({getIdentity}),onState:onDeviceState,onReview:async(result,identity)=>{await desktop.close();if(stamp(identity)===stamp(getIdentity()))onDeviceReview(result);}});
-  const desktop=createDesktopWorkspace({hostNavigation:true,hasConversationDirectory,getCardMount,request,getIdentity,drafts,sharing,deviceSettings,readPastedImage,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError,linkProvider,source:'macos',openExternal:external,
+  const assetURL = (asset, record) => {
+    const identity = getIdentity();
+    const query = new URLSearchParams({ workspace: identity?.workspaceKey || '', epoch: identity?.generation ?? '' });
+    if (record?.id && !record.pendingSync && record.syncState !== 'pending'
+      && Number.isSafeInteger(record.version) && record.version > 0) {
+      query.set('record', record.id);
+      if (getState()?.account?.capabilities?.exact_record_versions === true) query.set('version', record.version);
+    }
+    return '/api/account/assets/' + encodeURIComponent(asset.id) + '?' + query;
+  };
+  const desktop=createDesktopWorkspace({hostNavigation:true,hasConversationDirectory,getCardMount,request,assetURL,getIdentity,drafts,sharing,deviceSettings,readPastedImage,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError,linkProvider,source:'macos',openExternal:external,
     getLocation:nativeRequest?async()=>{const result=await checkedNative('location',{});if(!Number.isFinite(result?.latitude)||!Number.isFinite(result?.longitude))throw new Error('Location could not be read. Your draft is kept.');return result;}:undefined,
     scheduleReminder:nativeRequest?payload=>checkedNative('scheduleReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id,recordID:payload.source.record_id,version:payload.source.version,at:payload.at,sound:payload.sound===true,requestPermission:payload.requestPermission===true}):undefined,
     cancelReminder:nativeRequest?payload=>checkedNative('cancelReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id}):undefined,
@@ -84,7 +94,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
       initialPins:Object.fromEntries((getState()?.records||[]).filter(record=>record.pinned).map(record=>[record.id,true])),
       shareNote:sharing.shareNote,shareMessages:sharing.shareMessages,copyText:text=>navigator.clipboard.writeText(text),exportFile:sharing.exportFile,openExternal:external,linkProvider,deviceSettings,
       onSaved:()=>onSaved(),
-      assetURL:asset=>'/api/account/assets/'+encodeURIComponent(asset.id)+'?workspace='+encodeURIComponent(getIdentity()?.workspaceKey||'')+'&epoch='+getIdentity()?.generation,
+      assetURL,
       recordURL:record=>{const origin=getIdentity()?.origin,url=new URL('/',origin);url.searchParams.set('record',record.id);url.searchParams.set('version',String(record.version));return url.href;},
       liveCaptions:()=>availableCaptions(),platformActions:nativeRequest?{
         openRecordWindow:(record,floating)=>checkedNative('openRecordWindow',{recordID:record.id,version:record.version,floating}),

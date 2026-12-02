@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
-import {Fault,fail,validateID} from './store.mjs';
+import {Fault,fail,sha,validateID} from './store.mjs';
+import {parseWorkspaceHeartbeat} from './agent-workspace.mjs';
 
 const days={Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6,Sun:7};
 function formatter(timezone) {
@@ -41,10 +42,14 @@ export class AgentTaskService {
       .map(row=>({slot:row.slot,created_at:row.created_at,run:this.runs.get(user,row.run_id)}));
   }
   save(user,input,key,at=new Date().toISOString()) {
-    return this.store.receipt(user,'agent-tasks:save',key,input,()=>{
+    return this.store.receipt(user,'agent-tasks:save',key,input,()=>this.saveTask(user,input,at));
+  }
+  saveTask(user,input,at,heartbeat=null) {
       const id=validateID(input.id||randomUUID());
       const existing=this.store.db.prepare('SELECT * FROM agent_tasks WHERE id=?').get(id);
       if(existing&&existing.user_id!==user) fail(404,'not_found','Task not found.');
+      if(existing&&JSON.parse(existing.body).workspace_heartbeat&&!heartbeat)
+        fail(409,'workspace_heartbeat_managed','Review this definition in the Agent workspace.');
       if(existing&&input.expected_version!==existing.version) fail(409,'version_conflict','This task has a newer version. Reload it before saving.');
       if(!existing&&this.store.db.prepare('SELECT count(*) n FROM agent_tasks WHERE user_id=?').get(user).n>=20) fail(400,'task_limit','Keep at most 20 scheduled tasks.');
       this.runs.agents.resolve(user,input.agent_id||'tormie');
@@ -55,7 +60,7 @@ export class AgentTaskService {
       const weekdays=input.weekdays;
       if(!Number.isInteger(input.hour)||input.hour<0||input.hour>23||!Number.isInteger(input.minute)||input.minute<0||input.minute>59||!Array.isArray(weekdays)||!weekdays.length||weekdays.length>7||weekdays.some(x=>!Number.isInteger(x)||x<1||x>7)) fail(400,'invalid_schedule','Choose a time and at least one weekday.');
       // Creation is always paused. Enable is a separate intentional edit.
-      const enabled=!!existing&&input.enabled===true;
+      const enabled=(!!existing||!!heartbeat)&&input.enabled===true;
       const prior=existing?JSON.parse(existing.body):null;
       let sources=prior?.sources;
       const selected=Object.hasOwn(input,'sources')?input.sources:enabled?sources:undefined;
@@ -77,25 +82,88 @@ export class AgentTaskService {
         fail(400,'invalid_scheduled_sources','A note watch needs at least one selected note version.');
       const sameWatch=prior?.source_mode==='watch' && sourceKeys(prior.sources)===sourceKeys(sources);
       const watchID=sourceMode==='watch' ? (sameWatch && prior.watch_id || randomUUID()) : null;
-      const task={...(sources?.length?{sources}:{}),...(watchID?{source_mode:sourceMode,watch_id:watchID}:{}),
+      if(Object.hasOwn(input,'workspace_enabled')&&typeof input.workspace_enabled!=='boolean')
+        fail(400,'invalid_workspace_task','Choose whether this task uses the Agent workspace.');
+      const workspaceEnabled=input.workspace_enabled??prior?.workspace_enabled;
+      const task={...(sources?.length?{sources}:{}),...(watchID?{source_mode:sourceMode,watch_id:watchID}:{}),...(heartbeat?{workspace_heartbeat:heartbeat}:{}),
+        ...(workspaceEnabled!==undefined?{workspace_enabled:workspaceEnabled}:{}),
         id,agent_id:input.agent_id||'tormie',title,prompt:input.prompt,timezone:input.timezone,
         hour:input.hour,minute:input.minute,weekdays:[...new Set(weekdays)].sort(),created_at:prior?.created_at??at};
-      const next=enabled?nextOccurrence(task,at,existing.last_slot):null;
+      const next=enabled?nextOccurrence(task,at,existing?.last_slot):null;
       this.store.db.prepare('INSERT INTO agent_tasks VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,version=excluded.version,enabled=excluded.enabled,next_run_at=excluded.next_run_at,updated_at=excluded.updated_at').run(id,user,JSON.stringify(task),(existing?.version||0)+1,enabled?1:0,next?.at||null,existing?.last_slot||null,at);
       return this.get(user,id);
-    });
   }
   remove(user,id,key) {
     return this.store.receipt(user,'agent-tasks:remove:'+id,key,{id},()=>{
       this.get(user,id);
       // Keep past occurrence records for inspection, stop future dispatch.
       const task=this.get(user,id);
+      if(task.workspace_heartbeat)fail(409,'workspace_heartbeat_managed','Remove this definition from the Agent workspace.');
       this.store.db.prepare('UPDATE agent_tasks SET enabled=0,next_run_at=NULL,body=? WHERE id=? AND user_id=?').run(JSON.stringify({...task,archived:true}),id,user);
       return {ok:true};
     });
   }
+  workspaceBindings(user,agent) {
+    return this.store.db.prepare(`SELECT id,body,version,enabled FROM agent_tasks WHERE user_id=?
+      AND json_extract(body,'$.workspace_heartbeat.owner_agent')=? ORDER BY rowid DESC`).all(user,agent)
+      .map(row=>({...row,task:JSON.parse(row.body)}));
+  }
+  workspaceHeartbeat(user,agent,workspace) {
+    const head = workspace.snapshot(user,agent);
+    const file = head.files.find(file=>file.path==='HEARTBEAT.md');
+    const definitions = parseWorkspaceHeartbeat(file?.content || '');
+    const bindings = this.workspaceBindings(user,agent);
+    return definitions.map(definition=>{
+      const binding = bindings.find(({task})=>task.workspace_heartbeat.key===definition.key&&!task.archived);
+      return {...definition, workspace_revision:head.revision, file_revision:file?.revision??null,
+        task_id:binding?.id??null, enabled:!!binding?.enabled&&binding.task.workspace_heartbeat.definition_hash===sha(JSON.stringify(definition)),
+        runner_agent_id:binding?.task.agent_id??null};
+    });
+  }
+  setWorkspaceHeartbeat(user,agent,taskKey,input,key,workspace) {
+    return this.store.receipt(user,'workspace-heartbeat:'+agent+':'+taskKey,key,input,()=>{
+      if(typeof input.enabled!=='boolean'||!Number.isSafeInteger(input.expected_revision))
+        fail(400,'invalid_workspace_heartbeat','Review the workspace revision and choose whether to enable this task.');
+      const head=workspace.snapshot(user,agent);
+      if(head.revision!==input.expected_revision)
+        fail(409,'workspace_revision_conflict','The workspace changed. Review the task before updating it.');
+      const file=head.files.find(file=>file.path==='HEARTBEAT.md');
+      const definition=parseWorkspaceHeartbeat(file?.content||'').find(value=>value.key===taskKey);
+      if(!definition)fail(404,'not_found','This heartbeat definition is unavailable.');
+      const prior=this.workspaceBindings(user,agent).find(({task})=>task.workspace_heartbeat.key===taskKey&&!task.archived);
+      const owner=this.runs.agents.resolve(user,agent);
+      if(!input.enabled){
+        if(prior)this.pauseWorkspaceBinding(user,prior);
+        return this.workspaceHeartbeat(user,agent,workspace);
+      }
+      const runner=input.runner_agent_id??prior?.task.agent_id??(owner.location==='mac'?null:agent);
+      if(!runner||this.runs.agents.resolve(user,runner).location==='mac')
+        fail(400,'workspace_heartbeat_runner','Choose a service-hosted Agent to run this task.');
+      const sameRunner=prior?.task.agent_id===runner;
+      if(prior&&!sameRunner)this.pauseWorkspaceBinding(user,prior,true);
+      const {key: definitionKey,...task}=definition;
+      this.saveTask(user,{...task,...(sameRunner?{id:prior.id,expected_version:prior.version}:{}),agent_id:runner,enabled:true},
+        new Date().toISOString(),{owner_agent:agent,key:definitionKey,definition_hash:sha(JSON.stringify(definition)),file_revision:file.revision});
+      return this.workspaceHeartbeat(user,agent,workspace);
+    });
+  }
+  pauseWorkspaceBinding(user,binding,archive=false) {
+    const task=archive?{...binding.task,archived:true}:binding.task;
+    this.store.db.prepare(`UPDATE agent_tasks SET enabled=0,next_run_at=NULL,version=version+1,body=?,updated_at=?
+      WHERE user_id=? AND id=?`).run(JSON.stringify(task),new Date().toISOString(),user,binding.id);
+  }
+  reconcileWorkspaceHeartbeat(user,agent,file) {
+    const definitions=new Map(parseWorkspaceHeartbeat(file?.content||'').map(task=>[task.key,sha(JSON.stringify(task))]));
+    for(const binding of this.workspaceBindings(user,agent)){
+      if(binding.task.archived)continue;
+      const heartbeat=binding.task.workspace_heartbeat;
+      const hash=definitions.get(heartbeat.key);
+      if(!hash||binding.enabled&&hash!==heartbeat.definition_hash)this.pauseWorkspaceBinding(user,binding,!hash);
+    }
+  }
   insertRun(user,task,slot,at,{version=task.version,automatic=false}={}) {
-    if(task.archived)fail(409,'scheduled_task_changed','This scheduled task was archived.');
+    if(task.archived || task.workspace_heartbeat && !task.enabled && !automatic)
+      fail(409,'scheduled_task_changed','This scheduled task was paused or archived.');
     let sources=task.sources||[];
     if(sources.length){
       try{
@@ -118,8 +186,11 @@ export class AgentTaskService {
         fail(409,'scheduled_source_unavailable','A scheduled source is unavailable. Review its selected versions.');
       }
     }
+    const agent=task.agent_id||'tormie';
+    const includeWorkspace=!!(task.workspace_heartbeat || (task.workspace_enabled??this.runs.workspace?.configured?.(user,agent)));
     const run=this.runs.insert(user,{kind:'scheduled',task_id:task.id,task_title:task.title,task_prompt:task.prompt,
-      task_version:version,task_watch_id:task.watch_id,task_automatic:automatic,sources,agent_id:task.agent_id||'tormie',include_space:true,space_sources_authorized:!sources.length});
+      task_version:version,task_watch_id:task.watch_id,task_automatic:automatic,sources,agent_id:agent,include_space:true,include_workspace:includeWorkspace,
+      task_workspace_proposals:task.workspace_heartbeat?.owner_agent,space_sources_authorized:!sources.length});
     this.store.db.prepare('INSERT INTO agent_task_occurrences VALUES(?,?,?,?,?)').run(task.id,user,slot,run.id,at);
     return run;
   }

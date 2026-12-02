@@ -12,6 +12,33 @@ function fixture(t){
  const user=store.createUser('grounding@synthetic.invalid','synthetic-password').id,agents=new AgentModule(store),cardTools=new CardToolRoutes({store,agents});
  t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});return {store,user,agents,cardTools};
 }
+test('filtered Notes analysis restricts listing, stats and exact reads to the current search',async t=>{
+ const {store,user,cardTools}=fixture(t);
+ const insert=(text,tag,captured_at,id)=>store.createRecord(user,{text,tags:[tag],captured_at,...(id?{id}:{})},text);
+ const first=insert('Synthetic coastal plan','#Trips/Coast','2026-10-30T12:00:00Z');
+ const second=insert('Synthetic coastal revision','#Trips/Coast/Walk','2026-10-30T10:00:00Z','BBBBBBBB-0000-4000-8000-000000000000');
+ const tie=insert('Synthetic coastal survey','#Trips/Coast','2026-10-30T10:00:00Z','aaaaaaaa-0000-4000-8000-000000000000');
+ const outside=[insert('Synthetic coastal note with other tag','#Work','2026-10-30T09:00:00Z'),
+  insert('Synthetic prior coastal note','#Trips/Coast','2026-10-29T12:00:00Z'),
+  insert('Synthetic mountain note','#Trips/Coast','2026-10-30T09:00:00Z')];
+ const noteResearchScope={q:'coastal',tag:'#Trips/Coast',captured_from:'2026-10-30T00:00:00.000Z',
+  captured_before:'2026-10-31T00:00:00.000Z',sort:'oldest'};
+ const frozen=cardTools.save(user,'tormie',{expected_generation:0,enabled:true,
+  tools:['tormie_notes_list','tormie_notes_search','tormie_notes_read','tormie_notes_stats'],scope:{kind:'library'}},'grant');
+ const invoke=(name,args,excludedSources)=>cardTools.invokeTool({user,name,arguments:args,frozen,noteResearchScope,excludedSources});
+ const ordinary=store.listRecords(user,{...noteResearchScope,match:'keywords'}).records.map(note=>note.id);
+ assert.deepEqual(ordinary,[second.id,tie.id,first.id]);
+ const listed=await invoke('tormie_notes_list',{limit:5});
+ assert.deepEqual(listed.items.map(item=>item.ref.record_id),ordinary);
+ const narrower=await invoke('tormie_notes_list',{limit:5},[{record_id:second.id,version:1}]);
+ assert.deepEqual(narrower.items.map(item=>item.ref.record_id),[tie.id,first.id]);
+ const search=await invoke('tormie_notes_search',{query:'coastal',limit:5});
+ assert.deepEqual(new Set(search.items.map(item=>item.ref.record_id)),new Set(ordinary));
+ assert.equal((await invoke('tormie_notes_stats',{})).count,ordinary.length);
+ const exact=await invoke('tormie_notes_read',{record_id:first.id,version:1});
+ assert.match(JSON.stringify(exact),/Synthetic coastal plan/);
+ for(const note of outside)await assert.rejects(invoke('tormie_notes_read',{record_id:note.id,version:1}),error=>error.code==='card_out_of_scope');
+});
 test('a shared answer without note evidence cannot release an unsupported personal-history claim',t=>{
  const f=fixture(t),input={note_grounding:true,agent_id:'tormie',sources:[]};
  const answer=prepareGroundedReply({...f,input,text:'You always work best late at night.'});
@@ -55,6 +82,53 @@ test('tool evidence keeps only admitted excerpts and revoked permissions withhol
  f.cardTools.save(f.user,'tormie',{expected_generation:1,enabled:false,tools:[],scope:{kind:'selected',refs}},'revoke');
  assert.throws(()=>prepareGroundedReply({...f,input,text:'A stale answer.'}),e=>e.code==='tool_permission_changed'||e.code==='card_tool_denied');
 });
+test('grounded note reads retain the exact repeated passage coordinate within the citation byte budget',async t=>{
+ const f=fixture(t),passage='段🧪'.repeat(500),lead=passage+'\n间隔\n';
+ const note=f.store.createRecord(f.user,{text:lead+passage+'\n未读',captured_at:'2026-09-02T00:00:00Z'},'note');
+ const refs=[{record_id:note.id,version:1}];
+ const grant=f.cardTools.save(f.user,'tormie',{expected_generation:0,enabled:true,tools:['tormie_notes_read'],scope:{kind:'selected',refs}},'grant');
+ const args={...refs[0],offset:[...lead].length,length:[...passage].length};
+ const result=await f.cardTools.invokeTool({user:f.user,agent:'tormie',name:'tormie_notes_read',arguments:args,frozen:grant});
+ const request={connection_id:CARD_CONNECTION_ID,tool:'tormie_notes_read',status:'complete',arguments:args,result};
+ const sources=f.store.validateSources(f.user,refs);
+ const input={note_grounding:true,note_research:true,agent_id:'tormie',sources,card_tool_grant:grant,tool_state:{requests:[request]}};
+ f.store.updateRecord(f.user,note.id,{expected_version:1,text:'这里是更新后的不同内容。'},'edit');
+ const [source]=prepareGroundedReply({...f,input,text:'Inspect the evidence.'}).sources;
+ assert.equal(source.captured_at,note.captured_at);
+ assert.equal(source.version,1);
+ assert.equal(source.range_codepoints[0],args.offset);
+ assert.equal(source.range_codepoints[1],args.offset+[...source.quote].length);
+ assert.equal(source.quote,[...(lead+passage)].slice(...source.range_codepoints).join(''));
+ assert.ok(Buffer.byteLength(source.quote)<=2000);
+ assert.ok(source.quote.length<passage.length);
+ request.result={...result,range_codepoints:result.range_codepoints.map(offset=>offset+1)};
+ assert.throws(()=>prepareGroundedReply({...f,input,text:'A mismatched location.'}),{code:'invalid_source_range'});
+});
+test('metadata-only and pending batch references do not ground a Notes answer',async t=>{
+ const f=fixture(t);
+ const records=['九月审批原文。','十月付款决定。还需留存原始说明。','另一个从未读取的版本。'].map((text,index)=>f.store.createRecord(f.user,{text},'read-'+index));
+ const refs=records.map(record=>({record_id:record.id,version:1}));
+ const grant=f.cardTools.save(f.user,'tormie',{expected_generation:0,enabled:true,tools:['tormie_notes_read'],scope:{kind:'selected',refs}},'grant');
+ const invoke=async (args,resultBudget)=>({connection_id:CARD_CONNECTION_ID,tool:'tormie_notes_read',status:'complete',arguments:args,
+  result:await f.cardTools.invokeTool({user:f.user,agent:'tormie',name:'tormie_notes_read',arguments:args,frozen:grant,resultBudget})});
+ const respond=(request,text)=>prepareGroundedReply({...f,input:{note_grounding:true,note_research:true,sources:[],agent_id:'tormie',
+  card_tool_grant:grant,tool_state:{requests:[request]}},text});
+ const invented='合成断言：九月已经废除审批。';
+ const metadata=await invoke({...refs[0],metadata_only:true});
+ assert.equal(Object.hasOwn(metadata.result,'text'),false);
+ const empty=respond(metadata,invented);
+ assert.equal(empty.receipt.state,'empty');
+ assert.notEqual(empty.text,invented);
+ assert.deepEqual(empty.sources,[]);
+
+ const read=await invoke({requests:[{...refs[0],metadata_only:true},{...refs[1],length:7}]});
+ read.result.next_requests.push({...refs[2],offset:0,length:7});
+ const answer=respond(read,'十月付款决定。');
+ assert.equal(answer.receipt.state,'verified_sources');
+ assert.deepEqual(answer.sources.map(source=>source.record_id),[records[1].id]);
+ assert.equal(answer.sources[0].quote,'十月付款决定。');
+ assert.deepEqual(answer.sources[0].range_codepoints,[0,7]);
+});
 test('an empty successful search has an explicit empty-evidence response rather than invented history',t=>{
  const f=fixture(t),grant=f.cardTools.save(f.user,'tormie',{expected_generation:0,enabled:true,tools:['tormie_notes_search'],scope:{kind:'library'}},'grant');
  const input={note_grounding:true,agent_id:'tormie',sources:[],card_tool_grant:grant,tool_state:{requests:[{connection_id:CARD_CONNECTION_ID,tool:'tormie_notes_search',status:'complete',arguments:{query:'Synthetic absent term'},result:{items:[],next_cursor:null}}]}};
@@ -93,4 +167,42 @@ test('metadata-only conversation retrieval cannot claim the external-operation g
  const f=fixture(t),request={id:'history-request',call_id:'history-call',connection_id:'tormie_conversations',tool:'tormie_conversations_list',status:'complete',result:{conversations:[]}};
  const answer=prepareGroundedReply({...f,input:{note_grounding:true,tools_authorized:true,sources:[],tool_state:{requests:[request]}},text:'An unsupported personal-history conclusion.'});
  assert.notEqual(answer.receipt.response_basis,'tool_outcome');assert.equal(answer.text.includes('unsupported personal-history'),false);
+});
+
+test('PRODUCT-20 an exhaustive empty Notes result preserves an independent confirmed tool receipt',async t=>{
+ const f=fixture(t);
+ const frozen=f.cardTools.save(f.user,'tormie',{expected_generation:0,enabled:true,
+  tools:['tormie_notes_search'],scope:{kind:'library'}},'empty-notes-grant');
+ const arguments_={query:'Synthetic absent subject'};
+ const result=await f.cardTools.invokeTool({user:f.user,name:'tormie_notes_search',arguments:arguments_,frozen});
+ assert.equal(result.coverage.matched_revisions,0);
+ assert.equal(result.coverage.exhaustive,true);
+ const requests=[{id:'notes-request',call_id:'notes-call',connection_id:CARD_CONNECTION_ID,tool:'tormie_notes_search',
+  status:'complete',arguments:arguments_,result},{id:'approved-counter',call_id:'counter-call',
+  connection_id:'synthetic-counter',tool:'counter_add',status:'complete',result:{total:7}}];
+ const text='The reviewed synthetic counter update completed at 7.';
+ const answer=prepareGroundedReply({...f,input:{note_grounding:true,tools_authorized:true,agent_id:'tormie',
+  sources:[],card_tool_grant:frozen,tool_state:{requests}},text});
+ assert.equal(answer.text,text);
+ assert.equal(answer.receipt.response_basis,'tool_outcome');
+ assert.equal(answer.receipt.tool_outcomes[0].request_id,'approved-counter');
+ const url='https://example.org/public';
+ requests.push({id:'approved-web',call_id:'related-web',connection_id:'tormie-web',tool:'web_search',status:'complete',
+  result:{kind:'web_search',external_data:true,sources:[{url,title:'Synthetic source',summary:'A verified public excerpt.'}]}});
+ const mixed=prepareGroundedReply({...f,input:{note_grounding:true,tools_authorized:true,agent_id:'tormie',
+  sources:[],card_tool_grant:frozen,tool_state:{requests}},text:'Synthetic unverified personal assertion.'});
+ assert.equal(mixed.receipt.response_basis,'public_web');
+ assert.deepEqual(mixed.receipt.public_sources,[url]);
+ assert.equal(mixed.receipt.tool_outcomes[0].request_id,'approved-counter');
+ assert.match(mixed.text,/Additional operations completed/);
+ assert.doesNotMatch(mixed.text,/unverified personal assertion/);
+ for(const webOutcome of [{status:'complete',result:{kind:'web_search',external_data:true,sources:[]}},{status:'denied'},{status:'failed'}]){
+  Object.assign(requests.at(-1),{result:undefined},webOutcome);
+  const empty=prepareGroundedReply({...f,input:{note_grounding:true,tools_authorized:true,agent_id:'tormie',
+   sources:[],card_tool_grant:frozen,tool_state:{requests}},text:'Synthetic unverified personal assertion.'});
+  assert.equal(empty.receipt.response_basis,'empty_notes');
+  assert.equal(empty.receipt.tool_outcomes[0].request_id,'approved-counter');
+  assert.match(empty.text,/no matching personal notes/);
+  assert.doesNotMatch(empty.text,/unverified personal assertion/);
+ }
 });

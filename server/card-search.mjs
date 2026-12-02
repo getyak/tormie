@@ -38,6 +38,16 @@ export function prepareCardQuery(query, mode = 'auto') {
     : [term]))];
   return { literal, terms: segmented.length ? segmented : literal, fuzzy: ['auto', 'fuzzy'].includes(mode), segmented: ['auto', 'fuzzy'].includes(mode), query: foldCardText(query).trim() };
 }
+export function partialCardQueryTerms(query, terms) {
+  const topic = query.replace(/^\s*我?(?:之前|先前|上次|当时|曾经)?\s*(?:为什么|为何)\s*/u, '');
+  if (topic === query) return terms;
+  // Drop the question frame only for partial recall. The literal pass still
+  // uses the original wording, and meaningful compound words remain intact.
+  const focused = noteFilterTerms(topic).filter(term => term !== '要');
+  if (focused[0] === '会') focused.shift();
+  if (focused[0] === '决定') focused.shift();
+  return focused.length >= 2 ? focused : terms;
+}
 function distance(a, b, maximum) {
   if (Math.abs(a.length - b.length) > maximum) return maximum + 1;
   let previousPrevious, previous = Array.from({ length: b.length + 1 }, (_, i) => i);
@@ -50,6 +60,32 @@ function distance(a, b, maximum) {
     previousPrevious = previous; previous = row;
   }
   return previous[b.length];
+}
+function singleEditDistance(left, right) {
+  if (left.length > right.length) [left, right] = [right, left];
+  let first = 0;
+  while (first < left.length && left[first] === right[first]) first++;
+  if (left.length < right.length) return left.slice(first) === right.slice(first + 1) ? 1 : 2;
+  if (first === left.length) return 0;
+  if (left.slice(first + 1) === right.slice(first + 1)) return 1;
+  return left[first] === right[first + 1] && left[first + 1] === right[first] &&
+    left.slice(first + 2) === right.slice(first + 2) ? 1 : 2;
+}
+export const supportsSpellingTolerance = term => /^[a-z][a-z0-9_-]{3,63}$/u.test(term);
+function* spellingMatches(text, term) {
+  if (!supportsSpellingTolerance(term)) return;
+  const maximum = term.length >= 8 ? 2 : 1;
+  const seen = new Set();
+  for (const token of text.matchAll(/[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*/gu)) {
+    const folded = foldCardText(token[0]);
+    if (folded.length > 64 || Math.abs(folded.length - term.length) > maximum || seen.has(folded)) continue;
+    seen.add(folded);
+    const edits = maximum === 1 ? singleEditDistance(term, folded) : distance(term, folded, maximum);
+    if (edits <= maximum) yield { token, edits };
+  }
+}
+export function hasSpellingMatch(text, term) {
+  return !spellingMatches(text, term).next().done;
 }
 function matchTerm(text, term, field, fuzzy, tag, wholeWord = false) {
   // Build the expensive source-coordinate map only for a returned occurrence.
@@ -68,16 +104,10 @@ function matchTerm(text, term, field, fuzzy, tag, wholeWord = false) {
     }
     return { query: term, matched_text: [...text].slice(...range).join(''), field, range_codepoints: range, kind: 'literal', ...(tag === undefined ? {} : { tag }) };
   }
-  if (!fuzzy || !/^[a-z][a-z0-9_-]{3,63}$/u.test(term)) return null;
-  const maximum = term.length >= 8 ? 2 : 1;
-  let best; const seen = new Set();
-  for (const token of text.matchAll(/[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*/gu)) {
-    const folded = foldCardText(token[0]);
-    if (folded.length > 64 || Math.abs(folded.length - term.length) > maximum) continue;
-    if (seen.has(folded)) continue;
-    seen.add(folded);
-    const edits = distance(term, folded, maximum);
-    if (edits <= maximum && (!best || edits < best.edits)) {
+  if (!fuzzy) return null;
+  let best;
+  for (const { token, edits } of spellingMatches(text, term)) {
+    if (!best || edits < best.edits) {
       const start = [...text.slice(0, token.index)].length;
       best = { query: term, matched_text: token[0], field, range_codepoints: [start, start + [...token[0]].length], kind: 'fuzzy', edits, ...(tag === undefined ? {} : { tag }) };
     }

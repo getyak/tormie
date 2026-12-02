@@ -1,12 +1,13 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {workspace}=require('./helpers/workspace.cjs');
+const {randomUUID}=require('node:crypto');
 const {join}=require('node:path');
 
 async function notes(t,width=1440){
  const f=await workspace(t,{count:3,viewport:{width,height:860}});
- await f.context.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,record_tags:true,shared_library:true,ai:false}}}));
- await f.context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:[]}}));
+ await f.context.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,record_tags:true,shared_library:true,conversation_context_management:true,focused_card_discussions:true,shared_agent_conversation:true,ai:false}}}));
+ await f.context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:[{id:'tormie',name:'Tormie',location:'cloud',status:'online'}]}}));
  await f.context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[]}}));
  await f.page.reload();
  await f.page.getByRole('region',{name:'Saved notes'}).locator('[data-record]').first().waitFor();
@@ -47,7 +48,7 @@ for(const width of [1440,390])test(`Notes search hint, mouse and keyboard preser
  if(process.env.TORMIE_SEARCH_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_SEARCH_SCREENSHOTS,`web-focused-${width}.png`)});
 });
 
-test('Notes leaves composed, modified, handled and other-surface shortcuts alone',async t=>{
+test('Notes leaves composed, modified, handled and modal shortcuts alone',async t=>{
  const {page}=await notes(t);
  const capture=page.getByRole('textbox',{name:'New record',exact:true});
  for(const detail of [{isComposing:true},{keyCode:229},{shiftKey:true},{altKey:true},{ctrlKey:true},{repeat:true},{handled:true}]){
@@ -68,9 +69,45 @@ test('Notes leaves composed, modified, handled and other-surface shortcuts alone
  assert.equal(await ai.evaluate(node=>node===document.activeElement),true);
  assert.equal(await ai.inputValue(),'Synthetic unsent AI draft.');
  await page.evaluate(()=>document.querySelector('dialog[aria-label="Synthetic Ask AI"]').remove());
- await page.locator('#sidebar-nav-library').click();
- const notesPane=page.getByRole('region',{name:'Saved notes'});
- await notesPane.waitFor({state:'hidden'});
- await page.locator('#sidebar-nav-library').focus();await page.keyboard.press('Meta+k');
- assert.equal(await notesPane.isVisible(),false);
+});
+
+test('Product 09 opens the same Notes search from Library and Chat',async t=>{
+ const {page,context,calls}=await notes(t);
+ const conversationID=randomUUID();
+ await context.route('**/api/v1/conversation',route=>route.fulfill({json:{conversation:{id:conversationID,agent_id:'tormie',kind:'daily',is_primary:true}}}));
+ await context.route('**/api/v1/conversations?*',route=>route.fulfill({json:{conversations:[]}}));
+ await context.route('**/api/v1/conversations/'+conversationID+'/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
+ const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+ const saved=page.getByRole('region',{name:'Saved notes'});
+ const messageSelector='.web-conversations-page textarea[name="message"]';
+ const message=page.locator(messageSelector);
+ for(const route of ['library','conversation']){
+  await page.locator('#sidebar-nav-'+route).click();
+  await saved.waitFor({state:'hidden'});
+  if(route==='conversation'){
+   await message.fill('Synthetic unsent Chat draft.');
+   await message.dispatchEvent('compositionstart');
+   await page.keyboard.press('Meta+k');
+   assert.equal(await message.evaluate(node=>node===document.activeElement),true);
+   await message.dispatchEvent('compositionend');
+  }
+  await page.keyboard.press('Meta+k');
+  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
+  await page.keyboard.type('note 2x');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Meta+k');
+  assert.equal(await search.count(),1);
+  assert.equal(await search.evaluate(node=>node===document.activeElement),true);
+  assert.equal(await search.inputValue(),'note 2');
+  await search.press('Enter');
+  await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===1);
+  await search.press('Escape');
+  assert.equal(await search.inputValue(),'');
+  assert.equal(await search.evaluate(node=>node!==document.activeElement),true);
+  await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===3);
+ }
+ await page.locator('#sidebar-nav-conversation').click();
+ await page.locator(messageSelector+':enabled').waitFor();
+ assert.equal(await message.inputValue(),'Synthetic unsent Chat draft.');
+ assert.equal(calls.some(call=>call.endpoint==='/messages'&&call.method==='POST'),false);
 });

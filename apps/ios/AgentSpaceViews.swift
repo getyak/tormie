@@ -93,7 +93,7 @@ private struct AgentSpaceWorkspace:View {
    Button {
     Task{if await store.selectConversationAgent(agentID){dismiss()}}
    }label:{HStack{Spacer();Text("Continue with "+inspectedName).font(.body.weight(.semibold));Image(systemName:"arrow.right");Spacer()}.frame(minHeight:48)}
-    .foregroundStyle(.white).background(liveGreen,in:RoundedRectangle(cornerRadius:14)).buttonStyle(TormiePressStyle())
+    .foregroundStyle(Color(.systemBackground)).background(liveGreen,in:RoundedRectangle(cornerRadius:14)).buttonStyle(TormiePressStyle())
     .disabled(!inspectedAvailability.canSend || !store.canSwitchConversationAgent || model.busy || model.loading)
     .accessibilityIdentifier("agent-space-continue")
    Text(inspectedAvailability.canSend ? (store.config?.capabilities.sharedAgentConversation == true ? "Your conversation, draft and notes stay here.":"Opens this Agent’s existing conversation."):inspectedAvailability.reason ?? "This Agent is unavailable.")
@@ -154,6 +154,15 @@ private struct AgentSpaceWorkspace:View {
    }.buttonStyle(.plain).background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:20))
    NavigationLink{AgentSpaceVersions(model:model)}label:{HStack{Text("Space version \(model.baseline.version)");Spacer();Text("History");Image(systemName:"chevron.right").font(.caption)}}
     .font(.caption).foregroundStyle(.secondary).frame(minHeight:44)
+   }
+   if store.config?.capabilities.agentMarkdownWorkspace == true, let client=store.client, let owner=store.connectionOwnerEpoch {
+    NavigationLink {
+     AgentMarkdownWorkspaceView(client:client,agentID:agentID,remote:isRemoteSpace,prompt:model.document.prompt,soul:model.document.soul,
+      runners:Dictionary(store.conversationAgents.filter{!$0.isMac}.map{($0.id,$0.name)},uniquingKeysWith:{first,_ in first}),
+      isCurrent:{store.connectionOwnerEpoch==owner})
+      .id(owner.uuidString+":"+agentID)
+    } label: {SpaceRowLabel(symbol:"folder",title:"Markdown workspace",detail:"Files, proposals and external access")}
+     .buttonStyle(.plain).accessibilityIdentifier("agent-markdown-workspace")
    }
    if store.config?.capabilities.sharedAgentConversation == true {
     NavigationLink{AgentPreviousConversationView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"clock.arrow.circlepath",title:"Previous conversation",detail:"Read this Agent’s earlier messages")}.buttonStyle(.plain).accessibilityIdentifier("agent-previous-conversation")
@@ -335,9 +344,10 @@ private struct AgentSpaceRosterItem:View {
 struct SpaceMindCard:View {
  let title:String,symbol:String,detail:String,footer:String
  let color:Color
+ @Environment(\.colorScheme) private var colorScheme
  var body:some View {
   VStack(alignment:.leading,spacing:12){HStack{Text(title).font(.title3.weight(.semibold));Spacer();Image(systemName:symbol).font(.body)};Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(3).frame(maxWidth:.infinity,alignment:.leading);Spacer(minLength:18);Text(footer).font(.caption).foregroundStyle(.secondary)}
-   .padding(18).frame(maxWidth:.infinity,minHeight:168,alignment:.leading).background(color,in:RoundedRectangle(cornerRadius:22)).contentShape(RoundedRectangle(cornerRadius:22))
+   .padding(18).frame(maxWidth:.infinity,minHeight:168,alignment:.leading).background(colorScheme == .dark ? liveSurface : color,in:RoundedRectangle(cornerRadius:22)).contentShape(RoundedRectangle(cornerRadius:22))
  }
 }
 struct SpaceRowLabel:View {

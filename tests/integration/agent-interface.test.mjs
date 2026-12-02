@@ -10,6 +10,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createApplication } from '../../server/http.mjs';
 import { configuration } from '../../server/config.mjs';
 import { TormieClient } from '../../packages/cli/client.mjs';
+import { workspaceStatus } from '../../packages/cli/workspace.mjs';
 import { runCli } from '../fixtures/cli-before-rust/index.mjs';
 import { createTormieMcp } from '../../packages/mcp/index.mjs';
 import { createPreviewServer } from '../../scripts/serve.mjs';
@@ -54,6 +55,8 @@ test('MCP and CLI expose fresh bounded identity and capability state without rea
   assert.equal(status.account.email, f.user.email);
   assert.deepEqual(status.effective_scopes, ['records:read']);
   assert.equal(status.capabilities.ai, false);
+  assert.equal(status.capabilities.note_edit_proposals, true);
+  assert.equal(status.capabilities_truncated, false);
   assert.deepEqual(status.interface_priority, ['api_mcp_cli', 'accessibility_dom', 'vision']);
   assert.equal(status.writes.require_idempotency_key, true);
   assert.equal(status.execution.requires_foreground, false);
@@ -70,6 +73,21 @@ test('MCP and CLI expose fresh bounded identity and capability state without rea
   f.app.store.revoke(f.token.token);
   const revoked = await mcp.callTool({ name: statusTool.name, arguments: {} });
   assert.equal(revoked.isError, true, 'status must verify current auth, not reuse startup identity');
+});
+
+test('workspace status reports truncation only after 96 supported capability entries', async () => {
+  const features = Object.fromEntries(Array.from({ length: 97 }, (_, i) => [
+    'feature_' + String.fromCharCode(97 + Math.floor(i / 26), 97 + i % 26), true,
+  ]));
+  const client = {
+    session: async () => ({ user: { id: 'synthetic' }, token: { kind: 'api' } }),
+    config: async () => ({ capabilities: { 'bad-key': true, non_boolean: 'true', ...features } }),
+  };
+  const status = await workspaceStatus(client);
+  assert.equal(Object.keys(status.capabilities).length, 96);
+  assert.equal(status.capabilities.feature_dr, true);
+  assert.equal(Object.hasOwn(status.capabilities, 'feature_ds'), false);
+  assert.equal(status.capabilities_truncated, true);
 });
 
 test('MCP rejects the wrong expected account before any record read or write', async t => {

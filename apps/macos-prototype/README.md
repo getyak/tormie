@@ -115,6 +115,8 @@ See [interaction and visual contract](DESIGN.md) and the official [Pi RPC refere
 
 The Mac installer puts Tormie in `/Applications` and registers `/usr/local/bin/tormie`. The command runs with the app’s Node runtime and Keychain helper, including before the first launch or sign-in. Sparkle updates the app and CLI together.
 
+Opening the signed app from a download reuses the existing `Tormie.app` in Applications. The install window shows where the app will go and stays open while the verified bundle is copied and the workspace launches. The installer keeps the previous bundle until the new workspace reports that it opened, and restores it if a failed launch can be rolled back safely.
+
 If an earlier preview is installed in `~/Applications`, quit that copy and open `/Applications/Tormie.app`. Use **Help → Install Command Line Tool…** to switch a user link pointing to the earlier signed app. The same menu installs the command in `~/.local/bin` for Finder and disk image installs. Add that directory to your shell’s PATH if needed. Run `/usr/local/bin/tormie doctor --json` to inspect a system install when another command takes precedence.
 
 If the package detects custom runtime settings in an older system app, quit Tormie and open the signed ZIP from the same release first. This transfers the old settings before replacement. If both Applications folders have a copy, move the user copy out of `~/Applications` so the ZIP handoff can update the system copy. Check that it opens the intended desk before retrying the package.

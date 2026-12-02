@@ -24,7 +24,7 @@ function surface(search = '') {
   const root = { clears: 0, replaceChildren() { this.clears++; for (const element of elements) element.isConnected=false; } };
   const overlay = { replaceChildren() {} }; const toast = { textContent:'' }; const save={disabled:true,clicks:0,setAttribute(){},click(){this.clicks++;}};
   const document = { documentElement:{classList:{toggle(){}}}, addEventListener(name,fn){events.set(name,fn);},
-    querySelector(selector){return selector==='#app'?root:selector==='#overlay'?overlay:selector==='#toast'?toast:elements.find(element=>'#'+element.id===selector)||save;}, querySelectorAll(){return [];} };
+    querySelector(selector){return selector==='#app'?root:selector==='#overlay'?overlay:selector==='#toast'?toast:selector==='#sidebar-more-menu'?null:elements.find(element=>'#'+element.id===selector)||save;}, querySelectorAll(){return [];} };
   const window = { addEventListener(){} };
   const context = vm.createContext({createMovingDay,createReinstallPanel,createChatKeyboard,cardInsightTarget,...desktopView,...insightSources,createCardCitations:()=>({reset(){},reconcile(){}}),createRecordTrash:()=>({reset(){}}),voiceRecordMarkup,document,window,createTagNavigation,createCaptureEditor,createInlineCardEditor:()=>({attach(){},beforeRender(){},reset(){},isEditing(){return false;},orphan(){return null;}}),createDiscussionLayout:()=>({attach(){},reset(){}}),createSidebarLayout:()=>({attach(){},reset(){},dismiss(){},toggle(){}}),createCaptureLayout:()=>({attach(){},reset(){}}),createCardMenu:()=>({close(){}}),recordLink:()=>'',createMacWorkspaceHost:()=>({keepWritingDraft:async()=>{},prepareBoundary:async()=>{},dispose:async()=>{}}),...mentions,agentReadiness,workCard,workIdentity,sourceSnapshot,workSources,localConnection,crypto:{randomUUID},location:{search,pathname:'/',hash:''},history:{replaceState(...args){historyWrites.push(args[2]);}},URLSearchParams,Map,Set,structuredClone,markdown,icon:()=>'',console,setTimeout,clearTimeout,cancelAnimationFrame:id=>{if(id>0&&id<=frames.length)frames[id-1]=()=>{};},requestAnimationFrame:fn=>frames.push(fn)});
   let source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8').replace(/^import .+;\n/gm,'');
@@ -219,9 +219,9 @@ test('followup recipients use the current exact card revision and keep send fail
  await click(f,'send-reply');assert.equal(payload.receipt,receipt);
 });
 test('tool results show exact sources and distinguish inferred groups and literal coverage',()=>{
- const f=mentionSurface(),result={semantic_available:false,groups:[{title:'<An inferred group>',members:[{record_id:'source',version:2}]}],evidence:[{ref:{record_id:'source',version:2},preview:'A synthetic original.'}],coverage:{included:1,omitted:2}};
+ const f=mentionSurface(),result={semantic_available:false,query_info:{fallback_reason:'no_supported_concept'},groups:[{title:'<An inferred group>',members:[{record_id:'source',version:2}]}],evidence:[{ref:{record_id:'source',version:2},preview:'A synthetic original.'}],coverage:{included:1,omitted:2}};
  const html=f.get('cardResultMarkup')({name:'tormie_context_build',id:'receipt',result:{structuredContent:{data:result}}},'run');
- assert.match(html,/Literal search/);assert.match(html,/Inferred group/);assert.match(html,/data-version="2"/);assert.match(html,/Save topic/);assert.match(html,/&lt;An inferred group&gt;/);assert.ok(!html.includes('<An inferred group>'));
+ assert.match(html,/Keyword results for this query/);assert.match(html,/1 included · 2 omitted/);assert.match(html,/Inferred group/);assert.match(html,/data-version="2"/);assert.match(html,/Save topic/);assert.match(html,/&lt;An inferred group&gt;/);assert.ok(!html.includes('<An inferred group>'));
  assert.equal(f.get('cardResultMarkup')({name:'tormie_notes_search',result:{items:{malformed:true}}}), '');
  assert.match(f.get('cardResultMarkup')({name:'tormie_notes_read',result:{content:[{type:'text',text:JSON.stringify({ref:{record_id:'source',version:1},text:'Synthetic original'})}]}}),/data-version="1"/);
 });
