@@ -76,12 +76,12 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await page.evaluate(() => window.calls.length), 0);
     const anchor = page.locator('a.card-citation').first(); await anchor.hover();
     const panel = page.getByRole('dialog', { name: 'Cited card' });
-    await panel.getByText('Derived transcript · v2', { exact: true }).waitFor();
+    await panel.getByText('Cited transcript', { exact: true }).waitFor();
     await panel.getByText('Synthetic exact transcript v2.', { exact: false }).waitFor();
     assert.equal(await panel.locator('script').count(), 0);
     assert.deepEqual(await page.evaluate(() => window.calls), [ref]);
     await panel.hover(); await page.waitForTimeout(230); assert.equal(await panel.isVisible(), true);
-    await panel.getByRole('button', { name: 'Open cited version' }).click();
+    await panel.getByRole('button', { name: 'Open note' }).click();
     assert.deepEqual(await page.evaluate(() => window.opened), [ref]);
     await page.mouse.move(700, 650); assert.equal(await panel.count(), 0);
     assert.deepEqual(errors, []);

@@ -191,7 +191,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
           : source.purpose === 'attachment' ? 'Attachment record' : 'Original';
         const summary = part('div', 'source-preview-meta');
         summary.innerHTML = icon(source.coordinate === 'derived_transcript' ? 'annotation' : 'file', 15);
-        summary.append(part('span', 'source-preview-kind', name + ' · v' + source.version));
+        summary.append(part('span', 'source-preview-kind', name));
         const date = source.captured_at && new Date(source.captured_at);
         if (date && Number.isFinite(+date)) {
           const time = part('time', 'source-preview-date', date.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }));
@@ -214,7 +214,6 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
         }
         const open = part('button', 'source-preview-open', source.coordinate === 'derived_transcript' ? 'Open transcript' : 'Open original');
         open.type = 'button';
-        open.setAttribute('aria-label', name + ' · version ' + source.version);
         open.dataset.sourceRecord = source.record_id;
         open.dataset.sourceVersion = String(source.version);
         open.insertAdjacentHTML('beforeend', icon('right', 12));
@@ -255,7 +254,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     if (group) { showGroup(value); return; }
     const header = part('header', 'card-citation-preview-heading');
     const ref = normalizeCitation(source);
-    header.append(part('span', 'card-citation-layer', `${ref.coordinate === 'derived_transcript' ? 'Derived transcript' : 'Original note'} · v${ref.version}`));
+    header.append(part('span', 'card-citation-layer', ref.coordinate === 'derived_transcript' ? 'Cited transcript' : 'Cited note'));
     if (ref.captured_at) {
       const time = part('time', 'card-citation-date', new Date(ref.captured_at).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
       time.dateTime = ref.captured_at; header.append(time);
@@ -264,8 +263,8 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     const status = part('p', 'card-citation-preview-status', 'Loading this card…'); status.setAttribute('role', 'status');
     body.append(status); panel.append(header, body);
     const footer = part('footer', 'card-citation-preview-footer');
-    const open = part('button', 'card-citation-open', 'Open cited version'); open.type = 'button'; footer.append(open); panel.append(footer);
-    open.addEventListener('click', () => { if (valid(value)) { close({ focus: true }); void onOpenSource(source,anchor); } });
+    const open = part('button', 'card-citation-open', 'Open note'); open.type = 'button'; footer.append(open); panel.append(footer);
+    open.addEventListener('click', () => { if (valid(value)) { close(); void onOpenSource(source,anchor); } });
     mount(value);
     if (!valid(value)) return;
     try {
@@ -280,7 +279,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     } catch (error) {
       if (sequence !== token || !valid(value) || value.controller.signal.aborted) return;
       // Source responses may contain private diagnostic details; keep UI errors bounded.
-      status.textContent = 'This cited card is unavailable. Open the source to check its saved version.';
+      status.textContent = 'This cited text is unavailable.';
       panel.dataset.unavailable = 'true'; position(value);
     }
   }
@@ -314,7 +313,9 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
   listen(doc, 'focusout', event => {
     const value = current;
     if (!value || event.relatedTarget === value.anchor || value.panel.contains(event.relatedTarget)) return;
-    if (value.group && value.pinned && !event.relatedTarget && !value.tabbed) return;
+    // WebKit can move focus to the containing dialog during a pointer press
+    // on a popover button, before it dispatches the click.
+    if (value.group && value.pinned && !value.tabbed && (value.pressingPanel || !event.relatedTarget)) return;
     queueMicrotask(() => {
       if (current !== value || doc.activeElement === value.anchor || value.panel.contains(doc.activeElement)) return;
       if (value.group && value.pinned) close();
@@ -335,9 +336,13 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
   listen(doc, 'pointerdown', event => {
     if (!current) { if (!find(event.target)) clearTimeout(showTimer); return; }
     current.tabbed = false;
-    if (current.group && current.panel.contains(event.target)) current.pinned = true;
+    current.pressingPanel = current.panel.contains(event.target);
+    if (current.group && current.pressingPanel) current.pinned = true;
     else if (!current.anchor.contains(event.target) && !current.panel.contains(event.target)) close();
   }, true);
+  const endPress = () => { if (current) current.pressingPanel = false; };
+  listen(doc, 'pointerup', endPress, true);
+  listen(doc, 'pointercancel', endPress, true);
   listen(doc, 'keydown', event => {
     if (current) current.tabbed = event.key === 'Tab';
     if (event.key === 'Escape' && current) { event.preventDefault(); event.stopPropagation(); close({ focus: current.panel.contains(doc.activeElement) }); }

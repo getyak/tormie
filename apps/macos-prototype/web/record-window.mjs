@@ -17,7 +17,7 @@ async function api(path){const response=await fetch('/api/'+path,{credentials:'s
 async function run(work){try{if(current())await work();}catch(error){if(current())$('notice').textContent=error.message;}}
 $('share').onclick=()=>run(()=>host.shareNote(record));
 $('edit').onclick=()=>run(()=>{if(account.status!=='signed_in')throw new Error('Sign in to edit this account note.');return host.open('records',{source:{record_id:record.id,version:record.version,quote:record.text,purpose:'reference'},edit:true});});
-$('inspect').onclick=()=>run(()=>{if(account.status!=='signed_in')throw new Error('Open this note’s menu in the main window to inspect saved versions.');return host.open('records',{source:{record_id:record.id,version:record.version,quote:record.text,purpose:'reference'}});});
+$('inspect').onclick=()=>run(()=>{if(account.status!=='signed_in')throw new Error('Open this note’s menu in the main window to open the current note.');return host.open('records',{record:record.id});});
 $('float').hidden=!native;$('float').onclick=()=>run(async()=>{const result=await nativeRequest('setRecordFloating',{floating:!floating});if(result?.error)throw new Error(result.error);if(result?.ok){floating=!!result.floating;$('float').setAttribute('aria-pressed',String(floating));}});
 $('close').onclick=()=>native?void nativeRequest('closeRecordWindow'):window.close();
 for(const control of document.querySelectorAll('header button:not(#close)'))control.disabled=true;
