@@ -19,6 +19,7 @@ function applyRecord(state,record,insert){
  const existing=state.records.find(note=>note.id===record.id);
  if(existing&&existing.version>record.version)return;
  if(knownOutsideTag(state,record)||knownOutsideCaptureRange(state,record)){
+  if(!existing)return;
   state.records=state.records.filter(note=>note.id!==record.id);
  }else if(existing){
   state.records=mergeDesktopRecords(state.records,state.records.map(note=>note.id===record.id?record:note));
@@ -28,12 +29,15 @@ function applyRecord(state,record,insert){
   if(index===-1)state.records=[...state.records,record];
   else state.records=[...state.records.slice(0,index),record,...state.records.slice(index)];
 
- }
+ }else return;
+ state.notesRevision=null;
 }
 const empty = ({query='',tag='',from='',before='',sort='newest'}={}) => ({
  records:[], query, tag, from, before, sort, cursor:null, hasMore:false, total:null, loading:false,
- requestKind:null, error:'', failedAppend:false, pages:0, cached:false, attemptedAt:null,
+ requestKind:null, error:'', failedAppend:false, pages:0, cached:false, attemptedAt:null, notesRevision:null,
 });
+const verifiedRevision = result => !result.cached && typeof result.notes_revision === 'string' && /^[a-f0-9]{64}$/u.test(result.notes_revision)
+ ? result.notes_revision : null;
 
 export function mergeDesktopRecords(previous,incoming){
  const known = new Map(previous.map(record=>[record.id,record]));
@@ -45,16 +49,27 @@ export function mergeDesktopRecords(previous,incoming){
 
 /** The current account owns each scope's records, cursor and last successful read. */
 export class DesktopFeed{
- constructor({getIdentity,read,onChange=()=>{}}){
-  Object.assign(this,{getIdentity,read,onChange});
+ constructor({getIdentity,read,onChange=()=>{},onRefreshUnchanged=()=>{}}){
+  Object.assign(this,{getIdentity,read,onChange,onRefreshUnchanged});
   this.serial=0;
   this.owner='';
   this.state=empty();
   this.scopes=new Map();
   this.confirmedCaptures=new Map();
  }
+ #ownedState(){
+  return identityKey(this.getIdentity()) === this.owner ? this.state : empty();
+ }
  snapshot(){
-  return structuredClone(identityKey(this.getIdentity())===this.owner?this.state:empty());
+  return structuredClone(this.#ownedState());
+ }
+ record(id){
+  const note = this.#ownedState().records.find(record => record.id === id);
+  return note && structuredClone(note);
+ }
+ summary(){
+  const {query, tag, from, before, sort, loading, requestKind, error, pages} = this.#ownedState();
+  return {query, tag, from, before, sort, loading, requestKind, error, pages};
  }
  emit(){this.onChange(this.snapshot());}
  current(serial,owner){
@@ -89,9 +104,9 @@ export class DesktopFeed{
    if(!background||afterCurrent)this.refreshQueued=true;
    return;
   }
-  await this.load(this.state.pages?'refresh':'initial',{quiet:background&&!!this.state.pages});
+  await this.load(this.state.pages?'refresh':'initial',{quiet:background&&!!this.state.pages,conditional:background});
  }
- async load(kind,{quiet=false}={}){
+ async load(kind,{quiet=false,conditional=false}={}){
   if(!this.owner||this.disposed)return;
   const serial=++this.serial,owner=this.owner,identity=structuredClone(this.getIdentity());
   this.abort?.abort();
@@ -99,23 +114,37 @@ export class DesktopFeed{
   const append=kind==='append',refresh=kind==='refresh';
   const previousError=this.state.error,previousFailedAppend=this.state.failedAppend;
   const writes=this.writesDuringRead=new Map();
+  const knownRevision=conditional&&refresh ? this.state.notesRevision : null;
+  let unchanged=false;
   this.state.attemptedAt=Date.now();
   this.state.loading=true;
   this.state.requestKind=kind;
   if(!quiet){this.state.error='';this.state.failedAppend=false;}
-  this.emit();
+  if(!knownRevision)this.emit();
   const {query,tag,from,before,sort}=this.state;
   const scope={query,tag,sort,...(from?{from}:{}),...(before?{before}:{}),cursor:append?this.state.cursor:null,signal:abort.signal,identity};
-  const read=async cursor=>{
-   const result=await this.read({...scope,cursor});
+  const read=async (cursor,revision)=>{
+   const result=await this.read({...scope,cursor,...(revision?{knownRevision:revision}:{})});
+   if(result.unchanged===true&&(!revision||verifiedRevision(result)!==revision||Object.hasOwn(result,'records'))){
+    if(this.current(serial,owner))this.state.notesRevision=null;
+    throw Error('The service did not confirm this Notes revision.');
+   }
    if(scope.tag&&result.tag_scope!==scope.tag)throw Error('The service did not confirm this tag scope.');
    if(!hasSortScope(result,scope.sort))throw Error('This service did not apply the selected note order.');
    if(!hasCaptureScope(result,scope))throw Error('This service did not apply the capture date range.');
    return result;
   };
   try{
-   let result=await read(scope.cursor);
+   let result=await read(scope.cursor,knownRevision);
    if(!this.current(serial,owner))return;
+   if(result.unchanged===true){
+    unchanged=true;
+    if(writes.size)this.state.notesRevision=null;
+    this.state.error='';this.state.failedAppend=false;
+    return;
+   }
+   let revision=verifiedRevision(result);
+   if(append&&revision!==this.state.notesRevision)revision=null;
    let incoming=result.records||[],cursor=result.next_cursor??result.nextCursor??null,pages=1;
    if(cursor&&cursor===scope.cursor)throw Error('Earlier notes could not be verified. Try again.');
    const cached=result.cached===true;
@@ -128,6 +157,7 @@ export class DesktopFeed{
      seen.add(cursor);
      result=await read(cursor);
      if(!this.current(serial,owner))return;
+     if(verifiedRevision(result)!==revision)revision=null;
      incoming=mergeDesktopRecords(incoming,[...incoming,...(result.records||[])]);
      cursor=result.next_cursor??result.nextCursor??null;
      pages++;
@@ -155,6 +185,7 @@ export class DesktopFeed{
     }
    }
    this.state.total=result.total??null;
+   this.state.notesRevision=writes.size?null:revision;
    this.state.cached=cached;
    this.state.error='';
    this.state.failedAppend=false;
@@ -168,7 +199,8 @@ export class DesktopFeed{
     this.writesDuringRead=null;
     this.state.loading=false;
     this.state.requestKind=null;
-    this.emit();
+    if(unchanged&&!previousError&&!previousFailedAppend&&!writes.size)this.onRefreshUnchanged();
+    else this.emit();
     if(this.refreshQueued){
      this.refreshQueued=false;
      void this.refresh({background:true});
@@ -192,7 +224,11 @@ export class DesktopFeed{
   if(this.owner!==identityKey(this.getIdentity()))return;
   this.confirmedCaptures.delete(id);
   this.writesDuringRead?.set(id,null);
-  for(const state of [this.state,...this.scopes.values()])state.records=state.records.filter(record=>record.id!==id);
+  for(const state of [this.state,...this.scopes.values()]){
+   const records=state.records.filter(record=>record.id!==id);
+   if(records.length!==state.records.length)state.notesRevision=null;
+   state.records=records;
+  }
   this.emit();
  }
  dispose(){

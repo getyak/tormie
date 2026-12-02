@@ -12,6 +12,7 @@ import Foundation
   check(model.page==nil,"Account entry waits for service progress instead of flashing Records")
   await model.load(available:true)
   check(model.page==1 && model.progress?.status == .active,"A new account opens the real conversation")
+  check(model.awaitingFirstOriginal,"Ordinary capture feedback waits through the first-save introduction")
   let entryModel=ConversationOnboardingModel();entryModel.bind(owner:owner,service:fresh)
   await entryModel.load(available:true,resolveEntry:false)
   check(entryModel.page==nil,"A pending explicit conversation entry waits for ownership verification before default routing")
@@ -23,6 +24,27 @@ import Foundation
   check(!(await model.finish(skipped:false)),"Ordinary chat cannot complete first-record onboarding")
   check(await model.recordSaved("a77a9adf-b656-4894-8060-f56eac4c0c59"),"A confirmed original advances the guide")
   check(model.progress?.step == .connections,"An actual saved record reaches optional connections")
+  check(!model.awaitingFirstOriginal,"Later captures can use their ordinary feedback setting")
+  let noteID=model.progress!.firstRecordID!
+  let record=ServiceRecord(id:noteID,text:"Tomorrow I meet the design team to review first use.",kind:"text",
+    capturedAt:"2026-12-01T00:00:00Z",version:1)
+  let suggestion=FirstRecordSuggestion(record:record, firstRecordID:noteID)
+  check(suggestion?.actionTitle=="Draft questions","A meeting note gets a specific action")
+  check(suggestion?.source==record.reference,"The suggestion carries the exact saved original")
+  check(suggestion?.requestID==FirstRecordSuggestion(record:record, firstRecordID:noteID)?.requestID,
+    "Reopening the same suggestion keeps its send identity")
+  let decision=ServiceRecord(id:noteID,text:"I need to decide where to start this project.",kind:"text",
+    capturedAt:record.capturedAt,version:1)
+  check(FirstRecordSuggestion(record:decision,firstRecordID:noteID)?.actionTitle=="Outline the decision",
+    "A decision note gets a different action from a meeting note")
+  var past=record;past.text="Yesterday's design review was already finished."
+  check(FirstRecordSuggestion(record:past,firstRecordID:noteID)?.actionTitle=="Find the main point",
+    "A completed meeting does not prompt the user to prepare for it")
+  var later=record;later.version=2
+  check(FirstRecordSuggestion(record:later,firstRecordID:noteID)==nil,"A newer revision cannot replace the first original")
+  check(FirstRecordSuggestion(record:record,firstRecordID:UUID().uuidString)==nil,"An unrelated original cannot supply the suggestion")
+  var audio=record;audio.kind="audio";audio.text=""
+  check(FirstRecordSuggestion(record:audio,firstRecordID:noteID)==nil,"An audio-only original never implies a transcript")
   check(await model.finish(skipped:false),"An acknowledged record allows completion")
   check(model.page==1,"Completing onboarding leaves the current conversation mounted")
   model.bind(owner:owner,service:fresh);await model.load(available:true)

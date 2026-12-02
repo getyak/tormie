@@ -41,7 +41,7 @@
 
 /* The note discussion owns one pane, including related reading and Agent settings. */
 :root { --card-discussion-width: clamp(420px, 38vw, 520px); }
-.desktop-workspace-dialog.card-discussion-pane[data-workspace-kind=conversation] {
+.desktop-workspace-dialog.card-discussion-pane:is([data-workspace-kind=conversation],[data-workspace-kind=related]) {
   position: fixed;
   inset: 0 0 0 auto;
   width: var(--card-discussion-width);
@@ -174,11 +174,39 @@
 .card-discussion-pane .agent-workspace .aw-actions button { background: transparent; border-color: transparent; }
 .card-discussion-pane .agent-workspace .aw-actions button:hover { background: #e9eee7; }
 
+.related-notes-reader {
+  align-self: start;
+  min-width: 0;
+  padding: 16px 20px 24px;
+  color: #262e28;
+}
+.related-notes-reader h2 { margin: 0 0 16px; font-size: 18px; line-height: 1.4; }
+.related-notes-reader [role=status] { margin: 0 0 12px; color: #526258; font-size: 13px; }
+.related-notes-reader ul { list-style: none; margin: 0; padding: 0; }
+.related-notes-reader li + li { margin-top: 8px; }
+.related-notes-reader button {
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid #dce3d8;
+  border-radius: 8px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.related-notes-reader button:is(:hover,:focus-visible) { background: #f3f6f1; }
+.related-notes-reader time, .related-note-matches { color: #526258; font-size: 12px; }
+.related-note-preview { font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.related-note-matches { overflow-wrap: anywhere; }
+
 @media (max-width: 1119px) {
   :root { --card-discussion-width: min(100vw, 440px); }
 }
 @media (max-width: 760px) {
-  .desktop-workspace-dialog.card-discussion-pane[data-workspace-kind=conversation] { width: 100vw; border: 0; border-radius: 0; }
+  .desktop-workspace-dialog.card-discussion-pane:is([data-workspace-kind=conversation],[data-workspace-kind=related]) { width: 100vw; border: 0; border-radius: 0; }
 }
 
 [data-card-discussion-slot]:empty,
@@ -197,7 +225,7 @@
   min-height:0;
   border-inline-start:1px solid #dce3d8;
 }
-[data-card-discussion-slot] > .card-discussion-pane[data-workspace-kind=conversation] {
+[data-card-discussion-slot] > .card-discussion-pane:is([data-workspace-kind=conversation],[data-workspace-kind=related]) {
   position:relative;
   inset:auto;
   width:100%;

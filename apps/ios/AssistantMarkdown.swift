@@ -32,6 +32,7 @@ struct AssistantMarkdown: View {
   let onSource: ((SourceReference) -> Void)?
   private let allowsTextSelection: Bool
   private let usesSystemAppearance: Bool
+  private let fillsWidth: Bool
   @Environment(\.colorScheme) private var colorScheme
   @StateObject private var presentation: MarkdownPresentation
   @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.bodyLineSpacing
@@ -42,11 +43,12 @@ struct AssistantMarkdown: View {
   private var accent: Color { darkAppearance ? Color(red: 0.68, green: 0.83, blue: 0.74) : liveGreen }
   private var annotation: Color { darkAppearance ? .secondary : liveReadingAnnotation }
   init(text: String, sources: [SourceReference] = [], allowsTextSelection: Bool = true,
-    usesSystemAppearance: Bool = false, onSource: ((SourceReference) -> Void)? = nil) {
+    usesSystemAppearance: Bool = false, fillsWidth: Bool = true, onSource: ((SourceReference) -> Void)? = nil) {
     self.text = text
     self.sources = sources
     self.allowsTextSelection = allowsTextSelection
     self.usesSystemAppearance = usesSystemAppearance
+    self.fillsWidth = fillsWidth
     self.onSource = onSource
     _presentation = StateObject(wrappedValue: MarkdownPresentation(text: text))
   }
@@ -141,7 +143,7 @@ struct AssistantMarkdown: View {
               }
               Text(renderedInline(block.text)).font(font(block)).lineSpacing(lineSpacing)
                 .accessibilityAddTraits(block.heading == nil ? [] : .isHeader)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: .leading)
             }.padding(.leading, CGFloat(max(0, block.indentation - 1)) * 14)
               .padding(.leading, block.quoteDepth > 0 ? 12 : 0)
               .overlay(alignment: .leading) {

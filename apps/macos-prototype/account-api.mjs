@@ -41,12 +41,20 @@ const routes = [
   ['GET', /^record-work$/, ['record_ids']],
   ['GET', /^conversations\/card-context$/, ['record_id', 'version', 'coordinate', 'agent_id', 'space_version', 'reuse_across_agents']],
   ['GET|PATCH', new RegExp(`^conversations/${uuid}(?:/context)?$`, 'i')],
-  ['GET', new RegExp(`^messages/${uuid}/(?:inspection|memory)$`, 'i')],
-  ['GET', /^records$/, [...page, 'q', 'tag', 'match', 'captured_from', 'captured_before', 'sort', 'include_replies']],
+  ['GET', new RegExp(`^messages/${uuid}/(?:inspection|memory|note-edit)$`, 'i')],
+  ['GET', /^records$/, [...page, 'q', 'tag', 'match', 'captured_from', 'captured_before', 'sort', 'include_replies', 'if_revision'], {
+    values: { if_revision: value => /^[a-f0-9]{64}$/u.test(value) }, error: 'Use a confirmed Notes revision.',
+  }],
   ['PUT', /^onboarding$/],
   ['GET', new RegExp(`^records/${uuid}$`, 'i')],
+  ['GET', new RegExp(`^records/${uuid}/related$`, 'i'), ['version', 'coordinate'], { values: {
+    version: skillVersion.version, coordinate: value => ['original_text', 'derived_transcript'].includes(value),
+  }, error: 'Choose an exact saved note version.' }],
+  ['GET', new RegExp(`^records/${uuid}/versions$`, 'i'), ['before_version']],
+  ['GET', new RegExp(`^records/${uuid}/versions/[0-9]+$`, 'i')],
+  ['POST', new RegExp(`^records/${uuid}/(?:text-restoration|note-edit)$`, 'i')],
   ['PATCH|DELETE', new RegExp(`^records/${uuid}$`, 'i')],
-  ['POST', new RegExp(`^records/${uuid}/(?:feedback|transcript)$`, 'i')],
+  ['POST', new RegExp(`^records/${uuid}/(?:feedback|transcript|timed-transcription)$`, 'i')],
   ['GET', new RegExp(`^assets/${uuid}$`, 'i'), [], { binary: true }],
   ['GET', new RegExp(`^assets/${uuid}/preview$`, 'i'), ['size'], { binary: true, values: imageSize, error: 'Choose a supported image preview size.' }],
   ['GET|POST', new RegExp(`^records/${uuid}/transcription$`, 'i')],
@@ -61,6 +69,12 @@ const routes = [
   ['POST', new RegExp(`^agents/${id}/connections/${uuid}/(?:connect|call)$`, 'i')],
   ['PUT', new RegExp(`^agents/${id}/connections/${uuid}/policy$`, 'i')],
   ['GET|PUT', new RegExp(`^(?:agent-space|agents/${id}/space)$`, 'i')],
+  ['GET|PATCH', new RegExp(`^agents/${id}/workspace$`, 'i')],
+  ['GET', new RegExp(`^agents/${id}/workspace/(?:export|proposals|heartbeat)$`, 'i')],
+  ['GET|POST', new RegExp(`^agents/${id}/workspace/grants$`, 'i')],
+  ['DELETE', new RegExp(`^agents/${id}/workspace/grants/${uuid}$`, 'i')],
+  ['PATCH', new RegExp(`^agents/${id}/workspace/settings$`, 'i')],
+  ['POST', new RegExp(`^agents/${id}/workspace/(?:import(?:/preview)?|bootstrap|restore|enroll|proposals/${uuid}/review|heartbeat/[a-z0-9_-]{1,80})$`, 'i')],
   ['GET', new RegExp(`^(?:agent-space|agents/${id}/space)/versions/[0-9]+$`, 'i')],
   ['GET|POST', new RegExp(`^(?:agent-space|agents/${id})/tasks$`, 'i')],
   ['GET|PUT|DELETE', new RegExp(`^(?:agent-space|agents/${id})/tasks/${uuid}$`, 'i')],
@@ -97,7 +111,7 @@ function validateCitationRead(body) {
       typeof args.record_id !== 'string' || !recordID.test(args.record_id) ||
       !Number.isSafeInteger(args.version) || args.version < 1 ||
       ref.record_id !== args.record_id || ref.version !== args.version ||
-      args.offset !== 0 || args.length !== 3000 ||
+      !Number.isSafeInteger(args.offset) || args.offset < 0 || args.offset > 1024 * 1024 || args.length !== 3000 ||
       (args.coordinate !== undefined && !['original_text', 'derived_transcript'].includes(args.coordinate)) ||
       (args.source_hash !== undefined && (typeof args.source_hash !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(args.source_hash)))) {
     throw fail('Choose one exact source to preview.');
@@ -140,7 +154,8 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
   } else if (body !== undefined) {
     if (!body || typeof body !== 'object' || Array.isArray(body) || Buffer.isBuffer(body)) throw fail('Use an account request object.');
     for (const name of ['user_id','owner','account_id','access_token','token','origin']) if (Object.hasOwn(body,name)) throw fail('Account authority cannot be overridden.');
-    if (Buffer.byteLength(JSON.stringify(body)) > 2 * 1024 * 1024) throw fail('This account request is too large.', 413);
+    const importArchive = method === 'POST' && /^agents\/(?:tormie|[0-9a-f-]{36})\/workspace\/import(?:\/preview)?$/i.test(pathname);
+    if (Buffer.byteLength(JSON.stringify(body)) > (importArchive ? 8 : 2) * 1024 * 1024) throw fail('This account request is too large.', 413);
   }
   policy.checkBody?.(body);
   if (policy.binary) options.binary = true;
@@ -151,8 +166,13 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
     await account.verifySession(epoch, true);
     if (!pinned()) throw fail('The account changed before linking finished.', 409);
   }
-  // Credential-issuing routes are absent from the allowlist; never forward secrets.
-  if (result && (Object.hasOwn(result,'access_token') || Object.hasOwn(result,'token'))) throw fail('The service returned an unexpected credential.', 502);
+  // The owner needs the one-time recipient credential from this exact issuance route.
+  // The bridge never returns interactive account credentials to the renderer.
+  if (result && (Object.hasOwn(result,'access_token') || Object.hasOwn(result,'token'))) {
+    const issuedWorkspaceGrant = method === 'POST' && /^agents\/(?:tormie|[0-9a-f-]{36})\/workspace\/grants$/i.test(pathname) &&
+      !Object.hasOwn(result,'access_token') && /^[0-9a-f-]{36}$/i.test(result.grant?.id ?? '') && /^tmk_[A-Za-z0-9_-]{43}$/.test(result.token ?? '');
+    if (!issuedWorkspaceGrant) throw fail('The service returned an unexpected credential.', 502);
+  }
   if (result?.authorization_url) validateHandoff(result.authorization_url, account.origin, '/api/v1/connections/oauth/start', 'state');
   if (pathname === 'auth/link/native' && result?.url) validateHandoff(result.url, account.origin, '/api/v1/auth/link/native/start', 'ticket');
   return result;

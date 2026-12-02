@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
 import { citationHref, citationKey, citationFromHref, normalizeCitation } from '../../apps/web/card-citations.mjs';
 import { markdown } from '../../apps/web/workspace-markdown.mjs';
+import { collectMessageCitationSources } from '../../apps/web/insight-sources.mjs';
 
 const ref = { record_id: '11111111-1111-4111-8111-111111111111', version: 2, coordinate: 'derived_transcript', source_hash: 'synthetic-hash' };
 const href = citationHref(ref);
@@ -17,6 +18,16 @@ test('citations bind only trusted exact versions and layers, including their sou
   assert.equal(normalizeCitation({ ...ref, source_hash: '"><script>' }), null);
   assert.equal(citationFromHref(href + '/extra', [ref]), null);
   assert.equal(citationKey(ref), `${ref.record_id}:2:derived_transcript`);
+});
+test('in-flight note read citations require nonblank inspected text', () => {
+  const exact={...ref,version:3}, pending={...ref,version:4};
+  const receipts=[{tool:'tormie_notes_read',connection_id:'tormie-cards',status:'complete',result:{items:[
+    {ref,metadata:{}},{ref,payload:'metadata'},{ref,text:' \n'},{ref:exact,text:'Synthetic inspected words.'},
+  ],next_requests:[pending]}}];
+  const sources=collectMessageCitationSources(undefined,receipts);
+  assert.equal(citationFromHref(citationHref(ref),sources),null);
+  assert.equal(citationFromHref(citationHref(pending),sources),null);
+  assert.deepEqual(citationFromHref(citationHref(exact),sources),exact);
 });
 test('safe Markdown renders many inline citations, preserving code and ordinary links', () => {
   const source = `An observation [1](${href}) and a counterexample [2](${href}).\n\n`;

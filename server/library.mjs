@@ -33,6 +33,8 @@ function titleTerms(question) {
 }
 
 function createSchema(db) {
+  const bumpNoteRevision = row => `INSERT INTO library_note_revisions(user_id, revision) VALUES(${row}.user_id, 1)
+    ON CONFLICT(user_id) DO UPDATE SET revision=library_note_revisions.revision+1;`;
   db.exec(`
     CREATE TABLE IF NOT EXISTS library_settings(
       user_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL, agent_read_enabled INTEGER NOT NULL DEFAULT 0);
@@ -46,6 +48,14 @@ function createSchema(db) {
       PRIMARY KEY(user_id,record_id,version),
       FOREIGN KEY(record_id,version) REFERENCES revisions(record_id,version) ON DELETE CASCADE);
     CREATE INDEX IF NOT EXISTS library_jobs_pending ON library_jobs(status,available_at,lease_until);
+    CREATE TABLE IF NOT EXISTS library_note_revisions(
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, revision INTEGER NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS library_note_revision_insert AFTER INSERT ON library_jobs
+      BEGIN ${bumpNoteRevision('new')} END;
+    CREATE TRIGGER IF NOT EXISTS library_note_revision_status AFTER UPDATE OF status ON library_jobs
+      WHEN old.status IS NOT new.status BEGIN ${bumpNoteRevision('new')} END;
+    CREATE TRIGGER IF NOT EXISTS library_note_revision_delete AFTER DELETE ON library_jobs
+      BEGIN ${bumpNoteRevision('old')} END;
     CREATE TABLE IF NOT EXISTS library_entities(
       id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL,
       name TEXT NOT NULL, name_key TEXT NOT NULL, qualifier TEXT NOT NULL, qualifier_key TEXT NOT NULL,
@@ -136,6 +146,10 @@ export class Library {
 
   isExcluded(user, id) {
     return Boolean(this.db.prepare('SELECT 1 FROM library_exclusions WHERE user_id=? AND record_id=?').get(user,id));
+  }
+
+  notesRevision(user) {
+    return this.db.prepare('SELECT revision FROM library_note_revisions WHERE user_id=?').get(user)?.revision ?? 0;
   }
 
   queue(user, record) {

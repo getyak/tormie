@@ -59,6 +59,12 @@ export class TormieClient {
   connectionRequest(id) { return this.request('/connection-requests/'+encodeURIComponent(id)); }
   proposeTool(input,key) { return this.request('/connection-tool-requests',{method:'POST',body:input,key}); }
   session() { return this.request('/auth/session'); }
+  agentWorkspaceContext(agent) { return this.request(`/agents/${encodeURIComponent(agent)}/workspace/context`); }
+  agentWorkspaceFiles(agent, input = {}) { return this.request(`/agents/${encodeURIComponent(agent)}/workspace/files?${query(input)}`); }
+  agentWorkspaceProposals(agent) { return this.request(`/agents/${encodeURIComponent(agent)}/workspace/proposals`); }
+  proposeWorkspaceChange(agent, input, key) {
+    return this.request(`/agents/${encodeURIComponent(agent)}/workspace/proposals`, { method: 'POST', body: input, key });
+  }
   login(email, password) { return this.request('/auth/email/login', { method: 'POST', body: { email, password, client: 'cli' } }); }
   notes({ q, limit = 60, cursor } = {}) { return this.request(`/records?${query({ q, limit, cursor })}`); }
   note(id) { return this.request(`/records/${encodeURIComponent(id)}`); }

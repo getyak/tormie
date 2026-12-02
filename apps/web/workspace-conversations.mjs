@@ -1,12 +1,83 @@
-import {createAccountConversation} from './account-conversation.mjs';
+import {createAccountConversation, readNoteUpdateDraft} from './account-conversation.mjs';
 import {workspaceIdentity,identityKey} from './workspace-drafts.mjs';
 import {icon} from './desktop-icons.mjs';
+import {citationPassageOffset} from './card-citations.mjs';
 
 function element(tag,text) {
   const node=document.createElement(tag);
   if(text!==undefined)node.textContent=text;
   return node;
 }
+function changedNoteEditLines(current, suggested) {
+  if (current.length + suggested.length < 1200) return;
+  const before = current.split('\n');
+  const after = suggested.split('\n');
+  const shorter = Math.min(before.length, after.length);
+  let start = 0;
+  let offset = 0;
+  while (start < shorter && before[start] === after[start]) {
+    offset += before[start].length + 1;
+    start++;
+  }
+  let tail = 0;
+  while (start + tail < shorter && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+  const beforeEnd = before.length - tail;
+  const afterEnd = after.length - tail;
+  if (start + tail < 3 || Math.max(beforeEnd, afterEnd) - start > 5) return;
+  const previous = before.slice(start, beforeEnd);
+  const next = after.slice(start, afterEnd);
+  // Full text stays visible when a compact view could obscure blank-line changes.
+  if ([...previous, ...next].some(line => !line.trim())) return;
+  const words = [previous.join('\n'), next.join('\n')];
+  if (Math.max(words[0].length, words[1].length) <= 240 && words[0].trim() !== words[1].trim()) {
+    return { line: start + 1, offset, words };
+  }
+}
+
+function noteEditWording(text, { focused, excerpt, offset }) {
+  if (focused && text === '') {
+    const empty = element('span', 'No text at this position');
+    empty.className = 'discussion-note-edit-empty';
+    return empty;
+  }
+  if (focused || !excerpt) return element('pre', text);
+  const content = element('pre');
+  content.append(text.slice(0, offset), element('mark', excerpt), text.slice(offset + excerpt.length));
+  return content;
+}
+
+function noteEditComparison(proposal, change, focused = false) {
+  const comparison = element('div');
+  comparison.className = 'discussion-note-edit-comparison';
+  const [before, after] = focused ? change.words : [proposal.current_text, proposal.text];
+  const [oldExcerpt, newExcerpt] = change?.words ?? [];
+  const offset = change?.offset;
+  const current = element('section');
+  const suggested = element('section');
+  current.append(element('h4', 'Current version ' + proposal.current_version), noteEditWording(before, { focused, excerpt: oldExcerpt, offset }));
+  suggested.append(element('h4', 'Suggested wording'), noteEditWording(after, { focused, excerpt: newExcerpt, offset }));
+  comparison.append(current, suggested);
+  return comparison;
+}
+
+function noteEditReview(proposal, heading) {
+  const change = changedNoteEditLines(proposal.current_text, proposal.text);
+  if (!change) return [heading, noteEditComparison(proposal)];
+
+  const title = element('div');
+  title.className = 'discussion-note-edit-heading';
+  title.append(heading, element('span', 'Changes from line ' + change.line));
+  const comparison = noteEditComparison(proposal, change, true);
+  comparison.classList.add('discussion-note-edit-focused');
+  const full = element('details');
+  full.className = 'discussion-note-edit-full';
+  full.append(element('summary', 'Full current and suggested text'));
+  full.addEventListener('toggle', () => {
+    if (full.open && full.childElementCount === 1) full.append(noteEditComparison(proposal, change));
+  });
+  return [title, comparison, full];
+}
+
 const coordinate=record=>record.meta?.text_layer==='derived_transcript' || (!record.meta?.text_layer && record.kind==='audio' && record.meta?.source==='ios' && record.meta?.transcript?.derived===true)?'derived_transcript':'original_text';
 function layerText(record,layer) {
   if(!record)return;
@@ -26,8 +97,11 @@ async function digest(value){
 function exact(source) {
   return {record_id:source.record_id,version:source.version,...(source.coordinate?{coordinate:source.coordinate}:{})};
 }
-function snapshot(result,version) {
-  return result.record?.version===version ? result.record : result.versions?.map(row=>row.snapshot||row).find(row=>row.version===version);
+function snapshot(result,version,preferRevision=false) {
+  const current=result.record?.version===version ? result.record : undefined;
+  if(current&&!preferRevision)return current;
+  const revision=result.versions?.find(row=>(row.snapshot||row).version===version);
+  return revision?.snapshot||revision||current;
 }
 
 // All network mutations use the captured account and view. The existing account
@@ -39,6 +113,7 @@ export function createConversationWorkspace(options) {
   const focused=options.capabilities?.focused_card_discussions===true;
   const sharedMain=options.capabilities?.shared_agent_conversation===true;
   const cardPane=options.cardPane===true;
+  const chatPage=managed && !cardPane && options.composeConversationHeader===true && !options.hasConversationDirectory?.();
   let panelOpener=null,panelRequest=0,discussionSource=null;
   let serial=0,listSerial=0,chat=null,chatReady=false,disposed=false,target=null,context=null,selection={},search='',filter='All',cursor=null,directoryTouched=false;
   const live=token=>!disposed && token===serial && identityKey(workspaceIdentity(getIdentity()))===ownerKey;
@@ -46,13 +121,20 @@ export function createConversationWorkspace(options) {
   const status=element('p');status.setAttribute('role','status');
   const shelf=element('details'),summary=element('summary','Conversations'),directory=element('section');
   shelf.className='conversation-directory';shelf.append(summary,directory);
+  if(chatPage){
+    shelf.id='side-chats-'+crypto.randomUUID();
+    summary.hidden=true;
+    directory.setAttribute('aria-label','Side chats');
+    root.dataset.chatPage='';
+  }
+  let drawerButton;
   const tools=element('div'),headerTools=element('div'),panel=element('section'),detail=element('div');
   headerTools.className='discussion-toolbar conversation-header-tools';
   tools.className='discussion-toolbar';panel.className='discussion-inspection';detail.className='discussion-detail';
   root.classList.add('discussion-workspace');root.append(shelf,tools,status,panel,detail);
   summary.addEventListener('click',()=>{directoryTouched=true;});
   const directoryWidth=matchMedia('(min-width:1120px)');
-  const resizeDirectory=()=>{if(!disposed&&managed&&!shelf.hidden&&!directoryTouched&&!selection.card)shelf.open=directoryWidth.matches;};
+  const resizeDirectory=()=>{if(!chatPage&&!disposed&&managed&&!shelf.hidden&&!directoryTouched&&!selection.card)shelf.open=directoryWidth.matches;};
   directoryWidth.addEventListener('change',resizeDirectory);
   function button(label,fn) {
     const node=element('button',label);node.type='button';
@@ -75,59 +157,224 @@ export function createConversationWorkspace(options) {
     const result=await request(path,{...opts,identity:owner,expectedOrigin:owner.origin,expectedGeneration:owner.generation,expectedUserID:owner.userId});
     assertLive(token);return result;
   }
+  async function readSnapshot(ref, token = serial) {
+    const path = '/records/' + encodeURIComponent(ref.record_id);
+    if (options.capabilities?.exact_record_versions !== true) {
+      const result = await call(path, {}, token);
+      return { saved: snapshot(result, ref.version, !!ref.range_codepoints), current: { version: result.record.version, coordinate: coordinate(result.record) } };
+    }
+    try {
+      const { record, current } = await call(path + '/versions/' + encodeURIComponent(ref.version), {}, token);
+      return { saved: record?.id === ref.record_id && record.version === ref.version ? record : null, current };
+    } catch (error) {
+      assertLive(token);
+      if (error.status === 404 && error.code === 'source_version_missing') return { saved: null };
+      throw error;
+    }
+  }
   const write=(path,method,body,key=crypto.randomUUID())=>call(path,{method,body,idempotencyKey:key});
   const remembered='conversation-last-selection';
+  const sideDraftPrefix='conversation-side-chat-draft:';
+  const sideDraftKey=id=>sideDraftPrefix+id;
+  const lockSideDraft=(id,operation)=>navigator.locks?.request?
+    navigator.locks.request('tormie-side-chat:'+ownerKey+':'+id,operation):operation();
+  function setDrawer(open,{restoreFocus=false}={}) {
+    shelf.open=open;
+    drawerButton?.setAttribute('aria-expanded',String(open));
+    if(open && chatPage)shelf.querySelector('.side-chats-close')?.focus({preventScroll:true});
+    if(restoreFocus)drawerButton?.focus({preventScroll:true});
+  }
+  async function openSideDraft(saved){
+    const token=serial;
+    const value=saved?{agentID:saved.agentID,topic:saved.topic,...(saved.conversationID?{conversationID:saved.conversationID}:{})}:{agentID:chat?.selectedAgent()?.id||'tormie',topic:{id:crypto.randomUUID(),title:'',sources:[]}};
+    if(!saved)await drafts.save(sideDraftKey(value.topic.id),value);
+    assertLive(token);
+    const opening=serial+1;
+    await open(value.conversationID?{conversationID:value.conversationID,sideDraftID:value.topic.id}:value);
+    if(live(opening))detail.querySelector('textarea[name=message]')?.focus({preventScroll:true});
+  }
+  function sideChatLabel(text){
+    const label=text.replace(/\s+/gu,' ').trim();
+    let length=0;
+    for(const {index,segment} of new Intl.Segmenter().segment(label)){
+      if(++length>56||index+segment.length>180)return index?label.slice(0,index)+'…':'Side chat';
+    }
+    return label||'Side chat';
+  }
+  async function localSideDrafts(token){
+    const keys=await drafts.keys(sideDraftPrefix);
+    const entries=await Promise.all(keys.map(key=>drafts.read(key)));
+    const pending=entries.filter(entry=>entry?.topic?.id);
+    let legacy=await drafts.read(remembered);
+    if(legacy?.conversationID&&legacy.agentID&&!legacy.topic){
+      const alias=await drafts.read('conversation-draft-scope:'+legacy.conversationID);
+      if(alias?.scope?.startsWith('topic:')&&await hasLocalDraft(legacy.agentID,alias.scope,token)){
+        legacy={...legacy,topic:{id:alias.scope.slice(6),title:'',sources:[]}};
+      }
+    }
+    if(legacy?.topic?.id&&!pending.some(entry=>entry.topic.id===legacy.topic.id)){
+      const id=legacy.topic.id,marker='conversation-side-chat-migrated:'+id;
+      await lockSideDraft(id,async()=>{
+        const known=await drafts.read(sideDraftKey(id));
+        if(known){pending.push(known);return;}
+        if(await drafts.read(marker))return;
+        assertLive(token);
+        await drafts.save(sideDraftKey(id),legacy);
+        await drafts.save(marker,true);
+        pending.push(legacy);
+      });
+    }
+    const displayed=await Promise.all(pending.map(async entry=>{
+      if(entry.topic.title||entry.conversationID)return entry;
+      const suffix=(entry.agentID||'tormie')+':topic:'+entry.topic.id;
+      const draft=await drafts.read('account-conversation:'+suffix);
+      if(draft?.text?.trim())return {...entry,preview:sideChatLabel(draft.text)};
+      if(draft?.references?.length||draft?.reply||entry.topic.id===selection.topic?.id)return entry;
+      const media=await drafts.read('account-conversation-media:'+suffix);
+      return media?.attachments?.length?entry:null;
+    }));
+    assertLive(token);
+    return displayed.filter(Boolean);
+  }
+  function openDrawer(){
+    if(!directory.firstChild){
+      const title=element('h3','Side chats');
+      const close=button('Close side chats',()=>setDrawer(false,{restoreFocus:true}));
+      close.className='side-chats-close';close.innerHTML=icon('close',16);close.setAttribute('aria-label','Close side chats');
+      const heading=element('header');heading.className='side-chats-heading';heading.append(title,close);
+      directory.append(heading);
+    }
+    setDrawer(true);
+  }
   async function choose(row) {
     const value=row?.is_primary?{daily:true}:row?{conversationID:row.id,agentID:row.agent_id}: {daily:true};
+    const opening=serial+1;
     await open({...value,rememberSelection:true});
+    if(chatPage&&live(opening)){
+      const title=detail.querySelector('.chat-identity h2');
+      if(title){title.tabIndex=-1;title.focus({preventScroll:true});}
+    }
+  }
+  function directoryControls() {
+    let form=directory.querySelector('form'),select=directory.querySelector('select');
+    if(!form){
+      const input=element('input');input.type='search';input.placeholder=chatPage?'Search side chats':'Search conversations';input.setAttribute('aria-label',input.placeholder);input.value=search;
+      const submit=button('Search',()=>{search=input.value;return list();});submit.className='conversation-search-submit';submit.setAttribute('aria-label','Search');submit.title=input.placeholder;submit.innerHTML=icon('search',16);
+      form=element('form');form.append(input,submit);form.onsubmit=event=>{event.preventDefault();submit.click();};
+      select=element('select');select.setAttribute('aria-label','Conversation filter');
+      for(const value of ['All','Active','Needs attention','Archived'])select.append(element('option',value));
+      select.onchange=()=>{const token=serial;filter=select.value;void list().catch(error=>{if(live(token))status.textContent=error.message;});};
+      if(chatPage){
+        const controls=element('div');controls.className='side-chats-controls';controls.append(form,select);directory.append(controls);
+      }else directory.append(form,select);
+    }
+    select.value=filter;
+    if(shelf.dataset.focusSearch){delete shelf.dataset.focusSearch;form.querySelector('input').focus({preventScroll:true});}
+  }
+  function renderLocalSideDrafts(pending) {
+    directory.querySelector('.side-chats-local')?.remove();
+    const local=element('div');local.className='side-chats-local';
+    const create=button('New side chat',async()=>{
+      create.disabled=true;
+      try{await openSideDraft();}finally{create.disabled=false;}
+    });
+    create.className='side-chats-create';create.innerHTML=icon('plus',16);create.append('New side chat');local.append(create);
+    for(const draft of pending){
+      const title=draft.topic.title||draft.preview;
+      const label=title?'Resume draft: '+title:'Resume side chat draft';
+      const resume=button(label,()=>openSideDraft(draft));resume.className='side-chats-resume';local.append(resume);
+    }
+    const more=element('details');more.className='side-chats-options';
+    more.append(element('summary','More options'),button('New topic with notes',()=>pickSources(true)));local.append(more);
+    directory.insertBefore(local,directory.querySelector('.side-chats-results'));
   }
   async function list(more=false) {
     const ticket=++listSerial,view=serial;
-    try{
+    const currentList=()=>ticket===listSerial&&live(view);
     const params=new URLSearchParams({view:'workspace',q:search,limit:'30',archived:String(filter==='Archived')});
-    if(filter==='Needs attention' || filter==='Active')params.set('activity',filter==='Active'?'active':'attention');
-    if(more && cursor)params.set('cursor',cursor);
-    const result=await call('/conversations?'+params,{},view);if(ticket!==listSerial)return;
-    if(!more) {
-      const retained=directory.querySelector('input[type=search]'),retainedForm=retained?.closest('form'),retainedSelect=directory.querySelector('select');
-      const input=retained||element('input');input.type='search';input.placeholder='Search conversations';input.setAttribute('aria-label',input.placeholder);if(!retained)input.value=search;
-      const submit=retainedForm?.querySelector('button')||button('Search',()=>{search=input.value;return list();});submit.className='conversation-search-submit';submit.setAttribute('aria-label','Search');submit.title='Search conversations';submit.innerHTML=icon('search',16);
-      const form=retainedForm||element('form');if(!retainedForm)form.append(input,submit);
-      form.onsubmit=e=>{e.preventDefault();form.querySelector('button').click();};
-      const select=retainedSelect||element('select');select.setAttribute('aria-label','Conversation filter');
-      if(!retainedSelect)for(const value of ['All','Active','Needs attention','Archived'])select.append(element('option',value));
-      select.value=filter;select.onchange=()=>{filter=select.value;list().catch(error=>{if(live(serial))status.textContent=error.message;});};
-      for(const child of [...directory.children])if(child!==retainedForm&&child!==retainedSelect)child.remove();
-      if(!retainedForm)directory.append(form);if(!retainedSelect)directory.append(select);directory.append(button('New topic',()=>pickSources(true)));
-      if(!search && filter==='All'){const daily=button('With Tormie',()=>choose(null));daily.setAttribute('aria-current',target?.kind==='daily'?'page':'false');directory.append(daily);}
+    if(filter==='Needs attention'||filter==='Active')params.set('activity',filter==='Active'?'active':'attention');
+    if(more&&cursor)params.set('cursor',cursor);
+    directoryControls();
+    let results=directory.querySelector('.side-chats-results');
+    if(!results){results=element('div');results.className='side-chats-results';directory.append(results);}
+    let pending=[];
+    if(chatPage&&!more){
+      pending=await localSideDrafts(view);
+      if(!currentList())return;
+      renderLocalSideDrafts(pending);
     }
-    directory.querySelector('[data-more]')?.remove();
-    for(const row of result.conversations.filter(row=>!row.is_primary || search || filter!=='All')){const item=button(row.is_primary?'With Tormie':row.title,()=>choose(row));item.title=row.title;item.setAttribute('aria-current',row.id===target?.conversationID?'page':'false');directory.append(item);}
+    const loading=element('p',chatPage?'Loading side chats…':'Loading conversations…');loading.className='side-chats-loading';loading.setAttribute('role','status');
+    if(!more)results.replaceChildren(loading);
+    let result;
+    try{result=await call('/conversations?'+params,{},view);}
+    catch(error){
+      if(!currentList())return;
+      if(!chatPage||more)throw error;
+      results.replaceChildren(element('p','Side chats could not be loaded.'),button('Retry side chats',()=>list()));return;
+    }
+    if(!currentList())return;
+    if(!more){
+      results.replaceChildren();
+      if(!chatPage)results.append(button('New topic',()=>pickSources(true)));
+      if(!search&&filter==='All'){
+        const daily=button(chatPage?'Main chat':'With Tormie',()=>choose(null));
+        daily.setAttribute('aria-current',target?.kind==='daily'?'page':'false');results.append(daily);
+      }
+      if(chatPage){
+        const delivered=pending.filter(draft=>result.conversations.some(row=>row.id===draft.conversationID));
+        if(delivered.length){
+          renderLocalSideDrafts(pending.filter(draft=>!delivered.includes(draft)));
+          void Promise.all(delivered.map(draft=>drafts.remove(sideDraftKey(draft.topic.id)))).catch(()=>{});
+        }
+        const label=element('h4',search?'Search results':filter==='All'?'Recent':filter);label.className='side-chats-list-label';results.append(label);
+      }
+    }
+    results.querySelector('[data-more]')?.remove();
+    const rows=result.conversations.filter(row=>!row.is_primary||search||filter!=='All');
+    for(const row of rows){
+      const item=button(row.is_primary?(chatPage?'Main chat':'With Tormie'):row.title,()=>choose(row));
+      item.title=row.title;item.setAttribute('aria-current',row.id===target?.conversationID?'page':'false');results.append(item);
+    }
     const workRows=result.note_work.filter(row=>filter==='Active'?row.status!=='failed':['failed','awaiting_approval'].includes(row.status));
-    if(!more && ['Needs attention','Active'].includes(filter) && workRows.length){
-      directory.append(element('h3','Note work'));
-      for(const work of workRows)directory.append(button((work.status==='failed'?'Needs attention':'In progress')+' · '+(work.text||'Note feedback'),()=>open(workTarget(work))));
+    if(!more&&['Needs attention','Active'].includes(filter)&&workRows.length){
+      results.append(element('h3','Note work'));
+      for(const work of workRows)results.append(button((work.status==='failed'?'Needs attention':'In progress')+' · '+(work.text||'Note feedback'),()=>open(workTarget(work))));
+    }
+    if(chatPage&&!more&&!rows.length&&!workRows.length){
+      const empty=element('p',search?'No side chats match your search.':filter==='All'?'No side chats yet.':'Nothing here yet.');
+      empty.className='side-chats-empty';results.append(empty);
     }
     cursor=result.next_cursor;
-    if(cursor){const next=button('More conversations',()=>list(true));next.dataset.more='';directory.append(next);}
-    }catch(error){if(ticket!==listSerial||!live(view))return;throw error;}
+    if(cursor){const next=button('More conversations',()=>list(true));next.dataset.more='';results.append(next);}
   }
   root.addEventListener('keydown',event=>{
-    if(!managed || event.isComposing || event.key.toLowerCase()!=='k' || !(event.metaKey||event.ctrlKey))return;
+    if(chatPage&&shelf.open&&event.key==='Escape'&&!event.isComposing&&event.keyCode!==229){
+      event.preventDefault();event.stopPropagation();setDrawer(false,{restoreFocus:true});return;
+    }
+    if(chatPage||!managed||event.isComposing||event.key.toLowerCase()!=='k'||!(event.metaKey||event.ctrlKey))return;
     const notesSearch=document.getElementById('searchRecordsButton');
-    if(options.source==='web' && notesSearch){event.preventDefault();notesSearch.click();return;}
+    if(options.source==='web'&&notesSearch){event.preventDefault();notesSearch.click();return;}
     if(shelf.hidden)return;
     event.preventDefault();
-    if(shelf.open)directory.querySelector('input[type=search]')?.focus();
+    if(shelf.open&&directory.querySelector('input[type=search]'))directory.querySelector('input[type=search]').focus();
     else {shelf.dataset.focusSearch='true';shelf.open=true;}
   });
-  shelf.ontoggle=()=>{if(shelf.open && managed)list().then(()=>{
-    if(shelf.dataset.focusSearch){delete shelf.dataset.focusSearch;directory.querySelector('input[type=search]')?.focus();}
-  }).catch(error=>{if(live(serial))status.textContent=error.message;});};
+  shelf.ontoggle=()=>{
+    const token=serial;
+    if(shelf.open&&managed)void list().catch(error=>{if(live(token))status.textContent=error.message;});
+  };
+  if(chatPage){
+    const dismiss=event=>{if(shelf.open&&!shelf.contains(event.target)&&!drawerButton?.contains(event.target))setDrawer(false);};
+    root.addEventListener('pointerdown',dismiss);
+    root.addEventListener('focusin',dismiss);
+  }
   function closePanel({restore=true,toComposer=false}={}){
     ++panelRequest;
     panel.replaceChildren();
     delete panel.dataset.resultOrigin;
+    if (!cardPane && restore && toComposer) {
+      chat?.restoreFocus(detail.querySelector('textarea[name=message]'));
+    }
     if(cardPane){
       detail.inert=false;
       const opener=panelOpener;
@@ -135,44 +382,159 @@ export function createConversationWorkspace(options) {
       if(restore){
         const destination=toComposer?detail.querySelector('textarea[name=message]'):
           opener?.isConnected?opener:detail.querySelector('.conversation-agent-avatar');
-        destination?.focus({preventScroll:true});
+        if(chat)chat.restoreFocus(destination);
+        else destination?.focus({preventScroll:true});
       }
     }
   }
-  function showPanel(...nodes){
+  function renderPanel(nodes, heading){
     ++panelRequest;
     const fromNote=panel.dataset.resultOrigin==='notes';
     const back=button('Close details',()=>fromNote?options.onClose():closePanel());
-    if(!cardPane){panel.replaceChildren(back,...nodes);return;}
+    if(!cardPane){panel.replaceChildren(back,...(heading?[heading]:[]),...nodes);return;}
     if(!panel.firstChild&&!panelOpener&&detail.contains(document.activeElement))panelOpener=document.activeElement;
     back.innerHTML=icon('left',16);back.append(fromNote?'Back to note':'Back to discussion');
     const header=element('header');header.append(back);
     const body=element('div');body.className='discussion-inspection-body';body.append(...nodes);
-    panel.replaceChildren(header,body);
+    panel.replaceChildren(header,...(heading?[heading]:[]),body);
     detail.inert=true;
     back.focus({preventScroll:true});
   }
+  const showPanel=(...nodes)=>renderPanel(nodes);
   panel.addEventListener('keydown',event=>{
     if(!cardPane||event.key!=='Escape'||event.isComposing||event.keyCode===229)return;
     event.preventDefault();event.stopPropagation();
     if(panel.dataset.resultOrigin==='notes')void options.onClose();else closePanel();
   });
+  async function beginNoteUpdateDraft(ref) {
+    const activePanel = panelRequest;
+    const selectedChat = chat;
+    const isCurrent = () => activePanel === panelRequest && selectedChat === chat && selectedChat?.isShowingMain();
+    if (!isCurrent()) return;
+    await selectedChat.draftNoteEdit(ref, { isCurrent });
+    if (isCurrent()) { status.textContent = ''; closePanel({ toComposer: true }); }
+  }
   async function sourceView(ref,back,opener=document.activeElement) {
-    const ticket=++panelRequest;
-    let old;
-    try{old=snapshot(await call('/records/'+encodeURIComponent(ref.record_id)),ref.version);}
-    catch(error){if(error.status!==404 && error.code!=='not_found')throw error;}
-    if(cardPane&&ticket!==panelRequest)return;
+    const ticket=++panelRequest, token=serial;
+    let old,current;
+    try{({saved:old,current}=await readSnapshot(ref,token));}
+    catch(error){
+      if(ticket!==panelRequest||!live(token))return;
+      if(error.status!==404 && error.code!=='not_found')throw error;
+    }
+    const checkHash = ref.source_hash && (options.capabilities?.exact_record_versions === true || ref.range_codepoints);
+    const verified = !old || old.id === ref.record_id && old.version === ref.version
+      && (!checkHash || await digest(JSON.stringify(old)) === ref.source_hash);
+    if(ticket!==panelRequest||!live(token))return;
     if(cardPane&&!panel.firstChild&&detail.contains(opener))panelOpener=opener;
+    if (!verified) {
+      showPanel(element('h3', 'Source · version ' + ref.version), element('p', 'This saved source no longer matches the citation.'));
+      return;
+    }
     const layer=ref.coordinate||(old&&coordinate(old));
-    showPanel(element('h3','Source · version '+ref.version),element('small',layer==='derived_transcript'?'Derived transcript':'Original text'),element('p',layerText(old,layer)??'This source layer is unavailable.'),...(back?[button('Back',back)]:[]));
+    const text = layerText(old, layer);
+    const heading = element('div');
+    heading.className = 'discussion-source-heading';
+    const label = element('small',layer==='derived_transcript'?'Derived transcript':'Original text');
+    if (Number.isFinite(Date.parse(old?.captured_at))) {
+      const time = element('time',new Date(old.captured_at).toLocaleDateString([], {year:'numeric',month:'short',day:'numeric'}));
+      time.dateTime = old.captured_at;
+      label.append(' · ',time);
+    }
+    heading.append(element('h3','Source · version '+ref.version),label);
+    const body = element('p');
+    body.className = 'discussion-source-text';
+    const offset = typeof text === 'string' ? citationPassageOffset(text,ref) : -1;
+    let mark;
+    if (offset >= 0) {
+      mark = element('mark', ref.quote);
+      body.append(text.slice(0,offset),mark,text.slice(offset+ref.quote.length));
+    } else body.textContent = text ?? 'This source layer is unavailable.';
+    const actions = [];
+    if (options.capabilities?.note_edit_proposals === true && chat?.isShowingMain() && chat.selectedAgent().id === 'tormie' && layer === 'original_text' && current?.version === ref.version && text?.trim()) {
+      actions.push(button('Draft note update', () => beginNoteUpdateDraft({
+        ...exact(ref), ...(ref.source_hash ? { source_hash: ref.source_hash } : {}), coordinate: layer, quote: text,
+      })));
+    }
+    renderPanel([body,...actions,...(back?[button('Back',back)]:[])],heading);
+    const scroller = mark?.closest('.discussion-inspection-body');
+    if (scroller) scroller.scrollTop += mark.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16;
+  }
+  async function reviewNoteEdit(message, opener) {
+    const ticket = ++panelRequest;
+    let proposal;
+    try { ({ proposal } = await call('/messages/' + encodeURIComponent(message.id) + '/note-edit')); }
+    catch (error) { if (ticket === panelRequest) throw error; return; }
+    if (ticket !== panelRequest) return;
+    status.textContent = '';
+    if (cardPane && !panel.firstChild && detail.contains(opener)) panelOpener = opener;
+    const heading = element('h3', 'Review note update');
+    if (proposal.applied_version) {
+      showPanel(heading, element('p', 'Saved as note version ' + proposal.applied_version + '.'));
+      return;
+    }
+    if (proposal.current_version !== proposal.base_version) {
+      const actions = chat?.selectedAgent().id === 'tormie' && proposal.current_text.trim() ? [button('Draft update for current version', () => beginNoteUpdateDraft({
+        record_id: proposal.record_id, version: proposal.current_version, coordinate: 'original_text', quote: proposal.current_text,
+      }))] : [];
+      showPanel(heading, element('p', 'This suggestion was drafted for version ' + proposal.base_version + '. Request a new update for the current version.'), ...actions, noteEditComparison(proposal));
+      return;
+    }
+    if (proposal.current_text === proposal.text) {
+      showPanel(heading, noteEditComparison(proposal), element('p', 'The current version already has these words.'));
+      return;
+    }
+    const save = button('Save note version', async () => {
+      const savingPanel = panelRequest;
+      save.disabled = true;
+      try {
+        const response = await write('/records/' + encodeURIComponent(proposal.record_id) + '/note-edit', 'POST', {
+          message_id: message.id, expected_version: proposal.base_version,
+        }, 'note-edit:' + message.id);
+        const record = response.record;
+        if (record?.id !== proposal.record_id || record.version !== proposal.base_version + 1 || record.text !== proposal.text
+          || record.meta?.note_edit?.message_id !== message.id) throw new Error('The new version was not confirmed. Try again.');
+        options.onSaved?.(response, { kind: 'record', id: record.id });
+        if (savingPanel === panelRequest) showPanel(heading, element('p', 'Saved as note version ' + record.version + '.'));
+      } catch (error) {
+        if (savingPanel !== panelRequest) return;
+        if (error.status === 409 && error.code === 'version_conflict') return reviewNoteEdit(message, opener);
+        throw error;
+      } finally { save.disabled = false; }
+    });
+    save.classList.add('discussion-note-edit-save');
+    showPanel(...noteEditReview(proposal, heading), save);
+  }
+  async function reviewNoteTarget(item) {
+    const ticket = ++panelRequest;
+    const target = item.deliveryBody?.note_edit_target;
+    if (!target) throw new Error('Reopen the retained message to choose its note.');
+    const first = await readSnapshot(target);
+    if (ticket !== panelRequest) return;
+    const next = { ...target, version: first.current?.version, coordinate: 'original_text' };
+    if (!next.version || first.current?.coordinate !== 'original_text') throw new Error('The current written note is unavailable.');
+    const latest = next.version === target.version ? first : await readSnapshot(next);
+    if (ticket !== panelRequest) return;
+    const text = layerText(latest.saved, 'original_text');
+    if (!text?.trim() || latest.current?.version !== next.version || latest.current.coordinate !== 'original_text') throw new Error('The note changed while opening it. Review the updated note again.');
+    status.textContent = '';
+    showPanel(element('h3', 'Review updated note'), element('h4', 'Current version ' + next.version), element('p', text),
+      button('Use current version in draft', async () => {
+        const activePanel = panelRequest;
+        await chat.recover(item, { noteEditSource: { ...next, quote: text }, isCurrent: () => activePanel === panelRequest });
+        if (activePanel === panelRequest) { status.textContent = ''; closePanel({ toComposer: true }); }
+      }));
   }
   function sourceButton(ref,back) {
     return button((ref.quote?.slice(0,65)||'View source')+' · v'+ref.version,()=>sourceView(ref,back));
   }
   async function editSelection(sources){
     if(!selection.topic || target.conversationID)return replaceSources(sources);
-    selection={...selection,topic:{...selection.topic,sources}};await drafts.save(remembered,selection);await open(selection);inspectContext();
+    const key=chatPage?sideDraftKey(selection.topic.id):remembered;
+    if(chatPage&&(await drafts.read(key))?.creation)throw new Error('Finish retrying this first message before changing its sources.');
+    selection={...selection,topic:{...selection.topic,sources}};
+    await drafts.save(key,selection);
+    await open(selection);inspectContext();
   }
   async function replaceSources(sources,excluded=context.excluded_conversations){
     const id=target.conversationID,body={expected_revision:context.revision,sources,excluded_conversations:excluded};
@@ -222,13 +584,13 @@ export function createConversationWorkspace(options) {
       if(topic){
         if(!name.value.trim())throw new Error('Enter a topic title.');
         const value={agentID:selection.agentID||'tormie',topic:{id:key,title:name.value.trim(),sources:refs,...(Number.isInteger(context?.latest_space_version)?{space_version:context.latest_space_version}:{})}};
-        await drafts.save(remembered,value);await open(value);
+        await drafts.save(chatPage?sideDraftKey(value.topic.id):remembered,value);await open(value);
       }
       else if(target.conversationID || selection.topic)await editSelection([...(context?.sources||[]),...refs]);
       else {for(const ref of refs)await chat.reference(ref,{identity:owner});closePanel({toComposer:true});}
     });form.append(start);
     form.addEventListener('keydown',event=>{if(event.key!=='Enter'||event.isComposing||event.keyCode===229||![name,query].includes(event.target))return;event.preventDefault();if(event.target===name)start.click();else void searchNotes().catch(error=>{if(live(token))status.textContent=error.message;});});
-    shelf.open=false;showPanel(element('h3',topic?'New topic':'Select notes'),form);(topic?name:query).focus();if(!topic)await load();
+    setDrawer(false);showPanel(element('h3',topic?'New topic':'Select notes'),form);(topic?name:query).focus();if(!topic)await load();
   }
   function noteResultSource(version,preview){
     const source=element('section');
@@ -303,9 +665,9 @@ export function createConversationWorkspace(options) {
       showPanel(result.source,loading);
     }
     const requestedPanel=panelRequest;
-    if(result&&!preview)void call('/records/'+row.record_id,{},token).then(data=>{
+    if(result&&!preview)void readSnapshot(row,token).then(({saved})=>{
       if(!live(token)||!panel.contains(result.source))return;
-      const saved=snapshot(data,row.version),original=layerText(saved,row.coordinate);
+      const original=layerText(saved,row.coordinate);
       if(original?.trim())result.source.querySelector('p').textContent=original.trim().slice(0,320);
     }).catch(()=>{});
     try{
@@ -354,7 +716,7 @@ export function createConversationWorkspace(options) {
   }
   async function startUpdatedTopic(){
     const value={agentID:selection.agentID||'tormie',topic:{id:crypto.randomUUID(),title:target.title,sources:context.sources,space_version:context.latest_space_version}};
-    await drafts.save(remembered,value);await open(value);
+    await drafts.save(chatPage?sideDraftKey(value.topic.id):remembered,value);await open(value);
   }
   function toolbar(){
     headerTools.querySelector('[data-context-action]')?.remove();
@@ -364,6 +726,18 @@ export function createConversationWorkspace(options) {
     if(cardPane)headerTools.append(group);
     else (options.composeConversationHeader?headerTools:tools).prepend(group);
     const contextButton=button('Context',inspectContext);
+    if(chatPage){
+      if(target.kind!=='daily'&&target.kind!=='primary'){
+        const main=button('Back to main chat',()=>choose(null));
+        main.className='main-chat-return';main.innerHTML=icon('left',16);main.append('Main chat');main.setAttribute('aria-label','Back to main chat');
+        group.append(main);
+      }
+      contextButton.className='chat-header-icon';contextButton.innerHTML=icon('book',17);contextButton.setAttribute('aria-label','Context');contextButton.title='Context';
+      drawerButton=button('Side chats',()=>shelf.open?setDrawer(false,{restoreFocus:true}):openDrawer());
+      drawerButton.className='side-chats-toggle';drawerButton.innerHTML=icon('floating',17);drawerButton.append('Side chats');
+      drawerButton.setAttribute('aria-controls',shelf.id);drawerButton.setAttribute('aria-expanded',String(shelf.open));
+      group.append(drawerButton);
+    }
     if(!cardPane)group.append(contextButton);
     if(context?.configuration_changed && (context.anchor || target.kind==='topic')){
       const warning=element('div');warning.dataset.configurationWarning='';warning.append(element('span','Assistant settings changed'),button('Use updated settings',()=>context.anchor?open({card:context.anchor,agentID:selection.agentID,updated:true}):startUpdatedTopic()));tools.append(warning);
@@ -379,6 +753,7 @@ export function createConversationWorkspace(options) {
       await write('/conversations/'+target.conversationID,'PATCH',{archived:!target.archived});target.archived=!target.archived;toolbar();if(shelf.open)await list();
     }):null;
     more.append(summary);
+    if(chatPage){summary.innerHTML=icon('more',17);summary.setAttribute('aria-label','More');summary.title='Chat actions';}
     if(cardPane){
       summary.innerHTML=icon('more',18);summary.setAttribute('aria-label','More');summary.title='Discussion actions';
       const actions=element('div');actions.className='discussion-more-actions';
@@ -386,11 +761,11 @@ export function createConversationWorkspace(options) {
       if(newDiscussion)actions.append(newDiscussion);
       if(archive)actions.append(archive);
       more.append(actions);
-      more.addEventListener('keydown',event=>{
-        if(event.key!=='Escape'||event.isComposing||!more.open)return;
-        event.preventDefault();event.stopPropagation();more.open=false;summary.focus();
-      });
     }else more.append(archive);
+    if(cardPane||chatPage)more.addEventListener('keydown',event=>{
+      if(event.key!=='Escape'||event.isComposing||!more.open)return;
+      event.preventDefault();event.stopPropagation();more.open=false;summary.focus();
+    });
     group.append(more);
   }
   async function provisionalScope(ref,updated,configurationKey){
@@ -401,7 +776,10 @@ export function createConversationWorkspace(options) {
     const local=await drafts.read('account-conversation:'+suffix);assertLive(token);
     if(local?.text || local?.references?.length || local?.reply)return true;
     const media=await drafts.read('account-conversation-media:'+suffix);assertLive(token);
-    return !!media?.attachments?.length;
+    if (media?.attachments?.length) return true;
+    const noteDraft = options.capabilities?.note_edit_proposals === true && await readNoteUpdateDraft(drafts, suffix);
+    assertLive(token);
+    return !!noteDraft;
   }
   async function open(detailOptions={}) {
     const token=++serial;
@@ -411,6 +789,7 @@ export function createConversationWorkspace(options) {
     tools.replaceChildren();headerTools.replaceChildren();root.insertBefore(tools,status);closePanel({restore:false});detail.replaceChildren();directory.replaceChildren();shelf.open=false;shelf.hidden=cardPane||!managed||!!options.hasConversationDirectory?.();status.textContent='';directoryTouched=false;
     const {resumeRecent,rememberSelection,...explicit}=detailOptions;
     let value=explicit,rememberRecent=false;
+    if(chatPage&&!Object.keys(value).length)value={daily:true};
     if(managed&&!Object.keys(value).length){
       const saved=await drafts.read(remembered);
       assertLive(token);
@@ -448,13 +827,25 @@ export function createConversationWorkspace(options) {
       if(!managed){status.textContent='Topics require an updated service.';return;}
       const topic=value.topic;
       context={sources:topic.sources,anchor:null,excluded_conversations:[],latest_space_version:topic.space_version};
-      target={title:topic.title,kind:'topic',draftScope:'topic:'+topic.id,async prepareTopic(){
-        const payload={kind:'topic',title:topic.title,sources:topic.sources,agent_id:agentID,...(Number.isInteger(topic.space_version)?{space_version:topic.space_version}:{})};
+      target={title:topic.title||'New side chat',kind:'topic',draftScope:'topic:'+topic.id,async prepareTopic(text){
+        const key=sideDraftKey(topic.id);
+        const initial={kind:'topic',title:topic.title||sideChatLabel(text),sources:topic.sources,agent_id:agentID,
+          ...(Number.isInteger(topic.space_version)?{space_version:topic.space_version}:{})};
+        const saved=chatPage?await lockSideDraft(topic.id,async()=>{
+          const draft=await drafts.read(key)||value;
+          assertLive(token);
+          if(draft.creation)return draft;
+          const creation={...initial,title:draft.topic.title||initial.title,sources:draft.topic.sources};
+          return drafts.save(key,{...draft,topic:{...draft.topic,title:creation.title},creation});
+        }):null;
+        const payload=saved?.creation||initial;
+        assertLive(token);
         const {conversation:row}=await write('/conversations','POST',payload,topic.id);
         if(!row?.id || row.kind!=='topic' || row.agent_id!==agentID || row.user_id!==owner.userId)throw new Error('The service did not confirm the selected topic.');
         await drafts.save('conversation-draft-scope:'+row.id,{scope:'topic:'+topic.id});assertLive(token);
-        await drafts.save(remembered,{conversationID:row.id,agentID});assertLive(token);
-        context.revision=row.context_revision;target.revision=row.context_revision;target.conversationID=row.id;toolbar();return row.id;
+        if(!chatPage){await drafts.save(remembered,{conversationID:row.id,agentID});assertLive(token);}
+        if(saved){await drafts.save(key,{...saved,conversationID:row.id});assertLive(token);}
+        context.revision=row.context_revision;target.revision=row.context_revision;target.conversationID=row.id;target.title=row.title||payload.title;toolbar();return row.id;
       }};
     }else if(card && !value.conversationID){
       if(!managed){status.textContent='Card discussions require an updated service.';return;}
@@ -522,20 +913,25 @@ export function createConversationWorkspace(options) {
     if(conversation){target.conversationID=conversation.id;target.revision=context?.revision;target.archived=!!conversation.archived_at;}
     if(managed && !card && !conversation && !value.topic){conversation=(await call(focused||sharedMain?'/conversation':'/agents/'+encodeURIComponent(agentID)+'/conversation',{},token)).conversation;target.conversationID=conversation.id;context=(await call('/conversations/'+conversation.id+'/context',{},token)).context;target.revision=context.revision;target.kind=conversation.is_primary?'daily':conversation.kind;}
     toolbar();
-    if(!card && !shelf.hidden && matchMedia('(min-width:1120px)').matches)shelf.open=true;
+    if(!chatPage && !card && !shelf.hidden && matchMedia('(min-width:1120px)').matches)shelf.open=true;
     const ref=context?.anchor||card;
     if(ref){
       let original;
-      try{original=await call('/records/'+ref.record_id,{},token);}
+      try{original=await readSnapshot(ref,token);}
       catch(error){
         assertLive(token);
         if(!conversation || !(error.status===404||error.code==='not_found'))throw error;
       }
-      const snap=original&&snapshot(original,ref.version);
+      const snap=original?.saved;
       if(!snap || layerText(snap,ref.coordinate)===undefined){
         target.sourceUnavailable=true;tools.append(element('p','The discussion source is unavailable.'));
       }else{
         if(target.cardContext&&!target.cardContext.coordinate)target.cardContext.coordinate=coordinate(snap);
+        target.anchorImageCount=snap.assets?.filter(asset=>asset.mime_type?.startsWith('image/')).length||0;
+        target.anchorHasTwoTextLayers=['original_text','derived_transcript'].every(layer=>{
+          const value=layerText(snap,layer);
+          return typeof value==='string' && value.trim().length>0;
+        });
         const wording=layerText(snap,ref.coordinate);
         discussionSource={...ref,preview:wording?.trim().slice(0,320)};
         const source=button('View source',()=>sourceView(ref));
@@ -547,7 +943,7 @@ export function createConversationWorkspace(options) {
           source.title=preview?preview+' · v'+ref.version:'View source · v'+ref.version;
           headerTools.prepend(source);
         }else tools.append(source);
-        if(original.record.version!==ref.version)tools.append(element('span','Based on an earlier version'),button('Discuss latest',()=>open({card:{record_id:ref.record_id,version:original.record.version,coordinate:coordinate(original.record)},agentID})));
+        if(original.current.version!==ref.version)tools.append(element('span','Based on an earlier version'),button('Discuss latest',()=>open({card:{record_id:ref.record_id,version:original.current.version,coordinate:original.current.coordinate},agentID})));
         try{
           const {work}=await call('/record-work?record_ids='+ref.record_id,{},token);
           for(const row of work.filter(row=>row.version===ref.version && row.agent_id===agentID &&
@@ -571,9 +967,16 @@ export function createConversationWorkspace(options) {
     }
     const composedHeader=managed&&options.composeConversationHeader===true;
     root.dataset.composedHeader=String(composedHeader);
-    chat=createAccountConversation({...options,root:detail,target,headerActions:cardPane||composedHeader?headerTools:null,contextBar:cardPane?tools:null,onBack:cardPane?options.onClose:composedHeader?options.onBack:null,
+    const sideDraftID=value.sideDraftID||value.topic?.id;
+    chat=createAccountConversation({...options,root:detail,target,chatPage,onSaved(receipt,item){
+      if(chatPage&&sideDraftID&&target?.conversationID&&receipt.message?.conversation_id===target.conversationID){
+        void drafts.remove(sideDraftKey(sideDraftID)).catch(error=>{if(live(token))status.textContent=error.message;});
+      }
+      options.onSaved?.(receipt,item);
+    },headerActions:cardPane||composedHeader?headerTools:null,contextBar:cardPane?tools:null,onBack:cardPane?options.onClose:composedHeader?options.onBack:null,
+      onBackToMain:chatPage&&target.kind&&!['daily','primary'].includes(target.kind)?()=>choose(null):null,
       getIdentity:()=>identityKey(workspaceIdentity(getIdentity()))===ownerKey?owner:null,
-      onOriginal:(source,opener)=>sourceView(source,null,opener),onInspect:inspectResult,onReviewContext:reviewChanged,onResolved:resolved});
+      onOriginal:(source,opener)=>sourceView(source,null,opener),onInspect:inspectResult,onReviewContext:reviewChanged,onReviewNoteEdit:reviewNoteEdit,onReviewNoteTarget:reviewNoteTarget,onResolved:resolved});
     // A daily conversation's nominal owner is not a request to replace this
     // device's retained next responder. Only an explicit Agent choice does that.
     const sharedDaily=sharedMain && !target.draftScope && !target.cardContext && !target.prepareTopic;
@@ -591,14 +994,13 @@ export function createConversationWorkspace(options) {
     if(value.quoteFromResult){
       await chat.quote(value.quoteFromResult,{cardHandoff:value.cardHandoff===true});
       assertLive(token);
-      await drafts.save(remembered,value.daily?{daily:true}:{conversationID:target.conversationID,agentID});
-      assertLive(token);
+      if(!chatPage){await drafts.save(remembered,value.daily?{daily:true}:{conversationID:target.conversationID,agentID});assertLive(token);}
     }
     if(value.work)await workView(value.work);
     if(value.recoveryItem)showPanel(element('h3','Retained message'),
       button('Restore words and attachments',async()=>{await chat.recover(value.recoveryItem);closePanel({toComposer:true});}));
     assertLive(token);
-    if(rememberSelection){
+    if(rememberSelection&&!chatPage){
       await drafts.save(remembered,value.daily?{daily:true}:{conversationID:value.conversationID,agentID:value.agentID});
       assertLive(token);
     }

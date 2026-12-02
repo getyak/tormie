@@ -46,7 +46,8 @@ for(const width of [1440,390])test(`title date, tag and keyword search scopes in
  let response=responseFor('Synthetic');await search.fill('Synthetic');await response;
  response=page.waitForResponse(reply=>{const url=new URL(reply.url());return url.pathname.endsWith('/records')&&!url.searchParams.get('q')&&url.searchParams.has('captured_from');});
  if(width===1440)await page.getByRole('button',{name:'Clear search',exact:true}).click();else await search.press('Escape');
- await response;assert.equal(await search.inputValue(),'');assert.equal(await search.evaluate(node=>node===document.activeElement),true);
+ await response;assert.equal(await search.inputValue(),'');
+ assert.equal(await search.evaluate(node=>node===document.activeElement),width===1440);
  assert.match(await page.locator('[data-note-filter-status]').innerText(),/2026-10-30/);
  response=responseFor('travel');await search.fill('travel');await response;
  await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===1);
@@ -206,10 +207,45 @@ for(const width of [1440,390])test(`chronological selection reads complete pages
  await page.keyboard.press('Meta+k');const search=page.getByRole('searchbox',{name:'Search Notes'});await search.fill('Synthetic');await page.waitForTimeout(250);await search.press('Escape');
  await page.waitForFunction(()=>document.querySelector('input[type=search]')?.value==='');
  assert.match(await page.locator('[data-note-filter-status]').textContent(),/Oldest first/);assert.match(await page.locator('[data-note-filter-status]').textContent(),/2026-10-30/);
- assert.equal(await editor.evaluate(node=>node===window.orderEditor),true);assert.equal(await editor.evaluate(node=>node.value??node.textContent),'Synthetic order draft');assert.equal(await search.evaluate(node=>node===document.activeElement),true);
+ assert.equal(await editor.evaluate(node=>node===window.orderEditor),true);assert.equal(await editor.evaluate(node=>node.value??node.textContent),'Synthetic order draft');assert.equal(await search.evaluate(node=>node===document.activeElement),false);
  await title.click();await panel.getByRole('button',{name:'All notes',exact:true}).click();await page.waitForTimeout(200);assert.equal(reads.at(-1).sort,'oldest');assert.equal(reads.at(-1).captured_from,undefined);
  await title.click();await panel.getByRole('combobox',{name:'Note order'}).selectOption('newest');await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,records[0].id);
  await loadAll();assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(n=>n.dataset.record)),records.map(n=>n.id));
+});
+
+test('scrolling a cached Notes page during refresh resumes its missing page', async t => {
+ const {page,context,records}=await workspace(t,{count:34,viewport:{width:390,height:600}});
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,record_tags:true,ai:false}}}));
+ await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[]}}));
+ let holdNewest=false,started,release;
+ const refreshStarted=new Promise(resolve=>{started=resolve;});
+ const refreshHeld=new Promise(resolve=>{release=resolve;});
+ t.after(release);
+ await context.route('**/api/v1/records?*',async route=>{
+  const params=new URL(route.request().url()).searchParams;
+  const sort=params.get('sort')||'newest',cursor=Number(params.get('cursor')||0);
+  if(holdNewest&&sort==='newest'&&!cursor){holdNewest=false;started();await refreshHeld;}
+  const ordered=sort==='oldest'?[...records].reverse():records;
+  const end=cursor+17;
+  return route.fulfill({json:{records:ordered.slice(cursor,end),next_cursor:end<ordered.length?String(end):null,total:ordered.length,sort_scope:sort}});
+ });
+ await page.reload();
+ const cards=page.locator('#saved-notes [data-record]');
+ await cards.nth(16).waitFor();
+ const title=page.getByRole('button',{name:'Tormie, filter notes',exact:true});
+ const order=page.getByRole('combobox',{name:'Note order'});
+ await title.click();await order.selectOption('oldest');
+ await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,records.at(-1).id);
+ holdNewest=true;
+ await title.click();await order.selectOption('newest');await refreshStarted;
+ assert.equal(await cards.count(),17);
+ await page.locator('[data-desktop-feed]').evaluate(node=>{
+  node.scrollTop=node.scrollHeight;
+  node.dispatchEvent(new Event('scroll'));
+ });
+ release();
+ await cards.nth(33).waitFor({timeout:2500});
+ assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(node=>node.dataset.record)),records.map(record=>record.id));
 });
 
 test('oldest pending capture opens a same-device receipt without clearing scope',async t=>{

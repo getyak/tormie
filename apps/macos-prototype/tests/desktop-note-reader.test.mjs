@@ -37,3 +37,20 @@ test('Mac oldest reads require order confirmation and bind device cursors to ord
  await read({sort:'oldest',cursor:first.next_cursor});assert.equal(localCalls.length,2);
  await assert.rejects(read({cursor:first.next_cursor}),{status:409});
 });
+
+test('Mac notes pass a confirmed revision only on a remote first-page read', async () => {
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1,workspaceKey:'synthetic-revision'};
+ const revision='e'.repeat(64), calls=[];
+ const read=createMacNoteReader({getIdentity:()=>identity,request:async path=>{
+  const params=new URL(path,'http://localhost').searchParams;
+  calls.push(params);
+  return params.has('if_revision') ? {unchanged:true,notes_revision:revision,sort_scope:'newest'}
+   : {records:[{id:'synthetic'}],notes_revision:revision,sort_scope:'newest'};
+ }});
+ assert.equal((await read({query:'approval',knownRevision:revision})).unchanged,true);
+ assert.equal(calls[0].get('if_revision'),revision);
+ assert.equal(calls[0].get('q'),'approval');
+ assert.equal((await read({query:'approval',cursor:'next',knownRevision:revision})).records.length,1);
+ assert.equal(calls[1].has('if_revision'),false);
+ assert.equal(calls[1].get('cursor'),'next');
+});
