@@ -226,9 +226,11 @@ test('HTTP exact record versions preserve immutable sources and record read boun
 
   const result = await read(versionPath, ownerToken);
   assert.equal(result.status, 200);
-  assert.deepEqual(result.body, { record: expected, current: { version: 2, coordinate: 'original_text' } });
+  const versionResponse = { record: expected, current: { version: 2, coordinate: 'original_text' },
+    edit_capabilities: { replace_metadata_tags: true } };
+  assert.deepEqual(result.body, versionResponse);
   assert.equal((await read(recordPath, ownerToken)).body.versions.length, 2);
-  assert.equal((await read(versionPath, readToken)).status, 200);
+  assert.deepEqual(await read(versionPath, readToken), { status: 200, body: versionResponse });
   assert.equal((await read(versionPath, narrowToken)).status, 403);
   assert.equal((await read(versionPath, peerToken)).status, 404);
   assert.equal((await read(recordPath + '/versions/3', ownerToken)).status, 404);
