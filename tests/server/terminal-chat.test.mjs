@@ -35,7 +35,7 @@ async function fixture(t,provider,intercept){
  const token=issue(),main=app.agents.sharedConversation(user).id;
  async function request(path,{credential=token,method='GET',body,tools,key=randomUUID()}={}){
   const result=await fetch('http://127.0.0.1:'+server.address().port+'/api/v1'+path,{method,
-   headers:{Authorization:'Bearer '+credential,'X-Tormie-User-ID':user,'Content-Type':'application/json',
+   headers:{Authorization:'Bearer '+credential,'X-Tormie-User-ID':user,'Content-Type':'application/json',Connection:'close',
     'Idempotency-Key':key,...(tools?{'X-Tormie-Chat-Tools':tools}:{})},body:body?JSON.stringify(body):undefined});
   return {status:result.status,...await result.json()};
  }
