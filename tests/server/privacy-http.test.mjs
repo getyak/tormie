@@ -50,6 +50,35 @@ test('account deletion refuses active work, then erases owned data and all crede
  assert.equal(db.prepare('SELECT id FROM account_deletions WHERE id=?').get(user.id).id,user.id);
  assert.equal(existsSync(join(directory,'assets',user.id)),false);assert.equal(existsSync(file.path),false);assert.equal(existsSync(peerFile.path),true);
 });
+test('a committed deletion returns a cleanup receipt and expires sign-in even when original removal fails', async t => {
+ const { app, directory, origin, user, peer, session } = await fixture(t);
+ const originals = join(directory, 'assets', user.id);
+ fs.mkdirSync(originals, { recursive: true });
+ fs.writeFileSync(join(originals, 'synthetic-only'), 'Synthetic original');
+ const remove = fs.rmSync;
+ fs.rmSync = (path, options) => {
+  if (path === originals) throw Object.assign(new Error('Synthetic filesystem error'), { code: 'EACCES' });
+  return remove(path, options);
+ };
+ syncBuiltinESMExports();
+ try {
+  const result = await fetch(origin+'/api/v1/auth/account', {
+   method: 'DELETE', headers: { Authorization: 'Bearer '+session.token, 'X-Tormie-User-ID': user.id, 'Content-Type': 'application/json' },
+   body: JSON.stringify({ confirmation: 'DELETE' }),
+  });
+  assert.equal(result.status, 200);
+  assert.match(result.headers.get('set-cookie'), /^[^=]+=(?:;.*)?; Max-Age=0$/);
+  assert.deepEqual(await result.json(), { deleted: true, backup_retention_days: 30, originals_cleanup_pending: true });
+  assert.throws(() => app.store.authenticate(session.token), { code: 'session_expired' });
+  assert.equal(app.store.publicUser(peer.id).id, peer.id);
+  assert.equal(existsSync(originals), true);
+ } finally {
+  fs.rmSync = remove;
+  syncBuiltinESMExports();
+ }
+ app.store.privacy.cleanupDeletedOriginals();
+ assert.equal(existsSync(originals), false);
+});
 test('offline migration rehearsal starts no background Agent or provider workers',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'tormie-offline-rehearsal-'));let starts=0;
  const runs={start(){starts++;},close(){}};
