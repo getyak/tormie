@@ -187,3 +187,23 @@ validation for every member, including omitted requests. These two shared tools
 use 10,000-byte structural results within the existing 32 KiB MCP envelope.
 Legacy `q`-only search and pure `id` reads retain their old result shapes.
 See [the retrieval contract](../../docs/card-retrieval-quality-2026-11-12.md).
+
+### Personal project collections
+
+A Tormie collection can group an owner's notes under a project name such as
+**Agent Room**. Save the original text and its tags first. Read the saved
+version, then use its exact `ref` in `draft.refs` for `tormie_collection_save`.
+A new collection uses `expected_revision: 0`. An edit uses the same
+`collection_id` and the currently reviewed collection revision. Keep the
+collection ID and revision from the committed receipt for future edits.
+
+Approve each exact collection save separately. In Tormie Chat, use the
+owner's review screen. A scoped MCP host needs `records:read` and
+`collections:write` and passes `approved: true` only after the person approves
+the exact draft. The save call carries `reviewed: true` alongside the draft
+and a stable `idempotency_key` for the approved save.
+
+Changing a note's Markdown heading creates a new version of the same note.
+Read that new version under the applicable source grant and request a new
+collection revision to cite it. Earlier collection revisions keep the exact
+versions they cited. This organizes notes inside the owner's Tormie workspace.
