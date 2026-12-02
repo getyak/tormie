@@ -241,7 +241,7 @@ import XCTest
     XCTAssertEqual(applied["messages"] as? Int, before["messages"] as? Int)
     app.buttons["settings-done"].tap(); app.buttons["Close"].tap()
     XCTAssertTrue(input.waitForExistence(timeout: 5))
-    XCTAssertEqual(input.value as? String, "SYNTHETIC unsent ordinary draft")
+    XCTAssertEqual(input.value as? String, draft)
     snapshot("setup-draft-restored")
   }
 
@@ -652,8 +652,9 @@ import XCTest
   func testNotesAskAIRequiresExplicitSend() async throws {
     launch(requireFirstFixture: false)
     conversation()
-    let draft = "SYNTHETIC ordinary chat draft"
+    let draftMarker = "SYNTHETIC ordinary chat draft " + UUID().uuidString
     let chatInput = app.textFields["Message Tormie"]
+    tapAndWait(chatInput, for: app.keyboards.firstMatch)
     replaceChatDraft(chatInput, with: draft)
     browseChatHistory()
     records(requireFirstFixture: false)
@@ -833,9 +834,12 @@ import XCTest
     launch(dark: true, requireFirstFixture: false, maximumText: true, reduceTransparency: true)
     XCTAssertTrue(notes.isHittable && chat.isHittable)
     snapshot("notes-maximum-text-opaque-switch")
-    chat.tap()
+    tapAndWait(chat, for: composer)
     waitPage("Conversation", target: composer)
     XCTAssertTrue(notes.isHittable)
+    let voice = app.buttons["chat-voice"]
+    XCTAssertTrue(voice.isHittable)
+    XCTAssertGreaterThanOrEqual(voice.frame.width, 44)
     snapshot("chat-maximum-text-opaque-switch")
     notes.tap()
     waitPage("Records", target: viewport)
@@ -3910,6 +3914,15 @@ import XCTest
     XCTAssertTrue(photo.waitForExistence(timeout: 8))
     let caption = app.textViews["record-edit-draft"]
     XCTAssertTrue(caption.waitForExistence(timeout: 5))
+    let source = app.buttons["writing-source-mode"]
+    XCTAssertTrue(source.isHittable)
+    XCTAssertGreaterThan(source.frame.minY, caption.frame.midY, "Both writing screens keep formatting tools below the text")
+    let original = caption.value as? String
+    source.tap()
+    XCTAssertEqual(caption.value as? String, original)
+    source.tap()
+    XCTAssertEqual(caption.value as? String, original)
+    XCTAssertFalse(app.buttons["record-edit-save"].isEnabled, "Switching Markdown modes does not create a change")
     caption.tap()
     caption.typeText(" Edited.")
     XCTAssertTrue(photo.isHittable)

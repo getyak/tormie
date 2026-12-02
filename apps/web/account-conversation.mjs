@@ -790,6 +790,8 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       fallback.focus({ preventScroll: true });
     }
   }
+  const needsSavedDeliveryRecovery = item => confirmedDeliveryIDs.has(item.id) && item.status === 'failed'
+    && (item.manualRetry === true || item.error?.permanent === true);
   function captureViewport() {
     const scroller=ui.scroller,atBottom=scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<64;
     if(atBottom)return {atBottom};
@@ -809,7 +811,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     // A saved message stays confirmed when the reader moves to a different page.
     const pending = pendingDelivery.filter(({ item }) => {
       if (visible.has(item.id)) confirmedDeliveryIDs.add(item.id);
-      return !confirmedDeliveryIDs.has(item.id) || item.error?.code === 'delivery_ack';
+      return !confirmedDeliveryIDs.has(item.id) || item.error?.code === 'delivery_ack' || needsSavedDeliveryRecovery(item);
     });
     const unconfirmed = new Map(pendingDelivery.filter(({item})=>item.error?.code==='message_delivery_unconfirmed').map(({item})=>[item.id,item]));
     if (stagedMessage) {
@@ -967,7 +969,11 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     let child=ui.list.firstChild;
     for(const row of ordered){if(row===child)child=child.nextSibling;else ui.list.insertBefore(row,child);}
     while(child){const next=child.nextSibling;child.remove();child=next;}
-    const pendingRows = pending.map(({ row }) => row);
+    const pendingRows = pending.map(entry => {
+      if (entry.row.hasAttribute('data-saved-delivery-recovery') !== needsSavedDeliveryRecovery(entry.item))
+        entry.row = pendingMessage(entry.item);
+      return entry.row;
+    });
     if (pendingRows.length !== ui.pending.children.length || pendingRows.some((row, index) => ui.pending.children[index] !== row))
       ui.pending.replaceChildren(...pendingRows);
     if(toolFocus?.isConnected&&document.activeElement===document.body)toolFocus.focus({preventScroll:true});
@@ -1076,11 +1082,15 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   function pendingMessage(item) {
     const row=node('article',undefined,'message user conversation-pending');
     if(chatPage)row.dataset.pendingMessageId=item.id;
-    const body=node('div',undefined,'message-body');
-    body.innerHTML=markdown(item.body.text||'Original attachment', {preserveLineBreaks:true});
-    row.append(body);
-    for(const original of item.media||[]){
-      if(original.blob instanceof Blob)row.append(originalDownload(original.blob,original.filename,'Download '+original.filename,deliveryURLs));
+    const savedRecovery = needsSavedDeliveryRecovery(item);
+    row.toggleAttribute('data-saved-delivery-recovery', savedRecovery);
+    if (!savedRecovery) {
+      const body=node('div',undefined,'message-body');
+      body.innerHTML=markdown(item.body.text||'Original attachment', {preserveLineBreaks:true});
+      row.append(body);
+      for(const original of item.media||[]){
+        if(original.blob instanceof Blob)row.append(originalDownload(original.blob,original.filename,'Download '+original.filename,deliveryURLs));
+      }
     }
     if (checkingDeliveryID === item.id && item.status === 'failed') {
       row.setAttribute('aria-busy', 'true');
@@ -1101,8 +1111,10 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     }
     const status=node('div',undefined,'conversation-delivery-status');
     status.setAttribute('role','status');
-    status.append(node('strong',withdrawn?'Retained on this device · retries stopped':'Account delivery did not finish'));
-    if(failed && item.error)status.append(node('p',item.error.message,'inline-error'));
+    const summary = savedRecovery ? 'Message saved. Finish delivery on this device.'
+      : withdrawn ? 'Retained on this device · retries stopped' : 'Account delivery did not finish';
+    status.append(node('strong',summary));
+    if(failed && item.error && !savedRecovery)status.append(node('p',item.error.message,'inline-error'));
     row.append(status);
     if(onReviewContext && ['card_context_changed','card_version_choice_required','context_revision_conflict','space_version_conflict'].includes(item.error?.code))row.append(button(item.error.code==='space_version_conflict'?'Review updated settings':'Review changed context',runAction(()=>onReviewContext(item))));
     if(onReviewNoteTarget && item.error?.code==='note_edit_target_changed')row.append(button('Review updated note',runAction(()=>onReviewNoteTarget(item))));

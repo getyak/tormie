@@ -85,40 +85,56 @@ export function cardSettings(options = {}, document) {
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const closing = /^[，。！？；：、）】》」』〉〕］｝,.!?;:%…]/u;
 const opening = /[（【《「『〈〔［｛]$/u;
+const eastAsian = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}，。！？；：、）】》」』〉〕］｝]/u;
+const breakableSpace = /^[ \t\u3000]$/u;
+
+function canBreakBetween(before, after) {
+  return !opening.test(before) && !closing.test(after) && !/\s/u.test(after)
+    && (breakableSpace.test(before) || eastAsian.test(before) || eastAsian.test(after));
+}
+
 export function wrapText(text, width, measure) {
   const units = Array.from(graphemes.segment(text), item => item.segment), lines = [];
   let offset = 0;
   while (offset < units.length) {
-    let end = offset, candidate = '', wordBreak = -1;
+    let end = offset, candidate = '', lastBreak = -1;
     while (end < units.length) {
       const next = units[end];
       if (/^[\r\n]+$/.test(next)) { end++; break; }
-      if (candidate && measure(candidate + next) > width) {
-        if (wordBreak > offset) end = wordBreak;
+      // A trailing space can stay in the source without taking up space on the card.
+      if (candidate && !breakableSpace.test(next) && measure(candidate + next) > width) {
+        if (lastBreak > offset) end = lastBreak;
         // Move the preceding character with closing punctuation to the next line.
         while (end > offset + 1 && (closing.test(units[end] || '') || opening.test(units[end - 1] || ''))) end--;
         break;
       }
       candidate += next; end++;
-      if (/\s/u.test(next)) wordBreak = end;
+      if (canBreakBetween(next, units[end] || '')) lastBreak = end;
     }
     if (end === offset) end++;
     const raw = units.slice(offset, end).join('');
-    lines.push({ raw, text: raw.replace(/[\r\n]+$/, '') }); offset = end;
+    lines.push({ raw, text: raw.replace(/[ \t\u3000\r\n]+$/u, '') }); offset = end;
   }
   if (!lines.length || /[\r\n]$/.test(text)) lines.push({ raw: '', text: '' });
-  // Avoid a one- or two-character tail in Chinese paragraphs without rewriting text.
+  // Rebalance short Chinese paragraph endings at a valid break that still fits.
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i], previous = lines[i - 1];
+    if (i < lines.length - 1 && !/[\r\n]$/u.test(line.raw)) continue;
     const tail = Array.from(graphemes.segment(line.text), item => item.segment);
     if (!/[\p{Script=Han}]/u.test(line.text) || tail.length > 3 || !line.text.trim() || /[\r\n]$/.test(previous.raw)) continue;
     const prior = Array.from(graphemes.segment(previous.raw), item => item.segment);
-    let count = Math.min(5 - tail.length, Math.floor(prior.length / 2));
-    while (count < prior.length - 1 && closing.test(prior[prior.length - count] || '')) count++;
-    if (count <= 0) continue;
-    const moved = prior.splice(-count).join('');
-    previous.raw = previous.text = prior.join('');
-    line.raw = moved + line.raw; line.text = moved + line.text;
+    const limit = Math.floor(prior.length / 2);
+    for (let count = Math.min(5 - tail.length, limit); count > 0 && count <= limit; count++) {
+      const end = prior.length - count;
+      if (!canBreakBetween(prior[end - 1], prior[end])) continue;
+      const moved = prior.slice(end).join('');
+      if (measure(moved + line.text) > width) break;
+      previous.raw = prior.slice(0, end).join('');
+      previous.text = previous.raw.replace(/[ \t\u3000]+$/u, '');
+      line.raw = moved + line.raw;
+      line.text = moved + line.text;
+      break;
+    }
   }
   return lines;
 }

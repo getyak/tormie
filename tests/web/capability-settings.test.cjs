@@ -68,7 +68,8 @@ for (const failed of [false, true]) {
   const page = await fixture(t);
   const configure = page.getByRole('combobox', {name: 'Configure', exact: true});
   await holdAgentSelection(page);
-  await configure.press('ArrowDown');
+  await configure.focus();
+  await configure.selectOption('tormie');
   assert.equal(await configure.inputValue(), 'tormie');
   assert.equal(await configure.isDisabled(), true);
   assert.equal(await configure.evaluate(node => document.activeElement === node), true);
@@ -105,7 +106,8 @@ test('changing Capability setup keeps focus and lets Tab reach the sections', as
  await page.getByRole('combobox', {name: 'Configure', exact: true}).selectOption('tormie');
  await waitForConfigureToSettle(page);
  const mode = page.getByRole('combobox', {name: 'Capability setup', exact: true});
- await mode.press('ArrowUp');
+ await mode.focus();
+ await mode.selectOption('workspace');
  assert.equal(await mode.inputValue(), 'workspace');
  assert.equal(await mode.evaluate(node => document.activeElement === node), true);
  await page.keyboard.press('Tab');

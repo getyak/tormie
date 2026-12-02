@@ -165,7 +165,8 @@ export class TrashCleanupService {
   tick(){
     if(this.closed)return;
     let more=false;try{more=this.store.recordTrash.purgeExpired().more;}catch{ /* Retain pending work for the next pass. */ }
-    this.timer=setTimeout(()=>this.tick(),more?0:this.intervalMs);this.timer.unref?.();
+    let moreOriginals=false;try{moreOriginals=this.store.privacy?.cleanupDeletedOriginals();}catch{ /* Keep account cleanup independent of Trash. */ }
+    this.timer=setTimeout(()=>this.tick(),more||moreOriginals?0:this.intervalMs);this.timer.unref?.();
   }
   close(){this.closed=true;clearTimeout(this.timer);}
 }

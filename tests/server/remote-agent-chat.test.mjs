@@ -36,6 +36,9 @@ test('same-account stable contact, conversation and confirmed reply are shared o
  f.chat.complete(f.user,f.session,f.host,task.id,result);f.chat.complete(f.user,f.session,f.host,task.id,result);
  const run=f.runs.get(f.user,sent.run.id);assert.equal(run.status,'complete');assert.equal(run.agent_id,f.agent);
  assert.equal(f.store.listMessages(f.user,{conversation_id:sent.message.conversation_id}).messages.length,2);
+ const replyChanges=f.store.sync(f.user).changes.filter(change=>change.entity==='message'&&change.id===run.message_id);
+ assert.equal(replyChanges.length,1);
+ assert.equal(replyChanges[0].data.agent_id,f.agent);
  assert.throws(()=>f.chat.complete(f.peer,f.peerSession,f.host,task.id,result),e=>e.status===404);
  f.register(2);assert.equal(f.chat.list(f.user)[0].id,f.agent);
  assert.equal(f.agents.conversation(f.user,f.agent).id,sent.message.conversation_id);
