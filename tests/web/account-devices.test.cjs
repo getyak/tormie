@@ -59,6 +59,26 @@ for(const engine of [chromium,webkit]){
   assert.equal(await page.locator('.ad-devices').getByText('Online',{exact:true}).count(),0);assert.equal(await page.getByText('Status unavailable',{exact:true}).count(),3);
   await page.evaluate(()=>window.failDevices=false);await page.getByRole('button',{name:'Refresh',exact:true}).click();await page.locator('.ad-devices').getByText('Online',{exact:true}).first().waitFor();assert.equal(await page.getByRole('alert').count(),0);
  });
+ test(`${engine.name()}: refreshing Devices keeps the current keyboard position`, async t => {
+  const {page} = await fixture(t, engine);
+  const refreshRequests = () => page.evaluate(() => calls.filter(call => call.path === '/auth/devices').length);
+  const before = await refreshRequests();
+  await page.evaluate(() => { window.devicesGate = new Promise(resolve => { window.releaseDevices = resolve; }); });
+  const refresh = page.getByRole('button', {name: 'Refresh', exact: true});
+  await refresh.press('Enter');
+  const refreshing = page.getByRole('button', {name: 'Refreshing…', exact: true});
+  await refreshing.waitFor();
+  assert.equal(await refreshing.isDisabled(), true);
+  assert.equal(await refreshing.evaluate(node => document.activeElement === node), true);
+  await page.keyboard.press('Enter');
+  assert.equal(await refreshRequests(), before + 1);
+  await page.evaluate(() => releaseDevices());
+  await refresh.waitFor();
+  assert.equal(await refresh.evaluate(node => document.activeElement === node), true);
+  await page.keyboard.press('Tab');
+  const otherDevice = page.getByRole('button', {name: 'Sign out Tormie for iPhone', exact: true});
+  assert.equal(await otherDevice.evaluate(node => document.activeElement === node), true);
+ });
  test(`${engine.name()}: late device results cannot appear after an account replacement`,async t=>{
   const {page}=await fixture(t,engine);await page.evaluate(()=>{window.devicesGate=new Promise(r=>window.releaseDevices=r);});await page.getByRole('button',{name:'Refresh',exact:true}).click();
   await page.evaluate(()=>{identity={...identity,generation:2};releaseDevices();});await page.waitForFunction(()=>!document.querySelector('[data-device-id]'));

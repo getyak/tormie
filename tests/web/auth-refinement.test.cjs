@@ -24,6 +24,16 @@ test('email is one primary action and unavailable providers do not occupy the si
   assert.ok(['once', 'none'].includes(await page.locator('.auth-card tormie-companion').getAttribute('motion')));
 });
 
+test('the browser tab title follows sign-in and workspace state', async t => {
+  const { page } = await signIn(t);
+  assert.equal(await page.title(), 'Tormie · Sign in');
+  await page.getByLabel('Email', { exact: true }).fill('synthetic@example.test');
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
+  await page.locator('#authSubmit').click();
+  await page.locator('#workspace').waitFor();
+  assert.equal(await page.title(), 'Tormie · Records');
+});
+
 test('local Google and Apple entrances finish on the configured shared origin with an explicit destination', async t => {
   const origin = 'https://shared.tormie.test:18443';
   const { page } = await signIn(t, undefined, { sharedSignIn: { origin, available: true, providers: { google: true, apple: true } } });

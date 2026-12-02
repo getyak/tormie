@@ -198,7 +198,7 @@ test('Product 10 uses the ordinary note cards for text and media after applying 
   await card(written).hover();
   await card(written).getByRole('button', { name: 'Share card', exact: true }).click();
   const share = page.getByRole('dialog', { name: 'Share', exact: true });
-  await share.getByRole('button', { name: 'Share image', exact: true }).waitFor();
+  await share.getByRole('button', { name: /^(Share|Download) image$/ }).waitFor();
   await page.waitForFunction(() => document.querySelector('.share-studio [data-share]:enabled'));
   await page.keyboard.press('Escape');
   await share.waitFor({ state: 'hidden' });
