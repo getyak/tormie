@@ -37,18 +37,17 @@ export class CardToolRoutes {
   }
   policyState(user, agent) {
     const row = this.store.db.prepare('SELECT generation,policy FROM agent_card_tool_policies WHERE user_id=? AND agent_id=?').get(user, agent);
-    const { choice_version: choiceVersion, ...saved } = row ? JSON.parse(row.policy) : {};
-    // Legacy workspace projections could materialize an empty grant. Apply
-    // the current built-in baseline to old rows until a new choice is saved.
-    const usesBuiltInDefault = agent === 'tormie' && this.defaultTormieAccess && choiceVersion !== 1;
-    const generation = row ? row.generation + (usesBuiltInDefault ? 1 : 0) : 0;
-    const policy = usesBuiltInDefault || !row ? defaultCardPolicy(usesBuiltInDefault) : saved;
+    // Historical policies share the same shape whether saved directly or
+    // projected from capability settings. Any stored row takes precedence.
+    const usesBuiltInDefault = agent === 'tormie' && this.defaultTormieAccess && !row
+      && !this.capabilities?.isConversationOnly(user, agent);
+    const generation = row?.generation ?? 0;
+    const policy = row ? JSON.parse(row.policy) : defaultCardPolicy(usesBuiltInDefault);
     return { usesBuiltInDefault, policy: { ...policy, generation } };
   }
   persistPolicy(user, agent, generation, policy) {
-    const saved = agent === 'tormie' ? { ...policy, choice_version: 1 } : policy;
     this.store.db.prepare('INSERT INTO agent_card_tool_policies VALUES(?,?,?,?,?) ON CONFLICT(user_id,agent_id) DO UPDATE SET generation=excluded.generation,policy=excluded.policy,updated_at=excluded.updated_at')
-      .run(user, agent, generation, JSON.stringify(saved), new Date().toISOString());
+      .run(user, agent, generation, JSON.stringify(policy), new Date().toISOString());
   }
   snapshot(user, agent = 'tormie', { sources } = {}) {
     this.agents.resolve(user, agent);

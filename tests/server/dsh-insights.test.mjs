@@ -68,17 +68,15 @@ test('the built-in Tormie Agent defaults to the whole library and honors saved c
   assert.equal((await request('/agents/' + custom.id + '/card-tools')).grant.enabled, false);
 });
 
-test('existing Tormie accounts receive the full library while later saved choices still apply', async t => {
+test('existing Tormie accounts without a saved grant inherit the full library', async t => {
   const { app, user, peer, request } = await fixture(t);
   const policy = { enabled: false, tools: [], scope: { kind: 'selected', refs: [] }, allow_collection_save: false };
   const setup = { connections: [], skills: [], links: [{ id: 'reference', label: 'Reference', url: 'https://example.com/reference' }] };
-  app.store.db.prepare('INSERT INTO agent_card_tool_policies VALUES(?,?,?,?,?)')
-    .run(user, 'tormie', 2, JSON.stringify(policy), new Date().toISOString());
   app.store.db.prepare('INSERT INTO agent_capability_selection VALUES(?,?,?,?,?)')
     .run(user, 'tormie', 2, 'custom', JSON.stringify(setup));
   const { grant } = await request('/agents/tormie/card-tools');
   assert.equal(grant.enabled, true);
-  assert.equal(grant.generation, 3);
+  assert.equal(grant.generation, 0);
   assert.deepEqual(grant.scope, { kind: 'library' });
   assert.deepEqual(new Set(grant.tools), new Set(CARD_TOOL_NAMES));
   const { setup: effective, manifest, revision } = await request('/agents/tormie/capabilities');
@@ -105,14 +103,40 @@ test('existing Tormie accounts receive the full library while later saved choice
   assert.equal(app.runs.cardTools.snapshot(peer, 'tormie').enabled, true);
 });
 
+test('old explicit revocations and selected-note grants survive the built-in default', async t => {
+  const { app, user, peer, request } = await fixture(t);
+  const disabled = { enabled: false, tools: [], scope: { kind: 'selected', refs: [] }, allow_collection_save: false };
+  const record = app.store.createRecord(peer, { text: 'Synthetic permitted note.' }, randomUUID());
+  const limited = { enabled: true, tools: ['tormie_notes_read'],
+    scope: { kind: 'selected', refs: [{ record_id: record.id, version: record.version }] }, allow_collection_save: false };
+  const saveOldPolicy = app.store.db.prepare('INSERT INTO agent_card_tool_policies VALUES(?,?,?,?,?)');
+  const saveOldSetup = app.store.db.prepare('INSERT INTO agent_capability_selection VALUES(?,?,?,?,?)');
+  for (const [owner, grant] of [[user, disabled], [peer, limited]]) {
+    saveOldPolicy.run(owner, 'tormie', 2, JSON.stringify(grant), new Date().toISOString());
+    const connections = grant.enabled ? [{ id: 'tormie-cards', tools: grant.tools,
+      scope: 'selected', autoApprovedTools: grant.tools, allowCollectionSave: false }] : [];
+    saveOldSetup.run(owner, 'tormie', 2, 'custom', JSON.stringify({ connections, skills: [], links: [] }));
+  }
+  assert.deepEqual((await request('/agents/tormie/card-tools')).grant, { ...disabled, generation: 2 });
+  assert.equal((await request('/agents/tormie/capabilities')).manifest.connections.length, 0);
+  assert.deepEqual(app.runs.cardTools.snapshot(peer, 'tormie'), { ...limited, generation: 2 });
+  const card = app.capabilities.getAgent(peer, 'tormie').manifest.connections[0];
+  assert.deepEqual(card.tools.map(tool => tool.name), limited.tools);
+  assert.equal(card.scope, 'selected');
+  assert.equal(card.allowCollectionSave, false);
+
+  app.store.db.prepare('DELETE FROM agent_card_tool_policies WHERE user_id=? AND agent_id=?').run(user, 'tormie');
+  app.store.db.prepare("UPDATE agent_capability_selection SET mode='none' WHERE user_id=? AND agent_id=?").run(user, 'tormie');
+  assert.deepEqual((await request('/agents/tormie/card-tools')).grant, { ...disabled, generation: 0 });
+  assert.equal((await request('/agents/tormie/capabilities')).mode, 'none');
+});
+
 test('an old shared configuration keeps built-in note defaults through unrelated edits', async t => {
   const { app, user, request } = await fixture(t);
   const cards = { id: 'tormie-cards', tools: [], autoApprovedTools: [], scope: 'selected' };
   const setup = { connections: [cards], skills: [], links: [] };
   app.store.db.prepare('INSERT INTO workspace_capability_setup VALUES(?,?,?)').run(user, 1, JSON.stringify(setup));
   app.store.db.prepare('INSERT INTO agent_capability_selection VALUES(?,?,?,?,?)').run(user, 'tormie', 1, 'workspace', JSON.stringify(setup));
-  app.store.db.prepare('INSERT INTO agent_card_tool_policies VALUES(?,?,?,?,?)').run(user, 'tormie', 1,
-    JSON.stringify({ enabled: false, tools: [], scope: { kind: 'selected', refs: [] }, allow_collection_save: false }), new Date().toISOString());
   const prior = await request('/agents/tormie/capabilities');
   assert.equal(prior.mode, 'workspace');
   assert.deepEqual(prior.setup.connections[0].tools, CARD_TOOL_NAMES);
@@ -301,8 +325,6 @@ test('DSH directly counts only the existing account’s current notes', { skip: 
     assert.match(JSON.stringify(body.messages), /count\\*":\s*2/u);
     return events({ type: 'text', text: 'You have 2 current notes.' }, 'end_turn');
   });
-  app.store.db.prepare('INSERT INTO agent_card_tool_policies VALUES(?,?,?,?,?)').run(user, 'tormie', 2,
-    JSON.stringify({ enabled: false, tools: [], scope: { kind: 'selected', refs: [] }, allow_collection_save: false }), new Date().toISOString());
   app.store.db.prepare('INSERT INTO agent_capability_selection VALUES(?,?,?,?,?)').run(user, 'tormie', 2, 'custom',
     JSON.stringify({ connections: [], skills: [], links: [] }));
   for (const owner of [user, user, peer]) app.store.createRecord(owner, { text: 'Synthetic note.' }, randomUUID());

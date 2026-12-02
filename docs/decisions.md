@@ -2,7 +2,7 @@
 
 ## 2026-11-28 — One harness for Tormie insights and chat
 
-The owner requested the DeepSeek Harness integration for Notes search Ask AI, saved-card insights and conversation, and the built-in Tormie sidebar chat. The built-in Agent defaults to all first-party note tools and access to the owner's library for new and existing accounts. Existing note settings inherit this baseline until a new note-access choice is saved. DSH can call the metadata-only note count directly under the same account grant. AI processing still requires its account consent and a deliberate request or the existing capture preference. A collection write keeps exact review and receipts. Search drafts remain editable before sending, and card threads retain their original saved versions. See the [runtime and acceptance plan](superpowers/plans/2026-11-28-tormie-harness-rebuild.md).
+The owner requested the DeepSeek Harness integration for Notes search Ask AI, saved-card insights and conversation, and the built-in Tormie sidebar chat. The built-in Agent defaults to all first-party note tools and access to the owner's library for new and existing accounts without a saved grant. Saved grants and conversation-only settings take precedence. DSH can call the metadata-only note count directly under the same account grant. AI processing still requires its account consent and a deliberate request or the existing capture preference. A collection write keeps exact review and receipts. Search drafts remain editable before sending, and card threads retain their original saved versions. See the [runtime and acceptance plan](superpowers/plans/2026-11-28-tormie-harness-rebuild.md).
 
 ## 2026-11-16 — Connect Apps and conversational setup
 
