@@ -19,6 +19,7 @@ for (let offset = 0; offset < count; offset += 100) {
   const records = Array.from({ length: Math.min(100, count - offset) }, (_, index) => ({ text: `[Synthetic performance fixture ${offset + index}] A small observation to retain exactly. 中文与 emoji 🙂 are test content.`, captured_at: new Date(Date.now() - (offset + index) * 60000).toISOString(), tags: ['synthetic', 'performance'], meta: { source: 'flomo', source_id: `${runID}:${offset + index}`, synthetic: true } }));
   await client.request('/records/import', { method: 'POST', body: { records, batch_id: `${runID}:${offset}` }, key: `${runID}:${offset}` });
 }
+const seedMs = Math.round(performance.now() - started);
 function distribution(values) {
   const list = values.toSorted((a, b) => a - b);
   const at = p => Number(list[Math.min(list.length - 1, Math.ceil(list.length * p) - 1)].toFixed(2));
@@ -37,22 +38,25 @@ try {
   await context.addCookies([{ name: 'tormie_session', value: client.token, url: client.origin, httpOnly: true, secure: client.origin.startsWith('https:'), sameSite: 'Lax' }]);
   const page = await context.newPage(); const errors = [];
   page.on('pageerror', error => errors.push(error.name));
-  await page.goto(client.origin); await page.locator('#recordCount').waitFor();
-  await page.waitForFunction(() => document.querySelectorAll('#recordList article').length > 0);
-  await page.locator('#recordScroller').hover();
+  const feed = page.getByRole('region', { name: 'Saved notes', exact: true }).or(page.locator('#recordScroller'));
+  const browserStarted = performance.now();
+  await page.goto(client.origin);
+  await feed.locator('article[data-record]').first().waitFor();
+  const firstRecordMs = Math.round(performance.now() - browserStarted);
+  await feed.hover();
   const framePromise = page.evaluate(() => new Promise(resolve => {
     const frames = []; const longTasks = [];
     const observer = new PerformanceObserver(list => longTasks.push(...list.getEntries().map(entry => entry.duration)));
     try { observer.observe({ type: 'longtask', buffered: true }); } catch {}
     let previous = null;
-    const tick = timestamp => { if (previous !== null) frames.push(timestamp - previous); previous = timestamp; if (frames.length < 180) requestAnimationFrame(tick); else { observer.disconnect(); resolve({ frames, longTasks, renderedRecords: document.querySelectorAll('#recordList article').length, totalElements: document.querySelectorAll('*').length, viewportWidth: innerWidth, documentWidth: document.documentElement.scrollWidth }); } };
+    const tick = timestamp => { if (previous !== null) frames.push(timestamp - previous); previous = timestamp; if (frames.length < 180) requestAnimationFrame(tick); else { observer.disconnect(); resolve({ frames, longTasks, renderedRecords: document.querySelectorAll('article[data-record]').length, totalElements: document.querySelectorAll('*').length, viewportWidth: innerWidth, documentWidth: document.documentElement.scrollWidth }); } };
     requestAnimationFrame(tick);
   }));
   for (let i = 0; i < 36; i++) { await page.mouse.wheel(0, i < 18 ? 160 : -160); await page.waitForTimeout(45); }
   const rendering = await framePromise;
   await mkdir('.local/acceptance', { recursive: true });
   await page.screenshot({ path: '.local/acceptance/performance-synthetic.png' });
-  report = { measured_at: new Date().toISOString(), origin: client.origin, synthetic_records: count, seed_ms: Math.round(performance.now() - started), environment: { node: process.version, browser: browser.version(), headless: true, viewport: '1440x900', physical_device: false }, save: distribution(save), list: distribution(list), search: distribution(search), frames: distribution(rendering.frames), long_tasks: { count: rendering.longTasks.length, max_ms: Math.max(0, ...rendering.longTasks) }, rendered_records: rendering.renderedRecords, total_elements: rendering.totalElements, horizontal_overflow: rendering.documentWidth > rendering.viewportWidth, browser_script_errors: errors, limitations: ['Synthetic account and short synthetic notes; real imported-note byte integrity is tested separately.', 'Headless Chromium frame cadence is not physical iPhone, Safari app or Instruments proof.', 'These are observed samples, not a future availability or provider latency guarantee.'] };
+  report = { measured_at: new Date().toISOString(), origin: client.origin, synthetic_records: count, seed_ms: seedMs, environment: { node: process.version, browser: browser.version(), headless: true, viewport: '1440x900', physical_device: false }, save: distribution(save), list: distribution(list), search: distribution(search), first_record_ms: firstRecordMs, frames: distribution(rendering.frames), long_tasks: { count: rendering.longTasks.length, max_ms: Math.max(0, ...rendering.longTasks) }, rendered_records: rendering.renderedRecords, total_elements: rendering.totalElements, horizontal_overflow: rendering.documentWidth > rendering.viewportWidth, browser_script_errors: errors, limitations: ['Synthetic account and short synthetic notes; real imported-note byte integrity is tested separately.', 'Headless Chromium frame cadence is not physical iPhone, Safari app or Instruments proof.', 'These are observed samples, not a future availability or provider latency guarantee.'] };
 } finally { await browser.close(); }
 await writeFile('.local/acceptance/performance.json', JSON.stringify(report, null, 2) + '\n');
 console.log(JSON.stringify(report, null, 2));

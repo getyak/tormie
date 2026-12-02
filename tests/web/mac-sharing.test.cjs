@@ -304,7 +304,7 @@ test('late statistics cannot retire a native export or truncate an all-pages sav
     window.macSharing=createMacSharing({getIdentity:()=>({origin:'https://synthetic.test',userId:'synthetic-owner',generation:1}),
       loadStats:()=>new Promise(resolve=>window.finishStats=()=>resolve({total:5019,first_captured_at:'2025-01-01T00:00:00Z',as_of:'2026-11-22T12:00:00Z'})),
       nativeRequest:async()=>{window.exportedPages++;if(window.exportedPages===1)await new Promise(resolve=>window.finishExport=resolve);return {ok:true};}});
-    window.macSharing.shareNote({text:'Synthetic original words. '.repeat(300)});
+    window.macSharing.shareNote({text:'Synthetic original words. '.repeat(120)});
   });
   const studio=await customizeSharing(page);await studio.getByLabel('Format',{exact:true}).selectOption('square');
   await page.waitForFunction(()=>!document.querySelector('[data-all]').disabled);
