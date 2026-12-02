@@ -651,7 +651,12 @@ async function route(method, path, input, query, context) {
   if (method === 'POST' && path === '/api/account/oauth/start') return account.oauthStart(input.provider);
   if (method === 'POST' && path === '/api/account/oauth/exchange') { await account.oauthExchange(input); return { account: account.public() }; }
   if (method === 'POST' && path === '/api/account/oauth/cancel') { await account.oauthCancel(input.attempt); return { account: account.public() }; }
-  if (method === 'POST' && path === '/api/account/sync') { void account.synchronize(); return snapshot(); }
+  if (method === 'POST' && path === '/api/account/sync') {
+    if (input.wait !== true) { void account.synchronize(); return snapshot(); }
+    await account.synchronize();
+    const {syncStatus, pendingUploads, needsReview} = account.public();
+    return {syncStatus, pendingUploads, needsReview};
+  }
   const current = () => capabilityRuntime.current(context.store, context.epoch);
   if (method === 'POST' && path === '/api/research/read') {
     if(account.status!=='signed_in')throw error('Connect your account to inspect this exact source.',409);

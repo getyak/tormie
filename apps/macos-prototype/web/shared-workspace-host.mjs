@@ -82,6 +82,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
   const cardEdits={read:key=>editAction(key,()=>drafts.read(key)),save:(key,value)=>editAction(key,()=>drafts.save(key,value)),remove:(key,options)=>editAction(key,()=>draftAdapter.remove(drafts.context(key).key,options))};
   return {
     desktopHost(){return {source:'macos',getIdentity,request,readPastedImage,editMedia,readNotes:createMacNoteReader({getIdentity,request}),drafts,user:{email:getState()?.account?.email},capabilities:()=>getState()?.account?.capabilities||{},captureDraftKeys:['mac-inline-record'],receivingRules:true,captureSubmit:onCapture,
+      syncNotes:()=>createMacDeviceRequest({getIdentity})('account/sync',{method:'POST',body:{wait:true},signal:AbortSignal.timeout(20_000)}),
       localAgentShortcuts:()=>{
         const state=getState();
         return (state?.agents||[]).filter(agent=>agent.kind!=='tormie'&&agent.enabled&&localConnection(agent,state).connected)
