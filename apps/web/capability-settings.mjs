@@ -20,7 +20,8 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
  const current=()=>{const valid=!disposed&&owner===JSON.stringify(getIdentity())&&dialog?.open;if(!valid&&dialog&&owner!==JSON.stringify(getIdentity()))clear();return valid;};
  const call=async(path,options={})=>{if(!current())throw Error('The account changed. Reopen settings.');const activeDialog=dialog,value=await request(path,options);if(dialog!==activeDialog||!current())throw Error('The account changed. Reopen settings.');return value;};
  function status(value){notice=value;const node=dialog?.querySelector('[role="status"]');if(node)node.textContent=value;}
- const chosenSetup=()=>target!=='workspace'&&mode==='workspace'?workspace?.setup||empty():target!=='workspace'&&mode==='none'?empty():draft;
+ const inheritedSetup=()=>selection?.mode==='workspace'?selection.setup:workspace?.setup||empty();
+ const chosenSetup=()=>target!=='workspace'&&mode==='workspace'?inheritedSetup():target!=='workspace'&&mode==='none'?empty():draft;
  function rememberEditor(){
   const form=dialog?.querySelector('#unified-skill-create');if(!form)return;
   Object.assign(editor,{name:form.elements.name.value,description:form.elements.description.value,instructions:form.elements.instructions.value});
@@ -211,7 +212,7 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
  }
  function bind(){
   bindSetupChoice(dialog.querySelector('#unified-target'),event=>{remember();saveReviews.clear();target=event.target.value;void loadTarget();});
-  bindSetupChoice(dialog.querySelector('#unified-mode'),event=>{remember();saveReviews.clear();mode=event.target.value;if(mode==='custom'&&selection?.mode==='workspace')draft=structuredClone(workspace.setup);render();});
+  bindSetupChoice(dialog.querySelector('#unified-mode'),event=>{remember();saveReviews.clear();mode=event.target.value;if(mode==='custom'&&selection?.mode==='workspace')draft=structuredClone(inheritedSetup());render();});
   for(const button of dialog.querySelectorAll('[data-tab]'))button.onclick=()=>{if(busy)return;remember();tab=button.dataset.tab;render();if(tab==='apps'&&!directory&&!directoryError)void loadDirectory();};
   const query=dialog.querySelector('[data-app-query]');
   if(query){query.oninput=()=>{appQuery=query.value;filterApps();};filterApps();}
