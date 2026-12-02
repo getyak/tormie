@@ -90,7 +90,7 @@ export class DesktopFeed{
   const initial=empty(filters),key=desktopScopeKey(initial);
   this.state=this.scopes.get(key)||initial;
   this.scopes.delete(key);
-  await this.load(this.state.pages?'refresh':'initial',{quiet:!!this.state.pages});
+  await this.load(this.state.pages?'refresh':'initial',{quiet:!!this.state.pages,conditional:true,opening:true});
  }
  async next({retry=false}={}){
   if(this.state.loading||!this.state.hasMore||this.state.error&&!retry)return;
@@ -106,7 +106,7 @@ export class DesktopFeed{
   }
   await this.load(this.state.pages?'refresh':'initial',{quiet:background&&!!this.state.pages,conditional:background});
  }
- async load(kind,{quiet=false,conditional=false}={}){
+ async load(kind,{quiet=false,conditional=false,opening=false}={}){
   if(!this.owner||this.disposed)return;
   const serial=++this.serial,owner=this.owner,identity=structuredClone(this.getIdentity());
   this.abort?.abort();
@@ -120,7 +120,7 @@ export class DesktopFeed{
   this.state.loading=true;
   this.state.requestKind=kind;
   if(!quiet){this.state.error='';this.state.failedAppend=false;}
-  if(!knownRevision)this.emit();
+  if(opening||!knownRevision)this.emit();
   const {query,tag,from,before,sort}=this.state;
   const scope={query,tag,sort,...(from?{from}:{}),...(before?{before}:{}),cursor:append?this.state.cursor:null,signal:abort.signal,identity};
   const read=async (cursor,revision)=>{

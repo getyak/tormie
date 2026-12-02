@@ -15,6 +15,16 @@ async function captureDefault(page,value){
  if(value!==undefined){await select.selectOption(value);await page.locator('[data-settings-status]').getByText('Saved on this device.',{exact:true}).waitFor();await page.locator('[data-workspace-close]').click();}
  return select;
 }
+
+test('Web sidebar control names include visible account and Agent text', async t => {
+ const {page}=await current(t,{count:0});
+ const settings=page.locator('#accountButton');
+ await settings.waitFor();
+ assert.equal(await settings.and(page.getByRole('button',{name:/synthetic.*signed in/i})).count(),1);
+ const shortcut=page.locator('[data-desktop-agent="tormie"]');
+ await shortcut.waitFor();
+ assert.equal(await shortcut.and(page.getByRole('button',{name:/Tormie.*Your account/i})).count(),1);
+});
 test('desktop save distinguishes same-name Agent tasks and preserves a note after reply failure',async t=>{
  const {page,context,records,calls}=await current(t,{count:0});
  const {randomUUID}=require('node:crypto'),agents=[randomUUID(),randomUUID()];
@@ -348,6 +358,55 @@ test('Web enters the common persistent desktop application and reads beyond one 
  assert.equal(await input.inputValue(),'Synthetic retained original 中文  ');
  assert.equal(await page.locator('#olderPage').count(),0);assert.equal(await page.locator('[data-desktop-navigation]').count(),1);
 });
+
+test('Notes reads reply status for the final scroll position after a slow request', async t => {
+ const {page,records}=await current(t,{count:45});
+ const [first,middle,last]=[records[0],records[14],records[31]];
+ const firstReply = 'synthetic-first-reply';
+ const lastReply = 'synthetic-last-reply';
+ const held = Promise.withResolvers();
+ const headRefresh = Promise.withResolvers();
+ t.after(() => { held.resolve(); headRefresh.resolve(); });
+ let holdHead = false;
+ const lastRanges = [];
+ await page.route('**/api/v1/records?*', async route => {
+  if (holdHead) await headRefresh.promise;
+  await route.fallback().catch(() => {});
+ });
+ await page.route('**/api/v1/record-work?*', async route => {
+  const ids = new URL(route.request().url()).searchParams.get('record_ids').split(',');
+  if (ids.includes(middle.id)) await held.promise;
+  if (ids.includes(last.id)) lastRanges.push(ids.join(','));
+  const work = [[first,firstReply],[last,lastReply]].filter(([record]) => ids.includes(record.id))
+   .map(([record, id]) => ({record_id:record.id,run_id:id,kind:'feedback',agent_id:'tormie',version:1,status:'complete',text:'Synthetic result'}));
+  await route.fulfill({json:{work}}).catch(() => {});
+ });
+ await page.reload();
+ const feed = page.getByRole('region',{name:'Saved notes'});
+ await feed.locator('[data-desktop-work="'+firstReply+'"]').waitFor();
+ holdHead = true;
+ const scrollTo = record => feed.evaluate(async (scroller, id) => {
+  const card = scroller.querySelector('[data-record="'+CSS.escape(id)+'"]');
+  scroller.scrollTop += card.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+ }, record.id);
+ const middleRead = page.waitForRequest(request => {
+  const url = new URL(request.url());
+  return url.pathname.endsWith('/record-work') && url.searchParams.get('record_ids')?.split(',').includes(middle.id);
+ });
+ await scrollTo(middle);
+ await middleRead;
+ await scrollTo(last);
+ held.resolve();
+ await feed.locator('[data-desktop-work="'+lastReply+'"]').waitFor();
+ // A scroll notification without a changed visible range needs no new request.
+ await feed.evaluate(async scroller => {
+  scroller.dispatchEvent(new Event('scroll'));
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+ });
+ assert.deepEqual(lastRanges, [...new Set(lastRanges)]);
+});
+
 async function captureSourceToggle(page){
  const disclosure=page.locator('#captureForm .capture-more-tools');
  if(!await disclosure.evaluate(details=>details.open))await disclosure.locator('summary').click();

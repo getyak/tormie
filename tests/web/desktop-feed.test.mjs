@@ -223,6 +223,31 @@ test('clearing a long keyword search restores the loaded tag and date scope', as
  assert.deepEqual(feed.snapshot().records.map(record=>record.id),['head','earlier']);
 });
 
+test('returning from search reuses all loaded Notes pages after one unchanged revision check', async () => {
+ const revision = 'b'.repeat(64);
+ const calls = [];
+ const changes = [];
+ const feed = new DesktopFeed({
+  getIdentity: () => owner,
+  onChange: snapshot => changes.push(snapshot.records.map(record => record.id)),
+  read: async ({query,cursor,knownRevision}) => {
+   calls.push({query,cursor,knownRevision});
+   if (knownRevision === revision) return {unchanged:true,notes_revision:revision};
+   if (query) return {records:[]};
+   return {records:[note(cursor?'earlier':'head')],next_cursor:cursor?null:'earlier',notes_revision:revision};
+  },
+ });
+ await feed.open();
+ await feed.next();
+ await feed.open({query:'unmatched'});
+ calls.length = 0;
+ const opening = feed.open();
+ assert.deepEqual(changes.at(-1), ['head','earlier']);
+ await opening;
+ assert.deepEqual(calls, [{query:'',cursor:null,knownRevision:revision}]);
+ assert.deepEqual(feed.snapshot().records.map(record => record.id), ['head','earlier']);
+});
+
 test('a list response in flight at save time cannot remove its newly confirmed card', async () => {
  const pending=deferred();
  let delayed=false;

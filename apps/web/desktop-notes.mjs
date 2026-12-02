@@ -173,7 +173,8 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
 }
 
 export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>null,host,onDiscuss=()=>{},onAskAI=()=>{},onReference=onDiscuss,onOriginal=()=>{},onDismissSearch=()=>false,onRelated=()=>{},onShare=()=>{},onLibrary=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onTagScope=()=>{},onError=()=>{}}){
- const owner=identityKey(workspaceIdentity(host.getIdentity())),identity=()=>identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,composing=false,pendingRender=false,pins={},searchTimer,workSerial=0,workFlight=false,localRecords=new Map(),work=[];
+ const owner=identityKey(workspaceIdentity(host.getIdentity())),identity=()=>identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,composing=false,pendingRender=false,pins={},searchTimer,localRecords=new Map(),work=[];
+ let workSerial=0,workFlight=false,workRefreshQueued=false,workRange='';
  const current=()=>!disposed&&identity()===owner;
  searchRoot.innerHTML=`
   <div class="desktop-search-field">
@@ -318,22 +319,48 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   if(recoveryOpen===id)recoveryOpen=null;
  }
  const record=id=>feed.record(id)||localRecords.get(id)||outboxRecords.get(id)||recoveredRecords.get(id);
- async function refreshWork(){
-  if(!current()||workFlight)return;
+ // Cards occupy a vertical stack. Find the viewport without measuring the entire feed.
+ function firstCardAfter(top){
+  let start=0,end=list.children.length;
+  while(start<end){
+   const middle=Math.floor((start+end)/2);
+   if(list.children[middle].getBoundingClientRect().bottom<=top)start=middle+1;
+   else end=middle;
+  }
+  return start;
+ }
+ async function refreshWork({reuseRange=false}={}){
+  if(!current()||!scroller.clientHeight)return;
+  if(workFlight){
+   workRefreshQueued=true;
+   return;
+  }
   const bounds=scroller.getBoundingClientRect();
-  const ids=[...list.querySelectorAll('[data-record]:not([data-local-pending])')].filter(node=>{
-   const card=node.getBoundingClientRect();return card.bottom>=bounds.top-200&&card.top<=bounds.bottom+200;
-  }).map(node=>node.dataset.record).slice(0,50);
+  const ids=[];
+  for(let index=firstCardAfter(bounds.top-200);index<list.children.length&&ids.length<50;index++){
+   const card=list.children[index];
+   if(card.getBoundingClientRect().top>bounds.bottom+200)break;
+   if(card.dataset.record&&!card.hasAttribute('data-local-pending'))ids.push(card.dataset.record);
+  }
   if(!ids.length)return;
+  const range=ids.join(',');
+  if(reuseRange&&range===workRange)return;
   const serial=++workSerial, visible=new Set(ids);workFlight=true;
   try{
-   const result=await (host.workForNotes?host.workForNotes(ids):host.request('/record-work?record_ids='+ids.join(',')));
+   const result=await (host.workForNotes?host.workForNotes(ids):host.request('/record-work?record_ids='+range));
    if(!current()||serial!==workSerial)return;
+   workRange=range;
    const incoming=result.work||[];
    if(JSON.stringify(work.filter(item=>visible.has(item.record_id)))===JSON.stringify(incoming))return;
    work=[...work.filter(item=>!visible.has(item.record_id)),...incoming];render();
   }catch{/* Work reads never block original reading. */}
-  finally{workFlight=false;}
+  finally{
+   workFlight=false;
+   if(workRefreshQueued){
+    workRefreshQueued=false;
+    void refreshWork({reuseRange:true});
+   }
+  }
  }
  const editIntents=new Map();
  const inline=createInlineCardEditor({getIdentity:identity,getRecord:record,storage:()=>storage,editMedia:()=>host.editMedia,icon,escape:esc,onChange:()=>render(),onDiscard:forgetEdit,onSaved:applyEdit,saveRecord:async(id,{text,expectedVersion})=>{
@@ -595,7 +622,8 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  }
  function readingPosition(){
   const top=scroller.getBoundingClientRect().top;
-  const anchor=[...list.querySelectorAll('[data-record]')].find(node=>node.getBoundingClientRect().bottom>top);
+  const card=list.children[firstCardAfter(top)];
+  const anchor=card?.dataset.record?card:null;
   return {id:anchor?.dataset.record,offset:anchor?anchor.getBoundingClientRect().top-top:0,top:scroller.scrollTop};
  }
  function restoreReadingPosition({id,offset,top}){
@@ -692,7 +720,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   pendingPageScope=null;
   if(!state.error)queueMicrotask(()=>{if(desktopScopeKey(feed.summary())===scope)autoPage();});
  }
- scroller.addEventListener('scroll',()=>{autoPage();void refreshWork();},{passive:true});
+ scroller.addEventListener('scroll',()=>{autoPage();void refreshWork({reuseRange:true});},{passive:true});
  scroller.addEventListener('keydown',event=>{
   if(mac&&current()&&!event.defaultPrevented&&!event.isComposing&&event.keyCode!==229&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey){
    const target=event.target;
