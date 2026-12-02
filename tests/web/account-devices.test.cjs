@@ -75,7 +75,8 @@ for(const engine of [chromium,webkit]){
   await page.evaluate(() => releaseDevices());
   await refresh.waitFor();
   assert.equal(await refresh.evaluate(node => document.activeElement === node), true);
-  await page.keyboard.press('Tab');
+  // macOS WebKit uses Option-Tab to reach buttons with its default keyboard preferences.
+  await page.keyboard.press(engine === webkit && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
   const otherDevice = page.getByRole('button', {name: 'Sign out Tormie for iPhone', exact: true});
   assert.equal(await otherDevice.evaluate(node => document.activeElement === node), true);
  });
