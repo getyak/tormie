@@ -190,7 +190,15 @@ test('message pages name their requested conversation even when empty while sync
  const run=app.tasks.runNow(user,task.id,'manual');
  app.store.db.prepare("UPDATE runs SET status='running',lease='synthetic' WHERE id=?").run(run.id);
  const row=app.runs.owned(user,run.id),input=JSON.parse(row.input);
- app.runs.context(row,input);app.runs.complete(row,input,'SYNTHETIC_CUSTOM_AGENT_RESULT',{});
+ app.runs.context(row,input);
+ const syncBeforeProgress=await request('/sync?cursor=0');
+ for(const text of ['Synthetic','Synthetic partial','Synthetic partial task reply']) {
+  app.runs.progress(row,input,text,{});
+  assert.equal((await request('/runs/'+run.id)).run.partial_text,text);
+ }
+ const whileRunning=await request('/sync?cursor='+syncBeforeProgress.cursor);
+ assert.deepEqual(whileRunning.changes,[]);
+ app.runs.complete(row,input,'SYNTHETIC_CUSTOM_AGENT_RESULT',{});
  const primary=await request('/messages');
  assert.equal(primary.conversation_id,empty.conversation_id);assert.deepEqual(primary.messages,[]);
  assert.notEqual(run.conversation_id,primary.conversation_id);
@@ -198,5 +206,10 @@ test('message pages name their requested conversation even when empty while sync
  assert.equal(other.conversation_id,run.conversation_id);assert.equal(other.messages.length,1);
  assert.match(other.messages[0].text,/SYNTHETIC_CUSTOM_AGENT_RESULT/);
  const sync=await request('/sync?cursor=0');
- assert.ok(sync.changes.some(change=>change.entity==='message'&&change.data.conversation_id===run.conversation_id&&/SYNTHETIC_CUSTOM_AGENT_RESULT/.test(change.data.text)));
+ const replyChanges=sync.changes.filter(change=>change.entity==='message'&&change.id===other.messages[0].id);
+ assert.equal(replyChanges.length,1);
+ assert.equal(replyChanges[0].data.conversation_id,run.conversation_id);
+ assert.equal(replyChanges[0].data.context_revision,other.messages[0].context_revision);
+ assert.match(replyChanges[0].data.text,/SYNTHETIC_CUSTOM_AGENT_RESULT/);
+ assert.ok(sync.changes.some(change=>change.entity==='run'&&change.id===run.id&&change.data.status==='complete'));
 });
