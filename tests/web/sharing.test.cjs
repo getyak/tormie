@@ -7,11 +7,31 @@ const { workspace } = require('./helpers/workspace.cjs');
 const { customizeSharing } = require('./helpers/sharing.cjs');
 const { chooseView } = require('./helpers/ui.cjs');
 
+test('the primary share action names the PNG download when system file sharing is unavailable', async t => {
+  const { page } = await workspace(t, { count: 1 });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => false });
+  });
+  await page.locator('[data-card-menu]').click();
+  await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('.share-studio [data-share]:enabled'));
+  const downloadImage = page.getByRole('button', { name: 'Download image', exact: true });
+  assert.equal(await downloadImage.isVisible(), true);
+  const [download] = await Promise.all([page.waitForEvent('download'), downloadImage.click()]);
+  const stream = await download.createReadStream(), chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  assert.deepEqual([...Buffer.concat(chunks).subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+});
+
 test('the default studio offers a composed card and a direct share path without configuration', async t => {
   const { page, records } = await workspace(t, { count: 1 });
   records[0].text = '把脚步放慢一点，\n让日常的小事被看见。';
   records[0].captured_at = '2026-11-14T02:30:00Z';
   await page.reload();
+  await page.evaluate(()=> {
+    Object.defineProperty(navigator,'canShare',{configurable:true,value:()=>true});
+    Object.defineProperty(navigator,'share',{configurable:true,value:async({files})=>{window.directSharedImage=files[0].type;}});
+  });
   await page.locator('[data-card-menu]').click(); await page.getByRole('menuitem',{name:'Share',exact:true}).click();
   const studio = page.locator('.share-studio');
   await page.waitForFunction(()=>!document.querySelector('[data-share]').disabled);
@@ -50,10 +70,6 @@ test('the default studio offers a composed card and a direct share path without 
   await studio.getByLabel('Font',{exact:true}).selectOption('cursive');
   await studio.locator('.share-refinements > summary').click();
   await page.waitForFunction(()=>!document.querySelector('[data-share]').disabled);
-  await page.evaluate(()=> {
-    Object.defineProperty(navigator,'canShare',{configurable:true,value:()=>true});
-    Object.defineProperty(navigator,'share',{configurable:true,value:async({files})=>{window.directSharedImage=files[0].type;}});
-  });
   await studio.locator('[data-share]').click();
   await page.waitForFunction(()=>window.directSharedImage==='image/png');
 });
@@ -116,6 +132,12 @@ test('cards preview, export, recover and select conversations without exporting 
   await page.reload();
   await page.locator('[data-record]').first().waitFor();
   await page.locator('#captureInput').fill('Synthetic unsaved draft');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
+    Object.defineProperty(navigator, 'share', { configurable: true, value: async ({ files }) => {
+      window.syntheticSharedType = files[0].type; throw new DOMException('Cancelled', 'AbortError');
+    } });
+  });
   await page.locator('[data-card-menu]').first().click();
   await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
   const studio = await customizeSharing(page);
@@ -139,12 +161,6 @@ test('cards preview, export, recover and select conversations without exporting 
   assert.deepEqual([...bytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
   assert.equal(bytes.readUInt32BE(16), 1080); assert.equal(bytes.readUInt32BE(20), 1080);
   assert.match(download.suggestedFilename(), /^Tormie-001\.png$/);
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
-    Object.defineProperty(navigator, 'share', { configurable: true, value: async ({ files }) => {
-      window.syntheticSharedType = files[0].type; throw new DOMException('Cancelled', 'AbortError');
-    } });
-  });
   await studio.getByRole('button', { name: 'Share image', exact: true }).click();
   await page.waitForFunction(() => window.syntheticSharedType === 'image/png' && !document.querySelector('[data-share]').disabled);
   assert.equal(await studio.isVisible(), true);
@@ -219,7 +235,7 @@ test('media-only records explain the original-file route without inactive share 
   await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
   const studio = await customizeSharing(page);
   await studio.getByText(/This selection has no text to turn into a card/).waitFor();
-  assert.equal(await studio.getByRole('button', { name: 'Share image', exact: true }).isVisible(), false);
+  assert.equal(await studio.locator('[data-share]').isVisible(), false);
   assert.equal(await studio.getByRole('button', { name: 'Save image', exact: true }).isVisible(), false);
   await studio.getByRole('button', { name: 'Close sharing', exact: true }).click();
 });
@@ -608,6 +624,14 @@ test('editing the share copy updates the exported image without creating a note 
     const button = document.querySelector('[data-desktop-share]');
     return button && getComputedStyle(button).pointerEvents === 'auto';
   });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
+    Object.defineProperty(navigator, 'share', { configurable: true, value: ({ files }) => new Promise(resolve => {
+      const reader = new FileReader();
+      reader.onload = () => { window.editedShareImage = reader.result; resolve(); };
+      reader.readAsDataURL(files[0]);
+    }) });
+  });
   await trigger.click();
   const studio = page.locator('.share-studio'), editor = studio.getByRole('textbox', { name: 'Card text' });
   const share = studio.getByRole('button', { name: 'Share image', exact: true });
@@ -636,14 +660,6 @@ test('editing the share copy updates the exported image without creating a note 
   assert.notEqual(edited, original);
   assert.equal(await page.evaluate(() => window.shareFooter.includes('3 NOTES · 3 DAYS')), true);
   assert.ok((await studio.locator('.share-style-sample').first().textContent()).includes('Synthetic card draft.'));
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
-    Object.defineProperty(navigator, 'share', { configurable: true, value: ({ files }) => new Promise(resolve => {
-      const reader = new FileReader();
-      reader.onload = () => { window.editedShareImage = reader.result; resolve(); };
-      reader.readAsDataURL(files[0]);
-    }) });
-  });
   await share.click();
   await page.waitForFunction(expected => window.editedShareImage === expected, edited);
   if (process.env.TORMIE_SHARE_EVIDENCE) {
@@ -684,8 +700,9 @@ test('a thousand-character share card fills the preview width and scrolls on one
     };
   });
   const card=page.locator('[data-record]').first();
-  await card.hover();
-  await card.getByRole('button',{name:'Share card',exact:true}).click();
+  await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
+  await card.locator('[data-card-menu]').click();
+  await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
   const studio = page.locator('.share-studio'), canvas = studio.locator('canvas');
   const ready = () => page.waitForFunction(() => !document.querySelector('.share-studio [data-share]').disabled);
   await ready();
@@ -731,7 +748,7 @@ test('a thousand-character share card fills the preview width and scrolls on one
     await page.screenshot({ path: join(process.env.TORMIE_SHARE_EVIDENCE, 'long-sheet-editing.png') });
   }
   await editor.fill(records[0].text + '\n\nSynthetic closing paragraph.');
-  assert.equal(await studio.getByRole('button', { name: 'Share image' }).isDisabled(), true);
+  assert.equal(await studio.locator('[data-share]').isDisabled(), true);
   await studio.getByRole('button', { name: 'Done editing' }).click();
   await ready();
   assert.equal(await canvas.isVisible(), true);
