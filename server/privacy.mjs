@@ -1,17 +1,66 @@
-import {rmSync} from 'node:fs';
+import {lstatSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
-import {fail,sha} from './store.mjs';
+import {fail,sha,validateID} from './store.mjs';
+
+const originalCleanupBatch = 32;
+const quoteIdentifier = name => '"' + name.replaceAll('"', '""') + '"';
+
+// Rows in these tables borrow authority from an owned parent. Erase them
+// before deleting that parent, even on databases predating foreign keys here.
+const relatedTables = new Map([
+  ['connection_call_decisions',
+    'DELETE FROM main.connection_call_decisions WHERE call_id IN (SELECT id FROM main.connection_calls WHERE user_id=:owner)'],
+  ['connection_dispatch_claims',
+    `DELETE FROM main.connection_dispatch_claims WHERE EXISTS(
+      SELECT 1 FROM main.connection_calls c WHERE c.user_id=:owner AND connection_dispatch_claims.receipt='call:'||c.id
+    ) OR EXISTS(
+      SELECT 1 FROM main.runs r WHERE r.user_id=:owner
+        AND substr(connection_dispatch_claims.receipt,1,length(r.id)+5)='run:'||r.id||':'
+    )`],
+  ['oauth_flows', "DELETE FROM main.oauth_flows WHERE json_extract(data,'$.linkUserId')=:owner"],
+]);
+
+const retainedTables = new Set([
+  // Recovery receipts have their own lifecycle after the account row is gone.
+  'account_deletions', 'account_deletion_files', 'nango_connection_cleanup',
+  // Service-wide migration state, cursor signing material and feedback topics.
+  'agent_workspace_meta', 'onboarding_migrations', 'library_cursor_key', 'feedback_subjects',
+]);
+
+function accountErasurePlan(db) {
+  const tables = db.prepare(`
+    SELECT t.name,t.type,EXISTS(SELECT 1 FROM pragma_table_info(t.name,'main') AS c WHERE c.name='user_id') AS owned
+    FROM pragma_table_list AS t
+    WHERE t.schema='main' AND t.type IN ('table','virtual') AND substr(t.name,1,7)!='sqlite_'
+    ORDER BY t.name
+  `).all();
+  const names = new Set(tables.map(table => table.name));
+  const owned = [];
+  for (const table of tables) {
+    const special = table.name === 'users' || relatedTables.has(table.name) || retainedTables.has(table.name);
+    if (special && table.type === 'table' && !table.owned) continue;
+    if (table.name === 'note_fulltext' && table.type === 'virtual' && table.owned) continue;
+    if (special || table.type !== 'table' || !table.owned)
+      fail(503, 'account_erasure_schema_unrecognized', 'The service could not verify every account data store. The account has been kept.');
+    owned.push(quoteIdentifier(table.name));
+  }
+  return { names, owned };
+}
+
+const admittedOriginals = `SELECT f.id FROM main.account_deletion_files f
+  JOIN main.account_deletions d ON d.id=f.id WHERE NOT EXISTS (SELECT 1 FROM main.users u WHERE u.id=f.id)`;
 
 // Consent belongs to the account and the exact configured disclosure, never to
 // a device preference or a scoped agent token. Reading/updating it dispatches no work.
 export class AccountPrivacy {
+ #originalCleanupAfter = '';
  constructor({store,config}) {
   Object.assign(this,{store,config});this.deleting=new Set();this.requests=new Map();
   store.db.exec(`CREATE TABLE IF NOT EXISTS account_privacy(user_id TEXT PRIMARY KEY REFERENCES users(id),ai_processing INTEGER NOT NULL DEFAULT 0,voice_transcription INTEGER NOT NULL DEFAULT 0,disclosure_version TEXT NOT NULL,updated_at TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS account_deletions(id TEXT PRIMARY KEY,deleted_at TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS account_deletion_files(id TEXT PRIMARY KEY);`);
-  this.cleanFiles();
-  for(const {id} of store.db.prepare('SELECT d.id FROM account_deletions d JOIN users u ON u.id=d.id').all())this.erase(id);
+  for (const {id} of store.db.prepare('SELECT d.id FROM main.account_deletions d JOIN main.users u ON u.id=d.id').all()) this.#eraseRows(id);
+  this.cleanupDeletedOriginals();
  }
  disclosure(){
   const ai=this.config.ai,voice=this.config.voice;
@@ -39,30 +88,56 @@ export class AccountPrivacy {
   for(const [table,values] of Object.entries(statuses))if(this.hasTable(table)&&this.store.db.prepare(`SELECT 1 FROM "${table}" WHERE user_id=? AND status IN (${values.map(()=>'?').join(',')}) LIMIT 1`).get(user,...values))fail(409,'account_busy','Finish or cancel active Agent, transcription and connection work before deleting your account.');
   for(const table of ['remote_chat_tasks','agent_delegations'])if(this.hasTable(table)&&this.store.db.prepare(`SELECT 1 FROM ${table} WHERE user_id=? AND stop_requested=1 LIMIT 1`).get(user))fail(409,'account_busy','A Mac Agent has not confirmed stopping. Reconnect it and finish cancellation before deleting your account.');
   if(runs&&[...runs.active.keys()].some(id=>this.store.db.prepare('SELECT 1 FROM runs WHERE user_id=? AND id=?').get(user,id)))fail(409,'account_busy','An Agent is still stopping. Try deleting again shortly.');
+  accountErasurePlan(this.store.db);
  }
  hasTable(name){return !!this.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);}
- erase(user){
-  // All ownership columns are discovered from the live schema. Deferred FK
-  // validation keeps future owner tables fail-closed, rather than deleting peers.
-  this.store.transaction(()=>{
-   this.store.queueBrokerCleanup?.(user);
-   this.store.db.exec('PRAGMA defer_foreign_keys=ON');
-   if(this.hasTable('connection_call_decisions'))this.store.db.prepare('DELETE FROM connection_call_decisions WHERE call_id IN (SELECT id FROM connection_calls WHERE user_id=?)').run(user);
-   if(this.hasTable('connection_dispatch_claims')){
-    this.store.db.prepare("DELETE FROM connection_dispatch_claims WHERE EXISTS(SELECT 1 FROM connection_calls c WHERE c.user_id=? AND connection_dispatch_claims.receipt='call:'||c.id) OR EXISTS(SELECT 1 FROM runs r WHERE r.user_id=? AND connection_dispatch_claims.receipt LIKE 'run:'||r.id||':%')").run(user,user);
-   }
-   this.store.db.prepare("DELETE FROM oauth_flows WHERE json_extract(data,'$.linkUserId')=?").run(user);
-   const tables=this.store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all();
-   for(const {name} of tables){const quoted='"'+name.replaceAll('"','""')+'"';if(this.store.db.prepare(`PRAGMA table_info(${quoted})`).all().some(c=>c.name==='user_id'))this.store.db.prepare(`DELETE FROM ${quoted} WHERE user_id=?`).run(user);}
-   this.store.db.prepare('DELETE FROM users WHERE id=?').run(user);
-   this.store.db.prepare('INSERT OR IGNORE INTO account_deletions VALUES(?,?)').run(user,new Date().toISOString());
-   this.store.db.prepare('INSERT OR IGNORE INTO account_deletion_files VALUES(?)').run(user);
+ #eraseRows(user) {
+  validateID(user);
+  const { db } = this.store;
+  this.store.transaction(() => {
+    const { names, owned } = accountErasurePlan(db);
+    this.store.queueBrokerCleanup?.(user);
+    db.exec('PRAGMA defer_foreign_keys=ON');
+    for (const [name, sql] of relatedTables) {
+      if (names.has(name)) db.prepare(sql).run({ ':owner': user });
+    }
+    for (const table of owned) db.prepare(`DELETE FROM main.${table} WHERE user_id=?`).run(user);
+    // Record triggers remove current entries. Clear any older orphaned entries
+    // through the FTS root so the virtual table maintains its shadow storage.
+    if (names.has('note_fulltext')) {
+      db.prepare('DELETE FROM main.note_fulltext WHERE note_fulltext MATCH ? AND user_id=?').run('user_id : "'+user+'"',user);
+    }
+    const deleted = db.prepare('DELETE FROM main.users WHERE id=?').run(user);
+    if (!deleted.changes) fail(401, 'unauthorized', 'Sign in to continue.');
+    db.prepare('INSERT OR IGNORE INTO main.account_deletions VALUES(?,?)').run(user,new Date().toISOString());
+    db.prepare('INSERT OR IGNORE INTO main.account_deletion_files VALUES(?)').run(user);
   });
-  this.cleanFiles();
-  return {deleted:true,backup_retention_days:30};
  }
- cleanFiles(){for(const {id} of this.store.db.prepare('SELECT id FROM account_deletion_files').all()){
-  if(!/^[0-9a-f-]{36}$/i.test(id))throw new Error('Invalid account deletion file identity');
-  rmSync(join(this.store.directory,'assets',id),{recursive:true,force:true});this.store.db.prepare('DELETE FROM account_deletion_files WHERE id=?').run(id);
- }}
+ erase(user) {
+  this.#eraseRows(user);
+  const pending = this.store.db.prepare(admittedOriginals+' AND f.id=?').get(user);
+  const originalsRemoved = pending && this.#removeOriginals(user);
+  return { deleted:true, backup_retention_days:30, ...(!originalsRemoved ? { originals_cleanup_pending:true } : {}) };
+ }
+ cleanupDeletedOriginals() {
+  const pending = this.store.db.prepare(admittedOriginals+' AND f.id>? ORDER BY f.id LIMIT ?')
+    .all(this.#originalCleanupAfter, originalCleanupBatch);
+  for (const { id } of pending) this.#removeOriginals(id);
+  const more = pending.length === originalCleanupBatch;
+  this.#originalCleanupAfter = more ? pending.at(-1).id : '';
+  return more;
+ }
+ #removeOriginals(user) {
+  try {
+    validateID(user);
+    const root = join(this.store.directory, 'assets');
+    if (lstatSync(root,{throwIfNoEntry:false})?.isSymbolicLink()) return false;
+    rmSync(join(root,user),{recursive:true,force:true});
+    this.store.db.prepare('DELETE FROM main.account_deletion_files WHERE id=?').run(user);
+    return true;
+  } catch {
+    // SQL erasure is already durable. Keep this receipt for the next sweep.
+    return false;
+  }
+ }
 }

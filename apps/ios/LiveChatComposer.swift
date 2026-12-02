@@ -8,6 +8,7 @@ struct LiveMessageComposer: View {
   @Bindable var setupAssistant: SetupAssistantModel
   var isActive = true
   var maximumVoiceHeight: CGFloat = 420
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var source: SourcePresentation?
@@ -221,11 +222,15 @@ struct LiveMessageComposer: View {
     store.messageDraft.isEmpty && !focused && store.canRecordChatVoice
       && (!chatVoice.active || inputVoiceHeld)
   }
+  private var messagePrompt: String {
+    if typeSize.isAccessibilitySize { return "Message" }
+    return offersInputVoice ? "Type or hold to talk" : "Message \(store.selectedConversationAgentName)"
+  }
   private var messageField: some View {
     TextField("Message \(store.selectedConversationAgentName)", text: Binding(
       get: { draftBody }, set: { value in
         store.messageDraft = ChatReplyText.split(store.messageDraft)?.replacingBody(value) ?? value
-      }), selection: $textSelection, prompt: Text(offersInputVoice ? "Type or hold to talk" : "Message \(store.selectedConversationAgentName)")
+      }), selection: $textSelection, prompt: Text(messagePrompt)
         .foregroundColor(liveReadingAnnotation), axis: .vertical)
       .textFieldStyle(.plain)
       .scrollContentBackground(.hidden)
@@ -335,7 +340,7 @@ struct LiveMessageComposer: View {
         action: { chatVoice.handle($0, store: store) }, cancelArmed: { chatVoice.cancelArmed = $0 },
         holding: { chatVoice.holding = $0 }, progress: { chatVoice.progress = $0 },
         tap: { focused = false; chatVoice.handsFree(store) }, activation: .hold,
-        interrupted: { chatVoice.interrupt() }, symbolTint: UIColor.systemBackground,
+        interrupted: { chatVoice.interrupt() }, symbolTint: colorScheme == .dark ? .black : .white,
         label: chatVoice.active ? "Send recording" : "Record a voice message",
         hint: "Hold and release to send. Slide up to lock or left to cancel. Tap to record hands-free.", identifier: "chat-voice")
         .frame(width: 44, height: 44).background(liveInk, in: Circle())

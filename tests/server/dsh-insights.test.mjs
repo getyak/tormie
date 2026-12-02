@@ -191,6 +191,8 @@ test('PRODUCT-24 DSH proposes once and a reviewed local write needs no second mo
  assert.equal(decision.status,200,JSON.stringify(decision.error));
  assert.equal(decision.run.status,'complete');
  assert.equal(decision.run.tool_requests[0].status,'complete');
+ const replyChanges=app.store.sync(user).changes.filter(change=>change.entity==='message'&&change.id===decision.run.message_id);
+ assert.equal(replyChanges.length,1);
  assert.equal(modelRequests.length,1);
  assert.equal(JSON.stringify(modelRequests).includes(edited),false);
  assert.deepEqual(app.store.listRecords(user).records.map(note=>note.text),[edited]);
