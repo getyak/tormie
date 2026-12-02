@@ -225,8 +225,9 @@ function memoryEntries(content, before, visible, metadata = [], namespace = MEMO
     const text = boundedText(hasTitle ? remaining.join('\n').trim() : trimmed, 6000, 'invalid_workspace_memory');
     const old = existing.get(id);
     const saved = imported.get(id);
+    const enabled = saved?.enabled ?? old?.enabled ?? true;
     const entry = old && old.title === title && old.text.trim() === text ? old
-      : { id, title, text, enabled: saved?.enabled ?? true, sources: mergeSources([old?.sources || [], saved?.sources || [], newSources], 4), author: 'owner' };
+      : { id, title, text, enabled, sources: mergeSources([old?.sources || [], saved?.sources || [], newSources], 4), author: 'owner' };
     entries.push(entry);
   }
   add(content.slice(0, matches[0]?.index ?? content.length));

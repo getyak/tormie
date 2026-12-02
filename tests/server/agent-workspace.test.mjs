@@ -154,6 +154,29 @@ test('editing the visible Memory file retains an entry hidden by an unavailable 
   assert.equal(restored.manifest.source_refs[0].record_id, original.id);
 });
 
+test('keeping an edited Memory draft after a concurrent opt-out preserves the opt-out', t => {
+  const { agents, user, workspace } = fixture(t);
+  const entry = { id: randomUUID(), title: 'Synthetic preference', text: 'Initial preference', enabled: true, sources: [] };
+  const space = agents.readSpace(user);
+  agents.writeSpace(user, { ...space, expected_version: space.version, memory: [entry] }, 'enable-memory');
+  const opened = workspace.snapshot(user, 'tormie');
+  const draft = file(opened, 'MEMORY.md').content.replace(entry.text, 'Edited preference');
+  assert.match(draft, /Edited preference/);
+
+  const newer = agents.readSpace(user);
+  agents.writeSpace(user, { ...newer, expected_version: newer.version, memory: [{ ...entry, enabled: false }] }, 'disable-memory');
+  assert.throws(() => save(workspace, user, opened, [replacement(opened, 'MEMORY.md', draft)]),
+    { code: 'workspace_version_conflict' });
+  const latest = workspace.snapshot(user, 'tormie');
+  assert.equal(file(latest, 'MEMORY.md').content, '');
+
+  save(workspace, user, latest, [replacement(latest, 'MEMORY.md', draft)]);
+  const saved = agents.readSpace(user).memory.find(item => item.id === entry.id);
+  assert.equal(saved.text, 'Edited preference');
+  assert.equal(saved.enabled, false);
+  assert.doesNotMatch(workspace.context(user, 'tormie').data, /Edited preference/);
+});
+
 test('bootstrap completes once without consuming or regenerating its document', t => {
   const { store, user, workspace } = fixture(t);
   const newUser = store.createUser('new-workspace@example.invalid', 'synthetic-password').id;
