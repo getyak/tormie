@@ -7,6 +7,7 @@ import { Store } from '../../server/store.mjs';
 import { RunService } from '../../server/runs.mjs';
 import { AgentTaskService } from '../../server/agent-tasks.mjs';
 import { AgentWorkspace } from '../../server/agent-workspace.mjs';
+import { RunWorkspaceTools } from '../../server/run-workspace-tools.mjs';
 
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-workspace-run-'));
@@ -150,6 +151,48 @@ test('heartbeat starts paused and a changed definition stops future occurrences'
   assert.throws(() => tasks.setWorkspaceHeartbeat(user, 'tormie', 'daily-check',
     { enabled: true, expected_revision: 1 }, 'synthetic-stale-enable', workspace),
   error => error.code === 'workspace_revision_conflict');
+});
+
+test('a chat Agent can propose a heartbeat time change and the owner separately enables it', t => {
+  const { store, user, runs, send } = fixture(t);
+  const workspace = new AgentWorkspace({ store, agents: runs.agents });
+  runs.workspace = workspace;
+  runs.agents.contexts.agentWorkspace = workspace;
+  const tasks = new AgentTaskService({ store, runs });
+  workspace.onHeartbeatChange = (owner, agent, file) => tasks.reconcileWorkspaceHeartbeat(owner, agent, file);
+  t.after(() => tasks.close());
+  const definition = { key: 'write-journal', title: 'Write a journal entry', prompt: 'Offer one brief writing question.',
+    timezone: 'UTC', hour: 20, minute: 0, weekdays: [1, 2, 3, 4, 5] };
+  const content = task => '```tormie-heartbeat\n' + JSON.stringify({ tasks: [task] }) + '\n```';
+  const initial = workspace.snapshot(user, 'tormie');
+  const heartbeat = initial.files.find(file => file.path === 'HEARTBEAT.md');
+  const setup = workspace.commit(user, 'tormie', { expected_revision: initial.revision,
+    changes: [{ op: 'replace', path: heartbeat.path, base_hash: heartbeat.hash, content: content(definition) }] }, 'journal-setup');
+  const original = tasks.setWorkspaceHeartbeat(user, 'tormie', definition.key,
+    { enabled: true, expected_revision: setup.revision }, 'journal-enable', workspace)[0];
+
+  const row = send('Move my writing reminder to 20:30.');
+  const invocation = new RunWorkspaceTools(runs, row, { ...JSON.parse(row.input), workspace_tools_authorized: true });
+  const current = workspace.snapshot(user, 'tormie').files.find(file => file.path === 'HEARTBEAT.md');
+  const { proposal } = invocation.invoke({ action: 'propose', changes: [
+    { op: 'replace', path: current.path, base_hash: current.hash, content: content({ ...definition, minute: 30 }) }
+  ] });
+  assert.equal(proposal.status, 'pending');
+  assert.equal(tasks.get(user, original.task_id).minute, 0);
+  assert.equal(tasks.get(user, original.task_id).enabled, true);
+
+  const decision = { action: 'approve', proposal_version: proposal.version, expected_revision: setup.revision };
+  assert.equal(workspace.review(user, 'tormie', proposal.id, decision, 'approve-journal').status, 'approved');
+  assert.equal(tasks.get(user, original.task_id).next_run_at, null);
+  const revised = tasks.workspaceHeartbeat(user, 'tormie', workspace)[0];
+  assert.equal(revised.enabled, false);
+  assert.throws(() => tasks.setWorkspaceHeartbeat(user, 'tormie', definition.key,
+    { enabled: true, expected_revision: setup.revision }, 'journal-stale-enable', workspace),
+  error => error.code === 'workspace_revision_conflict');
+  const enabled = tasks.setWorkspaceHeartbeat(user, 'tormie', definition.key,
+    { enabled: true, expected_revision: workspace.snapshot(user, 'tormie').revision }, 'journal-enable-reviewed', workspace)[0];
+  assert.equal(enabled.enabled, true);
+  assert.match(tasks.get(user, enabled.task_id).next_run_at, /T20:30:00\.000Z$/);
 });
 
 test('a reviewed heartbeat occurrence calls only the scheduled proposal tool and saves an uncommitted draft', async t => {
