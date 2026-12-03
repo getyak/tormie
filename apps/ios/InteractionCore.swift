@@ -14,12 +14,37 @@ enum LatestScrollThreshold {
  }
 }
 
-/// Only the floating header reads this state. The record list and pager do
+/// Only the header reads this state. The record list and pager do
 /// not observe header collapse transitions.
 @MainActor @Observable final class ReadingChromeState {
  private(set) var headerCollapsed = false
+ @ObservationIgnored private var scrollPolicy = DockPolicy()
+ @ObservationIgnored private var isReading = false
+
  func update(header: Bool) {
   if headerCollapsed != header { headerCollapsed = header }
+ }
+ func setReading(_ active: Bool) {
+  isReading = active
+  if !active { scrollPolicy.resetTravel() }
+ }
+ @discardableResult
+ func recordScroll(from previous: ReadingScrollMetrics, to current: ReadingScrollMetrics) -> Double? {
+  if current.offset.isFinite && current.offset <= 0 {
+   restoreHeader()
+   return nil
+  }
+  guard isReading, let movement = current.movement(since: previous) else {
+   scrollPolicy.resetTravel()
+   return nil
+  }
+  scrollPolicy.move(from: movement.from, to: movement.to)
+  update(header: scrollPolicy.collapsed)
+  return movement.to - movement.from
+ }
+ func restoreHeader() {
+  scrollPolicy.restore()
+  update(header: false)
  }
 }
 
@@ -105,9 +130,7 @@ struct ReadingScrollMetrics: Equatable, Sendable {
  /// Offset is normalized as contentOffset.y + contentInsets.top by the view.
  /// Layout changes and rubber band travel do not represent reading gestures.
  func movement(since previous:Self)->(from:Double,to:Double)? {
-  let current=[offset,topInset,bottomInset,viewportHeight,contentHeight]
-  let prior=[previous.offset,previous.topInset,previous.bottomInset,previous.viewportHeight,previous.contentHeight]
-  guard current.allSatisfy({$0.isFinite}),prior.allSatisfy({$0.isFinite}),
+  guard offset.isFinite,previous.offset.isFinite,
         abs(topInset-previous.topInset)<=0.5,
         abs(bottomInset-previous.bottomInset)<=0.5,
         abs(viewportHeight-previous.viewportHeight)<=0.5,

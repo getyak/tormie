@@ -536,8 +536,6 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored var onSyncCycle: (() -> Void)?
   @ObservationIgnored var onRecordDeletion: ((Set<String>) -> Void)?
   @ObservationIgnored private let recordFeedBuilder = RecordFeedBuilder()
-  @ObservationIgnored private var recordCalendar = Calendar.current
-  @ObservationIgnored private var publishedRecordCalendar: Calendar?
   init(cache: WorkspaceDisk = WorkspaceDisk(), chatFiles: ChatMediaStore? = nil,
     endpointDefaults: UserDefaults = .standard, endpointBundleID: String? = Bundle.main.bundleIdentifier,
     endpointOverride: String? = ProcessInfo.processInfo.environment["TORMIE_SERVICE_URL"],
@@ -1231,7 +1229,6 @@ private struct SavedVoiceTextKey: Hashable {
     replyErrors = [:]
     recordFeed = .empty
     recordTagScope.bind(owner: nil, client: nil)
-    publishedRecordCalendar = nil
     clearReference()
     clearSentReferenceAssets()
     recordDraft = ""; recordContext = RecordCaptureContext(); recordAttachmentID = nil
@@ -1370,7 +1367,6 @@ private struct SavedVoiceTextKey: Hashable {
       conversationTargetMessageID = nil
       onboarding.bind(owner: nil, service: nil)
       recordFeed = .empty
-      publishedRecordCalendar = nil
       if let previewOwner { await MediaPreviewCache.shared.clear(ownerKey: previewOwner) }
       await recordFeedBuilder.clear()
       guard generation == stamp else { return }
@@ -1423,6 +1419,8 @@ private struct SavedVoiceTextKey: Hashable {
         }
       }
       session = verified
+      let recordQuery = query
+      async let firstPage = client.records(query: recordQuery)
       if config == nil {
         await discoverConfiguration()
         guard stamp == generation else { return }
@@ -1441,7 +1439,9 @@ private struct SavedVoiceTextKey: Hashable {
       guard stamp == generation else { return }
       var noteReadError: Error?
       do {
-        let page = try await client.records(query: query)
+        let page: RecordPage
+        if query == recordQuery { page = try await firstPage }
+        else { page = try await client.records(query: query) }
         try Task.checkCancellation()
         guard stamp == generation, recordTrashMutation == trashMutation else { return }
         try await applyRecords(page.records, accepting: { self.recordTrashMutation == trashMutation })
@@ -3972,15 +3972,6 @@ private struct SavedVoiceTextKey: Hashable {
       throw error
     }
   }
-  func updateRecordCalendar(_ calendar: Calendar, timeZone: TimeZone) async {
-    var next = calendar
-    next.timeZone = timeZone
-    guard next != recordCalendar || next != publishedRecordCalendar else { return }
-    recordCalendar = next
-    guard state != nil else { return }
-    do { try await applyRecords([]) }
-    catch is CancellationError {} catch { self.error = friendly(error) }
-  }
   private func applyRecords(_ values: [ServiceRecord], deleting: Set<String> = [],
     restoring: Set<String> = [], accepting: () -> Bool = { true },
     syncSequences: [String: Int] = [:]) async throws {
@@ -3990,16 +3981,15 @@ private struct SavedVoiceTextKey: Hashable {
     while true {
       guard generation == stamp, state?.identity == identity, accepting() else { throw CancellationError() }
       let original = records
-      let calendar = recordCalendar
       let tombstones = recordTrashTombstones
       let prepared = await recordFeedBuilder.merge(existing: original,
         incoming: values.filter { !tombstones.contains($0.id) },
-        deleting: deleting.union(tombstones), identity: identity, calendar: calendar)
+        deleting: deleting.union(tombstones), identity: identity)
       guard generation == stamp, state?.identity == identity, accepting() else { throw CancellationError() }
       try Task.checkCancellation()
       // Refresh, paging and sync may finish while preparation is off the UI
       // actor. Retry against the newest collection instead of losing a write.
-      guard records == original, calendar == recordCalendar, tombstones == recordTrashTombstones else { continue }
+      guard records == original, tombstones == recordTrashTombstones else { continue }
       if !syncSequences.isEmpty {
         var barriers = state?.recordTrashSyncBarriers ?? [:]
         for (id, sequence) in syncSequences { barriers[id] = max(barriers[id] ?? 0, sequence) }
@@ -4007,7 +3997,6 @@ private struct SavedVoiceTextKey: Hashable {
       }
       if records != prepared.records { state?.records = prepared.records }
       if recordFeed != prepared.snapshot { recordFeed = prepared.snapshot }
-      publishedRecordCalendar = calendar
       if !deleting.isEmpty {
         recordReplyRefreshIDs.subtract(deleting)
         for id in deleting {
@@ -4016,7 +4005,7 @@ private struct SavedVoiceTextKey: Hashable {
         }
         onRecordDeletion?(deleting)
       }
-      await recordTagScope.updateCache(prepared.records, calendar: calendar, deleting: deleting, restoring: restoring)
+      await recordTagScope.updateCache(prepared.records, deleting: deleting, restoring: restoring)
       return
     }
   }

@@ -25,18 +25,18 @@ import Foundation
     }
     let unrelated = ServiceRecord(id: "cached-sibling", text: "Synthetic unrelated #Workbook", kind: "text",
       capturedAt: "2026-10-30T01:00:00Z", version: 1, tags: ["#Workbook"])
-    await scope.updateCache([unrelated], calendar: .current)
+    await scope.updateCache([unrelated])
     await scope.select("#Work")
     check(scope.total == 65 && scope.snapshot.count == 30 && scope.nextCursor != nil && !scope.cachedOnly,
       "Tag scope uses the server total and first page independently of accumulated cache")
-    let scopedOnlyID = scope.snapshot.sections.flatMap(\.records).first!.record.id
-    await scope.updateCache([unrelated], calendar: .current, deleting: [scopedOnlyID])
-    check(scope.snapshot.count == 29 && !scope.snapshot.sections.flatMap(\.records).contains { $0.record.id == scopedOnlyID },
+    let scopedOnlyID = scope.snapshot.rows.first!.record.id
+    await scope.updateCache([unrelated], deleting: [scopedOnlyID])
+    check(scope.snapshot.count == 29 && !scope.snapshot.rows.contains { $0.record.id == scopedOnlyID },
       "Sync deletions remove filtered-only records even when they were never in the unfiltered cache")
     await scope.reload()
     await loadRemainingPages()
     check(scope.snapshot.count == 65 && scope.nextCursor == nil
-      && !scope.snapshot.sections.flatMap(\.records).contains { $0.record.id == unrelated.id },
+      && !scope.snapshot.rows.contains { $0.record.id == unrelated.id },
       "Parent pagination includes descendants without sibling records or duplicate pages")
     scope.query = "needle"
     await scope.reload()
@@ -87,7 +87,7 @@ import Foundation
     check(scope.total == 1 && scope.snapshot.count == 1, "Another account sees only its own matching originals")
     scope.bind(owner: owner, client: nil)
     var cached = unrelated; cached.id = "cached-work"; cached.text = "Synthetic offline needle #Work/Project"; cached.tags = ["#Work/Project"]
-    await scope.updateCache([unrelated, cached], calendar: .current)
+    await scope.updateCache([unrelated, cached])
     await scope.select("#Work")
     check(scope.cachedOnly && scope.total == nil && scope.snapshot.count == 1 && scope.nextCursor == nil,
       "Offline tag results explicitly cover only cached matching records and claim no server total")

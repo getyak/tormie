@@ -2,6 +2,8 @@
 
 ## Agent Markdown workspaces
 
+On iPhone, the Soul and Memory cards open the selected Agent’s `SOUL.md` and `MEMORY.md` directly when the service supports Markdown workspaces. Services advertising `agent_markdown_memory_safe_edits` preserve entries hidden by source availability during file replacement. On earlier services, the iPhone shows the Memory file and routes service-hosted Agent edits through Curated memories. That list also provides original sources and per-entry inclusion. Ordinary signed-in chat admits the saved Soul as owner instructions and eligible Memory as quoted reference data. A version-anchored discussion keeps its reviewed instruction revision.
+
 On services advertising `agent_markdown_workspace`, open an Agent's Space and choose **Workspace** to edit, import, or export its documents. The workspace belongs to the selected Agent. The archive contains the seven root documents, `memory/`, `skills/`, `tools/`, `blogs/`, and a manifest. The manifest preserves revision and source information. `MEMORY.md` shows a maximum of 200 lines. The current permission and source checks also apply when reading an older revision.
 
 All workspace routes are under `/agents/:id/workspace`. Interactive owner requests use the normal account binding. Mutations carry `Idempotency-Key`. A committed edit or import checks `expected_revision`, and each replacement or removal checks its file's base hash. The owner can inspect import changes with `POST /import/preview` before `POST /import`. File restore creates a new revision. `GET /export` returns the selected workspace archive as JSON for clients to materialize as files.

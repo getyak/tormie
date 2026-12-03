@@ -45,6 +45,41 @@ extension WorkspaceDisk {
       check(store.session == nil && store.state == nil,
         "Session proof \(token) requires signing in again before cached originals can appear")
     }
+    struct StartupGate: Decodable, Sendable {
+      let roundId: String
+      let entered: Bool
+      let privacyEntered: Bool
+      let recordsEntered: Bool
+    }
+    let (starting, _) = try await workspace("synthetic-notes-startup")
+    let fixture = try ServiceClient(baseURL: origin)
+    let gatePath = "__test__/proof-gates/synthetic-notes-startup"
+    func gateAction(_ action: String, round: String? = nil) async throws -> StartupGate {
+      var body = ["action": action]
+      if let round { body["round_id"] = round }
+      return try await fixture.request(gatePath, method: "POST", body: JSONEncoder().encode(body))
+    }
+    func waitForGate(_ condition: (StartupGate) -> Bool) async throws -> StartupGate {
+      let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+      while true {
+        let state: StartupGate = try await fixture.request(gatePath)
+        if condition(state) || ContinuousClock.now >= deadline { return state }
+        try await Task.sleep(for: .milliseconds(25))
+      }
+    }
+    let gate = try await gateAction("reset")
+    let refresh = Task { await starting.refresh() }
+    let proofInFlight = try await waitForGate { $0.entered }
+    check(proofInFlight.entered && !proofInFlight.recordsEntered,
+      "The first page cannot start while the account proof is pending")
+    _ = try await gateAction("release", round: gate.roundId)
+    let overlap = try await waitForGate { $0.privacyEntered && $0.recordsEntered }
+    check(overlap.privacyEntered && overlap.recordsEntered,
+      "The verified first page is requested while the privacy read is blocked")
+    _ = try await gateAction("release_privacy", round: gate.roundId)
+    await refresh.value
+    check(starting.records.map(\.id).contains("synthetic-owner-original"),
+      "Overlapped first-page loading retains the existing owned records")
     for token in ["synthetic-401", "synthetic-context-required", "synthetic-context-mismatch"] {
      for image in [false, true] {
       let (store, _) = try await workspace(token)

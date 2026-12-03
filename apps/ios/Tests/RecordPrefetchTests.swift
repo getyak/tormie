@@ -21,19 +21,21 @@ import Foundation
         await Task.yield()
       }
     }
-    func workspace(_ name: String) async -> WorkspaceStore {
-      let store = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent(name))))
+    func workspace(_ name: String) async throws -> WorkspaceStore {
+      let disk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent(name)))
+      let store = WorkspaceStore(cache: disk)
       store.serverAddress = origin.absoluteString
-      store.session = ServiceSession(user: user, accessToken: "synthetic-session")
-      store.state = CachedWorkspace(identity: identity, records: (0..<60).map {
+      let session = ServiceSession(user: user, accessToken: "synthetic-session")
+      let cached = CachedWorkspace(identity: identity, records: (0..<60).map {
         ServiceRecord(id: "prefetch-\($0)", text: "Synthetic cached \($0)", kind: "text",
           capturedAt: Date(timeIntervalSince1970: 1_800_000_000 - Double($0) * 3600).formatted(.iso8601), version: 1)
       })
-      await store.updateRecordCalendar(.current, timeZone: .current)
+      try await disk.save(cached, revision: 0)
+      try await store.activate(session)
       store.totalRecords = 120; store.nextRecordCursor = "prefetch-" + name
       return store
     }
-    let success = await workspace("success")
+    let success = try await workspace("success")
     await success.prefetchRecords(near: "prefetch-0", isActive: true)
     await success.prefetchRecords(near: "prefetch-59", isActive: false)
     check(try await stats()["prefetch-success"] == nil, "Early rows and the inactive page do not start paging")
@@ -49,7 +51,7 @@ import Foundation
     check(success.nextRecordCursor == "prefetch-done" && success.error == nil,
       "Successful prefetch advances its cursor without a full-page status")
 
-    let failure = await workspace("failure")
+    let failure = try await workspace("failure")
     await failure.prefetchRecords(near: "prefetch-59", isActive: true)
     check(failure.records.count == 60 && failure.error == nil && failure.recordPageError != nil,
       "Automatic failure preserves readable cached content and uses only an inline page error")
@@ -59,7 +61,7 @@ import Foundation
     check(try await stats()["prefetch-failure"] == 2 && failure.records.count == 90 && failure.recordPageError == nil,
       "Explicit retry can recover a failed cursor and clears its inline error")
 
-    let cancellation = await workspace("slow")
+    let cancellation = try await workspace("slow")
     let cancelled = Task { await cancellation.prefetchRecords(near: "prefetch-59", isActive: true) }
     try await waitFor("prefetch-slow", greaterThan: 0)
     cancelled.cancel(); await cancelled.value
@@ -69,7 +71,7 @@ import Foundation
     await cancellation.prefetchRecords(near: "prefetch-59", isActive: true)
     check(cancellation.records.count == 90, "Cancellation releases the cursor for a later reading attempt")
 
-    let filtered = await workspace("success")
+    let filtered = try await workspace("success")
     filtered.recordTagScope.bind(owner: identity, client: probe)
     await filtered.recordTagScope.select("#Synthetic")
     let unfilteredBefore = try await stats()["prefetch-success"] ?? 0
@@ -82,7 +84,7 @@ import Foundation
     check(try await stats()["prefetch-success"] == unfilteredBefore,
       "Refreshing the first page cannot race an automatic history request")
 
-    let superseded = await workspace("slow")
+    let superseded = try await workspace("slow")
     let previousRequests = try await stats()["prefetch-slow"] ?? 0
     let stale = Task { await superseded.prefetchRecords(near: "prefetch-59", isActive: true) }
     try await waitFor("prefetch-slow", greaterThan: previousRequests)
@@ -92,9 +94,10 @@ import Foundation
       && !superseded.loadingRecords && superseded.recordPageError == nil,
       "A superseded cursor cannot merge stale history or advance the replacement cursor")
 
-    let storage = await workspace("storage")
+    let storage = try await workspace("storage")
     storage.nextRecordCursor = "prefetch-success"; storage.totalRecords = 90
     let blockedRoot = root.appendingPathComponent("storage")
+    try FileManager.default.removeItem(at: blockedRoot)
     try Data("Synthetic file blocking the cache directory".utf8).write(to: blockedRoot)
     await storage.loadMoreRecords()
     check(storage.records.count == 90 && storage.nextRecordCursor == "prefetch-success"
@@ -105,7 +108,7 @@ import Foundation
     check(storage.recordPageError == nil && storage.nextRecordCursor == "prefetch-done",
       "Explicit retry commits the same history after local storage recovers")
 
-    let switching = await workspace("slow")
+    let switching = try await workspace("slow")
     let before = try await stats()["prefetch-slow"] ?? 0
     let late = Task { await switching.prefetchRecords(near: "prefetch-59", isActive: true) }
     try await waitFor("prefetch-slow", greaterThan: before)
