@@ -193,7 +193,7 @@ function terminalScreen(){
  };
 }
 function terminal(t,fixture,options=[]){
- const conversation=options.includes('--new')?[]:['--conversation-id',fixture.main];
+ const conversation=options.includes('--new')||options.includes('--message-only')?[]:['--conversation-id',fixture.main];
  const process=spawn('python3',['-c',ptyDriver,cli,'chat',...conversation,...options],{
   env:{PATH:'/usr/bin:/bin:/opt/homebrew/bin',TERM:'xterm-256color',
    TORMIE_API_URL:fixture.origin,TORMIE_EXPECTED_USER_ID:fixture.user,TORMIE_TOKEN:fixture.token},
@@ -207,8 +207,75 @@ function terminal(t,fixture,options=[]){
  return {key:sequence=>process.stdin.write(sequence),send:text=>process.stdin.write(text+'\r'),
   sees:text=>screen.contains(text),
   visible:(text,options)=>until(()=>screen.contains(text),text,options),
+  async waitForExit(code){assert.deepEqual(await exited,[code,null]);},
   async exit(sequence='/exit\r'){process.stdin.write(sequence);assert.deepEqual(await exited,[0,null]);}};
 }
+
+test('message-only chat stays in Main and never sends through ordinary chat',{skip:!cli,timeout:30000},async t=>{
+ const old='SYNTHETIC_HISTORY_EXCLUDED';
+ const prompt='What is two plus two?';
+ const reply='Two plus two is four.';
+ const drafts='SYNTHETIC_DRAFT_AFTER_UNAVAILABLE';
+ const writes=[];
+ let providerCalls=0,routeAvailable=true;
+ const f=await fixture(t,input=>{
+  providerCalls++;
+  assert.ok(input.messages.some(message=>message.role==='user'&&message.content===prompt));
+  assert.equal(JSON.stringify(input.messages).includes(old),false);
+  assert.equal(input.tools?.length??0,0);
+  return response({content:reply});
+ },(request,res)=>{
+  if(request.method!=='POST')return false;
+  writes.push({path:request.url,tools:request.headers['x-tormie-chat-tools']});
+  if(routeAvailable||request.url!=='/api/v1/messages/message-only')return false;
+  res.writeHead(404,{'Content-Type':'application/json'});
+  res.end(JSON.stringify({error:{code:'not_found'}}));
+  return true;
+ });
+ f.app.store.createMessage(f.user,{conversation_id:f.main,text:old},randomUUID());
+ const credential=f.issue(['messages:read','messages:write','agent:run']);
+ const session=terminal(t,{...f,token:credential},['--message-only']);
+ await session.visible('Message only');
+ await session.visible(old);
+ session.send('/new Another conversation');
+ await session.visible('Message-only chat stays in Main');
+ session.send('/resume');
+ await session.visible('Message-only chat stays in Main');
+ session.send(prompt);
+ await session.visible(reply);
+ await session.visible('Reply saved.');
+ const page=await f.request('/messages?conversation_id='+f.main);
+ assert.equal(page.messages.filter(message=>message.text===prompt).length,1);
+ assert.equal(page.messages.filter(message=>message.text===reply).length,1);
+
+ routeAvailable=false;
+ session.send(drafts);
+ await session.visible('(not_found)');
+ assert.equal(session.sees(drafts),true);
+ await session.exit('\x03');
+ assert.equal(providerCalls,1);
+ assert.deepEqual(writes,[
+  {path:'/api/v1/messages/message-only',tools:undefined},
+  {path:'/api/v1/messages/message-only',tools:undefined}
+ ]);
+});
+
+test('message-only chat requires its service capability before opening Main',{skip:!cli,timeout:30000},async t=>{
+ let configurationReads=0,mainReads=0,sends=0;
+ const f=await fixture(t,()=>assert.fail('Message-only startup must never call a model.'),(request,res)=>{
+  if(request.method==='POST')sends++;
+  if(request.url==='/api/v1/conversation')mainReads++;
+  if(request.url!=='/api/v1/config')return false;
+  configurationReads++;
+  res.writeHead(200,{'Content-Type':'application/json'});
+  res.end(JSON.stringify({capabilities:{}}));
+  return true;
+ });
+ await terminal(t,f,['--message-only']).waitForExit(1);
+ assert.equal(configurationReads,1);
+ assert.equal(mainReads,0);
+ assert.equal(sends,0);
+});
 
 test('an idle terminal discovers a peer turn and preserves the draft through the reply',
  {skip:!cli,timeout:30000},async t=>{

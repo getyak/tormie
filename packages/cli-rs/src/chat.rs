@@ -28,6 +28,8 @@ use crate::{api::Connection, error::Failure};
 use self::service::{Request, Run, Snapshot, Update};
 
 const MAX_DRAFT_BYTES: usize = 64 * 1024;
+const MESSAGE_ONLY_MAIN: &str =
+    "Message-only chat stays in Main. Reopen chat to switch conversations.";
 
 #[derive(Args)]
 pub(crate) struct ChatArgs {
@@ -40,6 +42,9 @@ pub(crate) struct ChatArgs {
     /// Opt in to tools permitted by the current credential and Agent.
     #[arg(long)]
     tools: bool,
+    /// Send each new message in Main without giving the Agent earlier context or tools.
+    #[arg(long, conflicts_with_all = ["conversation_id", "new", "tools"])]
+    message_only: bool,
 }
 
 impl ChatArgs {
@@ -58,12 +63,16 @@ impl ChatArgs {
         let _restore = RestoreTerminal;
         let mut terminal = ratatui::try_init().map_err(terminal_failure)?;
         execute!(io::stdout(), EnableBracketedPaste).map_err(terminal_failure)?;
+        let mut app = App {
+            message_only: self.message_only,
+            ..App::default()
+        };
         thread::Builder::new()
             .name("tormie-chat-service".into())
             .spawn(move || service::serve(connection, self, receive_requests, send_updates))
             .map_err(terminal_failure)?;
         let input = TerminalInput::start()?;
-        App::default().run(&mut terminal, requests, updates, &input.events)
+        app.run(&mut terminal, requests, updates, &input.events)
     }
 }
 
@@ -126,6 +135,7 @@ impl Drop for TerminalInput {
 
 #[derive(Default)]
 struct App {
+    message_only: bool,
     snapshot: Option<Snapshot>,
     controls: control::Controls,
     draft: Draft,

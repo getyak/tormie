@@ -31,6 +31,29 @@ fn chat_help_describes_both_conversation_entry_points() {
     assert!(help.contains("--conversation-id"));
     assert!(help.contains("--new"));
     assert!(help.contains("--tools"));
+    assert!(help.contains("--message-only"));
+}
+
+#[test]
+fn message_only_conflicts_with_tools_and_non_main_conversation_options() {
+    for option in [
+        vec!["--tools"],
+        vec!["--new"],
+        vec!["--conversation-id", "74f665a7-f05b-4bd3-8243-82b836915b3f"],
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_tormie-native"))
+            .args(["chat", "--message-only"])
+            .args(option)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        let error: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+        assert_eq!(
+            error["error"]["message"],
+            "Invalid flags, values, or argument combination."
+        );
+    }
 }
 
 #[test]

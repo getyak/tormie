@@ -68,6 +68,7 @@ function compileWithinBudget({ messages = [], sources = [], budget = 36000, brie
   const citeSources=!brief && (noteGrounded || selected.length > 0 || messages.slice(-20).some(message=>messageCitationSources(message).length) || space?.memory_sources?.length > 0 || workspace?.manifest.source_refs?.length > 0);
   const modeInstructions = {
     main: 'MAIN CONVERSATION MODE: Stay in this primary thread unless the user explicitly opens another.',
+    message_only: 'MESSAGE ONLY: Use the text the user sent with this request. Help with general conversation, writing, or reasoning. If the request depends on saved Notes, earlier messages, private data, or external actions, explain that this mode receives only the current message and ask the user to provide the necessary context. Never claim to have inspected private data or used a tool.',
     card: 'CARD DISCUSSION MODE: Focus on the exact discussion anchor '+JSON.stringify(anchor)+'. Keep its version distinct from additional notes, including newer versions of the same note. Use other history only when explicitly quoted or retrieved through authorized tools.',
     feedback: 'BACKGROUND FEEDBACK MODE: Give feedback on the supplied note. Use at most two short sentences. Avoid follow-up questions, tasks, and assumptions about an ongoing chat.'
   };

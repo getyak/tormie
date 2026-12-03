@@ -143,6 +143,7 @@ struct ChatService {
     poll_paused: bool,
     poll_failures: u8,
     tool_mode: Option<&'static str>,
+    message_only: bool,
 }
 
 pub(super) fn serve(
@@ -364,6 +365,17 @@ impl ChatService {
         } else {
             None
         };
+        if args.message_only
+            && api.get("/config", &[])?["capabilities"]["message_only_chat"] != true
+        {
+            let mut error = Failure::operational(
+                "message_only_unavailable",
+                409,
+                "Use a service that supports message-only chat.",
+            );
+            error.message = "This service does not support message-only chat.".into();
+            return Err(error);
+        }
         let conversation = if let Some(id) = args.conversation_id {
             Some(Conversation { id, title: None })
         } else if args.new {
@@ -385,6 +397,7 @@ impl ChatService {
             poll_paused: false,
             poll_failures: 0,
             tool_mode,
+            message_only: args.message_only,
         };
         chat.refresh(None, None)?;
         Ok(chat)
@@ -434,6 +447,7 @@ impl ChatService {
             &key.to_string(),
             self.tool_mode,
             Some(key),
+            self.message_only,
         )?;
         let sent: SendResponse = decode(response)?;
         merge_messages(&mut self.state.messages, vec![sent.message], false);
@@ -456,6 +470,9 @@ impl ChatService {
     }
 
     fn switch(&mut self, target: Target) -> Result<(), Failure> {
+        if self.message_only && !matches!(&target, Target::Main) {
+            return Err(Failure::input(super::MESSAGE_ONLY_MAIN));
+        }
         if self.state.run.as_ref().is_some_and(Run::active) {
             return Err(Failure::input(
                 "Wait for this reply or use /stop before switching.",
