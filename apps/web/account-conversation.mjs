@@ -377,7 +377,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         if (pendingNewDiscussion===event.item.id) { pendingNewDiscussion=null; updateSendAvailability(); }
         if (message?.conversation_id === conversationID) {
           invalidateMessageRefresh(); messages = [...messages.filter(m=>m.id!==message.id),message]; renderMessages();
-          if(chatPage&&cursor)void loadMessages(null,{quiet:true});
+          if(chatPage&&cursor&&foregroundPageSerial===null)void loadMessages(null,{quiet:true});
         }
         const run = event.receipt.run;
         if (run?.id && !['not_requested','complete'].includes(run.status)) {
@@ -841,7 +841,9 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     // A saved message stays confirmed when the reader moves to a different page.
     const pending = pendingDelivery.filter(({ item }) => {
       if (visible.has(item.id)) confirmedDeliveryIDs.add(item.id);
-      return !confirmedDeliveryIDs.has(item.id) || item.error?.code === 'delivery_ack' || needsSavedDeliveryRecovery(item);
+      const inlineRecovery = chatPage && visible.has(item.id) && item.error?.code === 'message_delivery_unconfirmed';
+      return !confirmedDeliveryIDs.has(item.id) || item.error?.code === 'delivery_ack'
+        || (needsSavedDeliveryRecovery(item) && !inlineRecovery);
     });
     const unconfirmed = new Map(pendingDelivery.filter(({item})=>item.error?.code==='message_delivery_unconfirmed').map(({item})=>[item.id,item]));
     if (stagedMessage) {
@@ -1049,7 +1051,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       if(result.conversation_id&&result.conversation_id!==conversationID)throw problem('conversation_scope','The service returned a different conversation. Try again.');
       const viewport=captureViewport();
       if (!quiet || failedPage?.cursor === pageCursor) failedPage = null;
-      tools?.replace(result.runs||[]);citationRuns.clear();for(const run of result.runs||[])citationRuns.set(run.id,run);messages=(result.messages||[]).slice(-50);cursor=pageCursor;nextCursor=result.next_cursor||null;renderMessages(viewport);
+      tools?.replace(result.runs||[]);citationRuns.clear();for(const run of result.runs||[])citationRuns.set(run.id,run);messages=(result.messages||[]).slice(-50);cursor=pageCursor;nextCursor=result.next_cursor||null;renderMessages(viewport);if(!quiet)announce('');
       const pageRuns=result.runs||[];
       for(const run of pageRuns)retireRun(run.retry_of);
       for(const run of pageRuns){
@@ -1136,7 +1138,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       row.append(node('small', label, chatPage ? 'chat-send-status' : undefined));
       return row;
     }
-    if(chatPage && item.error?.code==='message_delivery_unconfirmed'){
+    if(!savedRecovery && chatPage && item.error?.code==='message_delivery_unconfirmed'){
       row.classList.add('chat-send-failed');
       row.append(sendFailure(item));
       return row;

@@ -198,9 +198,9 @@ function mountDesktopApplication({root,host}){
   const next=shortcuts().map(agent=>{
    const caption=agent.local?'On this Mac':agent.location==='mac'?(agent.host_name||'Mac')+' · '+agent.status:'Your account';
    const showCaption=!mac||(!agent.local&&agent.location==='mac'&&agent.status!=='online');
+   const label=browserHost?' title="'+esc(agent.name)+'"':' aria-label="'+esc(agent.name)+'"';
    const tooltip=mac?' title="'+esc(agent.name+' · '+caption)+'"':'';
-   const accessibleName=browserHost?' title="'+esc(agent.name)+'"':' aria-label="'+esc(agent.name)+'"';
-   return `<button type="button" class="agent-nav"${tooltip}${accessibleName} data-desktop-agent="${esc(agent.id)}"><span class="agent-nav-avatar" aria-hidden="true">${agentPortrait(agent)}</span><span class="agent-nav-copy"><span class="name">${esc(agent.name)}</span>${showCaption?'<span class="agent-nav-caption">'+esc(caption)+'</span>':''}</span></button>`;
+   return `<button type="button" class="agent-nav"${label}${tooltip} data-desktop-agent="${esc(agent.id)}"><span class="agent-nav-avatar" aria-hidden="true">${agentPortrait(agent)}</span><span class="agent-nav-copy"><span class="name">${esc(agent.name)}</span>${showCaption?'<span class="agent-nav-caption">'+esc(caption)+'</span>':''}</span></button>`;
   }).join('');
   if(next!==contactMarkup){const focused=document.activeElement?.dataset.desktopAgent;contacts.innerHTML=next;contactMarkup=next;if(focused)contacts.querySelector('[data-desktop-agent="'+CSS.escape(focused)+'"]')?.focus({preventScroll:true});}
  }
