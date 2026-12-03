@@ -189,7 +189,8 @@ function terminalScreen(){
     }
    }
   },
-  contains(text){return lines.some(line=>line.join('').includes(text));}
+  contains(text){return lines.some(line=>line.join('').includes(text));},
+  line(row){return lines[row-1].join('').trim();}
  };
 }
 function terminal(t,fixture,options=[]){
@@ -205,10 +206,26 @@ function terminal(t,fixture,options=[]){
  process.stdout.setEncoding('utf8').on('data',chunk=>screen.write(chunk));
  t.after(()=>{if(process.exitCode===null && process.signalCode===null)process.stdin.end();});
  return {key:sequence=>process.stdin.write(sequence),send:text=>process.stdin.write(text+'\r'),
-  sees:text=>screen.contains(text),
+  sees:text=>screen.contains(text),line:row=>screen.line(row),
   visible:(text,options)=>until(()=>screen.contains(text),text,options),
   async waitForExit(code){assert.deepEqual(await exited,[code,null]);},
   async exit(sequence='/exit\r'){process.stdin.write(sequence);assert.deepEqual(await exited,[0,null]);}};
+}
+
+async function pageUpToHistoryBoundary(session,text){
+ // At the top of a window the history starts with its pagination prompt.
+ const prompt='Page Up at the top loads earlier messages.';
+ const visibleStart=()=>[3,4,5,6].map(row=>session.line(row)).join('\n');
+ for(let page=0;page<12;page++){
+  if(session.line(3)===prompt){
+   await until(()=>session.line(6)===text,'the first message in the visible window');
+   return;
+  }
+  const previous=visibleStart();
+  session.key('\x1b[5~');
+  await until(()=>visibleStart()!==previous,'the next visible history page');
+ }
+ assert.fail('The terminal did not reach the earlier history prompt.');
 }
 
 test('message-only chat stays in Main and never sends through ordinary chat',{skip:!cli,timeout:30000},async t=>{
@@ -392,9 +409,10 @@ test('terminal history can page through a peer backlog larger than the latest wi
   for(let index=0;index<65;index++)addMessage('Synthetic existing message '+index,index);
   const session=terminal(t,f);
   await session.visible('Synthetic existing message 64');
-  const pageUp='\x1b[5~'.repeat(20);
-  session.key(pageUp);
-  await until(()=>olderReads>0,'previous history from the original window');
+  await pageUpToHistoryBoundary(session,'Synthetic existing message 5');
+  session.key('\x1b[5~');
+  await until(()=>session.line(4)==='Synthetic existing message 0','rendered history from the original window');
+  assert.equal(olderReads,1);
 
   holdLatest=true;
   for(let index=0;index<120;index++){
@@ -403,8 +421,10 @@ test('terminal history can page through a peer backlog larger than the latest wi
   }
   session.send('Send a terminal message after the peer backlog.');
   await session.visible('I’m here',{attempts:320});
-  session.key(pageUp);
-  await session.visible('SYNTHETIC_GAP_BOUNDARY',{attempts:320});
+  await pageUpToHistoryBoundary(session,'Synthetic peer message 62');
+  session.key('\x1b[5~');
+  await until(()=>session.line(6)==='SYNTHETIC_GAP_BOUNDARY','the rendered peer page at the gap');
+  assert.equal(olderReads,2);
   await session.exit();
 });
 
@@ -513,12 +533,16 @@ test('the built terminal CLI resumes after exact approval in the interactive wor
   await session.visible('SYNTHETIC_APPROVED_RESULT');
   assert.equal(lookups,1);
   session.send('/rename Synthetic reviewed conversation');
-  await until(()=>f.app.store.db.prepare('SELECT title FROM conversations WHERE id=?').get(conversation.id).title==='Synthetic reviewed conversation','saved rename');
+  await until(()=>session.line(1).includes('Synthetic reviewed conversation'),'the saved title rendered');
+  assert.equal(f.app.store.db.prepare('SELECT title FROM conversations WHERE id=?').get(conversation.id).title,'Synthetic reviewed conversation');
   const before=visited.length;
   session.send('/main');
-  await until(()=>visited.slice(before).includes(f.main),'return to the exact Main conversation');
+  await until(()=>session.line(2).includes(f.main),'the exact Main conversation rendered');
+  assert.ok(visited.slice(before).includes(f.main));
   session.send('/resume '+conversation.id);
-  await until(()=>visited.at(-1)===conversation.id,'resume the exact saved conversation');
+  await until(()=>session.line(2).includes(conversation.id),'the exact saved conversation rendered');
+  assert.ok(session.line(1).includes('Synthetic reviewed conversation'));
+  assert.equal(visited.at(-1),conversation.id);
   await session.exit();
 });
 
