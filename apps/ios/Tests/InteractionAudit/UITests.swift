@@ -197,7 +197,8 @@ import XCTest
     let before = try await setupStatus()
     XCTAssertEqual((before["agent"] as? [String: Any])?["mode"] as? String, "none")
     let input = app.textFields["Message Tormie"]
-    replaceChatDraft(input, with: "SYNTHETIC unsent ordinary draft")
+    let draft = "SYNTHETIC unsent ordinary draft"
+    replaceChatDraft(input, with: draft)
     openSettingsHome(); settingsControl("settings-connect-apps").tap()
     XCTAssertTrue(app.buttons["connect-setup-assistant"].waitForExistence(timeout: 10))
     snapshot("connect-for-you")
