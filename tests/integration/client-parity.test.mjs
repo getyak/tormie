@@ -89,7 +89,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   const noteWriter = page => page.locator('[data-capture-ready][data-editor-ready=true]');
   const openMacWriter = () => mac.locator('[data-mac-compose]').click();
   const closeMacWriter = () => mac.getByRole('button',{name:'Close editor',exact:true}).click();
-  await step('Notes shares search and capture controls with an on-demand Mac writer',async()=>{
+  await step('Notes opens with search and capture controls on both hosts',async()=>{
     for(const width of [1440,820,390]){
       for(const page of [web,mac]){
         await page.setViewportSize({width,height:860});
@@ -97,8 +97,6 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
         await page.locator('.feed-heading').getByRole('searchbox',{name:'Search Notes',exact:true}).waitFor();
       }
       await noteWriter(web).waitFor({state:'visible'});
-      await noteWriter(mac).waitFor({state:'hidden'});
-      await openMacWriter();
       await noteWriter(mac).waitFor({state:'visible'});
       for(const page of [web,mac]){
         assert.equal(await page.locator('.capture-tools').isVisible(),true);
@@ -106,6 +104,8 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       }
       await closeMacWriter();
       await noteWriter(mac).waitFor({state:'hidden'});
+      await openMacWriter();
+      await noteWriter(mac).waitFor({state:'visible'});
     }
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
   });
