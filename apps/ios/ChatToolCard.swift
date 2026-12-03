@@ -1,5 +1,29 @@
 import SwiftUI
 
+struct ChatRunToolCards: View {
+ let activity: ChatRunActivity
+ let store: WorkspaceStore
+
+ var body: some View {
+  let reading = activity.requests.filter { $0.noteReadingTitle != nil && !$0.needsApproval }
+  ForEach(activity.requests.filter { $0.noteReadingTitle == nil || $0.needsApproval }) { request in
+   ChatToolCard(runID: activity.id, request: request, store: store)
+  }
+  if !reading.isEmpty {
+   DisclosureGroup {
+    ForEach(reading) { request in
+     ChatToolCard(runID: activity.id, request: request, store: store)
+    }
+   } label: {
+    Label("Notes research (\(reading.count))", systemImage: "magnifyingglass")
+     .font(.subheadline)
+     .frame(minHeight: 44)
+   }
+   .accessibilityIdentifier("chat-note-research-activity")
+  }
+ }
+}
+
 struct ChatToolCard:View {
  let runID:String
  let request:ChatToolRequest
@@ -18,8 +42,9 @@ struct ChatToolCard:View {
   VStack(alignment:.leading,spacing:12) {
    if let proposal=request.noteProposal { noteReview(proposal) }
    else {
-    Text(request.tool).font(.subheadline.weight(.semibold)).textSelection(.enabled)
-    Label("\(request.service) · \(request.statusLabel)", systemImage: "link")
+    Text(request.noteReadingTitle ?? request.tool).font(.subheadline.weight(.semibold)).textSelection(.enabled)
+    let status = request.noteReadingTitle != nil && request.status == "complete" ? "Completed" : request.statusLabel
+    Label("\(request.service) · \(status)", systemImage: request.noteReadingTitle == nil ? "link" : "magnifyingglass")
      .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
      .accessibilityIdentifier("chat-tool-status")
     DisclosureGroup("Details", isExpanded: Binding(

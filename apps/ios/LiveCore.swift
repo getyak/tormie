@@ -389,6 +389,19 @@ struct RecordSearchHistory: Codable, Equatable, Sendable {
     }
   }
 }
+struct NoteResearchSession: Codable, Equatable, Sendable {
+  struct Question: Codable, Equatable, Sendable {
+    let id: UUID
+    let text: String
+  }
+
+  let id: UUID
+  let keyword: String
+  var conversationID: String? = nil
+  var pending: Question? = nil
+  var runID: String? = nil
+}
+
 struct CachedWorkspace: Codable, Sendable {
   var identity: WorkspaceIdentity
   var records: [ServiceRecord] = []
@@ -415,6 +428,7 @@ struct CachedWorkspace: Codable, Sendable {
   var messageDrafts: [QueuedMessage]? = nil
   var writingDraft: RecordWritingDraft? = nil
   var recordSearchHistory: RecordSearchHistory? = nil
+  var noteResearchSession: NoteResearchSession? = nil
   var recordTrashSyncBarriers: [String: Int]? = nil
   var syncCursor = "0"
 }
@@ -629,7 +643,44 @@ struct ChatTimelineRow: Identifiable {
   }
   var message: ServiceMessage? { if case .message(let message) = content { message } else { nil } }
 }
+struct ChatRunActivity: Identifiable {
+  let id: String
+  let requests: [ChatToolRequest]
+}
+
+struct ChatTimelineActivity {
+  var byRow: [String: [ChatRunActivity]] = [:]
+  var unplaced: [ChatRunActivity] = []
+}
+
 enum ChatTimeline {
+  static func toolActivity(rows: [ChatTimelineRow], runs: [String: ServiceRun]) -> ChatTimelineActivity {
+    let rowIDs = Set(rows.map(\.id))
+    var assistantRows: [String: String] = [:]
+    var userRows: [String: String] = [:]
+    for row in rows {
+      guard let message = row.message else { continue }
+      if row.fromUser { userRows[message.id.lowercased()] = row.id }
+      else { assistantRows[message.id.lowercased()] = row.id }
+    }
+
+    var result = ChatTimelineActivity()
+    for (id, run) in runs.sorted(by: { $0.key < $1.key }) {
+      let requests = (run.toolRequests ?? []).filter { $0.referenceDayRead != true }
+      guard !requests.isEmpty else { continue }
+      let activity = ChatRunActivity(id: id, requests: requests)
+      let runRow = "run:" + id
+      let replyRow = run.messageID.flatMap { assistantRows[$0.lowercased()] }
+      let triggerRow = run.triggerMessageID.flatMap { userRows[$0.lowercased()] }
+      if let row = rowIDs.contains(runRow) ? runRow : (replyRow ?? triggerRow) {
+        result.byRow[row, default: []].append(activity)
+      } else {
+        result.unplaced.append(activity)
+      }
+    }
+    return result
+  }
+
   static func timeGroups(_ rows: [ChatTimelineRow], calendar: Calendar) -> [String: Date] {
     var result: [String: Date] = [:]
     var previous: Date?

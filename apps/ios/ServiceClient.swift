@@ -80,6 +80,7 @@ struct ServiceConfig: Decodable, Sendable {
     var conversationRunRetry: Bool? = nil
     var feedbackQuotation: Bool? = nil
     var noteResearch: Bool? = nil
+    var noteResearchSessions: Bool? = nil
     var referenceDayContext: Bool? = nil
     var noteCreateReview: Bool? = nil
     var agentMarkdownWorkspace: Bool? = nil
@@ -1025,6 +1026,27 @@ struct ServiceClient: Sendable {
     let response: AgentConversationResponse = try await request("conversation")
     return response.conversation
   }
+  func createNoteResearchSession(id: UUID) async throws -> AgentConversation {
+    let body = try json(["kind": "topic", "agent_id": "tormie", "title": "Notes research"])
+    let response: AgentConversationResponse = try await request(
+      "conversations", method: "POST", body: body, idempotency: id.uuidString)
+    guard UUID(uuidString: response.conversation.id) != nil else { throw WorkspaceError.invalidResponse }
+    return response.conversation
+  }
+
+  func sendNoteResearchQuestion(_ question: NoteResearchSession.Question, conversationID: String) async throws -> SendResponse {
+    guard UUID(uuidString: conversationID) != nil else { throw WorkspaceError.invalidResponse }
+    let body = try json([
+      "id": question.id.uuidString.lowercased(), "text": question.text, "conversation_id": conversationID,
+      "agent_id": "tormie", "note_research": true, "note_research_session": true, "request_ai": true
+    ] as [String: Any])
+    let response: SendResponse = try await request("messages", method: "POST", body: body, idempotency: question.id.uuidString)
+    guard response.message.id.lowercased() == question.id.uuidString.lowercased(),
+      response.message.conversationID == conversationID, response.run?.conversationID == conversationID,
+      let runID = response.run?.id, UUID(uuidString: runID) != nil else { throw WorkspaceError.invalidResponse }
+    return response
+  }
+
   func agentConversation(agentID: String) async throws -> AgentConversation {
     // Matches the shared Agent module: the primary alias or an owned UUID.
     // Reject path/query characters before constructing a scoped route.
@@ -1400,6 +1422,23 @@ struct ChatToolRequest:Decodable,Identifiable,Equatable,Sendable {
   return SourceReference(recordID:id,version:1,quote:"",coordinate:"original_text")
  }
  var needsApproval:Bool{["pending","awaiting_approval"].contains(status)}
+ var noteReadingTitle: String? {
+  guard connectionID == "tormie_cards" else { return nil }
+  switch tool {
+  case "tormie_notes_search": return "Search notes"
+  case "tormie_notes_list": return "Browse notes"
+  case "tormie_notes_read": return "Read a note"
+  case "tormie_notes_on_date": return "Find notes by date"
+  case "tormie_notes_stats": return "Count notes"
+  case "tormie_notes_related": return "Find related notes"
+  case "tormie_notes_terms": return "Find matching terms"
+  case "tormie_notes_compare_versions": return "Compare note versions"
+  case "tormie_context_build": return "Build note context"
+  case "tormie_groups_preview": return "Preview note groups"
+  case "tormie_eval": return "Check note evidence"
+  default: return nil
+  }
+ }
  enum CodingKeys:String,CodingKey{case id,service,tool,arguments,status,result,error,referenceDayRead;case connectionID="connectionId"}
  var statusLabel:String {
   switch status{case "pending","awaiting_approval":"Permission needed";case "approved":"Allowed · waiting for service";case "running","dispatching":"Running on connected service…";case "waiting_for_agent":"Waiting for delegated Agent…";case "complete":"External result";case "cancelled":"Cancelled · no further tool will run";case "denied":"Declined · no tool was run";case "failed":"Tool failed";case "uncertain":"Outcome unconfirmed · check the external service before trying again";default:"Status unavailable"}

@@ -2032,6 +2032,82 @@ private struct SavedVoiceTextKey: Hashable {
     config?.capabilities.noteResearch == true && config?.capabilities.ai == true
       && config?.capabilities.sharedAgentConversation == true
   }
+  var separateNoteResearchAvailable: Bool {
+    noteResearchAvailable && config?.capabilities.noteResearchSessions == true
+  }
+
+  func restoredNoteResearch(keyword: String, epoch: UUID) -> NoteResearchSession? {
+    guard connectionOwnerEpoch == epoch, let research = state?.noteResearchSession,
+      research.keyword == keyword else { return nil }
+    return research
+  }
+
+  func submitNoteResearch(_ research: NoteResearchSession, text: String, epoch: UUID) async throws -> NoteResearchSession {
+    guard connectionOwnerEpoch == epoch, let client else { throw WorkspaceError.notAuthenticated }
+    guard separateNoteResearchAvailable else { throw WorkspaceError.server("Notes research is unavailable on this service.") }
+    guard aiProcessingAllowed else { throw WorkspaceError.server("Allow AI processing to ask Tormie about your notes.") }
+    let question = research.pending ?? .init(id: UUID(), text: text)
+    guard !question.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, question.text.utf8.count <= 256_000 else {
+      throw WorkspaceError.server("Enter a question under 256 KB.")
+    }
+
+    var updated = research
+    updated.pending = question
+    try await persistNoteResearch(updated, epoch: epoch)
+    do {
+      if updated.conversationID == nil {
+        updated.conversationID = try await client.createNoteResearchSession(id: updated.id).id
+        try await persistNoteResearch(updated, epoch: epoch)
+      }
+      guard let conversationID = updated.conversationID else { throw WorkspaceError.invalidResponse }
+      let response = try await client.sendNoteResearchQuestion(question, conversationID: conversationID)
+      updated.runID = response.run?.id
+      updated.pending = nil
+      try await persistNoteResearch(updated, epoch: epoch)
+      return updated
+    } catch let error as ServiceRequestError where [400, 403, 404, 413, 422].contains(error.status) {
+      // The service rejected the attempt. Allow editing with a new message key.
+      // Keep the persisted key for transport failures and uncertain outcomes.
+      updated.pending = nil
+      try await persistNoteResearch(updated, epoch: epoch)
+      throw error
+    }
+  }
+
+  func noteResearchPage(_ research: NoteResearchSession, epoch: UUID) async throws -> MessagePage {
+    guard connectionOwnerEpoch == epoch, let client,
+      let conversationID = research.conversationID else { throw WorkspaceError.notAuthenticated }
+    let page = try await client.messages(conversationID: conversationID)
+    guard connectionOwnerEpoch == epoch else { throw CancellationError() }
+    guard page.conversationID == conversationID,
+      page.messages.allSatisfy({ $0.conversationID == conversationID }),
+      (page.runs ?? []).allSatisfy({ $0.conversationID == conversationID }) else {
+      throw WorkspaceError.invalidResponse
+    }
+    return page
+  }
+
+  func noteResearchRun(_ research: NoteResearchSession, epoch: UUID) async throws -> ServiceRun {
+    guard connectionOwnerEpoch == epoch, let client, let conversationID = research.conversationID,
+      let id = research.runID, UUID(uuidString: id) != nil else { throw WorkspaceError.notAuthenticated }
+    let run = try await client.run(id)
+    guard connectionOwnerEpoch == epoch else { throw CancellationError() }
+    guard run.id == id, run.conversationID == conversationID else { throw WorkspaceError.invalidResponse }
+    return run
+  }
+
+  private func persistNoteResearch(_ research: NoteResearchSession, epoch: UUID) async throws {
+    guard connectionOwnerEpoch == epoch, !Task.isCancelled else { throw CancellationError() }
+    let previous = state?.noteResearchSession
+    state?.noteResearchSession = research
+    do { try await persist() }
+    catch {
+      if connectionOwnerEpoch == epoch, state?.noteResearchSession == research { state?.noteResearchSession = previous }
+      throw error
+    }
+    guard connectionOwnerEpoch == epoch, !Task.isCancelled else { throw CancellationError() }
+  }
+
   func queueNoteSearchQuestion(_ text: String, epoch: UUID) async throws {
     guard connectionOwnerEpoch == epoch, hasCurrentComposer else { throw WorkspaceError.notAuthenticated }
     guard noteResearchAvailable else { throw WorkspaceError.server("Ask AI is unavailable on this service.") }
