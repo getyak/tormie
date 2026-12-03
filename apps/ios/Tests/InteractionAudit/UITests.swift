@@ -785,7 +785,14 @@ import XCTest
       "records-day-heading", heading.label)).firstMatch
     app.swipeUp(velocity: .slow)
     XCTAssertFalse(firstDay.isHittable, "The date heading scrolls away with the records")
-    XCTAssertTrue(chat.isHittable, "Chat remains visible while reading older notes")
+    let headerHidden = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      !chat.exists || chat.frame.maxY <= viewport.frame.minY
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [headerHidden], timeout: 4), .completed,
+      "The header leaves the reading viewport while scrolling into older notes")
+    drag(from: CGVector(dx: 0.5, dy: 0.35), to: CGVector(dx: 0.5, dy: 0.42), velocity: 150)
+    XCTAssertTrue(chat.waitForExistence(timeout: 4))
+    XCTAssertTrue(chat.isHittable, "A short reverse drag restores navigation")
     let visible = viewport.descendants(matching: .any)
       .matching(NSPredicate(format: "identifier BEGINSWITH %@", "record-card-"))
       .allElementsBoundByIndex.first { $0.isHittable && viewport.frame.contains($0.frame) }
@@ -1955,7 +1962,8 @@ import XCTest
       guard recordList.exists else { return nil }
       let viewport = recordList.frame.intersection(app.frame)
       guard viewport.width >= app.frame.width - 2 else { return nil }
-      let top = max(viewport.minY, app.buttons["workspace-menu"].frame.maxY) + 16
+      let menu = app.buttons["workspace-menu"]
+      let top = (menu.exists && menu.isHittable ? max(viewport.minY, menu.frame.maxY) : viewport.minY) + 16
       let visibleDock = ["capture-shortcut-write", "capture-direct-voice", "capture-shortcut-add"]
         .map { app.buttons[$0] }.filter { $0.exists && $0.isHittable }
       guard let dockTop = visibleDock.map({ $0.frame.minY }).min() else { return nil }
@@ -3193,13 +3201,13 @@ import XCTest
     let expand = app.buttons["record-expand-" + id]
     let list = app.collectionViews.firstMatch
     let actions = ["capture-shortcut-write", "capture-direct-voice", "capture-shortcut-add"].map { app.buttons[$0] }
-    func assertFloatingDock() {
+    func assertCaptureDock() {
       XCTAssertTrue(list.exists)
       for action in actions {
         XCTAssertTrue(action.isHittable)
         XCTAssertGreaterThanOrEqual(action.frame.width, 44)
         XCTAssertGreaterThanOrEqual(action.frame.height, 44)
-        XCTAssertGreaterThan(list.frame.maxY, action.frame.minY)
+        XCTAssertLessThanOrEqual(list.frame.maxY, action.frame.minY + 1)
       }
       XCTAssertEqual(actions[1].frame.midX, list.frame.midX, accuracy: 2)
       XCTAssertLessThan(actions[2].frame.maxX - actions[0].frame.minX, 180)
@@ -3209,22 +3217,22 @@ import XCTest
     snapshot("memo-collapsed")
     expand.tap(); waitLabel(expand, "Collapse")
     snapshot("memo-expanded")
-    assertFloatingDock()
+    assertCaptureDock()
     list.swipeUp(velocity: .slow)
     XCTAssertTrue(expand.isHittable)
     XCTAssertLessThanOrEqual(expand.frame.maxY, actions[0].frame.minY + 1)
-    assertFloatingDock()
+    assertCaptureDock()
     snapshot("memo-end")
     expand.tap(); waitLabel(expand, "Show More")
     app.terminate()
 
     launch(dark: true, accessibility: true, requireFirstFixture: false, resetCaptureShortcuts: true)
-    assertFloatingDock()
+    assertCaptureDock()
     snapshot("memo-dark-large-text")
     app.terminate()
 
     launch(dark: true, accessibility: true, composerVoice: true, requireFirstFixture: false, resetCaptureShortcuts: true)
-    assertFloatingDock()
+    assertCaptureDock()
     let voice = actions[1]
     let idleFrame = voice.frame
     let writeFrame = actions[0].frame
@@ -3240,7 +3248,7 @@ import XCTest
     XCTAssertTrue(cancel.isHittable, "The Write slot cannot accidentally send an active recording")
     cancel.tap()
     XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
-    assertFloatingDock()
+    assertCaptureDock()
 
     let hold = actions[0].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     hold.press(forDuration: 0.5, thenDragTo: hold.withOffset(CGVector(dx: 0, dy: -116)),

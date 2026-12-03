@@ -14,12 +14,31 @@ enum LatestScrollThreshold {
  }
 }
 
-/// Only the floating header reads this state. The record list and pager do
+/// Only the header reads this state. The record list and pager do
 /// not observe header collapse transitions.
 @MainActor @Observable final class ReadingChromeState {
  private(set) var headerCollapsed = false
+ @ObservationIgnored private var scrollPolicy = DockPolicy()
+
  func update(header: Bool) {
   if headerCollapsed != header { headerCollapsed = header }
+ }
+ func recordScroll(from previous: ReadingScrollMetrics, to current: ReadingScrollMetrics, isReading: Bool) {
+  if current.offset.isFinite && current.offset <= 0 {
+   restoreHeader()
+   return
+  }
+  guard isReading, let movement = current.movement(since: previous) else {
+   finishReadingScroll()
+   return
+  }
+  scrollPolicy.move(from: movement.from, to: movement.to)
+  update(header: scrollPolicy.collapsed)
+ }
+ func finishReadingScroll() { scrollPolicy.resetTravel() }
+ func restoreHeader() {
+  scrollPolicy.restore()
+  update(header: false)
  }
 }
 
