@@ -50,7 +50,11 @@ impl App {
             Paragraph::new(Text::from(vec![
                 Line::from(vec![
                     Span::styled("Tormie Agent", title_style()),
-                    Span::raw("  ·  "),
+                    Span::raw(if self.message_only {
+                        "  ·  Message only  ·  "
+                    } else {
+                        "  ·  "
+                    }),
                     Span::raw(clean_inline(title)),
                 ]),
                 Line::styled(clean_inline(&detail), muted()),
@@ -92,7 +96,11 @@ impl App {
             Paragraph::new(vec![
                 Line::raw(clean_inline(&status)),
                 Line::styled(
-                    "/ commands  ·  Ctrl+P conversations  ·  Enter send  ·  Ctrl+J newline",
+                    if self.message_only {
+                        "/ commands  ·  Enter send  ·  Ctrl+J newline"
+                    } else {
+                        "/ commands  ·  Ctrl+P conversations  ·  Enter send  ·  Ctrl+J newline"
+                    },
                     muted(),
                 ),
             ]),

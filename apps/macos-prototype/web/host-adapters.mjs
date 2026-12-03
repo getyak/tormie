@@ -8,7 +8,8 @@ export function createMacRequest({getIdentity}) {
     if(!identity||!snapshot||(expectedIdentity&&bound(expectedIdentity)!==snapshot))throw changed();
     if((expectedUserID&&identity.userId!==expectedUserID)||(expectedOrigin&&identity.origin!==expectedOrigin)||(expectedGeneration!==undefined&&identity.generation!==expectedGeneration))throw changed();
     if(typeof path!=='string'||!path.startsWith('/')||path.startsWith('//'))throw new Error('Choose a shared account action.');
-    return hostRequest('/api/shared'+path,{method,body,headers:{'X-Tormie-Chat-Tools':'1',...headers,...(idempotencyKey?{'Idempotency-Key':idempotencyKey}:{})},identity,snapshot,getIdentity,signal});
+    const toolHeader = path === '/messages/message-only' ? {} : { 'X-Tormie-Chat-Tools': '1' };
+    return hostRequest('/api/shared'+path,{method,body,headers:{...toolHeader,...headers,...(idempotencyKey?{'Idempotency-Key':idempotencyKey}:{})},identity,snapshot,getIdentity,signal});
   };
 }
 

@@ -68,6 +68,7 @@ struct ServiceConfig: Decodable, Sendable {
     var chatTools: Bool? = nil
     var sharedAgentConversation: Bool? = nil
     var continuousChat: Bool? = nil
+    var messageOnlyChat: Bool? = nil
     var recordTrash: Bool? = nil
     var recordTags: Bool? = nil
     var voiceJobs: Bool? = nil
@@ -584,6 +585,7 @@ struct ServiceRun: Decodable, Sendable {
   var id: String?
   var status: String
   var kind: String? = nil
+  var contextMode: String? = nil
   var messageID: String?
   var partialText: String?
   var memorySources: [SourceReference]? = nil
@@ -597,7 +599,7 @@ struct ServiceRun: Decodable, Sendable {
   var retryOf: String? = nil
   var canRetry: Bool? = nil
   enum CodingKeys: String, CodingKey {
-    case id, status, kind, partialText, memorySources, agentName, spaceVersion, toolRequests, retryOf, canRetry
+    case id, status, kind, contextMode, partialText, memorySources, agentName, spaceVersion, toolRequests, retryOf, canRetry
     case conversationID = "conversationId"
     case triggerMessageID = "triggerMessageId"
     case messageID = "messageId"
@@ -717,7 +719,7 @@ struct ServiceClient: Sendable {
   func request<T: Decodable & Sendable>(
     _ path: String, method: String = "GET", query: [URLQueryItem] = [], body: Data? = nil,
     contentType: String = "application/json", idempotency: String? = nil, filename: String? = nil,
-    sha256: String? = nil, timeout: TimeInterval = 60
+    sha256: String? = nil, timeout: TimeInterval = 60, chatTools: Bool = true
   ) async throws -> T {
     let url = baseURL.appendingPathComponent("api/v1").appendingPathComponent(path)
     guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
@@ -738,7 +740,7 @@ struct ServiceClient: Sendable {
     let deviceClient = await MainActor.run { UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios" }
     req.setValue(deviceClient, forHTTPHeaderField: "X-Tormie-Client")
     #endif
-    req.setValue("1", forHTTPHeaderField: "X-Tormie-Chat-Tools")
+    if chatTools { req.setValue("1", forHTTPHeaderField: "X-Tormie-Chat-Tools") }
     if body != nil { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
     if let token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
     if let expectedUserID { req.setValue(expectedUserID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID") }
@@ -1073,6 +1075,13 @@ struct ServiceClient: Sendable {
     // A retry never derives a request from the current selection or draft.
     let body = try frozenBody ?? messageBody(text: text, sources: sources, requestAI: requestAI, id: id, agentID: agentID, conversationID: conversationID)
     return try await request("messages", method: "POST", body: body, idempotency: id.uuidString)
+  }
+  func sendMessageOnly(text: String, id: UUID, conversationID: String, acceptWhileReplying: Bool) async throws -> SendResponse {
+    var payload: [String: Any] = ["id": id.uuidString.lowercased(), "text": text,
+      "conversation_id": conversationID, "agent_id": "tormie"]
+    if acceptWhileReplying { payload["accept_while_replying"] = true }
+    let body = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+    return try await request("messages/message-only", method: "POST", body: body, idempotency: id.uuidString, chatTools: false)
   }
   func run(_ id: String) async throws -> ServiceRun {
     let result: RunResponse = try await request("runs/" + id)

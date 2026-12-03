@@ -56,6 +56,145 @@ function toolReply(name,args) {
 }
 const say = content => Response.json({choices:[{finish_reason:'stop',message:{content}}]});
 
+test('message-only Main replies send the current text without private context and retain one receipt',async t=>{
+ const bodies=[];
+ const reply='Start with the outcome. Then explain the next step.';
+ const f=await fixture(t,{configOverrides:{TORMIE_DEFAULT_TORMIE_NOTE_ACCESS:'true'},fetchImpl:async(_,init)=>{
+  bodies.push(JSON.parse(init.body));
+  return say(reply);
+ }});
+ const {conversation}=await f.request('/conversation');
+ assert.equal((await f.request('/config')).capabilities.message_only_chat,true);
+ const note=f.app.store.createRecord(f.owner,{text:'SYNTHETIC_PRIVATE_NOTE_MARKER'},'private-context');
+ f.app.store.createMessage(f.owner,{text:'SYNTHETIC_PREVIOUS_CHAT_MARKER',conversation_id:conversation.id,
+  sources:[{record_id:note.id,version:note.version}]},'prior-context');
+ const space=f.app.agents.spaces.get(f.owner);
+ f.app.agents.spaces.save(f.owner,{...space,expected_version:space.version,soul:'SYNTHETIC_SOUL_MARKER',
+  memory:[{id:randomUUID(),title:'SYNTHETIC_MEMORY_MARKER',text:'SYNTHETIC_MEMORY_MARKER',enabled:true,sources:[]}]},'private-space');
+ const workspace=f.app.workspace.current(f.owner,'tormie');
+ const soul=workspace.files.find(file=>file.path==='SOUL.md');
+ f.app.workspace.commit(f.owner,'tormie',{expected_revision:workspace.revision,
+  changes:[{op:'replace',path:soul.path,base_hash:soul.hash,content:'SYNTHETIC_WORKSPACE_MARKER'}]},'private-workspace');
+ const input={id:randomUUID(),conversation_id:conversation.id,agent_id:'tormie',text:'Help me write a project update.',allow_reaction:true};
+ const key={'Idempotency-Key':'message-only-turn'};
+ const sent=await f.post('/messages/message-only',input,key);
+ assert.equal(sent.status,201,JSON.stringify(sent.error));
+ assert.equal(sent.run.context_mode,'message_only');
+ const revision=f.app.agents.contexts.state(f.owner,conversation.id).revision;
+ const admitted=JSON.parse(f.app.runs.owned(f.owner,sent.run.id).input);
+ assert.equal(admitted.context_revision,-1);
+ assert.equal(admitted.message_only_context_revision,revision);
+ assert.equal(sent.run.context_revision,revision);
+ const completed=await f.waitForRun(sent.run.id);
+ assert.deepEqual(completed.grounding,{state:'not_required',response_basis:'message_only'});
+ assert.equal(completed.context_revision,revision);
+ assert.equal(completed.partial_text,reply);
+ assert.deepEqual(completed.tool_requests,[]);
+ assert.equal(bodies.length,1);
+ assert.equal(bodies[0].tools,undefined);
+ assert.equal(bodies[0].messages.length,2);
+ assert.equal(bodies[0].messages.find(message=>message.role==='user').content,input.text);
+ assert.doesNotMatch(JSON.stringify(bodies[0]),/SYNTHETIC_(?:PRIVATE_NOTE|PREVIOUS_CHAT|SOUL|MEMORY|WORKSPACE)_MARKER/);
+ const {messages}=await f.request('/messages?conversation_id='+conversation.id);
+ assert.equal(messages.find(message=>message.id===completed.message_id).context_revision,revision);
+ const repeated=await f.post('/messages/message-only',input,key);
+ assert.equal(repeated.run.id,sent.run.id);
+ assert.equal(repeated.message.id,input.id);
+ assert.equal(bodies.length,1);
+ const replayAsOrdinary=await f.post('/messages',input,key);
+ assert.equal(replayAsOrdinary.status,409);
+ const normal=await f.post('/messages',{conversation_id:conversation.id,text:'What did I write?',note_research:true});
+ const grounded=await f.waitForRun(normal.run.id);
+ assert.equal(grounded.context_mode,undefined);
+ assert.equal(grounded.grounding.state,'unavailable');
+ assert.match(grounded.partial_text,/couldn't look up notes/i);
+});
+
+test('message-only endpoint rejects conflicting context and accepts scoped terminal text',async t=>{
+ const f=await fixture(t,{fetchImpl:async()=>say('A source-free synthetic response.')});
+ const {conversation}=await f.request('/conversation');
+ const note=f.app.store.createRecord(f.owner,{text:'SYNTHETIC_NOTE'},'note');
+ const {id:topic}=f.app.agents.contexts.topic(f.owner,'tormie',{title:'Synthetic topic'});
+ const custom=f.app.agents.create(f.owner,{name:'Synthetic custom Agent'},'custom-mode-agent');
+ const base={conversation_id:conversation.id,text:'Help me write.'};
+ for(const conflict of [
+  {conversation_id:undefined},{conversation_id:topic},{agent_id:custom.id},{request_ai:false},{note_research:true},
+  {note_research_scope:{q:'note'}},{note_edit_target:{}},{note_create_review:true},{card_context:{}},
+  {sources:[{record_id:note.id,version:note.version}]},{sources:[{purpose:'attachment'}]},
+  {reply_to_message_id:randomUUID()},{card_handoff:true},{reference_day:{}},{context_timezone:'Asia/Shanghai'},
+  {calendar_note_search:{}},{analyze_images:true},
+  {analyze_card_images:true},{include_card_text_layers:true},
+ ]){
+  const result=await f.post('/messages/message-only',{...base,...conflict});
+  assert.equal(result.status,400,JSON.stringify({conflict,error:result.error}));
+  assert.equal(result.error.code,'invalid_message_only_context');
+ }
+ assert.equal(f.app.store.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n,0);
+ const token=f.app.store.issueSession(f.owner,{kind:'api',scopes:['messages:read','messages:write','agent:run']}).token;
+ const sent=await f.post('/messages/message-only',{...base,text:'Summarize all my travel notes from last month.'},
+  {Authorization:'Bearer '+token,'X-Tormie-Chat-Tools':'read'});
+ assert.equal(sent.status,201,JSON.stringify(sent.error));
+ assert.equal((await f.waitForRun(sent.run.id)).partial_text,'A source-free synthetic response.');
+ const ordinary=await f.post('/messages',base);
+ const reply=await f.waitForRun(ordinary.run.id);
+ assert.equal(reply.context_mode,undefined);
+ assert.match(reply.partial_text,/Select a note or enable note access/);
+ f.app.store.privacy.update(f.owner,{ai_processing:false,voice_transcription:false});
+ const denied=await f.post('/messages/message-only',base);
+ assert.equal(denied.status,403);
+ assert.equal(denied.error.code,'ai_consent_required');
+});
+
+test('retrying a cancelled message-only turn retains the original isolated input', {timeout:10000}, async t=>{
+ const bodies=[];
+ const started=Promise.withResolvers();
+ const f=await fixture(t,{fetchImpl:async(_,init)=>{
+  bodies.push(JSON.parse(init.body));
+  if(bodies.length>1)return say('Synthetic follow-up after retry.');
+  started.resolve();
+  return new Promise((_,reject)=>init.signal.addEventListener('abort',()=>reject(init.signal.reason),{once:true}));
+ }});
+ const {conversation}=await f.request('/conversation');
+ const text='Help me write this note from scratch.';
+ const sent=await f.post('/messages/message-only',{conversation_id:conversation.id,text});
+ assert.equal(sent.status,201,JSON.stringify(sent.error));
+ await started.promise;
+ const stopped=await f.post('/runs/'+sent.run.id+'/cancel',{});
+ assert.equal(stopped.run.status,'cancelled');
+ f.app.store.createMessage(f.owner,{conversation_id:conversation.id,text:'SYNTHETIC_LATER_MESSAGE_MARKER'},'later-turn');
+ const retry=await f.post('/runs/'+sent.run.id+'/retry',{});
+ assert.equal(retry.status,202,JSON.stringify(retry.error));
+ const completed=await f.waitForRun(retry.run.id);
+ assert.equal(completed.context_mode,'message_only');
+ assert.equal(completed.trigger_message_id,sent.message.id);
+ assert.equal(completed.partial_text,'Synthetic follow-up after retry.');
+ const retryInput=JSON.parse(f.app.runs.owned(f.owner,retry.run.id).input);
+ const originalInput=JSON.parse(f.app.runs.owned(f.owner,sent.run.id).input);
+ assert.equal(retryInput.context_revision,-1);
+ assert.equal(retryInput.message_only_context_revision,originalInput.message_only_context_revision);
+ assert.equal(retryInput.message_sequence,originalInput.message_sequence);
+ assert.equal(bodies.length,2);
+ assert.deepEqual(bodies[1].messages,bodies[0].messages);
+ assert.equal(bodies[1].tools,undefined);
+});
+
+test('message-only queued runs fail the legacy worker revision check before model dispatch',async t=>{
+ let providerCalls=0;
+ const f=await fixture(t,{fetchImpl:async()=>{providerCalls++;return say('Synthetic unsafe replay.');}});
+ const {conversation}=await f.request('/conversation');
+ // The previous worker compares only the persisted legacy revision.
+ const check=f.app.runs.checkContextRevision.bind(f.app.runs);
+ f.app.runs.checkContextRevision=(row,input)=>check(row,{context_revision:input.context_revision});
+ const sent=await f.post('/messages/message-only',{conversation_id:conversation.id,text:'Keep the original.'});
+ assert.equal(sent.status,201,JSON.stringify(sent.error));
+ const run=await f.waitForRun(sent.run.id);
+ assert.equal(run.status,'failed');
+ assert.equal(run.error.code,'context_revision_conflict');
+ assert.equal(providerCalls,0);
+ const {messages}=await f.request('/messages?conversation_id='+conversation.id);
+ assert.deepEqual(messages.map(message=>[message.id,message.role]),[[sent.message.id,'user']]);
+});
+
 test('default Notes discovery ignores single-character matches and keeps specific intents',async t=>{
  let query,discovered;
  const f=await fixture(t,{configOverrides:{TORMIE_DEFAULT_TORMIE_NOTE_ACCESS:'true'},fetchImpl:async(_,init)=>{

@@ -128,7 +128,11 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
   async function enqueue(kind, input = {}) {
     const bound = identity(); ensure(bound);
     const given = input.body || input;
-    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','card_handoff','conversation_id','card_context','context_revision','agent_id','request_ai','accept_while_replying','allow_reaction','analyze_images','analyze_card_images','include_card_text_layers','note_research','note_research_scope','note_edit_target','note_create_review'];
+    const messageOnly = kind === 'message' && input.messageOnly === true;
+    if (messageOnly && (typeof given.text !== 'string' || !given.text.trim() || input.media?.length ||
+        Object.keys(given).some(name => !['id','text','conversation_id','accept_while_replying'].includes(name))))
+      throw fail('delivery_input', 'Send a text-only message without a reply quote or attachments.');
+    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','card_handoff','conversation_id','card_context','context_revision','agent_id','request_ai','accept_while_replying','allow_reaction','analyze_images','analyze_card_images','include_card_text_layers','note_research','note_research_scope','note_edit_target','note_create_review','context_timezone'];
     const body = Object.fromEntries(allowed.filter(name => given[name] !== undefined).map(name => [name, copy(given[name])]));
     body.id = given.id || input.id || uuid(); body.text ??= '';
     if (!UUID.test(body.id) || typeof body.text !== 'string') throw fail('delivery_input', 'This save needs original text and a valid identity.');
@@ -156,20 +160,27 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
         body.analyze_images=false;delete body.analyze_card_images;delete body.include_card_text_layers;body.allow_reaction=false;
       }
       body.request_ai ??= false;
-      if (!body.request_ai) {delete body.accept_while_replying;delete body.analyze_card_images;delete body.include_card_text_layers;delete body.note_create_review;}
+      if (!body.request_ai) {delete body.accept_while_replying;delete body.analyze_card_images;delete body.include_card_text_layers;delete body.note_create_review;delete body.context_timezone;}
     }
+    // Older tabs can drain the same queue. Its legacy body must not contain
+    // any text that an older build could submit to the ordinary Notes route.
+    const restrictedMessage = messageOnly ? {
+      text: body.text, ...(given.accept_while_replying === true ? { accept_while_replying: true } : {}),
+    } : null;
+    if (restrictedMessage) body.text = '';
     const feedbackAgents=kind==='record'&&Array.isArray(input.feedbackAgents)?[...new Set(input.feedbackAgents)]:[];
     if(feedbackAgents.length>8||feedbackAgents.some(id=>id!=='tormie'&&!UUID.test(id)))throw fail('delivery_agent','Choose at most eight valid Agents.');
     const organizeInLibrary = kind === 'record' && input.organizeInLibrary === true && body.kind === 'text' && !!body.text.trim() && !body.assets.length && !originals.length;
-    const fingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body, media: originals.map(m => [m.id,m.key,m.filename,m.mime,m.sha256,m.transcript,m.transcriptionRequested]), askFeedback: !!input.askFeedback,...(feedbackAgents.length?{feedbackAgents}:{}),...(organizeInLibrary?{organizeInLibrary}:{}) }))));
+    const fingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body, media: originals.map(m => [m.id,m.key,m.filename,m.mime,m.sha256,m.transcript,m.transcriptionRequested]), askFeedback: !!input.askFeedback,...(feedbackAgents.length?{feedbackAgents}:{}),...(organizeInLibrary?{organizeInLibrary}:{}),...(restrictedMessage?{restrictedMessage}:{}) }))));
     const legacyFingerprint=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({body,media:originals.map(m=>[m.id,m.key,m.filename,m.mime,m.sha256,m.transcript]),askFeedback:!!input.askFeedback}))));
     const key = input.key || input.idempotencyKey || uuid();
-    const item = { id: body.id, key, kind, owner: bound, body, ...(organizeInLibrary?{organizeInLibrary}:{}), ...(body.card_context && input.draftScope?{draftScope:input.draftScope}:{}), ...(kind === 'message' && input.automaticRetry ? {automaticRetry:true,retryAt:Date.now()} : {}), media: originals, fingerprint, askFeedback: kind === 'record' && input.askFeedback === true,...(feedbackAgents.length?{feedbackAgents}:{}), feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
+    const item = { id: body.id, key, kind, owner: bound, body, ...(restrictedMessage?{restrictedMessage}:{}), ...(organizeInLibrary?{organizeInLibrary}:{}), ...(body.card_context && input.draftScope?{draftScope:input.draftScope}:{}), ...(kind === 'message' && input.automaticRetry ? {automaticRetry:true,retryAt:Date.now()} : {}), media: originals, fingerprint, askFeedback: kind === 'record' && input.askFeedback === true,...(feedbackAgents.length?{feedbackAgents}:{}), feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
     const receipt = await change(bound, state => {
       ensure(bound);
       const prior = state.items.find(value => value.id === item.id);
       if (prior) {
-        if (prior.key !== key || prior.fingerprint !== fingerprint&&!(!organizeInLibrary&&!prior.organizeInLibrary&&feedbackAgents.length===0&&prior.media.every(m=>m.transcriptionRequested===undefined)&&originals.every(m=>!m.transcriptionRequested)&&prior.fingerprint===legacyFingerprint)) throw fail('delivery_conflict', 'A different original already uses this save identity. Keep the current draft.');
+        const legacyMatch=!restrictedMessage&&!prior.restrictedMessage&&!organizeInLibrary&&!prior.organizeInLibrary&&feedbackAgents.length===0&&prior.media.every(m=>m.transcriptionRequested===undefined)&&originals.every(m=>!m.transcriptionRequested)&&prior.fingerprint===legacyFingerprint;
+        if (prior.key !== key || (prior.fingerprint !== fingerprint && !legacyMatch)) throw fail('delivery_conflict', 'A different original already uses this save identity. Keep the current draft.');
         return { id: prior.id, key: prior.key, kind: prior.kind, status: prior.status, owner: prior.owner };
       }
       if (state.items.length >= 100 || originals.reduce((n,m)=>n+m.blob.size,0) + state.items.reduce((n,value)=>n+value.media.reduce((s,m)=>s+(m.blob?.size||0),0),0) > 128*1024*1024) throw fail('delivery_quota', 'Device delivery storage is full. Keep this draft and sync pending originals first.');
@@ -256,14 +267,20 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     let result = item.receipt;
     if (!['feedback','transcription','transcription_wait','transcription_review'].includes(item.stage)) {
       const libraryCapture = item.kind === 'record' && item.organizeInLibrary === true;
-      const path = libraryCapture ? '/library/captures' : item.kind === 'record' ? '/records' : '/messages';
-      const body = { ...item.deliveryBody };
+      const path = item.restrictedMessage ? '/messages/message-only'
+        : libraryCapture ? '/library/captures' : item.kind === 'record' ? '/records' : '/messages';
+      const body = item.restrictedMessage
+        ? { id: item.id, conversation_id: item.body.conversation_id, text: item.restrictedMessage.text,
+          ...(item.restrictedMessage.accept_while_replying === true ? { accept_while_replying: true } : {}) }
+        : { ...item.deliveryBody };
       if (libraryCapture) delete body.assets;
       result = await call(bound, controller, path, { method: 'POST', body, idempotencyKey: item.key });
       if (item.kind === 'record') checkRecord(result.record, item.id, bound);
       else if (result.message?.id !== item.id || (result.message.user_id && result.message.user_id !== bound.userId)) throw fail('delivery_ack', 'The service did not confirm this message. Its device copy is retained.');
       if (item.kind === 'message') {
         checkConversationReceipt(item,result,bound);
+        if (item.restrictedMessage && (!UUID.test(result.run?.id || '') || result.run?.context_mode !== 'message_only'))
+          throw fail('delivery_ack','The service did not confirm this message was sent without Notes.');
         if(item.body.card_context && item.draftScope){
           const id=result.message.conversation_id;
           await storage(bound).save('conversation-draft-scope:'+id,{scope:item.draftScope});

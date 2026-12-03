@@ -29,7 +29,9 @@ Keep consecutive messages grouped, put time at group boundaries or in message de
 | CHAT-06 | Run the same conversation in narrow and wide layouts, with VoiceOver, keyboard only, Dynamic Type, reduced motion and long mixed-script content. | Read order, visible focus, reply targeting, contrast, attachment actions and the reading anchor remain usable. |
 | CHAT-07 | Ask Main for ordinary source-independent writing help. Then ask it to recall a fact from a note and repeat after revoking that grant. | An explicit conversation-only path can answer the writing request without opening notes. Note recall still requires authorized, verifiable evidence. |
 
-The terminal acceptance reproduced the current Main fallback. The account service accepts a small set of brief acknowledgements without sources. Other unsourced model replies can resolve to a prompt to select a note or enable note access. Evaluate ordinary conversation through an explicit source-independent intent while keeping note claims tied to evidence.
+The terminal acceptance reproduced the Main fallback. The account service accepts a small set of brief acknowledgements without sources. Other unsourced model replies can resolve to a prompt to select a note or enable note access.
+
+Main now has a dedicated one-send action, **Send without Notes**. The provider receives the current text under the account's existing AI processing consent. Each persisted send uses the dedicated route, including retries after an interrupted connection. Terminal users can choose the same scope for their session with `tormie chat --message-only`. Ordinary Main and Notes requests continue to use their existing evidence rules.
 
 Proposed gates are a local pending row within 100 ms p95, a healthy visible peer update within 5 seconds p95, and zero lost or duplicate canonical messages, runs and effects in the fault suite. Measure over real clients in separate processes and record build SHA, platform and network condition. Preserve content-free timings for local enqueue, account commit, peer render, first Agent token, pending review and final outcome.
 

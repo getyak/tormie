@@ -1524,7 +1524,7 @@ struct LiveConversation: View {
       onSelect: { beginSelection(message) }, onReact: { beforeOriginalPresentation(); reacting = message })
     case .pending(let message):
     ChatMessageSurface(fromUser: true) {
-      ChatSentText(text: message.text, onOpenQuote: { openQuote($0, proxy: proxy) })
+      ChatSentText(text: message.displayText, onOpenQuote: { openQuote($0, proxy: proxy) })
       ForEach(message.attachments ?? []) { media in
         HStack(spacing: 10) {
           if media.kind == "image" { ChatLocalImage(store: store, media: media).frame(width: 92) }
