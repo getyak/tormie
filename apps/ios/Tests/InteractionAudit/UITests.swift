@@ -2365,7 +2365,8 @@ import XCTest
 
     guard input.exists && input.isHittable else { fail("The draft field is unavailable"); return }
     let nativeInput = app.staticTexts["chat-input-state"]
-    if !nativeInput.exists || !nativeInput.label.hasPrefix("marked=false;focused=true;exact=true;") {
+    if input.identifier != "message-draft" || !nativeInput.exists
+      || !nativeInput.label.hasPrefix("marked=false;focused=true;exact=true;") {
       input.tap()
     }
     var originalDraft: String?
