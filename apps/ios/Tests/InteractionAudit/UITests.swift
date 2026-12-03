@@ -556,7 +556,7 @@ import XCTest
     XCTAssertTrue(expand.exists)
     let list = app.descendants(matching: .any)["workspace-records"].firstMatch
     for _ in 0..<3 {
-      expand.tap(); waitLabel(expand, "Collapse")
+      expandRecord(expand)
       collapseRecord(expand, in: list)
     }
     holdFirstCard(x: 0.3, y: 0.35)
@@ -857,6 +857,8 @@ import XCTest
     chat.tap()
     waitPage("Conversation", target: composer)
     XCTAssertEqual(composer.value as? String, draft)
+    try await assertNoReferenceDispatch(since: before)
+    reopenSavedComposerDraft(composer, text: draft, dark: true)
     try await assertNoReferenceDispatch(since: before)
     app.buttons["Remove unsent reference"].tap()
     clearComposer(composer)
@@ -2122,6 +2124,11 @@ import XCTest
         try revealExactReferenceCard("full-reference-return")
       }
     }
+    reopenSavedComposerDraft(input, text: draft)
+    let expected = try XCTUnwrap(before["source"] as? [String: Any])
+    let version = try XCTUnwrap(expected["version"] as? Int)
+    XCTAssertTrue(app.buttons["Open unsent reference, version \(version)"].waitForExistence(timeout: 5))
+    try await assertNoReferenceDispatch(since: before)
     replaceChatDraft(input, with: "")
     XCTAssertTrue(app.buttons["Remove unsent reference"].exists)
     app.buttons["message-send"].tap()
@@ -2131,7 +2138,6 @@ import XCTest
     snapshot("card-only-reply-working")
     let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "SYNTHETIC reply to your card.")).firstMatch
     XCTAssertTrue(reply.waitForExistence(timeout: 12), "The selected card alone must trigger a visible reply")
-    let expected = try XCTUnwrap(before["source"] as? [String: Any])
     let sent = try await syntheticSavedMessages()
     let userMessage = try XCTUnwrap(sent.last(where: { $0["role"] as? String == "user" }))
     let sources = try XCTUnwrap(userMessage["sources"] as? [[String: Any]])
@@ -2144,7 +2150,6 @@ import XCTest
     link.tap()
     let sourceSheet = app.navigationBars["Source"]
     XCTAssertTrue(sourceSheet.waitForExistence(timeout: 6))
-    let version = try XCTUnwrap(expected["version"] as? Int)
     XCTAssertTrue(app.staticTexts["Referenced record · version \(version)"].exists)
     snapshot("card-only-exact-source")
     closeChatSource(sourceSheet)
@@ -2319,14 +2324,17 @@ import XCTest
   }
 
   func visibleMenuAction(_ title: String) -> XCUIElement? {
-    for item in [app.menuItems[title].firstMatch, app.buttons[title].firstMatch]
-      where item.exists && item.isHittable { return item }
+    for item in [app.menuItems[title].firstMatch, app.buttons[title].firstMatch] where item.exists {
+      let frame = item.frame
+      if !frame.isInfinite, !frame.intersection(app.frame).isEmpty, item.isHittable { return item }
+    }
     return nil
   }
 
   func composerDraftValue(_ input: XCUIElement) -> String? {
     guard input.exists else { return nil }
     let value = input.value as? String
+    if input.elementType == .textView { return value }
     if let value, !value.isEmpty, value != input.placeholderValue, value != input.label,
       value != "Type or hold to talk" { return value }
     // XCTest can substitute the placeholder for an empty value. Consult the
@@ -2404,8 +2412,9 @@ import XCTest
     }
 
     guard input.exists && input.isHittable else { fail("The draft field is unavailable"); return }
+    let isComposer = input.identifier == "message-draft"
     let nativeInput = app.staticTexts["chat-input-state"]
-    if input.identifier != "message-draft" || !nativeInput.exists
+    if !isComposer || !nativeInput.exists
       || !nativeInput.label.hasPrefix("marked=false;focused=true;exact=true;") {
       input.tap()
     }
@@ -2663,6 +2672,19 @@ import XCTest
     replaceChatDraft(input, with: "", exerciseWordSelection: exerciseWordSelection)
   }
 
+  func reopenSavedComposerDraft(_ input: XCUIElement, text: String,
+    dark: Bool = false, composerVoice: Bool = false) {
+    app.terminate()
+    launch(dark: dark, composerVoice: composerVoice, requireFirstFixture: false)
+    conversation()
+    let expected = Data(text.utf8)
+    let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.composerDraftValue(input).map { Data($0.utf8) } == expected
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 8), .completed,
+      "Reopening Chat must restore the exact draft bytes before cleanup")
+  }
+
   func openEmojiPalette() throws {
     let button = app.buttons["chat-emoji"]
     XCTAssertTrue(button.isEnabled && button.isHittable)
@@ -2907,6 +2929,8 @@ import XCTest
     try await assertNoReferenceDispatch(since: before)
     records(requireFirstFixture: false); conversation()
     XCTAssertEqual(input.value as? String, text, "Paging preserves the multiline unsent draft")
+    reopenSavedComposerDraft(input, text: text, composerVoice: true)
+    try await assertNoReferenceDispatch(since: before)
     clearComposer(input)
     input.typeText(" ")
     XCTAssertTrue(app.buttons["message-send"].exists)
@@ -3144,11 +3168,18 @@ import XCTest
     XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
     XCTAssertNotEqual(try latestSyntheticVoiceID(), editorVoiceID)
     app.buttons["capture-voice-cancel"].tap()
+    XCTAssertTrue(app.otherElements["capture-voice-module"].waitForNonExistence(timeout: 4))
     app.buttons["Close"].tap()
     XCTAssertEqual(input.value as? String, draft)
     try await assertNoReferenceDispatch(since: before)
 
-    clearComposer(input)
+    let draftSheet = app.navigationBars["Message draft"]
+    tapAndWait(app.buttons["chat-expand-draft"], for: draftSheet)
+    let fullDraft = app.textViews.firstMatch
+    XCTAssertEqual(fullDraft.value as? String, draft)
+    replaceChatDraft(fullDraft, with: "")
+    tapAndWait(draftSheet.buttons["Done"], for: draftSheet, toAppear: false)
+    XCTAssertEqual(composerDraftValue(input), "")
     app.buttons["chat-voice"].tap()
     XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
     let primaryVoiceID = try latestSyntheticVoiceID()

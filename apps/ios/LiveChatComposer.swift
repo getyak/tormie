@@ -309,7 +309,7 @@ struct LiveMessageComposer: View {
     guard isActive, !busy, !chatVoice.active, store.canUseChatEmoji else { return }
     let original = Data(store.messageDraft.utf8)
     guard let range = emojiInput.prepare(body: draftBody), Data(store.messageDraft.utf8) == original else {
-      store.composerError = emojiInput.metadata.contains("marked=true")
+      store.composerError = emojiInput.hasMarkedText
         ? "Finish typing, then add an emoji." : "Tap the message, then try Emoji again."
       return
     }

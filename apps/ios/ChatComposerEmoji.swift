@@ -75,6 +75,8 @@ struct ChatEmojiPresentation: Identifiable {
     describe("marked=\(input.markedTextRange != nil);focused=\(input.isFirstResponder);exact=\(exact);selection=\(range?.location ?? -1):\(range?.length ?? -1)",
       textState: exact ? (native.isEmpty ? "empty" : "nonempty") : "unresolved")
   }
+  var hasMarkedText: Bool { resolve()?.markedTextRange != nil }
+
   /// Marked text is vetoed BEFORE focus loss. Read the same object after a
   /// successful resignation; a scheduling delay never counts as completion.
   func prepare(body: String) -> NSRange? {
