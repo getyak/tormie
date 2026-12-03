@@ -180,7 +180,15 @@ impl AgentCommand {
                 conversation_id,
                 key,
             } => with_workspace(connection, |api| {
-                send_agent_message(api, text, conversation_id, &key.into_key(), None, None)
+                send_agent_message(
+                    api,
+                    text,
+                    conversation_id,
+                    &key.into_key(),
+                    None,
+                    None,
+                    false,
+                )
             }),
         }
     }
@@ -193,6 +201,7 @@ pub(crate) fn send_agent_message(
     key: &str,
     tools: Option<&str>,
     message_id: Option<Uuid>,
+    message_only: bool,
 ) -> Result<Value, Failure> {
     api.check_scope("messages:write")?;
     api.check_scope("agent:run")?;
@@ -201,8 +210,12 @@ pub(crate) fn send_agent_message(
     if let Some(id) = message_id {
         body["id"] = json!(id);
     }
-    body["sources"] = json!([]);
-    api.post_agent_message(&body, key, tools)
+    if message_only {
+        api.post("/messages/message-only", &body, Some(key))
+    } else {
+        body["sources"] = json!([]);
+        api.post_agent_message(&body, key, tools)
+    }
 }
 
 impl TokensCommand {

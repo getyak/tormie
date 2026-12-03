@@ -10,6 +10,7 @@ import {SessionDevices} from './session-devices.mjs';
 import {projectCitationSources} from './citation-sources.mjs';
 import {recordTextLayer} from './record-text.mjs';
 import {completedNoteEdit} from './note-edit-proposal.mjs';
+import {admittedRunContextRevision} from './conversation-context-schema.mjs';
 
 export const sha = value => createHash('sha256').update(value).digest('hex');
 export class Fault extends Error {
@@ -775,7 +776,7 @@ export class Store {
     }
     const citationSources=projectCitationSources({sources:message.sources,input,remotePayload,remoteCalls});
     if (completedNoteEdit(message.text, input, message.sources)) authored.note_edit_proposal = true;
-    return {...authored,...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:{}),...(citationSources !== undefined ? {citation_sources:citationSources} : {}),context_revision:input.context_revision??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
+    return {...authored,...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:{}),...(citationSources !== undefined ? {citation_sources:citationSources} : {}),context_revision:admittedRunContextRevision(input)??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
   }
   setMessageReaction(user, id, emoji, actor = 'user') {
     validateID(id); emoji = reactionEmoji(emoji);

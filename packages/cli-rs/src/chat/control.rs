@@ -99,6 +99,10 @@ impl App {
         self.controls.palette_selection = 0;
         self.controls.palette_hidden = false;
         self.notice = None;
+        if self.message_only && matches!(spec.command, Command::New | Command::Resume) {
+            self.notice = Some(super::MESSAGE_ONLY_MAIN.into());
+            return Ok(false);
+        }
         if let Some(target) = target {
             self.switch(target, requests)?;
             return Ok(false);
@@ -197,6 +201,10 @@ impl App {
     }
 
     pub(super) fn open_picker(&mut self, requests: &Sender<Request>) -> Result<(), Failure> {
+        if self.message_only {
+            self.notice = Some(super::MESSAGE_ONLY_MAIN.into());
+            return Ok(());
+        }
         if self.request_command(Request::List, requests)? {
             self.controls.panel = Some(Panel::Sessions(Picker::default()));
         }

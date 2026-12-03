@@ -752,6 +752,67 @@ test('separate Notes and Conversation delivery instances retain concurrent oblig
  assert.equal(result.count,3);assert.equal(new Set(result.sequence).size,3);assert.equal(result.calls,0);assert.equal(result.text.length,3);
 });
 
+test('Main can send without Notes and retries only that route after a server downgrade', async t => {
+  const {page}=await fixture(t);
+  await page.evaluate(async()=>{
+    window.messageOnlyAvailable=false;
+    window.messageOnlyAttempts=[];
+    const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+    const save=WorkspaceDrafts.prototype.save;
+    const gate=new Promise(resolve=>{window.releaseMessageOnlyQueue=resolve;});
+    WorkspaceDrafts.prototype.save=async function(key,value){
+      if(key==='workspace-delivery-v1'&&value.items?.some(item=>item.restrictedMessage)&&!window.messageOnlyQueueHeld){
+        window.messageOnlyQueueHeld=true;
+        await gate;
+      }
+      return save.call(this,key,value);
+    };
+    const transport=request;
+    window.request=async(path,options={})=>{
+      if(path==='/conversation')return {conversation:{id:ids.conversation,is_primary:true}};
+      if(path!=='/messages/message-only')return transport(path,options);
+      messageOnlyAttempts.push({body:options.body,key:options.idempotencyKey});
+      if(!messageOnlyAvailable)throw Object.assign(new Error('Synthetic older service'),{status:404,code:'not_found'});
+      const message={...options.body,user_id:ids.owner,role:'user',status:'complete'};
+      syntheticMessages.push(message);
+      return {message,run:{id:ids.run,status:'complete',context_mode:'message_only'}};
+    };
+    await makeChat({chatPage:true,capabilities:{ai:true,shared_agent_conversation:true,message_only_chat:true,note_create_review:true}}).open();
+  });
+  const input=page.getByRole('textbox',{name:'Message',exact:true});
+  const message='Synthetic: suggest a name for a fictional tree.';
+  await input.fill(message);
+  await page.getByRole('button',{name:'Send without Notes',exact:true}).click();
+  await page.waitForFunction(()=>window.messageOnlyQueueHeld===true);
+  const staged=await page.evaluate(()=>drafts.read('account-conversation:'+ids.conversation));
+  assert.equal(staged.text,'');
+  assert.equal(staged.messageOnlyDraftText,message);
+  assert.equal(staged.prepared.messageOnly,true);
+  await page.evaluate(()=>releaseMessageOnlyQueue());
+  const retry=page.getByRole('button',{name:'Retry unchanged delivery',exact:true});
+  await retry.waitFor();
+  const stored=await page.evaluate(async()=> (await delivery.list())[0]);
+  assert.equal(stored.restrictedMessage.text,message);
+  assert.equal(stored.body.text,'');
+  assert.equal(stored.deliveryBody.text,'');
+  assert.equal(stored.deliveryBody.request_ai,false);
+  assert.deepEqual(stored.deliveryBody.sources,[]);
+  assert.equal(await page.getByText(message,{exact:true}).count(),1);
+  await page.evaluate(()=>{messageOnlyAvailable=true;});
+  await retry.click();
+  const saved=page.locator('[data-account-messages] .message.user:not(.conversation-pending)');
+  await saved.getByText(message,{exact:true}).waitFor();
+  const evidence=await page.evaluate(()=>({restricted:messageOnlyAttempts,normal:calls.filter(call=>call.path==='/messages')}));
+  assert.equal(evidence.restricted.length,2);
+  assert.deepEqual(evidence.restricted[0],evidence.restricted[1]);
+  assert.deepEqual(evidence.restricted[0].body,{id:stored.id,conversation_id:stored.body.conversation_id,text:message});
+  assert.equal(evidence.normal.length,0);
+
+  await input.fill('Synthetic ordinary Main question.');
+  await page.getByRole('button',{name:'Send',exact:true}).click();
+  await page.waitForFunction(()=>calls.some(call=>call.path==='/messages'&&call.body.text==='Synthetic ordinary Main question.'&&call.body.note_create_review===true));
+});
+
 test('direct chat accepts the next message while an earlier acknowledgement and a note upload are held', async t => {
  const {page} = await fixture(t);
  await page.evaluate(async () => {
@@ -1362,9 +1423,9 @@ test('reloading Main checks a lost acknowledgement beyond the latest 50 without 
         return { message: saved };
       }
       const result = await read(path, options);
-      if (path === '/messages' && !saved) {
+      if (path === '/messages' && options?.method === 'POST') {
         syntheticMessages.push(result.message);
-        throw new Error('Synthetic lost acknowledgement');
+        if (!saved) throw new Error('Synthetic lost acknowledgement');
       }
       return result;
     };
@@ -1412,9 +1473,19 @@ test('reloading Main checks a lost acknowledgement beyond the latest 50 without 
   await savedRecovery.getByRole('button', { name: 'Retry delivery', exact: true }).waitFor();
   await retained.getByRole('button', { name: 'Stop retrying; keep originals', exact: true }).click();
   await savedRecovery.getByRole('button', { name: 'Stop retrying; keep originals', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Synthetic next message after recovery');
+  await page.waitForFunction(async ids => {
+    const items = await delivery.list();
+    return ids.every(id => items.some(item => item.id === id && item.status === 'withdrawn'));
+  }, [state.unresolvedID, state.saved.id]);
+  const nextText = 'Synthetic next message after recovery';
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill(nextText);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await page.locator('[data-account-messages]').getByText('Synthetic next message after recovery', { exact: true }).waitFor();
+  await page.waitForFunction(text => calls.some(call => call.path === '/messages' && call.body?.text === text), nextText);
+  const nextID = await page.evaluate(text => calls.find(call => call.path === '/messages' && call.body?.text === text).body.id, nextText);
+  const confirmed = page.locator(`[data-account-messages] [data-message-id="${nextID}"]`).getByText(nextText, { exact: true });
+  await confirmed.waitFor();
+  await page.evaluate(() => chat.refresh());
+  await confirmed.waitFor();
   assert.equal(await page.evaluate(() => calls.filter(call => call.path === '/messages').length), 1);
 });
 

@@ -9,6 +9,15 @@ const createTable=`CREATE TABLE conversation_contexts(
  is_default INTEGER NOT NULL DEFAULT 1)`;
 const keyColumns='user_id,agent_id,kind,record_id,version,coordinate';
 
+// A worker that predates message-only must fail its revision check before it
+// can compile an ordinary conversation from a restricted pending run.
+export const MESSAGE_ONLY_CONTEXT_FENCE = -1;
+export function admittedRunContextRevision(input) {
+ if(input.context_mode!=='message_only')return input.context_revision;
+ const revision=input.message_only_context_revision;
+ return input.context_revision===MESSAGE_ONLY_CONTEXT_FENCE && Number.isSafeInteger(revision) && revision>0 ? revision : null;
+}
+
 export function installContextSchema(store){
  const db=store.db;
  store.transaction(()=>{

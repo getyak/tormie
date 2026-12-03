@@ -189,11 +189,12 @@ function terminalScreen(){
     }
    }
   },
-  contains(text){return lines.some(line=>line.join('').includes(text));}
+  contains(text){return lines.some(line=>line.join('').includes(text));},
+  line(row){return lines[row-1].join('').trim();}
  };
 }
 function terminal(t,fixture,options=[]){
- const conversation=options.includes('--new')?[]:['--conversation-id',fixture.main];
+ const conversation=options.includes('--new')||options.includes('--message-only')?[]:['--conversation-id',fixture.main];
  const process=spawn('python3',['-c',ptyDriver,cli,'chat',...conversation,...options],{
   env:{PATH:'/usr/bin:/bin:/opt/homebrew/bin',TERM:'xterm-256color',
    TORMIE_API_URL:fixture.origin,TORMIE_EXPECTED_USER_ID:fixture.user,TORMIE_TOKEN:fixture.token},
@@ -205,10 +206,93 @@ function terminal(t,fixture,options=[]){
  process.stdout.setEncoding('utf8').on('data',chunk=>screen.write(chunk));
  t.after(()=>{if(process.exitCode===null && process.signalCode===null)process.stdin.end();});
  return {key:sequence=>process.stdin.write(sequence),send:text=>process.stdin.write(text+'\r'),
-  sees:text=>screen.contains(text),
+  sees:text=>screen.contains(text),line:row=>screen.line(row),
   visible:(text,options)=>until(()=>screen.contains(text),text,options),
+  async waitForExit(code){assert.deepEqual(await exited,[code,null]);},
   async exit(sequence='/exit\r'){process.stdin.write(sequence);assert.deepEqual(await exited,[0,null]);}};
 }
+
+async function pageUpToHistoryBoundary(session,text){
+ // At the top of a window the history starts with its pagination prompt.
+ const prompt='Page Up at the top loads earlier messages.';
+ const visibleStart=()=>[3,4,5,6].map(row=>session.line(row)).join('\n');
+ for(let page=0;page<12;page++){
+  if(session.line(3)===prompt){
+   await until(()=>session.line(6)===text,'the first message in the visible window');
+   return;
+  }
+  const previous=visibleStart();
+  session.key('\x1b[5~');
+  await until(()=>visibleStart()!==previous,'the next visible history page');
+ }
+ assert.fail('The terminal did not reach the earlier history prompt.');
+}
+
+test('message-only chat stays in Main and never sends through ordinary chat',{skip:!cli,timeout:30000},async t=>{
+ const old='SYNTHETIC_HISTORY_EXCLUDED';
+ const prompt='What is two plus two?';
+ const reply='Two plus two is four.';
+ const drafts='SYNTHETIC_DRAFT_AFTER_UNAVAILABLE';
+ const writes=[];
+ let providerCalls=0,routeAvailable=true;
+ const f=await fixture(t,input=>{
+  providerCalls++;
+  assert.ok(input.messages.some(message=>message.role==='user'&&message.content===prompt));
+  assert.equal(JSON.stringify(input.messages).includes(old),false);
+  assert.equal(input.tools?.length??0,0);
+  return response({content:reply});
+ },(request,res)=>{
+  if(request.method!=='POST')return false;
+  writes.push({path:request.url,tools:request.headers['x-tormie-chat-tools']});
+  if(routeAvailable||request.url!=='/api/v1/messages/message-only')return false;
+  res.writeHead(404,{'Content-Type':'application/json'});
+  res.end(JSON.stringify({error:{code:'not_found'}}));
+  return true;
+ });
+ f.app.store.createMessage(f.user,{conversation_id:f.main,text:old},randomUUID());
+ const credential=f.issue(['messages:read','messages:write','agent:run']);
+ const session=terminal(t,{...f,token:credential},['--message-only']);
+ await session.visible('Message only');
+ await session.visible(old);
+ session.send('/new Another conversation');
+ await session.visible('Message-only chat stays in Main');
+ session.send('/resume');
+ await session.visible('Message-only chat stays in Main');
+ session.send(prompt);
+ await session.visible(reply);
+ await session.visible('Reply saved.');
+ const page=await f.request('/messages?conversation_id='+f.main);
+ assert.equal(page.messages.filter(message=>message.text===prompt).length,1);
+ assert.equal(page.messages.filter(message=>message.text===reply).length,1);
+
+ routeAvailable=false;
+ session.send(drafts);
+ await session.visible('(not_found)');
+ assert.equal(session.sees(drafts),true);
+ await session.exit('\x03');
+ assert.equal(providerCalls,1);
+ assert.deepEqual(writes,[
+  {path:'/api/v1/messages/message-only',tools:undefined},
+  {path:'/api/v1/messages/message-only',tools:undefined}
+ ]);
+});
+
+test('message-only chat requires its service capability before opening Main',{skip:!cli,timeout:30000},async t=>{
+ let configurationReads=0,mainReads=0,sends=0;
+ const f=await fixture(t,()=>assert.fail('Message-only startup must never call a model.'),(request,res)=>{
+  if(request.method==='POST')sends++;
+  if(request.url==='/api/v1/conversation')mainReads++;
+  if(request.url!=='/api/v1/config')return false;
+  configurationReads++;
+  res.writeHead(200,{'Content-Type':'application/json'});
+  res.end(JSON.stringify({capabilities:{}}));
+  return true;
+ });
+ await terminal(t,f,['--message-only']).waitForExit(1);
+ assert.equal(configurationReads,1);
+ assert.equal(mainReads,0);
+ assert.equal(sends,0);
+});
 
 test('an idle terminal discovers a peer turn and preserves the draft through the reply',
  {skip:!cli,timeout:30000},async t=>{
@@ -325,9 +409,10 @@ test('terminal history can page through a peer backlog larger than the latest wi
   for(let index=0;index<65;index++)addMessage('Synthetic existing message '+index,index);
   const session=terminal(t,f);
   await session.visible('Synthetic existing message 64');
-  const pageUp='\x1b[5~'.repeat(20);
-  session.key(pageUp);
-  await until(()=>olderReads>0,'previous history from the original window');
+  await pageUpToHistoryBoundary(session,'Synthetic existing message 5');
+  session.key('\x1b[5~');
+  await until(()=>session.line(4)==='Synthetic existing message 0','rendered history from the original window');
+  assert.equal(olderReads,1);
 
   holdLatest=true;
   for(let index=0;index<120;index++){
@@ -336,8 +421,10 @@ test('terminal history can page through a peer backlog larger than the latest wi
   }
   session.send('Send a terminal message after the peer backlog.');
   await session.visible('I’m here',{attempts:320});
-  session.key(pageUp);
-  await session.visible('SYNTHETIC_GAP_BOUNDARY',{attempts:320});
+  await pageUpToHistoryBoundary(session,'Synthetic peer message 62');
+  session.key('\x1b[5~');
+  await until(()=>session.line(6)==='SYNTHETIC_GAP_BOUNDARY','the rendered peer page at the gap');
+  assert.equal(olderReads,2);
   await session.exit();
 });
 
@@ -446,12 +533,16 @@ test('the built terminal CLI resumes after exact approval in the interactive wor
   await session.visible('SYNTHETIC_APPROVED_RESULT');
   assert.equal(lookups,1);
   session.send('/rename Synthetic reviewed conversation');
-  await until(()=>f.app.store.db.prepare('SELECT title FROM conversations WHERE id=?').get(conversation.id).title==='Synthetic reviewed conversation','saved rename');
+  await until(()=>session.line(1).includes('Synthetic reviewed conversation'),'the saved title rendered');
+  assert.equal(f.app.store.db.prepare('SELECT title FROM conversations WHERE id=?').get(conversation.id).title,'Synthetic reviewed conversation');
   const before=visited.length;
   session.send('/main');
-  await until(()=>visited.slice(before).includes(f.main),'return to the exact Main conversation');
+  await until(()=>session.line(2).includes(f.main),'the exact Main conversation rendered');
+  assert.ok(visited.slice(before).includes(f.main));
   session.send('/resume '+conversation.id);
-  await until(()=>visited.at(-1)===conversation.id,'resume the exact saved conversation');
+  await until(()=>session.line(2).includes(conversation.id),'the exact saved conversation rendered');
+  assert.ok(session.line(1).includes('Synthetic reviewed conversation'));
+  assert.equal(visited.at(-1),conversation.id);
   await session.exit();
 });
 

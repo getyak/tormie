@@ -23,6 +23,8 @@ Commands are single-line inputs. Unknown command names stay in the composer. Typ
 
 ## Tool-enabled conversations and long runs
 
+`tormie chat --message-only` opens Main with only the current message available to Tormie for each reply. The terminal still shows the shared conversation. The mode requires a service that advertises `message_only_chat`, and retries use the same dedicated route and message ID.
+
 `tormie chat --tools` opts in to tools. With a scoped chat grant, Tormie loads only granted note, history and Library reads. With the namespace loader enabled, scoped Memory recall is also available. It requires messages read/write, record read, Space read and Agent run scopes. A history read configured to Ask waits for review in the interactive workspace. With an explicitly supplied interactive session, the terminal uses the same reviewed tool workflow as the Web conversation. Review and approve the exact action in Tormie, then the terminal continues polling the same Run.
 
 Terminal read runs allow up to 24 provider rounds, 16 tool calls, and 54,000 input bytes per request by default. An explicit `TORMIE_CONTEXT_INPUT_BYTES` setting controls the terminal and other service profiles. `TORMIE_TOOL_MAX_ROUNDS` and `TORMIE_TOOL_MAX_CALLS` set explicit service-wide limits. Input-byte and execution-time limits still apply. When schemas grow, optional conversation history yields to the triggering user message, exact evidence and tool result pairs. Prior provenance remains subject to current access checks during continuation and before publication.
