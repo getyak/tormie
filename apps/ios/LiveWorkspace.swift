@@ -1477,7 +1477,7 @@ struct LiveConversation: View {
     source = nil; quotedExcerpt = nil; preparedOwner = nil; following = true
     tracker = ConversationScrollTracker(); latest = LatestScrollState(); groupCache = ChatTimeGroupCache()
   }
-  @ViewBuilder private func conversationRow(_ row: ChatTimelineRow, timeGroup: Date?, activity: [ChatRunActivity], replyOwner: WorkspaceIdentity?, proxy: ScrollViewProxy) -> some View {
+  @ViewBuilder private func conversationRow(_ row: ChatTimelineRow, timeGroup: Date?, replyOwner: WorkspaceIdentity?, proxy: ScrollViewProxy) -> some View {
     let onQuote: (() -> Void)? = row.message.flatMap { message in
       guard message.canPrepareReply, let owner = replyOwner else { return nil }
       let messageID = message.id
@@ -1556,9 +1556,6 @@ struct LiveConversation: View {
     }
     }
     }
-    ForEach(activity) { entry in
-      ChatRunToolCards(activity: entry, store: store)
-    }
     }.id(row.id)
   }
   private func conversationList(_ proxy: ScrollViewProxy, displayRows: [ChatTimelineRow], replyOwner: WorkspaceIdentity?, timeGroups: [String: Date]) -> some View {
@@ -1585,8 +1582,16 @@ struct LiveConversation: View {
           }.frame(maxWidth: .infinity, minHeight: 44).disabled(store.loadingMessages)
         }
         ForEach(displayRows) { row in
-          conversationRow(row, timeGroup: timeGroups[row.id], activity: tools.byRow[row.id] ?? [],
-            replyOwner: replyOwner, proxy: proxy)
+          conversationRow(row, timeGroup: timeGroups[row.id], replyOwner: replyOwner, proxy: proxy)
+          if let activity = tools.byRow[row.id], !activity.isEmpty {
+            // UIKit's message context menu owns its List cell. Keep the tool
+            // editor's native selection menu in a separate cell.
+            VStack(alignment: .leading, spacing: 12) {
+              ForEach(activity) { entry in
+                ChatRunToolCards(activity: entry, store: store)
+              }
+            }.id("tool-activity:" + row.id)
+          }
         }
         ForEach(tools.unplaced) { entry in
           ForEach(entry.requests.filter(\.needsApproval)) { request in
