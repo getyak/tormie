@@ -14,7 +14,12 @@ struct ChatEmojiPresentation: Identifiable {
   let tracksDiagnostics = ProcessInfo.processInfo.environment["TORMIE_QA_RUN"] != nil
   @ObservationIgnored weak var marker: UIView?
   private(set) var metadata = "unresolved"
-  private func describe(_ value: String) { if metadata != value { metadata = value } }
+  private(set) var diagnosticTextState = "unresolved"
+  private func describe(_ value: String, textState: String = "unresolved") {
+    guard tracksDiagnostics else { return }
+    if metadata != value { metadata = value }
+    if diagnosticTextState != textState { diagnosticTextState = textState }
+  }
   private typealias Input = UIView & UITextInput
   private func resolve() -> Input? {
     guard let marker, marker.window != nil, marker.bounds.width > 0,
@@ -66,7 +71,9 @@ struct ChatEmojiPresentation: Identifiable {
   func inspect(body: String) {
     guard let input = resolve(), let native = text(input) else { describe("unresolved"); return }
     let range = selection(input, body: native)
-    describe("marked=\(input.markedTextRange != nil);focused=\(input.isFirstResponder);exact=\(Data(native.utf8) == Data(body.utf8));selection=\(range?.location ?? -1):\(range?.length ?? -1)")
+    let exact = Data(native.utf8) == Data(body.utf8)
+    describe("marked=\(input.markedTextRange != nil);focused=\(input.isFirstResponder);exact=\(exact);selection=\(range?.location ?? -1):\(range?.length ?? -1)",
+      textState: exact ? (native.isEmpty ? "empty" : "nonempty") : "unresolved")
   }
   /// Marked text is vetoed BEFORE focus loss. Read the same object after a
   /// successful resignation; a scheduling delay never counts as completion.

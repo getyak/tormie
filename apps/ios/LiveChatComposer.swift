@@ -96,7 +96,8 @@ struct LiveMessageComposer: View {
         }
       if ProcessInfo.processInfo.environment["TORMIE_QA_RUN"] != nil {
         Text(emojiInput.metadata).font(.system(size: 1)).foregroundStyle(.clear).frame(height: 1)
-          .accessibilityIdentifier("chat-input-state").allowsHitTesting(false)
+          .accessibilityIdentifier("chat-input-state").accessibilityValue(Text(emojiInput.diagnosticTextState))
+          .allowsHitTesting(false)
       }
 
       if !typeSize.isAccessibilitySize && (draftBody.utf8.count > 240 || draftBody.contains("\n")) {

@@ -528,7 +528,21 @@ import XCTest
     launch(); snapshot("baseline-records")
     let expand = app.buttons["record-expand-" + firstID]
     XCTAssertTrue(expand.exists)
-    for _ in 0..<3 { expand.tap(); waitLabel(expand, "Collapse"); expand.tap(); waitLabel(expand, "Show More") }
+    let list = app.descendants(matching: .any)["workspace-records"].firstMatch
+    func collapseAndReturnToFirstCard() {
+      expand.tap()
+      // XCTest may scroll to the bottom of the long row to tap Collapse.
+      // Once the row shrinks, scroll it back into the realized viewport.
+      for _ in 0..<4 where !expand.isHittable {
+        list.swipeDown(velocity: .fast)
+      }
+      waitLabel(expand, "Show More")
+      XCTAssertTrue(expand.isHittable)
+    }
+    for _ in 0..<3 {
+      expand.tap(); waitLabel(expand, "Collapse")
+      collapseAndReturnToFirstCard()
+    }
     holdFirstCard(x: 0.3, y: 0.35)
     XCTAssertTrue(app.buttons["record-focus-close"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["record-focus-share"].isHittable)
@@ -543,7 +557,7 @@ import XCTest
     app.buttons["record-focus-close"].tap()
     firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).tap()
     waitLabel(expand, "Collapse")
-    expand.tap()
+    collapseAndReturnToFirstCard()
     firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).doubleTap()
     XCTAssertTrue(app.navigationBars["Edit record"].waitForExistence(timeout: 8))
     snapshot("baseline-editor")
@@ -2287,8 +2301,19 @@ import XCTest
   }
 
   func composerDraftValue(_ input: XCUIElement) -> String? {
-    guard input.exists, let value = input.value as? String else { return nil }
-    return ["Message Tormie", "Type or hold to talk"].contains(value) ? "" : value
+    guard input.exists else { return nil }
+    let value = input.value as? String
+    if let value, !value.isEmpty, value != input.placeholderValue, value != input.label,
+      value != "Type or hold to talk" { return value }
+    // XCTest can substitute the placeholder for an empty value. Consult the
+    // native text witness so a literal draft matching the prompt survives.
+    let probe = app.staticTexts["chat-input-state"]
+    guard probe.exists else { return nil }
+    switch probe.value as? String {
+    case "empty": return ""
+    case "nonempty": return value.flatMap { $0.isEmpty ? nil : $0 }
+    default: return nil
+    }
   }
 
   func replaceChatDraft(_ input: XCUIElement, with text: String, exerciseWordSelection: Bool = false) {
@@ -2323,9 +2348,12 @@ import XCTest
 
     guard input.exists && input.isHittable else { fail("The draft field is unavailable"); return }
     input.tap()
-    guard let original = body() else { fail("The original draft cannot be read"); return }
+    var originalDraft: String?
+    guard waitUntil(until: setupDeadline, { originalDraft = body(); return originalDraft != nil }),
+      let original = originalDraft else { fail("The original draft cannot be read"); return }
     let originalBytes = Data(original.utf8)
     func unchanged() -> Bool { body().map { Data($0.utf8) } == originalBytes }
+    var replacementDeadline = setupDeadline
 
     if !original.isEmpty {
       guard ProcessInfo.processInfo.systemUptime < setupDeadline else { fail("Initial menu setup deadline expired"); return }
@@ -2362,6 +2390,7 @@ import XCTest
       }
       let selectionDeadline = exerciseWordSelection
         ? ProcessInfo.processInfo.systemUptime + 8 : setupDeadline
+      replacementDeadline = selectionDeadline
 
       guard waitUntil(until: selectionDeadline, { self.visibleMenuAction("Select All") != nil || editableMenu() }) else {
         fail("No editable native selection menu appeared before the core deadline"); return
@@ -2416,12 +2445,20 @@ import XCTest
       input.typeText(text.isEmpty ? XCUIKeyboardKey.delete.rawValue : text)
     } else if !text.isEmpty { input.typeText(text) }
 
-    guard let replaced = body() else { fail("The replacement cannot be read"); return }
-    guard replaced == text, Data(replaced.utf8) == Data(text.utf8) else {
+    let expectedBytes = Data(text.utf8)
+    var replaced = body()
+    if replaced.map({ Data($0.utf8) }) != expectedBytes {
+      _ = waitUntil(until: replacementDeadline, {
+        replaced = body()
+        return replaced.map { Data($0.utf8) } == expectedBytes
+      })
+    }
+    guard let replaced else { fail("The replacement cannot be read"); return }
+    guard replaced == text, Data(replaced.utf8) == expectedBytes else {
       fail("Native replacement did not establish the exact intended body and UTF-8 bytes"); return
     }
     XCTAssertEqual(replaced, text, "Native replacement must establish the exact intended draft")
-    XCTAssertEqual(Data(replaced.utf8), Data(text.utf8), "Native replacement must preserve exact UTF-8 bytes")
+    XCTAssertEqual(Data(replaced.utf8), expectedBytes, "Native replacement must preserve exact UTF-8 bytes")
   }
 
   func test30ChatTimeThenFullReplyPreservesDraft() async throws {
@@ -2724,8 +2761,16 @@ import XCTest
     XCTAssertFalse(app.buttons["chat-emoji"].isEnabled, "A palette cannot cover active capture")
     XCTAssertFalse(app.buttons["chat-emoji-done"].exists)
     app.buttons["capture-voice-cancel"].tap()
-    let text = "SYNTHETIC GET-413 大字 draft "
-    input.tap(); input.typeText(text)
+    input.tap()
+    let prompt = try XCTUnwrap(input.placeholderValue)
+    input.typeText(prompt)
+    let nativeDraftReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "nonempty"),
+      object: app.staticTexts["chat-input-state"])
+    XCTAssertEqual(XCTWaiter.wait(for: [nativeDraftReady], timeout: 4), .completed)
+    XCTAssertEqual(composerDraftValue(input), prompt, "Literal prompt text is a real draft")
+    let suffix = " SYNTHETIC GET-413 大字 draft "
+    input.typeText(suffix)
+    let text = prompt + suffix
     snapshot("emoji-large-dark-typed")
     try openEmojiPalette()
     let first = app.buttons["chat-emoji-choice-0"]
