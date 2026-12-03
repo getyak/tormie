@@ -85,7 +85,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, context_mode, accept_while_replying = false, reply_to_message_id, reference_day, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, note_research = false, note_research_session = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, conversation_id, message_id, context_mode, accept_while_replying = false, reply_to_message_id, reference_day, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, note_research = false, note_research_session = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', agentroom_connector = false, space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     const messageOnly=context_mode==='message_only';
@@ -162,6 +162,7 @@ export class RunService {
       input.reply_kind=handoff?'card_handoff':this.store.db.prepare('SELECT 1 FROM attributed_feedback WHERE user_id=? AND conversation_id=? AND message_id=?')
         .get(user,quoted.conversation_id,reply_to_message_id)?'feedback':'message';
     }
+    if (agentroom_connector) input.agentroom_connector = true;
     input.agent_id = agent_id;
     input.agent_name = responder.name;
     if (this.config.ai?.dsh && agent_id === 'tormie' && !terminal_read_tools &&

@@ -176,7 +176,7 @@ export class RunTools {
   terminalReadAllowed(connection,name) {
     if(this.input.note_research_session)
       return connection===CARD_CONNECTION_ID && CARD_TOOL_NAMES.includes(name) && name!=='tormie_collection_save';
-    return connection===CONVERSATION_CONNECTION_ID ||
+    return (connection===CONVERSATION_CONNECTION_ID && !this.input.agentroom_connector) ||
       (connection===CARD_CONNECTION_ID && CARD_TOOL_NAMES.includes(name) && name!=='tormie_collection_save') ||
       this.publicFallbackAllowed(connection,name);
   }

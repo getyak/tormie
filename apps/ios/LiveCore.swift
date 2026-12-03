@@ -571,6 +571,17 @@ struct ChatReferenceDay: Codable, Equatable, Sendable {
   }
 }
 
+struct NoteEditTarget: Codable, Equatable, Sendable {
+  let recordID: String
+  let version: Int
+
+  func matches(_ source: SourceReference) -> Bool {
+    recordID.lowercased() == source.recordID.lowercased() && version == source.version
+      && source.coordinate == "original_text" && source.purpose == "reference"
+      && !source.quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+}
+
 struct QueuedMessage: Codable, Equatable, Identifiable, Sendable {
   var id = UUID()
   var text: String
@@ -587,6 +598,8 @@ struct QueuedMessage: Codable, Equatable, Identifiable, Sendable {
   var conversationID: String? = nil
   var feedbackReplyID: String? = nil
   var noteResearch: Bool? = nil
+  var noteEditTarget: NoteEditTarget? = nil
+  var noteEditTargetChanged: Bool? = nil
   var referenceDay: ChatReferenceDay? = nil
   // Keep these words out of the legacy text and wire body. An older app
   // reopening this outbox can only attempt an empty ordinary send.

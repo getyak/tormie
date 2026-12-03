@@ -159,7 +159,8 @@ struct LiveMessageComposer: View {
       .sheet(isPresented: $editor) { ChatFullDraftEditor(store: store) }
       .sheet(item: $source) { selected in
         LiveSourceSheet(store: store, source: selected.reference,
-          referencedAssets: store.referenceAssets(for: selected.reference), presentedFromChat: true)
+          referencedAssets: store.referenceAssets(for: selected.reference), presentedFromChat: true,
+          noteEditEpoch: selected.noteEditEpoch)
       }
   }
   private func dismissAttachmentPanel() {
@@ -203,11 +204,16 @@ struct LiveMessageComposer: View {
         HStack(alignment: .center, spacing: 4) {
           Button {
             stopForPresentation()
-            source = SourcePresentation(reference: reference, originID: "draft:" + reference.contextKey)
-          } label: { ReferencePreviewContent(store: store, reference: reference, draft: true, compact: true) }
+            source = SourcePresentation(reference: reference, originID: "draft:" + reference.contextKey,
+              noteEditEpoch: store.connectionOwnerEpoch)
+          } label: {
+            ReferencePreviewContent(store: store, reference: reference, draft: true, compact: true,
+              noteUpdate: store.noteEditTarget?.matches(reference) == true)
+          }
             .buttonStyle(.plain)
             .matchedTransitionSource(id: "draft:" + reference.contextKey, in: sourceZoom)
-            .accessibilityLabel("Open unsent reference, version \(reference.version)")
+            .accessibilityLabel(store.noteEditTarget?.matches(reference) == true
+              ? "Open note update target, version \(reference.version)" : "Open unsent reference, version \(reference.version)")
           Button { store.removeReference(reference) } label: { icon("xmark", size: 44) }
             .buttonStyle(.plain).accessibilityLabel("Remove unsent reference")
         }.padding(12).background(liveSurface, in: RoundedRectangle(cornerRadius: 14))

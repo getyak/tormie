@@ -8,7 +8,8 @@ import {createCapabilitySettings} from './capability-settings.mjs';
 const DEVELOPER_SCOPE = 'knowledge:read';
 const DEVELOPER_DAYS = 30;
 const tokenID = value => typeof value === 'string' && /^[a-f0-9]{24}$/.test(value);
-const developerScopes = value => Array.isArray(value) && value.length === 1 && value[0] === DEVELOPER_SCOPE;
+const agentRoomScopes = ['agent:run', 'messages:read', 'messages:write', 'records:read', 'space:read', 'notes:propose'];
+const matchesScopes = (actual, expected) => Array.isArray(actual) && actual.length === expected.length && expected.every(scope => actual.includes(scope));
 const timestamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 const newCliDevice = () => ({code:'',review:null,pending:'',message:'',error:false,approved:false});
 const CLI_CODE_UNAVAILABLE = 'This code is invalid, expired, or already used. Check your terminal, or run tormie-native auth login again.';
@@ -31,7 +32,7 @@ function cliDeviceFailure(error,step) {
 function developerTokenList(result) {
   if (!Array.isArray(result?.tokens)) throw new Error('Credentials could not be verified.');
   return result.tokens.map(({id,name,scopes,expires_at}) => {
-    if (!tokenID(id) || typeof name !== 'string' || !Array.isArray(scopes) || !scopes.every(scope => typeof scope === 'string' && /^[a-z_]+:[a-z_]+$/.test(scope)) || !timestamp(expires_at)) throw new Error('Credentials could not be verified.');
+    if (!tokenID(id) || typeof name !== 'string' || !Array.isArray(scopes) || !scopes.every(scope => typeof scope === 'string' && /^[a-z_][a-z_-]*:[a-z_]+$/.test(scope)) || !timestamp(expires_at)) throw new Error('Credentials could not be verified.');
     return {id,name,scopes,expiresAt:expires_at};
   });
 }
@@ -48,7 +49,9 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
   let libraryState={enabled:null,loading:false,error:''};
   const libraryAvailable=()=>config?.capabilities?.shared_library===true||(!config&&capabilities?.shared_library===true);
   const webCapability=name=>source==='web'&&(config?.capabilities?.[name]===true||(!config&&capabilities?.[name]===true));
-  const developerTokenAvailable=()=>webCapability('cli_knowledge_read');
+  const knowledgeCredentialAvailable=()=>webCapability('cli_knowledge_read');
+  const agentRoomCredentialAvailable=()=>webCapability('external_note_actions');
+  const developerTokenAvailable=()=>knowledgeCredentialAvailable()||agentRoomCredentialAvailable();
   const cliDeviceAvailable=()=>webCapability('cli_device_login');
   const developerAvailable=()=>developerTokenAvailable()||cliDeviceAvailable();
   let developerTokens=null,developerLoading=false,developerPending='',developerConfirmation=null,developerSecret='',developerFocus='';
@@ -144,7 +147,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     if(previousCredential)previousCredential.value='';
     clearCliCodeField();clearSecrets();
     const {review,pending,message:cliMessage,error,approved}=cliDevice;
-    root.innerHTML=accountSettingsMarkup({captureState:capturePreferences?{value:capturePreferences.read(),options:capturePreferences.choices(),error:captureError}:null,libraryAvailable:libraryAvailable(),libraryState,developerAvailable:developerAvailable(),developerState:{available:developerTokenAvailable(),tokens:developerTokens,loading:developerLoading,pending:developerPending,issued:!!developerSecret,confirming:developerConfirmation,cliDevice:cliDeviceAvailable()?{review,pending,message:cliMessage,error,approved}:null},section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
+    root.innerHTML=accountSettingsMarkup({captureState:capturePreferences?{value:capturePreferences.read(),options:capturePreferences.choices(),error:captureError}:null,libraryAvailable:libraryAvailable(),libraryState,developerAvailable:developerAvailable(),developerState:{available:developerTokenAvailable(),knowledgeAvailable:knowledgeCredentialAvailable(),agentRoomAvailable:agentRoomCredentialAvailable(),tokens:developerTokens,loading:developerLoading,pending:developerPending,issued:!!developerSecret,confirming:developerConfirmation,cliDevice:cliDeviceAvailable()?{review,pending,message:cliMessage,error,approved}:null},section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
     const credentialField=root.querySelector('[data-developer-token]');
     if(credentialField)credentialField.value=developerSecret;
     const cliCodeField=root.querySelector('#as-cli-code');
@@ -319,17 +322,21 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     bind('[data-developer-form]','submit',(event,form)=>{
       event.preventDefault();
       if(busy||developerLoading||developerPending||developerSecret||developerTokens===null)return;
+      const forAgentRoom=event.submitter?.value==='agentroom'||!knowledgeCredentialAvailable();
+      if(forAgentRoom&&!agentRoomCredentialAvailable())return;
+      const scopes=forAgentRoom?agentRoomScopes:[DEVELOPER_SCOPE];
       const label=form.elements.label.value.trim();
       if(!label||label.length>60){status('Enter a name for this terminal or MCP host.','error');return;}
       const name=label+' · '+crypto.randomUUID();
       return act(async token=>{
         setDeveloperPending(name);
         try {
-          const created=await call('/tokens',{method:'POST',body:{name,scopes:[DEVELOPER_SCOPE],expires_in_days:DEVELOPER_DAYS},signal:AbortSignal.timeout(12000)},token);
-          if(!tokenID(created.id)||!developerScopes(created.scopes)||!timestamp(created.expires_at)||typeof created.token!=='string'||!/^tmk_[\w-]{43}$/.test(created.token))throw new Error('Credential response was incomplete.');
+          const grant=forAgentRoom?{purpose:'agentroom'}:{scopes};
+          const created=await call('/tokens',{method:'POST',body:{name,...grant,expires_in_days:DEVELOPER_DAYS},signal:AbortSignal.timeout(12000)},token);
+          if(!tokenID(created.id)||!matchesScopes(created.scopes,scopes)||!timestamp(created.expires_at)||typeof created.token!=='string'||!/^tmk_[\w-]{43}$/.test(created.token))throw new Error('Credential response was incomplete.');
           developerSecret=created.token;setDeveloperPending('');
           developerTokens=[{id:created.id,name,scopes:created.scopes,expiresAt:created.expires_at},...developerTokens.filter(value=>value.id!==created.id)];
-          status('Read-only credential created.');
+          status(forAgentRoom?'AgentRoom credential created.':'Read-only credential created.');
         } catch(error) {
           if(!valid(token))return;
           if(error.status>=400&&error.status<500&&error.status!==408){setDeveloperPending('');status('The service declined this credential request. Check your sign-in and try again.','error');return;}
