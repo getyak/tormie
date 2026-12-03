@@ -2316,6 +2316,13 @@ import XCTest
     }
   }
 
+  func waitForTerminalCaret(_ draft: String, timeout: TimeInterval) -> Bool {
+    let caret = "marked=false;focused=true;exact=true;selection=\(draft.utf16.count):0"
+    let atEnd = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", caret),
+      object: app.staticTexts["chat-input-state"])
+    return XCTWaiter.wait(for: [atEnd], timeout: timeout) == .completed
+  }
+
   func replaceChatDraft(_ input: XCUIElement, with text: String, exerciseWordSelection: Bool = false) {
     // Forced word-selection setup has its own bounded test-only preparation.
     // Ordinary calls keep one eight-second budget from entry through selection.
@@ -2509,11 +2516,7 @@ import XCTest
     let cleanupDeadline = ProcessInfo.processInfo.systemUptime + 15
     func hasTerminalCaret(_ value: String) -> Bool {
       let timeout = min(5, cleanupDeadline - ProcessInfo.processInfo.systemUptime)
-      guard timeout > 0 else { return false }
-      let caret = "marked=false;focused=true;exact=true;selection=\(value.utf16.count):0"
-      let atEnd = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", caret),
-        object: app.staticTexts["chat-input-state"])
-      return XCTWaiter.wait(for: [atEnd], timeout: timeout) == .completed
+      return timeout > 0 && waitForTerminalCaret(value, timeout: timeout)
     }
     var remaining = draft
     while !remaining.isEmpty {
@@ -2651,9 +2654,16 @@ import XCTest
       "Emoji-first input must work without first typing a character")
     let before = try await referenceStatus()
     try openEmojiPalette(); chooseEmoji(1); app.buttons["chat-emoji-done"].tap()
-    try assertComposerBytes(input, "👍🏽")
+    let firstEmoji = "👍🏽"
+    try assertComposerBytes(input, firstEmoji)
     try await assertNoReferenceDispatch(since: before)
-    replaceChatDraft(input, with: "")
+    input.tap()
+    guard waitForTerminalCaret(firstEmoji, timeout: 5) else {
+      XCTFail("Deleting the first Emoji requires a native caret after the complete grapheme cluster"); return
+    }
+    input.typeText(XCUIKeyboardKey.delete.rawValue)
+    XCTAssertTrue(waitForTerminalCaret("", timeout: 5))
+    XCTAssertEqual(composerDraftValue(input), "", "One native backspace removes the complete Emoji")
     let prefix = "中文 e\u{301} EN "
     input.typeText(prefix)
     try openEmojiPalette()
@@ -2720,7 +2730,8 @@ import XCTest
     let id = try XCTUnwrap(saved["id"] as? String)
     launch(requireFirstFixture: false); conversation()
     let input = app.textFields["Message Tormie"]
-    clearComposer(input, exerciseWordSelection: true)
+    // Exercise partial selection during cleanup of this case's own multiword draft.
+    clearComposer(input)
     let text = "SYNTHETIC GET-413 中文 e\u{301} keep this body "
     input.typeText(text)
     let before = try await referenceStatus()
