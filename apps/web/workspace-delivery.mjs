@@ -132,7 +132,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     if (messageOnly && (typeof given.text !== 'string' || !given.text.trim() || input.media?.length ||
         Object.keys(given).some(name => !['id','text','conversation_id','accept_while_replying'].includes(name))))
       throw fail('delivery_input', 'Send a text-only message without a reply quote or attachments.');
-    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','card_handoff','conversation_id','card_context','context_revision','agent_id','request_ai','accept_while_replying','allow_reaction','analyze_images','analyze_card_images','include_card_text_layers','note_research','note_research_scope','note_edit_target','note_create_review'];
+    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','card_handoff','conversation_id','card_context','context_revision','agent_id','request_ai','accept_while_replying','allow_reaction','analyze_images','analyze_card_images','include_card_text_layers','note_research','note_research_scope','note_edit_target','note_create_review','context_timezone'];
     const body = Object.fromEntries(allowed.filter(name => given[name] !== undefined).map(name => [name, copy(given[name])]));
     body.id = given.id || input.id || uuid(); body.text ??= '';
     if (!UUID.test(body.id) || typeof body.text !== 'string') throw fail('delivery_input', 'This save needs original text and a valid identity.');
@@ -160,7 +160,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
         body.analyze_images=false;delete body.analyze_card_images;delete body.include_card_text_layers;body.allow_reaction=false;
       }
       body.request_ai ??= false;
-      if (!body.request_ai) {delete body.accept_while_replying;delete body.analyze_card_images;delete body.include_card_text_layers;delete body.note_create_review;}
+      if (!body.request_ai) {delete body.accept_while_replying;delete body.analyze_card_images;delete body.include_card_text_layers;delete body.note_create_review;delete body.context_timezone;}
     }
     // Older tabs can drain the same queue. Its legacy body must not contain
     // any text that an older build could submit to the ordinary Notes route.

@@ -777,7 +777,7 @@ test('Main can send without Notes and retries only that route after a server dow
       syntheticMessages.push(message);
       return {message,run:{id:ids.run,status:'complete',context_mode:'message_only'}};
     };
-    await makeChat({chatPage:true,capabilities:{ai:true,shared_agent_conversation:true,message_only_chat:true,note_create_review:true}}).open();
+    await makeChat({chatPage:true,capabilities:{ai:true,shared_agent_conversation:true,message_only_chat:true,note_create_review:true,calendar_note_search:true}}).open();
   });
   const input=page.getByRole('textbox',{name:'Message',exact:true});
   const message='Synthetic: suggest a name for a fictional tree.';
@@ -810,7 +810,13 @@ test('Main can send without Notes and retries only that route after a server dow
 
   await input.fill('Synthetic ordinary Main question.');
   await page.getByRole('button',{name:'Send',exact:true}).click();
-  await page.waitForFunction(()=>calls.some(call=>call.path==='/messages'&&call.body.text==='Synthetic ordinary Main question.'&&call.body.note_create_review===true));
+  await page.waitForFunction(()=>calls.some(call=>call.path==='/messages'&&call.body.text==='Synthetic ordinary Main question.'));
+  const ordinary = await page.evaluate(() => ({
+    body: calls.find(call=>call.path==='/messages'&&call.body.text==='Synthetic ordinary Main question.').body,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  }));
+  assert.equal(ordinary.body.note_create_review,true);
+  assert.equal(ordinary.body.context_timezone,ordinary.timezone);
 });
 
 test('direct chat accepts the next message while an earlier acknowledgement and a note upload are held', async t => {
