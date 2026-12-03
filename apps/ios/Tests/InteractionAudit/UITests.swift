@@ -1448,17 +1448,30 @@ import XCTest
       try await Task.sleep(for: .milliseconds(100)); status = try await sharedVoiceStatus()
     }
     XCTAssertGreaterThan(status["ranges"] as? Int ?? 0, 0, "Playback must use actual authenticated HTTP byte ranges")
-    try await Task.sleep(for: .milliseconds(1100))
+    let playheadProbe = app.buttons["qa-playhead-probe"]
+    let playbackDeadline = ProcessInfo.processInfo.systemUptime + 10
+    repeat {
+      playheadProbe.tap()
+      let sample = try sharedVoiceEvents().last { $0["event"] as? String == "voice-playhead-probe" }
+      let samples = sample?["samples"] as? Int ?? 0
+      let advance = (sample?["last"] as? Double ?? 0) - (sample?["first"] as? Double ?? 0)
+      if samples >= 10 && advance > 0.25 { break }
+      try await Task.sleep(for: .milliseconds(150))
+    } while ProcessInfo.processInfo.systemUptime < playbackDeadline
     play.tap()
     let paused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'Play'"), object: play)
     XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 5), .completed)
     try await Task.sleep(for: .milliseconds(100))
-    app.buttons["qa-playhead-probe"].tap()
+    playheadProbe.tap()
     let activeProbe = try sharedVoiceEvents().last { $0["event"] as? String == "voice-playhead-probe" }!
-    XCTAssertGreaterThanOrEqual(activeProbe["samples"] as? Int ?? 0, 10, "An active original must advance its UIKit playhead substantially faster than the coarse 4 Hz text observer")
-    XCTAssertGreaterThan((activeProbe["last"] as? Double ?? 0) - (activeProbe["first"] as? Double ?? 0), 0.25, "Playhead frames must sample actual advancing AVPlayer media time")
+    let samples = activeProbe["samples"] as? Int ?? 0
+    let advance = (activeProbe["last"] as? Double ?? 0) - (activeProbe["first"] as? Double ?? 0)
+    XCTAssertGreaterThanOrEqual(samples, 10, "Playback delivers at least ten advancing playhead samples")
+    XCTAssertGreaterThan(advance, 0.25, "Playhead frames must sample actual advancing AVPlayer media time")
+    XCTAssertGreaterThanOrEqual(Double(samples - 1) / max(advance, 0.25), 8,
+      "An active original advances its UIKit playhead substantially faster than the coarse 4 Hz text observer")
     try await Task.sleep(for: .milliseconds(400))
-    app.buttons["qa-playhead-probe"].tap()
+    playheadProbe.tap()
     let pausedProbe = try sharedVoiceEvents().last { $0["event"] as? String == "voice-playhead-probe" }!
     XCTAssertEqual(pausedProbe["ticks"] as? Int, activeProbe["ticks"] as? Int, "Paused playback must leave no display-link loop")
     let prepareCount = try sharedVoiceEvents().filter { $0["event"] as? String == "voice-player-prepare" }.count
@@ -3655,7 +3668,11 @@ import XCTest
     XCTAssertEqual(image.width, 1080)
     XCTAssertGreaterThan(image.height, 200)
     close.tap()
-    XCTAssertTrue(close.waitForNonExistence(timeout: 6))
+    guard close.waitForNonExistence(timeout: 6) else {
+      snapshot("offline-system-share-still-present")
+      XCTFail("The system share sheet must dismiss after tapping Close")
+      return
+    }
 
     destination.tap()
     let unavailable = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Public links unavailable")).firstMatch
@@ -3766,7 +3783,11 @@ import XCTest
     try XCTUnwrap(visibleMenuAction("Edit record"), "A saved offline photo card must expose Edit record").tap()
 
     let editor = app.textViews["record-edit-draft"]
-    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    guard editor.waitForExistence(timeout: 5) else {
+      snapshot("offline-photo-editor-missing")
+      XCTFail("Editing the saved offline photo must open its original record editor")
+      return
+    }
     let remove = app.buttons["Remove photo 2"]
     XCTAssertTrue(remove.waitForExistence(timeout: 5))
     remove.tap()
