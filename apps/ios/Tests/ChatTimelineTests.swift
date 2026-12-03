@@ -40,6 +40,25 @@ import Foundation
     let pendingGroups = ChatTimeline.timeGroups(pending, calendar: calendar)
     let acknowledgedGroups = ChatTimeline.timeGroups(acknowledged, calendar: calendar)
     check(pendingGroups == acknowledgedGroups, "acknowledging a pending message keeps its time group")
+    let search = ChatToolRequest(id: "search", connectionID: "tormie_cards", service: "Tormie cards",
+      tool: "tormie_notes_search", arguments: .null, status: "complete")
+    var hiddenRead = search
+    hiddenRead.id = "reference-day"
+    hiddenRead.referenceDayRead = true
+    let history = ServiceRun(id: "history", status: "complete", messageID: answer.id.uppercased(),
+      toolRequests: [search, hiddenRead], triggerMessageID: first.id)
+    var approval = search
+    approval.id = "approval"
+    approval.connectionID = "synthetic-connection"
+    approval.status = "awaiting_approval"
+    let awaiting = ServiceRun(id: "a", status: "awaiting_approval", toolRequests: [approval], triggerMessageID: second.id)
+    let noParent = ServiceRun(id: "orphan", status: "awaiting_approval", toolRequests: [approval])
+    let current = rows([first, second, answer], active: ["a"])
+    let tools = ChatTimeline.toolActivity(rows: current, runs: ["history": history, "a": awaiting, "orphan": noParent])
+    check(tools.byRow[answer.id]?.first?.requests.map(\.id) == ["search"], "Historical searches belong to their exact assistant reply")
+    check(tools.byRow["run:a"]?.first?.requests.first?.needsApproval == true, "An approval stays with the active Agent turn")
+    check(tools.unplaced.map(\.id) == ["orphan"], "An unplaced approval remains reachable")
+    check(search.noteReadingTitle == "Search notes" && approval.noteReadingTitle == nil, "Friendly titles are limited to first-party note reads")
     var sourcedReply = answer
     sourcedReply.sources = [SourceReference(recordID: UUID().uuidString, version: 1, quote: "HIDDEN ORIGINAL MUST NOT BE SHARED")]
     check(ChatMessageShare.text(sourcedReply) == answer.text, "Sharing a reply never silently exports hidden original source quotes")

@@ -1,5 +1,7 @@
 # Tormie design baseline
 
+On iPhone, Notes search opens a separate Notes research conversation for explicit questions and follow-ups. The last session can resume from the same keyword. Replies link to exact saved source versions. In Chat, each reply has its own collapsed Notes research details. Reviews that need a decision remain visible with their turn.
+
 Mac account Notes can sync from the top of the feed with a trackpad pull, the Notes header button, or ⌘R. The pull indicator follows the gesture and arms at a distance threshold. Reversing below the threshold or cancelling returns it to rest. Releasing while armed syncs eligible saved notes and refreshes the active feed. The indicator reports cached reads and incomplete sync separately, then clears. It respects Reduce Motion and keeps the feed and drafts available during sync.
 
 [Mac Mail and Safari](https://www.apple.com/os/macos/) establish the desktop top-edge gesture. [Material 3](https://developer.android.com/reference/kotlin/androidx/compose/material3/pulltorefresh/pullToRefresh.modifier) provides the release threshold model, and [Gmail](https://support.google.com/mail/answer/6383854?co=GENIE.Platform%3DiOS&hl=en) uses short-lived inline feedback. Tormie keeps AppKit and WebKit scrolling in control and uses a lightweight indicator with [optional motion](https://developer.apple.com/design/human-interface-guidelines/motion).

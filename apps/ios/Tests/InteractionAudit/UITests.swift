@@ -655,7 +655,7 @@ import XCTest
     let draftMarker = "SYNTHETIC ordinary chat draft " + UUID().uuidString
     let chatInput = app.textFields["Message Tormie"]
     tapAndWait(chatInput, for: app.keyboards.firstMatch)
-    replaceChatDraft(chatInput, with: draft)
+    replaceChatDraft(chatInput, with: draftMarker)
     browseChatHistory()
     records(requireFirstFixture: false)
     let before = try await setupStatus()
@@ -670,7 +670,7 @@ import XCTest
     let ask = app.buttons["record-search-ask-ai"]
     XCTAssertTrue(ask.waitForExistence(timeout: 10))
     ask.tap()
-    XCTAssertTrue(app.navigationBars["Ask Tormie"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.navigationBars["Notes research"].waitForExistence(timeout: 5))
     let editor = app.descendants(matching: .any)["record-search-ai-question"].firstMatch
     XCTAssertEqual(editor.value as? String, question)
     let prepared = try await setupStatus()
@@ -681,16 +681,17 @@ import XCTest
     let send = app.buttons["record-search-ai-send"]
     XCTAssertTrue(send.isEnabled)
     send.tap()
-    waitPage("Conversation", target: chatInput)
-    XCTAssertEqual(chatInput.value as? String, draft)
-    let sent = app.staticTexts["You: " + question]
-    let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: sent)
-    XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 10), .completed,
-      "Explicit send returns to the latest message even after browsing chat history")
+    XCTAssertTrue(app.navigationBars["Notes research"].exists)
+    XCTAssertTrue(app.staticTexts[question].waitForExistence(timeout: 10))
     let reply = app.staticTexts["Synthetic reply about the short note."]
     XCTAssertTrue(reply.waitForExistence(timeout: 15))
     let submitted = try await setupStatus()
     XCTAssertEqual(submitted["runs"] as? Int, (before["runs"] as? Int ?? -1) + 1)
+    app.navigationBars["Notes research"].buttons.firstMatch.tap()
+    app.buttons["record-search-done"].tap()
+    conversation()
+    XCTAssertEqual(chatInput.value as? String, draftMarker)
+    XCTAssertFalse(app.staticTexts["You: " + question].exists, "Notes research does not add a turn to Main")
   }
   func control(_ route: String, _ body: [String: Any]) {
     var request = URLRequest(url: URL(string: (config["origin"] as! String) + "/qa/" + route)!, timeoutInterval: 10)

@@ -85,7 +85,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, context_mode, accept_while_replying = false, reply_to_message_id, reference_day, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, note_research = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, conversation_id, message_id, context_mode, accept_while_replying = false, reply_to_message_id, reference_day, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, note_research = false, note_research_session = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     const messageOnly=context_mode==='message_only';
@@ -147,6 +147,7 @@ export class RunService {
       if (reference_day) input.reference_day = reference_day;
       if (note_create_review) input.note_create_review = true;
     }
+    if(note_research_session)this.assertResearchIdle(user,conversation.id);
     if(kind==='conversation' && !accept_while_replying)this.agents.assertConversationIdle?.(user,conversation.id);
     if(messageOnly || !history_space_authorized)input.history_space_authorized=false;
     input.workspace_history_authorized=!messageOnly&&include_workspace===true;
@@ -167,6 +168,7 @@ export class RunService {
       ['conversation', 'feedback'].includes(kind)) input.execution_engine = 'dsh';
     if (kind === 'conversation' && note_research) {
       input.note_research = true;
+      if (note_research_session) input.note_research_session = true;
       if (note_research_scope) input.note_research_scope = note_research_scope;
       if (calendar_note_search) input.calendar_note_search = calendar_note_search;
     }
@@ -278,6 +280,11 @@ export class RunService {
     const full = pending >= (this.config.ai?.max_pending_per_user || 16) || globalPending >= 100;
     return !configured ? json({ code: 'ai_unavailable', message: 'AI is not configured. Your original has been saved.', retryable: false }) : full ? json({ code: 'ai_queue_full', message: 'AI is busy. Your original has been saved; request a reply later.', retryable: true }) : null;
   }
+  assertResearchIdle(user,conversationID) {
+    if(this.store.db.prepare(`SELECT 1 FROM runs WHERE user_id=? AND conversation_id=?
+      AND status IN ('pending','running','awaiting_approval','waiting_for_agent') LIMIT 1`).get(user,conversationID))
+      fail(409,'conversation_busy','Wait for the current research reply.');
+  }
   retry(user,id) {
     return this.store.transaction(()=>{
       const previous=this.owned(user,id),input=JSON.parse(previous.input);
@@ -292,6 +299,7 @@ export class RunService {
         fail(409,'run_retry_unavailable','Sign-in changed since the original reply.');
       try{this.sources(previous,input);}
       catch(error){if(error instanceof RunFailure)fail(error.status||409,error.code,error.message);throw error;}
+      if(input.note_research_session)this.assertResearchIdle(user,previous.conversation_id);
       this.agents.assertConversationIdle(user,previous.conversation_id);
       if(input.remote_chat){
         if(!this.remoteChat)fail(409,'run_retry_unavailable','The Mac connection is unavailable.');
@@ -681,7 +689,7 @@ export class RunService {
       if(trigger && !trigger.text.trim())trigger.text='The user explicitly sent these exact note references. Respond to the selected versions.';
     }
     // Use the same causal eligibility as text history: queued A may not see B.
-    const reactionScope = row.kind === 'conversation' && !input.note_research_scope ? this.historyScope(row,input) : null;
+    const reactionScope = row.kind === 'conversation' && !input.note_research_scope && !input.note_research_session ? this.historyScope(row,input) : null;
     const reactionTargets = !reactionScope ? [] : this.store.db.prepare(reactionScope.sql + `SELECT e.*,MAX(rx.updated_at) AS reaction_time
       FROM eligible e JOIN message_reactions rx ON rx.message_id=e.id AND rx.user_id=e.user_id
       WHERE rx.updated_at<=? GROUP BY e.id ORDER BY reaction_time DESC LIMIT 4`).all(...reactionScope.args,row.created_at)
@@ -692,7 +700,7 @@ export class RunService {
     const workspaceBudget = Math.min(6000, Math.max(0, Math.floor(budget * (row.kind === 'feedback' ? 0.16 : 0.18))));
     const workspace = this.invocationWorkspace(row.user_id, input, workspaceBudget);
     if(workspace?.identity?.name)input.agent_name=workspace.identity.name;
-    const agentSpace = row.kind==='feedback'?null:this.agents.context(row.user_id,input);
+    const agentSpace = row.kind==='feedback'||input.note_research_session?null:this.agents.context(row.user_id,input);
     const workspaceMemory=workspace&&agentSpace?agentSpace.memory.filter(item=>workspace.manifest.memory_ids?.includes(item.id)):[];
     if(agentSpace) {
       agentSpace.memory=workspace||input.note_research_scope||this.deferMemory(input)?[]:agentSpace.memory.filter(item=>contextAllows(input,item.sources));
@@ -727,6 +735,7 @@ export class RunService {
       compiled.messages[0].content += input.note_edit_target_admitted
         ? '\nUse the complete selected original and any verified earlier decisions supplied here. Look up another note only to resolve a material evidence gap. Request short exact passages and cite the sources you inspected.'
         : '\nThis turn was explicitly sent from Notes search. Look up the question in available notes, verify exact versions for any findings and cite the sources. If no evidence is available, say so plainly.';
+      if (input.note_research_session) compiled.messages[0].content += '\nThis is a separate, read-only Notes research conversation. Use only this conversation and the Notes reading tools. Keep exact source versions inspectable.';
       if (input.note_research_scope) compiled.messages[0].content += '\nThe Notes tools are limited to the keyword, tag, and capture dates of the original search. List those notes to start the analysis and verify their exact versions before drawing conclusions.';
     }
     const admittedReactions = new Set(compiled.reaction_message_ids);
@@ -928,7 +937,7 @@ export class RunService {
       const reservedInput = (toolRuntime?.contextReserve() ?? 0) + imageReserve;
       if(imageReserve && budget - reservedInput < 2000)
         throw failure('context_too_large','The selected photos exceed the model context. Choose fewer photos.');
-      let toolTurn = !input.scoped_analysis && row.kind === 'conversation' && input.allow_reaction === true && !input.terminal_read_tools
+      let toolTurn = !input.scoped_analysis && !input.note_research_session && row.kind === 'conversation' && input.allow_reaction === true && !input.terminal_read_tools
         && budget - reservedInput - reactionToolReserve >= 2000 ? new ReactionToolTurn() : null;
       try { context ||= this.context(row,input,images.references,reservedInput + (toolTurn ? reactionToolReserve : 0)); }
       catch(error) {

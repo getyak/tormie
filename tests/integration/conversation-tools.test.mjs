@@ -91,6 +91,52 @@ test('filtered Notes analysis in Main keeps previous searches and Memory outside
   const message=app.store.listMessages(owner,{conversation_id:main.id}).messages.find(item=>item.id===run.message_id);
   assert.deepEqual(message.sources.map(source=>source.record_id),[record.id]);
  }
+ const isolated=await request('/conversations',{kind:'topic',agent_id:'tormie',title:'Synthetic Notes research'});
+ assert.equal(isolated.status,201);
+ assert.equal((await request('/config')).body.capabilities.note_research_sessions,true);
+ const topic=isolated.body.conversation;
+ const research=(text, conversation_id=topic.id, extra={})=>request('/messages',{
+  text,conversation_id,agent_id:'tormie',request_ai:true,note_research:true,note_research_session:true,...extra
+ });
+ assert.equal((await research('Synthetic rejected Main research',main.id)).body.error.code,'invalid_note_research_session');
+ assert.equal((await research('Synthetic rejected reaction',topic.id,{allow_reaction:true})).body.error.code,'invalid_note_research_session');
+
+ const prompts=[];
+ app.runs.fetch=async(_url,{body})=>{
+  const prompt=JSON.parse(body);
+  prompts.push(prompt);
+  const message=prompts.length%2===1
+   ?{tool_calls:[{id:randomUUID(),type:'function',function:{name:'search_tools',
+    arguments:JSON.stringify({query:'tormie notes read list and conversation history'})}}]}
+   :{content:'Synthetic answer in the research session.'};
+  return Response.json({choices:[{message,finish_reason:message.tool_calls?'tool_calls':'stop'}]});
+ };
+ for(const text of ['SYNTHETIC FIRST RESEARCH TURN','SYNTHETIC RESEARCH FOLLOWUP']){
+  const sent=await research(text);
+  assert.equal(sent.status,201,JSON.stringify(sent.body.error));
+  const id=sent.body.run.id;
+  let run;
+  for(let count=0;count<160;count++){
+   run=(await request('/runs/'+id)).body.run;
+   if(['complete','failed'].includes(run.status))break;
+   await new Promise(resolve=>setTimeout(resolve,20));
+  }
+  assert.equal(run.status,'complete',JSON.stringify(run.error));
+  assert.equal(run.conversation_id,topic.id);
+ }
+ assert.equal(prompts.length,4);
+ assert.ok(prompts[2].messages.some(message=>message.role==='user'&&message.content==='SYNTHETIC FIRST RESEARCH TURN'));
+ assert.ok(prompts[2].messages.some(message=>message.role==='user'&&message.content==='SYNTHETIC RESEARCH FOLLOWUP'));
+ for(const prompt of prompts){
+  assert.ok(prompt.tools.every(tool=>![historyTool,'tormie_collection_save','web_search','tormie_create_note'].includes(tool.function.name)));
+  assert.equal(JSON.stringify(prompt).includes('SYNTHETIC OUTSIDE MEMORY'),false);
+  assert.equal(JSON.stringify(prompt).includes('SYNTHETIC QUESTION FIRST'),false);
+ }
+ assert.ok(prompts[1].tools.some(tool=>tool.function.name==='tormie_notes_read'));
+ assert.deepEqual(app.store.listMessages(owner,{conversation_id:topic.id}).messages.filter(item=>item.role==='user').map(item=>item.text),
+  ['SYNTHETIC FIRST RESEARCH TURN','SYNTHETIC RESEARCH FOLLOWUP']);
+ assert.equal(app.store.listMessages(owner,{conversation_id:main.id}).messages.some(item=>item.text==='SYNTHETIC RESEARCH FOLLOWUP'),false);
+
 });
 test('MCP transport and CLI use one account reader and intersect token and local allowlist',async t=>{
  const {app,owner,other,send}=setup(t);
