@@ -3379,7 +3379,7 @@ import XCTest
   func testNotesHomeLaunchPerformance() {
     let options = XCTMeasureOptions()
     options.iterationCount = 3
-    options.invocationOptions = [.manuallyStart]
+    options.invocationOptions = [.manuallyStart, .manuallyStop]
     measure(metrics: [XCTApplicationLaunchMetric(waitUntilResponsive: true), XCTClockMetric()], options: options) {
       if app.state != .notRunning { app.terminate() }
       startMeasuring()
@@ -3398,11 +3398,11 @@ import XCTest
     guard firstVisible.exists else { return XCTFail("The Notes feed is missing its first card") }
     let anchor = list.descendants(matching: .any)[firstVisible.identifier].firstMatch
     let startY = anchor.frame.minY
-    list.swipeUp(velocity: .fast)
+    drag(from: CGVector(dx: 0.5, dy: 0.68), to: CGVector(dx: 0.5, dy: 0.39), velocity: 220)
     XCTAssertTrue(search.waitForNonExistence(timeout: 4), "The feed scrolled far enough to hide its header")
     let options = XCTMeasureOptions()
     options.iterationCount = 3
-    options.invocationOptions = [.manuallyStart]
+    options.invocationOptions = [.manuallyStart, .manuallyStop]
     measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
       for _ in 0..<3 where !anchor.exists || abs(anchor.frame.minY - startY) > 2 {
         list.swipeDown(velocity: .fast)
