@@ -1423,9 +1423,9 @@ test('reloading Main checks a lost acknowledgement beyond the latest 50 without 
         return { message: saved };
       }
       const result = await read(path, options);
-      if (path === '/messages' && !saved) {
+      if (path === '/messages' && options?.method === 'POST') {
         syntheticMessages.push(result.message);
-        throw new Error('Synthetic lost acknowledgement');
+        if (!saved) throw new Error('Synthetic lost acknowledgement');
       }
       return result;
     };
@@ -1473,9 +1473,19 @@ test('reloading Main checks a lost acknowledgement beyond the latest 50 without 
   await savedRecovery.getByRole('button', { name: 'Retry delivery', exact: true }).waitFor();
   await retained.getByRole('button', { name: 'Stop retrying; keep originals', exact: true }).click();
   await savedRecovery.getByRole('button', { name: 'Stop retrying; keep originals', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Synthetic next message after recovery');
+  await page.waitForFunction(async ids => {
+    const items = await delivery.list();
+    return ids.every(id => items.some(item => item.id === id && item.status === 'withdrawn'));
+  }, [state.unresolvedID, state.saved.id]);
+  const nextText = 'Synthetic next message after recovery';
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill(nextText);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await page.locator('[data-account-messages]').getByText('Synthetic next message after recovery', { exact: true }).waitFor();
+  await page.waitForFunction(text => calls.some(call => call.path === '/messages' && call.body?.text === text), nextText);
+  const nextID = await page.evaluate(text => calls.find(call => call.path === '/messages' && call.body?.text === text).body.id, nextText);
+  const confirmed = page.locator(`[data-account-messages] [data-message-id="${nextID}"]`).getByText(nextText, { exact: true });
+  await confirmed.waitFor();
+  await page.evaluate(() => chat.refresh());
+  await confirmed.waitFor();
   assert.equal(await page.evaluate(() => calls.filter(call => call.path === '/messages').length), 1);
 });
 
