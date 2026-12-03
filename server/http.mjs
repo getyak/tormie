@@ -34,7 +34,7 @@ import { OnboardingStore } from './onboarding.mjs';
 import { createConnectionRoutes } from './connections.mjs';
 import { ConversationTools } from './conversation-tools.mjs';
 import { CardToolRoutes } from './card-tool-routes.mjs';
-import { chatReferenceDay } from './card-tools.mjs';
+import { chatReferenceDay, previousMonthNotes } from './card-tools.mjs';
 import {AgentCollaboration} from './agent-collaboration.mjs';
 import {WebSearchTools} from './web-search.mjs';
 import {collaborationRoute} from './collaboration-http.mjs';
@@ -348,6 +348,7 @@ function assembleApplication({
         notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true,
         card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
         note_create_review: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
+        calendar_note_search: true,
       },
     };
   }
@@ -1100,6 +1101,7 @@ function assembleApplication({
         fail(400,'invalid_note_research','Choose whether this request should search notes.');
       if (input.note_research === true || input.card_context || requested?.anchor || requested?.sources?.length || input.sources?.length || input.analyze_images === true || cardVision || cardTextLayers) scope(session, 'records:read');
       let noteResearchScope;
+      let calendarNoteSearch;
       if(Object.hasOwn(input,'note_research_scope')){
         const search=input.note_research_scope;
         const keys=['q','tag','captured_from','captured_before','sort'];
@@ -1112,6 +1114,16 @@ function assembleApplication({
         const {tag_scope,sort_scope,capture_scope}=responseScope;
         noteResearchScope={q,sort:sort_scope,...(tag_scope?{tag:tag_scope}:{}),
           ...(capture_scope?.from?{captured_from:capture_scope.from}:{}),...(capture_scope?.before?{captured_before:capture_scope.before}:{})};
+      }else if(useAI&&!input.note_edit_target&&!input.card_context&&!requested?.anchor&&!input.reply_to_message_id&&
+          !input.sources?.length&&input.analyze_images!==true&&!cardVision&&!cardTextLayers&&
+          (input.agent_id??requested?.agent_id??'tormie')==='tormie'){
+        const search=previousMonthNotes(input.text,input.context_timezone);
+        if(search){
+          scope(session,'records:read');
+          const {scope:searchScope,...calendar}=search;
+          noteResearchScope=searchScope;
+          calendarNoteSearch=calendar;
+        }
       }
       let referenceDay;
       if(Object.hasOwn(input,'reference_day')){
@@ -1166,8 +1178,8 @@ function assembleApplication({
         const run=useAI?runs.insert(user,{
           kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,
           sources:message.sources,reply_to_message_id:input.reply_to_message_id,reference_day:referenceDay,
-          note_create_review:signedIn && input.note_create_review===true,
-          note_research:input.note_research===true,note_research_scope:noteResearchScope,note_edit_target:input.note_edit_target,analyze_images:input.analyze_images===true,analyze_card_images:cardVision,allow_reaction:!input.note_edit_target&&!terminalReadTools&&input.allow_reaction===true,
+          note_create_review:signedIn && input.note_create_review===true && !calendarNoteSearch,
+          note_research:input.note_research===true||!!calendarNoteSearch,note_research_scope:noteResearchScope,calendar_note_search:calendarNoteSearch,note_edit_target:input.note_edit_target,analyze_images:input.analyze_images===true,analyze_card_images:cardVision,allow_reaction:!input.note_edit_target&&!terminalReadTools&&input.allow_reaction===true,
           tools_authorized:terminalReadTools||signedIn&&request.headers['x-tormie-chat-tools']==='1',terminal_read_tools:terminalReadTools,
           builtin_tools_only:input.builtin_tools_only===true,
           tool_session_hash:signedIn||terminalReadTools?session.hash:null,tool_origin:origin,include_onboarding:signedIn&&!noteResearchScope,

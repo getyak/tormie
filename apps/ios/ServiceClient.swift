@@ -1058,6 +1058,9 @@ struct ServiceClient: Sendable {
     if allowReaction { value["allow_reaction"] = true }
     if noteResearch { value["note_research"] = true }
     if requestAI && acceptWhileReplying { value["accept_while_replying"] = true }
+    if requestAI && (agentID == nil || agentID == "tormie") {
+      value["context_timezone"] = TimeZone.current.identifier
+    }
     if requestAI && noteCreateReview && !noteResearch && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       value["note_create_review"] = true
     }

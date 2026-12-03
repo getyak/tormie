@@ -37,6 +37,8 @@ When `GET /config.capabilities.deepseek_harness` is enabled, new built-in Tormie
 
 When `/config` advertises `capabilities.note_research_scope`, Notes Ask AI can also send `note_research_scope` with `q`, optional `tag`, `captured_from`, `captured_before` and `sort`. For this mode, send the analysis question to Tormie without separate note references, image analysis or a quoted reply. The service applies the same keyword, tag and absolute capture bounds as the Notes feed within the existing Agent grant. The analysis uses the current question and matching notes. Clients check support again before retrying a queued analysis.
 
+On services advertising `calendar_note_search`, a direct text request such as “Summarize all my travel notes from last month” can send `context_timezone` as an IANA timezone. The service fixes the previous calendar month at message admission, applies the Notes keyword filter within the current search and exact-read grant, and verifies fixed pages of saved originals. The answer and run expose `analysis_coverage`. If a page fails or the remaining originals exceed the context budget, the answer identifies the number of authorized matches it actually used and states that the remainder was unprocessed.
+
 For a search spanning multiple Notes pages whose authorized matches fit the
 model context, the service reads the exact saved versions for the analysis.
 The run and the saved reply expose `analysis_coverage` with `matched_records`,

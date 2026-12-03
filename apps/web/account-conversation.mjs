@@ -1331,6 +1331,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       // responder may change live form controls while this draft is committing.
       const hasText=!!retainedComposer.text.trim(),key=retainedComposer.prepared.key;
       const frozen={conversationID,revision:target?.revision,cardContext:copy(target?.cardContext),activateSettings:target?.activateSettings,
+        contextTimezone:capability('calendar_note_search')===true?Intl.DateTimeFormat().resolvedOptions().timeZone:undefined,
         vision:!!ui.vision?.checked,cardVision:!remoteSelected()&&!!ui.cardVision?.checked,
         cardTextLayers:!remoteSelected()&&!!ui.cardTextLayers?.checked};
       const provisional={id:retainedComposer.prepared.id,status:'sending',body:{text:retainedComposer.text}};
@@ -1347,6 +1348,8 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       const body={id:retainedComposer.prepared.id,text:retainedComposer.text,...(retainedComposer.reply?{reply_to_message_id:retainedComposer.reply.messageID}:{}),...(retainedComposer.reply?.cardHandoff?{card_handoff:true}:{}),sources:copy(retainedComposer.references),...(frozen.conversationID&&!frozen.activateSettings?{conversation_id:frozen.conversationID,...(frozen.revision?{context_revision:frozen.revision}:{})}:{card_context:frozen.cardContext,...(frozen.revision?{context_revision:frozen.revision}:{})}),agent_id:recipient,request_ai:ask&&(hasText||retainedComposer.references.some(source=>source.purpose!=='attachment')),allow_reaction:ask&&hasText,analyze_images:frozen.vision&&hasText,...(frozen.cardVision&&ask&&hasText?{analyze_card_images:true}:{}),...(frozen.cardTextLayers&&ask&&hasText?{include_card_text_layers:true}:{}),...((retainedComposer.noteResearch===true||retainedComposer.noteEditTarget)&&recipient==='tormie'&&ask&&hasText?{note_research:true}:{}),...(retainedComposer.noteEditTarget?{note_edit_target:retainedComposer.noteEditTarget}:{})};
       if(body.note_research&&retainedComposer.noteResearchScope&&!retainedComposer.noteEditTarget)
         body.note_research_scope=copy(retainedComposer.noteResearchScope);
+      if(body.request_ai&&hasText&&recipient==='tormie'&&frozen.contextTimezone&&!body.note_research_scope)
+        body.context_timezone=frozen.contextTimezone;
       if(body.request_ai&&hasText&&!body.note_research&&capability('note_create_review')===true)body.note_create_review=true;
       if (body.request_ai && acceptsFollowUp) body.accept_while_replying = true;
       queued=await delivery.enqueueMessage({body,draftScope:target?.draftScope,media:attachments,key,automaticRetry:chatPage});if(!current(owner,token))return;

@@ -358,6 +358,79 @@ test('PRODUCT-16 spelling variants return the same complete Notes and Agent resu
  assert.deepEqual(toolIds.sort(),[...ordered].sort());
 });
 
+for(const latePageFailure of [false,true]){
+ test('PRODUCT-09 ordinary chat reports original coverage'+(latePageFailure?' after a later page fails':''),async t=>{
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-11-30T16:30:00Z')});
+  const from='2026-10-31T16:00:00.000Z';
+  const before='2026-11-30T16:00:00.000Z';
+  const facts=['先到台南寄存行李。','预订第二天去海边的巴士。','最后一天从高雄回家。'];
+  let cited, providerInput;
+  const f=await fixture(t,{fetchImpl:async(_url,init)=>{
+   providerInput=JSON.parse(init.body);
+   return say(cited.map(({id,text})=>text+' [原文](#tormie-source/'+id+'/1/original_text)').join('\n'));
+  }});
+  const expected=Array.from({length:61},(_,index)=>f.app.store.createRecord(f.owner,{
+   text:'旅行记录 '+index+'。'+(facts[index/20]??'核对行程保存时间。'),
+   captured_at:index===60?'2026-11-30T15:59:59.999Z':new Date(Date.parse(from)+index*60_000).toISOString(),
+  },'included-'+index));
+  const unrelated=f.app.store.createUser('other-travel-eval@example.invalid','synthetic-password').id;
+  const excluded=[
+   f.app.store.createRecord(f.owner,{text:'旅行记录 早于边界',captured_at:'2026-10-31T15:59:59.999Z'},'too-early'),
+   f.app.store.createRecord(f.owner,{text:'旅行记录 晚于边界',captured_at:before},'too-late'),
+   f.app.store.createRecord(f.owner,{text:'跑步记录',captured_at:from},'wrong-topic'),
+   f.app.store.createRecord(unrelated,{text:'旅行记录 属于另一个账户',captured_at:from},'wrong-owner'),
+  ];
+  cited=(latePageFailure?[expected[0]]:[expected[0],expected[20],expected[40],expected[60]]);
+  const attempted=[];
+  const load=f.app.store.readAgentSourceRevision.bind(f.app.store);
+  f.app.store.readAgentSourceRevision=(owner,id,version)=>{
+   if(expected.some(record=>record.id===id))attempted.push(id);
+   if(latePageFailure&&id===expected[20].id)throw new Fault(404,'source_version_missing','Synthetic later page failed.');
+   return load(owner,id,version);
+  };
+  const policy='/agents/tormie/card-tools';
+  const {grant}=await f.request(policy);
+  assert.equal((await f.request(policy,{method:'PATCH',body:{enabled:true,expected_generation:grant.generation,
+   tools:['tormie_notes_list','tormie_notes_read'],scope:{kind:'library'}}})).status,200);
+  const sent=await f.post('/messages',{text:'总结我上个月所有关于旅行的记录。',context_timezone:'Asia/Shanghai'});
+  assert.equal(sent.status,201,JSON.stringify(sent.error));
+  const run=await f.waitForRun(sent.run.id);
+  assert.equal(run.status,'complete',JSON.stringify(run.error));
+  assert.equal(run.analysis_coverage?.matched_records,61);
+  assert.equal(run.analysis_coverage.inspected_records,latePageFailure?20:61);
+  assert.equal(run.analysis_coverage.batches,latePageFailure?2:4);
+  assert.equal(run.analysis_coverage.complete,!latePageFailure);
+  const seen=latePageFailure?expected.slice(0,20):expected;
+  const input=JSON.stringify(providerInput.messages);
+  assert.deepEqual([...new Set(attempted)],(latePageFailure?expected.slice(0,21):expected).map(record=>record.id));
+  assert.ok(seen.every(record=>input.includes(record.id)&&input.includes(record.text)));
+  assert.ok(excluded.every(record=>!input.includes(record.id)&&!input.includes(record.text)));
+  if(latePageFailure){
+   assert.ok(expected.slice(20).every(record=>!input.includes(record.id)));
+   assert.match(run.partial_text,/20.{0,12}61/u);
+   assert.match(run.partial_text,/未处理|未读取/u);
+  }
+  const history=await f.request('/messages?conversation_id='+sent.conversation.id);
+  const answer=history.messages.find(message=>message.id===run.message_id);
+  assert.deepEqual(answer.sources.map(source=>source.record_id),cited.map(record=>record.id));
+ });
+}
+
+test('PRODUCT-09 scoped calendar summaries require Notes access and a valid timezone',async t=>{
+ let modelCalls=0;
+ const f=await fixture(t,{fetchImpl:async()=>{modelCalls++;return say('No Notes evidence.');}});
+ const text='Summarize all my travel notes from last month.';
+ const invalid=await f.post('/messages',{text,context_timezone:'+08:00'});
+ assert.equal(invalid.status,400);
+ assert.equal(invalid.error.code,'invalid_card_timezone');
+ const sent=await f.post('/messages',{text,context_timezone:'Asia/Shanghai'});
+ assert.equal(sent.status,201);
+ const run=await f.waitForRun(sent.run.id);
+ assert.equal(run.status,'failed',JSON.stringify(run));
+ assert.equal(run.error.code,'card_tool_denied');
+ assert.equal(modelCalls,0);
+});
+
 test('PRODUCT-17 an analysis from a 20-card feed inspects all 120 exact matching originals',async t=>{
  const records=[];
  const facts={21:'Rollback must be reversible.',60:'Limit the rollout to twelve teams.',120:'The escalation trigger stays at five failures.'};

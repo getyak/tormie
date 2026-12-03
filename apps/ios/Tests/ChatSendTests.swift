@@ -90,6 +90,8 @@ extension WorkspaceDisk {
   let wire = try JSONSerialization.jsonObject(with: store.pendingMessages.first!.wireBody!) as! [String: Any]
   check(wire["note_research"] as? Bool == true && wire["id"] as? String == queued.id.uuidString.lowercased(),
     "Lost acknowledgement retains the exact research request")
+  check(wire["context_timezone"] as? String == TimeZone.current.identifier,
+    "The frozen request carries the sender's calendar timezone")
   await store.flush()
   check(store.pendingMessages.isEmpty && store.messages.filter { $0.text == question }.count == 1,
     "Question retry acknowledges one message without duplication")

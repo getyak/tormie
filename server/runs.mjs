@@ -18,7 +18,7 @@ import { connectionManagementNames } from '../packages/capabilities/connection-m
 import { LIBRARY_CONNECTION_ID } from '../packages/knowledge/library-tools.mjs';
 import {observeDshResponse, runDsh} from './dsh-runtime.mjs';
 import {dshContextWireBytes} from './dsh-prompt.mjs';
-import {extractScopedPassages, prepareScopedNotes} from './scoped-notes-analysis.mjs';
+import {extractScopedPassages, prepareScopedNotes, readCalendarNotePages, withCalendarCoverage} from './scoped-notes-analysis.mjs';
 import {RunWorkspaceTools} from './run-workspace-tools.mjs';
 import { RunFailure, failure } from './run-failure.mjs';
 import { encodeModelRequest, requestModel, usesEventStream, readJson, readSse, readReactionJson, readReactionSse } from './model-transport.mjs';
@@ -84,7 +84,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, accept_while_replying = false, reply_to_message_id, reference_day, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, note_research = false, note_research_scope, note_edit_target, allow_reaction = false, include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, conversation_id, message_id, accept_while_replying = false, reply_to_message_id, reference_day, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, note_research = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     let responder=this.agents.resolve(user,agent_id);
@@ -156,6 +156,7 @@ export class RunService {
     if (kind === 'conversation' && note_research) {
       input.note_research = true;
       if (note_research_scope) input.note_research_scope = note_research_scope;
+      if (calendar_note_search) input.calendar_note_search = calendar_note_search;
     }
     if (note_edit_target !== undefined) {
       const target = note_edit_target;
@@ -760,7 +761,7 @@ export class RunService {
       if((input.note_grounding||usedLibrary(input))&&!['verified_sources','verified_metadata'].includes(prepareGroundedReply({store:this.store,user:row.user_id,input:{...input,note_grounding:true},text,cardTools:this.cardTools,connectionManagement:this.connectionManagement}).receipt.state))return;
       // Live readers poll the latest snapshot. Sync carries durable state
       // changes, so it does not accumulate a copy of every streamed prefix.
-      this.store.db.prepare("UPDATE runs SET partial_text=?,metrics=?,updated_at=? WHERE id=? AND status='running' AND lease=?").run(text, json(metrics), now(), row.id, row.lease);
+      this.store.db.prepare("UPDATE runs SET partial_text=?,metrics=?,updated_at=? WHERE id=? AND status='running' AND lease=?").run(withCalendarCoverage(input.scoped_analysis,text), json(metrics), now(), row.id, row.lease);
     });
   }
   complete(row, input, text, metrics) {
@@ -769,6 +770,7 @@ export class RunService {
       if (!this.current(row)) return;
       let sources = this.sources(row, input);
       if(input.note_grounding||usedLibrary(input)){const grounded=prepareGroundedReply({store:this.store,user:row.user_id,input:{...input,note_grounding:true},text,cardTools:this.cardTools,connectionManagement:this.connectionManagement});sources=grounded.sources;text=grounded.text;input.note_grounding_receipt=grounded.receipt;}
+      text=withCalendarCoverage(input.scoped_analysis,text);
       const output = ['scheduled','delegation'].includes(row.kind) ? (row.kind === 'delegation' ? 'Delegated task · ' : 'Scheduled task · ') + input.task_title + '\n\n' + text : text;
       if (input.reaction_action) this.store.setMessageReaction(row.user_id,input.message_id,input.reaction_action.emoji,'assistant');
       this.store.insertAssistantResult(row.user_id, {
@@ -852,13 +854,23 @@ export class RunService {
         toolRuntime.authorize();
         try {
           const plan=prepareScopedNotes({store:this.store,cards:this.cardTools,user:row.user_id,input,budget});
-          if(plan?.empty){
+          if(input.calendar_note_search){
+            const base=this.context(row,input);
+            const measure=productionDsh?dshContextWireBytes:modelInputCost;
+            const overhead=measure(base.messages);
+            const analysis=await readCalendarNotePages({store:this.store,user:row.user_id,plan,
+              calendar:input.calendar_note_search,budget:Math.max(0,budget-overhead-1024),signal:controller.signal,
+              measure:content=>measure([...base.messages,{role:'user',content}])-overhead,
+              authorize:()=>{if(!this.current(row))throw failure('aborted','The run was interrupted.');toolRuntime.authorize();}});
+            context=this.context(row,input,[],0,analysis);
+            toolRuntime=null;
+          }else if(plan?.empty){
             input.scoped_notes_empty=true;
             mergeCapabilityEvidence(input,{tools:plan.tools});
           }else{
             delete input.scoped_notes_empty;
           }
-          if(plan && !plan.empty){
+          if(!input.calendar_note_search && plan && !plan.empty){
             if(plan.message){
               try {context=this.context(row,input,[],0,plan);}
               catch(error){if(!(error instanceof Fault) || error.code!=='context_too_large')throw error;}
@@ -876,11 +888,13 @@ export class RunService {
             toolRuntime=null;
           }
         } catch(error) {
-          if(input.scoped_analysis || !(error instanceof Fault) || !['context_too_large','card_tool_denied'].includes(error.code))throw error;
+          if(input.calendar_note_search || input.scoped_analysis || !(error instanceof Fault) || !['context_too_large','card_tool_denied'].includes(error.code))throw error;
         }
         if(input.scoped_analysis && !context)
           throw failure('context_too_large','The saved Notes search exceeds the current model budget.');
       }
+      if(input.calendar_note_search && !context)
+        fail(403,'card_tool_denied','Enable Notes search and read access for Tormie before summarizing this month.');
       const dshTools = productionDsh ? toolRuntime?.prepareDshTools() ?? [] : null;
       // Keep the current message and exact selected versions while fitting older
       // history around the request's tool schemas and saved interaction turns.

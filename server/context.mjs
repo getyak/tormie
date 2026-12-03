@@ -91,8 +91,13 @@ function compileWithinBudget({ messages = [], sources = [], budget = 36000, brie
   if(!brief)system.content+=onboardingInstructions(onboardingContext,budget);
   if(noteGrounded)system.content+='\nThis conversation requires note-grounded answers. Read relevant permitted notes with the supplied tools, or use the exact selected and historical source versions already admitted here, before making personal-history claims. Cite the inspected sources. A brief greeting needs no note lookup or citation: answer a simple greeting with "Hi! I’m here." in English or "你好，我在。" in Chinese, without adding claims about the user. If searches return no support or note access is absent, say that plainly. Do not claim a page or selected batch covers the whole library. You may explain a connected tool result confirmed in this run, or the owner\'s recorded refusal, without inventing note citations. Identify it as a tool outcome; it supplies no evidence about personal history. Never describe pending, failed or uncertain work as successful.';
   if(searchEvidence){
-    const {mode: evidenceMode,coverage}=searchEvidence.receipt;
-    system.content+=evidenceMode==='passages'
+    const {mode: evidenceMode,coverage,calendar}=searchEvidence.receipt;
+    if(calendar){
+      system.content+=`\nSummarize the authorized notes supplied for ${calendar.month} in ${calendar.timezone}. Cite exact original links beside the facts they support. `+
+        (coverage.inspected_records===0?'The service supplied no originals. State that plainly and make no claims about their contents.'
+          :coverage.complete?'The supplied originals cover all authorized matches in this search.'
+          :'Coverage is partial. Summarize only the supplied originals. Do not claim the remaining notes were reviewed.');
+    }else system.content+=evidenceMode==='passages'
       ? `\nThe service reviewed ${coverage.inspected_records} of ${coverage.matched_records} authorized matches and supplied exact passages from ${coverage.supplied_records} notes. Base conclusions on those passages and link their exact sources. Report any material gaps in the evidence or coverage.`
       : '\nAll authorized notes matching the active search are supplied below. Use them to answer the current question. Put exact inline source links next to the conclusions they support.';
   }
