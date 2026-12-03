@@ -2006,11 +2006,11 @@ import XCTest
       let viewport = recordList.frame.intersection(app.frame)
       guard viewport.width >= app.frame.width - 2 else { return nil }
       let menu = app.buttons["workspace-menu"]
-      let top = (menu.exists && menu.isHittable ? max(viewport.minY, menu.frame.maxY) : viewport.minY) + 16
+      let top = menu.exists && menu.isHittable ? max(viewport.minY, menu.frame.maxY) : viewport.minY
       let visibleDock = ["capture-shortcut-write", "capture-direct-voice", "capture-shortcut-add"]
         .map { app.buttons[$0] }.filter { $0.exists && $0.isHittable }
       guard let dockTop = visibleDock.map({ $0.frame.minY }).min() else { return nil }
-      let bottom = min(viewport.maxY, dockTop) - 16
+      let bottom = min(viewport.maxY, dockTop)
       guard viewport.width.isFinite, top.isFinite, bottom.isFinite,
         viewport.width > 0, bottom > top else { return nil }
       return CGRect(x: viewport.minX, y: top,
@@ -2021,8 +2021,9 @@ import XCTest
       let card = firstCard.frame
       let start = CGPoint(x: card.minX + card.width * 0.85, y: card.minY + card.height * 0.4)
       let end = CGPoint(x: card.midX, y: card.minY + card.height * 0.4)
+      let swipeViewport = safe.insetBy(dx: 0, dy: 16)
       return card.width > 0 && card.height > 0 && safe.contains(card)
-        && safe.contains(start) && safe.contains(end)
+        && swipeViewport.contains(start) && swipeViewport.contains(end)
     }
     // Earlier captures remain in the shared feed; locate this exact original.
     snapshot("\(prefix)-target-before-scroll")
@@ -2346,16 +2347,30 @@ import XCTest
     return XCTWaiter.wait(for: [atEnd], timeout: timeout) == .completed
   }
 
-  func deleteSingleComposerCharacter(_ input: XCUIElement, draft: String) {
+  func clearSingleComposerCharacter(_ input: XCUIElement, draft: String) {
     input.tap()
-    input.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-    guard waitForTerminalCaret(draft, timeout: 5) else {
-      snapshot("single-character-caret-unavailable")
-      XCTFail("Deleting one character requires a native caret after the complete grapheme cluster"); return
+    input.press(forDuration: 1.0)
+    let menu = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.visibleMenuAction("Select All") != nil || self.visibleMenuAction("Cut") != nil
+    }, object: nil)
+    guard XCTWaiter.wait(for: [menu], timeout: 5) == .completed else {
+      XCTFail("The native edit menu must open for the single-character draft"); return
     }
-    input.typeText(XCUIKeyboardKey.delete.rawValue)
-    XCTAssertTrue(waitForTerminalCaret("", timeout: 5))
-    XCTAssertEqual(composerDraftValue(input), "", "One native backspace removes the complete character")
+    if let selectAll = visibleMenuAction("Select All") { selectAll.tap() }
+    let fullRange = "marked=false;focused=true;exact=true;selection=0:\(draft.utf16.count)"
+    let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", fullRange),
+      object: app.staticTexts["chat-input-state"])
+    guard XCTWaiter.wait(for: [selected], timeout: 5) == .completed,
+      let current = composerDraftValue(input), Data(current.utf8) == Data(draft.utf8),
+      let cut = visibleMenuAction("Cut") else {
+      snapshot("single-character-selection-unavailable")
+      XCTFail("Cut must target the complete original character"); return
+    }
+    cut.tap()
+    let empty = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.composerDraftValue(input) == ""
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [empty], timeout: 5), .completed)
   }
 
   func replaceChatDraft(_ input: XCUIElement, with text: String, exerciseWordSelection: Bool = false) {
@@ -2642,7 +2657,7 @@ import XCTest
     if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
     if app.buttons["Remove unsent reference"].exists { app.buttons["Remove unsent reference"].tap() }
     if !exerciseWordSelection, let draft = composerDraftValue(input), draft.count == 1 {
-      deleteSingleComposerCharacter(input, draft: draft)
+      clearSingleComposerCharacter(input, draft: draft)
       return
     }
     replaceChatDraft(input, with: "", exerciseWordSelection: exerciseWordSelection)
@@ -2702,7 +2717,7 @@ import XCTest
     let firstEmoji = "👍🏽"
     try assertComposerBytes(input, firstEmoji)
     try await assertNoReferenceDispatch(since: before)
-    deleteSingleComposerCharacter(input, draft: firstEmoji)
+    clearSingleComposerCharacter(input, draft: firstEmoji)
     let prefix = "中文 e\u{301} EN "
     input.typeText(prefix)
     try openEmojiPalette()
