@@ -10,9 +10,8 @@ request. The connector forwards those words and retains the task identity.
 1. On the intended Tormie service, sign in to the workspace that should receive
    the requests. In Web
    Settings → Developer access, enter a credential name and choose
-   **Create AgentRoom credential**. This issues a 30-day token scoped to
-   `agent:run`, `messages:read`, `messages:write`, `records:read`, `space:read`
-   and `notes:propose`. The service binds it to a new dedicated Tormie
+   **Create AgentRoom credential**. This issues a 30-day
+   `agentroom:connector` token. The service binds it to a new dedicated Tormie
    conversation and limits access to that conversation, its public-facing
    Agent profile, and reviewed note requests. The settings show the
    workspace ID and let the owner revoke the credential. For existing

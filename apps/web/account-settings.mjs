@@ -8,7 +8,7 @@ import {createCapabilitySettings} from './capability-settings.mjs';
 const DEVELOPER_SCOPE = 'knowledge:read';
 const DEVELOPER_DAYS = 30;
 const tokenID = value => typeof value === 'string' && /^[a-f0-9]{24}$/.test(value);
-const agentRoomScopes = ['agent:run', 'messages:read', 'messages:write', 'records:read', 'space:read', 'notes:propose'];
+const agentRoomScopes = ['agentroom:connector'];
 const matchesScopes = (actual, expected) => Array.isArray(actual) && actual.length === expected.length && expected.every(scope => actual.includes(scope));
 const timestamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 const newCliDevice = () => ({code:'',review:null,pending:'',message:'',error:false,approved:false});

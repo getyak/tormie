@@ -565,6 +565,7 @@ function assembleApplication({
       return json(response, 200, { result: cardTools.readKnowledge(session.user_id, input) });
     }
     renew();
+    session = agentRoom.authority(session, agentRoomBinding);
     const user = session.user_id;
     const agentSource = id => { if (session.kind==='api') store.requireAgentSource(user,id); };
     const readAssetID = value => {
@@ -606,7 +607,8 @@ function assembleApplication({
       scope(session, NOTE_PROPOSAL_SCOPE);
       if (request.headers['x-tormie-user-id'] === undefined) fail(409, 'user_context_required', 'Specify the approved workspace for this note request.');
       const input = await data(request, 32 * 1024);
-      return json(response, 201, noteActions.propose(store.authenticate(supplied), origin, input, key(request)));
+      const requester = store.authenticate(supplied);
+      return json(response, 201, noteActions.propose(agentRoom.authority(requester, agentRoom.binding(requester)), origin, input, key(request)));
     }
     if (path === '/note-action-requests/by-key' && method === 'GET') {
       scope(session, NOTE_PROPOSAL_SCOPE);
@@ -1250,13 +1252,13 @@ function assembleApplication({
           kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,
           ...(messageOnly?{context_mode:'message_only'}:{}),
           sources:message.sources,reply_to_message_id:input.reply_to_message_id,reference_day:referenceDay,
-          note_create_review:signedIn && input.note_create_review===true && !calendarNoteSearch, agentroom_connector: !!agentRoomBinding,
+          note_create_review:signedIn && input.note_create_review===true && !calendarNoteSearch, agentroom_connector: agentRoomBinding?.conversation_id || null,
           note_research:input.note_research===true||!!calendarNoteSearch,note_research_scope:noteResearchScope,calendar_note_search:calendarNoteSearch,note_edit_target:input.note_edit_target,analyze_images:input.analyze_images===true,analyze_card_images:cardVision,allow_reaction:!researchSession&&!input.note_edit_target&&!terminalReadTools&&input.allow_reaction===true,
           tools_authorized:!messageOnly&&(terminalReadTools||signedIn&&request.headers['x-tormie-chat-tools']==='1'),terminal_read_tools:terminalReadTools,
           builtin_tools_only:researchSession||input.builtin_tools_only===true,note_research_session:researchSession,
           tool_session_hash:signedIn||terminalReadTools?session.hash:null,tool_origin:origin,include_onboarding:signedIn&&!noteResearchScope&&!researchSession,
-          include_space:!researchSession&&(signedIn||session.scopes.includes('space:read')),include_workspace:signedIn&&!noteResearchScope&&!researchSession,
-          history_space_authorized:signedIn||session.scopes.includes('space:read'),history_sources_authorized:canReadSources,space_sources_authorized:canReadSources
+          include_space:!agentRoomBinding&&!researchSession&&(signedIn||session.scopes.includes('space:read')),include_workspace:signedIn&&!noteResearchScope&&!researchSession,
+          history_space_authorized:!agentRoomBinding&&(signedIn||session.scopes.includes('space:read')),history_sources_authorized:canReadSources,space_sources_authorized:!agentRoomBinding&&canReadSources
         }):{id:null,status:'not_requested'};
         return {conversation:contexts.get(user,conversation.id),message,run,...(discussion_resolution?{discussion_resolution}:{})};
       });

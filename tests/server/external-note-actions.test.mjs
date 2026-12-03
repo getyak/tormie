@@ -6,10 +6,18 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { configuration } from '../../server/config.mjs';
 import { createApplication } from '../../server/http.mjs';
+import { grantSyntheticProcessing } from '../helpers/privacy.mjs';
+import { activeRunToolActor } from '../../server/run-tools.mjs';
 
 test('external note requests require separate grants and only an interactive review can commit one exact note version', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-note-actions-'));
-  const app = createApplication({ config: configuration({ TORMIE_DATA_DIR: directory }), startBackgroundWork: false });
+  const app = createApplication({
+    config: configuration({ TORMIE_DATA_DIR: directory, TORMIE_AI_PROVIDER: 'deepseek', DEEPSEEK_API_KEY: 'synthetic-provider-key',
+      DEEPSEEK_BASE_URL: 'https://provider.synthetic.invalid/v1' }),
+    fetchImpl: async () => new Response('data: {"choices":[{"delta":{"content":"Synthetic reply."}}]}\n\ndata: [DONE]\n\n',
+      { headers: { 'Content-Type': 'text/event-stream' } }),
+    startBackgroundWork: false,
+  });
   const server = createServer(app.handle);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
@@ -24,13 +32,14 @@ test('external note requests require separate grants and only an interactive rev
   const human = app.store.issueSession(owner).token;
   const foreign = app.store.issueSession(peer).token;
   const root = '/note-action-requests';
-  async function call(token, path, input, key, workspace = owner) {
+  async function call(token, path, input, key, workspace = owner, readTools = false) {
     const response = await fetch(base + '/api/v1' + path, {
       method: input === undefined ? 'GET' : 'POST',
       headers: {
         Authorization: 'Bearer ' + token, 'X-Tormie-User-ID': workspace,
         ...(input === undefined ? {} : { 'Content-Type': 'application/json' }),
         ...(key ? { 'Idempotency-Key': key } : {}),
+        ...(readTools ? { 'X-Tormie-Chat-Tools': 'read' } : {}),
       },
       ...(input === undefined ? {} : { body: JSON.stringify(input) }),
     });
@@ -44,6 +53,7 @@ test('external note requests require separate grants and only an interactive rev
   assert.equal(connector.status, 201);
   const dedicatedId = connector.data.conversation_id;
   assert.match(dedicatedId, /^[a-f0-9-]{36}$/u);
+  assert.deepEqual(connector.data.scopes, ['agentroom:connector']);
   const credential = connector.data.token;
   assert.equal((await call(credential, '/auth/session')).data.token.conversation_id, dedicatedId);
   assert.equal((await call(credential, '/messages')).status, 403);
@@ -108,6 +118,23 @@ test('external note requests require separate grants and only an interactive rev
   assert.equal((await call(human, pendingPath + '/decision', { decision: 'reject' })).status, 409);
   assert.equal(app.store.getCurrentRecord(owner, saved.record_id).text, 'Independent edit.');
   assert.equal(app.store.db.prepare('SELECT count(*) AS total FROM runs WHERE user_id=?').get(owner).total, 0);
+
+  grantSyntheticProcessing(app, owner);
+  const chat = await call(credential, '/agent/run', { conversation_id: dedicatedId, agent_id:'tormie',
+    text:'Search my notes for synthetic text', sources:[], note_research:true, builtin_tools_only:true, allow_reaction:false }, 'bound-chat', owner, true);
+  assert.equal(chat.status, 201);
+  const frozen = JSON.parse(app.store.db.prepare('SELECT input FROM runs WHERE id=?').get(chat.data.run.id).input);
+  assert.equal(frozen.agentroom_connector, dedicatedId);
+  assert.equal(frozen.history_space_authorized, false);
+  assert.equal(frozen.space_version, undefined);
+  assert.equal(frozen.space_sources_authorized, false);
+  assert.equal(frozen.terminal_read_tools, true);
+  assert.equal(activeRunToolActor(app.runs, owner, frozen), true);
+
+  app.store.db.prepare('DELETE FROM agentroom_credentials WHERE user_id=?').run(owner);
+  assert.equal(activeRunToolActor(app.runs, owner, frozen), false);
+  assert.equal((await call(credential, '/messages?conversation_id=' + dedicatedId)).status, 403);
+  assert.equal((await call(credential, '/records')).status, 403);
 
   const review = await fetch(base + '/api/v1' + proposal + '/review');
   assert.equal(review.status, 200);

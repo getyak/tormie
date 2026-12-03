@@ -1,7 +1,8 @@
 import { fail, sha } from './store.mjs';
 import { NOTE_PROPOSAL_SCOPE } from './external-note-actions.mjs';
 
-const scopes = ['agent:run', 'messages:read', 'messages:write', 'records:read', 'space:read', NOTE_PROPOSAL_SCOPE];
+export const AGENTROOM_SCOPE = 'agentroom:connector';
+const effectiveScopes = ['agent:run', 'messages:read', 'messages:write', 'records:read', 'space:read', NOTE_PROPOSAL_SCOPE];
 const createFields = new Set(['purpose', 'name', 'expires_in_days']);
 const messageFields = new Set(['conversation_id', 'agent_id', 'text', 'sources', 'note_research', 'builtin_tools_only', 'allow_reaction']);
 const noteRequest = /^\/note-action-requests\/(?:[a-f0-9-]{36}|by-key)$/u;
@@ -30,16 +31,22 @@ export class AgentRoomCredentials {
     }
     return this.store.transaction(() => {
       const conversation = this.agents.contexts.topic(user, 'tormie', { title: 'AgentRoom' });
-      const token = this.store.issueSession(user, { kind: 'api', name, days, scopes });
+      const token = this.store.issueSession(user, { kind: 'api', name, days, scopes: [AGENTROOM_SCOPE] });
       this.store.db.prepare('INSERT INTO agentroom_credentials VALUES(?,?,?)').run(sha(token.token), user, conversation.id);
       return { ...token, conversation_id: conversation.id };
     });
   }
 
   binding(session) {
-    if (session?.kind !== 'api') return null;
-    return this.store.db.prepare('SELECT conversation_id FROM agentroom_credentials WHERE session_hash=? AND user_id=?')
-      .get(session.hash, session.user_id) || null;
+    if (session?.kind !== 'api' || !session.scopes.includes(AGENTROOM_SCOPE)) return null;
+    const binding = this.store.db.prepare('SELECT conversation_id FROM agentroom_credentials WHERE session_hash=? AND user_id=?')
+      .get(session.hash, session.user_id);
+    if (!binding || session.scopes.length !== 1) denied();
+    return binding;
+  }
+
+  authority(session, binding) {
+    return binding ? { ...session, scopes: effectiveScopes } : session;
   }
 
   route(binding, request, path, url) {
@@ -64,4 +71,11 @@ export class AgentRoomCredentials {
   readRun(binding, row) {
     if (binding && row.conversation_id !== binding.conversation_id) denied();
   }
+}
+
+
+export function activeAgentRoomToolActor(store, user, hash, conversation) {
+  return !!store.db.prepare(`SELECT 1 FROM agentroom_credentials c JOIN sessions s ON s.hash=c.session_hash AND s.user_id=c.user_id
+    WHERE c.user_id=? AND c.session_hash=? AND c.conversation_id=? AND s.kind='api' AND s.scopes=? AND s.expires_at>?`)
+    .get(user, hash, conversation, JSON.stringify([AGENTROOM_SCOPE]), new Date().toISOString());
 }

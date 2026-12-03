@@ -6,7 +6,7 @@ const {workspace} = require('./helpers/workspace.cjs');
 async function setup(t, {lost = false, signedIn = true, legacy = false, device, deviceOnly = false, agentroom = false} = {}) {
   const fixture = await workspace(t, {count: 0, signedIn});
   const {context, page, user} = fixture;
-  const scopes = agentroom ? ['agent:run','messages:read','messages:write','records:read','space:read','notes:propose'] : ['knowledge:read'];
+  const scopes = agentroom ? ['agentroom:connector'] : ['knowledge:read'];
   const expiry = '2031-01-01T00:00:00Z';
   const id = '1'.repeat(24);
   const secret = 'tmk_' + 's'.repeat(43);

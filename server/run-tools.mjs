@@ -15,6 +15,7 @@ import {connectionManagementDefinitions,connectionManagementNames,connectionMana
 import { z } from 'zod';
 import { LIBRARY_CONNECTION_ID, libraryRecallInput, libraryToolDefinitions } from '../packages/knowledge/library-tools.mjs';
 import { RunWorkspaceTools, scheduledWorkspaceTool, workspaceTool } from './run-workspace-tools.mjs';
+import { activeAgentRoomToolActor } from './agentroom-credentials.mjs';
 
 const stamp = () => new Date().toISOString();
 const activeToolSession = (service, user, hash) => typeof hash === 'string' && !!service.store.db.prepare("SELECT 1 FROM sessions WHERE hash=? AND user_id=? AND kind='session' AND expires_at>?").get(hash, user, stamp());
@@ -22,6 +23,7 @@ export const terminalToolScopes=['records:read','messages:read','messages:write'
 export function activeRunToolActor(service,user,input){
   if(!input.terminal_read_tools)return activeToolSession(service,user,input.tool_session_hash);
   if(typeof input.tool_session_hash!=='string')return false;
+  if(input.agentroom_connector)return activeAgentRoomToolActor(service.store,user,input.tool_session_hash,input.agentroom_connector);
   const actor=service.store.db.prepare("SELECT scopes FROM sessions WHERE hash=? AND user_id=? AND kind='api' AND expires_at>?").get(input.tool_session_hash,user,stamp());
   const scopes=actor?JSON.parse(actor.scopes):[];
   return terminalToolScopes.every(scope=>scopes.includes(scope));

@@ -56,12 +56,14 @@ async function start() {
 
   const [auth, { capabilities }] = await Promise.all([api('/auth/session'), api('/config')]);
   const scopes = auth.token?.scopes ?? [];
-  if (auth.user?.id !== settings.user_id || !['agent:run', 'messages:read', 'messages:write', 'records:read', 'space:read'].every(scope => scopes.includes(scope))) {
+  const scopedConnector = scopes.length === 1 && scopes[0] === 'agentroom:connector';
+  const manualReadScopes = ['agent:run', 'messages:read', 'messages:write', 'records:read', 'space:read'];
+  if (auth.user?.id !== settings.user_id || (!scopedConnector && !manualReadScopes.every(scope => scopes.includes(scope)))) {
     throw new Error('The Tormie token does not match the intended account and read capabilities.');
   }
 
   const boundConversation = auth.token?.conversation_id;
-  const conversationId = boundConversation || settings.conversation_id;
+  const conversationId = scopedConnector ? boundConversation : settings.conversation_id;
   if (!uuid.test(conversationId) || (boundConversation && settings.conversation_id && settings.conversation_id !== boundConversation)) {
     throw new Error('The credential and settings must name the same Tormie conversation.');
   }
@@ -76,7 +78,7 @@ async function start() {
     }
     const handler = createTormieA2A({
       origin, appOrigin, reviewOrigin: appOrigin, localToken: settings.connector_token, conversationId,
-      canPropose: capabilities?.external_note_actions === true && scopes.includes('notes:propose'),
+      canPropose: capabilities?.external_note_actions === true && (scopedConnector || scopes.includes('notes:propose')),
       api, database,
       profile: async () => {
         if (boundConversation) {
