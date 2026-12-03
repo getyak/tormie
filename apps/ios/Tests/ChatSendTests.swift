@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 import ImageIO
 
@@ -7,6 +8,45 @@ extension WorkspaceDisk {
   ready.yield(); release.wait()
  }
 }
+// The deployed queue model before message-only support. Its synthesized
+// Codable implementation discards fields added to a newer queued message.
+private struct LegacyQueuedMessage: Codable {
+ var id: UUID
+ var text: String
+ var sources: [SourceReference]
+ var requestAI: Bool
+ var createdAt: String
+ var attachments: [ChatMediaDraft]?
+ var wireBody: Data?
+ var analyzeImages: Bool?
+ var notBefore: Date?
+ var agentID: String?
+ var conversationID: String?
+ var feedbackReplyID: String?
+ var noteResearch: Bool?
+ var referenceDay: ChatReferenceDay?
+}
+
+private func rewriteLegacyQueues(_ file: URL, client: ServiceClient, checkpointEmptySend: Bool) throws {
+ var snapshot = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
+ for lane in ["pendingMessages", "messageDrafts"] {
+  guard let rows = snapshot[lane] else { continue }
+  var old = try JSONDecoder().decode([LegacyQueuedMessage].self, from: JSONSerialization.data(withJSONObject: rows))
+  if checkpointEmptySend && lane == "pendingMessages" {
+   for index in old.indices {
+    let message = old[index]
+    old[index].requestAI = false
+    old[index].wireBody = try client.messageBody(text: message.text, sources: message.sources, requestAI: false,
+      id: message.id, agentID: message.agentID, conversationID: message.conversationID)
+    old[index].agentID = nil
+    old[index].conversationID = nil
+   }
+  }
+  snapshot[lane] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(old))
+ }
+ try JSONSerialization.data(withJSONObject: snapshot).write(to: file, options: .atomic)
+}
+
 @main @MainActor struct ChatSendTests {
  static func main() async throws {
   var checks=0
@@ -23,7 +63,8 @@ extension WorkspaceDisk {
   let user=ServiceUser(id:UUID(uuidString:"12345678-1234-4234-8234-123456789012")!,email:"synthetic@example.test")
   let owner=try WorkspaceIdentity(baseURL:url,userID:user.id)
   let files=ChatMediaStore(root:root.appendingPathComponent("files"))
-  let disk=WorkspaceDisk(cache:WorkspaceCache(root:root.appendingPathComponent("cache")))
+  let cache=WorkspaceCache(root:root.appendingPathComponent("cache"))
+  let disk=WorkspaceDisk(cache:cache)
   let store=WorkspaceStore(cache:disk,chatFiles:files);store.serverAddress=url.absoluteString
   store.session=ServiceSession(user:user,accessToken:"synthetic-session");store.state=CachedWorkspace(identity:owner)
   store.config=ServiceConfig(auth:.init(mode:"server",providers:[:]),capabilities:.init(ai:false,voice:false,sync:true,vision:true,chatMedia:true))
@@ -93,6 +134,173 @@ extension WorkspaceDisk {
   await store.flush()
   check(store.pendingMessages.isEmpty && store.messages.filter { $0.text == question }.count == 1,
     "Question retry acknowledges one message without duplication")
+
+  store.config?.capabilities.messageOnlyChat = true
+  store.config?.capabilities.continuousChat = true
+  let privateWords = "Synthetic standalone message 中文"
+  check(!store.canSendMessageOnly, "The one-message action is unavailable while an original is attached")
+  await store.sendMessage(messageOnly: true)
+  check(store.pendingMessages.isEmpty && store.chatMedia.first?.id == media.id && store.messageDraft == "New words typed while saving",
+    "An incompatible one-message action retains the entire draft")
+  store.removeChatMedia(media.id)
+  store.messageDraft = ChatReplyText.quoting(id: queued.id.uuidString, text: "Synthetic quoted note", draft: privateWords)
+  check(!store.canSendMessageOnly, "The one-message action cannot send the body of a quoted reply")
+  store.messageDraft = privateWords
+  store.config?.capabilities.messageOnlyChat = nil
+  check(!store.canSendMessageOnly, "A service without the capability does not offer one-message sending")
+  store.config?.capabilities.messageOnlyChat = true
+  check(store.canSendMessageOnly, "The shared hosted Tormie composer offers one-message sending for text")
+  store.syncing = true
+  await store.sendMessage(messageOnly: true)
+  let privateItem = store.pendingMessages.first!
+  check(privateItem.text.isEmpty && privateItem.wireBody == nil && privateItem.displayText == privateWords,
+    "The older queue schema sees only an empty message while the new bubble retains the exact words")
+  let legacyCacheFile = cache.root.appendingPathComponent(owner.storageKey + ".json")
+  let legacyClient = try ServiceClient(baseURL: url, token: "synthetic-session")
+  check(!(try String(contentsOf: legacyCacheFile, encoding: .utf8)).contains(privateWords), "The legacy-readable workspace contains no isolated draft words")
+  try rewriteLegacyQueues(legacyCacheFile, client: legacyClient, checkpointEmptySend: true)
+  let reopened = try await WorkspaceDisk(cache: cache).load(identity: owner)
+  check(reopened?.pendingMessages == [privateItem], "The exact protected turn survives an older Swift queue rewrite and empty wire checkpoint")
+  store.state = reopened
+  let ordinary = "Synthetic ordinary follow-up"
+  store.messageDraft = ordinary
+  await store.sendMessage()
+  check(store.pendingMessages.last?.text == ordinary && store.pendingMessages.last?.messageOnlyText == nil,
+    "The next ordinary Send does not inherit the one-message choice")
+  store.syncing = false
+  await store.flush()
+  check(store.unsentMessageDrafts == [privateItem] && store.pendingMessages.first?.text == ordinary
+    && store.pendingMessages.first?.wireBody != nil,
+    "A first definitive rejection retains the isolated recovery draft and advances the next queued send")
+  await store.flush()
+  check(store.pendingMessages.isEmpty && store.messages.filter { $0.text == ordinary }.count == 1,
+    "Ordinary delivery completes without mixing the rejected isolated words")
+  try rewriteLegacyQueues(legacyCacheFile, client: legacyClient, checkpointEmptySend: false)
+  let recovered = try await WorkspaceDisk(cache: cache).load(identity: owner)
+  check(recovered?.messageDrafts == [privateItem], "The isolated recovery draft survives the older schema's rewrite")
+  store.state = recovered
+  store.syncing = true
+  check(await store.resendMessage(privateItem, text: privateWords), "Explicit recovery retains the original dedicated request")
+  // Drive retries on a fresh store. The old store's automatic flush remains
+  // held, so receipt fixtures do not depend on a Swift task scheduling race.
+  let retryDisk = WorkspaceDisk(cache: cache)
+  let retryStore = WorkspaceStore(cache: retryDisk, chatFiles: files)
+  retryStore.serverAddress = url.absoluteString; retryStore.session = store.session
+  retryStore.config = store.config; retryStore.processingPrivacy = store.processingPrivacy
+  retryStore.state = try await retryDisk.load(identity: owner)
+  await retryStore.flush()
+  check(retryStore.pendingMessages.first?.messageOnlyDeliveryAttempted == true && retryStore.pendingMessages.first?.wireBody == nil,
+    "A lost receipt freezes the dedicated attempt without writing the words to a legacy wire body")
+  await retryStore.flush()
+  check(retryStore.pendingMessages.first?.id == privateItem.id && retryStore.unsentMessageDrafts.isEmpty,
+    "A 404 after an ambiguous send waits for the canonical receipt")
+  await retryStore.flush()
+  check(retryStore.pendingMessages.first?.id == privateItem.id && !retryStore.messages.contains(where: { $0.text == privateWords }),
+    "A reply without the isolated-run discriminator cannot acknowledge the protected outbox item")
+  await retryStore.flush()
+  check(retryStore.pendingMessages.isEmpty && retryStore.messages.filter { $0.text == privateWords }.count == 1,
+    "The dedicated retry reconciles the same admitted message")
+  let finalCountsData = try await URLSession.shared.data(from: url.appendingPathComponent("qa-counts")).0
+  let finalCounts = try JSONSerialization.jsonObject(with: finalCountsData) as! [String: Int]
+  check(finalCounts["message_only_attempts"] == 5 && finalCounts["message_only_messages"] == 1
+    && finalCounts["message_attempts"] == 6, "No dedicated attempt reaches the ordinary chat route")
+  let sidecar = cache.root.appendingPathComponent("chat-drafts").appendingPathComponent(owner.storageKey).appendingPathComponent("message-only.json")
+  check(!FileManager.default.fileExists(atPath: sidecar.path), "Acknowledging the protected queue entry removes its companion copy")
+  try await testScopedDraftHandoff(root: root.appendingPathComponent("scoped-handoff"), url: url,
+    user: user, owner: owner, privacy: store.processingPrivacy, check: check)
   print("\(checks) chat send checks, 0 failures")
+ }
+
+ private static func testScopedDraftHandoff(root: URL, url: URL, user: ServiceUser, owner: WorkspaceIdentity,
+   privacy: ProcessingPrivacy?, check: (Bool, String) -> Void) async throws {
+  func waitFor(_ condition: () -> Bool) async -> Bool {
+   for _ in 0..<300 {
+    if condition() { return true }
+    try? await Task.sleep(for: .milliseconds(10))
+   }
+   return false
+  }
+  let conversationID = UUID().uuidString.lowercased()
+  let draftID = "conversation:" + conversationID
+  let cache = WorkspaceCache(root: root)
+  let disk = WorkspaceDisk(cache: cache)
+  let files = ChatMediaStore(root: disk.chatDraftRoot)
+  let store = WorkspaceStore(cache: disk, chatFiles: files)
+  store.serverAddress = url.absoluteString
+  store.session = ServiceSession(user: user, accessToken: "synthetic-session")
+  store.processingPrivacy = privacy
+  store.config = ServiceConfig(auth: .init(mode: "server", providers: [:]),
+    capabilities: .init(ai: true, voice: false, sync: true, sharedAgentConversation: true, continuousChat: true, messageOnlyChat: true))
+  let initial = CachedWorkspace(identity: owner, primaryConversationID: conversationID, sharedConversationID: conversationID)
+  try cache.save(initial)
+  let interruptedWords = "Synthetic scoped words before queue promotion"
+  let oldDraft = ChatDraftSnapshot(owner: owner, text: interruptedWords, agentID: draftID)
+  try await files.save(oldDraft, revision: 0)
+  try await files.save(ChatDraftSnapshot(owner: owner, text: interruptedWords, agentID: "tormie"), revision: 0)
+  var staged = initial
+  staged.messageDrafts = [QueuedMessage(text: "", sources: [], requestAI: true, createdAt: "2026-12-03T00:00:00Z",
+    agentID: "tormie", conversationID: conversationID, messageOnlyText: interruptedWords,
+    messageOnlyComposerDigest: Data(SHA256.hash(data: Data(interruptedWords.utf8))), messageOnlyPreparingAdmission: true)]
+  let workspaceURL = root.appendingPathComponent(owner.storageKey + ".json")
+  let beforeInterruption = root.appendingPathComponent("workspace-before-interruption.json")
+  try FileManager.default.moveItem(at: workspaceURL, to: beforeInterruption)
+  try FileManager.default.createDirectory(at: workspaceURL, withIntermediateDirectories: false)
+  do {
+    try cache.save(staged)
+    check(false, "The simulated crash prevents the workspace placeholder write")
+  } catch { /* The protected companion remains after the workspace write fails. */ }
+  try FileManager.default.removeItem(at: workspaceURL)
+  try FileManager.default.moveItem(at: beforeInterruption, to: workspaceURL)
+  store.state = try await disk.load(identity: owner)
+  check(store.pendingMessages.isEmpty && store.unsentMessageDrafts.first?.displayText == interruptedWords,
+    "Interruption before a blank queue marker yields recovery with zero automatic sends")
+  await store.restoreChatDraft(replacingPlaceholder: true)
+  let scrubbed = try await files.load(owner: owner, agentID: draftID)
+  let fallback = try await files.load(owner: owner, agentID: "tormie")
+  check(store.messageDraft.isEmpty && scrubbed?.text.isEmpty == true && fallback?.text.isEmpty == true,
+    "Recovery suppresses exact protected text and retires Main plus its legacy Tormie fallback")
+
+  let selected = "Synthetic scoped send cafe\u{301}"
+  let newer = "Synthetic scoped send café"
+  store.messageDraft = selected
+  store.syncing = true
+  let ready = AsyncStream<Void>.makeStream(), release = DispatchSemaphore(value: 0)
+  let hold = Task.detached { await disk.blockChatSave(ready: ready.continuation, release: release) }
+  var iterator = ready.stream.makeAsyncIterator(); _ = await iterator.next()
+  let sending = Task { await store.sendMessage(undoWindow: 120, messageOnly: true) }
+  check(await waitFor { store.unsentMessageDrafts.contains { $0.displayText.utf8.elementsEqual(selected.utf8) } },
+    "The protected draft reaches the blocked persistence checkpoint")
+  check(store.pendingMessages.isEmpty, "The scoped request is still editable-only while preparing durable admission")
+  store.messageDraft = newer
+  store.scheduleChatDraftSave()
+  release.signal(); await hold.value; await sending.value
+  let newerSaved = try await files.load(owner: owner, agentID: draftID)?.text
+  let sent = store.pendingMessages.first!
+  check(newerSaved?.utf8.elementsEqual(newer.utf8) == true && store.messageDraft.utf8.elementsEqual(newer.utf8),
+    "Byte-distinct edits survive the writer fence and are saved before restricted admission")
+  let undo = await store.undoMessage(sent.id)
+  check(undo?.displayText.utf8.elementsEqual(selected.utf8) == true && store.pendingMessages.isEmpty,
+    "Undo retains the selected original in Recovery rather than the ordinary composer")
+
+  let outgoing = "Synthetic protected account switch"
+  store.messageDraft = outgoing
+  let oldGeneration = store.writingSessionID
+  let nextUser = ServiceUser(id: UUID(), email: "second-synthetic@example.test")
+  let nextOwner = try WorkspaceIdentity(baseURL: url, userID: nextUser.id)
+  try await files.save(ChatDraftSnapshot(owner: nextOwner, text: "Synthetic other owner's untouched draft", agentID: "tormie"), revision: 0)
+  let stageReady = AsyncStream<Void>.makeStream(), stageRelease = DispatchSemaphore(value: 0)
+  let stageHold = Task.detached { await disk.blockChatSave(ready: stageReady.continuation, release: stageRelease) }
+  var stageIterator = stageReady.stream.makeAsyncIterator(); _ = await stageIterator.next()
+  let outgoingSend = Task { await store.sendMessage(messageOnly: true) }
+  check(await waitFor { store.unsentMessageDrafts.contains { $0.displayText == outgoing } },
+    "The outgoing account has a protected draft to checkpoint")
+  let activation = Task { try await store.activate(ServiceSession(user: nextUser, accessToken: "second-synthetic")) }
+  check(await waitFor { store.writingSessionID != oldGeneration }, "Account switching retires the old activation before disk resumes")
+  stageRelease.signal(); await stageHold.value; await outgoingSend.value; try await activation.value
+  let oldState = try await disk.load(identity: owner)
+  check(oldState?.pendingMessages.isEmpty == true && oldState?.messageDrafts?.contains { $0.displayText == outgoing } == true
+    && store.identity == nextOwner && store.messageDraft == "Synthetic other owner's untouched draft",
+    "A retired account cannot promote an interrupted send or change the incoming account's composer")
+  store.pause()
  }
 }

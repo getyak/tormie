@@ -12,7 +12,7 @@ struct LiveMessageComposer: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var source: SourcePresentation?
-  private enum AttachmentDestination { case photos, files, text, voice }
+  private enum AttachmentDestination { case photos, files, text, voice, messageOnly(String) }
   @State private var attachmentDestination: AttachmentDestination?
   @State private var attachments = false
   @State private var pickerConversationKey: String?
@@ -33,6 +33,7 @@ struct LiveMessageComposer: View {
   @FocusState private var focused: Bool
   @State private var inputVoiceHeld = false
   private var canAttach: Bool { store.canAttachChatMedia }
+  private var canSendMessageOnly: Bool { isActive && !busy && !chatVoice.active && store.canSendMessageOnly }
   private var conversationBusy: Bool { importing || chatVoice.active || chatVoice.finishing || attachments || photos || files || voice || editor || emoji != nil || source != nil }
   private var busy: Bool { importing || store.preparingChatMedia || store.savingMessage || chatVoice.finishing }
   private var primary: ChatComposerPrimary {
@@ -164,15 +165,33 @@ struct LiveMessageComposer: View {
   private func dismissAttachmentPanel() {
     let destination = attachmentDestination; attachmentDestination = nil
     guard pickerOwner == store.identity, pickerConversationKey == store.conversationPresentationKey else { return }
-    switch destination { case .photos: photos = true; case .files: files = true; case .text: focused = true; case .voice: voice = true; case nil: break }
+    switch destination {
+    case .photos: photos = true
+    case .files: files = true
+    case .text: focused = true
+    case .voice: voice = true
+    case .messageOnly(let text):
+      let owner = pickerOwner, context = pickerConversationKey
+      Task {
+        guard owner == store.identity, context == store.conversationPresentationKey,
+          canSendMessageOnly, store.messageDraft.utf8.elementsEqual(text.utf8) else { return }
+        await store.sendMessage(messageOnly: true)
+      }
+    case nil: break
+    }
   }
   private var attachmentPanel: some View {
-    NativeAttachmentPanel(title: "Add to message", textTitle: "Message", disabled: busy || store.chatMedia.count >= ChatMediaStore.maximumItems,
+    NativeAttachmentPanel(title: canSendMessageOnly ? "Message actions" : "Add to message", textTitle: "Message",
+      disabled: busy || store.chatMedia.count >= ChatMediaStore.maximumItems,
       photos: { attachmentDestination = .photos; attachments = false },
       files: { attachmentDestination = .files; attachments = false },
       text: { attachmentDestination = .text; attachments = false },
-      selectRecent: stageRecentImage, onPreparing: { importing = $0 }, requestsPhotoAccessOnOpen: true,
-      voice: { attachmentDestination = .voice; attachments = false })
+      selectRecent: stageRecentImage, onPreparing: { importing = $0 }, requestsPhotoAccessOnOpen: !canSendMessageOnly,
+      voice: canAttach ? { attachmentDestination = .voice; attachments = false } : nil,
+      showsAttachments: canAttach, sendMessageOnly: canSendMessageOnly ? {
+        attachmentDestination = .messageOnly(store.messageDraft)
+        attachments = false
+      } : nil)
   }
   private func stageRecentImage(_ url: URL, _ mime: String) async {
     let owner = pickerOwner, context = pickerConversationKey
@@ -321,7 +340,7 @@ struct LiveMessageComposer: View {
     focused = true
   }
   @ViewBuilder private var attachmentMenu: some View {
-    if canAttach {
+    if canAttach || canSendMessageOnly {
       Button {
         if !attachments { stopForPresentation() }
         focused = false
@@ -330,7 +349,8 @@ struct LiveMessageComposer: View {
         attachments.toggle()
       } label: { icon(attachments ? "xmark" : "plus", size: 44) }
         .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active)
-        .accessibilityLabel(attachments ? "Close attachments" : "Attach an original")
+        .accessibilityLabel(attachments ? "Close message actions" : (canAttach ? "Attach an original" : "Message actions"))
+        .accessibilityHint(canSendMessageOnly ? "Includes Send without Notes." : "")
         .accessibilityIdentifier("chat-attach")
     }
   }
