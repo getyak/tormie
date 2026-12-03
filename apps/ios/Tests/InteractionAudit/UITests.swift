@@ -3986,9 +3986,8 @@ import XCTest
     func openShare() {
       let menu = app.buttons["record-more-" + id]
       XCTAssertTrue(menu.waitForExistence(timeout: 12))
-      menu.tap()
       let share = app.buttons["record-focus-share"]
-      XCTAssertTrue(share.waitForExistence(timeout: 5))
+      tapAndWait(menu, for: share)
       share.tap()
       XCTAssertTrue(app.navigationBars["Share"].waitForExistence(timeout: 5))
     }
