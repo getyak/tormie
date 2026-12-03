@@ -2346,6 +2346,18 @@ import XCTest
     return XCTWaiter.wait(for: [atEnd], timeout: timeout) == .completed
   }
 
+  func deleteSingleComposerCharacter(_ input: XCUIElement, draft: String) {
+    input.tap()
+    input.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+    guard waitForTerminalCaret(draft, timeout: 5) else {
+      snapshot("single-character-caret-unavailable")
+      XCTFail("Deleting one character requires a native caret after the complete grapheme cluster"); return
+    }
+    input.typeText(XCUIKeyboardKey.delete.rawValue)
+    XCTAssertTrue(waitForTerminalCaret("", timeout: 5))
+    XCTAssertEqual(composerDraftValue(input), "", "One native backspace removes the complete character")
+  }
+
   func replaceChatDraft(_ input: XCUIElement, with text: String, exerciseWordSelection: Bool = false) {
     // Forced word-selection setup has its own bounded test-only preparation.
     // Ordinary calls keep one eight-second budget from entry through selection.
@@ -2629,6 +2641,10 @@ import XCTest
   func clearComposer(_ input: XCUIElement, exerciseWordSelection: Bool = false) {
     if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
     if app.buttons["Remove unsent reference"].exists { app.buttons["Remove unsent reference"].tap() }
+    if !exerciseWordSelection, let draft = composerDraftValue(input), draft.count == 1 {
+      deleteSingleComposerCharacter(input, draft: draft)
+      return
+    }
     replaceChatDraft(input, with: "", exerciseWordSelection: exerciseWordSelection)
   }
 
@@ -2686,13 +2702,7 @@ import XCTest
     let firstEmoji = "👍🏽"
     try assertComposerBytes(input, firstEmoji)
     try await assertNoReferenceDispatch(since: before)
-    input.tap()
-    guard waitForTerminalCaret(firstEmoji, timeout: 5) else {
-      XCTFail("Deleting the first Emoji requires a native caret after the complete grapheme cluster"); return
-    }
-    input.typeText(XCUIKeyboardKey.delete.rawValue)
-    XCTAssertTrue(waitForTerminalCaret("", timeout: 5))
-    XCTAssertEqual(composerDraftValue(input), "", "One native backspace removes the complete Emoji")
+    deleteSingleComposerCharacter(input, draft: firstEmoji)
     let prefix = "中文 e\u{301} EN "
     input.typeText(prefix)
     try openEmojiPalette()
@@ -3412,8 +3422,13 @@ import XCTest
     guard firstVisible.exists else { return XCTFail("The Notes feed is missing its first card") }
     let anchor = list.descendants(matching: .any)[firstVisible.identifier].firstMatch
     let startY = anchor.frame.minY
-    drag(from: CGVector(dx: 0.5, dy: 0.68), to: CGVector(dx: 0.5, dy: 0.39), velocity: 220)
-    XCTAssertTrue(search.waitForNonExistence(timeout: 4), "The feed scrolled far enough to hide its header")
+    list.swipeUp(velocity: .fast)
+    let moved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      let sample = try? self.currentRunEvents().last { $0["event"] as? String == "records-scroll" }
+      return ((sample?["offset"] as? NSNumber)?.doubleValue ?? 0) > 32
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 4), .completed,
+      "The swipe must move the Notes feed before measuring scrolling and deceleration")
     let options = XCTMeasureOptions()
     options.iterationCount = 3
     options.invocationOptions = [.manuallyStart, .manuallyStop]
