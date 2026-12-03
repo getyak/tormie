@@ -524,24 +524,40 @@ import XCTest
     _ = point.screenPoint
     point.press(forDuration: 0.9)
   }
+  func expandRecord(_ expand: XCUIElement) {
+    let frame = expand.frame
+    let count = try? currentRunEvents().filter { $0["event"] as? String == "touch" }.count
+    expand.tap()
+    // A cancelled synthetic touch never invoked the control.
+    if expand.label == "Show More", let count,
+       let touches = try? currentRunEvents().filter({ $0["event"] as? String == "touch" }),
+       touches.count == count + 2,
+       touches[count]["phase"] as? Int == UITouch.Phase.began.rawValue,
+       touches[count + 1]["phase"] as? Int == UITouch.Phase.cancelled.rawValue,
+       let x = touches[count]["x"] as? NSNumber, let y = touches[count]["y"] as? NSNumber,
+       frame.contains(CGPoint(x: x.doubleValue, y: y.doubleValue)), expand.isHittable {
+      expand.tap()
+    }
+    waitLabel(expand, "Collapse")
+  }
+  func collapseRecord(_ expand: XCUIElement, in list: XCUIElement) {
+    expand.tap()
+    // A long row can collapse above the current viewport. Scroll back to
+    // the same card before checking its collapsed control.
+    for _ in 0..<4 where !expand.isHittable {
+      list.swipeDown(velocity: .fast)
+    }
+    waitLabel(expand, "Show More")
+    XCTAssertTrue(expand.isHittable)
+  }
   func test01TapAndDoubleTap() {
     launch(); snapshot("baseline-records")
     let expand = app.buttons["record-expand-" + firstID]
     XCTAssertTrue(expand.exists)
     let list = app.descendants(matching: .any)["workspace-records"].firstMatch
-    func collapseAndReturnToFirstCard() {
-      expand.tap()
-      // XCTest may scroll to the bottom of the long row to tap Collapse.
-      // Once the row shrinks, scroll it back into the realized viewport.
-      for _ in 0..<4 where !expand.isHittable {
-        list.swipeDown(velocity: .fast)
-      }
-      waitLabel(expand, "Show More")
-      XCTAssertTrue(expand.isHittable)
-    }
     for _ in 0..<3 {
       expand.tap(); waitLabel(expand, "Collapse")
-      collapseAndReturnToFirstCard()
+      collapseRecord(expand, in: list)
     }
     holdFirstCard(x: 0.3, y: 0.35)
     XCTAssertTrue(app.buttons["record-focus-close"].waitForExistence(timeout: 5))
@@ -557,7 +573,7 @@ import XCTest
     app.buttons["record-focus-close"].tap()
     firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).tap()
     waitLabel(expand, "Collapse")
-    collapseAndReturnToFirstCard()
+    collapseRecord(expand, in: list)
     firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).doubleTap()
     XCTAssertTrue(app.navigationBars["Edit record"].waitForExistence(timeout: 8))
     snapshot("baseline-editor")
@@ -604,17 +620,11 @@ import XCTest
     XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 30)); conversation()
     XCTAssertTrue((input.value as? String ?? "").contains("SYNTHETIC GET-366"))
   }
-  func test04UnicodeExpansionAndLargeText() throws {
+  func test04UnicodeExpansionAndLargeText() {
     launch(large: true)
     let expand = app.buttons["record-expand-" + firstID]
     XCTAssertTrue(expand.isHittable)
-    expand.tap()
-    // A cancelled synthetic touch never invoked the control.
-    if expand.label == "Show More",
-       try currentRunEvents().last(where: { $0["event"] as? String == "touch" })?["phase"] as? Int == UITouch.Phase.cancelled.rawValue {
-      expand.tap()
-    }
-    waitLabel(expand, "Collapse")
+    expandRecord(expand)
     snapshot("baseline-large-expanded")
     app.swipeUp(velocity: .slow); app.swipeDown(velocity: .slow)
     XCTAssertFalse(app.navigationBars["Edit record"].exists)
@@ -2354,7 +2364,10 @@ import XCTest
     }
 
     guard input.exists && input.isHittable else { fail("The draft field is unavailable"); return }
-    input.tap()
+    let nativeInput = app.staticTexts["chat-input-state"]
+    if !nativeInput.exists || !nativeInput.label.hasPrefix("marked=false;focused=true;exact=true;") {
+      input.tap()
+    }
     var originalDraft: String?
     guard waitUntil(until: setupDeadline, { originalDraft = body(); return originalDraft != nil }),
       let original = originalDraft else { fail("The original draft cannot be read"); return }
@@ -2399,11 +2412,15 @@ import XCTest
         ? ProcessInfo.processInfo.systemUptime + 8 : setupDeadline
       replacementDeadline = selectionDeadline
 
-      guard waitUntil(until: selectionDeadline, { self.visibleMenuAction("Select All") != nil || editableMenu() }) else {
+      var selectAll: XCUIElement?
+      func findSelectAll() -> Bool {
+        selectAll = visibleMenuAction("Select All")
+        return selectAll != nil
+      }
+      guard waitUntil(until: selectionDeadline, { findSelectAll() || editableMenu() }) else {
         fail("No editable native selection menu appeared before the core deadline"); return
       }
-      guard unchanged() else { fail("The native selection menu changed the original draft bytes"); return }
-      if visibleMenuAction("Select All") == nil {
+      if selectAll == nil {
         guard unchanged() else { fail("The draft bytes changed before caret recovery"); return }
         guard editableMenu() else { fail("Caret recovery requires native Cut and Copy"); return }
         guard ProcessInfo.processInfo.systemUptime < selectionDeadline else {
@@ -2433,14 +2450,12 @@ import XCTest
           fail("The core deadline expired after the caret tap"); return
         }
         caret.press(forDuration: 1.0)
-      }
-      guard waitUntil(until: selectionDeadline, { self.visibleMenuAction("Select All") != nil }) else {
-        fail("Native Select All was unavailable before the core deadline"); return
+        guard waitUntil(until: selectionDeadline, findSelectAll) else {
+          fail("Native Select All was unavailable before the core deadline"); return
+        }
       }
       guard unchanged() else { fail("The draft bytes changed before Select All"); return }
-      guard let selectAll = visibleMenuAction("Select All") else {
-        fail("Native Select All disappeared before its tap"); return
-      }
+      guard let selectAll else { fail("Native Select All was unavailable before its tap"); return }
       guard ProcessInfo.processInfo.systemUptime < selectionDeadline else {
         fail("The core deadline expired before the Select All tap"); return
       }
@@ -3315,15 +3330,17 @@ import XCTest
     XCTAssertGreaterThanOrEqual(gap, -1)
     XCTAssertLessThan(gap, 24)
     snapshot("memo-collapsed")
-    expand.tap(); waitLabel(expand, "Collapse")
+    expandRecord(expand)
     snapshot("memo-expanded")
     assertCaptureDock()
-    list.swipeUp(velocity: .slow)
+    let beforeScroll = expand.frame.minY
+    drag(from: CGVector(dx: 0.5, dy: 0.65), to: CGVector(dx: 0.5, dy: 0.46), velocity: 220)
     XCTAssertTrue(expand.isHittable)
+    XCTAssertLessThan(expand.frame.minY, beforeScroll - 20, "The reading controls move with the feed")
     XCTAssertLessThanOrEqual(expand.frame.maxY, actions[0].frame.minY + 1)
     assertCaptureDock()
     snapshot("memo-end")
-    expand.tap(); waitLabel(expand, "Show More")
+    collapseRecord(expand, in: list)
     app.terminate()
 
     launch(dark: true, accessibility: true, requireFirstFixture: false, resetCaptureShortcuts: true)
@@ -3417,7 +3434,7 @@ import XCTest
         XCTFail("The \(sample.language) note should be available to expand")
         return
       }
-      expand.tap(); waitLabel(expand, "Collapse")
+      expandRecord(expand)
       snapshot("reading-notes-" + sample.language)
       conversation()
       let heading = app.staticTexts[sample.title]
