@@ -419,6 +419,16 @@ struct CachedWorkspace: Codable, Sendable {
   var syncCursor = "0"
 }
 struct WorkspaceCache: Sendable {
+  private struct MessageOnlyOutbox: Codable {
+    struct Intent: Codable, Equatable {
+      var text: String
+      var conversationID: String?
+      var acceptWhileReplying: Bool?
+      var attempted: Bool?
+    }
+    let owner: WorkspaceIdentity
+    let intents: [UUID: Intent]
+  }
   var root: URL
   init(
     root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
@@ -427,23 +437,92 @@ struct WorkspaceCache: Sendable {
   func load(identity: WorkspaceIdentity) throws -> CachedWorkspace? {
     let url = root.appendingPathComponent(identity.storageKey + ".json")
     guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-    let value = try JSONDecoder().decode(CachedWorkspace.self, from: Data(contentsOf: url))
+    var value = try JSONDecoder().decode(CachedWorkspace.self, from: Data(contentsOf: url))
     guard value.identity == identity else { throw WorkspaceError.storage }
+    let intents = try messageOnlyIntents(identity)
+    if !intents.isEmpty {
+      func restore(_ message: QueuedMessage) -> QueuedMessage {
+        guard let intent = intents[message.id] else { return message }
+        var restored = message
+        restored.messageOnlyText = intent.text
+        restored.messageOnlyAcceptWhileReplying = intent.acceptWhileReplying
+        restored.messageOnlyDeliveryAttempted = intent.attempted
+        if message.text.isEmpty {
+          // An older binary may have checkpointed its rejected, empty send.
+          restored.wireBody = nil
+          restored.requestAI = true
+          restored.agentID = "tormie"
+          restored.conversationID = intent.conversationID ?? message.conversationID
+        }
+        return restored
+      }
+      value.pendingMessages = value.pendingMessages.map(restore)
+      value.messageDrafts = value.messageDrafts?.map(restore)
+    }
     return value
   }
   func save(_ value: CachedWorkspace) throws {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    let url = root.appendingPathComponent(value.identity.storageKey + ".json")
-    try JSONEncoder().encode(value).write(to: url, options: .atomic)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    var folder = root
+    try folder.setResourceValues(values)
+
+    let owner = value.identity
+    var intents: [UUID: MessageOnlyOutbox.Intent] = [:]
+    for item in value.pendingMessages + (value.messageDrafts ?? []) {
+      if let text = item.messageOnlyText {
+        intents[item.id] = .init(text: text, conversationID: item.conversationID, acceptWhileReplying: item.messageOnlyAcceptWhileReplying,
+          attempted: item.messageOnlyDeliveryAttempted)
+      }
+    }
+    let previous = try messageOnlyIntents(owner)
+    // Protect new or edited text before publishing its placeholder. Keep any
+    // retired intent until the workspace confirms its corresponding removal.
+    let staged = previous.merging(intents, uniquingKeysWith: { _, current in current })
+    if staged != previous { try saveMessageOnlyIntents(staged, owner: owner) }
+    var legacy = value
+    if !intents.isEmpty {
+      func placeholder(_ message: QueuedMessage) -> QueuedMessage {
+        guard message.messageOnlyText != nil else { return message }
+        var placeholder = message
+        placeholder.text = ""; placeholder.wireBody = nil; placeholder.messageOnlyText = nil
+        placeholder.messageOnlyAcceptWhileReplying = nil; placeholder.messageOnlyDeliveryAttempted = nil
+        return placeholder
+      }
+      legacy.pendingMessages = value.pendingMessages.map(placeholder)
+      legacy.messageDrafts = value.messageDrafts?.map(placeholder)
+    }
+    try writeProtected(JSONEncoder().encode(legacy), to: root.appendingPathComponent(owner.storageKey + ".json"))
+    if staged != intents { try? saveMessageOnlyIntents(intents, owner: owner) }
+  }
+  private func messageOnlyURL(_ owner: WorkspaceIdentity) -> URL {
+    root.appendingPathComponent("chat-drafts").appendingPathComponent(owner.storageKey).appendingPathComponent("message-only.json")
+  }
+  private func messageOnlyIntents(_ owner: WorkspaceIdentity) throws -> [UUID: MessageOnlyOutbox.Intent] {
+    let url = messageOnlyURL(owner)
+    guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
+    let value = try JSONDecoder().decode(MessageOnlyOutbox.self, from: Data(contentsOf: url))
+    guard value.owner == owner else { throw WorkspaceError.storage }
+    return value.intents
+  }
+  private func saveMessageOnlyIntents(_ intents: [UUID: MessageOnlyOutbox.Intent], owner: WorkspaceIdentity) throws {
+    let url = messageOnlyURL(owner)
+    if intents.isEmpty {
+      if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+      return
+    }
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try writeProtected(JSONEncoder().encode(MessageOnlyOutbox(owner: owner, intents: intents)), to: url)
+  }
+  func eraseMessageOnly(_ owner: WorkspaceIdentity) throws { try saveMessageOnlyIntents([:], owner: owner) }
+  private func writeProtected(_ data: Data, to url: URL) throws {
+    try data.write(to: url, options: .atomic)
     #if os(iOS)
       try FileManager.default.setAttributes(
         [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
         ofItemAtPath: url.path)
     #endif
-    var values = URLResourceValues()
-    values.isExcludedFromBackup = true
-    var folder = root
-    try folder.setResourceValues(values)
   }
 }
 // Wire models are defined alongside the service client.
@@ -479,7 +558,21 @@ struct QueuedMessage: Codable, Equatable, Identifiable, Sendable {
   var feedbackReplyID: String? = nil
   var noteResearch: Bool? = nil
   var referenceDay: ChatReferenceDay? = nil
-  func canUndo(at now: Date) -> Bool { notBefore.map { $0 != .distantFuture && now < $0 } == true && wireBody == nil }
+  // Keep these words out of the legacy text and wire body. An older app
+  // reopening this outbox can only attempt an empty ordinary send.
+  var messageOnlyText: String? = nil
+  var messageOnlyAcceptWhileReplying: Bool? = nil
+  var messageOnlyDeliveryAttempted: Bool? = nil
+  var displayText: String {
+    get { messageOnlyText ?? text }
+    set {
+      if messageOnlyText != nil { messageOnlyText = newValue }
+      else { text = newValue }
+    }
+  }
+  func canUndo(at now: Date) -> Bool {
+    notBefore.map { $0 != .distantFuture && now < $0 } == true && wireBody == nil && messageOnlyDeliveryAttempted != true
+  }
 }
 
 enum ChatMessageShare {
@@ -590,6 +683,7 @@ actor WorkspaceDisk {
     erased.insert(identity.storageKey)
     let file=cache.root.appendingPathComponent(identity.storageKey + ".json")
     if FileManager.default.fileExists(atPath:file.path) { try FileManager.default.removeItem(at:file) }
+    try cache.eraseMessageOnly(identity)
   }
   func load(identity: WorkspaceIdentity) throws -> CachedWorkspace? {
     try cache.load(identity: identity)

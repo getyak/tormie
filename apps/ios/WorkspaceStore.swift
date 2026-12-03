@@ -17,7 +17,7 @@ enum CaptureEditSelection: Identifiable {
   case record(QueuedCapture)
   case message(QueuedMessage)
   var id: UUID { switch self { case .record(let item): item.id; case .message(let item): item.id } }
-  var text: String { switch self { case .record(let item): item.text; case .message(let item): item.text } }
+  var text: String { switch self { case .record(let item): item.text; case .message(let item): item.displayText } }
 }
 
 enum SavedVoiceTextState: Equatable { case idle, inProgress, failed, needsReview }
@@ -202,6 +202,12 @@ private struct SavedVoiceTextKey: Hashable {
   func messageRecoveryDisabledReason(_ message: QueuedMessage, text: String) -> String? {
     guard messageBelongsToSelection(message) else { return "Open this Agent’s conversation before sending." }
     let saved = conversationUnsentMessageDrafts.first { $0.id == message.id } ?? message
+    if saved.messageOnlyText != nil {
+      guard messageOnlyAvailable, saved.agentID == "tormie", saved.conversationID == selectedConversationID else {
+        return "Open the main Tormie conversation on a service that can send only this message."
+      }
+      return Self.validMessageOnlyText(text) ? nil : "Enter message text without a reply quote."
+    }
     if saved.noteResearch == true {
       return noteResearchAvailable ? nil : "Ask AI is unavailable on this service."
     }
@@ -1914,7 +1920,7 @@ private struct SavedVoiceTextKey: Hashable {
     guard captureDrafts.contains(where: { $0.id == id }) || conversationUnsentMessageDrafts.contains(where: { $0.id == id }) else { return }
     if let index = state?.mediaDrafts?.firstIndex(where: { $0.id == id }) { state?.mediaDrafts?[index].text = text }
     if let context, let index = state?.mediaDrafts?.firstIndex(where: { $0.id == id }) { state?.mediaDrafts?[index].captureContext = context }
-    if let index = state?.messageDrafts?.firstIndex(where: { $0.id == id }) { state?.messageDrafts?[index].text = text }
+    if let index = state?.messageDrafts?.firstIndex(where: { $0.id == id }) { state?.messageDrafts?[index].displayText = text }
     let stamp = generation
     undoneDraftTask?.cancel()
     undoneDraftTask = Task {
@@ -2109,9 +2115,10 @@ private struct SavedVoiceTextKey: Hashable {
     Task { await flush() }
     _ = await onboarding.finish(skipped: false)
   }
-  func sendMessage(undoWindow: TimeInterval? = nil, deliveryInBackground: Bool = false) async {
+  func sendMessage(undoWindow: TimeInterval? = nil, deliveryInBackground: Bool = false, messageOnly: Bool = false) async {
     updateConversationPresence()
     guard !savingMessage, !preparingChatMedia, canSendChat else { return }
+    guard !messageOnly || canSendMessageOnly else { return }
     let text = messageDraft
     let selectedMedia = chatMedia
     savingMessage = true
@@ -2125,11 +2132,13 @@ private struct SavedVoiceTextKey: Hashable {
       || selectedMedia.contains { !($0.transcript?.text ?? "").isEmpty || $0.transcribeOnSend == true }
     if wantsReply && selectedConversationCanReply && !aiProcessingAllowed { savingMessage=false;requestedProcessingPrivacy=true;return }
     let item = QueuedMessage(
-      text: text, sources: selectedReferences, requestAI: wantsReply && selectedConversationCanReply,
+      text: messageOnly ? "" : text, sources: selectedReferences, requestAI: wantsReply && selectedConversationCanReply,
       createdAt: Self.timestamp(), attachments: selectedMedia.isEmpty ? nil : selectedMedia, analyzeImages: shareImages,
       notBefore: undoWindow.map { _ in .distantFuture }, agentID: selectedConversationAgentID, conversationID: selectedConversationID,
       feedbackReplyID: selectedFeedbackReplyID,
-      referenceDay: includeTodayWithReference && canIncludeTodayWithReference ? ChatReferenceDay() : nil)
+      referenceDay: includeTodayWithReference && canIncludeTodayWithReference ? ChatReferenceDay() : nil,
+      messageOnlyText: messageOnly ? text : nil,
+      messageOnlyAcceptWhileReplying: messageOnly ? continuousChatAvailable : nil)
     do {
       guard try await persistChatAdmission(item, generation: stamp) else { return }
     } catch {
@@ -2218,7 +2227,7 @@ private struct SavedVoiceTextKey: Hashable {
       await releaseUnreferencedCopies(stagedCopies, owner: owner)
       return false
     }
-    message.text = text; message.wireBody = nil; message.notBefore = nil
+    message.displayText = text; message.wireBody = nil; message.notBefore = nil
     message.requestAI = requestAI
     message.referenceDay = saved.referenceDay != nil && requestAI && !selectedConversationAgentIsMac
       && config?.capabilities.referenceDayContext == true ? ChatReferenceDay() : nil
@@ -2607,6 +2616,14 @@ private struct SavedVoiceTextKey: Hashable {
   private func deliverMessage(_ queued: QueuedMessage, client: ServiceClient, generation stamp: UUID) async throws {
     var item = queued
     guard let owner = state?.identity else { throw WorkspaceError.notAuthenticated }
+    if let text = item.messageOnlyText {
+      guard item.text.isEmpty, item.wireBody == nil, item.requestAI, item.agentID == "tormie",
+        let conversationID = item.conversationID, conversationID == state?.sharedConversationID,
+        Self.validMessageOnlyText(text), item.sources.isEmpty, (item.attachments ?? []).isEmpty,
+        item.analyzeImages != true, item.feedbackReplyID == nil, item.noteResearch != true, item.referenceDay == nil else {
+        throw WorkspaceError.server("This draft can’t be sent without notes. It’s still saved on this device.")
+      }
+    }
     if let shared = state?.sharedConversationID, item.conversationID == shared {
       if config == nil { await discoverConfiguration() }
       guard generation == stamp, hasCurrentConversationOwner(owner) else { return }
@@ -2750,7 +2767,7 @@ private struct SavedVoiceTextKey: Hashable {
       }
     }
     let sources = item.sources + (item.attachments ?? []).compactMap(\.source)
-    if item.wireBody == nil {
+    if item.wireBody == nil, item.messageOnlyText == nil {
       // Failed ASR never pretends that a model heard an empty original.
       if item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, item.sources.isEmpty, item.analyzeImages != true,
         !(item.attachments ?? []).contains(where: { !($0.transcript?.text ?? "").isEmpty }) { item.requestAI = false }
@@ -2764,11 +2781,35 @@ private struct SavedVoiceTextKey: Hashable {
         noteCreateReview: config?.capabilities.noteCreateReview == true)
       try await checkpointChatMessage(item)
     }
+    let firstMessageOnlyAttempt = item.messageOnlyText != nil && item.messageOnlyDeliveryAttempted != true
+    if firstMessageOnlyAttempt { item.messageOnlyDeliveryAttempted = true }
     try await checkpointChatMessage(item)
     try checkChatRequest(owner: owner, generation: stamp)
     messageDeliveryStages[item.id] = .sending
-    let response = try await client.send(
-      text: item.text, sources: sources, requestAI: item.requestAI, id: item.id, frozenBody: item.wireBody, agentID: item.agentID, conversationID: item.conversationID)
+    let response: SendResponse
+    if let text = item.messageOnlyText {
+      guard let conversationID = item.conversationID else { throw WorkspaceError.invalidResponse }
+      do {
+        response = try await client.sendMessageOnly(text: text, id: item.id, conversationID: conversationID,
+          acceptWhileReplying: item.messageOnlyAcceptWhileReplying == true)
+      } catch let error as ServiceRequestError where error.status == 404 && firstMessageOnlyAttempt {
+        // A first, definitive rejection frees this lane. Once acknowledgement
+        // was ever uncertain, only the original request can resolve its receipt.
+        item.messageOnlyDeliveryAttempted = nil
+        try await retainMessageForReview(item, owner: owner, generation: stamp)
+        if generation == stamp, selectedConversationID == conversationID, selectedConversationAgentID == "tormie" {
+          composerError = "Send without Notes is unavailable. Your message is saved as a draft."
+        }
+        return
+      }
+      guard let run = response.run, run.contextMode == "message_only", let runID = run.id, UUID(uuidString: runID) != nil,
+        run.triggerMessageID?.lowercased() == item.id.uuidString.lowercased(), run.conversationID == conversationID else {
+        throw WorkspaceError.invalidResponse
+      }
+    } else {
+      response = try await client.send(
+        text: item.text, sources: sources, requestAI: item.requestAI, id: item.id, frozenBody: item.wireBody, agentID: item.agentID, conversationID: item.conversationID)
+    }
     guard stamp == generation, hasCurrentConversationOwner(owner) else { return }
     let targetAgent = item.agentID ?? "tormie"
     guard response.message.id.lowercased() == item.id.uuidString.lowercased(),
@@ -4172,6 +4213,17 @@ private struct SavedVoiceTextKey: Hashable {
   var canSendChat: Bool {
     let words = selectedFeedbackReplyID == nil ? messageDraft : (ChatReplyText.split(messageDraft)?.body ?? "")
     return hasCurrentComposer && conversationSendDisabledReason == nil && chatMedia.allSatisfy { $0.owner == state?.identity } && messageDraft.utf8.count <= 256_000 && (!words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !chatMedia.isEmpty || reference != nil)
+  }
+  private var messageOnlyAvailable: Bool {
+    config?.capabilities.messageOnlyChat == true && selectedConversationCanReply
+      && selectedConversationAgentID == "tormie" && !selectedConversationAgentIsMac && usesSharedConversation
+  }
+  private static func validMessageOnlyText(_ text: String) -> Bool {
+    !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && ChatReplyText.split(text) == nil
+  }
+  var canSendMessageOnly: Bool {
+    messageOnlyAvailable && canSendChat && Self.validMessageOnlyText(messageDraft)
+      && references.isEmpty && chatMedia.isEmpty && !analyzeChatImages && selectedFeedbackReplyID == nil
   }
   var chatVoiceContext: ChatVoiceContext? {
     guard hasCurrentComposer, chatVoiceActive, !selectingMessages, activation == nil, let owner = state?.identity, let session, let url = URL(string: serverAddress),
