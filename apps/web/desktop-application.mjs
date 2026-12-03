@@ -57,19 +57,20 @@ function mountDesktopApplication({root,host}){
   ? `<button type="button" class="web-support-trigger" data-web-support aria-haspopup="dialog" aria-label="Help & support" title="Help & support">${icon('conversation',17)}<span>Help &amp; support</span></button>`
   : '';
  root.className='common-desktop-root';root.dataset.desktopApplication='';
- root.innerHTML=`<header class="topbar desktop-app-titlebar"><span class="native-window-space" aria-hidden="true"></span><button type="button" class="icon-button" id="sidebar-toggle" data-desktop-route="sidebar" aria-label="Toggle sidebar" aria-controls="workspace-sidebar">${icon('sidebar',18)}</button><span class="titlebar-drag"></span></header><main class="shell desktop-surface" data-capture-position="pinned">${desktopSidebar({navigation:'<div data-desktop-navigation></div>',contacts:'<div data-desktop-contacts></div>',footer:`${supportControl}<button type="button" id="accountButton" class="account-row" data-desktop-route="settings"${browserHost?'':' aria-label="Open Settings"'} title="${esc(email||name)}">${desktopAccountContents({email,name,status:mac?"":"Signed in",chevron:"right"})}${browserHost?'<span class="sr-only">Open Settings</span>':''}</button>`})}<div id="sidebar-resize" class="sidebar-resize" data-sidebar-resize role="separator" aria-label="Resize sidebar" aria-orientation="vertical" tabindex="0"></div><button id="sidebar-scrim" class="sidebar-scrim" type="button" aria-label="Close navigation"></button><div class="workspace card-main-frame"><section class="records-pane" aria-label="Notes" ${mac?'data-mac-notes':''}><div class="feed-column"><div class="capture-dock">
+ root.innerHTML=`<header class="topbar desktop-app-titlebar"><span class="native-window-space" aria-hidden="true"></span><button type="button" class="icon-button" id="sidebar-toggle" data-desktop-route="sidebar" aria-label="Toggle sidebar" aria-controls="workspace-sidebar">${icon('sidebar',18)}</button><span class="titlebar-drag"></span></header><main class="shell desktop-surface" data-capture-position="pinned">${desktopSidebar({navigation:'<div data-desktop-navigation></div>',contacts:'<div data-desktop-contacts></div>',footer:`${supportControl}<button type="button" id="accountButton" class="account-row" data-desktop-route="settings"${browserHost?'':' aria-label="Open Settings"'} title="${esc(email||name)}">${desktopAccountContents({email,name,status:mac?"":"Signed in",chevron:"right"})}${browserHost?'<span class="sr-only">Open Settings</span>':''}</button>`})}<div id="sidebar-resize" class="sidebar-resize" data-sidebar-resize role="separator" aria-label="Resize sidebar" aria-orientation="vertical" tabindex="0"></div><button id="sidebar-scrim" class="sidebar-scrim" type="button" aria-label="Close navigation"></button><div class="workspace card-main-frame"><section class="records-pane" aria-label="Notes" ${mac?'data-mac-notes data-composer-open':''}><div class="feed-column">${mac?'':'<div class="capture-dock">'}
   <header class="pane-header feed-heading">
    <div data-desktop-note-heading></div>
    <div class="desktop-notes-tools">
     <div class="desktop-notes-search" role="search" aria-label="Notes"></div>
     ${hasNotesSync?`<button type="button" class="icon-button" data-note-refresh aria-label="Sync Notes" aria-keyshortcuts="Meta+R" title="Sync Notes (⌘R)">${icon('refresh',17)}</button>`:''}
     <div data-desktop-drafts></div>
-    ${mac?`<button type="button" class="mac-compose" data-mac-compose aria-label="New note" title="New Note (⌘N)" aria-expanded="false" aria-controls="mac-note-composer">${icon('compose',17)}<span>New note</span></button>`:''}
+    ${mac?`<button type="button" class="mac-compose" data-mac-compose aria-label="New note" title="New Note (⌘N)" aria-expanded="true" aria-controls="mac-note-composer">${icon('compose',17)}<span>New note</span></button>`:''}
    </div>
   </header>
   ${mac?`<header class="desktop-quick-heading" data-quick-note-heading hidden><h1>Quick note</h1>${host.onExpandQuickNote?'<button type="button" class="text-button" data-expand-quick-note>Expand workspace</button>':''}</header>`:''}
+  ${mac?'<div class="capture-dock">':''}
   <div id="mac-note-search-slot"></div>
-  ${mac?`<section id="mac-note-composer" class="mac-note-composer" aria-label="New note" inert>
+  ${mac?`<section id="mac-note-composer" class="mac-note-composer" aria-label="New note">
    <button type="button" class="mac-composer-close icon-button" aria-label="Close editor" title="Close editor">${icon('close',14)}</button>
    <div data-desktop-capture></div>
   </section><div data-mac-outbox></div>`:'<div data-desktop-capture></div>'}
@@ -140,7 +141,6 @@ function mountDesktopApplication({root,host}){
     if(restoreFocus)(composeButton.getClientRects().length?composeButton:notesPane.querySelector('[data-note-filter-toggle]'))?.focus({preventScroll:true});
    }catch(error){report(error);}
   },{signal:events.signal});
-  void capture.ready.then(()=>{if(current()&&capture.hasDraft())setComposerOpen(true);});
  }
  capture.setAgents(host.captureAgents?.(agents)||[]);
  const tags=createTagNavigation({getOwner:()=>owner,getQuery:()=>notes.snapshot().query,icon,escape:esc,request:path=>{if(path!=='records/tags')throw Error('Choose a tag operation.');return host.request('/tags');},onSelect:async path=>{await navigate('notes');await notes.selectTag(path);layout.dismiss();},onChange:()=>renderNavigation()});

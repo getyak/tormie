@@ -59,6 +59,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
 :root {
   --mac-paper: #fff;
   --mac-canvas: #fdfdfc;
+  --mac-notes-canvas: #f7f7f9;
   --mac-sidebar: #f1f1f3;
   --mac-ink: #222327;
   --mac-secondary: #61636c;
@@ -92,6 +93,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   :root {
     --mac-paper: #242529;
     --mac-canvas: #1c1d20;
+    --mac-notes-canvas: var(--mac-canvas);
     --mac-sidebar: #222326;
     --mac-ink: #eeeef2;
     --mac-secondary: #b0b1bb;
@@ -193,6 +195,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   padding-top: clamp(16px, 4.5vh, 38px);
   background: var(--mac-canvas);
 }
+:root #app.common-desktop-root [data-mac-notes] { background: var(--mac-notes-canvas); }
 :root #app.common-desktop-root .feed-column { max-width: 768px; }
 :root #app.common-desktop-root .feed-heading { margin-bottom: 16px; }
 :root #app.common-desktop-root .feed-heading .wordmark {
@@ -245,8 +248,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   font-size: 12px;
   font-weight: 610;
 }
-:root #app.common-desktop-root .mac-compose:hover,
-:root #app.common-desktop-root .mac-compose[aria-expanded="true"] { background: var(--mac-press); }
+:root #app.common-desktop-root .mac-compose:hover { background: var(--mac-press); }
 :root #app.common-desktop-root .mac-compose:focus-visible,
 :root #app.common-desktop-root .mac-composer-close:focus-visible { outline: 2px solid var(--mac-focus); }
 :root[data-native-note-actions] #app.common-desktop-root .mac-compose { display: none; }
@@ -256,7 +258,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
 }
 :root #app.common-desktop-root .mac-note-composer {
   position: relative;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 :root #app.common-desktop-root .mac-note-composer[inert] {
   position: absolute;
@@ -270,17 +272,31 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   inset: 9px 9px auto auto;
   width: 28px;
   height: 28px;
-  background: var(--mac-control);
-  border-radius: 50%;
+  background: transparent;
+  border-radius: 8px;
   color: var(--mac-secondary);
 }
+:root #app.common-desktop-root .mac-composer-close:hover { background: var(--mac-hover); }
 :root #app.common-desktop-root .mac-note-composer .capture {
-  --editor-min-height: 4rem;
+  --editor-min-height: clamp(2.75rem, 7vh, 3.5rem);
   border-color: var(--mac-line);
   background: var(--mac-paper);
 }
-:root #app.common-desktop-root .mac-note-composer .capture:focus-within { border-color: var(--mac-focus); }
+:root #app.common-desktop-root .mac-note-composer .capture:focus-within {
+  border-color: var(--mac-focus);
+  box-shadow: inset 0 0 0 1px var(--mac-accent-wash), var(--mac-lift);
+}
 :root #app.common-desktop-root .mac-note-composer [data-capture-editor] { padding-inline-end: 30px; }
+:root #app.common-desktop-root .mac-note-composer .capture-footer {
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--mac-line) 62%, transparent);
+}
+@media (max-height: 420px) {
+  :root #app.common-desktop-root [data-mac-notes] .feed-heading { margin-bottom: 9px; }
+  :root #app.common-desktop-root .shell:not(.quick-note) [data-mac-notes][data-composer-open] .capture-dock {
+    max-height: calc(100% - 96px);
+  }
+}
 :root #app.common-desktop-root .capture {
   --editor-min-height: 4.5rem;
   padding: 15px 16px 10px;
@@ -359,20 +375,16 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   white-space: nowrap;
 }
 
-:root #app.common-desktop-root .records-list { gap: 0; }
+:root #app.common-desktop-root [data-mac-notes] .records-list { gap: 12px; }
 :root #app.common-desktop-root [data-mac-notes] .record {
-  padding: 13px 0 24px;
-  border: 0;
-  border-block-start: 1px solid var(--mac-line);
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
+  padding: 12px clamp(12px, 3cqi, 20px) 16px;
+  border: 1px solid var(--mac-line);
+  border-radius: 14px;
+  background: var(--mac-paper);
+  box-shadow: var(--mac-lift);
 }
 :root #app.common-desktop-root [data-mac-notes] .record.is-editing {
-  padding-inline: 11px;
-  border-radius: 12px;
-  background: var(--mac-paper);
-  box-shadow: inset 0 0 0 1px var(--mac-focus);
+  border-color: var(--mac-focus);
 }
 :root #app.common-desktop-root .record-top {
   margin-bottom: 8px;
