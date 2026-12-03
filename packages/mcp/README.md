@@ -45,6 +45,7 @@ revocation are enforced by the backend on every request.
 | `tormie_notes_search` | `records:read` | Up to 20 original-text/tag search previews |
 | `tormie_notes_read` | `records:read` | Exact original-version text chunks |
 | `tormie_notes_create` | `records:write` | Intentional original text save |
+| `tormie_notes_update` | `records:read,records:write` | Reviewed written-text or tag update to one saved note version |
 | `tormie_conversations_list` | `messages:read` | Conversation list |
 | `tormie_messages_list` | `messages:read` | Up to 10 message/source previews |
 | `tormie_message_react` | `messages:read`, `messages:write`, `agent:run` | Explicit assistant reaction, separate from the original |
@@ -150,10 +151,18 @@ key produces a conflict. After success, read the saved ID/version to verify an
 original, or poll the actual run ID for an AI result. Acceptance of a message or
 run does not mean model completion.
 
-An original save receipt provides a `verification` instruction with the exact
-`tormie_notes_read` arguments. If the local grant lacks `records:read`, it reports
-verification `unavailable` with that required scope; it does not widen access or
-recommend a tool the host cannot call.
+Original save and update receipts provide the exact `tormie_notes_read` arguments
+and a `tormie://record/…?version=…` link for Tormie on macOS. If the local grant
+lacks `records:read`, a create receipt reports verification `unavailable`.
+
+On services with `exact_record_versions`, `tormie_notes_update` takes an
+`id`, reviewed `expected_version`, and at least one of `text` and `tags`.
+Include the full written text to change a Markdown heading. A successful edit
+keeps the ID and creates a new version. A version conflict requires reviewing
+the current original and using a new key for the revised change.
+To change text and metadata tags in one revision, the exact-version response
+must advertise `edit_capabilities.replace_metadata_tags`. Earlier services
+support individually reviewed text edits and tag edits.
 
 Operational errors retain `isError: true` and return redacted structured data
 under `data.error`: `code`, `http_status`, `retryable`, `write_outcome`,
@@ -181,3 +190,23 @@ validation for every member, including omitted requests. These two shared tools
 use 10,000-byte structural results within the existing 32 KiB MCP envelope.
 Legacy `q`-only search and pure `id` reads retain their old result shapes.
 See [the retrieval contract](../../docs/card-retrieval-quality-2026-11-12.md).
+
+### Personal project collections
+
+A Tormie collection can group an owner's notes under a project name such as
+**Agent Room**. Save the original text and its tags first. Read the saved
+version, then use its exact `ref` in `draft.refs` for `tormie_collection_save`.
+A new collection uses `expected_revision: 0`. An edit uses the same
+`collection_id` and the currently reviewed collection revision. Keep the
+collection ID and revision from the committed receipt for future edits.
+
+Approve each exact collection save separately. In Tormie Chat, use the
+owner's review screen. A scoped MCP host needs `records:read` and
+`collections:write` and passes `approved: true` only after the person approves
+the exact draft. The save call carries `reviewed: true` alongside the draft
+and a stable `idempotency_key` for the approved save.
+
+Changing a note's Markdown heading creates a new version of the same note.
+Read that new version under the applicable source grant and request a new
+collection revision to cite it. Earlier collection revisions keep the exact
+versions they cited. This organizes notes inside the owner's Tormie workspace.

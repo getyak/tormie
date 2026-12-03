@@ -38,7 +38,7 @@ const MAX_TOOLS = 8;
 const MIN_PARALLEL_RESULT_BYTES = 900;
 export const MAX_PARALLEL_NOTE_READS = 3;
 const parallelNoteTools = new Set(['tormie_notes_search', 'tormie_notes_on_date']);
-const dshDirectNames = new Set(['tormie_notes_search','tormie_notes_read']);
+const dshDirectNames = new Set(['tormie_notes_search','tormie_notes_read','tormie_notes_stats']);
 const libraryRecall = libraryToolDefinitions.find(tool => tool.name === 'tormie_library_recall');
 const libraryParameters = z.toJSONSchema(libraryRecallInput);
 delete libraryParameters.$schema;
@@ -661,6 +661,8 @@ export class RunTools {
         this.checkBudget(); this.persist(); return true;
       }
       const query = args.query ?? namespace.query;
+      const requestedName = query.trim().toLowerCase();
+      const exactName = item => [item.name, item.function_name].some(name => typeof name === 'string' && name.toLowerCase() === requestedName);
       const includes = family => !namespace || namespace.family === family;
       const [agents, web, cards, connected] = await interruptible(Promise.all([
         includes('agents') && !this.readsOnly() ? this.service.agentTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) || [] : [],
@@ -677,7 +679,7 @@ export class RunTools {
         if(!manifest||['tormie-agents','tormie-web'].includes(item.connection_id))return true;
         const id=item.connection_id===CARD_CONNECTION_ID?'tormie-cards':item.connection_id===CONVERSATION_CONNECTION_ID?'account-conversations':item.connection_id;
         return manifest.connections.some(c=>c.id===id&&c.status==='connected'&&c.tools.some(t=>t.name===item.name&&t.schemaHash===item.schema_hash));
-      });
+      }).sort((left, right) => Number(exactName(right)) - Number(exactName(left)));
       if (signal.aborted || !this.service.current(this.row)) return false;
       this.authorize();
       const selected = [];
@@ -690,7 +692,11 @@ export class RunTools {
         if (this.state.tools.some(prior => prior.function_name === tool.function_name)) selected.push({ name: tool.function_name, service: tool.service, description: tool.description });
       }
       mergeCapabilityEvidence(this.input,{tools:this.state.tools.filter(tool=>selected.some(item=>item.name===tool.function_name)).map(tool=>({connection_id:tool.connection_id,name:tool.name,schema_hash:tool.schema_hash,generation:tool.generation,...(tool.grant_revision===undefined?{}:{grant_revision:tool.grant_revision})}))});
-      this.state.turns.push(assistantToolTurn(calls, text), { role: 'tool', tool_call_id: call.id, content: JSON.stringify({ discovery_only: true, ...(namespaceLoad ? {namespace:args.namespace} : {}), tools: selected }) });
+      const notesDisabled = namespaceLoad && args.namespace === 'notes' && !selected.length && this.input.card_tool_grant?.enabled === false;
+      this.state.turns.push(assistantToolTurn(calls, text), { role: 'tool', tool_call_id: call.id, content: JSON.stringify({
+        discovery_only: true, ...(namespaceLoad ? {namespace:args.namespace} : {}), tools: selected,
+        ...(notesDisabled ? { unavailable_reason: 'note_access_disabled', message: 'This Agent’s note tools are switched off in its capability settings.' } : {})
+      }) });
       this.checkBudget(); this.persist(); return true;
     }
     if(name===noteReviewTool.function.name){

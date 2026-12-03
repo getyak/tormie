@@ -32,6 +32,7 @@ export function prepareScopedNotes({store, cards, user, input, budget}) {
     : cards.executor.scopedResearchCandidates(user, policy.scope, input.note_research_scope,
       input.excluded_sources, MAX_SCAN_RECORDS);
   const plan={selection,tools:policy.tools};
+  if(input.calendar_note_search)return plan;
   if(!selection.total)return {...plan,empty:true};
   if(selection.total>selection.refs.length || input.scoped_analysis?.mode==='passages')return plan;
   const rows = [], inspected = [];
@@ -55,6 +56,54 @@ export function prepareScopedNotes({store, cards, user, input, budget}) {
   if(selection.total<=PAGE_SIZE && !manifest)return null;
   return { ...plan, message: envelope+JSON.stringify(rows), receipt: {manifest:selection.refs, inspected,
     coverage:{matched_records:selection.total,inspected_records:selection.refs.length,batches:1,complete:true}} };
+}
+
+export async function readCalendarNotePages({store,user,plan,calendar,budget,measure,authorize,signal}) {
+  const {selection,tools}=plan;
+  const rows=[],inspected=[];
+  let records=0,batches=0,failedBatches=0,rowBytes=0;
+  pages: for(let offset=0;offset<selection.refs.length;offset+=PAGE_SIZE){
+    await yieldToService(undefined,{signal});
+    authorize();
+    const page=selection.refs.slice(offset,offset+PAGE_SIZE);
+    const pageRows=[],pageSources=[];
+    batches++;
+    for(const ref of page){
+      let card;
+      try {card=readLayers(store,user,ref);}
+      catch(error){
+        if(!(error instanceof Fault)||!unavailableSource.has(error.code))throw error;
+        failedBatches++;
+        break pages;
+      }
+      for(const layer of card.layers){
+        const row=[ref.record_id,ref.version,layer.coordinate,card.capturedAt,layer.text];
+        rowBytes+=Buffer.byteLength(JSON.stringify(row))+1;
+        if(rowBytes>budget)break pages;
+        pageRows.push(row);
+        pageSources.push({...ref,coordinate:layer.coordinate,
+          ...(layer.text.trim()?{range_codepoints:[0,[...layer.text].length]}:{})});
+      }
+    }
+    if(measure(envelope+JSON.stringify([...rows,...pageRows]))>budget)break;
+    rows.push(...pageRows);
+    inspected.push(...pageSources);
+    records+=page.length;
+  }
+  authorize();
+  return {message:envelope+JSON.stringify(rows),tools,receipt:{calendar,manifest:selection.refs,inspected,
+    coverage:{matched_records:selection.total,inspected_records:records,batches,complete:records===selection.total,
+      ...(failedBatches?{failed_batches:failedBatches}:{})}}};
+}
+
+export function withCalendarCoverage(analysis,text){
+  const {calendar,coverage}=analysis??{};
+  if(!calendar||coverage.complete)return text;
+  const {inspected_records:read,matched_records:total}=coverage;
+  const label=calendar.language==='zh'
+    ? `已读取 ${read} / ${total} 条匹配记录。其余记录未处理。`
+    : `Reviewed ${read} of ${total} matching notes. The remaining notes were not processed.`;
+  return label+'\n\n'+text;
 }
 
 async function bestPassage(text, terms, checkpoint) {

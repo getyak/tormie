@@ -123,6 +123,26 @@ function dateBoundary(value, formatter, requireDate = false) {
   if (requireDate && localDate(low) !== value) fail(400, 'invalid_card_date', 'That calendar date does not exist in this timezone.');
   return new Date(low).toISOString();
 }
+export function previousMonthNotes(text, timezone, acceptedAt = Date.now()) {
+  if (typeof text !== 'string' || timezone === undefined) return null;
+  const question = text.trim();
+  const chinese = /^总结我上个月所有关于([^。！？\r\n]{1,120}?)的(?:记录|笔记)[。！!]?$/u.exec(question);
+  const english = /^summarize all my ([^.!?\r\n]{1,120}?) (?:notes|records) from last month[.!]?$/iu.exec(question);
+  const q = (chinese ?? english)?.[1].trim();
+  if (!q) return null;
+  const formatter = timezoneFormatter(timezone);
+  const parts = Object.fromEntries(formatter.formatToParts(acceptedAt).map(part => [part.type, part.value]));
+  const before = `${parts.year.padStart(4, '0')}-${parts.month}-01`;
+  const previous = new Date(`${before}T00:00:00Z`);
+  previous.setUTCDate(0);
+  const from = previous.toISOString().slice(0, 7) + '-01';
+  return {
+    scope: { q, sort:'oldest', captured_from:dateBoundary(from,formatter), captured_before:dateBoundary(before,formatter) },
+    month: from.slice(0, 7),
+    timezone,
+    language: chinese ? 'zh' : 'en',
+  };
+}
 function queryWords(value, { allowQuestion = false } = {}) {
   boundedText(value, 'Query', 500);
   const words = [...new Set(fold(value).trim().split(/\s+/u).filter(Boolean))];

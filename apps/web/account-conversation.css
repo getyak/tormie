@@ -774,6 +774,14 @@
 [data-chat-page] .conversation-send-options > label { grid-column: 3; grid-row: 1; justify-self: end; margin-inline-end: 5px; white-space: nowrap; font-size: 12px; }
 [data-chat-page] .conversation-send-options > label > input { margin: 0; accent-color: var(--chat-blue); }
 [data-chat-page] .conversation-send-options > small { grid-column: 1/-1; grid-row: 2; padding-inline: 4px; font-size: 12px; }
+[data-chat-page] .conversation-composer-actions > .conversation-send-without-notes {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  min-height: 40px;
+  padding-inline: 8px;
+  font-size: 12px;
+}
 [data-chat-page] .conversation-attachments[open]::details-content { display: contents; }
 [data-chat-page] .conversation-attachments[open] .conversation-attachment-panel { grid-row: 3; }
 @media (max-width: 600px) {

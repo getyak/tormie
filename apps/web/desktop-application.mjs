@@ -12,6 +12,7 @@ import {createDesktopLibrary,libraryRoute} from './desktop-library.mjs';
 import {workTarget} from './workspace-conversations.mjs';
 import {agentPortrait,agentShortcuts} from './agent-identity.mjs';
 import {openingScreen} from './opening-screen.mjs';
+import {mountMacNotesRefresh} from './mac-notes-refresh.mjs';
 
 const desktopStyles=['desktop-application.css','desktop-card-menu.css','desktop-inline.css','voice-player.css','record-trash.css','desktop-library.css'];
 export function loadDesktopStyles(){return Promise.all([loadWorkspaceStyles(),loadWorkspaceStyles(desktopStyles,'desktopAsset')]);}
@@ -47,7 +48,7 @@ function mountDesktopApplication({root,host}){
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
  const report=error=>{if(!current())return;root.querySelector('[data-desktop-status]').textContent=error.message||String(error);host.onError?.(error);};
 
- const mac=host.source==='macos';
+ const mac=host.source==='macos',hasNotesSync=mac&&typeof host.syncNotes==='function';
  const shortcuts=()=>agentShortcuts(agents,host.localAgentShortcuts?.());
  let quickNote=false,quickReturn,quickNoteRevision=0,chatNotesSearch;
  const email=host.user?.email,name=email?.split('@')[0]||'Your account';
@@ -61,6 +62,7 @@ function mountDesktopApplication({root,host}){
    <div data-desktop-note-heading></div>
    <div class="desktop-notes-tools">
     <div class="desktop-notes-search" role="search" aria-label="Notes"></div>
+    ${hasNotesSync?`<button type="button" class="icon-button" data-note-refresh aria-label="Sync Notes" aria-keyshortcuts="Meta+R" title="Sync Notes (⌘R)">${icon('refresh',17)}</button>`:''}
     <div data-desktop-drafts></div>
     ${mac?`<button type="button" class="mac-compose" data-mac-compose aria-label="New note" title="New Note (⌘N)" aria-expanded="false" aria-controls="mac-note-composer">${icon('compose',17)}<span>New note</span></button>`:''}
    </div>
@@ -104,6 +106,11 @@ function mountDesktopApplication({root,host}){
   }
   await open('conversation',destination);
  }},onTagScope:tag=>{tags.state.scope=tag;renderNavigation();},onError:report});
+ const notesRefresh=hasNotesSync?mountMacNotesRefresh({
+  scroller:notesPane.querySelector('[data-desktop-feed]'),button:notesPane.querySelector('[data-note-refresh]'),
+  canRefresh:()=>current()&&!notesPane.hidden&&!quickNote&&!chatNotesSearch&&!document.querySelector(':modal,.desktop-note-filters:popover-open'),
+  getScope:notes.scopeGeneration,sync:host.syncNotes,refresh:notes.refreshManually,keepTop:notes.keepRefreshAtTop,signal:events.signal,
+ }):null;
  const capturePreferences=createCapturePreferences({drafts:host.drafts,getIdentity:host.getIdentity,receivingRules:!!host.receivingRules,web:host.source==='web'});
  const capture=createDesktopCapture({capturePreferences,root:root.querySelector('[data-desktop-capture]'),draftRoot:root.querySelector('[data-desktop-drafts]'),outboxRoot:root.querySelector('[data-mac-outbox]')||undefined,host,onRecovered:mac?()=>void focusCapture().catch(report):undefined,onPending:records=>notes.pending(records),onSaved:(record,receipt)=>{void notes.saved(record,receipt);if(receipt?.scope!=='device')host.onSaved?.({record});},onError:report});
  const composeButton=notesPane.querySelector('[data-mac-compose]'),composePanel=notesPane.querySelector('.mac-note-composer');
@@ -147,6 +154,7 @@ function mountDesktopApplication({root,host}){
   libraryRoot.hidden=showNotes||page!=='library'||!!workspacePage;
   notesPane.hidden=!showNotes&&(page!=='notes'||!!workspacePage);
   pageRoot.hidden=showNotes||page!=='trash'||!!workspacePage;
+  notesRefresh?.updateVisibility(!notesPane.hidden&&!quickNote&&!chatNotesSearch);
   if(notesPane.hidden){notes.closeFilters();if(!notesWereHidden)notes.closeDrafts();}
   else if(notesWereHidden&&!quickNote)refreshVisibleNotes();
  }

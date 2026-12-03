@@ -50,7 +50,11 @@ impl App {
             Paragraph::new(Text::from(vec![
                 Line::from(vec![
                     Span::styled("Tormie Agent", title_style()),
-                    Span::raw("  ·  "),
+                    Span::raw(if self.message_only {
+                        "  ·  Message only  ·  "
+                    } else {
+                        "  ·  "
+                    }),
                     Span::raw(clean_inline(title)),
                 ]),
                 Line::styled(clean_inline(&detail), muted()),
@@ -77,18 +81,26 @@ impl App {
         frame.render_widget(&self.draft.0, composer);
         self.render_controls(frame, history);
 
-        let status = self.notice.clone().unwrap_or_else(|| {
-            let status = self.run_status();
-            match self.waiting_since {
-                Some(since) => format!("{status}  {}s", since.elapsed().as_secs()),
-                None => status,
-            }
-        });
+        let status = self
+            .access_expired
+            .then(|| "Session expired. Copy your draft, then reopen chat.".to_owned())
+            .or_else(|| self.notice.clone())
+            .unwrap_or_else(|| {
+                let status = self.run_status();
+                match self.waiting_since {
+                    Some(since) => format!("{status}  {}s", since.elapsed().as_secs()),
+                    None => status,
+                }
+            });
         frame.render_widget(
             Paragraph::new(vec![
                 Line::raw(clean_inline(&status)),
                 Line::styled(
-                    "/ commands  ·  Ctrl+P conversations  ·  Enter send  ·  Ctrl+J newline",
+                    if self.message_only {
+                        "/ commands  ·  Enter send  ·  Ctrl+J newline"
+                    } else {
+                        "/ commands  ·  Ctrl+P conversations  ·  Enter send  ·  Ctrl+J newline"
+                    },
                     muted(),
                 ),
             ]),

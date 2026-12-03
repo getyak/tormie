@@ -10,7 +10,7 @@ struct AgentSpaceActivity:View {
    Text("New tasks start paused. Enable one when you want this agent to run it on the service.").font(.footnote).foregroundStyle(.secondary)
    if model.tasks.isEmpty {VStack(alignment:.leading,spacing:8){Text("Nothing scheduled").font(.title3.weight(.medium));Text("A quiet check-in, a writing prompt, or something you want to return to.").font(.subheadline).foregroundStyle(.secondary)}.padding(20).frame(maxWidth:.infinity,alignment:.leading).background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:20))}
    ForEach(model.tasks){item in
-    NavigationLink{AgentTaskDetail(store:store,model:model,initial:item)}label:{SpaceRowLabel(symbol:item.enabled ? "clock":"pause.circle",title:item.title,detail:(item.enabled ? "Enabled":"Paused")+" · "+taskClock(item.hour,item.minute,item.timezone))}.buttonStyle(.plain)
+    NavigationLink{AgentTaskDetail(store:store,model:model,initial:item,agentID:item.agentID ?? model.agentID)}label:{SpaceRowLabel(symbol:item.enabled ? "clock":"pause.circle",title:item.title,detail:(item.enabled ? "Enabled":"Paused")+" · "+taskClock(item.hour,item.minute,item.timezone))}.buttonStyle(.plain)
      .background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:16))
    }
   }.frame(maxWidth:.infinity,alignment:.leading)
@@ -52,16 +52,46 @@ struct AgentTimeZonePicker:View {
  var body:some View{List(zones,id:\.self){zone in Button{selection=zone;dismiss()}label:{HStack{Text(zone.replacingOccurrences(of:"_",with:" "));Spacer();if zone==selection{Image(systemName:"checkmark")}}}}.searchable(text:$query).navigationTitle("Time zone")}
 }
 struct AgentTaskDetail:View {
+ private struct HistoryScope:Equatable {
+  let ownerEpoch:UUID?
+  let agentID:String
+  let taskID:String
+  let sequence:Int
+
+  func identifiesSameTask(as other:Self)->Bool {
+   ownerEpoch==other.ownerEpoch && agentID==other.agentID && taskID==other.taskID
+  }
+ }
  let store:WorkspaceStore
  @Bindable var model:AgentSpaceModel
  let initial:AgentSpaceTask
+ let agentID:String
  @State private var history:[AgentTaskOccurrence]=[]
+ @State private var historyRequest:UUID?
+ @State private var loadedHistoryScope:HistoryScope?
+ @State private var historyError:String?
  @State private var source:SourcePresentation?
  @State private var editing=false
+ @State private var startingRun=false
+ @State private var pendingRunID:String?
  @State private var runKey=UUID().uuidString
  private var task:AgentSpaceTask{model.tasks.first{$0.id==initial.id} ?? initial}
- private var running:Bool{history.contains{["pending","running"].contains($0.run.status)}}
+ private var historyScope:HistoryScope {
+  HistoryScope(ownerEpoch:store.connectionOwnerEpoch,agentID:agentID,taskID:initial.id,sequence:store.scheduledRunSequence(for:agentID))
+ }
+ private var hasLoadedHistory:Bool{loadedHistoryScope?.identifiesSameTask(as:historyScope)==true}
+ private var visibleHistory:[AgentTaskOccurrence]{hasLoadedHistory ? history : []}
+ private func isActive(_ run:ServiceRun)->Bool {["pending","running"].contains(run.status)}
+ private func ownsTask(_ scope:HistoryScope)->Bool {
+  scope.ownerEpoch != nil && scope.identifiesSameTask(as:historyScope) && model.owner==store.identity && model.agentID==scope.agentID
+ }
+ private var canStartRun:Bool {
+  ownsTask(historyScope) && loadedHistoryScope==historyScope && historyError==nil
+   && !startingRun && !model.busy && pendingRunID==nil
+   && !visibleHistory.contains(where:{isActive($0.run)}) && model.runtime?.configured==true
+ }
  var body:some View {
+  let scope=historyScope
   List {
    Section{Text(task.title).font(.title3.weight(.semibold));Text(task.prompt).textSelection(.enabled)}
    Section("Schedule") {
@@ -70,12 +100,14 @@ struct AgentTaskDetail:View {
     LabeledContent("Repeat",value:taskDays(task.weekdays))
     if let next=task.nextRunAt,let date=RecordTimestamp.date(next){LabeledContent("Next run"){Text(taskDate(date,task.timezone))}}
     Button(task.enabled ? "Pause task":"Enable task"){var value=task.draft;value.enabled.toggle();Task{_=await model.saveTask(value)}}.disabled(model.busy||(!task.enabled && model.runtime?.configured != true))
-    Button("Run now"){Task{if await model.runTask(task.id,key:runKey){runKey=UUID().uuidString;history=await model.history(task.id)}}}.disabled(model.busy||running||model.runtime?.configured != true)
+    Button("Run now",action:startRun).disabled(!canStartRun)
     if model.runtime?.configured != true{Text("AI isn’t configured on this service. Your task can remain paused.").font(.footnote).foregroundStyle(.secondary)}
    }
    Section("Activity") {
-    if history.isEmpty{Text("No runs yet.").foregroundStyle(.secondary)}
-    ForEach(history){occurrence in VStack(alignment:.leading,spacing:8){HStack{Text(occurrence.run.status.capitalized).font(.subheadline.weight(.medium));Spacer();if let date=RecordTimestamp.date(occurrence.createdAt){Text(date,style:.date).font(.caption).foregroundStyle(.secondary)}}
+    if pendingRunID != nil {Text("Run requested…").foregroundStyle(.secondary)}
+    else if visibleHistory.isEmpty && historyError==nil{Text(hasLoadedHistory ? "No runs yet.":"Loading activity…").foregroundStyle(.secondary)}
+    if let historyError{Text(historyError).font(.footnote).foregroundStyle(.red)}
+    ForEach(visibleHistory){occurrence in VStack(alignment:.leading,spacing:8){HStack{Text(occurrence.run.status.capitalized).font(.subheadline.weight(.medium));Spacer();if let date=RecordTimestamp.date(occurrence.createdAt){Text(date,style:.date).font(.caption).foregroundStyle(.secondary)}}
       if let error=occurrence.run.error?.message{Text(error).font(.footnote).foregroundStyle(.secondary)}
       if let partial=occurrence.run.partialText,!partial.isEmpty{Text(partial).font(.subheadline).lineLimit(5)}
       if let references=occurrence.run.memorySources,!references.isEmpty {
@@ -84,15 +116,49 @@ struct AgentTaskDetail:View {
         Button{source=SourcePresentation(reference:reference,originID:"task-memory:"+occurrence.id)}label:{Label("Original · version \(reference.version)",systemImage:"doc.text").font(.caption).frame(minHeight:44)}
        }
       }
-      if ["pending","running","awaiting_approval"].contains(occurrence.run.status),let id=occurrence.run.id{Button("Cancel run"){Task{await model.cancelRun(id);history=await model.history(task.id)}}}
+      if ["pending","running","awaiting_approval"].contains(occurrence.run.status),let id=occurrence.run.id {
+       Button("Cancel run"){Task{guard ownsTask(scope)else{return};await model.cancelRun(id);if ownsTask(scope){await refreshHistory(for:historyScope)}}}
+      }
      }.padding(.vertical,6)}
    }
    if let error=model.error{Text(error).font(.footnote).foregroundStyle(.red)}
   }.navigationTitle("Scheduled task").toolbar{ToolbarItem(placement:.primaryAction){Button("Edit"){editing=true}}}
    .sheet(isPresented:$editing){AgentTaskEditor(model:model,initial:task.draft)}
    .sheet(item:$source){LiveSourceSheet(store:store,source:$0.reference)}
-   .task(id:task.id){history=await model.history(task.id)}
-   .refreshable{await model.reload();history=await model.history(task.id)}
+   .task(id:scope){await refreshHistory(for:scope)}
+   .refreshable{await model.reload();await refreshHistory(for:historyScope)}
+ }
+ private func startRun(){
+  guard canStartRun else{return}
+  let scope=historyScope
+  startingRun=true
+  Task {
+   defer{startingRun=false}
+   guard ownsTask(scope) else{return}
+   guard let run=await model.runTask(scope.taskID,key:runKey),ownsTask(scope) else{return}
+   runKey=UUID().uuidString
+   if isActive(run),let id=run.id,!visibleHistory.contains(where:{$0.run.id==id}){pendingRunID=id}
+   await refreshHistory(for:historyScope)
+  }
+ }
+ private func refreshHistory(for scope:HistoryScope)async {
+  guard scope==historyScope,ownsTask(scope) else{return}
+  if let loadedHistoryScope,!loadedHistoryScope.identifiesSameTask(as:scope){pendingRunID=nil;historyError=nil}
+  let request=UUID()
+  historyRequest=request
+  func isCurrent()->Bool {
+   !Task.isCancelled && historyRequest==request && historyScope==scope && ownsTask(scope)
+  }
+  do {
+   let rows=try await model.history(scope.taskID)
+   guard isCurrent()else{return}
+   history=rows;loadedHistoryScope=scope;historyError=nil
+   // History is bounded to the latest 20 occurrences. A full page can
+   // already have moved past an old receipt during a long disconnect.
+   if let pendingRunID,rows.count>=20 || rows.contains(where:{$0.run.id==pendingRunID}){self.pendingRunID=nil}
+  }catch is CancellationError {} catch {
+   if isCurrent(){historyError="Couldn’t refresh task activity. Pull down to try again."}
+  }
  }
 }
 private func taskClock(_ hour:Int,_ minute:Int,_ timezone:String)->String{String(format:"%02d:%02d",hour,minute)+" · "+timezone.replacingOccurrences(of:"_",with:" ")}

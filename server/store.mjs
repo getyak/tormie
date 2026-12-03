@@ -10,6 +10,7 @@ import {SessionDevices} from './session-devices.mjs';
 import {projectCitationSources} from './citation-sources.mjs';
 import {recordTextLayer} from './record-text.mjs';
 import {completedNoteEdit} from './note-edit-proposal.mjs';
+import {admittedRunContextRevision} from './conversation-context-schema.mjs';
 
 export const sha = value => createHash('sha256').update(value).digest('hex');
 export class Fault extends Error {
@@ -532,6 +533,10 @@ export class Store {
     return this.receipt(user, 'records:edit:' + id, key, input, () => {
       const record = this.getCurrentRecord(user, id);
       if (input.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before saving.');
+      const replacesMetadataTags = Object.hasOwn(input, 'metadata_tags');
+      if (replacesMetadataTags && (!Object.hasOwn(input, 'text') || Object.hasOwn(input, 'tags') || !Array.isArray(input.metadata_tags))) {
+        fail(400, 'invalid_metadata_tags', 'Supply replacement metadata tags with edited text.');
+      }
       const isRestoration = Object.hasOwn(input, 'restore_text_from_version');
       const appliesNoteEdit = Object.hasOwn(input, 'apply_note_edit_message_id');
       const bodyDerived = !isRestoration && !appliesNoteEdit && hasDerivedBody(record);
@@ -582,12 +587,16 @@ export class Store {
           if (!known.has(assetID)) assets.push(asset);
         }
       }
-      const value = this.validateRecord({ ...record, ...input, meta: record.meta, assets: removesImages || input.append_asset_ids ? assets : (input.assets ?? assets) });
+      const value = this.validateRecord({ ...record, ...input, ...(replacesMetadataTags ? { tags: input.metadata_tags } : {}),
+        meta: record.meta, assets: removesImages || input.append_asset_ids ? assets : (input.assets ?? assets) });
       const version = record.version + 1; const updated_at = now();
       if (Object.hasOwn(input, 'text')) {
         const catalog = [...record.tags, ...value.tags];
-        const previousInline = new Set(extractTags(record.text, record.tags));
-        const metadata = value.tags.filter(tag => !previousInline.has(normalizeTag(tag)));
+        let metadata = value.tags;
+        if (!replacesMetadataTags) {
+          const previousInline = new Set(extractTags(record.text, record.tags));
+          metadata = metadata.filter(tag => !previousInline.has(normalizeTag(tag)));
+        }
         value.tags = mergeTags(metadata, extractTags(value.text, catalog));
         if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
       } else if (Object.hasOwn(input, 'tags')) {
@@ -767,7 +776,7 @@ export class Store {
     }
     const citationSources=projectCitationSources({sources:message.sources,input,remotePayload,remoteCalls});
     if (completedNoteEdit(message.text, input, message.sources)) authored.note_edit_proposal = true;
-    return {...authored,...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:{}),...(citationSources !== undefined ? {citation_sources:citationSources} : {}),context_revision:input.context_revision??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
+    return {...authored,...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:{}),...(citationSources !== undefined ? {citation_sources:citationSources} : {}),context_revision:admittedRunContextRevision(input)??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
   }
   setMessageReaction(user, id, emoji, actor = 'user') {
     validateID(id); emoji = reactionEmoji(emoji);

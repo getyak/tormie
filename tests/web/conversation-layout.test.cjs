@@ -43,7 +43,7 @@ async function macHost(directory,serviceOrigin){
  finally{clearTimeout(startup);lines.close();child.stdout.resume();}
 }
 
-async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,mac=false}={}){
+async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,mac=false,needCapture=true}={}){
  const [{createApplication},{configuration},{createPreviewServer,closePreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
  const directory=await mkdtemp(join(tmpdir(),'conversation-layout-'));
  const config=configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'});
@@ -78,8 +78,11 @@ async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,ma
   await page.getByRole('button',{name:'Sign in',exact:true}).click();
   await page.waitForFunction(()=>!!document.querySelector('#saved-notes [data-record]'));
  }
- await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor().catch(async error=>{throw Error(error.message+'\nSynthetic page: '+await page.locator('body').innerText());});
- const capture=page.getByRole('textbox',{name:'New record',exact:true});await capture.waitFor();
+ const capture=page.getByRole('textbox',{name:'New record',exact:true});
+ if(needCapture){
+  await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor().catch(async error=>{throw Error(error.message+'\nSynthetic page: '+await page.locator('body').innerText());});
+  await capture.waitFor();
+ }
  return {page,context,app,user,capture,origin};
 }
 async function openAgent(page){
@@ -114,7 +117,7 @@ for(const engine of [chromium,webkit]){
   await openAgent(page);
   const input=page.getByRole('textbox',{name:'Message',exact:true});
   const submit=async text=>{await input.fill(text);await page.getByRole('button',{name:'Send',exact:true}).click();};
-  const review=page.locator('article.chat-tool-event').filter({has:page.getByRole('heading',{name:'Review new note',exact:true})});
+  const review=page.getByRole('article').filter({has:page.getByRole('heading',{name:'Review new note',exact:true})});
   const editor=review.getByRole('textbox',{name:'Note text'});
   await submit('Please create this synthetic note for me to cancel.');
   await editor.waitFor();
@@ -171,7 +174,8 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
    const followup=Array.from({length:12},(_,index)=>`Synthetic explanation ${index+1}. The source references remain fixed as the interface changes.`).join('\n\n');
    return Response.json({choices:[{message:{content:opening+'\n\n'+followup}}]});
   };
-  const {page,context,app,user}=await fixture(t,engine,{provider,mac});
+  // The Mac host opens Notes with its capture editor collapsed.
+  const {page,context,app,user}=await fixture(t,engine,{provider,mac,needCapture:false});
   for(const [index,text] of originals.entries()){
    records.push(app.store.createRecord(user.id,{text,tags:['#Eval/Original'],
     captured_at:new Date(Date.UTC(2026,10,10,0,index)).toISOString()},randomUUID()));
@@ -210,7 +214,7 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
   app.store.updateRecord(user.id,records[0].id,{expected_version:1,text:'Synthetic architecture first note changed after the reply.'},randomUUID());
 
   const filters=page.getByRole('dialog',{name:'Filter notes',exact:true});
-  await page.getByRole('button',{name:'Tormie, filter notes',exact:true}).click();
+  await page.getByRole('button',{name:mac?'Notes, filter notes':'Tormie, filter notes',exact:true}).click();
   await filters.getByRole('combobox',{name:'Note order'}).selectOption('oldest');
   await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,records[0].id);
   await open();await links.nth(1).waitFor({state:'attached'});assert.deepEqual(await citations(),expected);await close();

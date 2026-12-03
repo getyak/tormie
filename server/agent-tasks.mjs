@@ -3,8 +3,10 @@ import {Fault,fail,sha,validateID} from './store.mjs';
 import {parseWorkspaceHeartbeat} from './agent-workspace.mjs';
 
 const days={Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6,Sun:7};
+const clockFields={hour:'2-digit',minute:'2-digit',hourCycle:'h23'};
+const utcClock=new Intl.DateTimeFormat('en-US',{timeZone:'UTC',...clockFields});
 function formatter(timezone) {
-  try { return new Intl.DateTimeFormat('en-US',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit',weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}); }
+  try { return new Intl.DateTimeFormat('en-US',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit',weekday:'short',...clockFields}); }
   catch { fail(400,'invalid_timezone','Choose a valid time zone.'); }
 }
 const local=(format,date)=>Object.fromEntries(format.formatToParts(date).map(x=>[x.type,x.value]));
@@ -14,8 +16,15 @@ const sourceKeys=sources=>(sources||[]).map(sourceKey).sort().join('|');
 export function nextOccurrence(task,after,lastSlot=null) {
   const format=formatter(task.timezone);const began=Date.parse(after);
   if(!Number.isFinite(began)) fail(400,'invalid_schedule','Choose a valid schedule time.');
+  if(!Number.isInteger(task.hour)||task.hour<0||task.hour>23||!Number.isInteger(task.minute)||task.minute<0||task.minute>59)
+    fail(400,'invalid_schedule','No future occurrence was found.');
+  const targetClock=utcClock.format(Date.UTC(2000,0,1,task.hour,task.minute));
+  const formatClock=new Intl.DateTimeFormat('en-US',{timeZone:task.timezone,...clockFields}).format;
+  // Visit every UTC minute so gaps, folds and historical offsets keep the
+  // same ordering. Only matching wall-clock minutes need calendar parts.
   for(let at=Math.floor(began/60000)*60000+60000,end=at+22*86400000;at<end;at+=60000) {
-    const parts=local(format,new Date(at));const slot=slotOf(parts);
+    if(formatClock(at)!==targetClock) continue;
+    const parts=local(format,at);const slot=slotOf(parts);
     if(Number(parts.hour)===task.hour&&Number(parts.minute)===task.minute&&task.weekdays.includes(days[parts.weekday])&&slot!==lastSlot) return {at:new Date(at).toISOString(),slot};
   }
   fail(400,'invalid_schedule','No future occurrence was found.');

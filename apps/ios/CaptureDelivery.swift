@@ -24,7 +24,7 @@ struct CaptureDraftLibrary: View {
             case .message(let draft):
               VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: "To " + store.recoveryRecipient(for: draft)).font(.caption).foregroundStyle(.secondary)
-                Label(draft.text.isEmpty ? "Message draft" : draft.text, systemImage: "bubble.left").lineLimit(2)
+                Label(draft.displayText.isEmpty ? "Message draft" : draft.displayText, systemImage: "bubble.left").lineLimit(2)
               }.frame(minHeight: 44)
             }
           }
@@ -53,6 +53,10 @@ struct CaptureDraftEditor: View {
   private var sendDisabledReason: String? {
     guard case .message(let message) = selection else { return nil }
     return store.messageRecoveryDisabledReason(message, text: text)
+  }
+  private var sendTitle: String {
+    if case .message(let message) = selection, message.messageOnlyText != nil { return "Send without Notes" }
+    return "Send"
   }
   init(store: WorkspaceStore, selection: CaptureEditSelection) {
     self.store = store; self.selection = selection; _text = State(initialValue: selection.text)
@@ -90,7 +94,7 @@ struct CaptureDraftEditor: View {
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.disabled(sending) }
           ToolbarItem(placement: .confirmationAction) {
-            Button(sending ? "Saving…" : "Send") {
+            Button(sending ? "Saving…" : sendTitle) {
               sending = true
               Task {
                 let saved: Bool

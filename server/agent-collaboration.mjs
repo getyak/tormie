@@ -20,6 +20,12 @@ export const agentToolDefinitions = [
   definition('tormie_agent_task_status', 'Read the actual status and bounded confirmed outcome of one delegation created by this Agent. Pending, stopped and uncertain outcomes are distinct.', { task_id: { type: 'string' } }, ['task_id']),
   definition('tormie_agent_task_cancel', 'Request cancellation of one delegation created by this Agent. Requires exact approval. Running local work is only cancelled after the Mac confirms it stopped.', { task_id: { type: 'string' } }, ['task_id'])
 ];
+const agentDiscoveryIntents = [
+  ['tormie_agent_task_status', /\b(?:task|delegation)\b.{0,24}\b(?:status|progress|result)\b|\b(?:status|progress|result)\b.{0,24}\b(?:task|delegation)\b|(?:任务|委派).{0,8}(?:状态|进度|结果)|(?:状态|进度|结果).{0,8}(?:任务|委派)/u],
+  ['tormie_agent_task_cancel', /\b(?:cancel|stop)\b.{0,24}\b(?:task|delegation)\b|(?:取消|停止|终止).{0,8}(?:任务|委派)/u],
+  ['tormie_agent_delegate', /\bdelegate\b|委派(?:给|到|任务)|(?:交给|交由).{0,8}(?:智能体|代理)/u],
+  ['tormie_agents_list', /\b(?:list|which|online|available)\b.{0,24}\bagents?\b|\bagents?\b.{0,24}\b(?:online|available)\b|(?:哪些|列出|在线|可用).{0,8}(?:智能体|代理)|(?:智能体|代理).{0,8}(?:哪些|在线|可用)/u],
+];
 
 function text(value, maximum, label, empty = false) {
   if (typeof value !== 'string' || (!empty && !value.trim()) || Buffer.byteLength(value) > maximum || value.includes('\0')) fail(400, 'invalid_agent_arguments', `Use a bounded ${label}.`);
@@ -174,8 +180,14 @@ export class AgentCollaboration {
   hostWork(user,id){return !!this.store.db.prepare("SELECT 1 FROM agent_delegations t JOIN collaboration_hosts h ON h.id=json_extract(t.target,'$.host_id') WHERE t.user_id=? AND COALESCE(h.installation_id,h.id)=? AND (t.status IN ('queued','running','cancel_requested') OR t.stop_requested=1)").get(user,this.installation(user,id));}
   searchTools(user, agent, query, limit = 5) {
     this.agents.resolve(user, agent);
-    const words = String(query).toLowerCase().split(/[\s_-]+/u).filter(Boolean), broad = /agents?|delegate|collaborat|online|availability|status|task|委派|协作|智能体|在线|任务/u.test(String(query).toLowerCase());
-    return agentToolDefinitions.map((item, index) => ({ item, index, score: words.reduce((n, word) => n + (`${item.name} ${item.description}`.toLowerCase().includes(word) ? 1 : 0), 0) || (broad ? 0.5 : 0) })).filter(item => item.score).sort((a, b) => b.score - a.score || a.index - b.index).slice(0, Math.max(1, Math.min(5, limit))).map(({ item }) => ({ ...item, function_name: item.name, connection_id: AGENT_CONNECTION_ID, service: 'Your Agents', generation: 1, schema_hash: digest(item.inputSchema) }));
+    const intent = String(query).trim().toLowerCase();
+    const preferred = agentToolDefinitions.find(tool => tool.name === intent)?.name ??
+      agentDiscoveryIntents.find(([, pattern]) => pattern.test(intent))?.[0];
+    const words = /\bagents?\b/u.test(intent) ? intent.match(/[a-z0-9]{3,}/gu) ?? [] : [];
+    return agentToolDefinitions.map(item => ({ item, preferred: item.name === preferred,
+      score: words.filter(word => `${item.name} ${item.description}`.toLowerCase().includes(word)).length }))
+      .filter(item => item.preferred || item.score).sort((a, b) => Number(b.preferred) - Number(a.preferred) || b.score - a.score)
+      .slice(0, Math.max(1, Math.min(5, limit))).map(({ item }) => ({ ...item, function_name: item.name, connection_id: AGENT_CONNECTION_ID, service: 'Your Agents', generation: 1, schema_hash: digest(item.inputSchema) }));
   }
   toolPolicy(user, agent, name) {
     this.agents.resolve(user, agent); const item = agentToolDefinitions.find(tool => tool.name === name);

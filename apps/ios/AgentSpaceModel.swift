@@ -179,16 +179,18 @@ import Observation
    tasks.removeAll{$0.id==saved.id};tasks.insert(saved,at:0);error=nil;return true
   }catch{if current(stamp){self.error=error.localizedDescription};return false}
  }
- func history(_ id:String)async->[AgentTaskOccurrence] {
-  guard active,let client else{return []};let stamp=generation,agent=agentID
-  do {let rows=try await client.agentTaskHistory(id,agentID:agent);return current(stamp) ? rows:[]}
-  catch{if current(stamp){self.error=error.localizedDescription};return []}
+ func history(_ id:String)async throws->[AgentTaskOccurrence] {
+  guard active,let client else{throw CancellationError()}
+  let stamp=generation
+  let rows=try await client.agentTaskHistory(id,agentID:agentID)
+  guard current(stamp)else{throw CancellationError()}
+  return rows
  }
- func runTask(_ id:String,key:String)async->Bool {
-  guard active,!busy,let client else{return false};let stamp=generation,agent=agentID
+ func runTask(_ id:String,key:String)async->ServiceRun? {
+  guard active,!busy,let client else{return nil};let stamp=generation,agent=agentID
   busy=true;defer{if current(stamp){busy=false}}
-  do{_=try await client.runAgentTask(id,key:key,agentID:agent);guard current(stamp)else{return false};await reload();return current(stamp)}
-  catch{if current(stamp){self.error=error.localizedDescription};return false}
+  do{let run=try await client.runAgentTask(id,key:key,agentID:agent);guard current(stamp)else{return nil};await reload();return current(stamp) ? run:nil}
+  catch{if current(stamp){self.error=error.localizedDescription};return nil}
  }
  func cancelRun(_ id:String)async {
   guard active,let client else{return};let stamp=generation

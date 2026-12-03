@@ -34,7 +34,7 @@ import { OnboardingStore } from './onboarding.mjs';
 import { createConnectionRoutes } from './connections.mjs';
 import { ConversationTools } from './conversation-tools.mjs';
 import { CardToolRoutes } from './card-tool-routes.mjs';
-import { chatReferenceDay } from './card-tools.mjs';
+import { chatReferenceDay, previousMonthNotes } from './card-tools.mjs';
 import {AgentCollaboration} from './agent-collaboration.mjs';
 import {WebSearchTools} from './web-search.mjs';
 import {collaborationRoute} from './collaboration-http.mjs';
@@ -347,7 +347,9 @@ function assembleApplication({
         record_version_pages: true, record_text_restoration: true, related_note_sources: true,
         notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true,
         card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
-        note_create_review: true, agent_markdown_workspace: !!workspace,
+        note_create_review: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
+        message_only_chat: true,
+        calendar_note_search: true,
       },
     };
   }
@@ -778,7 +780,8 @@ function assembleApplication({
       const id = validateID(recordVersionPath[1]);
       agentSource(id);
       const { record, current } = store.getRecordVersion(user, id, Number(recordVersionPath[2]), { currentTextMetadataOnly: true });
-      return json(response, 200, { record, current: { version: current.version, coordinate: recordTextLayer(current).coordinate } });
+      return json(response, 200, { record, current: { version: current.version, coordinate: recordTextLayer(current).coordinate },
+        edit_capabilities: { replace_metadata_tags: true } });
     }
     const relatedNotesPath = path.match(/^\/records\/([0-9a-f-]+)\/related$/i);
     if (relatedNotesPath && method === 'GET') {
@@ -881,7 +884,7 @@ function assembleApplication({
         scope(session, 'records:write'); const input = await data(request);
         agentSource(id);
         if (['restore_text_from_version', 'apply_note_edit_message_id'].some(field => Object.hasOwn(input, field))) fail(400, 'invalid_edit', 'Use the dedicated version update endpoint.');
-        if (['transcript_text', 'append_asset_ids', 'remove_image_asset_ids'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
+        if (['transcript_text', 'append_asset_ids', 'remove_image_asset_ids', 'metadata_tags'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
         if (Object.hasOwn(input, 'append_asset_ids')) checkAssetReferences([{ assets: input.append_asset_ids }]);
         return json(response, 200, { record: store.updateRecord(user, id, input, key(request)) });
       }
@@ -1073,9 +1076,17 @@ function assembleApplication({
       }
       return json(response,200,result);
     }
-    if (['/messages', '/agent/run'].includes(path) && method === 'POST') {
+    if (['/messages', '/agent/run', '/messages/message-only'].includes(path) && method === 'POST') {
       scope(session, 'messages:write'); const input = await data(request); const useAI = path === '/agent/run' || input.request_ai !== false; if(useAI)privacy.require(user,'ai_processing');
-      const acceptWhileReplying = path === '/messages' && input.accept_while_replying === true;
+      const messageOnly=path==='/messages/message-only';
+      const acceptWhileReplying = path !== '/agent/run' && input.accept_while_replying === true;
+      if(Object.hasOwn(input,'context_mode'))fail(400,'invalid_message_only_context','Use the message-only endpoint to send only this message.');
+      if(messageOnly && ((input.request_ai!==undefined&&input.request_ai!==true) ||
+        typeof input.text!=='string' || !input.text.trim() ||
+        (Object.hasOwn(input,'sources')&&(!Array.isArray(input.sources)||input.sources.length)) ||
+        ['card_context','card_handoff','reply_to_message_id','note_research_scope','note_edit_target','reference_day','context_timezone','calendar_note_search'].some(key=>Object.hasOwn(input,key)) ||
+        ['note_research','note_create_review','analyze_images','analyze_card_images','include_card_text_layers'].some(key=>input[key]!==undefined&&input[key]!==false)))
+        fail(400,'invalid_message_only_context','Send plain text to Tormie in Main to use only this message.');
       if (Object.hasOwn(input, 'note_edit_target')) {
         sessionOnly(session);
         if (!useAI || input.note_research !== true || (input.agent_id ?? 'tormie') !== 'tormie' || !input.note_edit_target) {
@@ -1085,6 +1096,9 @@ function assembleApplication({
       if(Object.hasOwn(input,'card_context') && Object.hasOwn(input,'conversation_id')) fail(400,'ambiguous_context','Choose a card or an existing conversation.');
       if(input.card_context && Object.hasOwn(input.card_context,'space_version'))scope(session,'space:read');
       const requested=input.conversation_id?contexts.get(user,input.conversation_id):null;
+      if(messageOnly && (!requested || !agents.isSharedConversation(user,requested.id) ||
+        (input.agent_id??requested.agent_id??'tormie')!=='tormie' || requested.anchor || requested.sources?.length))
+        fail(400,'invalid_message_only_context','Send plain text to Tormie in Main to use only this message.');
       if (Object.hasOwn(input,'analyze_card_images') && typeof input.analyze_card_images !== 'boolean')
         fail(400,'invalid_card_vision','Choose whether to include the saved card images.');
       const cardVision=input.analyze_card_images===true;
@@ -1099,6 +1113,7 @@ function assembleApplication({
         fail(400,'invalid_note_research','Choose whether this request should search notes.');
       if (input.note_research === true || input.card_context || requested?.anchor || requested?.sources?.length || input.sources?.length || input.analyze_images === true || cardVision || cardTextLayers) scope(session, 'records:read');
       let noteResearchScope;
+      let calendarNoteSearch;
       if(Object.hasOwn(input,'note_research_scope')){
         const search=input.note_research_scope;
         const keys=['q','tag','captured_from','captured_before','sort'];
@@ -1111,6 +1126,16 @@ function assembleApplication({
         const {tag_scope,sort_scope,capture_scope}=responseScope;
         noteResearchScope={q,sort:sort_scope,...(tag_scope?{tag:tag_scope}:{}),
           ...(capture_scope?.from?{captured_from:capture_scope.from}:{}),...(capture_scope?.before?{captured_before:capture_scope.before}:{})};
+      }else if(!messageOnly&&useAI&&!input.note_edit_target&&!input.card_context&&!requested?.anchor&&!input.reply_to_message_id&&
+          !input.sources?.length&&input.analyze_images!==true&&!cardVision&&!cardTextLayers&&
+          (input.agent_id??requested?.agent_id??'tormie')==='tormie'){
+        const search=previousMonthNotes(input.text,input.context_timezone);
+        if(search){
+          scope(session,'records:read');
+          const {scope:searchScope,...calendar}=search;
+          noteResearchScope=searchScope;
+          calendarNoteSearch=calendar;
+        }
       }
       let referenceDay;
       if(Object.hasOwn(input,'reference_day')){
@@ -1125,7 +1150,7 @@ function assembleApplication({
           fail(400,'invalid_card_handoff','Choose a saved card reply and the account Main conversation.');
       }
       if (useAI) { scope(session, 'agent:run'); scope(session, 'messages:read'); }
-      const terminalReadTools=useAI && session.kind==='api' && request.headers['x-tormie-chat-tools']==='read';
+      const terminalReadTools=useAI && !messageOnly && session.kind==='api' && request.headers['x-tormie-chat-tools']==='read';
       if(terminalReadTools)for(const required of terminalToolScopes)scope(session,required);
       if(useAI && !input.card_context)runs.reconcileWaiting(user,requested?.id||store.primaryConversation(user).id);
       if(remoteChat.binding(user,input.agent_id)){
@@ -1133,7 +1158,8 @@ function assembleApplication({
         remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>remoteChat.send(user,session.hash,input,origin,{defaultToPrimary:true,acceptWhileReplying}));
         return json(response,201,{...result,message:provenanceView(session,result.message)});
       }
-      const result = store.receipt(user, 'messages:withrun', key(request), terminalReadTools?{input,terminal_read_tools:true}:input, () => {
+      const receiptInput=messageOnly?{input,context_mode:'message_only'}:terminalReadTools?{input,terminal_read_tools:true}:input;
+      const result = store.receipt(user, 'messages:withrun', key(request), receiptInput, () => {
         if(!(typeof input.text==='string' && input.text.trim()) && !input.sources?.length) fail(400,'invalid_message','Add a message or choose a source to send.');
         const agent=agents.resolve(user,input.agent_id||requested?.agent_id||'tormie');
         let conversation,discussion_resolution;
@@ -1164,10 +1190,11 @@ function assembleApplication({
         const canReadSources=signedIn||session.scopes.includes('records:read');
         const run=useAI?runs.insert(user,{
           kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,
+          ...(messageOnly?{context_mode:'message_only'}:{}),
           sources:message.sources,reply_to_message_id:input.reply_to_message_id,reference_day:referenceDay,
-          note_create_review:signedIn && input.note_create_review===true,
-          note_research:input.note_research===true,note_research_scope:noteResearchScope,note_edit_target:input.note_edit_target,analyze_images:input.analyze_images===true,analyze_card_images:cardVision,allow_reaction:!input.note_edit_target&&!terminalReadTools&&input.allow_reaction===true,
-          tools_authorized:terminalReadTools||signedIn&&request.headers['x-tormie-chat-tools']==='1',terminal_read_tools:terminalReadTools,
+          note_create_review:signedIn && input.note_create_review===true && !calendarNoteSearch,
+          note_research:input.note_research===true||!!calendarNoteSearch,note_research_scope:noteResearchScope,calendar_note_search:calendarNoteSearch,note_edit_target:input.note_edit_target,analyze_images:input.analyze_images===true,analyze_card_images:cardVision,allow_reaction:!input.note_edit_target&&!terminalReadTools&&input.allow_reaction===true,
+          tools_authorized:!messageOnly&&(terminalReadTools||signedIn&&request.headers['x-tormie-chat-tools']==='1'),terminal_read_tools:terminalReadTools,
           builtin_tools_only:input.builtin_tools_only===true,
           tool_session_hash:signedIn||terminalReadTools?session.hash:null,tool_origin:origin,include_onboarding:signedIn&&!noteResearchScope,
           include_space:signedIn||session.scopes.includes('space:read'),include_workspace:signedIn&&!noteResearchScope,

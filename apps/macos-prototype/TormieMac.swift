@@ -69,7 +69,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var window: NSWindow!
     private weak var workspaceDragRegion: WindowDragRegion?
     private weak var workspaceSidebarMenuItem: NSMenuItem?
+    private weak var refreshNotesMenuItem: NSMenuItem?
+    private var notesScrollMonitor: Any?
     private static let sidebarToolbarItem = NSToolbarItem.Identifier("workspace.sidebar")
+    private static let searchToolbarItem = NSToolbarItem.Identifier("workspace.search")
+    private static let composeToolbarItem = NSToolbarItem.Identifier("workspace.compose")
     private lazy var workspaceToolbar: NSToolbar = {
         let toolbar = NSToolbar(identifier: "TormieWorkspace")
         toolbar.delegate = self
@@ -115,13 +119,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = false
+        notesScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            self?.sendNotesScroll(event)
+            return event
+        }
         let available = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: min(1200, available.width - 80), height: min(820, available.height - 70)), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "Tormie"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
-        window.backgroundColor = NSColor(calibratedWhite: 0.98, alpha: 1)
+        window.backgroundColor = .windowBackgroundColor
         window.minSize = NSSize(width: 380, height: 280)
         let root = NSView(frame: window.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 1200, height: 820))
         webView.frame = root.bounds; webView.autoresizingMask = [.width, .height]
@@ -145,7 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             window.titlebarAppearsTransparent = false
             window.styleMask.remove(.fullSizeContentView)
             window.toolbarStyle = .unifiedCompact
-            window.titlebarSeparatorStyle = .line
+            window.titlebarSeparatorStyle = .automatic
             window.toolbar = workspaceToolbar
         } else {
             window.toolbar = nil
@@ -158,15 +166,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         refreshWorkspaceToolbar()
     }
 
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.sidebarToolbarItem] }
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.sidebarToolbarItem] }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [Self.sidebarToolbarItem, .flexibleSpace, Self.searchToolbarItem, Self.composeToolbarItem]
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarAllowedItemIdentifiers(toolbar)
+    }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        guard identifier == Self.sidebarToolbarItem else { return nil }
+        let label: String, symbol: String, action: Selector
+        switch identifier {
+        case Self.sidebarToolbarItem:
+            (label, symbol, action) = ("Toggle Sidebar", "sidebar.leading", #selector(toggleWorkspaceSidebar))
+        case Self.searchToolbarItem:
+            (label, symbol, action) = ("Search Notes", "magnifyingglass", #selector(searchWorkspaceNotes))
+        case Self.composeToolbarItem:
+            (label, symbol, action) = ("New Note", "square.and.pencil", #selector(composeWorkspaceNote))
+        default:
+            return nil
+        }
         let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = label
+        item.paletteLabel = label
+        item.toolTip = label
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         item.target = self
-        item.action = #selector(toggleWorkspaceSidebar)
-        configureWorkspaceToolbarItem(item)
+        item.action = action
+        if identifier == Self.sidebarToolbarItem { configureWorkspaceToolbarItem(item) }
         return item
     }
 
@@ -180,6 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
     private func refreshWorkspaceToolbar() {
         workspaceSidebarMenuItem?.isEnabled = window.toolbar != nil && window.isKeyWindow && !quickNoteActive
+        refreshNotesMenuItem?.isEnabled = workspaceSidebarMenuItem?.isEnabled == true
         if let item = window.toolbar?.items.first(where: { $0.itemIdentifier == Self.sidebarToolbarItem }) {
             configureWorkspaceToolbarItem(item)
         }
@@ -188,7 +216,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     @objc private func toggleWorkspaceSidebar() {
         guard NSApp.keyWindow === window, window.toolbar != nil else { return }
         if quickNoteActive { expandWorkspace(); return }
-        webView.evaluateJavaScript("window.dispatchEvent(new Event('tormie-toggle-workspace-sidebar'))", completionHandler: nil)
+        dispatchWorkspaceCommand("tormie-toggle-workspace-sidebar")
+    }
+    @objc private func searchWorkspaceNotes() { openNotesSearch() }
+    @objc private func composeWorkspaceNote() { dispatchWorkspaceCommand("tormie-compose-workspace-note") }
+
+    private func dispatchWorkspaceCommand(_ event: String) {
+        guard NSApp.keyWindow === window, window.toolbar != nil else { return }
+        webView.evaluateJavaScript("window.dispatchEvent(new Event('\(event)'))", completionHandler: nil)
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -222,6 +257,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let sidebar = viewMenu.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleWorkspaceSidebar), keyEquivalent: "s")
         sidebar.target = self; sidebar.keyEquivalentModifierMask = [.command, .option]; sidebar.isEnabled = false
         workspaceSidebarMenuItem = sidebar
+        let refreshNotes = viewMenu.addItem(withTitle: "Sync Notes", action: #selector(syncNotes), keyEquivalent: "r")
+        refreshNotes.target = self; refreshNotes.isEnabled = false
+        refreshNotesMenuItem = refreshNotes
         viewRoot.submenu = viewMenu; main.addItem(viewRoot)
         let windowRoot = NSMenuItem(); windowRoot.title = "Window"
         let windowMenu = NSMenu(title: "Window")
@@ -285,6 +323,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         focusWorkspaceKeyboard()
         webView.evaluateJavaScript("window.dispatchEvent(new Event('tormie-open-notes-search'))", completionHandler: nil)
     }
+    @objc private func syncNotes() {
+        guard NSApp.keyWindow === window, !quickNoteActive else { return }
+        webView.evaluateJavaScript("window.dispatchEvent(new Event('tormie-refresh-notes'))", completionHandler: nil)
+    }
+
+    private func sendNotesScroll(_ event: NSEvent) {
+        guard event.window === window, window.isKeyWindow, !quickNoteActive, webView.url != nil,
+              event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return }
+        let phase: String
+        switch event.phase {
+        case .began: phase = "begin"
+        case .changed: phase = "change"
+        case .ended: phase = "end"
+        case .cancelled: phase = "cancel"
+        default: return
+        }
+        let point = webView.convert(event.locationInWindow, from: nil)
+        if phase == "begin" && !webView.bounds.contains(point) { return }
+        let zoom = webView.pageZoom
+        let x = point.x / zoom
+        let y = (webView.isFlipped ? point.y : webView.bounds.height - point.y) / zoom
+        let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
+        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-notes-scroll',{detail:{phase:'\(phase)',x:\(x),y:\(y),dx:\(dx),dy:\(dy)}}))", completionHandler: nil)
+    }
     private func focusWorkspaceKeyboard() {
         let responder = window.firstResponder as? NSView
         if responder !== webView && responder?.isDescendant(of: webView) != true {
@@ -338,7 +400,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     func windowDidResize(_ notification: Notification) { reportWindow() }
     func windowDidBecomeKey(_ notification: Notification) { refreshWorkspaceToolbar() }
-    func windowDidResignKey(_ notification: Notification) { workspaceSidebarMenuItem?.isEnabled = false }
+    func windowDidResignKey(_ notification: Notification) { workspaceSidebarMenuItem?.isEnabled = false; refreshNotesMenuItem?.isEnabled = false }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if webView === self.webView { setWorkspaceToolbar(enabled: false) }
     }
@@ -506,7 +568,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 respond(["ok": false]); return
             }
             setWorkspaceToolbar(enabled: enabled)
-            respond(["ok": true])
+            respond(["ok": true, "noteActions": enabled])
             return
         }
         if kind == "readPastedWeChatImage" {
@@ -709,7 +771,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         #endif
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { authentication?.cancel(); activeShareSave?.cancel(nil); activeShare?.cancel(); activePicker?.cancel(nil); recordWindows.closeAll(); helper?.terminate() }
+    func applicationWillTerminate(_ notification: Notification) { if let notesScrollMonitor { NSEvent.removeMonitor(notesScrollMonitor) }; authentication?.cancel(); activeShareSave?.cancel(nil); activeShare?.cancel(); activePicker?.cancel(nil); recordWindows.closeAll(); helper?.terminate() }
 }
 
 @main struct TormieMacApp {

@@ -34,6 +34,7 @@ export class TormieAPI {
       headers: { Accept: 'application/json', 'X-Tormie-Chat-Tools': '1', ...(body && !multipart ? { 'Content-Type': binary ? (body.type || 'application/octet-stream') : 'application/json' } : {}),
         ...(method !== 'GET' ? { 'Idempotency-Key': idempotencyKey || crypto.randomUUID(), ...(this.csrf ? { 'X-CSRF-Token': this.csrf } : {}) } : {}), ...headers } };
     options.headers = new Headers(options.headers);
+    if (path === '/messages/message-only') options.headers.delete('X-Tormie-Chat-Tools');
     if (!publicRequest) options.headers.set('X-Tormie-User-ID', userID);
     if (body !== undefined) options.body = multipart || binary ? body : JSON.stringify(body);
     try {
