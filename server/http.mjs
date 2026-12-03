@@ -338,7 +338,7 @@ function assembleApplication({
         agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true,
         record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true,
         cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true,
-        shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, message_only_chat: true,
+        shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true,
         note_research: true, web_search: webTools.available, onboarding: true, mcp_connections: true,
         shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true,
         ai: !!config.ai.enabled, vision: !!config.ai.vision,
@@ -348,6 +348,7 @@ function assembleApplication({
         notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true,
         card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
         note_create_review: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
+        message_only_chat: true,
       },
     };
   }
