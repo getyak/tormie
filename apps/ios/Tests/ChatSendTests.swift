@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 import ImageIO
 
@@ -205,6 +206,101 @@ private func rewriteLegacyQueues(_ file: URL, client: ServiceClient, checkpointE
     && finalCounts["message_attempts"] == 6, "No dedicated attempt reaches the ordinary chat route")
   let sidecar = cache.root.appendingPathComponent("chat-drafts").appendingPathComponent(owner.storageKey).appendingPathComponent("message-only.json")
   check(!FileManager.default.fileExists(atPath: sidecar.path), "Acknowledging the protected queue entry removes its companion copy")
+  try await testScopedDraftHandoff(root: root.appendingPathComponent("scoped-handoff"), url: url,
+    user: user, owner: owner, privacy: store.processingPrivacy, check: check)
   print("\(checks) chat send checks, 0 failures")
+ }
+
+ private static func testScopedDraftHandoff(root: URL, url: URL, user: ServiceUser, owner: WorkspaceIdentity,
+   privacy: ProcessingPrivacy?, check: (Bool, String) -> Void) async throws {
+  func waitFor(_ condition: () -> Bool) async -> Bool {
+   for _ in 0..<300 {
+    if condition() { return true }
+    try? await Task.sleep(for: .milliseconds(10))
+   }
+   return false
+  }
+  let conversationID = UUID().uuidString.lowercased()
+  let draftID = "conversation:" + conversationID
+  let cache = WorkspaceCache(root: root)
+  let disk = WorkspaceDisk(cache: cache)
+  let files = ChatMediaStore(root: disk.chatDraftRoot)
+  let store = WorkspaceStore(cache: disk, chatFiles: files)
+  store.serverAddress = url.absoluteString
+  store.session = ServiceSession(user: user, accessToken: "synthetic-session")
+  store.processingPrivacy = privacy
+  store.config = ServiceConfig(auth: .init(mode: "server", providers: [:]),
+    capabilities: .init(ai: true, voice: false, sync: true, sharedAgentConversation: true, continuousChat: true, messageOnlyChat: true))
+  let initial = CachedWorkspace(identity: owner, primaryConversationID: conversationID, sharedConversationID: conversationID)
+  try cache.save(initial)
+  let interruptedWords = "Synthetic scoped words before queue promotion"
+  let oldDraft = ChatDraftSnapshot(owner: owner, text: interruptedWords, agentID: draftID)
+  try await files.save(oldDraft, revision: 0)
+  try await files.save(ChatDraftSnapshot(owner: owner, text: interruptedWords, agentID: "tormie"), revision: 0)
+  var staged = initial
+  staged.messageDrafts = [QueuedMessage(text: "", sources: [], requestAI: true, createdAt: "2026-12-03T00:00:00Z",
+    agentID: "tormie", conversationID: conversationID, messageOnlyText: interruptedWords,
+    messageOnlyComposerDigest: Data(SHA256.hash(data: Data(interruptedWords.utf8))), messageOnlyPreparingAdmission: true)]
+  let workspaceURL = root.appendingPathComponent(owner.storageKey + ".json")
+  let beforeInterruption = root.appendingPathComponent("workspace-before-interruption.json")
+  try FileManager.default.moveItem(at: workspaceURL, to: beforeInterruption)
+  try FileManager.default.createDirectory(at: workspaceURL, withIntermediateDirectories: false)
+  do {
+    try cache.save(staged)
+    check(false, "The simulated crash prevents the workspace placeholder write")
+  } catch { /* The protected companion remains after the workspace write fails. */ }
+  try FileManager.default.removeItem(at: workspaceURL)
+  try FileManager.default.moveItem(at: beforeInterruption, to: workspaceURL)
+  store.state = try await disk.load(identity: owner)
+  check(store.pendingMessages.isEmpty && store.unsentMessageDrafts.first?.displayText == interruptedWords,
+    "Interruption before a blank queue marker yields recovery with zero automatic sends")
+  await store.restoreChatDraft(replacingPlaceholder: true)
+  let scrubbed = try await files.load(owner: owner, agentID: draftID)
+  let fallback = try await files.load(owner: owner, agentID: "tormie")
+  check(store.messageDraft.isEmpty && scrubbed?.text.isEmpty == true && fallback?.text.isEmpty == true,
+    "Recovery suppresses exact protected text and retires Main plus its legacy Tormie fallback")
+
+  let selected = "Synthetic scoped send cafe\u{301}"
+  let newer = "Synthetic scoped send café"
+  store.messageDraft = selected
+  store.syncing = true
+  let ready = AsyncStream<Void>.makeStream(), release = DispatchSemaphore(value: 0)
+  let hold = Task.detached { await disk.blockChatSave(ready: ready.continuation, release: release) }
+  var iterator = ready.stream.makeAsyncIterator(); _ = await iterator.next()
+  let sending = Task { await store.sendMessage(undoWindow: 120, messageOnly: true) }
+  check(await waitFor { store.unsentMessageDrafts.contains { $0.displayText.utf8.elementsEqual(selected.utf8) } },
+    "The protected draft reaches the blocked persistence checkpoint")
+  check(store.pendingMessages.isEmpty, "The scoped request is still editable-only while preparing durable admission")
+  store.messageDraft = newer
+  store.scheduleChatDraftSave()
+  release.signal(); await hold.value; await sending.value
+  let newerSaved = try await files.load(owner: owner, agentID: draftID)?.text
+  let sent = store.pendingMessages.first!
+  check(newerSaved?.utf8.elementsEqual(newer.utf8) == true && store.messageDraft.utf8.elementsEqual(newer.utf8),
+    "Byte-distinct edits survive the writer fence and are saved before restricted admission")
+  let undo = await store.undoMessage(sent.id)
+  check(undo?.displayText.utf8.elementsEqual(selected.utf8) == true && store.pendingMessages.isEmpty,
+    "Undo retains the selected original in Recovery rather than the ordinary composer")
+
+  let outgoing = "Synthetic protected account switch"
+  store.messageDraft = outgoing
+  let oldGeneration = store.writingSessionID
+  let nextUser = ServiceUser(id: UUID(), email: "second-synthetic@example.test")
+  let nextOwner = try WorkspaceIdentity(baseURL: url, userID: nextUser.id)
+  try await files.save(ChatDraftSnapshot(owner: nextOwner, text: "Synthetic other owner's untouched draft", agentID: "tormie"), revision: 0)
+  let stageReady = AsyncStream<Void>.makeStream(), stageRelease = DispatchSemaphore(value: 0)
+  let stageHold = Task.detached { await disk.blockChatSave(ready: stageReady.continuation, release: stageRelease) }
+  var stageIterator = stageReady.stream.makeAsyncIterator(); _ = await stageIterator.next()
+  let outgoingSend = Task { await store.sendMessage(messageOnly: true) }
+  check(await waitFor { store.unsentMessageDrafts.contains { $0.displayText == outgoing } },
+    "The outgoing account has a protected draft to checkpoint")
+  let activation = Task { try await store.activate(ServiceSession(user: nextUser, accessToken: "second-synthetic")) }
+  check(await waitFor { store.writingSessionID != oldGeneration }, "Account switching retires the old activation before disk resumes")
+  stageRelease.signal(); await stageHold.value; await outgoingSend.value; try await activation.value
+  let oldState = try await disk.load(identity: owner)
+  check(oldState?.pendingMessages.isEmpty == true && oldState?.messageDrafts?.contains { $0.displayText == outgoing } == true
+    && store.identity == nextOwner && store.messageDraft == "Synthetic other owner's untouched draft",
+    "A retired account cannot promote an interrupted send or change the incoming account's composer")
+  store.pause()
  }
 }

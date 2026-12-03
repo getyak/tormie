@@ -425,6 +425,8 @@ struct WorkspaceCache: Sendable {
       var conversationID: String?
       var acceptWhileReplying: Bool?
       var attempted: Bool?
+      var composerDigest: Data?
+      var preparedAt: String?
     }
     let owner: WorkspaceIdentity
     let intents: [UUID: Intent]
@@ -447,6 +449,8 @@ struct WorkspaceCache: Sendable {
         restored.messageOnlyText = intent.text
         restored.messageOnlyAcceptWhileReplying = intent.acceptWhileReplying
         restored.messageOnlyDeliveryAttempted = intent.attempted
+        restored.messageOnlyComposerDigest = intent.composerDigest
+        restored.messageOnlyPreparingAdmission = intent.preparedAt != nil ? true : nil
         if message.text.isEmpty {
           // An older binary may have checkpointed its rejected, empty send.
           restored.wireBody = nil
@@ -458,6 +462,16 @@ struct WorkspaceCache: Sendable {
       }
       value.pendingMessages = value.pendingMessages.map(restore)
       value.messageDrafts = value.messageDrafts?.map(restore)
+      let known = Set((value.pendingMessages + (value.messageDrafts ?? [])).map(\.id))
+        .union(value.messages.compactMap { UUID(uuidString: $0.id) })
+      for (id, intent) in intents {
+        guard !known.contains(id), let preparedAt = intent.preparedAt, intent.composerDigest != nil,
+          let conversationID = intent.conversationID, conversationID == value.sharedConversationID else { continue }
+        if value.messageDrafts == nil { value.messageDrafts = [] }
+        // Interruption between companion and workspace writes must not send.
+        value.messageDrafts?.append(restore(QueuedMessage(id: id, text: "", sources: [], requestAI: true,
+          createdAt: preparedAt, agentID: "tormie", conversationID: conversationID)))
+      }
     }
     return value
   }
@@ -473,7 +487,8 @@ struct WorkspaceCache: Sendable {
     for item in value.pendingMessages + (value.messageDrafts ?? []) {
       if let text = item.messageOnlyText {
         intents[item.id] = .init(text: text, conversationID: item.conversationID, acceptWhileReplying: item.messageOnlyAcceptWhileReplying,
-          attempted: item.messageOnlyDeliveryAttempted)
+          attempted: item.messageOnlyDeliveryAttempted, composerDigest: item.messageOnlyComposerDigest,
+          preparedAt: item.messageOnlyPreparingAdmission == true ? item.createdAt : nil)
       }
     }
     let previous = try messageOnlyIntents(owner)
@@ -488,6 +503,7 @@ struct WorkspaceCache: Sendable {
         var placeholder = message
         placeholder.text = ""; placeholder.wireBody = nil; placeholder.messageOnlyText = nil
         placeholder.messageOnlyAcceptWhileReplying = nil; placeholder.messageOnlyDeliveryAttempted = nil
+        placeholder.messageOnlyComposerDigest = nil; placeholder.messageOnlyPreparingAdmission = nil
         return placeholder
       }
       legacy.pendingMessages = value.pendingMessages.map(placeholder)
@@ -563,6 +579,8 @@ struct QueuedMessage: Codable, Equatable, Identifiable, Sendable {
   var messageOnlyText: String? = nil
   var messageOnlyAcceptWhileReplying: Bool? = nil
   var messageOnlyDeliveryAttempted: Bool? = nil
+  var messageOnlyComposerDigest: Data? = nil
+  var messageOnlyPreparingAdmission: Bool? = nil
   var displayText: String {
     get { messageOnlyText ?? text }
     set {

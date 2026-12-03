@@ -2052,16 +2052,39 @@ private struct SavedVoiceTextKey: Hashable {
     Task { await flush() }
   }
   private func persistChatAdmission(_ item: QueuedMessage, generation stamp: UUID) async throws -> Bool {
+    guard generation == stamp else { return false }
+    try Task.checkCancellation()
+    let prepared = item.messageOnlyText == nil ? nil : state?.messageDrafts?.first(where: { $0.id == item.id })
     committingMessages.insert(item.id)
+    if prepared != nil { state?.messageDrafts?.removeAll { $0.id == item.id } }
     state?.pendingMessages.append(item)
     do { try await persist() } catch {
       if generation == stamp {
         state?.pendingMessages.removeAll { $0.id == item.id }
+        if let prepared { state?.messageDrafts?.append(prepared) }
         committingMessages.remove(item.id)
       }
       throw WorkspaceError.storage
     }
     return generation == stamp
+  }
+  private func prepareMessageOnlyAdmission(_ item: QueuedMessage, generation stamp: UUID) async throws {
+    guard let owner = state?.identity, let conversationID = item.conversationID else { throw WorkspaceError.notAuthenticated }
+    let draftID = "conversation:" + conversationID
+    let revision = fenceChatDraftWrites(owner: owner, agentID: draftID)
+    var staged = item
+    staged.messageOnlyPreparingAdmission = true
+    staged.notBefore = nil
+    committingMessages.insert(item.id)
+    if state?.messageDrafts == nil { state?.messageDrafts = [] }
+    state?.messageDrafts?.append(staged)
+    do {
+      try await persist()
+      try await retireMessageOnlyComposer(item, owner: owner, stamp: stamp, revision: revision)
+    } catch {
+      if generation == stamp { committingMessages.remove(item.id) }
+      throw error
+    }
   }
   var firstOnboardingOriginal: ServiceRecord? {
     guard onboarding.isActive, onboarding.progress?.step == .connections,
@@ -2138,8 +2161,10 @@ private struct SavedVoiceTextKey: Hashable {
       feedbackReplyID: selectedFeedbackReplyID,
       referenceDay: includeTodayWithReference && canIncludeTodayWithReference ? ChatReferenceDay() : nil,
       messageOnlyText: messageOnly ? text : nil,
-      messageOnlyAcceptWhileReplying: messageOnly ? continuousChatAvailable : nil)
+      messageOnlyAcceptWhileReplying: messageOnly ? continuousChatAvailable : nil,
+      messageOnlyComposerDigest: messageOnly ? Self.chatDraftDigest(text) : nil)
     do {
+      if messageOnly { try await prepareMessageOnlyAdmission(item, generation: stamp) }
       guard try await persistChatAdmission(item, generation: stamp) else { return }
     } catch {
       guard generation == stamp else { return }
@@ -2152,7 +2177,7 @@ private struct SavedVoiceTextKey: Hashable {
     // Release local-save exclusion before network delivery; offline sync must not block a new draft.
     savingMessage = false
     for (source, assets) in selectedAssets where !assets.isEmpty { retainSentReferenceAssets(assets, for: source) }
-    if messageDraft == text {
+    if messageDraft.utf8.elementsEqual(text.utf8) {
       feedbackReplyID = nil
       messageDraft = ""
       chatMedia.removeAll { media in selectedMedia.contains { $0.id == media.id } }
@@ -2209,6 +2234,12 @@ private struct SavedVoiceTextKey: Hashable {
     committingMessages.insert(draft.id)
     var stagedCopies: [ChatMediaDraft] = []
     do {
+      if message.messageOnlyText != nil {
+        // A previous activation may have stopped before the ordinary draft
+        // was retired. Re-establish durable recovery before trying again.
+        if message.messageOnlyPreparingAdmission == true { try await persist() }
+        try await retireMessageOnlyComposer(message, owner: owner, stamp: stamp)
+      }
       for index in (message.attachments ?? []).indices {
         let media = message.attachments![index]
         guard media.source == nil, media.transcript?.provider.hasSuffix("-edited") == true else { continue }
@@ -2223,11 +2254,16 @@ private struct SavedVoiceTextKey: Hashable {
       }
     } catch {
       committingMessages.remove(draft.id)
-      if stamp == generation { self.error = "The corrected transcript couldn’t be prepared. Its original and draft remain here." }
+      if stamp == generation {
+        self.error = message.messageOnlyText == nil ? "The corrected transcript couldn’t be prepared. Its original and draft remain here."
+          : "This message couldn’t be prepared. The restricted draft is still here."
+      }
       await releaseUnreferencedCopies(stagedCopies, owner: owner)
       return false
     }
+    guard stamp == generation, state?.identity == owner else { return false }
     message.displayText = text; message.wireBody = nil; message.notBefore = nil
+    message.messageOnlyPreparingAdmission = nil
     message.requestAI = requestAI
     message.referenceDay = saved.referenceDay != nil && requestAI && !selectedConversationAgentIsMac
       && config?.capabilities.referenceDayContext == true ? ChatReferenceDay() : nil
@@ -4212,7 +4248,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
   var canSendChat: Bool {
     let words = selectedFeedbackReplyID == nil ? messageDraft : (ChatReplyText.split(messageDraft)?.body ?? "")
-    return hasCurrentComposer && conversationSendDisabledReason == nil && chatMedia.allSatisfy { $0.owner == state?.identity } && messageDraft.utf8.count <= 256_000 && (!words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !chatMedia.isEmpty || reference != nil)
+    return hasCurrentComposer && conversationSendDisabledReason == nil && chatMedia.allSatisfy { $0.owner == state?.identity } && messageDraft.utf8.count <= 256_000 && protectedComposerDigest(for: messageDraft) == nil && (!words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !chatMedia.isEmpty || reference != nil)
   }
   private var messageOnlyAvailable: Bool {
     config?.capabilities.messageOnlyChat == true && selectedConversationCanReply
@@ -4290,6 +4326,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
   func scheduleChatDraftSave(immediate: Bool = false) {
     guard activation == nil, !openingConversationDraft, let owner = state?.identity else { return }
+    guard protectedComposerDigest(for: messageDraft) == nil else { return }
     agentDraftMedia[chatDraftStorageID] = chatMedia
     let snapshot = ChatDraftSnapshot(owner: owner, text: messageDraft, reference: reference,
       referenceRecord: referenceRecordSnapshot, media: chatMedia, analyzeImages: analyzeChatImages, agentID: chatDraftStorageID,
@@ -4312,6 +4349,45 @@ private struct SavedVoiceTextKey: Hashable {
         if stamp == generation { composerError = "This draft couldn’t be kept on this device. Keep it open and try again." }
       }
     }
+  }
+  private static func chatDraftDigest(_ text: String) -> Data { Data(SHA256.hash(data: Data(text.utf8))) }
+  private func protectedComposerDigest(for text: String, draftID: String? = nil) -> Data? {
+    guard !text.isEmpty, let conversationID = state?.sharedConversationID else { return nil }
+    let storageID = draftID ?? chatDraftStorageID
+    guard storageID == "conversation:" + conversationID || storageID == "tormie" else { return nil }
+    let messages = (pendingMessages + unsentMessageDrafts).filter {
+      $0.conversationID == conversationID && $0.messageOnlyText != nil
+    }
+    guard !messages.isEmpty else { return nil }
+    let digest = Self.chatDraftDigest(text)
+    return messages.contains { item in
+      guard let text = item.messageOnlyText else { return false }
+      return (item.messageOnlyComposerDigest ?? Self.chatDraftDigest(text)) == digest
+    } ? digest : nil
+  }
+  private func fenceChatDraftWrites(owner: WorkspaceIdentity, agentID: String) -> Int {
+    if chatDraftTaskOwner == owner && (chatDraftTaskAgentID == agentID || chatDraftTaskAgentID == "tormie") { chatDraftTask?.cancel() }
+    chatDraftRevision += 1
+    return chatDraftRevision
+  }
+  private func retireMessageOnlyComposer(_ item: QueuedMessage, owner: WorkspaceIdentity, stamp: UUID, revision: Int? = nil) async throws {
+    guard generation == stamp, state?.identity == owner, let conversationID = item.conversationID,
+      let text = item.messageOnlyText else { throw CancellationError() }
+    let agentID = "conversation:" + conversationID
+    let digest = item.messageOnlyComposerDigest ?? Self.chatDraftDigest(text)
+    let fence = revision ?? fenceChatDraftWrites(owner: owner, agentID: agentID)
+    var newerDraft: Task<Void, Never>?
+    if chatDraftStorageID == agentID, !messageDraft.isEmpty, Self.chatDraftDigest(messageDraft) != digest {
+      // Recovery can race a distinct edit that is still waiting to checkpoint.
+      // Write it with a newer revision than the retirement fence.
+      scheduleChatDraftSave(immediate: true)
+      newerDraft = chatDraftTask
+    }
+    try await chatFiles.retireDraftText(owner: owner, agentID: agentID, digest: digest, revision: fence)
+    await newerDraft?.value
+    guard generation == stamp, state?.identity == owner else { throw CancellationError() }
+    try Task.checkCancellation()
+    if chatDraftStorageID == agentID, Self.chatDraftDigest(messageDraft) == digest { messageDraft = "" }
   }
   func prepareChatDraft() async {
     guard !openingConversationDraft, !changingConversationAgent, let owner = state?.identity else { return }
@@ -4337,8 +4413,14 @@ private struct SavedVoiceTextKey: Hashable {
       replacingPlaceholder || (messageDraft.isEmpty && reference == nil && chatMedia.isEmpty) else { return }
     let revision = chatDraftRevision, stamp = generation, agentID = chatDraftStorageID
     do {
-      let saved = try await chatFiles.load(owner: owner, agentID: agentID)
+      var saved = try await chatFiles.load(owner: owner, agentID: agentID)
       guard stamp == generation, revision == chatDraftRevision, state?.identity == owner, chatDraftStorageID == agentID else { return }
+      if let text = saved?.text, let digest = protectedComposerDigest(for: text, draftID: agentID) {
+        saved?.text = ""
+        let fence = fenceChatDraftWrites(owner: owner, agentID: agentID)
+        try await chatFiles.retireDraftText(owner: owner, agentID: agentID, digest: digest, revision: fence)
+        guard stamp == generation, fence == chatDraftRevision, state?.identity == owner, chatDraftStorageID == agentID else { return }
+      }
       restoredChatDraftOwner = owner
       restoredChatDraftAgentID = agentID
       if replacingPlaceholder || saved != nil { applyChatDraft(saved) }
