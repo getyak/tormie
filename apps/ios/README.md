@@ -1,8 +1,8 @@
 # Tormie native client
 
-The default SwiftUI app connects to the shared `/api/v1` service described in [the API contract](../../docs/api-v1.md). Its configured default is the dedicated Tormie origin `https://smile-m4-minimac-mini.tail25e61f.ts.net:18443`; the device needs access to that private network. Connection configuration stays outside the sign-in interface. `TORMIE_SERVICE_URL` can override it for an isolated simulator run; remote services require HTTPS and development HTTP is restricted to loopback.
+The SwiftUI app connects to the shared `/api/v1` service described in [the API contract](../../docs/api-v1.md). It defaults to the hosted Tormie service at `https://api.tormie.com`. Set `TORMIE_SERVICE_URL` to override the origin for an isolated simulator run. Remote services require HTTPS. Development HTTP is limited to loopback.
 
-The local build command below produces a simulator app. A separate [tag-driven release workflow](../../docs/testflight.md) signs and uploads the live app to the existing Private Preview TestFlight group. Version 0.1.17 (1018) has verified internal distribution with direct Chat Photos permission and composed sharing, while retaining the published Watch app. Provider configuration, live AI and transcription readiness come from the service. A successful native build does not prove those dependencies are available or that Apple has distributed that build.
+The local command below produces an iOS simulator build. The [tag-driven release workflow](../../docs/testflight.md) signs and uploads builds for TestFlight distribution. Provider configuration, AI and transcription availability come from the service. Verify provider behavior and Apple distribution separately from the simulator build.
 
 ## Checks and build
 
@@ -21,7 +21,7 @@ Optional checks against an already booted simulator or a running service:
 
 ```sh
 ./apps/ios/test-keychain.sh <booted-simulator-UDID>
-./apps/ios/test-gateway.sh http://127.0.0.1:4174
+./apps/ios/test-gateway.sh http://127.0.0.1:4173
 ```
 
 The Keychain check uses a unique synthetic namespace and removes only its own item. The gateway smoke creates an isolated synthetic account and records; it never reads the owner's workspace. It checks canonical UUIDs, original whitespace, retry idempotency, retained revisions, source snapshots, messages, asset bytes and sync decoding. It does not prove a provider login or real AI output.
@@ -49,4 +49,4 @@ Records request thirty items per page and read ahead near the final thirty cache
 
 Launch with `-demo` to open the migrated synthetic interaction prototype. It uses the separate `Tormie-Prototype-Demo` local folder and does not contact the service. Its AI and voice are simulations. The connected workspace never seeds an account with these examples or imports the prototype's stored records.
 
-The historical prototype was migrated from `01a18758-8625-7342-b436-874682b7deb4/moray-parallel/03-ios/native-v8` on October 30, 2026. Original allowlisted sources and SHA-256 checksums remain in `source-provenance.json`. The generated bookshop photograph, its camera-motion video and the explicitly fictional English `photobook-notes.txt` are demonstration resources. No historical private records, accounts or credentials were migrated.
+The historical prototype came from `moray-parallel/03-ios/native-v8` on October 30, 2026. The allowlisted sources and SHA-256 checksums remain in `source-provenance.json`. The generated bookshop photograph, its camera-motion video and the fictional English `photobook-notes.txt` are demonstration resources.
