@@ -4053,9 +4053,7 @@ import XCTest
     let sharedNote = app.images.matching(NSPredicate(format: "label == %@", caption)).firstMatch
     let menu = app.buttons["record-more-" + id]
     XCTAssertTrue(menu.waitForExistence(timeout: 10))
-    XCTAssertTrue(event.waitForExistence(timeout: 5))
-    event.tap()
-    XCTAssertTrue(offer.waitForExistence(timeout: 4))
+    tapAndWait(event, for: offer, from: menu)
     XCTAssertFalse(shareBar.exists, "A screenshot must wait for an explicit share action")
     snapshot("screenshot-share-suggestion")
     let choosesRecord = offer.label == "Share a note"
@@ -4072,17 +4070,16 @@ import XCTest
     menu.tap()
     let original = app.buttons["record-focus-original"]
     XCTAssertTrue(original.waitForExistence(timeout: 5))
-    event.tap()
-    XCTAssertTrue(offer.waitForExistence(timeout: 4))
+    tapAndWait(event, for: offer, from: original)
     offer.tap()
     XCTAssertTrue(export.waitForExistence(timeout: 5))
     XCTAssertTrue(sharedNote.waitForExistence(timeout: 5))
     shareBar.buttons["Done"].tap()
     original.tap()
-    XCTAssertTrue(app.navigationBars["Original record"].waitForExistence(timeout: 5))
+    let originalRecord = app.navigationBars["Original record"]
+    XCTAssertTrue(originalRecord.waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["record-detail-share"].isEnabled)
-    event.tap()
-    XCTAssertTrue(offer.waitForExistence(timeout: 4))
+    tapAndWait(event, for: offer, from: originalRecord)
     offer.tap()
     XCTAssertTrue(export.waitForExistence(timeout: 5))
     XCTAssertTrue(sharedNote.waitForExistence(timeout: 5))
