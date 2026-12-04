@@ -450,10 +450,18 @@ def run(args):
             stdout=server_log, stderr=subprocess.STDOUT,
         )
         cleanup.callback(finish_process, server, timeout=0, interrupt=True)
-        deadline = time.monotonic() + 60
+        server_started = time.monotonic()
+        # Cold hosted simulators may still be settling while Node seeds 5,000 notes.
+        startup_seconds = 240 if os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted' else 60
+        deadline = server_started + startup_seconds
         while not config_path.exists():
-            if server.poll() is not None or time.monotonic() > deadline: raise RuntimeError('Synthetic service did not become ready; inspect its scoped log.')
+            exit_status = server.poll()
+            if exit_status is not None:
+                raise RuntimeError(f'Synthetic service exited with status {exit_status}; inspect its scoped log.')
+            if time.monotonic() > deadline:
+                raise RuntimeError(f'Synthetic service did not become ready in {startup_seconds}s; inspect its scoped log.')
             time.sleep(0.1)
+        print(f'Synthetic service ready after {time.monotonic() - server_started:.1f}s.', flush=True)
         config = json.loads(config_path.read_text()); seed_image(root, config)
         metadata = {'revision': subprocess.check_output(['git', 'rev-parse', args.source_ref or 'HEAD'], cwd=REPO).decode().strip(), 'phase': args.phase, 'configuration': 'Release -O', 'device': args.device, 'records': config['records'], 'messages': 100, 'synthetic': True, 'instrumentation': 'QA-only touch/action/frame timestamps, weak pager sampling, bounded post-reply native viewport probes; reduced-motion branch injected locally; deterministic meter in synthetic recorder; optional UIKit waveform cancellation in generated QA source only'}
         metadata['owner_approved_pause_exception'] = exception
