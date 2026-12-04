@@ -2385,7 +2385,7 @@ import XCTest
 
   func replaceChatDraft(_ input: XCUIElement, with text: String, exerciseWordSelection: Bool = false) {
     // Forced word-selection setup has its own bounded test-only preparation.
-    // Ordinary calls keep one eight-second budget from entry through selection.
+    // Ordinary calls keep one eight-second budget to dispatch Select All.
     let setupDeadline = ProcessInfo.processInfo.systemUptime + 8
     func body() -> String? {
       composerDraftValue(input)
@@ -2462,7 +2462,6 @@ import XCTest
       }
       let selectionDeadline = exerciseWordSelection
         ? ProcessInfo.processInfo.systemUptime + 8 : setupDeadline
-      replacementDeadline = selectionDeadline
 
       var selectAll: XCUIElement?
       func findSelectAll() -> Bool {
@@ -2512,10 +2511,9 @@ import XCTest
         fail("The core deadline expired before the Select All tap"); return
       }
       selectAll.tap()
-      if exerciseWordSelection {
-        // The native Select All tap can finish near the end of the caret-recovery budget.
-        // Give its resulting selection a separate bound and prove the range before editing.
-        replacementDeadline = ProcessInfo.processInfo.systemUptime + 6
+      // Selection dispatch and applying the replacement are separate phases.
+      replacementDeadline = ProcessInfo.processInfo.systemUptime + 6
+      if isComposer {
         let fullSelection = "marked=false;focused=true;exact=true;selection=0:\(original.utf16.count)"
         guard waitUntil(until: replacementDeadline, {
           nativeInput.exists && nativeInput.label == fullSelection
