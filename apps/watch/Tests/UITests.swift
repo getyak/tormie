@@ -12,18 +12,18 @@ import XCTest
     XCTAssertTrue(app.buttons["watch-check-connection"].waitForExistence(timeout: 15))
     XCTAssertFalse(app.buttons["watch-record"].exists)
     let guidance = app.staticTexts["watch-connection-guidance"]
+    capture("watch-connect")
     XCTAssertTrue(guidance.isHittable)
     XCTAssertTrue(guidance.label.contains("Sign in"))
     XCTAssertLessThanOrEqual(guidance.frame.maxY, app.buttons["watch-check-connection"].frame.minY - 2)
-    capture("watch-connect")
   }
   func test02OriginalRecoveryAndRecents() {
     app.launchArguments = ["--seed", "--sample"]; app.launch()
     XCTAssertTrue(app.buttons["watch-recents"].waitForExistence(timeout: 15))
     let offline = app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] 'offline'")).firstMatch
+    capture("watch-ready")
     XCTAssertTrue(offline.isHittable)
     XCTAssertLessThanOrEqual(offline.frame.maxY, app.buttons["watch-recents"].frame.minY - 2)
-    capture("watch-ready")
     app.buttons["watch-recents"].tap()
     let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Recovered on Watch'")).firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 10)); row.tap()

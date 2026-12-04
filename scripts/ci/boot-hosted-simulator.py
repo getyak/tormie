@@ -8,7 +8,10 @@ import sys
 def main():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
         raise SystemExit('This device selector requires a GitHub-hosted Actions worker.')
-    device_type, runtime = {'iphone': ('iPhone', 'iOS-26'), 'watch': ('Apple Watch', 'watchOS-26')}[sys.argv[1]]
+    device_type, runtime = {
+        'iphone': ('iPhone', 'iOS-26'),
+        'watch': ('Apple Watch SE 3 (40mm)', 'watchOS-26'),
+    }[sys.argv[1]]
     devices = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '--json']))['devices']
     choices = [device for identifier, items in devices.items() if runtime in identifier
                for device in items if device.get('isAvailable') and device['name'].startswith(device_type)]
