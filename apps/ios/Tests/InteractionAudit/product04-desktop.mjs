@@ -170,7 +170,8 @@ async function verifyReader(reader, expected) {
         assert.ok(state.width > 0 && !state.hidden, `${reader.kind} displays the photo (${JSON.stringify({ ...state,
           responses: reader.mediaRequests.filter(entry => entry.path.includes(asset.id)) })})`);
       } else if (asset.mime_type.startsWith('audio/')) {
-        await card.locator(`[data-voice-slot="${record.id}/${asset.id}"] .voice-player button`).first().waitFor();
+        const originalAudio = card.locator(`[data-voice-asset="${asset.id}"]`);
+        await originalAudio.getByRole('button', { name: 'Play original audio', exact: true }).waitFor();
       }
       const content = await (await api(reader, prefix + 'assets/' + asset.id, headers)).body();
       assert.equal(content.length, asset.size_bytes);
