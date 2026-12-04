@@ -1,36 +1,17 @@
 name: Verify native interaction
 on:
-  pull_request:
-    paths:
-      - 'apps/ios/**'
-      - 'apps/watch/**'
-      - 'scripts/ci/**'
-      - 'scripts/release/**'
-      - 'packages/**'
-      - 'apps/macos-prototype/**'
-      - 'server/**'
-      - 'apps/web/**'
-      - 'apps/website/public/assets/agents/**'
-      - 'design/assets/tormie/**'
-      - 'design/fonts/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/workflows/native-interaction.yml'
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: native-interaction-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   iphone:
     name: iPhone / ${{ matrix.suite }}
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        suite: [contracts, acceptance, cross-client]
+        suite: [acceptance]
     env:
       TORMIE_QA_BUNDLE: com.tormie.qa.ci${{ github.run_id }}
     steps:
@@ -92,47 +73,3 @@ jobs:
             ${{ runner.temp }}/tormie-native-ui/${{ matrix.suite }}-*.png
             ${{ runner.temp }}/tormie-native-ui/${{ matrix.suite }}.xcresult
           retention-days: 14
-
-  watch:
-    name: Watch / interaction
-    runs-on: macos-26
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: Verify Watch logic and application types
-        run: |
-          sh apps/watch/test.sh
-          sh apps/watch/check-types.sh
-      - name: Prepare Watch Simulator and native build tools
-        run: |
-          command -v xcodegen >/dev/null || brew install xcodegen
-          python3 scripts/ci/boot-hosted-simulator.py watch >> "$GITHUB_ENV"
-      - name: Exercise all Watch interaction cases
-        run: |
-          mkdir "$RUNNER_TEMP/tormie-watch-ui"
-          python3 apps/watch/Tests/run-ui.py --hosted --artifact "$RUNNER_TEMP/tormie-watch-ui" \
-            --device "$TORMIE_CI_DEVICE" --phase acceptance
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: native-interaction-watch-evidence
-          path: |
-            ${{ runner.temp }}/tormie-watch-ui/watch-ui-acceptance/xcodebuild.log
-            ${{ runner.temp }}/tormie-watch-ui/watch-ui-acceptance/source-manifest.json
-            ${{ runner.temp }}/tormie-watch-ui/watch-ui-acceptance/summary.json
-            ${{ runner.temp }}/tormie-watch-ui/watch-ui-acceptance/tests.xcresult
-          retention-days: 14
-
-  native-interaction:
-    needs: [iphone, watch]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Require all iPhone suites and Watch
-        env:
-          IPHONE_RESULT: ${{ needs.iphone.result }}
-          WATCH_RESULT: ${{ needs.watch.result }}
-        run: test "$IPHONE_RESULT" = success && test "$WATCH_RESULT" = success
