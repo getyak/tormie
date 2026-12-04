@@ -596,7 +596,14 @@ test('desktop tool activity and a late reply stay with their earlier turn when s
     }];
     document.body.setAttribute('data-chat-page', '');
     document.querySelector('#chat').style.height = '320px';
-    await makeChat({ chatPage: true }).open();
+    await makeChat({ chatPage: true, request: async (path, options) => {
+      const response = await request(path, options);
+      if (path !== '/messages' || options.method !== 'POST') return response;
+      if (!syntheticMessages.some(message => message.id === response.message.id)) {
+        syntheticMessages.push(response.message);
+      }
+      return { ...response, run: { id: null, status: 'not_requested' } };
+    }}).open();
   });
   const card = page.locator('[data-chat-tool]');
   const order = () => page.locator('[data-account-messages]').evaluate(list =>
@@ -631,14 +638,17 @@ test('desktop tool activity and a late reply stay with their earlier turn when s
   await scroller.evaluate(element => { element.scrollTop = 0; });
   await input.fill('One more question at the bottom');
   await input.press('Enter');
-  await page.getByText('One more question at the bottom', { exact: true }).waitFor();
+  await page.locator('[data-account-messages] > [data-message-id]')
+    .getByText('One more question at the bottom', { exact: true }).waitFor();
   assert.equal(await card.evaluate(tool => Boolean(tool.compareDocumentPosition(
     [...document.querySelectorAll('.message.user')].find(row => row.textContent.includes('One more question at the bottom'))
   ) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
   assert.equal(await scroller.evaluate(element => element.scrollTop > 0 &&
     element.scrollHeight - element.clientHeight - element.scrollTop < 2), true);
   await page.evaluate(() => { syntheticRuns = []; return chat.refresh(); });
-  assert.deepEqual(await order(), ['Find my synthetic notes', 'Here are the matching notes.', 'Which one should I read first?']);
+  assert.deepEqual(await order(), [
+    'Find my synthetic notes', 'Here are the matching notes.', 'Which one should I read first?', 'One more question at the bottom'
+  ]);
 });
 
 test('desktop tool approval shows the exact arguments at its turn before allowing the call', async t => {
