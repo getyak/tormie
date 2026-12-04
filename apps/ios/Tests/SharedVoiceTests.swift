@@ -41,8 +41,9 @@ import Foundation
     let owner = try WorkspaceIdentity(baseURL: origin, userID: user.id)
     let disk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("cache")))
     let files = ChatMediaStore(root: root.appendingPathComponent("files"))
-    func makeStore() -> WorkspaceStore {
-      let store = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("cache"))), chatFiles: files)
+    func makeStore(cacheRoot: URL? = nil) -> WorkspaceStore {
+      let cache = WorkspaceCache(root: cacheRoot ?? root.appendingPathComponent("cache"))
+      let store = WorkspaceStore(cache: WorkspaceDisk(cache: cache), chatFiles: files)
       store.serverAddress = origin.absoluteString; store.session = ServiceSession(user: user, accessToken: "synthetic-only")
       grantSyntheticProcessing(store)
       store.state = CachedWorkspace(identity: owner); store.aiAfterCapture = false
@@ -303,20 +304,32 @@ import Foundation
     await recovered.logout(revoke: false)
     check(!(await late.value) && recovered.state == nil, "A late shared-job acknowledgement cannot reopen a closed account")
     check(recovered.voiceTextState(for: saved) == .idle, "Account closure clears shared presentation progress")
-    let onlineVoice = makeStore()
+    func waitForReconnect(_ condition: () async throws -> Bool) async throws -> Bool {
+      // A failed sync pass backs off for eight seconds before trying again.
+      let deadline = ContinuousClock.now + .seconds(30)
+      while true {
+        if try await condition() { return true }
+        if ContinuousClock.now >= deadline { return false }
+        try await Task.sleep(for: .milliseconds(25))
+      }
+    }
+    let reconnectRoot = root.appendingPathComponent("reconnect")
+    let reconnectDisk = WorkspaceDisk(cache: WorkspaceCache(root: reconnectRoot))
+    let onlineVoice = makeStore(cacheRoot: reconnectRoot)
     onlineVoice.config = try await onlineVoice.client!.config()
     onlineVoice.transcribeNewVoice = true
     for _ in 0..<200 {
-      if try await disk.load(identity: owner)?.lastVerifiedVoiceTranscriptionAvailability == true { break }
+      if try await reconnectDisk.load(identity: owner)?.lastVerifiedVoiceTranscriptionAvailability == true { break }
       try await Task.sleep(for: .milliseconds(10))
     }
-    check(try await disk.load(identity: owner)?.lastVerifiedVoiceTranscriptionAvailability == true,
+    check(try await reconnectDisk.load(identity: owner)?.lastVerifiedVoiceTranscriptionAvailability == true,
       "PRODUCT-02 the verified owner’s availability persists without an unrelated write")
-    onlineVoice.pause()
     let control = onlineVoice.client!
+    onlineVoice.state = nil
+    onlineVoice.session = nil
     let beforeOffline: Counts = try await control.request("qa-counts")
     let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "offline-capture"]))
-    let coldVoice = makeStore()
+    let coldVoice = makeStore(cacheRoot: reconnectRoot)
     coldVoice.state = nil
     coldVoice.processingPrivacy = nil
     try await coldVoice.activate(ServiceSession(user: user, accessToken: "synthetic-only"))
@@ -325,41 +338,53 @@ import Foundation
     check(await coldVoice.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: recordingID,
       createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: recordingID),
       "PRODUCT-02 a new recording saves on a cold offline start")
-    guard let pendingOffline = try await disk.load(identity: owner)?.pending.items.first(where: { $0.id == recordingID }),
+    guard let pendingOffline = try await reconnectDisk.load(identity: owner)?.pending.items.first(where: { $0.id == recordingID }),
       let offlineMedia = pendingOffline.localMedia else { fatalError("PRODUCT-02 local recording did not reach durable storage") }
     check(offlineMedia.transcribeOnSend == true, "PRODUCT-02 cold offline recording retains the previously enabled transcription intent")
     let originalBytes = try Data(contentsOf: input)
     check(try await files.bytes(offlineMedia, owner: owner) == originalBytes,
       "PRODUCT-02 the local original is exact before reconnect")
-    await coldVoice.flush()
+    // The capture starts its own delivery pass. Wait for its offline result before reopening the cache.
+    check(try await waitForReconnect { !coldVoice.syncing && coldVoice.syncDeliveryIssue != nil },
+      "PRODUCT-02 the cold capture reached its offline delivery failure")
     let interrupted: Counts = try await control.request("qa-counts")
     check(interrupted.creates == beforeOffline.creates && interrupted.admissions == beforeOffline.admissions,
       "PRODUCT-02 no original or transcription is dispatched while transport is unavailable")
-    coldVoice.pause()
+    coldVoice.state = nil
     coldVoice.session = nil
-    let resumedVoice = makeStore()
+    let resumedVoice = makeStore(cacheRoot: reconnectRoot)
     resumedVoice.state = nil
     resumedVoice.processingPrivacy = nil
     try await resumedVoice.activate(ServiceSession(user: user, accessToken: "synthetic-only"))
+    let resumedRecordID = recordingID.uuidString.lowercased()
     let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "config-unavailable"]))
     resumedVoice.startSync()
-    for _ in 0..<500 {
-      if resumedVoice.pending.isEmpty && resumedVoice.records.contains(where: { $0.id == recordingID.uuidString.lowercased() }) { break }
-      try await Task.sleep(for: .milliseconds(20))
+    let retainedAdmission = try await waitForReconnect {
+      guard !resumedVoice.syncing, resumedVoice.syncDeliveryIssue != nil,
+        let checkpoint = try await reconnectDisk.load(identity: owner) else { return false }
+      return checkpoint.pending.items.isEmpty && checkpoint.records.contains { $0.id == resumedRecordID }
+        && checkpoint.pendingTranscriptions?.contains {
+          $0.recordID == resumedRecordID && $0.id == offlineMedia.id && $0.assetID == audio.id && $0.blocked != true
+        } == true
     }
+    check(retainedAdmission, "PRODUCT-02 partial reconnect leaves a durable admission for the exact original")
     let partlySynced: Counts = try await control.request("qa-counts")
     check(partlySynced.creates == beforeOffline.creates + 1 && partlySynced.admissions == beforeOffline.admissions,
       "PRODUCT-02 a partial recovery saves the original before transcription configuration is available")
     let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": ""]))
-    for _ in 0..<750 {
-      if resumedVoice.pending.isEmpty && resumedVoice.records.contains(where: { $0.id == recordingID.uuidString.lowercased() && $0.voiceProcessing != nil }) { break }
-      try await Task.sleep(for: .milliseconds(20))
+    let acknowledgedAdmission = try await waitForReconnect {
+      guard !resumedVoice.syncing, let checkpoint = try await reconnectDisk.load(identity: owner) else { return false }
+      return checkpoint.pending.items.isEmpty && checkpoint.records.contains {
+        $0.id == resumedRecordID && $0.voiceProcessing?.assetID == audio.id
+      } && checkpoint.pendingTranscriptions?.contains { $0.recordID == resumedRecordID } != true
     }
     resumedVoice.pause()
     let syncedVoice: Counts = try await control.request("qa-counts")
-    check(syncedVoice.creates == beforeOffline.creates + 1 && syncedVoice.admissions == beforeOffline.admissions + 1,
-      "PRODUCT-02 reconnect automatically creates and admits one voice job")
-    let completedVoiceCapture = try await control.transcription(recordingID.uuidString.lowercased())
+    let createdCount = syncedVoice.creates - beforeOffline.creates
+    let admissionCount = syncedVoice.admissions - beforeOffline.admissions
+    check(acknowledgedAdmission && createdCount == 1 && admissionCount == 1,
+      "PRODUCT-02 reconnect automatically creates and admits one voice job (creates: \(createdCount), admissions: \(admissionCount), durable receipt: \(acknowledgedAdmission))")
+    let completedVoiceCapture = try await control.transcription(resumedRecordID)
     check(completedVoiceCapture.job?.status == "complete" && completedVoiceCapture.record.version == 2
       && completedVoiceCapture.record.assets?.first?.id == audio.id, "PRODUCT-02 cloud completion preserves the same original asset")
     check(try await files.bytes(offlineMedia, owner: owner) == originalBytes, "PRODUCT-02 original bytes remain intact after transcription")
