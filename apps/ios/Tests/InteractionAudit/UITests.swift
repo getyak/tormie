@@ -585,12 +585,32 @@ import XCTest
   }
   func test02HorizontalNavigation() {
     launch()
+    let returnStart = CGVector(dx: 0.2, dy: 0.45)
+    let returnEnd = CGVector(dx: 0.8, dy: 0.45)
     for round in 0..<3 {
       if round == 1 { pageFromRecordGutter() } else { pageFromRecordCard() }
       snapshot("baseline-after-horizontal")
       waitPage("Conversation", target: app.textFields["Message Tormie"])
       if round == 0 { assertFirstDragTrackedBeforeRelease() }
-      drag(from: CGVector(dx: 0.2, dy: 0.45), to: CGVector(dx: 0.8, dy: 0.45))
+      let eventCount = try? currentRunEvents().count
+      drag(from: returnStart, to: returnEnd)
+      if let eventCount, currentPage == "Conversation", let recorded = try? currentRunEvents() {
+        let gesture = recorded.dropFirst(eventCount)
+        let touches = gesture.filter { $0["event"] as? String == "touch" }
+        let pagerFrames = gesture.filter { $0["event"] as? String == "frame" && $0["pagerX"] is Double }
+        if touches.count == 2,
+           touches[0]["phase"] as? Int == UITouch.Phase.began.rawValue,
+           touches[1]["phase"] as? Int == UITouch.Phase.cancelled.rawValue,
+           let x = touches[0]["x"] as? Double, let y = touches[0]["y"] as? Double,
+           let endX = touches[1]["x"] as? Double, let endY = touches[1]["y"] as? Double,
+           x == endX, y == endY, !pagerFrames.isEmpty, pagerFrames.allSatisfy({ frame in
+             guard let offset = frame["pagerX"] as? Double, let width = frame["pagerWidth"] as? Double else { return false }
+             return abs(offset - width) < 1 && frame["pagerDragging"] as? Bool == false
+           }) {
+          // Retry only a stationary touch cancelled by UIKit before the pager moved.
+          drag(from: returnStart, to: returnEnd)
+        }
+      }
       waitPage("Records", target: firstCard)
     }
     pageFromRecordCard(short: true)
