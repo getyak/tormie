@@ -27,6 +27,12 @@ pub(super) fn connect(connection: Connection) -> Result<Api, Failure> {
     if !cfg!(target_os = "macos") {
         return Err(unavailable());
     }
+    let email = std::env::var("TORMIE_LOCAL_TEST_EMAIL")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            Failure::input("Set TORMIE_LOCAL_TEST_EMAIL in the private operator environment.")
+        })?;
     let home = std::env::var_os("HOME").ok_or_else(unavailable)?;
     let guard = Path::new(&home).join(".local/bin/dev-private-store");
     let checked = Command::new("/usr/bin/python3")
@@ -47,8 +53,7 @@ pub(super) fn connect(connection: Connection) -> Result<Api, Failure> {
         .as_str()
         .filter(|id| Uuid::parse_str(id).is_ok())
         .ok_or_else(unavailable)?;
-    let email = "test@cubxxw.com";
-    if authority["email"] != email
+    if authority["email"] != email.as_str()
         || authority["origin"] != "https://api.tormie.com"
         || connection
             .expected_user
@@ -57,7 +62,7 @@ pub(super) fn connect(connection: Connection) -> Result<Api, Failure> {
         || connection
             .expected_email
             .as_deref()
-            .is_some_and(|value| !value.eq_ignore_ascii_case(email))
+            .is_some_and(|value| !value.eq_ignore_ascii_case(&email))
     {
         return Err(Failure::input(
             "The local workspace must match the configured test account.",
@@ -110,7 +115,7 @@ pub(super) fn connect(connection: Connection) -> Result<Api, Failure> {
     Connection {
         origin: Some(origin),
         expected_user: Some(user.into()),
-        expected_email: Some(email.into()),
+        expected_email: Some(email),
         token_stdin: false,
     }
     .connect_token(true, Some(token))

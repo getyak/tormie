@@ -26,6 +26,10 @@ Use `npm run cli -- --help` to list commands and `TORMIE_API_URL` to select the 
 
 Create a short-lived token with `tokens create --name ... --scopes records:read,messages:read` and use `npm run mcp` with that token in `TORMIE_TOKEN`. MCP accepts scoped tokens, verifies grants server-side and defaults to read-only tools. Writes and `agent:run` require explicit grants as well as any applicable source/history read permissions. See the [MCP reference](../packages/mcp/README.md) and [managed gateway setup](../ops/mcp-gateway/README.md).
 
+## Managed local test workspace
+
+The Mac-only managed workspace requires `TORMIE_LOCAL_TEST_EMAIL` in the private operator environment of both the workspace launcher and the CLI. Set it to the independently verified dedicated test account's email. Use the same private setting for each process, including existing launcher wrappers. The operator's account authority, cached snapshot and authenticated remote session must still agree on the original account and service. Keep the environment setting and the verified authority outside Git.
+
 ## Originals, backup and restore
 
 `npm run cli -- export --output .private/exports/NEW-DIRECTORY` produces a readable account export with record versions, messages, originals, unattached uploads and a manifest. The command needs authenticated read scopes and a new private directory. Missing media or failed checksum checks stop the export.

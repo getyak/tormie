@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 @main struct ProductionEndpointTests {
@@ -11,9 +12,13 @@ import Foundation
       try operation(defaults)
       checks += 1
     }
-    let legacy = ProductionEndpoint.legacyDefault, production = ProductionEndpoint.production
+    let legacy = "https://retired.tormie.example:18443"
+    let legacyDigest = Array(SHA256.hash(data: Data(legacy.utf8)))
+    let production = ProductionEndpoint.production
     func select(_ defaults: UserDefaults, _ bundle: String? = "com.tormie.app", override: String? = nil) -> ProductionEndpointSelection {
-      ProductionEndpoint.select(bundleID: bundle, environmentOverride: override, defaults: defaults)
+      ProductionEndpoint.select(
+        bundleID: bundle, environmentOverride: override, defaults: defaults, legacyDigest: legacyDigest
+      )
     }
     try isolated { defaults in
       defaults.set(legacy, forKey: ProductionEndpoint.serverKey)
@@ -43,7 +48,7 @@ import Foundation
       defaults.set(legacy, forKey: ProductionEndpoint.serverKey)
       precondition(select(defaults).address == legacy)
     }
-    for custom in ["https://custom.example.invalid:9443", legacy + "/", "http://127.0.0.1:18483", "https://smile-m4-minimac-mini.tail25e61f.ts.net:18444", "https://user:password@smile-m4-minimac-mini.tail25e61f.ts.net:18443"] {
+    for custom in [production, legacy + "/", "https://retired.tormie.example:18444", "https://other.tormie.example:18443", "http://127.0.0.1:4173"] {
       try isolated { defaults in
         defaults.set(custom, forKey: ProductionEndpoint.serverKey)
         let selected = select(defaults)

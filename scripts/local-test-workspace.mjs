@@ -16,7 +16,7 @@ import { passwordHash, Store } from '../server/store.mjs';
 import { createPreviewServer, closePreviewServer } from './serve.mjs';
 
 process.umask(0o077);
-const email = 'test@cubxxw.com';
+const email = process.env.TORMIE_LOCAL_TEST_EMAIL;
 const production = 'https://api.tormie.com';
 let user;
 const volume = '/Volumes/AgentColdStore';
@@ -42,6 +42,7 @@ function password() {
 }
 
 async function privateVolume() {
+  require(email, 'Set TORMIE_LOCAL_TEST_EMAIL in the private operator environment.');
   execFileSync('/usr/bin/python3', [join(homedir(), '.local/bin/dev-private-store'), 'check'], { stdio: 'ignore' });
   require(await realpath(join(volume, 'Backups/Tormie')) === join(volume, 'Backups/Tormie'), 'Unexpected backup path.');
   await mkdir(root, { recursive: true, mode: 0o700 });
