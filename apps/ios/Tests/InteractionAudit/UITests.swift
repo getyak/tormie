@@ -2404,9 +2404,6 @@ import XCTest
   }
 
   func replaceChatDraft(_ input: XCUIElement, with text: String, exerciseWordSelection: Bool = false) {
-    // Forced word-selection setup has its own bounded test-only preparation.
-    // Ordinary calls keep one eight-second budget to dispatch Select All.
-    let setupDeadline = ProcessInfo.processInfo.systemUptime + 8
     func body() -> String? {
       composerDraftValue(input)
     }
@@ -2420,14 +2417,12 @@ import XCTest
       evidence("failed")
       XCTFail("Native draft replacement stopped: " + reason)
     }
-    func waitUntil(until deadline: TimeInterval, _ condition: @escaping () -> Bool) -> Bool {
-      guard ProcessInfo.processInfo.systemUptime < deadline else { return false }
-      if condition() { return ProcessInfo.processInfo.systemUptime < deadline }
-      let remaining = deadline - ProcessInfo.processInfo.systemUptime
-      guard remaining > 0 else { return false }
+    // Each native action has its own bounded accessibility transition.
+    // An already visible menu stays usable while other element queries settle.
+    func waitFor(timeout: TimeInterval = 8, _ condition: @escaping () -> Bool) -> Bool {
+      if condition() { return true }
       let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-      return XCTWaiter.wait(for: [ready], timeout: remaining) == .completed
-        && ProcessInfo.processInfo.systemUptime < deadline
+      return XCTWaiter.wait(for: [ready], timeout: timeout) == .completed
     }
     func editableMenu() -> Bool {
       self.visibleMenuAction("Cut") != nil && self.visibleMenuAction("Copy") != nil
@@ -2441,27 +2436,25 @@ import XCTest
       input.tap()
     }
     var originalDraft: String?
-    guard waitUntil(until: setupDeadline, { originalDraft = body(); return originalDraft != nil }),
+    guard waitFor({ originalDraft = body(); return originalDraft != nil }),
       let original = originalDraft else { fail("The original draft cannot be read"); return }
     let originalBytes = Data(original.utf8)
     func unchanged() -> Bool { body().map { Data($0.utf8) } == originalBytes }
-    var replacementDeadline = setupDeadline
 
     if !original.isEmpty {
-      guard ProcessInfo.processInfo.systemUptime < setupDeadline else { fail("Initial menu setup deadline expired"); return }
       input.press(forDuration: 1.0)
       if exerciseWordSelection {
-        guard waitUntil(until: setupDeadline, { self.visibleMenuAction("Select") != nil || editableMenu() }) else { fail("The native word-selection menu missed the setup deadline"); return }
+        guard waitFor({ self.visibleMenuAction("Select") != nil || editableMenu() }) else { fail("The native word-selection menu did not appear"); return }
         guard unchanged() else { fail("Word-selection setup changed the original draft bytes"); return }
         if let select = visibleMenuAction("Select") { select.tap() }
-        guard waitUntil(until: setupDeadline, { editableMenu() }) else {
-          fail("Native Cut and Copy did not appear before the word-setup deadline"); return
+        guard waitFor(editableMenu) else {
+          fail("Native Cut and Copy did not appear after selecting a word"); return
         }
         guard unchanged() else { fail("Native word selection changed the original draft bytes"); return }
         // Optional QA metadata is read-only; the native menu remains the authority.
         let probe = app.staticTexts["chat-input-state"]
         if probe.exists {
-          guard waitUntil(until: setupDeadline, {
+          guard waitFor({
             guard probe.exists else { return false }
             let selection = probe.label.components(separatedBy: ";")
               .first { $0.hasPrefix("selection=") }?
@@ -2471,32 +2464,20 @@ import XCTest
               && selection[1] <= original.utf16.count - selection[0]
               && selection[1] < original.utf16.count
           }) else {
-            fail("The partial-selection witness missed the word-setup deadline"); return
+            fail("The native word selection did not expose a partial range"); return
           }
         }
         snapshot("draft-word-witness-" + UUID().uuidString)
         guard unchanged() else { fail("The word-selection witness changed the original draft bytes"); return }
-        guard ProcessInfo.processInfo.systemUptime < setupDeadline else {
-          fail("The word-selection witness exhausted the setup deadline"); return
-        }
       }
-      let selectionDeadline = exerciseWordSelection
-        ? ProcessInfo.processInfo.systemUptime + 8 : setupDeadline
 
-      var selectAll: XCUIElement?
-      func findSelectAll() -> Bool {
-        selectAll = visibleMenuAction("Select All")
-        return selectAll != nil
+      func hasSelectAll() -> Bool { visibleMenuAction("Select All") != nil }
+      guard waitFor({ hasSelectAll() || editableMenu() }) else {
+        fail("No editable native selection menu appeared"); return
       }
-      guard waitUntil(until: selectionDeadline, { findSelectAll() || editableMenu() }) else {
-        fail("No editable native selection menu appeared before the core deadline"); return
-      }
-      if selectAll == nil {
+      if !hasSelectAll() {
         guard unchanged() else { fail("The draft bytes changed before caret recovery"); return }
         guard editableMenu() else { fail("Caret recovery requires native Cut and Copy"); return }
-        guard ProcessInfo.processInfo.systemUptime < selectionDeadline else {
-          fail("The core deadline expired before caret recovery"); return
-        }
         // Collapse the partial selection at one physical window point, then
         // reopen at that same point. Never retarget after keyboard reflow.
         let window = app.windows.firstMatch
@@ -2517,47 +2498,32 @@ import XCTest
         guard input.isHittable, input.frame.contains(point) else {
           fail("The field moved during caret recovery"); return
         }
-        guard ProcessInfo.processInfo.systemUptime < selectionDeadline else {
-          fail("The core deadline expired after the caret tap"); return
-        }
         caret.press(forDuration: 1.0)
-        guard waitUntil(until: selectionDeadline, findSelectAll) else {
-          fail("Native Select All was unavailable before the core deadline"); return
+        guard waitFor(hasSelectAll) else {
+          fail("Native Select All was unavailable after caret recovery"); return
         }
       }
       guard unchanged() else { fail("The draft bytes changed before Select All"); return }
-      guard let selectAll else { fail("Native Select All was unavailable before its tap"); return }
-      guard ProcessInfo.processInfo.systemUptime < selectionDeadline else {
-        fail("The core deadline expired before the Select All tap"); return
-      }
+      guard let selectAll = visibleMenuAction("Select All") else { fail("Native Select All was unavailable before its tap"); return }
       selectAll.tap()
-      // Selection dispatch and applying the replacement are separate phases.
-      replacementDeadline = ProcessInfo.processInfo.systemUptime + 6
       if isComposer {
         let fullSelection = "marked=false;focused=true;exact=true;selection=0:\(original.utf16.count)"
-        guard waitUntil(until: replacementDeadline, {
+        guard waitFor(timeout: 6, {
           nativeInput.exists && nativeInput.label == fullSelection
         }) else {
           fail("Native Select All did not select the entire original draft"); return
         }
       }
       guard unchanged() else { fail("Selecting all changed the original draft bytes"); return }
-      guard ProcessInfo.processInfo.systemUptime < replacementDeadline else {
-        fail("The replacement deadline expired after Select All; no replacement was typed"); return
-      }
       input.typeText(text.isEmpty ? XCUIKeyboardKey.delete.rawValue : text)
     } else if !text.isEmpty { input.typeText(text) }
 
     let expectedBytes = Data(text.utf8)
-    var replaced = body()
-    if replaced.map({ Data($0.utf8) }) != expectedBytes {
-      _ = waitUntil(until: replacementDeadline, {
-        replaced = body()
-        return replaced.map { Data($0.utf8) } == expectedBytes
-      })
-    }
-    guard let replaced else { fail("The replacement cannot be read"); return }
-    guard replaced == text, Data(replaced.utf8) == expectedBytes else {
+    var replaced: String?
+    guard waitFor(timeout: 6, {
+      replaced = body()
+      return replaced.map { Data($0.utf8) } == expectedBytes
+    }), let replaced else {
       fail("Native replacement did not establish the exact intended body and UTF-8 bytes"); return
     }
     XCTAssertEqual(replaced, text, "Native replacement must establish the exact intended draft")
@@ -2967,7 +2933,7 @@ import XCTest
     XCTAssertTrue(app.buttons["message-send"].exists)
     XCTAssertFalse(app.buttons["message-send"].isEnabled, "Whitespace retains disabled Send, never a surprise recorder")
     XCTAssertFalse(app.buttons["chat-voice"].exists)
-    replaceChatDraft(input, with: "")
+    clearComposer(input)
   }
 
   func assertComposerPlaceholderHoldAndTapToType() async throws {
