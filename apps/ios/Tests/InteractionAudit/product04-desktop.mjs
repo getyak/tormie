@@ -72,7 +72,9 @@ async function readExpected() {
     try { return await json(file('expected')); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     if (deadline === undefined) {
-      try { await access(file('native-start')); deadline = Date.now() + 240_000; }
+      // Cold hosted simulators can take more than four minutes to complete
+      // the real editor, photo import and voice controls for all ten captures.
+      try { await access(file('native-start')); deadline = Date.now() + 480_000; }
       catch (error) { if (error.code !== 'ENOENT') throw error; }
     }
     await delay(150);
