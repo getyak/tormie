@@ -6,6 +6,8 @@ import XCTest
   let app = XCUIApplication(bundleIdentifier: "__AUDIT_BUNDLE__")
   let root = "__AUDIT_ROOT__"
   let phase = "__AUDIT_PHASE__"
+  // Leave time for the recorder startup task to run after UIKit recognizes the hold.
+  private let recordingHoldDuration: TimeInterval = 1.5
   var runName: String { phase + "-" + name.replacingOccurrences(of: " ", with: "_") }
   var config: [String: Any] { (try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-config.json")))) as! [String: Any] }
   var firstID: String { ((config["fixtures"] as! [[String: Any]]).first { $0["index"] as? Int == 0 }!["id"] as! String) }
@@ -2510,9 +2512,20 @@ import XCTest
         fail("The core deadline expired before the Select All tap"); return
       }
       selectAll.tap()
+      if exerciseWordSelection {
+        // The native Select All tap can finish near the end of the caret-recovery budget.
+        // Give its resulting selection a separate bound and prove the range before editing.
+        replacementDeadline = ProcessInfo.processInfo.systemUptime + 6
+        let fullSelection = "marked=false;focused=true;exact=true;selection=0:\(original.utf16.count)"
+        guard waitUntil(until: replacementDeadline, {
+          nativeInput.exists && nativeInput.label == fullSelection
+        }) else {
+          fail("Native Select All did not select the entire original draft"); return
+        }
+      }
       guard unchanged() else { fail("Selecting all changed the original draft bytes"); return }
-      guard ProcessInfo.processInfo.systemUptime < selectionDeadline else {
-        fail("The core deadline expired after Select All; no replacement was typed"); return
+      guard ProcessInfo.processInfo.systemUptime < replacementDeadline else {
+        fail("The replacement deadline expired after Select All; no replacement was typed"); return
       }
       input.typeText(text.isEmpty ? XCUIKeyboardKey.delete.rawValue : text)
     } else if !text.isEmpty { input.typeText(text) }
@@ -2946,15 +2959,15 @@ import XCTest
     XCTAssertFalse(app.keyboards.firstMatch.exists)
     let before = try await referenceStatus()
     // Press the advertised input region, well away from the microphone.
-    input.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.65)
-    XCTAssertTrue(try currentRunEvents().contains { $0["event"] as? String == "chat-voice-started" },
-      "Holding Type or hold to talk must actually start the recorder")
+    input.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: recordingHoldDuration)
     let rows = try currentRunEvents()
     let began = try XCTUnwrap(rows.lastIndex { $0["event"] as? String == "chat-voice-touch" && $0["phase"] as? String == "begin" })
     let ended = try XCTUnwrap(rows.indices.first { $0 > began && rows[$0]["event"] as? String == "chat-voice-touch" && rows[$0]["phase"] as? String == "end" })
     let view = rows[began]["view"] as? String
     XCTAssertEqual(rows[ended]["view"] as? String, view)
     let held = Array(rows[(began + 1)..<ended])
+    XCTAssertTrue(held.contains { $0["event"] as? String == "chat-voice-started" },
+      "Holding Type or hold to talk must start the recorder before release")
     XCTAssertTrue(held.contains { $0["event"] as? String == "chat-voice-update" && $0["active"] as? Bool == true && $0["tracking"] as? Bool == true && $0["view"] as? String == view },
       "The input keeps its UIKit touch owner when the recording module appears")
     XCTAssertFalse(held.contains { $0["event"] as? String == "chat-voice-action" && ["lock", "cancel"].contains($0["action"] as? String ?? "") })
@@ -2985,11 +2998,14 @@ import XCTest
     launch(composerVoice: true, requireFirstFixture: false); conversation()
     XCTAssertFalse(app.keyboards.firstMatch.exists)
     let before = try await referenceStatus()
-    app.buttons["chat-voice"].press(forDuration: 0.65)
+    app.buttons["chat-voice"].press(forDuration: recordingHoldDuration)
     let rows = try currentRunEvents()
     let began = try XCTUnwrap(rows.lastIndex { $0["event"] as? String == "chat-voice-touch" && $0["phase"] as? String == "begin" })
     let ended = try XCTUnwrap(rows.indices.first { $0 > began && rows[$0]["event"] as? String == "chat-voice-touch" && rows[$0]["phase"] as? String == "end" })
-    let feedback = rows[(began + 1)..<ended].filter { $0["event"] as? String == "voice-module-holding" }
+    let held = rows[(began + 1)..<ended]
+    XCTAssertTrue(held.contains { $0["event"] as? String == "chat-voice-started" },
+      "The idle microphone must start the recorder before release")
+    let feedback = held.filter { $0["event"] as? String == "voice-module-holding" }
     XCTAssertEqual(feedback.last?["holding"] as? Bool, true,
       "Unmounting an untouched input tracker must not clear the microphone's held slide feedback")
     var after = try await referenceStatus()
@@ -3013,7 +3029,7 @@ import XCTest
     XCTAssertTrue(mic.isHittable)
     XCTAssertGreaterThanOrEqual(mic.frame.width, 44)
     XCTAssertGreaterThanOrEqual(mic.frame.height, 44)
-    mic.press(forDuration: 0.65)
+    mic.press(forDuration: recordingHoldDuration)
     let rows = try currentRunEvents()
     let began = try XCTUnwrap(rows.lastIndex { $0["event"] as? String == "chat-voice-touch" && $0["phase"] as? String == "begin" })
     let ended = try XCTUnwrap(rows.indices.first { $0 > began && rows[$0]["event"] as? String == "chat-voice-touch" && rows[$0]["phase"] as? String == "end" })
@@ -3021,6 +3037,8 @@ import XCTest
     XCTAssertEqual(rows[ended]["view"] as? String, view, "Touch down/up belong to the same UIKit control")
     let held = Array(rows[(began + 1)..<ended])
     XCTAssertTrue(held.contains { $0["event"] as? String == "chat-voice-action" && $0["action"] as? String == "start" && $0["view"] as? String == view })
+    XCTAssertTrue(held.contains { $0["event"] as? String == "chat-voice-started" },
+      "The keyboard microphone must start the recorder before release")
     XCTAssertTrue(held.contains { $0["event"] as? String == "chat-voice-update" && $0["active"] as? Bool == true && $0["tracking"] as? Bool == true && $0["view"] as? String == view },
       "Inline module must appear while the original UIKit view still tracks the held finger")
     XCTAssertFalse(held.contains { $0["event"] as? String == "chat-voice-action" && ["lock", "cancel"].contains($0["action"] as? String ?? "") },
