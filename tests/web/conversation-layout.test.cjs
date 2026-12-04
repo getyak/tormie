@@ -737,14 +737,22 @@ for(const engine of [chromium,webkit]){
   await drawer.getByRole('button',{name:'Resume draft: A different unsent side chat',exact:true}).waitFor();
   await drawer.getByRole('button',{name:'Resume draft: Explore the field notes together',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Explore the field notes together');
-  await page.getByRole('button',{name:'Send',exact:true}).click();
+  const words='Explore the field notes together';
+  const [response]=await Promise.all([
+   page.waitForResponse(response=>response.request().method()==='POST' && new URL(response.url()).pathname==='/api/v1/messages'
+    && response.request().postDataJSON()?.text===words),
+   page.getByRole('button',{name:'Send',exact:true}).click(),
+  ]);
+  assert.equal(response.status(),201);
+  const {message:saved}=await response.json();
+  const savedMessage=page.locator('.message.user[data-message-id="'+saved.id+'"]').getByText(words,{exact:true});
   await page.getByRole('heading',{name:'Explore the field notes together',exact:true}).waitFor();
-  await page.locator('.message.user').getByText('Explore the field notes together',{exact:true}).waitFor();
+  await savedMessage.waitFor();
   assert.equal(app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE kind='topic'").get().n,1);
-  await page.waitForLoadState('networkidle');
   await page.reload();await openAgent(page);
   await toggle.click();await drawer.getByRole('button',{name:'Explore the field notes together',exact:true}).click();
   await page.getByRole('heading',{name:'Explore the field notes together',exact:true}).waitFor();
+  await savedMessage.waitFor();
   assert.equal(await drawer.isVisible(),false);
  });
 }
