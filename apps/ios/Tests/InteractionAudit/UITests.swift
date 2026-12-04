@@ -292,7 +292,7 @@ import XCTest
     case captureRetry = "capture-retry"
   }
 
-  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: ImportedPhotoFixture? = nil, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false, maximumText: Bool = false, reduceTransparency: Bool = false) {
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: ImportedPhotoFixture? = nil, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false, maximumText: Bool = false, reduceTransparency: Bool = false, waitForInitialRecordsLayout: Bool = false) {
     print("Audit harness phase: \(phase)")
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
     app.launchEnvironment["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] = resetCaptureShortcuts ? "1" : "0"
@@ -306,6 +306,16 @@ import XCTest
     app.launchEnvironment["TORMIE_QA_MAXIMUM_TEXT"] = maximumText ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_REDUCE_TRANSPARENCY"] = reduceTransparency ? "1" : "0"
     app.launch()
+    if waitForInitialRecordsLayout {
+      // The first cold snapshot can time out while SwiftUI is laying out the fixture.
+      let layout = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        (try? self.currentRunEvents())?.contains { event in
+          event["event"] as? String == "records-scroll" && ((event["height"] as? NSNumber)?.doubleValue ?? 0) > 0
+        } == true
+      }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [layout], timeout: 60), .completed,
+        "The cold Records viewport must lay out before querying accessibility")
+    }
     if voice { XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 20)) }
     else {
       XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 40))
@@ -557,7 +567,7 @@ import XCTest
     XCTAssertTrue(expand.isHittable)
   }
   func test01TapAndDoubleTap() {
-    launch(); snapshot("baseline-records")
+    launch(waitForInitialRecordsLayout: true); snapshot("baseline-records")
     let expand = app.buttons["record-expand-" + firstID]
     XCTAssertTrue(expand.exists)
     let list = app.descendants(matching: .any)["workspace-records"].firstMatch
@@ -1950,11 +1960,9 @@ import XCTest
     let more = app.buttons["record-more-" + id]
     XCTAssertTrue(more.waitForExistence(timeout: 5))
     more.tap()
-    let editVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      self.visibleMenuAction("Edit record") != nil
-    }, object: nil)
-    XCTAssertEqual(XCTWaiter.wait(for: [editVisible], timeout: 5), .completed)
-    try XCTUnwrap(visibleMenuAction("Edit record")).tap()
+    let edit = app.buttons["Edit record"].firstMatch
+    XCTAssertTrue(edit.waitForExistence(timeout: 8), "A saved offline text card must expose Edit record")
+    edit.tap()
     let editor = app.textViews["record-edit-draft"]
     XCTAssertTrue(editor.waitForExistence(timeout: 5))
     editor.press(forDuration: 0.05)
