@@ -1,4 +1,7 @@
-Tormie — Notes and conversation continuity
+Tormie — Reviewed note actions
+
+• In Notes, ask Tormie to update a note. Review and edit the proposed text, then save it. Open the note again to check the saved version.
+• In a linked AgentRoom private conversation, submit a new note for review. Save it in Tormie and return to the original AgentRoom task to check the saved note and version.
 
 • Save a short synthetic note. Switch between Notes and Chat, then return to the note and verify its text and reading position.
 • Search Notes and choose Ask Tormie. Verify that you can review your question before sending and that your regular chat draft is still present afterward.
