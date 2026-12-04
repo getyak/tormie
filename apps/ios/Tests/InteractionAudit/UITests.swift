@@ -154,7 +154,11 @@ import XCTest
     launch(reduced: true, dark: true, accessibility: true, requireFirstFixture: false)
     openSettingsHome()
     snapshot("settings-home-accessibility")
-    settingsControl("settings-ai").tap()
+    tapAndWait(
+      settingsControl("settings-ai"),
+      for: app.navigationBars["AI & permissions"],
+      from: app.navigationBars["Settings"]
+    )
     settingsControl("settings-processing").tap()
     settingsControl("privacy-ai-processing")
     snapshot("settings-processing-accessibility")
@@ -353,7 +357,7 @@ import XCTest
       }, "Native pager must move >1 point, below page width, before this drag's touch-up; release-only paging does not qualify")
     } catch { XCTFail("Cannot inspect current-run QA events: \(error)") }
   }
-  func tapAndWait(_ control: XCUIElement, for target: XCUIElement, toAppear: Bool = true) {
+  func tapAndWait(_ control: XCUIElement, for target: XCUIElement, toAppear: Bool = true, from source: XCUIElement? = nil) {
     func waitForTransition(_ timeout: TimeInterval) -> Bool {
       toAppear ? target.waitForExistence(timeout: timeout) : target.waitForNonExistence(timeout: timeout)
     }
@@ -376,7 +380,7 @@ import XCTest
        let x = events[touchCount]["x"] as? NSNumber,
        let y = events[touchCount]["y"] as? NSNumber,
        frame.contains(CGPoint(x: x.doubleValue, y: y.doubleValue)),
-       !toAppear || (originalPage != nil && currentPage == originalPage),
+       !toAppear || (source?.exists ?? (originalPage != nil && currentPage == originalPage)),
        target.exists != toAppear, control.isHittable {
       print("Retrying one canceled XCTest touch for \(control.identifier)")
       control.tap()
