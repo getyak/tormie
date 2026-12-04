@@ -6,6 +6,7 @@ It does not install a daemon, create/erase a device, sign a release or use accou
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -29,11 +30,19 @@ def stage(root, name, args):
 
 
 def validate_summary(data, suite):
-    # Cross-client sync has its own browser-backed acceptance run.
-    total, minimum = {'iphone': (70, 66), 'watch': (4, 4)}[suite]
+    if suite == 'iphone':
+        source = (REPO / 'apps/ios/Tests/InteractionAudit/UITests.swift').read_text()
+        methods = set(re.findall(r'^\s*func\s+(test\w+)\s*\(', source, re.MULTILINE))
+        # Cross-client sync has its own browser-backed acceptance run.
+        methods.remove('testPRODUCT04CrossClientSync')
+        total, minimum = len(methods), len(methods) - 4
+    elif suite == 'watch':
+        total = minimum = 4
+    else:
+        raise ValueError('Unknown native UI suite: ' + suite)
     if (data.get('result') != 'Passed' or data.get('failedTests') != 0
             or data.get('expectedFailures', 0) != 0 or data.get('totalTestCount') != total
-            or data.get('passedTests', 0) < minimum
+            or data.get('passedTests', 0) < max(1, minimum)
             or data.get('passedTests', 0) + data.get('skippedTests', 0) != total):
         raise ValueError('The complete mandatory ' + suite + ' UI suite did not pass.')
 

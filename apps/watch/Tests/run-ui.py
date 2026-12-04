@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run synthetic Watch UI checks in an explicitly selected task-owned simulator.
 
-Run under dev-ios-session's machine-wide lock. The host is watch-only and uses
+Use an isolated GitHub-hosted worker or dev-ios-session's machine-wide lock.
+The host is watch-only and uses
 an isolated QA bundle; production Watch source is copied without rewriting it.
 The injected caption scene tests layout, not microphone/ASR or WatchConnectivity.
 """
@@ -41,16 +42,23 @@ def run_ui_tests(command, device, bundle, output):
 
 
 def run(args):
-    if not os.environ.get('DEV_IOS_SESSION_ID') or os.environ.get('DEV_IOS_PROFILE') != 'watch' or os.environ.get('IOS_SIMULATOR_ID') != args.device:
-        raise SystemExit('Run under the exact dev-ios-session Watch profile with a Watch QA reason.')
     root = Path(args.artifact).resolve()
-    if (not Path(args.artifact).is_absolute() or root.parent != Path('/Volumes/DataSSD/BuildArtifacts/managed')
-            or not root.name.startswith('ai-test-') or root.name == 'ai-test-' or not root.is_dir()):
-        raise SystemExit('Use a registered artifact directory.')
-    if os.environ.get('RUNNER_ENVIRONMENT') == 'self-hosted':
-        expected = os.environ.get('TORMIE_NATIVE_ARTIFACT')
-        if not expected or not Path(expected).is_absolute() or root != Path(expected).resolve():
-            raise SystemExit('Use the parent-registered CI artifact.')
+    if args.hosted:
+        if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
+            raise SystemExit('The hosted mode requires a GitHub-hosted Actions worker.')
+        runner_temp = os.environ.get('RUNNER_TEMP')
+        if not runner_temp or root != Path(runner_temp).resolve() / 'tormie-watch-ui' or not root.is_dir():
+            raise SystemExit('Use the hosted job’s dedicated Watch artifact directory.')
+    else:
+        if not os.environ.get('DEV_IOS_SESSION_ID') or os.environ.get('DEV_IOS_PROFILE') != 'watch' or os.environ.get('IOS_SIMULATOR_ID') != args.device:
+            raise SystemExit('Run under the exact dev-ios-session Watch profile with a Watch QA reason.')
+        if (not Path(args.artifact).is_absolute() or root.parent != Path('/Volumes/DataSSD/BuildArtifacts/managed')
+                or not root.name.startswith('ai-test-') or root.name == 'ai-test-' or not root.is_dir()):
+            raise SystemExit('Use a registered artifact directory.')
+        if os.environ.get('RUNNER_ENVIRONMENT') == 'self-hosted':
+            expected = os.environ.get('TORMIE_NATIVE_ARTIFACT')
+            if not expected or not Path(expected).is_absolute() or root != Path(expected).resolve():
+                raise SystemExit('Use the parent-registered CI artifact.')
     root = root / ('watch-ui-' + args.phase)
     root.mkdir(exist_ok=False)
     devices = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', '--json']))
@@ -105,6 +113,14 @@ def run(args):
                         '-jobs', '1', '-parallel-testing-enabled', 'NO', 'CODE_SIGNING_ALLOWED=NO', 'test']
         command += ['-only-testing:WatchQAFlowTests/WatchFlowTests/' + name for name in args.only]
         run_ui_tests(command, args.device, bundle, output)
+    if args.hosted:
+        summary = json.loads(subprocess.check_output(['xcrun', 'xcresulttool', 'get', 'test-results', 'summary',
+                                                      '--path', str(root / 'tests.xcresult'), '--format', 'json']))
+        (root / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
+        if (summary.get('result') != 'Passed' or summary.get('totalTestCount') != 4
+                or summary.get('passedTests') != 4 or summary.get('failedTests') != 0
+                or summary.get('skippedTests') != 0 or summary.get('expectedFailures', 0) != 0):
+            raise SystemExit('All four Watch interaction tests must run and pass.')
     print(json.dumps({'watchUI': 'passed', 'device': args.device, 'artifact': str(root)}))
 
 
@@ -114,7 +130,10 @@ if __name__ == '__main__':
     parser.add_argument('--device', required=True)
     parser.add_argument('--phase', required=True)
     parser.add_argument('--only', action='append', default=[])
+    parser.add_argument('--hosted', action='store_true')
     options = parser.parse_args()
     if not options.phase.replace('-', '').isalnum():
         parser.error('Use a simple unique phase name.')
+    if options.hosted and options.only:
+        parser.error('The hosted gate must exercise all Watch interaction tests.')
     run(options)

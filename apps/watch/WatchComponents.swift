@@ -35,13 +35,17 @@ struct WatchCaptureFace: View {
   var body: some View {
     VStack(spacing: 8) {
       if state.mode == .recording {
-        VStack(spacing: 6) { content }
+        VStack(spacing: 6) { content() }
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+      } else if state.mode == .ready || state.mode == .connect {
+        // Keep the guidance visible above the pinned action on short displays.
+        ViewThatFits(in: .vertical) {
+          paddedContent()
+          paddedContent(compact: true)
+          scrollableContent(compact: true)
+        }.frame(maxHeight: .infinity, alignment: .top)
       } else {
-        ScrollView {
-          VStack(spacing: 6) { content }.frame(maxWidth: .infinity, alignment: .top)
-            .padding(.top, 4).padding(.bottom, 4)
-        }.scrollIndicators(.hidden).contentMargins(.vertical, 0, for: .scrollContent)
+        scrollableContent()
       }
       footer.allowsHitTesting(!dimmed).layoutPriority(1)
     }.padding(.horizontal, 10).padding(.bottom, 4)
@@ -52,20 +56,29 @@ struct WatchCaptureFace: View {
       .ignoresSafeArea(.container, edges: .bottom)
       #endif
   }
+  private func paddedContent(compact: Bool = false) -> some View {
+    VStack(spacing: 6) { content(compact: compact) }
+      .frame(maxWidth: .infinity, alignment: .top)
+      .padding(.vertical, 4)
+  }
+  private func scrollableContent(compact: Bool = false) -> some View {
+    ScrollView { paddedContent(compact: compact) }
+      .scrollIndicators(.hidden).contentMargins(.vertical, 0, for: .scrollContent)
+  }
   #if os(macOS)
   // ImageRenderer cannot capture the AppKit-backed ScrollView. Render its same
   // production content and footer directly for the labeled offline gallery.
   var nativeSnapshot: some View {
     GeometryReader { geometry in
       VStack(spacing: 8) {
-        VStack(spacing: 9) { content }
+        VStack(spacing: 9) { content() }
           .frame(maxWidth: .infinity).frame(height: max(0, geometry.size.height - 56), alignment: .top).clipped()
         footer.frame(height: 44)
       }.padding(.horizontal, 10).padding(.bottom, 4)
     }.background(.black).foregroundStyle(.white)
   }
   #endif
-  @ViewBuilder private var content: some View {
+  @ViewBuilder private func content(compact: Bool = false) -> some View {
     switch state.mode {
     case .ready:
       Button(action: primary) {
@@ -73,7 +86,7 @@ struct WatchCaptureFace: View {
           .frame(width: 56, height: 56).foregroundStyle(.black)
           .background(WatchPalette.sage, in: Circle())
       }.buttonStyle(.plain).accessibilityLabel("Start recording").accessibilityIdentifier("watch-record")
-      if !typeSize.isAccessibilitySize || (!state.liveText && state.note == nil) { Text("Record").font(.headline) }
+      if !compact && (!typeSize.isAccessibilitySize || (!state.liveText && state.note == nil)) { Text("Record").font(.headline) }
       if state.liveText { Text("Live text · Doubao").font(.caption2).foregroundStyle(WatchPalette.secondary) }
       if let note = state.note { Text(note).font(.caption2).foregroundStyle(WatchPalette.secondary).multilineTextAlignment(.center) }
     case .starting:
@@ -115,7 +128,7 @@ struct WatchCaptureFace: View {
       Text("Not saved yet").font(.headline)
       Text("Keep Tormie open. Try saving again.").font(.caption).foregroundStyle(WatchPalette.secondary).multilineTextAlignment(.center)
     case .connect:
-      Image(systemName: "applewatch").font(.system(size: 20)).foregroundStyle(WatchPalette.sage)
+      if !compact { Image(systemName: "applewatch").font(.system(size: 20)).foregroundStyle(WatchPalette.sage) }
       Text("Open Tormie\non iPhone").font(.headline).multilineTextAlignment(.center)
       Text("Sign in and leave it open.").font(.caption2).foregroundStyle(WatchPalette.secondary).multilineTextAlignment(.center)
         .accessibilityIdentifier("watch-connection-guidance")

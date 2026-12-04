@@ -17,32 +17,26 @@ watch_spec.loader.exec_module(watch_ui)
 
 class SummaryTests(unittest.TestCase):
     def iphone(self):
+        source = (native.REPO / 'apps/ios/Tests/InteractionAudit/UITests.swift').read_text()
+        methods = set(re.findall(r'^\s*func\s+(test\w+)\s*\(', source, re.MULTILINE))
+        methods.remove('testPRODUCT04CrossClientSync')
         return {'result': 'Passed', 'failedTests': 0, 'expectedFailures': 0,
-                'totalTestCount': 70, 'passedTests': 66, 'skippedTests': 4}
+                'totalTestCount': len(methods), 'passedTests': len(methods) - 4, 'skippedTests': 4}
 
     def test_full_mandatory_suites_pass(self):
         native.validate_summary(self.iphone(), 'iphone')
         native.validate_summary({**self.iphone(), 'totalTestCount': 4, 'passedTests': 4, 'skippedTests': 0}, 'watch')
 
-    def test_phone_total_matches_checked_in_methods(self):
-        source = (native.REPO / 'apps/ios/Tests/InteractionAudit/UITests.swift').read_text()
-        methods = set(re.findall(r'^\s*func\s+(test\w+)\s*\(', source, re.MULTILINE))
-        methods.remove('testPRODUCT04CrossClientSync')
-        self.assertEqual(len(methods), self.iphone()['totalTestCount'])
-
     def test_zero_all_skip_cancelled_failed_and_incomplete_phone_fail(self):
+        full = self.iphone()
+        total = full['totalTestCount']
         for delta in [{'result': 'Skipped'}, {'result': 'Cancelled'}, {'totalTestCount': 0, 'passedTests': 0, 'skippedTests': 0},
-                      {'passedTests': 0, 'skippedTests': 70}, {'passedTests': 65, 'skippedTests': 5},
-                      {'failedTests': 1}, {'expectedFailures': 1}, {'totalTestCount': 45},
-                      {'totalTestCount': 69, 'passedTests': 65, 'skippedTests': 4},
-                      {'totalTestCount': 59, 'passedTests': 55, 'skippedTests': 4},
-                      {'totalTestCount': 58, 'passedTests': 54, 'skippedTests': 4},
-                      {'totalTestCount': 52, 'passedTests': 48, 'skippedTests': 4},
-                      {'totalTestCount': 50, 'passedTests': 46, 'skippedTests': 4},
-                      {'totalTestCount': 48, 'passedTests': 44, 'skippedTests': 4},
+                      {'passedTests': 0, 'skippedTests': total}, {'passedTests': total - 5, 'skippedTests': 5},
+                      {'failedTests': 1}, {'expectedFailures': 1}, {'totalTestCount': total + 1},
+                      {'totalTestCount': total - 1, 'passedTests': total - 5, 'skippedTests': 4},
                       {'totalTestCount': 44, 'passedTests': 40, 'skippedTests': 4}]:
             with self.subTest(delta=delta), self.assertRaises(ValueError):
-                native.validate_summary({**self.iphone(), **delta}, 'iphone')
+                native.validate_summary({**full, **delta}, 'iphone')
 
     def test_watch_cannot_skip_or_omit_a_case(self):
         with self.assertRaises(ValueError):
@@ -109,11 +103,13 @@ class WatchArtifactTests(unittest.TestCase):
 
     class Accepted(Exception): pass
 
-    def child(self, candidate, expected=None, ci=False, directory=True):
+    def child(self, candidate, expected=None, ci=False, directory=True, hosted=False, hosted_environment=None):
         env = {'DEV_IOS_SESSION_ID': 'synthetic-session', 'DEV_IOS_PROFILE': 'watch', 'IOS_SIMULATOR_ID': 'synthetic-watch'}
         if ci: env['RUNNER_ENVIRONMENT'] = 'self-hosted'
         if expected is not None: env['TORMIE_NATIVE_ARTIFACT'] = expected
-        args = SimpleNamespace(artifact=candidate, device='synthetic-watch', phase='ci', only=[])
+        if hosted_environment:
+            env.update(hosted_environment)
+        args = SimpleNamespace(artifact=candidate, device='synthetic-watch', phase='ci', only=[], hosted=hosted)
         with patch.dict(watch_ui.os.environ, env, clear=True), patch.object(Path, 'is_dir', return_value=directory), \
              patch.object(Path, 'mkdir', side_effect=self.Accepted), \
              patch.object(watch_ui.subprocess, 'check_output', side_effect=AssertionError('Path checks must not query devices.')):
@@ -145,6 +141,22 @@ class WatchArtifactTests(unittest.TestCase):
         for expected in [None, '', self.artifact + '-other']:
             with self.subTest(expected=expected), self.assertRaises(SystemExit):
                 self.child(self.artifact, expected, ci=True)
+
+    def test_hosted_watch_only_uses_the_dedicated_worker_directory(self):
+        temp = '/synthetic/hosted-runner-temp'
+        allowed = temp + '/tormie-watch-ui'
+        environment = {'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted', 'RUNNER_TEMP': temp}
+        self.child(allowed, hosted=True, hosted_environment=environment)
+        for candidate, config, exists in [
+            (allowed, {}, True),
+            (allowed, {**environment, 'RUNNER_ENVIRONMENT': 'self-hosted'}, True),
+            (allowed, {**environment, 'RUNNER_TEMP': ''}, True),
+            (allowed, environment, False),
+            (allowed + '/nested', environment, True),
+            (self.artifact, environment, True),
+        ]:
+            with self.subTest(candidate=candidate, config=config, exists=exists), self.assertRaises(SystemExit):
+                self.child(candidate, hosted=True, hosted_environment=config, directory=exists)
 
 
 class WatchBundleTests(unittest.TestCase):

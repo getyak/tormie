@@ -2,8 +2,18 @@ name: Verify native release
 on:
   push:
     branches: ['codex/release-*']
-    paths: ['apps/ios/**', 'apps/watch/**', 'scripts/release/**', '.github/workflows/native-verify.yml']
+    paths:
+      - 'apps/ios/**'
+      - 'apps/watch/**'
+      - 'apps/website/public/assets/agents/**'
+      - 'design/assets/tormie/**'
+      - 'design/fonts/**'
+      - 'scripts/release/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/native-verify.yml'
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 concurrency:
@@ -12,9 +22,16 @@ concurrency:
 jobs:
   native:
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
       - name: Report native test environment
         run: |
           xcodebuild -version
@@ -26,4 +43,5 @@ jobs:
           sh apps/watch/check-types.sh
           command -v xcodegen >/dev/null || brew install xcodegen
           bash apps/ios/verify-extensions.sh
+          python3 scripts/release/test_ios_signing.py
           node --test scripts/release/internal-distribution.test.mjs

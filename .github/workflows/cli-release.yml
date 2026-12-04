@@ -45,6 +45,7 @@ jobs:
     outputs:
       version: ${{ steps.release.outputs.version }}
       integrity: ${{ steps.release.outputs.integrity }}
+      native_version: ${{ steps.native-version.outputs.version }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
@@ -89,23 +90,17 @@ jobs:
         env:
           VERIFIED_CANDIDATE_SHA256: ${{ inputs.candidate_sha256 }}
         run: node scripts/release-public-cli.mjs "$RUNNER_TEMP/cli-package"
-      - name: Confirm the prepared beta integrity in the public registry
-        if: needs.candidate.result == 'skipped'
+      - name: Record the native version for registry verification
+        id: native-version
         shell: bash
-        env:
-          EXPECTED_INTEGRITY: ${{ steps.release.outputs.integrity }}
         run: |
           set -euo pipefail
-          for attempt in 1 2 3 4 5 6; do
-            if [[ "$(npm view '@getyak/tormie@beta' dist.integrity --registry https://registry.npmjs.org/ --prefer-online --fetch-retries=0 --fetch-timeout=15000)" == "$EXPECTED_INTEGRITY" ]]; then
-              exit 0
-            fi
-            if [[ "$attempt" == 6 ]]; then exit 1; fi
-            sleep 5
-          done
+          version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' packages/cli-rs/Cargo.toml)"
+          test -n "$version"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
   verify-registry:
-    needs: [candidate, publish]
+    needs: publish
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -116,7 +111,7 @@ jobs:
         shell: bash
         env:
           EXPECTED_VERSION: ${{ needs.publish.outputs.version }}
-          EXPECTED_NATIVE_VERSION: ${{ needs.candidate.outputs.native_version }}
+          EXPECTED_NATIVE_VERSION: ${{ needs.publish.outputs.native_version }}
           EXPECTED_INTEGRITY: ${{ needs.publish.outputs.integrity }}
         run: |
           spec='@getyak/tormie@beta'
