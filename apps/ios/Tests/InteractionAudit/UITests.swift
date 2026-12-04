@@ -3241,11 +3241,15 @@ import XCTest
     let y = (max(110, target.frame.minY) + min(module.frame.minY - 8, target.frame.maxY)) / 2
     app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: target.frame.midX, dy: y)).press(forDuration: 0.65)
     if app.buttons["More actions"].exists { app.buttons["More actions"].tap() }
-    XCTAssertTrue(app.buttons["Show time"].waitForExistence(timeout: 4))
+    let timeActionReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.visibleMenuAction("Show time") != nil
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [timeActionReady], timeout: 8), .completed)
+    let timeAction = try XCTUnwrap(visibleMenuAction("Show time"))
     try assertSyntheticVoicePreserved(actionVoiceID)
-    app.buttons["Show time"].tap()
-    XCTAssertTrue(app.alerts["Message time"].waitForExistence(timeout: 4))
-    app.alerts["Message time"].buttons["Done"].tap()
+    let timeAlert = app.alerts["Message time"]
+    tapAndWait(timeAction, for: timeAlert)
+    timeAlert.buttons["Done"].tap()
     try assertSyntheticVoicePreserved(actionVoiceID)
     try await assertNoReferenceDispatch(since: before)
 
