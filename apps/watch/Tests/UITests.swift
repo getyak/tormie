@@ -19,12 +19,15 @@ import XCTest
   }
   func test02OriginalRecoveryAndRecents() {
     app.launchArguments = ["--seed", "--sample"]; app.launch()
-    XCTAssertTrue(app.buttons["watch-recents"].waitForExistence(timeout: 15))
+    let recents = app.buttons["watch-recents"]
+    XCTAssertTrue(recents.waitForExistence(timeout: 15))
     let offline = app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] 'offline'")).firstMatch
     capture("watch-ready")
     XCTAssertTrue(offline.isHittable)
-    XCTAssertLessThanOrEqual(offline.frame.maxY, app.buttons["watch-recents"].frame.minY - 2)
-    app.buttons["watch-recents"].tap()
+    XCTAssertLessThanOrEqual(offline.frame.maxY, recents.frame.minY - 2)
+    XCTAssertTrue(recents.isHittable)
+    recents.tap()
+    XCTAssertTrue(app.navigationBars["Recents"].waitForExistence(timeout: 10), "Tapping Recents should open the recordings list")
     let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Recovered on Watch'")).firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 10)); row.tap()
     XCTAssertTrue(app.staticTexts["Recovered on Watch"].waitForExistence(timeout: 10))
