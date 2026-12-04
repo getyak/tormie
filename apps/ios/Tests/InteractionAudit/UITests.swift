@@ -3281,9 +3281,8 @@ import XCTest
   func test49AgentSpaceFitsAndRemainsUsable() {
     launch(requireFirstFixture: false)
     conversation()
-    workspaceIdentity.tap()
     let bar = app.navigationBars["Agent Space"]
-    XCTAssertTrue(bar.waitForExistence(timeout: 5))
+    tapAndWait(workspaceIdentity, for: bar)
     snapshot("agent-space-layout")
     XCTAssertFalse(app.buttons["agent-space-roster-tormie"].exists, "A single Agent needs only one identity header")
     let soul = app.buttons["agent-soul"]
