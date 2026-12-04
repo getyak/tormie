@@ -52,10 +52,6 @@ TORMIE_FEEDBACK_TIMEOUT_MS=30000
 TORMIE_FEEDBACK_HUMAN_SUBJECTS=account-migration
 ```
 
-The API key must belong to the workspace containing Tormie. The supplied DayPage key was checked and excluded from this destination. After explicit authorization, the owner's existing Google login was used to create a separate Tormie feedback key in GetYak, restricted to that team with read/write and no Admin permission. Its workspace/project were verified and it was installed directly into private local and service configuration. Task tracking used the existing verified OAuth MCP connection; those OAuth tokens are not copied into the product.
-
-For local setup, the owner can place the correct key in `/Users/cubxxw/.config/tormie/feedback.env`; this private file is not automatically loaded by the resident service. Its verified values were installed in the existing private runtime environment; the source release must be activated separately.
-
-On November 2 Tormie was added to the local Symphony registry with its verified Linear UUID, Git remote and existing Codex project mapping; validation and readback passed. It consumes registered Todo issues and has no AI Ready requirement. For this request the existing AI Ready label was restored and the Feedback team label created through verified GetYak OAuth, then read back. Other project mappings and concurrency remain intact. Existing manual/model pause markers explicitly require a resume and were preserved. Verify resumed pickup before claiming automatic execution. Label assignment alone is not pickup evidence.
+Use an API key restricted to the appropriate Linear workspace and team, with read and issue-write permissions. Configure the runtime using a private environment file. Validate routing and perform a synthetic write/cleanup before accepting the integration.
 
 See [the API](api-v1.md), [operations](operations.md) and [MCP](../packages/mcp/README.md). The adapter uses Linear's [official GraphQL API](https://linear.app/developers/graphql); read-query shapes were checked against that API, followed by isolated, explicitly synthetic live-write acceptance and cleanup.

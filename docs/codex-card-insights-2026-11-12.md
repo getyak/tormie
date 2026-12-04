@@ -6,7 +6,7 @@ Status: implementation, real provider/service acceptance and independent Mac pre
 
 ## Current Tormie audit
 
-At 21:13 Singapore time, the running installed Mac application identified the dedicated `test@cubxxw.com` account. The shared service independently confirmed the same canonical account through its current session endpoint. No account was switched or merged.
+At 21:13 Singapore time, the running installed Mac application identified the dedicated test account. The shared service independently confirmed the same canonical account through its current session endpoint. No account was switched or merged.
 
 The live service advertises card tools. Tormie's persisted grant is nevertheless disabled at generation zero, with an empty tool list, selected-card scope and collection saving disabled. Its Agent space is version zero with no saved instruction Skills or Memory. Two completed local card invocations were checked against their actual shared-service run receipts; both had empty tool request lists. Thus these observed insights did not use the eight research tools. This is a bounded observation about this verified testing account, not an assertion about another account or all historical work.
 

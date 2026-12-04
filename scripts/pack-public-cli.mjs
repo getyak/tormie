@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {build} from 'esbuild';
 import {buildRustCli} from './build-rust-cli.mjs';
+import {verifyPublicCliArchiveLicense} from './verify-public-cli-archive.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const source = 'packages/public-cli';
@@ -52,6 +53,7 @@ try {
     if (!allowedInputs.has(path)) throw new Error(`Unexpected public CLI input: ${path}`);
   }
   for (const file of metadata) await copyFile(join(root, source, file), join(stage, file));
+  await copyFile(join(root, 'LICENSE'), join(stage, 'LICENSE'));
   await copyFile(join(root, source, 'run.mjs'), join(stage, 'run.mjs'));
   for (const file of bins) await chmod(join(stage, file), 0o755);
   const nativeFiles = [];
@@ -67,12 +69,14 @@ try {
 
   const {stdout} = await promisify(execFile)('npm', ['pack', stage, '--json', '--ignore-scripts', '--pack-destination', stage], {cwd: stage});
   const [artifact] = Object.values(JSON.parse(stdout));
-  const allowedFiles = new Set([...bins, ...metadata, ...nativeFiles]);
-  if (artifact?.files?.length !== allowedFiles.size || artifact.files.some(file => !allowedFiles.has(file.path))) {
+  const allowedFiles = new Set([...bins, ...metadata, 'LICENSE', ...nativeFiles]);
+  if (artifact?.files?.length !== allowedFiles.size || artifact.files.some(file => !allowedFiles.delete(file.path))) {
     throw new Error('The npm tarball did not match the public file list.');
   }
+  const tarball = join(stage, artifact.filename);
+  await verifyPublicCliArchiveLicense(tarball);
   const path = join(destination, artifact.filename);
-  await copyFile(join(stage, artifact.filename), path);
+  await copyFile(tarball, path);
   process.stdout.write(`${JSON.stringify({path, integrity: artifact.integrity, platforms: targets, files: artifact.files.map(file => file.path)})}\n`);
 } finally {
   await rm(stage, {recursive: true, force: true});

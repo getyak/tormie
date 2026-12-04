@@ -8,7 +8,8 @@ import test from 'node:test';
 import {verifyPublicCliArchive} from '../../scripts/verify-public-cli-archive.mjs';
 
 const manifest = JSON.parse(readFileSync(new URL('../../packages/public-cli/package.json', import.meta.url)));
-const files = ['package/package.json', 'package/README.md', 'package/mcp.mjs', 'package/run.mjs',
+const rootLicense = readFileSync(new URL('../../LICENSE', import.meta.url));
+const files = ['package/package.json', 'package/README.md', 'package/LICENSE', 'package/mcp.mjs', 'package/run.mjs',
   ...manifest.tormiePlatforms.map(platform => `package/bin/${platform}/tormie`)];
 
 function header(platform) {
@@ -27,7 +28,7 @@ function header(platform) {
   return bytes;
 }
 
-function archive(t, entries = files, pkg = manifest, binaryOverride = {}) {
+function archive(t, entries = files, pkg = manifest, binaryOverride = {}, license = rootLicense) {
   const work = mkdtempSync(join(tmpdir(), 'tormie-cli-archive-'));
   t.after(() => rmSync(work, {recursive: true, force: true}));
   const tarball = join(work, 'candidate.tgz');
@@ -37,6 +38,7 @@ function archive(t, entries = files, pkg = manifest, binaryOverride = {}) {
     const option = binaryOverride[platform] ?? {};
     if (option.link) symlinkSync(option.link, join(work, entry));
     else if (entry.endsWith('/tormie')) writeFileSync(join(work, entry), header(option.platform ?? platform), {mode: option.mode ?? 0o755});
+    else if (entry === 'package/LICENSE') writeFileSync(join(work, entry), license);
     else writeFileSync(join(work, entry), entry.endsWith('/package.json') ? JSON.stringify(pkg) : 'Synthetic');
   }
   execFileSync('tar', ['-czf', tarball, '-C', work, ...entries], {
@@ -51,6 +53,14 @@ test('a prepared release requires byte-exact verification and all four platform 
   await assert.rejects(verifyPublicCliArchive(tarball, manifest, '0'.repeat(64)), /SHA-256/);
   const incomplete = archive(t, files.slice(0, -1));
   await assert.rejects(verifyPublicCliArchive(incomplete.tarball, manifest, incomplete.sha256), /public file list/);
+});
+
+test('the archive requires the exact repository license', async t => {
+  assert.equal(manifest.license, 'Apache-2.0');
+  const missing = archive(t, files.filter(path => path !== 'package/LICENSE'));
+  await assert.rejects(verifyPublicCliArchive(missing.tarball, manifest, missing.sha256), /public file list/);
+  const changed = archive(t, files, manifest, {}, Buffer.concat([rootLicense, Buffer.from('\n')]));
+  await assert.rejects(verifyPublicCliArchive(changed.tarball, manifest, changed.sha256), /repository LICENSE/);
 });
 
 test('archive verification rejects unexpected files, duplicate entries and changed install metadata', async t => {

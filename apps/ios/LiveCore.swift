@@ -837,13 +837,24 @@ struct ProductionEndpointSelection: Equatable {
 // UUIDs and queues remain in their existing origin-bound stores.
 enum ProductionEndpoint {
   static let production = "https://api.tormie.com"
-  static let legacyDefault = "https://smile-m4-minimac-mini.tail25e61f.ts.net:18443"
+  // Match the retired default without shipping its private address.
+  private static let legacyDefaultDigest: [UInt8] = [
+    0xdd, 0x63, 0x5e, 0x58, 0x43, 0x41, 0x6c, 0x89,
+    0x7d, 0xb9, 0x8b, 0x24, 0x67, 0x51, 0xe0, 0x5d,
+    0x2f, 0xb7, 0x23, 0xa1, 0x99, 0x10, 0x2e, 0xed,
+    0xcd, 0xf0, 0xfe, 0x6d, 0x22, 0xe9, 0xb3, 0x46
+  ]
   static let serverKey = "tormie.live.server"
   static let appliedKey = "tormie.production.endpoint-selection.v1"
   static let previousKey = "tormie.production.previous-server.v1"
   static let noticeKey = "tormie.production.workspace-notice.v1"
 
-  static func select(bundleID: String?, environmentOverride: String?, defaults: UserDefaults) -> ProductionEndpointSelection {
+  static func select(
+    bundleID: String?,
+    environmentOverride: String?,
+    defaults: UserDefaults,
+    legacyDigest: [UInt8] = legacyDefaultDigest
+  ) -> ProductionEndpointSelection {
     // An explicit process setting is not a persisted user choice. QA/development
     // overrides must not consume the production app's one-time selection.
     if let environmentOverride {
@@ -852,7 +863,7 @@ enum ProductionEndpoint {
     var address = defaults.string(forKey: serverKey) ?? production
     var switched = false
     if bundleID == "com.tormie.app", !defaults.bool(forKey: appliedKey) {
-      if address == legacyDefault {
+      if SHA256.hash(data: Data(address.utf8)).elementsEqual(legacyDigest) {
         defaults.set(address, forKey: previousKey)
         defaults.set(production, forKey: serverKey)
         defaults.set(true, forKey: noticeKey)

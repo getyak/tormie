@@ -4,7 +4,7 @@ Date: October 30, 2026 (Asia/Singapore).
 
 ## Source and selection
 
-The source is the local `moray-parallel` exploration associated with chat `01a18758-8625-7342-b436-874682b7deb4`, stored under the October 29 visualization directory and iterated on October 30. Tormie is the current product name; older names identify source history only.
+The source was the October 2026 `moray-parallel` prototype exploration. Tormie is the current product name. Older names identify source history.
 
 | Source subtree | Destination | Scope |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ Web v1/v2, native v6/v7, comparison screenshots, build products, simulator conta
 
 - Use Tormie in visible names and a separate browser, cache and native application namespace. This does not migrate users' earlier local records.
 - Translate interface and fictional fixture copy for the English-first audience. Preserving production originals remains a product requirement; these translated fixtures are synthetic source examples.
-- Keep the existing plain Web and SwiftUI implementations. No production framework, database, hosting service, encryption design or project license is selected.
+Keep the existing plain Web and SwiftUI implementations. Later service decisions appear in [ADR 0001](adr/0001-shared-service-and-client-boundaries.md). The repository is available under the [Apache License 2.0](../LICENSE).
 - Replace links to unimported local comparison artifacts with current design guidance. State offline readiness according to actual cache state.
 - Keep browser checks portable and rerun native core tests and a simulator build from the new location.
 - Preserve Chinese source text in the proposed contract fixtures so exact UTF-8 byte spans and hashes remain reproducible.
