@@ -319,16 +319,27 @@ import XCTest
     if voice { XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 20)) }
     else {
       XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 40))
-      if requireFirstFixture { XCTAssertTrue(firstCard.waitForExistence(timeout: 40)) }
-      else {
-        // Earlier captures can push the old fixture outside List's realized
-        // cells at accessibility sizes. Chat needs a loaded current feed.
+      let fixture = requireFirstFixture ? firstCard : nil
+      if fixture?.exists != true {
         let records = app.descendants(matching: .any)["workspace-records"].firstMatch
         let currentCard = records.descendants(matching: .any)
           .matching(NSPredicate(format: "identifier BEGINSWITH %@", "record-card-")).firstMatch
         XCTAssertTrue(currentCard.waitForExistence(timeout: 40))
         waitPage("Records", target: currentCard)
+        if let fixture {
+          // Earlier captures can push this exact note outside List's realized cells.
+          scrollRecords(in: records) { fixture.exists }
+          XCTAssertTrue(fixture.exists, "The original Records fixture must be reachable after scrolling")
+        }
       }
+    }
+  }
+  private func scrollRecords(in records: XCUIElement, until ready: () -> Bool) {
+    let start = records.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.68))
+    let end = records.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.4))
+    for _ in 0..<16 {
+      if ready() { return }
+      start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
     }
   }
   func snapshot(_ label: String) {
@@ -659,6 +670,8 @@ import XCTest
   func test04UnicodeExpansionAndLargeText() {
     launch(large: true)
     let expand = app.buttons["record-expand-" + firstID]
+    let records = app.descendants(matching: .any)["workspace-records"].firstMatch
+    scrollRecords(in: records) { expand.isHittable }
     XCTAssertTrue(expand.isHittable)
     expandRecord(expand)
     snapshot("baseline-large-expanded")
@@ -2761,9 +2774,21 @@ import XCTest
     try await assertNoReferenceDispatch(since: before)
     snapshot("emoji-repeated-complex-originals")
     app.buttons["chat-emoji-done"].tap()
-    try assertComposerBytes(input, prefix + "👍🏽❤️👨‍👩‍👧‍👦🇨🇳1️⃣")
-    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
-    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5))
+    var remaining = prefix + "👍🏽❤️👨‍👩‍👧‍👦🇨🇳1️⃣"
+    try assertComposerBytes(input, remaining)
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+    let delete = keyboard.descendants(matching: .any).matching(NSPredicate(
+      format: "identifier ==[c] %@ OR label ==[c] %@", "delete", "delete")).firstMatch
+    XCTAssertTrue(delete.waitForExistence(timeout: 5))
+    XCTAssertTrue(waitForTerminalCaret(remaining, timeout: 5))
+    for _ in 0..<5 {
+      remaining.removeLast()
+      delete.tap()
+      XCTAssertTrue(waitForTerminalCaret(remaining, timeout: 5),
+        "Each keyboard Delete must remove one complete character and leave the caret at the end")
+      try assertComposerBytes(input, remaining)
+    }
     try assertComposerBytes(input, prefix)
 
     // Use the native edit menu, not an unverified hardware shortcut, to establish

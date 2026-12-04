@@ -67,19 +67,33 @@ async function macReady() {
 }
 
 async function readExpected() {
+  const captureIdleTimeout = 10 * 60 * 1000;
+  let savedCount = 0;
   let deadline;
-  while (deadline === undefined || Date.now() < deadline) {
+  while (true) {
     try { return await json(file('expected')); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
+
     if (deadline === undefined) {
-      // Cold hosted simulators can take more than four minutes to complete
-      // the real editor, photo import and voice controls for all ten captures.
-      try { await access(file('native-start')); deadline = Date.now() + 480_000; }
+      try { await access(file('native-start')); deadline = Date.now() + captureIdleTimeout; }
       catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    if (deadline !== undefined) {
+      // Hosted XCTest may spend minutes waiting for UI quiescence between saves.
+      // Extend the wait only after another capture reaches the durable outbox.
+      let outbox;
+      try { outbox = await json(file('outbox')); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      if (Array.isArray(outbox) && outbox.length > savedCount && outbox.length <= 10) {
+        savedCount = outbox.length;
+        deadline = Date.now() + captureIdleTimeout;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`iOS capture progress stopped at ${savedCount}/10 durable notes before reconnection.`);
+      }
     }
     await delay(150);
   }
-  throw new Error('Expected ten durable iOS captures before reconnection.');
 }
 
 async function openReader(engine, kind, origin) {
