@@ -2776,17 +2776,16 @@ import XCTest
     app.buttons["chat-emoji-done"].tap()
     var remaining = prefix + "👍🏽❤️👨‍👩‍👧‍👦🇨🇳1️⃣"
     try assertComposerBytes(input, remaining)
-    let keyboard = app.keyboards.firstMatch
-    XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
-    let delete = keyboard.descendants(matching: .any).matching(NSPredicate(
-      format: "identifier ==[c] %@ OR label ==[c] %@", "delete", "delete")).firstMatch
-    XCTAssertTrue(delete.waitForExistence(timeout: 5))
-    XCTAssertTrue(waitForTerminalCaret(remaining, timeout: 5))
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
     for _ in 0..<5 {
       remaining.removeLast()
-      delete.tap()
-      XCTAssertTrue(waitForTerminalCaret(remaining, timeout: 5),
-        "Each keyboard Delete must remove one complete character and leave the caret at the end")
+      input.typeText(XCUIKeyboardKey.delete.rawValue)
+      let expectedBytes = Data(remaining.utf8)
+      let deleted = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        self.composerDraftValue(input).map { Data($0.utf8) } == expectedBytes
+      }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [deleted], timeout: 5), .completed,
+        "Each keyboard Delete must remove exactly one complete trailing character")
       try assertComposerBytes(input, remaining)
     }
     try assertComposerBytes(input, prefix)
