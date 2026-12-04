@@ -29,7 +29,6 @@ struct WatchRootView: View {
         }
       }
     }
-      .tint(WatchPalette.sage)
       .sheet(item: $session.route) { route in
         NavigationStack {
           switch route {
@@ -39,6 +38,7 @@ struct WatchRootView: View {
           }
         }
       }
+      .tint(WatchPalette.sage)
       .onChange(of: scenePhase) { _, next in
         if next == .active { session.foreground() }
         else if next == .background { session.background() }
