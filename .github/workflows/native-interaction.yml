@@ -10,6 +10,10 @@ on:
       - 'apps/macos-prototype/**'
       - 'server/**'
       - 'apps/web/**'
+      - 'apps/website/public/assets/agents/**'
+      - 'design/assets/tormie/**'
+      - 'design/fonts/**'
+      - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/native-interaction.yml'
   workflow_dispatch:

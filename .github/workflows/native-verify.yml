@@ -2,7 +2,16 @@ name: Verify native release
 on:
   push:
     branches: ['codex/release-*']
-    paths: ['apps/ios/**', 'apps/watch/**', 'scripts/release/**', '.github/workflows/native-verify.yml']
+    paths:
+      - 'apps/ios/**'
+      - 'apps/watch/**'
+      - 'apps/website/public/assets/agents/**'
+      - 'design/assets/tormie/**'
+      - 'design/fonts/**'
+      - 'scripts/release/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/native-verify.yml'
   workflow_dispatch:
   workflow_call:
 permissions:
@@ -21,6 +30,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
+          cache: npm
+      - run: npm ci
       - name: Report native test environment
         run: |
           xcodebuild -version

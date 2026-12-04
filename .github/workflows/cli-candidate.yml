@@ -9,6 +9,7 @@ on:
       - 'packages/public-cli/**'
       - 'scripts/*public-cli*'
       - 'tests/integration/public-cli.test.mjs'
+      - 'tests/server/cli-knowledge-grant.test.mjs'
       - '.github/workflows/cli-*.yml'
   push:
     tags:
