@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [acceptance, cross-client]
+        suite: [contracts, acceptance, cross-client]
     env:
       TORMIE_QA_BUNDLE: com.tormie.qa.ci${{ github.run_id }}
     steps:
@@ -48,7 +48,7 @@ jobs:
           command -v ffmpeg >/dev/null || brew install ffmpeg
           python3 scripts/ci/boot-hosted-simulator.py iphone >> "$GITHUB_ENV"
       - name: Verify native logic, release contracts and Simulator build
-        if: matrix.suite == 'acceptance'
+        if: matrix.suite == 'contracts'
         env:
           TORMIE_EXTENSION_BUILD_ROOT: ${{ runner.temp }}/tormie-extensions
         run: |
@@ -60,7 +60,7 @@ jobs:
           bash apps/ios/verify-extensions.sh
           rm -rf -- "$TORMIE_EXTENSION_BUILD_ROOT"
       - name: Verify persistent Keychain, Markdown editing and voice tracking
-        if: matrix.suite == 'acceptance'
+        if: matrix.suite == 'contracts'
         run: |
           bash apps/ios/test-keychain.sh "$TORMIE_CI_DEVICE"
           bash apps/ios/test-markdown-editor.sh "$TORMIE_CI_DEVICE"
@@ -81,7 +81,7 @@ jobs:
           python3 apps/ios/Tests/InteractionAudit/run.py --artifact "$RUNNER_TEMP/tormie-native-ui" \
             --phase cross-client --device "$TORMIE_CI_DEVICE" --inside-session --only testPRODUCT04CrossClientSync
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
+        if: ${{ always() && matrix.suite != 'contracts' }}
         with:
           name: native-interaction-${{ matrix.suite }}-evidence
           path: |
@@ -131,7 +131,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require both iPhone suites and Watch
+      - name: Require all iPhone suites and Watch
         env:
           IPHONE_RESULT: ${{ needs.iphone.result }}
           WATCH_RESULT: ${{ needs.watch.result }}
