@@ -2,6 +2,7 @@
   "name": "@getyak/tormie",
   "version": "0.3.0-beta.2",
   "description": "Read exact, citable Tormie notes from a terminal or local MCP host.",
+  "license": "Apache-2.0",
   "type": "module",
   "bin": {
     "tormie": "run.mjs",
