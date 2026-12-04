@@ -2333,6 +2333,8 @@ import XCTest
     XCTAssertTrue(app.staticTexts["Note cancelled"].waitForExistence(timeout: 10))
     notes = try await savedNotes()
     XCTAssertTrue(notes.isEmpty)
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    tapAndWait(input, for: app.keyboards.firstMatch)
     submit("and wait for me to edit it.")
     replaceChatDraft(editor, with: "Synthetic native edited note.")
     snapshot("product24-editable-note-card")
