@@ -203,11 +203,21 @@ export function createCaptureEditor({
     if (!owned(current) || !current.host.isConnected || current.source || !current.ready ||
         !liveInput?.isContentEditable || !liveInput.contains(target)) return false;
     if (current.composing) return true;
+    const before = read();
     // Vditor debounces snapshots. Commit a pending keystroke before Undo,
     // and let it invalidate the redo branch if the user has since typed.
     if (current.live.getValue() !== current.historyValue) editor.undo.addToUndoStack(editor);
     editor.undo[action](editor);
+    syncEmptyLine(current);
     current.historyValue = current.live.getValue();
+    if (read() === before) return true;
+    const selection = liveInput.ownerDocument?.getSelection();
+    if (selection && !liveInput.contains(selection.anchorNode)) {
+      // Some baseline snapshots have no caret marker. Continue in the restored text.
+      const end = liveInput.lastElementChild || liveInput;
+      liveInput.focus({preventScroll: true});
+      selection.collapse(end, liveInput.hasAttribute('data-writing-empty') ? 0 : end.childNodes.length);
+    }
     notify(current);
     authoredInput(current, {inputType: action === 'undo' ? 'historyUndo' : 'historyRedo'});
     return true;

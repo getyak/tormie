@@ -193,6 +193,7 @@ test('live history handles rapid undo, Mac redo, focused Edit commands and a new
   await live.focus();
   assert.equal(await menu(live, 'undo'), true);
   assert.equal((await live.textContent()).trim(), '');
+  assert.equal(await live.evaluate(element => element.contains(getSelection().anchorNode)), true);
 
   const replacement = 'Synthetic fresh branch 🪷';
   await page.keyboard.insertText(replacement);
@@ -242,6 +243,29 @@ test('new typed draft remains when a local queue commit completes late', async t
   await page.waitForFunction(() => events.some(e=>e.type==='queued'));
   assert.equal(await input(page).inputValue(),'Synthetic new words while saving');
   assert.equal(await page.evaluate(async () => (await drafts.read('workspace-delivery-v1')).items[0].body.text),'Synthetic submitted original');
+});
+
+test('redo with no history does not retain a submitted draft during a local save', async t => {
+  const {page} = await fixture(t, {live:true});
+  const live = page.getByRole('textbox', {name:'Note',exact:true});
+  await live.fill('Synthetic wait for the save receipt');
+  await page.evaluate(() => {
+    const real = drafts.forIdentity.bind(drafts);
+    drafts.forIdentity = owner => {
+      const store = real(owner), save = store.save.bind(store);
+      store.save = async (key, value) => {
+        if (key === 'workspace-delivery-v1' && !window.releaseLocal) await new Promise(resolve => window.releaseLocal = resolve);
+        return save(key, value);
+      };
+      return store;
+    };
+  });
+  await live.press('Meta+Enter');
+  await page.waitForFunction(() => window.releaseLocal);
+  await live.press('Meta+Shift+z');
+  await page.evaluate(() => releaseLocal());
+  await page.waitForFunction(() => events.some(event => event.type === 'queued'));
+  assert.equal((await live.textContent()).trim(), '');
 });
 
 test('explicit location is visible Markdown and capture metadata while restore never processes it', async t => {
