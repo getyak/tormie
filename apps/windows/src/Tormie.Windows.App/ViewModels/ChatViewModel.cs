@@ -50,6 +50,7 @@ public sealed class ChatViewModel : ObservableObject
     private bool _messageOnlyAvailable;
     private bool _isBusy;
     private RunInfo? _activeRun;
+    private string? _pollingRunId;
 
     public ChatViewModel(IWorkspaceController controller)
     {
@@ -218,8 +219,12 @@ public sealed class ChatViewModel : ObservableObject
 
             if (view.Runs.Count > 0)
             {
-                var run = view.Runs[^1];
+                // The service returns runs newest first. A run that is still working wins, so a
+                // relaunch after a kill keeps watching the run the person is waiting for.
+                var run = view.Runs.FirstOrDefault(candidate => candidate.Status is "pending" or "running")
+                          ?? view.Runs[0];
                 ApplyRun(run);
+                if (run.Status is "pending" or "running") PollRun(run.Id);
             }
             else
             {
@@ -342,6 +347,21 @@ public sealed class ChatViewModel : ObservableObject
     }
 
     private async void PollRun(string runId)
+    {
+        // One watcher per run: a reload must not start a second loop over the same run.
+        if (_pollingRunId == runId) return;
+        _pollingRunId = runId;
+        try
+        {
+            await PollRunCoreAsync(runId);
+        }
+        finally
+        {
+            if (_pollingRunId == runId) _pollingRunId = null;
+        }
+    }
+
+    private async Task PollRunCoreAsync(string runId)
     {
         for (var attempt = 0; attempt < 60; attempt++)
         {

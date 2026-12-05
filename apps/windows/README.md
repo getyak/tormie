@@ -104,14 +104,26 @@ node apps/windows/eval/acceptance/run-acceptance.mjs --run-root C:\Users\49595\t
 | --- | --- |
 | `--run-root` | private root for the fixture data, the app state, receipts, screenshots and the ledger |
 | `--notes` | synthetic filler note count (default 120) |
-| `--phases` | comma-separated phases to run (default `1,2,3`) |
+| `--phases` | comma-separated phases to run (default `1,2,3,4,5a,5b,6,7,8a,8b`) |
 | `--skip-publish`, `--skip-install`, `--skip-web` | reuse an existing payload, installation or skip the Web read-back |
 
-The phases are declared in `eval/acceptance/scenarios.mjs`:
+The phases are declared in `eval/acceptance/scenarios.mjs`. Each phase is one launch of the
+installed candidate, and each writes ledger rows for the cases it exercises:
 
-1. installed first launch, sign in, then capture a note while the service is unreachable;
-2. a fresh launch that still shows the offline original, then the service returns and it syncs;
-3. cite an older version's exact original text, send it to Chat and read the reply back.
+| Phase | What it does | Cases |
+| --- | --- | --- |
+| 1 | installed first launch, sign in, then capture a note while the service is unreachable | W-S016 |
+| 2 | a fresh launch that still shows the offline original, then the service returns and it syncs | W-S016 |
+| 3 | cite an older version's exact original text, send it to Chat and read the reply back | W-S016 |
+| 4 | the service commits a create and the client never sees the acknowledgement; the replay resolves once | W-S007 |
+| 5a/5b | the client is killed with a pending original, then recovers and delivers it exactly once | W-S005 |
+| 6 | a second account on its own clean profile never sees the first account's originals | W-S001 |
+| 7 | a run is cancelled while the model is still answering; the late reply is discarded | W-S012 |
+| 8a/8b | the client is killed mid-run, and the finished reply is readable on the next launch | W-S011 |
+
+The Web read-back then proves from an independent browser session that the offline original, the
+deterministic reply and the cited source at its exact version are readable, and that another
+account cannot read the first account's record.
 
 Expected values come from the fixture manifest and `eval/fixture-content.mjs`, so a scenario never
 hard-codes a hash or an identifier the fixture derives from its seed.
@@ -131,12 +143,19 @@ quit the way a user does with `quit`.
 ## Measurements
 
 ```powershell
-# launch to first window, from the installed Start menu entry
+# launch to first window, from the installed Start menu entry; p95 acceptance line 2000 ms
 powershell apps/windows/eval/measure-cold-start.ps1 -Shortcut "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Tormie.lnk" -Iterations 20 -Output <json>
 
-# offline save to durable local commit
-dotnet test apps/windows/src/Tormie.Windows.Tests/Tormie.Windows.Tests.csproj -c Release --filter 'FullyQualifiedName~DurabilityBenchmark' --logger 'console;verbosity=detailed'
+# offline save to durable local commit; p95 acceptance line 250 ms
+powershell apps/windows/eval/measure-offline-save.ps1 -Shortcut "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Tormie.lnk" `
+  -Origin <fixture origin> -Email <account> -Password <password> -StateRoot <clean profile> `
+  -ControlOrigin <control origin> -ControlToken <token> -Iterations 20 -Output <json>
 ```
+
+Both scripts stop the stopwatch on an observation, so a passing sample is an upper bound that
+includes a few milliseconds of UI Automation latency. The offline save sample stops when the
+pending-operation counter changes, which the controller publishes right after the durable enqueue
+and before the delivery attempt; the save-state badge is recorded as a second, slower series.
 
 ## Evidence
 

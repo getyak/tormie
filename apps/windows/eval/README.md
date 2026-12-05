@@ -95,6 +95,8 @@ Send the token in `X-Fixture-Token` or as `Authorization: Bearer <token>`.
 | `GET /control/held` | | list the currently held requests |
 | `POST /control/release` | `{id?}` | release one held request, or all of them |
 | `POST /control/drop` | `{method?, path?, path_prefix?, count?}` | drop the next matching response after the service committed it |
+| `POST /control/model/hold` | `{count?}` | hold the next model calls after the service admitted them, so a run exists and is still answering |
+| `POST /control/model/release` | | release every held model call |
 | `POST /control/cut` | | cut the fixture connection: live sockets are destroyed and new connections are refused |
 | `POST /control/restore` | | restore the fixture connection |
 | `POST /control/restart` | `{realm?}` | restart the primary service against the same data directory and origin |
@@ -106,6 +108,12 @@ A hold or drop rule matches on the request path, consumes itself once, and never
 request. A held request is not dispatched to the service until it is released. A dropped response is
 discarded only after the service produced it, so the durable write stays committed and the client
 sees a lost acknowledgement.
+
+A model hold is different in one respect: the service has already created the run and admitted the
+model call, and only the answer is withheld. That is what makes a cancellation race and a
+mid-run client kill observable — the run is real and running while the model is still working.
+
+`GET /control/status` reports the model gate under `model` (`armed` and the currently waiting calls).
 
 ## Manifest shape
 
@@ -189,6 +197,38 @@ It starts the fixture on unused ports, proves the configuration, A/B isolation, 
 hashes, a held-then-released request, a dropped acknowledgement, the deterministic chat and
 transcription runs, the provider counters, the second realm, a service restart, the connection cut
 and the clean stop, and prints one PASS/FAIL line per check.
+
+## Acceptance orchestration
+
+```powershell
+node apps/windows/eval/acceptance/run-acceptance.mjs --run-root <private-run-root> --notes 120
+```
+
+The orchestrator publishes and installs the candidate, launches each phase from the installed Start
+menu entry, drives it through `Tormie.Windows.EvalRunner` and writes one JSON Lines ledger row per
+declared case. Phases: `1,2,3,4,5a,5b,6,7,8a,8b`; `--phases` selects a subset and `--skip-install`,
+`--skip-web` skip the corresponding steps.
+
+Between phases the orchestrator runs `reset-controls.mjs`, which releases every held model call,
+every held request and any cut connection. A phase that stops on a failed assertion never reaches
+its own release step, so without this the next phase would inherit the fault.
+
+## Measurements
+
+```powershell
+# cold start: launch to first window, p95 acceptance line 2000 ms
+powershell -NoProfile -ExecutionPolicy Bypass -File apps/windows/eval/measure-cold-start.ps1 `
+  -Shortcut <installed .lnk> -StateRoot <clean-profile> -Iterations 20 -Output <private-root>/cold-start.json
+
+# offline save: Save to durable local storage, p95 acceptance line 250 ms
+powershell -NoProfile -ExecutionPolicy Bypass -File apps/windows/eval/measure-offline-save.ps1 `
+  -Shortcut <installed .lnk> -Origin <fixture origin> -Email <account> -Password <password> `
+  -StateRoot <clean-profile> -ControlOrigin <control origin> -ControlToken <token> `
+  -Iterations 20 -Output <private-root>/offline-save.json
+```
+
+Both scripts stop the stopwatch on an observation, so a passing sample is an upper bound that
+includes a few milliseconds of UI Automation latency.
 
 ## Known limits
 

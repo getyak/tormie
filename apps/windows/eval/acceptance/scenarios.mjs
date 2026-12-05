@@ -393,6 +393,9 @@ export function phase7(v) {
       { op: 'waitFor', automationId: 'Tormie.Nav', timeoutMs: 45000 },
       { op: 'click', automationId: 'Tormie.Nav.Chat' },
       { op: 'waitFor', automationId: 'Tormie.Chat.Composer', timeoutMs: 30000 },
+      // A fresh conversation keeps this run's answer independent of an earlier citation.
+      { op: 'click', automationId: 'Tormie.Chat.NewConversation' },
+      { op: 'wait', ms: 3000 },
 
       // The service admits the model call and then waits, so the run exists and is running.
       { op: 'control', method: 'POST', path: '/control/model/hold', body: { count: 1 } },
@@ -439,6 +442,9 @@ export function phase8a(v) {
       { op: 'waitFor', automationId: 'Tormie.Nav', timeoutMs: 45000 },
       { op: 'click', automationId: 'Tormie.Nav.Chat' },
       { op: 'waitFor', automationId: 'Tormie.Chat.Composer', timeoutMs: 30000 },
+      // A fresh conversation keeps this run's answer independent of an earlier citation.
+      { op: 'click', automationId: 'Tormie.Chat.NewConversation' },
+      { op: 'wait', ms: 3000 },
 
       { op: 'control', method: 'POST', path: '/control/model/hold', body: { count: 1 } },
       { op: 'setText', automationId: 'Tormie.Chat.Composer', text: RECOVERY_TEXT },
@@ -472,6 +478,7 @@ export function phase8b(v) {
       { op: 'readAll', automationId: 'Tormie.Chat.MessageText', name: 'messages', separator: '|' },
       check('contains', '${messages}', RECOVERY_TEXT),
       check('contains', '${messages}', MESSAGE_ONLY_REPLY),
+      check('contains', '${runStateAfterRecovery}', 'Run complete'),
       shot(v.evidence, 'phase8b-run-recovered'),
       row({
         case: 'W-S011',
