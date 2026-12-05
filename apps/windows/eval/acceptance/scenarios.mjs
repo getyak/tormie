@@ -236,7 +236,7 @@ export function phase4(v) {
       note('Tormie.Status.PendingCount', 'pendingAfterDrop'),
       check('contains', '${pendingAfterDrop}', 'pending operation'),
       shot(v.evidence, 'phase4-acknowledgement-lost'),
-      row({ case: 'W-S005', step: 'acknowledgement-lost', pending: '${pendingAfterDrop}' }),
+      row({ case: 'W-S007', step: 'acknowledgement-lost', pending: '${pendingAfterDrop}' }),
 
       { op: 'click', automationId: 'Tormie.Status.Sync' },
       { op: 'wait', ms: 10000 },
@@ -250,7 +250,7 @@ export function phase4(v) {
       check('numericEquals', '${matches}', '1'),
       shot(v.evidence, 'phase4-replayed-once'),
       row({
-        case: 'W-S005',
+        case: 'W-S007',
         step: 'replay-resolved-once',
         pending: '${pendingAfterReplay}',
         matches: '${matches}'
@@ -284,7 +284,7 @@ export function phase5a(v) {
       check('equals', '${editorBeforeKill}', KILL_TEXT),
       check('contains', '${pendingBeforeKill}', 'pending operation'),
       shot(v.evidence, 'phase5-before-kill'),
-      row({ case: 'W-S007', step: 'pending-before-kill', pending: '${pendingBeforeKill}' }),
+      row({ case: 'W-S005', step: 'pending-before-kill', pending: '${pendingBeforeKill}' }),
       { op: 'kill', pid: '${app.pid}' }
     ]
   };
@@ -312,7 +312,7 @@ export function phase5b(v) {
       note('Tormie.Notes.Editor', 'editorAfterKill'),
       check('equals', '${editorAfterKill}', KILL_TEXT),
       shot(v.evidence, 'phase5-recovered'),
-      row({ case: 'W-S007', step: 'recovered-after-kill', pending: '${pendingAfterKill}', text: '${editorAfterKill}' }),
+      row({ case: 'W-S005', step: 'recovered-after-kill', pending: '${pendingAfterKill}', text: '${editorAfterKill}' }),
 
       { op: 'control', method: 'POST', path: '/control/restore' },
       { op: 'wait', ms: 2500 },
@@ -327,7 +327,7 @@ export function phase5b(v) {
       { op: 'count', automationId: 'Tormie.Notes.Item', name: 'matches' },
       check('numericEquals', '${matches}', '1'),
       shot(v.evidence, 'phase5-delivered'),
-      row({ case: 'W-S007', step: 'delivered-after-kill', pending: '${pendingAfterRecovery}', matches: '${matches}' }),
+      row({ case: 'W-S005', step: 'delivered-after-kill', pending: '${pendingAfterRecovery}', matches: '${matches}' }),
       { op: 'quit', pid: '${app.pid}' }
     ]
   };
@@ -365,7 +365,7 @@ export function phase6(v) {
       check('numericEquals', '${matches}', '0'),
       shot(v.evidence, 'phase6-account-isolation'),
       row({
-        case: 'W-S009',
+        case: 'W-S001',
         step: 'other-account-sees-nothing',
         account: '${account}',
         total: '${total}',
