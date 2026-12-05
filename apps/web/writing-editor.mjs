@@ -88,13 +88,15 @@ export function createCaptureEditor({
     return visible;
   }
   function projectRaw(current, value) {
-    current.raw.value = value;
+    // An unchanged projection must leave the textarea's native history intact.
+    if (current.raw.value !== value) current.raw.value = value;
     current.rawProjection = {visible:current.raw.value, original:value};
   }
   function projectLive(current, value, clearUndo) {
     current.live.setValue(value, clearUndo);
     syncEmptyLine(current);
     const visible = current.live.getValue();
+    if (clearUndo) current.live.vditor.undo?.addToUndoStack(current.live.vditor);
     const addedTerminator = !value.endsWith('\n') && visible === value + '\n';
     current.liveProjection = {visible, original:value, addedTerminator};
     return !losslessSource || visible === value || addedTerminator;
@@ -195,6 +197,21 @@ export function createCaptureEditor({
     authored({...selection,inputType:current.pasted?'insertFromPaste':event?.inputType||current.inputType||'',isComposing:!!(current.composing||event?.isComposing),collapsed:selection?.collapsed??false});
     current.pasted=false;
   }
+  function applyLiveHistory(current, target, action) {
+    const editor = current.live?.vditor;
+    const liveInput = editable(current);
+    if (!owned(current) || !current.host.isConnected || current.source || !current.ready ||
+        !liveInput?.isContentEditable || !liveInput.contains(target)) return false;
+    if (current.composing) return true;
+    // Vditor debounces snapshots. Commit a pending keystroke before Undo,
+    // and let it invalidate the redo branch if the user has since typed.
+    if (current.live.getValue() !== current.historyValue) editor.undo.addToUndoStack(editor);
+    editor.undo[action](editor);
+    current.historyValue = current.live.getValue();
+    notify(current);
+    authoredInput(current, {inputType: action === 'undo' ? 'historyUndo' : 'historyRedo'});
+    return true;
+  }
   function showSource(current, source, value, clearUndo = false) {
     current.updating = true;
     current.source = source;
@@ -267,6 +284,13 @@ export function createCaptureEditor({
           if (typeof addCaret === 'function') undo.addCaret = function(editor, restoreSelection = false) {
             return addCaret.call(this, editor, restoreSelection && editable(current)?.contains(current.host.ownerDocument.activeElement));
           };
+          if (undo) {
+            const snapshot = undo.addToUndoStack;
+            undo.addToUndoStack = function(editor) {
+              snapshot.call(this, editor);
+              current.historyValue = current.live.getValue();
+            };
+          }
           // Keep the source authoritative until its IME candidate is committed.
           current.initialized = true; activateLive(current);
         }
@@ -284,7 +308,11 @@ export function createCaptureEditor({
       host.append(raw, surface);
       const current = session = { ...identity, host, raw, surface, value, source: true, ready: false, updating: false };
       projectRaw(current, value);
-      raw.addEventListener('input', event => {notify(current);authoredInput(current,event);});
+      raw.addEventListener('input', event => {
+        if (current.updating) return;
+        notify(current);
+        authoredInput(current,event);
+      });
       if (loadRuntime) {
         const keepRawInput = () => { if (!current.ready) current.keepRawInput = true; };
         raw.addEventListener('beforeinput', keepRawInput);
@@ -309,8 +337,21 @@ export function createCaptureEditor({
         if(event.target===raw||current.updating)return;
         Promise.resolve().then(()=>{if(owned(current)){notify(current);authoredInput(current,event);}});
       });
+      host.addEventListener('tormie-edit-history', event => {
+        if (event.detail !== 'undo' && event.detail !== 'redo') return;
+        if (current.composing || applyLiveHistory(current, event.target, event.detail)) event.preventDefault();
+      });
       host.addEventListener('keydown', event => {
         if (!owned(current) || !host.isConnected || event.isComposing || event.keyCode === 229) return;
+        if (!event.altKey && (event.metaKey || event.ctrlKey) && !(event.metaKey && event.ctrlKey)) {
+          const key = event.key.toLowerCase();
+          const action = key === 'z' ? (event.shiftKey ? 'redo' : 'undo') : key === 'y' && !event.shiftKey ? 'redo' : null;
+          if (action && applyLiveHistory(current, event.target, action)) {
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
+        }
         if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey &&
             current.ready && !current.source && !current.composing &&
             returnAtListEnd(editable(current), current.live.vditor, event)) {
@@ -383,6 +424,17 @@ export function createCaptureEditor({
     focus();
   }
   function clear() { setValue('', true); }
+  function replaceRaw(current, value, start, end) {
+    if (current.raw.readOnly) return false;
+    current.raw.setSelectionRange(start, end);
+    current.updating = true;
+    try {
+      if (!document.execCommand?.('insertText', false, value)) current.raw.setRangeText(value, start, end, 'end');
+    } finally {
+      current.updating = false;
+    }
+    return true;
+  }
   function replaceMention(query, token, trigger = '@') {
     const current=session,info=selectionInfo();
     if(!current||!owned(current)||current.composing)return null;
@@ -390,7 +442,10 @@ export function createCaptureEditor({
     if(text.slice(query.start,query.end)!==trigger+query.query)return null;
     if(switching?text!==query.text:!info?.collapsed||info.caret!==query.end)return null;
     if(current.source) {
-      current.raw.setRangeText(token,query.start,query.replace_end??query.end,'end');notify(current);return read();
+      focus();
+      if (!replaceRaw(current, token, query.start, query.replace_end ?? query.end)) return null;
+      notify(current);
+      return read();
     }
     if(switching) {
       // A pill may be clicked with the caret elsewhere. Locate the exact authored
@@ -435,7 +490,9 @@ export function createCaptureEditor({
   function insertText(value) {
     const current = session; if (!current || !owned(current) || current.composing) return;
     focus();
-    if (current.source) current.raw.setRangeText(String(value), current.raw.selectionStart, current.raw.selectionEnd, 'end');
+    if (current.source) {
+      if (!replaceRaw(current, String(value), current.raw.selectionStart, current.raw.selectionEnd)) return;
+    }
     else current.live.insertMD(String(value));
     notify(current); authoredInput(current,{inputType:'insertText'}); return read();
   }
@@ -450,7 +507,7 @@ export function createCaptureEditor({
     const text = kind === 'tag' ? '#' : kind === 'bold' ? '**' + selection + '**' : kind === 'heading' ? '# ' + (selection || 'Heading') : kind === 'list' ? '- ' + selection : kind === 'task' ? '- [ ] ' + selection : kind === 'code' ? '```\n' + selection + '\n```' : kind === 'table' ? '| Column | Column |\n| --- | --- |\n|  |  |' : '> ' + selection;
     if (current.source) {
       const from = current.raw.selectionStart;
-      current.raw.setRangeText(text, from, current.raw.selectionEnd, 'end');
+      if (!replaceRaw(current, text, from, current.raw.selectionEnd)) return;
       if (kind === 'bold' && !selection) current.raw.setSelectionRange(from + 2, from + 2);
     }
     else current.live.insertMD(text);

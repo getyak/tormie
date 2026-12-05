@@ -172,6 +172,57 @@ test('pinned real Vditor preserves restored source and offers live formatting wi
   assert.equal(await page.evaluate(() => calls.length),0);
 });
 
+test('live history handles rapid undo, Mac redo, focused Edit commands and a new edit branch', async t => {
+  const {page} = await fixture(t, {live:true});
+  const live = page.getByRole('textbox', {name:'Note',exact:true});
+  const original = 'Synthetic 中文 🌱';
+  await live.focus();
+  await page.keyboard.insertText(original);
+  await page.keyboard.press('Meta+z');
+  assert.equal((await live.textContent()).trim(), '');
+  await page.keyboard.press('Meta+Shift+z');
+  assert.equal(await live.textContent(), original);
+
+  const menu = (target, action) => target.evaluate((element, command) => !element.dispatchEvent(new CustomEvent('tormie-edit-history', {
+    detail:command, bubbles:true, cancelable:true
+  })), action);
+  const save = page.getByRole('button', {name:'Save note',exact:true});
+  await save.focus();
+  assert.equal(await menu(save, 'undo'), false);
+  assert.equal(await live.textContent(), original);
+  await live.focus();
+  assert.equal(await menu(live, 'undo'), true);
+  assert.equal((await live.textContent()).trim(), '');
+
+  const replacement = 'Synthetic fresh branch 🪷';
+  await page.keyboard.insertText(replacement);
+  await page.keyboard.press('Meta+Shift+z');
+  assert.equal(await live.textContent(), replacement);
+  assert.equal(await menu(live, 'undo'), true);
+  assert.equal(await menu(live, 'redo'), true);
+  assert.equal(await page.evaluate(() => calls.length), 0);
+  await page.keyboard.press('Meta+Enter');
+  await page.waitForFunction(() => calls.some(call => call.path === '/records'));
+  assert.equal(await page.evaluate(() => calls.find(call => call.path === '/records').body.text), replacement + '\n');
+  await live.waitFor();
+  await live.press('Meta+Shift+z');
+  assert.equal((await live.textContent()).trim(), '');
+});
+
+test('source toolbar formatting can be undone and redone before persisting the draft', async t => {
+  const {page} = await fixture(t);
+  const raw = input(page), original = 'Synthetic 原文 🪷';
+  await raw.fill(original);
+  await raw.selectText();
+  await page.getByRole('button', {name:'Bold',exact:true}).click();
+  assert.equal(await raw.inputValue(), '**' + original + '**');
+  await raw.press('ControlOrMeta+z');
+  assert.equal(await raw.inputValue(), original);
+  await raw.press('ControlOrMeta+Shift+z');
+  assert.equal(await raw.inputValue(), '**' + original + '**');
+  await page.waitForFunction(async value => (await drafts.read('note-capture-text'))?.text === value, '**' + original + '**');
+});
+
 
 test('new typed draft remains when a local queue commit completes late', async t => {
   const {page}=await fixture(t);
