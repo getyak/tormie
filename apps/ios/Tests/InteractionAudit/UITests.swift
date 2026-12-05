@@ -574,7 +574,7 @@ import XCTest
       expand.tap()
     }
     waitLabel(expand, "Collapse") {
-      guard let recordID, let before, let after = try? currentRunEvents() else { return false }
+      guard let recordID, let before, let after = try? self.currentRunEvents() else { return false }
       return after.dropFirst(before.count).contains { event in
         event["event"] as? String == "set-expansion" && event["id"] as? String == recordID
           && event["old"] as? Bool == false && event["next"] as? Bool == true
