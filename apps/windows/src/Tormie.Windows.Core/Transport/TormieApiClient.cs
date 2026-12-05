@@ -324,6 +324,12 @@ public sealed class TormieApiClient : ITormieApiClient, IDisposable
         return list;
     }
 
+    public async Task<Conversation> GetPrimaryConversationAsync(CancellationToken ct = default)
+    {
+        var json = await SendAsync(HttpMethod.Get, "conversation", null, null, ct).ConfigureAwait(false);
+        return json.Prop("conversation") is { } element ? Json.Conversation(element) : Json.Conversation(json);
+    }
+
     public async Task<Conversation> CreateConversationAsync(string? title, CancellationToken ct = default)
     {
         var body = new Dictionary<string, object?>();

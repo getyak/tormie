@@ -223,6 +223,9 @@ public sealed class FakeApiClient : ITormieApiClient
     public Task<IReadOnlyList<Conversation>> ListConversationsAsync(CancellationToken ct = default) =>
         Task.FromResult((IReadOnlyList<Conversation>)new[] { new Conversation("conversation-1", "With Tormie", DateTimeOffset.UtcNow) });
 
+    public Task<Conversation> GetPrimaryConversationAsync(CancellationToken ct = default) =>
+        Task.FromResult(new Conversation("conversation-1", "With Tormie", DateTimeOffset.UtcNow));
+
     public Task<Conversation> CreateConversationAsync(string? title, CancellationToken ct = default) =>
         Task.FromResult(new Conversation("conversation-1", title ?? "With Tormie", DateTimeOffset.UtcNow));
 

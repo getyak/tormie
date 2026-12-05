@@ -278,6 +278,8 @@ public interface ITormieApiClient
     Task<Stream> DownloadAssetAsync(string assetId, CancellationToken ct = default);
 
     Task<IReadOnlyList<Conversation>> ListConversationsAsync(CancellationToken ct = default);
+    /// <summary>The account's shared primary conversation, which the message-only intent requires.</summary>
+    Task<Conversation> GetPrimaryConversationAsync(CancellationToken ct = default);
     Task<Conversation> CreateConversationAsync(string? title, CancellationToken ct = default);
     Task<MessagePage> ListMessagesAsync(string conversationId, int limit, string? cursor, CancellationToken ct = default);
     Task<SendMessageResult> SendMessageAsync(MessageSendInput input, string idempotencyKey, CancellationToken ct = default);
