@@ -94,10 +94,19 @@ test('Chat and Notes directory scopes keep ownership, search and pagination inde
   return conversation;
  };
  const chat=await topic('Synthetic ordinary chat');
- const research=await topic('Synthetic lookup');
- const tip=app.store.listMessages(owner,{conversation_id:research.id}).messages.at(-1);
+ const {conversation:research}=await request('/conversations','POST',{kind:'topic',title:'Synthetic lookup'});
+ const historicalSend={conversation_id:research.id,text:'Synthetic question',request_ai:false};
+ const researchReceipt=await request('/messages','POST',historicalSend,undefined,'historical-research-send');
+ assert.equal(researchReceipt.status,201);
  const researchRun=app.runs.insert(owner,{kind:'conversation',agent_id:'tormie',conversation_id:research.id,
-  message_id:tip.id,note_research:true,note_research_session:true});
+  message_id:researchReceipt.message.id,note_research:true,note_research_session:true});
+ const mistaken=await send(research.id,'Synthetic ordinary follow-up');
+ assert.equal(mistaken.status,409);
+ assert.equal(mistaken.error.code,'note_research_session_required');
+ assert.equal((await request('/messages','POST',historicalSend,undefined,'historical-research-send')).message.id,researchReceipt.message.id);
+ const history=await request('/messages?conversation_id='+research.id);
+ assert.equal(history.conversation.is_note_research,true);
+ assert.deepEqual(history.messages.map(item=>item.id),[researchReceipt.message.id]);
  const card=(await request('/messages','POST',{text:'Discuss the note',
   card_context:{record_id:note.id,version:1},request_ai:false})).conversation;
  await send(primary.id,'Synthetic main message');

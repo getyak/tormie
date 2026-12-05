@@ -720,6 +720,14 @@ for(const engine of [chromium,webkit]){
   assert.equal(topicResponse.status(),201);
   const {conversation:topic}=await topicResponse.json();
   assert.equal((await post('/messages',{conversation_id:topic.id,text:'Synthetic chat text',request_ai:false})).status(),201);
+  const researchResponse=await post('/conversations',{kind:'topic',title:'Synthetic research history'});
+  assert.equal(researchResponse.status(),201);
+  const {conversation:research}=await researchResponse.json();
+  const researchMessage=await post('/messages',{conversation_id:research.id,text:'Synthetic research question',request_ai:false});
+  assert.equal(researchMessage.status(),201);
+  const {message:question}=await researchMessage.json();
+  (await import('../helpers/privacy.mjs')).grantSyntheticProcessing(app,user.id);
+  app.runs.insert(user.id,{kind:'conversation',conversation_id:research.id,message_id:question.id,note_research:true,note_research_session:true});
   const response=await post('/messages',{text:'Synthetic note discussion question',
    card_context:{record_id:record.id,version:1},request_ai:false});
   assert.equal(response.status(),201);
@@ -731,6 +739,7 @@ for(const engine of [chromium,webkit]){
   const drawer=page.locator('.conversation-directory');
   await drawer.getByRole('button',{name:topic.title,exact:true}).waitFor();
   assert.equal(await drawer.getByRole('button',{name:note.title,exact:true}).count(),0);
+  assert.equal(await drawer.getByRole('button',{name:research.title,exact:true}).count(),0);
   const scope=drawer.getByRole('group',{name:'Conversation type'});
   assert.equal(await scope.getByRole('button',{name:'Chats',exact:true}).getAttribute('aria-pressed'),'true');
   const notes=scope.getByRole('button',{name:'Note discussions',exact:true});
@@ -742,6 +751,12 @@ for(const engine of [chromium,webkit]){
   assert.equal(await editor.inputValue(),'Synthetic main draft stays');
   await discussion.click();
   await page.getByText('Synthetic note discussion question',{exact:true}).waitFor();
+  await editor.waitFor();
+  await page.getByRole('button',{name:'Side chats',exact:true}).click();
+  await drawer.getByRole('button',{name:research.title,exact:true}).click();
+  await page.getByText('Synthetic research question',{exact:true}).waitFor();
+  await page.getByText('To continue this research, open it from Notes on iPhone.',{exact:true}).waitFor();
+  assert.equal(await editor.count(),0);
   await page.getByRole('button',{name:'Back to main chat',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic main draft stays');
  });

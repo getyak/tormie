@@ -365,8 +365,10 @@ export function createConversationWorkspace(options) {
       const item=button(row.is_primary?(chatPage?'Main chat':'With Tormie'):row.title,()=>choose(row));
       item.title=row.title;item.setAttribute('aria-current',row.id===target?.conversationID?'page':'false');results.append(item);
     }
-    const workRows=result.note_work.filter(row=>filter==='Active'?row.status!=='failed':['failed','awaiting_approval'].includes(row.status));
-    if(!more&&['Needs attention','Active'].includes(filter)&&workRows.length){
+    const workRows=!more&&['Needs attention','Active'].includes(filter)
+      ?result.note_work.filter(row=>filter==='Active'?row.status!=='failed':['failed','awaiting_approval'].includes(row.status))
+      :[];
+    if(workRows.length){
       results.append(element('h3','Note work'));
       for(const work of workRows)results.append(button((work.status==='failed'?'Needs attention':'In progress')+' · '+(work.text||'Note feedback'),()=>open(workTarget(work))));
     }
@@ -772,8 +774,8 @@ export function createConversationWorkspace(options) {
       drawerButton.setAttribute('aria-controls',shelf.id);drawerButton.setAttribute('aria-expanded',String(shelf.open));
       group.append(drawerButton);
     }
-    if(!cardPane)group.append(contextButton);
-    if(context?.configuration_changed && (context.anchor || target.kind==='topic')){
+    if(!cardPane&&!target.researchHistory)group.append(contextButton);
+    if(!target.researchHistory && context?.configuration_changed && (context.anchor || target.kind==='topic')){
       const warning=element('div');warning.dataset.configurationWarning='';warning.append(element('span','Assistant settings changed'),button('Use updated settings',()=>context.anchor?open({card:context.anchor,agentID:selection.agentID,updated:true}):startUpdatedTopic()));tools.append(warning);
     }
     const newDiscussion=focused&&target?.conversationID&&context?.anchor
@@ -927,7 +929,7 @@ export function createConversationWorkspace(options) {
       if(conversation?.id!==value.conversationID)throw new Error('Unable to confirm this discussion.');
       agentID=conversation.agent_id;selection={...value,agentID};
       context=(await call('/conversations/'+conversation.id+'/context',{},token)).context;
-      target={draftScope:conversation.is_primary?'':'id:'+conversation.id,draftAgentID:conversation.is_primary?undefined:agentID,title:conversation.title,kind:conversation.kind};
+      target={draftScope:conversation.is_primary?'':'id:'+conversation.id,draftAgentID:conversation.is_primary?undefined:agentID,title:conversation.title,kind:conversation.kind,researchHistory:conversation.is_note_research===true};
     }else target={title:value.agentName?'With '+value.agentName:agentID==='tormie'?'With Tormie':'Agent conversation'};
     if(['card','topic'].includes(conversation?.kind)){
       const alias=await drafts.read('conversation-draft-scope:'+conversation.id);assertLive(token);

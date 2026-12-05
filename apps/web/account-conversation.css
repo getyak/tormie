@@ -64,6 +64,7 @@
 .sent-source-excerpt{display:block;white-space:pre-wrap;color:#66736b;overflow-wrap:anywhere}
 .conversation-pending a{font-size:13px;color:#375a4b}
 .conversation-composer{flex:none;width:100%;max-width:768px;align-self:center;padding:12px 24px 16px;border-top:1px solid var(--conversation-line);max-height:55%;overflow:auto;margin:0;background:#fff}
+.conversation-research-history{margin:0;padding:12px 16px;text-align:center;color:var(--chat-muted,#59665d);font-size:13px;border-top:1px solid var(--conversation-line)}
 .conversation-composer>label{font-size:13px;font-weight:600;display:block}
 .conversation-composer textarea{display:block;font:inherit;font-size:var(--writing-size,15px);line-height:1.6;width:100%;resize:vertical;min-height:46px;max-height:min(180px,24vh);border:1px solid var(--conversation-line);border-radius:12px;padding:10px 12px;background:#fff;color:inherit}
 .conversation-composer-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:8px}.conversation-composer-actions>.solid-button{margin-left:auto}.conversation-composer-actions>.conversation-send-options{margin-left:auto}.conversation-composer-actions>.conversation-send-options+.solid-button{margin-left:0}.conversation-send-options{display:flex;flex-wrap:wrap;gap:8px;font-size:12px;color:#66736b}.conversation-send-options[hidden]{display:none}

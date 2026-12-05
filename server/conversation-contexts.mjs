@@ -13,9 +13,12 @@ const joins = `FROM conversations c
  LEFT JOIN agent_conversations a ON a.user_id=c.user_id AND a.conversation_id=c.id`;
 const fields = `c.*,COALESCE(x.kind,CASE WHEN c.is_primary=1 THEN 'daily' ELSE 'legacy' END) kind,
  COALESCE(a.agent_id,'tormie') agent_id,COALESCE(x.revision,1) context_revision,x.record_id,x.version,x.coordinate,x.sources,x.archived_at`;
+const dedicatedResearch = `(COALESCE(x.kind,'legacy')='topic' AND EXISTS(
+ SELECT 1 FROM runs r WHERE r.user_id=c.user_id AND r.conversation_id=c.id AND r.kind='conversation'
+ AND json_extract(r.input,'$.note_research_session')=1))`;
 function metadata(row) {
- const {record_id,version,coordinate,sources,...value}=row;
- return {...value,...(record_id?{anchor:{record_id,version,coordinate}}:{}),...(sources?{sources:JSON.parse(sources).map(anchorOf)}:{})};
+ const {record_id,version,coordinate,sources,is_note_research,...value}=row;
+ return {...value,...(is_note_research?{is_note_research:true}:{}),...(record_id?{anchor:{record_id,version,coordinate}}:{}),...(sources?{sources:JSON.parse(sources).map(anchorOf)}:{})};
 }
 function workPreview(row,scopes) {
  const {ranking,sequence,requires_space,tool_enabled,published,truncated,agent_name,...work}=row;
@@ -48,7 +51,7 @@ export class ConversationContexts {
        OR json_extract(s.value,'$.source_hash') IS NOT v.hash);`);
  }
  get(user,id) {
-  const row=this.db.prepare(`SELECT ${fields} ${joins} WHERE c.user_id=? AND c.id=?`).get(user,id);
+  const row=this.db.prepare(`SELECT ${fields},${dedicatedResearch} AS is_note_research ${joins} WHERE c.user_id=? AND c.id=?`).get(user,id);
   if(!row) fail(404,'not_found','Conversation not found.');
   return metadata(row);
  }
@@ -322,9 +325,7 @@ export class ConversationContexts {
   const args=[user];
   if(directory_scope!==undefined){
    if(!['chat','notes'].includes(directory_scope))fail(400,'invalid_directory_scope','Choose chats or note discussions.');
-   const notes=`(COALESCE(x.kind,'legacy')='card' OR (COALESCE(x.kind,'legacy')='topic' AND EXISTS(
-    SELECT 1 FROM runs r WHERE r.user_id=c.user_id AND r.conversation_id=c.id AND r.kind='conversation'
-    AND json_extract(r.input,'$.note_research_session')=1)))`;
+   const notes=`(COALESCE(x.kind,'legacy')='card' OR ${dedicatedResearch})`;
    predicates.push(directory_scope==='notes'?notes:'NOT '+notes);
   }
   if(['active','attention'].includes(activity)){

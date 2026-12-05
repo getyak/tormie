@@ -116,7 +116,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   const draftKey = () => 'account-conversation:' + composerScope();
   const mediaKey = () => 'account-conversation-media:' + (shared()?conversationID||'primary':draftSuffix());
   const activeMediaKey = () => noteDraftKey ? noteDraftKey + ':media' : mediaKey();
-  const canSend = () => initialChatReady && !target?.sourceUnavailable && !pendingNewDiscussion && !!(conversationID || target?.cardContext || target?.prepareTopic);
+  const canSend = () => !target?.researchHistory && initialChatReady && !target?.sourceUnavailable && !pendingNewDiscussion && !!(conversationID || target?.cardContext || target?.prepareTopic);
   const hasContent = (attachments=capture.attachments()) => !!(composer.text.trim() || composer.references.length || attachments.length);
   const canSendWithoutNotes = (attachments=capture.attachments()) =>
     chatPage && shared() && capability('message_only_chat') === true && agentID==='tormie' &&
@@ -690,7 +690,10 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       ui.runAnnouncement.setAttribute('role','status');
       history.append(ui.scroller,ui.jumpToLatest,ui.runAnnouncement);
     }
-    root.append(heading,...(contextBar?[contextBar]:[]),ui.selectBar,history,ui.recovery,ui.form);renderMessages();renderContexts();resizeInput();updateReplyAvailability();
+    const replyArea=target?.researchHistory
+      ?node('p','To continue this research, open it from Notes on iPhone.','conversation-research-history')
+      :ui.form;
+    root.append(heading,...(contextBar?[contextBar]:[]),ui.selectBar,history,ui.recovery,replyArea);renderMessages();renderContexts();resizeInput();updateReplyAvailability();
   }
   function renderContexts() {
     updateSend();ui.contexts.replaceChildren();
@@ -958,7 +961,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       };
       const perform=action=>runAction(()=>{closeMenu();return action();});
       if(onInspect&&message.role==='assistant')actions.append(menuButton('Read result','book',perform(()=>onInspect(message))));
-      actions.append(
+      if(!target?.researchHistory)actions.append(
         menuButton('Reply','reply',perform(async()=>{
           if(!current()||sending)return;
           const fresh=messages.find(item=>item.id===message.id);
@@ -966,7 +969,9 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
           if(!UUID.test(message.id)||!quote)return;
           composer.reply={messageID:message.id,quote,author:authorOf(fresh)};composer.prepared=null;
           await saveDraft();if(current()){renderContexts();ui.input.focus();}
-        })),
+        }))
+      );
+      actions.append(
         menuButton('Copy','copy',perform(()=>copyMessages([message]))),
         menuButton('Share','share',perform(()=>shareMessages([message])))
       );
@@ -1332,7 +1337,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   }
   async function stageSend(messageOnly){
     if(!current()){resetForIdentity();return;}
-    if(sending||chatKeyboard.composing||ui.input.disabled||ui.fields.disabled||target?.sourceUnavailable)return;if(replyBlocksSend())throw problem('conversation_busy','Wait for the current reply to finish. Your draft is kept.');if(remoteSelected()&&!replyAvailable())throw problem('agent_unavailable','This Mac Agent is not available to reply. Your draft is kept.');if(captureBusy)throw problem('conversation_recording','Wait for the attachment or finish recording before sending.');if(!canSend())throw problem('conversation_loading','Wait for this conversation to load, then send.');
+    if(target?.researchHistory||sending||chatKeyboard.composing||ui.input.disabled||ui.fields.disabled||target?.sourceUnavailable)return;if(replyBlocksSend())throw problem('conversation_busy','Wait for the current reply to finish. Your draft is kept.');if(remoteSelected()&&!replyAvailable())throw problem('agent_unavailable','This Mac Agent is not available to reply. Your draft is kept.');if(captureBusy)throw problem('conversation_recording','Wait for the attachment or finish recording before sending.');if(!canSend())throw problem('conversation_loading','Wait for this conversation to load, then send.');
     const owner=bound,token=epoch,recipient=agentID;const attachments=copy(capture.attachments());
     if(!hasContent(attachments))return;
     if(messageOnly && (!canSendWithoutNotes(attachments) || composer.prepared && !composer.prepared.messageOnly))
