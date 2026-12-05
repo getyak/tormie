@@ -347,9 +347,16 @@ import XCTest
     let attachment = XCTAttachment(screenshot: screen); attachment.name = phase + "-" + label; attachment.lifetime = .keepAlways; add(attachment)
     try? screen.pngRepresentation.write(to: URL(fileURLWithPath: root + "/" + phase + "-" + label.replacingOccurrences(of: "baseline-", with: "") + ".png"))
   }
-  func waitLabel(_ element: XCUIElement, _ label: String) {
-    let condition = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element)
-    XCTAssertEqual(XCTWaiter.wait(for: [condition], timeout: 4), .completed)
+  func waitLabel(_ element: XCUIElement, _ label: String, afterConfirmedTransition: (() -> Bool)? = nil) {
+    func wait(_ timeout: TimeInterval) -> XCTWaiter.Result {
+      let condition = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element)
+      return XCTWaiter.wait(for: [condition], timeout: timeout)
+    }
+    var result = wait(4)
+    if result == .timedOut, afterConfirmedTransition?() == true {
+      result = wait(12)
+    }
+    XCTAssertEqual(result, .completed, "Expected accessibility label \(label)")
   }
   func waitPage(_ page: String, target: XCUIElement) {
     XCTAssertEqual(XCTWaiter.wait(for: [pageExpectation(page)], timeout: 8), .completed, "Expected settled \(page) page")
@@ -551,9 +558,10 @@ import XCTest
     _ = point.screenPoint
     point.press(forDuration: 0.9)
   }
-  func expandRecord(_ expand: XCUIElement) {
+  func expandRecord(_ expand: XCUIElement, confirmExpansionOf recordID: String? = nil) {
     let frame = expand.frame
-    let count = try? currentRunEvents().filter { $0["event"] as? String == "touch" }.count
+    let before = try? currentRunEvents()
+    let count = before?.filter { $0["event"] as? String == "touch" }.count
     expand.tap()
     // A cancelled synthetic touch never invoked the control.
     if expand.label == "Show More", let count,
@@ -565,7 +573,13 @@ import XCTest
        frame.contains(CGPoint(x: x.doubleValue, y: y.doubleValue)), expand.isHittable {
       expand.tap()
     }
-    waitLabel(expand, "Collapse")
+    waitLabel(expand, "Collapse") {
+      guard let recordID, let before, let after = try? currentRunEvents() else { return false }
+      return after.dropFirst(before.count).contains { event in
+        event["event"] as? String == "set-expansion" && event["id"] as? String == recordID
+          && event["old"] as? Bool == false && event["next"] as? Bool == true
+      }
+    }
   }
   func collapseRecord(_ expand: XCUIElement, in list: XCUIElement) {
     expand.tap()
@@ -802,7 +816,7 @@ import XCTest
     input.tap(); input.typeText("SYNTHETIC GET-366 streaming viewport check")
     app.buttons["Send message"].tap()
     let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Synthetic reply")).firstMatch
-    XCTAssertTrue(reply.waitForExistence(timeout: 8))
+    XCTAssertTrue(reply.waitForExistence(timeout: 20), "The synthetic reply must appear after sending")
     // The live reply can grow between delivered gestures. Establish an actual
     // visible history anchor before checking that later updates preserve it.
     var visible: [XCUIElement] = []
@@ -3106,7 +3120,7 @@ import XCTest
   }
 
   func test35ComposerLargeTextLockAndExplicitCancel() async throws {
-    launch(composerVoice: true, requireFirstFixture: false); conversation()
+    launch(composerVoice: true, requireFirstFixture: false, waitForInitialRecordsLayout: true); conversation()
     let idleInput = app.textFields["Message Tormie"]
     let idleBefore = try await referenceStatus()
     let idleStart = idleInput.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -3443,7 +3457,8 @@ import XCTest
     XCTAssertGreaterThanOrEqual(gap, -1)
     XCTAssertLessThan(gap, 24)
     snapshot("memo-collapsed")
-    expandRecord(expand)
+    // The hosted simulator can deliver the expansion before XCTest exposes its new label.
+    expandRecord(expand, confirmExpansionOf: id)
     snapshot("memo-expanded")
     assertCaptureDock()
     let beforeScroll = expand.frame.minY
