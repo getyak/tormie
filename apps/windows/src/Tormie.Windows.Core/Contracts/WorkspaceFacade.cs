@@ -59,6 +59,9 @@ public sealed record SyncOutcome(
 
 public sealed record SendOutcome(ChatMessage Message, RunInfo? Run, OutboxOperation? Operation, bool Queued);
 
+/// <summary>The result of asking for a new conversation. A queued create has no service identity yet.</summary>
+public sealed record ConversationCreateOutcome(Conversation? Conversation, OutboxOperation Operation, bool Queued);
+
 public sealed record MessagesView(IReadOnlyList<ChatMessage> Messages, IReadOnlyList<RunInfo> Runs, string? NextCursor, bool FromCache);
 
 /// <summary>UI-facing controller. Every method is safe to call from the UI thread.</summary>
@@ -96,7 +99,7 @@ public interface IWorkspaceController : IAsyncDisposable
     void StageReference(MessageSource source);
     void ClearStagedReferences();
     Task<IReadOnlyList<Conversation>> LoadConversationsAsync(CancellationToken ct = default);
-    Task<Conversation> CreateConversationAsync(string? title, CancellationToken ct = default);
+    Task<ConversationCreateOutcome> CreateConversationAsync(string? title, CancellationToken ct = default);
     Task<MessagesView> LoadMessagesAsync(string conversationId, CancellationToken ct = default);
     Task<SendOutcome> SendChatAsync(string conversationId, string text, IReadOnlyList<MessageSource> sources, bool messageOnly, CancellationToken ct = default);
     Task<RunInfo?> RefreshRunAsync(string runId, CancellationToken ct = default);

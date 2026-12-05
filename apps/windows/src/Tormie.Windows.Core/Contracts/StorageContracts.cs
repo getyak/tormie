@@ -91,6 +91,7 @@ public enum OutboxKind
     NoteTextRestoration,
     MessageSend,
     MessageOnlySend,
+    ConversationCreate,
     PanelItemCreate,
     PanelItemStatus
 }

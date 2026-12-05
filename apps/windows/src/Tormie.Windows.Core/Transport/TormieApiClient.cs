@@ -330,11 +330,11 @@ public sealed class TormieApiClient : ITormieApiClient, IDisposable
         return json.Prop("conversation") is { } element ? Json.Conversation(element) : Json.Conversation(json);
     }
 
-    public async Task<Conversation> CreateConversationAsync(string? title, CancellationToken ct = default)
+    public async Task<Conversation> CreateConversationAsync(string? title, string idempotencyKey, CancellationToken ct = default)
     {
         var body = new Dictionary<string, object?>();
         if (!string.IsNullOrWhiteSpace(title)) body["title"] = title;
-        var json = await SendAsync(HttpMethod.Post, "conversations", body, null, ct).ConfigureAwait(false);
+        var json = await SendAsync(HttpMethod.Post, "conversations", body, Idempotency(idempotencyKey), ct).ConfigureAwait(false);
         return json.Prop("conversation") is { } element ? Json.Conversation(element) : Json.Conversation(json);
     }
 

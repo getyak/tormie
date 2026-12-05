@@ -27,8 +27,11 @@ public sealed class FakeApiClient : ITormieApiClient
     public int UpdateCalls { get; private set; }
     public int UploadCalls { get; private set; }
     public int MessageCalls { get; private set; }
+    public int ConversationCalls { get; private set; }
+    public List<string> ConversationKeys { get; } = new();
 
     public List<string> IdempotencyKeys { get; } = new();
+    public List<MessageSendInput> SentMessages { get; } = new();
     public Dictionary<string, NoteRecord> Server { get; } = new();
     public Dictionary<string, string> Receipts { get; } = new();
     public Dictionary<string, List<SyncChange>> SyncPages { get; } = new();
@@ -226,8 +229,14 @@ public sealed class FakeApiClient : ITormieApiClient
     public Task<Conversation> GetPrimaryConversationAsync(CancellationToken ct = default) =>
         Task.FromResult(new Conversation("conversation-1", "With Tormie", DateTimeOffset.UtcNow));
 
-    public Task<Conversation> CreateConversationAsync(string? title, CancellationToken ct = default) =>
-        Task.FromResult(new Conversation("conversation-1", title ?? "With Tormie", DateTimeOffset.UtcNow));
+    public Task<Conversation> CreateConversationAsync(string? title, string idempotencyKey, CancellationToken ct = default)
+    {
+        EnsureReachable();
+        ConversationCalls++;
+        ConversationKeys.Add(idempotencyKey);
+        if (string.IsNullOrWhiteSpace(idempotencyKey)) throw new ApiException(400, "idempotency_required", "A bounded Idempotency-Key is required.", false, null);
+        return Task.FromResult(new Conversation("conversation-" + ConversationCalls, title ?? "With Tormie", DateTimeOffset.UtcNow));
+    }
 
     public Task<MessagePage> ListMessagesAsync(string conversationId, int limit, string? cursor, CancellationToken ct = default) =>
         Task.FromResult(new MessagePage(Array.Empty<ChatMessage>(), null, Array.Empty<RunInfo>()));
@@ -237,6 +246,7 @@ public sealed class FakeApiClient : ITormieApiClient
         EnsureReachable();
         MessageCalls++;
         IdempotencyKeys.Add(idempotencyKey);
+        SentMessages.Add(input);
         var message = new ChatMessage(input.Id ?? Guid.NewGuid().ToString(), input.ConversationId ?? "conversation-1", "user", input.Text, input.Sources, DateTimeOffset.UtcNow, "complete");
         return Task.FromResult(new SendMessageResult(message, new RunInfo("run-1", "pending", null, null, null, false)));
     }
@@ -246,6 +256,7 @@ public sealed class FakeApiClient : ITormieApiClient
         EnsureReachable();
         MessageCalls++;
         IdempotencyKeys.Add(idempotencyKey);
+        SentMessages.Add(input);
         var message = new ChatMessage(input.Id ?? Guid.NewGuid().ToString(), input.ConversationId ?? "conversation-1", "user", input.Text, input.Sources, DateTimeOffset.UtcNow, "complete");
         return Task.FromResult(new SendMessageResult(message, new RunInfo("run-2", "pending", null, null, "message_only", false)));
     }

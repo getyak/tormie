@@ -12,6 +12,12 @@ public sealed record SourceRequest(string RecordId, int Version);
 /// <summary>One cited source shown under a message.</summary>
 public sealed record SourceItem(string RecordId, int Version, string Quote, string Label);
 
+/// <summary>
+/// One staged reference chip. <see cref="Quote"/> is the flattened label shown to
+/// the reader; the citation payload stays in <see cref="Source"/>.
+/// </summary>
+public sealed record ReferenceChip(MessageSource Source, string RecordId, int Version, string Quote);
+
 /// <summary>One message row.</summary>
 public sealed class MessageItem
 {
@@ -65,7 +71,7 @@ public sealed class ChatViewModel : ObservableObject
 
     public ObservableCollection<MessageItem> Messages { get; } = new();
 
-    public ObservableCollection<MessageSource> References { get; } = new();
+    public ObservableCollection<ReferenceChip> References { get; } = new();
 
     public AsyncRelayCommand NewConversationCommand { get; }
 
@@ -184,7 +190,7 @@ public sealed class ChatViewModel : ObservableObject
         References.Clear();
         foreach (var reference in _controller.StagedReferences)
         {
-            References.Add(reference);
+            References.Add(new ReferenceChip(reference, reference.RecordId, reference.Version, SourceQuote.Label(reference.Quote)));
         }
 
         OnPropertyChanged(nameof(HasReferences));
@@ -249,10 +255,17 @@ public sealed class ChatViewModel : ObservableObject
     {
         try
         {
-            var conversation = await _controller.CreateConversationAsync(null);
-            Conversations.Insert(0, conversation);
-            SelectedConversation = conversation;
-            StatusText = "New conversation created.";
+            var outcome = await _controller.CreateConversationAsync(null);
+            if (outcome.Conversation is { } conversation)
+            {
+                Conversations.Insert(0, conversation);
+                SelectedConversation = conversation;
+                StatusText = "New conversation created.";
+            }
+            else
+            {
+                StatusText = "The new conversation is queued until the service is reachable.";
+            }
         }
         catch (Exception ex)
         {
@@ -276,7 +289,7 @@ public sealed class ChatViewModel : ObservableObject
         }
 
         var text = ComposerText;
-        var references = References.ToArray();
+        var references = References.Select(chip => chip.Source).ToArray();
 
         IsBusy = true;
         try
@@ -384,9 +397,9 @@ public sealed class ChatViewModel : ObservableObject
         }
 
         _controller.ClearStagedReferences();
-        foreach (var reference in References.Where(r => !ReferenceEquals(r, SelectedReference)))
+        foreach (var chip in References.Where(r => !ReferenceEquals(r, SelectedReference)))
         {
-            _controller.StageReference(reference);
+            _controller.StageReference(chip.Source);
         }
 
         RefreshReferences();
@@ -394,7 +407,7 @@ public sealed class ChatViewModel : ObservableObject
     }
 
     /// <summary>Set by the page when a reference chip is chosen.</summary>
-    public MessageSource? SelectedReference { get; set; }
+    public ReferenceChip? SelectedReference { get; set; }
 
     private async Task OpenSourceAsync()
     {

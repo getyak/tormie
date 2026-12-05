@@ -44,6 +44,8 @@ public sealed partial class WorkspaceController
 
     private sealed record TextRestorationPayload(string RecordId, int FromVersion, int ExpectedVersion);
 
+    private sealed record ConversationCreatePayload(string LocalId, string? Title);
+
     private sealed record MessageSendPayload(
         string MessageId,
         string ConversationId,
@@ -354,13 +356,60 @@ public sealed partial class WorkspaceController
 
     // ------------------------------------------------------------------- chat
 
+    /// <summary>
+    /// Creates a topic conversation through the operation journal, so the request
+    /// carries a stable Idempotency-Key and a replay after a lost acknowledgement
+    /// resolves to the original receipt instead of creating a second conversation.
+    /// </summary>
+    public async Task<ConversationCreateOutcome> CreateConversationAsync(string? title, CancellationToken ct = default)
+    {
+        var store = RequireStore();
+        var generation = CurrentGeneration;
+        var now = _clock.UtcNow;
+        var localId = Guid.NewGuid().ToString();
+        var payload = SerializePayload(new ConversationCreatePayload(localId, title));
+        var operation = new OutboxOperation(
+            Guid.NewGuid().ToString(),
+            OutboxKind.ConversationCreate,
+            "conversation.create:" + localId,
+            payload,
+            null,
+            null,
+            OutboxState.Pending,
+            0,
+            null,
+            null,
+            Array.Empty<string>(),
+            now,
+            now);
+        await store.EnqueueAsync(operation, ct).ConfigureAwait(false);
+        _pendingCount = await store.PendingCountAsync(ct).ConfigureAwait(false);
+        Publish();
+
+        await DrainAsync(ct).ConfigureAwait(false);
+        if (!IsCurrent(generation)) return new ConversationCreateOutcome(null, operation, true);
+
+        var stored = await store.GetOperationAsync(operation.Id, ct).ConfigureAwait(false);
+        if (stored?.ReceiptJson is { Length: > 0 } receipt)
+        {
+            using var document = JsonDocument.Parse(receipt);
+            if (document.RootElement.Prop("conversation") is { } element)
+            {
+                return new ConversationCreateOutcome(Json.Conversation(element), stored, false);
+            }
+        }
+
+        return new ConversationCreateOutcome(null, stored ?? operation, true);
+    }
+
     public async Task<SendOutcome> SendChatAsync(string conversationId, string text, IReadOnlyList<MessageSource> sources, bool messageOnly, CancellationToken ct = default)
     {
         var store = RequireStore();
         var generation = CurrentGeneration;
         var now = _clock.UtcNow;
         var messageId = Guid.NewGuid().ToString();
-        var payload = new MessageSendPayload(messageId, conversationId, text, sources, messageOnly, true);
+        var citedSources = await NormalizeSourcesAsync(store, sources, ct).ConfigureAwait(false);
+        var payload = new MessageSendPayload(messageId, conversationId, text, citedSources, messageOnly, true);
         var payloadJson = SerializePayload(payload);
         var operation = new OutboxOperation(
             Guid.NewGuid().ToString(),
@@ -381,7 +430,7 @@ public sealed partial class WorkspaceController
         Publish();
 
         await DrainAsync(ct).ConfigureAwait(false);
-        if (!IsCurrent(generation)) return new SendOutcome(new ChatMessage(messageId, conversationId, "user", text, sources, now, "pending"), null, operation, true);
+        if (!IsCurrent(generation)) return new SendOutcome(new ChatMessage(messageId, conversationId, "user", text, citedSources, now, "pending"), null, operation, true);
 
         var stored = await store.GetOperationAsync(operation.Id, ct).ConfigureAwait(false);
         if (stored?.ReceiptJson is { Length: > 0 } receipt)
@@ -393,7 +442,7 @@ public sealed partial class WorkspaceController
             return new SendOutcome(message, run, stored, false);
         }
 
-        var pending = new ChatMessage(messageId, conversationId, "user", text, sources, now, stored?.State == OutboxState.FailedTerminal ? "failed" : "pending");
+        var pending = new ChatMessage(messageId, conversationId, "user", text, citedSources, now, stored?.State == OutboxState.FailedTerminal ? "failed" : "pending");
         return new SendOutcome(pending, null, stored ?? operation, true);
     }
 
@@ -649,6 +698,14 @@ public sealed partial class WorkspaceController
                 return "{\"record\":{\"id\":\"" + record.Id + "\",\"version\":" + record.Version + "}}";
             }
 
+            case OutboxKind.ConversationCreate:
+            {
+                var payload = DeserializePayload<ConversationCreatePayload>(operation.PayloadJson);
+                var conversation = await api.CreateConversationAsync(payload.Title, operation.StableKey, ct).ConfigureAwait(false);
+                return "{\"conversation\":{\"id\":\"" + conversation.Id + "\",\"title\":" + JsonSerializer.Serialize(conversation.Title) +
+                       ",\"updated_at\":\"" + conversation.UpdatedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) + "\"}}";
+            }
+
             case OutboxKind.MessageSend:
             case OutboxKind.MessageOnlySend:
             {
@@ -676,6 +733,34 @@ public sealed partial class WorkspaceController
             default:
                 throw new ApiException(0, "unsupported_operation", "This operation kind is not deliverable.", false, null);
         }
+    }
+
+    /// <summary>
+    /// A citation names a saved version. While a record still has an undelivered
+    /// local operation its local text is not the cited version's saved text, so the
+    /// excerpt is dropped and the service quotes the cited version itself. The
+    /// reference keeps naming the exact record, version and coordinate.
+    /// </summary>
+    private static async Task<IReadOnlyList<MessageSource>> NormalizeSourcesAsync(
+        ILocalStore store,
+        IReadOnlyList<MessageSource> sources,
+        CancellationToken ct)
+    {
+        if (sources.Count == 0) return sources;
+        var normalized = new List<MessageSource>(sources.Count);
+        foreach (var source in sources)
+        {
+            if (source.Quote is null)
+            {
+                normalized.Add(source);
+                continue;
+            }
+
+            var pending = await FindPendingOperationAsync(store, source.RecordId, ct).ConfigureAwait(false);
+            normalized.Add(pending is null ? source : source with { Quote = null });
+        }
+
+        return normalized;
     }
 
     private static async Task<OutboxOperation?> FindPendingOperationAsync(ILocalStore store, string recordId, CancellationToken ct)

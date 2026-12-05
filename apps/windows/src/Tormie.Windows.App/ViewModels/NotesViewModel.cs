@@ -725,10 +725,16 @@ public sealed class NotesViewModel : ObservableObject
         // A reference names the exact version the reader is looking at. When a version
         // snapshot is open, that snapshot is cited rather than the current version.
         var version = _snapshotVersion ?? note.Version;
-        var sourceText = _snapshotVersion is not null
-            ? SnapshotText ?? string.Empty
-            : EditorText.Length > 0 ? EditorText : note.Text;
-        var quote = Preview(sourceText, 80);
+
+        // The service requires the quote to be an exact substring of the cited
+        // version's saved text, so the excerpt is taken verbatim from that text and
+        // never from unsaved editor content. Without a provable excerpt the quote is
+        // omitted and the service quotes the cited version itself.
+        var quote = _snapshotVersion is not null
+            ? SourceQuote.Excerpt(SnapshotText)
+            : string.Equals(EditorText, note.Text, StringComparison.Ordinal)
+                ? SourceQuote.Excerpt(note.Text)
+                : null;
         _controller.StageReference(new MessageSource(note.Id, version, quote, "original_text"));
         StatusText = "Reference staged for Chat at version " + version + ". Nothing was sent.";
         RequestNavigateToChat?.Invoke(this, EventArgs.Empty);

@@ -89,7 +89,7 @@ public sealed partial class ChatPage : Page, IWorkspacePage
 
     private void OnRemoveReferenceClick(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement element && element.Tag is MessageSource reference)
+        if (sender is FrameworkElement element && element.Tag is ReferenceChip reference)
         {
             _viewModel.SelectedReference = reference;
             _viewModel.RemoveReferenceCommand.Execute(null);

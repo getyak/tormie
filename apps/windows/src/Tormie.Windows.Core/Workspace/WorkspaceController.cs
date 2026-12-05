@@ -474,8 +474,6 @@ public sealed partial class WorkspaceController : IWorkspaceController
         return await api.ListConversationsAsync(ct).ConfigureAwait(false);
     }
 
-    public Task<Conversation> CreateConversationAsync(string? title, CancellationToken ct = default) =>
-        RequireApi().CreateConversationAsync(title, ct);
 
     public async Task<MessagesView> LoadMessagesAsync(string conversationId, CancellationToken ct = default)
     {

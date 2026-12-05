@@ -590,12 +590,13 @@ public sealed class FakeWorkspaceController : IWorkspaceController
         return _conversations.ToArray();
     }
 
-    public async Task<Conversation> CreateConversationAsync(string? title, CancellationToken ct = default)
+    public async Task<ConversationCreateOutcome> CreateConversationAsync(string? title, CancellationToken ct = default)
     {
         await DelayAsync(ct);
         var conversation = new Conversation("conv-" + Guid.NewGuid().ToString("N")[..8], string.IsNullOrWhiteSpace(title) ? "New conversation" : title!, DateTimeOffset.UtcNow);
         _conversations.Insert(0, conversation);
-        return conversation;
+        var operation = NewOperation(OutboxKind.ConversationCreate, conversation.Id, null, OutboxState.Completed, null, null, null);
+        return new ConversationCreateOutcome(conversation, operation, false);
     }
 
     public async Task<MessagesView> LoadMessagesAsync(string conversationId, CancellationToken ct = default)
