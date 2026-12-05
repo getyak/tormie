@@ -210,7 +210,6 @@ export function createCaptureEditor({
     editor.undo[action](editor);
     syncEmptyLine(current);
     current.historyValue = current.live.getValue();
-    if (read() === before) return true;
     const selection = liveInput.ownerDocument?.getSelection();
     if (selection && !liveInput.contains(selection.anchorNode)) {
       // Some baseline snapshots have no caret marker. Continue in the restored text.
@@ -218,6 +217,7 @@ export function createCaptureEditor({
       liveInput.focus({preventScroll: true});
       selection.collapse(end, liveInput.hasAttribute('data-writing-empty') ? 0 : end.childNodes.length);
     }
+    if (read() === before) return true;
     notify(current);
     authoredInput(current, {inputType: action === 'undo' ? 'historyUndo' : 'historyRedo'});
     return true;

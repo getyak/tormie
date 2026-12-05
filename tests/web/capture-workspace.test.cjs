@@ -210,10 +210,11 @@ test('live history handles rapid undo, Mac redo, focused Edit commands and a new
   assert.equal((await live.textContent()).trim(), '');
 });
 
-test('source toolbar formatting can be undone and redone before persisting the draft', async t => {
+test('source toolbar formatting can be undone and redone in a restored draft', async t => {
   const {page} = await fixture(t);
-  const raw = input(page), original = 'Synthetic 原文 🪷';
-  await raw.fill(original);
+  const raw = input(page), original = '  Synthetic 原文 🪷 & <text>\n\tSecond line  ';
+  await page.evaluate(text => capture.open({text}), original);
+  assert.equal(await raw.inputValue(), original);
   await raw.selectText();
   await page.getByRole('button', {name:'Bold',exact:true}).click();
   assert.equal(await raw.inputValue(), '**' + original + '**');
