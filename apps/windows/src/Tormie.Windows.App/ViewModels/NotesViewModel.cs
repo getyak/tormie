@@ -623,11 +623,14 @@ public sealed class NotesViewModel : ObservableObject
         try
         {
             var receipt = await _controller.DeleteNoteAsync(note.Id, note.Version);
-            _deletedAt = receipt.DeletedAt;
-            UndoText = "Deleted. Recover from Trash within 7 days.";
-            UndoVisible = true;
-            StatusText = "Deleted. Recover from Trash within 7 days.";
-            StartUndoTimer();
+            _deletedAt = receipt.CanRestore ? receipt.DeletedAt : null;
+            var message = receipt.CanRestore
+                ? "Deleted. Recover from Trash within 7 days."
+                : "Deleted. This note was never synced, so there is nothing in Trash to restore.";
+            UndoText = message;
+            UndoVisible = receipt.CanRestore;
+            StatusText = message;
+            if (receipt.CanRestore) StartUndoTimer();
             await ReloadAsync();
             SelectedNote = null;
         }

@@ -259,7 +259,7 @@ public sealed partial class WorkspaceController
             await store.DeleteLocalNoteAsync(recordId, ct).ConfigureAwait(false);
             _pendingCount = await store.PendingCountAsync(ct).ConfigureAwait(false);
             Publish();
-            return new DeleteReceipt(recordId, expectedVersion, now, now, null);
+            return new DeleteReceipt(recordId, expectedVersion, now, now, null, CanRestore: false);
         }
 
         var payload = SerializePayload(new NoteDeletePayload(recordId, expectedVersion));
@@ -678,14 +678,20 @@ public sealed partial class WorkspaceController
                 var receipt = await api.DeleteNoteAsync(payload.RecordId, payload.ExpectedVersion, operation.StableKey, ct).ConfigureAwait(false);
                 await store.MarkNoteDeletedAsync(payload.RecordId, receipt.DeletedAt, ct).ConfigureAwait(false);
                 return "{\"record_id\":\"" + receipt.RecordId + "\",\"version\":" + receipt.Version +
-                       ",\"deleted_at\":\"" + receipt.DeletedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) +
-                       "\",\"expires_at\":\"" + receipt.ExpiresAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) + "\"}";
+                       ",\"deleted_at\":\"" + ServiceTime.Format(receipt.DeletedAt) +
+                       "\",\"expires_at\":\"" + ServiceTime.Format(receipt.ExpiresAt) + "\"}";
             }
 
             case OutboxKind.NoteRestore:
             {
                 var payload = DeserializePayload<NoteRestorePayload>(operation.PayloadJson);
-                var receipt = await api.RestoreNoteAsync(payload.RecordId, payload.ExpectedDeletedAt, operation.StableKey, ct).ConfigureAwait(false);
+                // Undo the deletion the service actually admitted. An undo queued while offline
+                // cannot know the stamp the service will choose when the queued delete lands, and
+                // the service rejects any other token as a stale deletion.
+                var expected = payload.ExpectedDeletedAt;
+                var cached = await store.GetNoteAsync(payload.RecordId, ct).ConfigureAwait(false);
+                if (cached?.DeletedAt is { } admitted) expected = admitted;
+                var receipt = await api.RestoreNoteAsync(payload.RecordId, expected, operation.StableKey, ct).ConfigureAwait(false);
                 await store.ForceUpsertNotesAsync(new[] { receipt.Record }, ct).ConfigureAwait(false);
                 return "{\"record\":{\"id\":\"" + receipt.Record.Id + "\",\"version\":" + receipt.Record.Version + "}}";
             }

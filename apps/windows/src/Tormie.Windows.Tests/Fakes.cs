@@ -31,6 +31,8 @@ public sealed class FakeApiClient : ITormieApiClient
     public List<string> ConversationKeys { get; } = new();
 
     public List<string> IdempotencyKeys { get; } = new();
+    public List<(string RecordId, DateTimeOffset Expected)> RestoreCalls { get; } = new();
+    public Dictionary<string, DateTimeOffset> AdmittedDeletions { get; } = new();
     public List<MessageSendInput> SentMessages { get; } = new();
     public Dictionary<string, NoteRecord> Server { get; } = new();
     public Dictionary<string, string> Receipts { get; } = new();
@@ -188,15 +190,23 @@ public sealed class FakeApiClient : ITormieApiClient
         EnsureReachable();
         IdempotencyKeys.Add(idempotencyKey);
         var current = Server[id];
-        var deletedAt = DateTimeOffset.UtcNow;
+        // The service stamps deletions with toISOString(), so it never keeps sub-millisecond precision.
+        var now = DateTimeOffset.UtcNow;
+        var deletedAt = new DateTimeOffset(now.Ticks - now.Ticks % TimeSpan.TicksPerMillisecond, TimeSpan.Zero);
         Server[id] = current with { DeletedAt = deletedAt };
+        AdmittedDeletions[id] = deletedAt;
         return Task.FromResult(new DeleteReceipt(id, expectedVersion, deletedAt, deletedAt.AddDays(7), current.SyncSeq + 1));
     }
 
     public Task<RestoreReceipt> RestoreNoteAsync(string id, DateTimeOffset expectedDeletedAt, string idempotencyKey, CancellationToken ct = default)
     {
         EnsureReachable();
-        var current = Server[id];
+        IdempotencyKeys.Add(idempotencyKey);
+        RestoreCalls.Add((id, expectedDeletedAt));
+        if (!Server.TryGetValue(id, out var current)) throw new ApiException(404, "not_found", "Trashed note not found.", false, null);
+        // The service compares the deletion token by string, so a different instant is stale.
+        if (current.DeletedAt is null) throw new ApiException(409, "already_restored", "This note was already restored.", false, null);
+        if (current.DeletedAt != expectedDeletedAt.ToUniversalTime()) throw new ApiException(409, "stale_deletion", "This note has a different deletion.", false, null);
         var restored = current with { DeletedAt = null, UpdatedAt = DateTimeOffset.UtcNow };
         Server[id] = restored;
         return Task.FromResult(new RestoreReceipt(restored, restored.SyncSeq));

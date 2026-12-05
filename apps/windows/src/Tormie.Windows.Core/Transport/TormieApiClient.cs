@@ -251,7 +251,8 @@ public sealed class TormieApiClient : ITormieApiClient, IDisposable
 
     public async Task<RestoreReceipt> RestoreNoteAsync(string id, DateTimeOffset expectedDeletedAt, string idempotencyKey, CancellationToken ct = default)
     {
-        var body = new Dictionary<string, object?> { ["expected_deleted_at"] = expectedDeletedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) };
+        // The service validates this token by string equality with its own toISOString() stamp.
+        var body = new Dictionary<string, object?> { ["expected_deleted_at"] = ServiceTime.Format(expectedDeletedAt) };
         var json = await SendAsync(HttpMethod.Post, "records/" + Uri.EscapeDataString(id) + "/restore", body, Idempotency(idempotencyKey), ct).ConfigureAwait(false);
         var record = json.Prop("record") is { } element ? Json.Note(element) : Json.Note(json);
         return new RestoreReceipt(record, json.NullableLong("sync_seq"));

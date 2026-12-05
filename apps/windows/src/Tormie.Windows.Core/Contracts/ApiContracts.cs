@@ -123,7 +123,11 @@ public sealed record NoteUpdateInput(
     IReadOnlyList<string>? AppendAssetIds,
     IReadOnlyList<string>? RemoveImageAssetIds);
 
-public sealed record DeleteReceipt(string RecordId, int Version, DateTimeOffset DeletedAt, DateTimeOffset ExpiresAt, long? SyncSeq);
+/// <param name="CanRestore">
+/// False when the deletion retired an original the service never held, so there is nothing in
+/// Trash to restore. The surface must not offer an undo it cannot honour.
+/// </param>
+public sealed record DeleteReceipt(string RecordId, int Version, DateTimeOffset DeletedAt, DateTimeOffset ExpiresAt, long? SyncSeq, bool CanRestore = true);
 
 public sealed record RestoreReceipt(NoteRecord Record, long? SyncSeq);
 

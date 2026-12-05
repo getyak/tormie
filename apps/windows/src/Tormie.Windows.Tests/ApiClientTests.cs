@@ -1,6 +1,8 @@
 using System;
+using System.Globalization;
 using System.Net;
 using System.Net.Http;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Tormie.Windows.Core.Contracts;
 using Tormie.Windows.Core.Transport;
@@ -108,6 +110,28 @@ public sealed class ApiClientTests
         Assert.True(record.IsDeleted);
         Assert.Equal(new[] { 4, 3, 2 }, versions);
         Assert.Equal("Asia/Shanghai", record.Meta.Timezone);
+    }
+
+    [Fact]
+    public async Task Restore_sends_the_deletion_token_in_the_service_spelling()
+    {
+        string? body = null;
+        var client = Client(request =>
+        {
+            body = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            return StubHandler.Json(HttpStatusCode.OK, """{"restored":true,"record":{"id":"r2","version":3,"text":"t","kind":"text","created_at":"2026-12-05T10:00:00.000Z","updated_at":"2026-12-05T11:00:00.000Z","captured_at":"2026-12-05T09:00:00.000Z","tags":[],"assets":[],"meta":{"schema_version":1}},"sync_seq":9}""");
+        }, out _);
+
+        // A local clock carries ticks the service never stored; the token must still match its stamp.
+        var deletedAt = DateTimeOffset.Parse("2026-12-05T17:45:01.211Z", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind).AddTicks(4213);
+        await client.RestoreNoteAsync("r2", deletedAt, "note.restore:r2");
+
+        Assert.NotNull(body);
+        using var document = JsonDocument.Parse(body!);
+        var token = document.RootElement.GetProperty("expected_deleted_at").GetString();
+        Assert.Equal("2026-12-05T17:45:01.211Z", token);
+        // The service only accepts a token whose own toISOString() round-trips to itself.
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$", token);
     }
 
     [Fact]

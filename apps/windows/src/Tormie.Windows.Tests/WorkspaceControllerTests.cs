@@ -191,6 +191,54 @@ public sealed class WorkspaceControllerTests
     }
 
     [Fact]
+    public async Task Undo_queued_while_offline_restores_the_deletion_the_service_admitted()
+    {
+        var (controller, api, _, directory) = ControllerFactory.Create();
+        await using (controller)
+        using (directory)
+        {
+            await controller.SignInAsync("http://127.0.0.1:4173", "a@example.test", "correct-password");
+            var created = new NoteRecord("record-1", "user-a", "原文", "text", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 1, Array.Empty<string>(), Array.Empty<RecordAsset>(), new RecordMeta(1, "web", null, null, null, null, null), null, 1);
+            api.Server["record-1"] = created;
+            await controller.LoadNotesAsync(new NoteListQuery(60, null, null));
+
+            api.Reachable = false;
+            var receipt = await controller.DeleteNoteAsync("record-1", 1);
+            Assert.True(receipt.CanRestore);
+            // The undo is queued with the local clock; the service will stamp its own deletion time.
+            await controller.RestoreNoteAsync("record-1", receipt.DeletedAt);
+
+            api.Reachable = true;
+            await controller.SyncNowAsync();
+
+            Assert.Null(api.Server["record-1"].DeletedAt);
+            Assert.Single(api.RestoreCalls);
+            Assert.Equal(api.AdmittedDeletions["record-1"], api.RestoreCalls[0].Expected.ToUniversalTime());
+            var outbox = await controller.LoadOutboxAsync();
+            Assert.Equal(0, outbox.FailedTerminal);
+        }
+    }
+
+    [Fact]
+    public async Task Deleting_an_original_the_service_never_held_offers_no_undo()
+    {
+        var (controller, api, _, directory) = ControllerFactory.Create();
+        await using (controller)
+        using (directory)
+        {
+            await controller.SignInAsync("http://127.0.0.1:4173", "a@example.test", "correct-password");
+            api.Reachable = false;
+            var commit = await controller.CommitNoteAsync(new Draft("note:new", DraftKind.Note, "never synced", Array.Empty<StagedAsset>(), null, null, DateTimeOffset.UtcNow, Array.Empty<MessageSource>()));
+            Assert.Equal(SaveStage.PendingSync, commit.Stage);
+
+            var receipt = await controller.DeleteNoteAsync(commit.RecordId!, 1);
+
+            Assert.False(receipt.CanRestore);
+            Assert.Empty(api.Server);
+        }
+    }
+
+    [Fact]
     public async Task Invalid_credentials_do_not_open_a_workspace()
     {
         var (controller, _, _, directory) = ControllerFactory.Create();
