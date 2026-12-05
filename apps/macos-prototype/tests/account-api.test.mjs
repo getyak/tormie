@@ -100,11 +100,14 @@ test('native conversation workspace can inspect exact card context, archive and 
  const f=fixture();
  for(const [path,method] of [
   ['/conversations?view=workspace&activity=attention&archived=false','GET'],
+  ['/conversations?view=workspace&directory_scope=notes','GET'],
   ['/conversations/card-context?record_id='+id+'&version=1&coordinate=original_text&space_version=0','GET'],
   ['/conversations/'+id,'GET'],['/conversations/'+id,'PATCH'],['/conversations/'+id+'/context','PATCH'],
   ['/messages/'+id+'/inspection','GET'],['/messages/'+id+'/memory','GET'],['/record-work?record_ids='+id,'GET']
  ])await handleAccountAPI({...f,path,method});
- assert.equal(f.calls.length,8);
+ assert.equal(f.calls.length,9);
+ assert.equal(f.calls[1].path,'conversations?view=workspace&directory_scope=notes');
+ await assert.rejects(handleAccountAPI({...f,path:'/conversations?view=workspace&directory_scope=invalid',method:'GET'}));
 });
 test('unified setup supports exact Skill versions, bounded resource reads and explicit migration routes',async()=>{
  const f=fixture();
