@@ -172,15 +172,15 @@ test('pinned real Vditor preserves restored source and offers live formatting wi
   assert.equal(await page.evaluate(() => calls.length),0);
 });
 
-test('live history handles rapid undo, Mac redo, focused Edit commands and a new edit branch', async t => {
+test('live history handles rapid undo, the platform redo shortcut, focused Edit commands and a new edit branch', async t => {
   const {page} = await fixture(t, {live:true});
   const live = page.getByRole('textbox', {name:'Note',exact:true});
   const original = 'Synthetic 中文 🌱';
   await live.focus();
   await page.keyboard.insertText(original);
-  await page.keyboard.press('Meta+z');
+  await page.keyboard.press('ControlOrMeta+z');
   assert.equal((await live.textContent()).trim(), '');
-  await page.keyboard.press('Meta+Shift+z');
+  await page.keyboard.press('ControlOrMeta+Shift+z');
   assert.equal(await live.textContent(), original);
 
   const menu = (target, action) => target.evaluate((element, command) => !element.dispatchEvent(new CustomEvent('tormie-edit-history', {
@@ -197,16 +197,16 @@ test('live history handles rapid undo, Mac redo, focused Edit commands and a new
 
   const replacement = 'Synthetic fresh branch 🪷';
   await page.keyboard.insertText(replacement);
-  await page.keyboard.press('Meta+Shift+z');
+  await page.keyboard.press('ControlOrMeta+Shift+z');
   assert.equal(await live.textContent(), replacement);
   assert.equal(await menu(live, 'undo'), true);
   assert.equal(await menu(live, 'redo'), true);
   assert.equal(await page.evaluate(() => calls.length), 0);
-  await page.keyboard.press('Meta+Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
   await page.waitForFunction(() => calls.some(call => call.path === '/records'));
   assert.equal(await page.evaluate(() => calls.find(call => call.path === '/records').body.text), replacement + '\n');
   await live.waitFor();
-  await live.press('Meta+Shift+z');
+  await live.press('ControlOrMeta+Shift+z');
   assert.equal((await live.textContent()).trim(), '');
 });
 
@@ -261,9 +261,9 @@ test('redo with no history does not retain a submitted draft during a local save
       return store;
     };
   });
-  await live.press('Meta+Enter');
+  await live.press('ControlOrMeta+Enter');
   await page.waitForFunction(() => window.releaseLocal);
-  await live.press('Meta+Shift+z');
+  await live.press('ControlOrMeta+Shift+z');
   await page.evaluate(() => releaseLocal());
   await page.waitForFunction(() => events.some(event => event.type === 'queued'));
   assert.equal((await live.textContent()).trim(), '');
