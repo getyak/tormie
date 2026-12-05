@@ -142,6 +142,9 @@ public sealed class Runner
             case "attach":
                 Attach(step);
                 break;
+            case "windows":
+                ListWindows(step);
+                break;
             case "close":
                 CloseApp(step, force: false);
                 break;
@@ -243,11 +246,19 @@ public sealed class Runner
         var pid = step.TryGetProperty("pid", out var pidElement) ? int.Parse(Interpolate(pidElement.GetString()!), CultureInfo.InvariantCulture) : process?.Id ?? 0;
         if (pid == 0) throw new InvalidOperationException("no process to attach to");
 
+        // An application may own more than one top-level window — the workspace and a floating
+        // capture window, for example — so a step may name the window it wants by an automation
+        // id it contains, by its title, or by its position among the process windows.
+        var wantedId = step.TryGetProperty("automationId", out var idElement) ? Interpolate(idElement.GetString() ?? string.Empty) : null;
+        var wantedTitle = step.TryGetProperty("title", out var titleElement) ? Interpolate(titleElement.GetString() ?? string.Empty) : null;
+        var wantedIndex = step.TryGetProperty("index", out var indexElement) ? indexElement.GetInt32() : 0;
+
         var deadline = DateTime.UtcNow.AddMilliseconds(timeout);
         while (DateTime.UtcNow < deadline)
         {
             var condition = new PropertyCondition(AutomationElement.ProcessIdProperty, pid);
-            var candidate = AutomationElement.RootElement.FindFirst(TreeScope.Children, condition);
+            var windows = AutomationElement.RootElement.FindAll(TreeScope.Children, condition);
+            var candidate = SelectWindow(windows, wantedId, wantedTitle, wantedIndex);
             if (candidate is not null)
             {
                 _window = candidate;
@@ -256,6 +267,81 @@ public sealed class Runner
             Thread.Sleep(200);
         }
         throw new TimeoutException($"no window for pid {pid} within {timeout} ms");
+    }
+
+    private static AutomationElement? SelectWindow(AutomationElementCollection windows, string? wantedId, string? wantedTitle, int wantedIndex)
+    {
+        if (windows.Count == 0) return null;
+
+        if (wantedId is not null)
+        {
+            var idCondition = new PropertyCondition(AutomationElement.AutomationIdProperty, wantedId);
+            foreach (AutomationElement window in windows)
+            {
+                try
+                {
+                    if (window.FindFirst(TreeScope.Descendants, idCondition) is not null) return window;
+                }
+                catch (ElementNotAvailableException)
+                {
+                    // The window closed while it was being inspected.
+                }
+            }
+            return null;
+        }
+
+        if (wantedTitle is not null)
+        {
+            foreach (AutomationElement window in windows)
+            {
+                try
+                {
+                    if ((window.Current.Name ?? string.Empty).Contains(wantedTitle, StringComparison.Ordinal)) return window;
+                }
+                catch (ElementNotAvailableException)
+                {
+                    // The window closed while it was being inspected.
+                }
+            }
+            return null;
+        }
+
+        return wantedIndex >= 0 && wantedIndex < windows.Count ? (AutomationElement)windows[wantedIndex] : null;
+    }
+
+    /// <summary>
+    /// Records the process's top-level windows — title, automation id and size — so a scenario can
+    /// show that a second native window keeps its own identity while the workspace stays open.
+    /// </summary>
+    private void ListWindows(JsonElement step)
+    {
+        var name = step.TryGetProperty("name", out var nameElement) ? nameElement.GetString()! : "app";
+        var process = _processes.GetValueOrDefault(name);
+        var pid = step.TryGetProperty("pid", out var pidElement)
+            ? int.Parse(Interpolate(pidElement.GetString()!), CultureInfo.InvariantCulture)
+            : process?.Id ?? 0;
+        if (pid == 0 && _variables.TryGetValue(name + ".pid", out var recorded)) pid = int.Parse(recorded, CultureInfo.InvariantCulture);
+        if (pid == 0) throw new InvalidOperationException("no process to list windows for");
+
+        var condition = new PropertyCondition(AutomationElement.ProcessIdProperty, pid);
+        var windows = AutomationElement.RootElement.FindAll(TreeScope.Children, condition);
+        var parts = new List<string>();
+        foreach (AutomationElement window in windows)
+        {
+            try
+            {
+                var rectangle = window.Current.BoundingRectangle;
+                parts.Add($"{(window.Current.Name ?? "(untitled)")}#{(window.Current.AutomationId ?? "-")}[{rectangle.Width:0}x{rectangle.Height:0}]");
+            }
+            catch (ElementNotAvailableException)
+            {
+                // The window closed while it was being inspected.
+            }
+        }
+
+        var joined = string.Join(" | ", parts);
+        if (step.TryGetProperty("store", out var store)) _variables[store.GetString()!] = joined;
+        Console.WriteLine("  windows: " + joined);
     }
 
     private void CloseApp(JsonElement step, bool force)

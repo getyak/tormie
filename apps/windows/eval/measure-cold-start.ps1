@@ -100,7 +100,7 @@ $json = $report | ConvertTo-Json -Depth 5
 if ($Output) {
   $directory = Split-Path -Parent $Output
   if ($directory -and -not (Test-Path $directory)) { New-Item -ItemType Directory -Force -Path $directory | Out-Null }
-  Set-Content -Path $Output -Value $json -Encoding utf8
+  [System.IO.File]::WriteAllText($Output, $json, (New-Object System.Text.UTF8Encoding($false)))
   Write-Output "wrote $Output"
 } else {
   Write-Output $json

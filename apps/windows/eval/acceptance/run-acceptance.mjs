@@ -8,7 +8,8 @@
 // Everything it writes stays in the private run root: receipts, screenshots, the JSON Lines
 // ledger and the fixture data directory. Nothing here belongs in Git.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +29,28 @@ import {
   phase8a,
   phase8b
 } from './scenarios.mjs';
+import {
+  DELETE_TEXT,
+  QUICK_TEXT,
+  REPEAT_A,
+  REPEAT_B,
+  phase9,
+  phase10,
+  phase11,
+  phase12,
+  phase13,
+  phase14a,
+  phase14b
+} from './scenarios-surfaces.mjs';
+import {
+  CONVERGE_TEXTS,
+  UPGRADE_TEXT,
+  phase15,
+  phase16a,
+  phase16b,
+  phase17a,
+  phase17b
+} from './scenarios-upgrade.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..', '..', '..', '..');
@@ -48,6 +71,10 @@ function parseArgs(argv) {
     index++;
   }
   return { map, flags };
+}
+
+function sha256File(file) {
+  return createHash('sha256').update(readFileSync(file)).digest('hex');
 }
 
 function readJson(file) {
@@ -177,7 +204,7 @@ async function runAsync() {
   const installRoot = map['install-root'] || path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Tormie');
   const version = map.version || '0.1.0.0';
   const notes = Number(map.notes || 120);
-  const phases = (map.phases || '1,2,3,4,5a,5b,6,7,8a,8b').split(',').map(item => item.trim()).filter(Boolean);
+  const phases = (map.phases || '1,2,3,4,5a,5b,6,7,8a,8b,9,10,11,12,13,14a,14b,15,16a,16b,17a,17b').split(',').map(item => item.trim()).filter(Boolean);
   const appProject = map['app-project'] || path.join(repo, 'apps', 'windows', 'src', 'Tormie.Windows.App', 'Tormie.Windows.App.csproj');
   const runnerProject = path.join(repo, 'apps', 'windows', 'src', 'Tormie.Windows.EvalRunner', 'Tormie.Windows.EvalRunner.csproj');
   const runnerDll = path.join(repo, 'apps', 'windows', 'src', 'Tormie.Windows.EvalRunner', 'bin', 'Release', 'net8.0-windows', 'Tormie.Windows.EvalRunner.dll');
@@ -226,7 +253,7 @@ async function runAsync() {
     if (installed.status !== 0) throw new Error('install failed; see evidence/install.log');
   }
 
-  const receipt = readJson(path.join(installRoot, 'install-receipt.json'));
+  let receipt = readJson(path.join(installRoot, 'install-receipt.json'));
   record('installed', receipt.executable + ' sha256=' + receipt.executable_sha256);
 
   if (!existsSync(runnerDll)) {
@@ -236,17 +263,46 @@ async function runAsync() {
 
   const head = run('git', ['rev-parse', 'HEAD'], { cwd: repo }).stdout.trim();
   const ledger = path.join(evidence, 'ledger.jsonl');
+
+  // W-S023 — the installed artifact has to be the one the reviewed commit produced, so the
+  // executable is hashed again here and compared with the receipt the installer wrote.
+  const installedHash = sha256File(receipt.executable);
+  const dirty = run('git', ['status', '--porcelain'], { cwd: repo }).stdout.trim();
+  const provenance = {
+    case: 'W-S023',
+    step: 'installed-artifact',
+    executable: receipt.executable,
+    executable_sha256: installedHash,
+    receipt_sha256: receipt.executable_sha256,
+    matches_receipt: installedHash === receipt.executable_sha256,
+    app_commit: head,
+    working_tree_clean: dirty === '',
+    run_id: path.basename(runRoot),
+    configuration: 'win11-x64',
+    recorded_at: new Date().toISOString()
+  };
+  appendFileSync(ledger, JSON.stringify(provenance) + '\n');
+  record('provenance', 'executable sha256 ' + installedHash + (dirty === '' ? '' : ' — the working tree has uncommitted changes'));
+  if (!provenance.matches_receipt) throw new Error('the installed executable does not match its install receipt');
+  if (flags.has('require-clean') && dirty !== '') {
+    throw new Error('the working tree has uncommitted changes, so the installed artifact does not come from ' + head);
+  }
   const runnerEnv = { ...env, TORMIE_EVAL_CONTROL: credentials.control.origin, TORMIE_EVAL_TOKEN: credentials.control.token };
   const builders = {
     '1': phase1, '2': phase2, '3': phase3, '4': phase4, '5a': phase5a, '5b': phase5b, '6': phase6,
     '7': phase7, '8a': phase8a, '8b': phase8b,
+    '9': phase9, '10': phase10, '11': phase11, '12': phase12, '13': phase13,
+    '14a': phase14a, '14b': phase14b,
+    '15': phase15, '16a': phase16a, '16b': phase16b, '17a': phase17a, '17b': phase17b,
   };
   const resetControls = () => run(process.execPath, [
     path.join(repo, 'apps', 'windows', 'eval', 'reset-controls.mjs'),
     credentials.control.origin,
     credentials.control.token,
   ], { cwd: repo, env, timeout: 60000 });
-  const isolatedPhases = new Set(['6']);
+  // The account-isolation phase and the revocation phase each start from their own clean profile,
+  // and from separate ones: the isolation profile stays signed in as the other account.
+  const isolatedPhases = new Map([['6', 'isolation'], ['13', 'revocation']]);
   const results = [];
 
   for (const phase of phases) {
@@ -254,7 +310,7 @@ async function runAsync() {
     if (!build) throw new Error('unknown phase ' + phase);
     // Every phase continues the same profile except the account-isolation phase, which must
     // start from a clean profile so it signs in as a different account.
-    const phaseStateRoot = isolatedPhases.has(phase) ? path.join(stateRoot, 'isolation') : stateRoot;
+    const phaseStateRoot = isolatedPhases.has(phase) ? path.join(stateRoot, isolatedPhases.get(phase)) : stateRoot;
     mkdirSync(phaseStateRoot, { recursive: true });
     const pid = launchFromStartMenu(receipt.shortcut, phaseStateRoot);
     record('phase ' + phase, 'launched from the Start menu entry as pid ' + pid);
@@ -268,7 +324,10 @@ async function runAsync() {
       evidence,
       recordId: fixtureNote.id,
       v1Text: FIXTURE_NOTE_TEXT,
-      replyText
+      replyText,
+      userId: accountA.user_id,
+      tokenA: accountA.access_token,
+      runId: path.basename(runRoot)
     });
     const scenarioPath = path.join(evidence, 'scenario-phase' + phase + '.json');
     writeFileSync(scenarioPath, JSON.stringify({ name: scenario.name, steps: scenario.steps }, null, 2));
@@ -291,10 +350,48 @@ async function runAsync() {
     // next phase must not inherit a held model call, a held request or a cut connection.
     const released = resetControls();
     if (released.status !== 0) record('phase ' + phase, 'controls not fully released: ' + released.stdout.trim() + released.stderr.trim());
+
+    // A phase may ask for the installation to be upgraded in place, so the next launch runs
+    // from a newer version directory while the profile keeps its account and pending work.
+    if (scenario.upgradeAfter) {
+      const nextVersion = map['upgrade-version'] || '0.1.0.1';
+      const nextPayload = path.join(installRoot, 'versions', nextVersion);
+      record('upgrade', 'publishing ' + nextVersion + ' over the installed candidate');
+      const published = run('dotnet', ['publish', appProject, '-c', 'Release', '-r', 'win-x64', '-o', nextPayload], { cwd: repo, env, timeout: 1800000 });
+      writeFileSync(path.join(evidence, 'upgrade-publish.log'), published.stdout + '\n' + published.stderr);
+      if (published.status !== 0) throw new Error('upgrade publish failed; see evidence/upgrade-publish.log');
+      const installed = run('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', installScript, '-PayloadPath', nextPayload, '-InstallRoot', installRoot, '-Version', nextVersion]);
+      writeFileSync(path.join(evidence, 'upgrade-install.log'), installed.stdout + '\n' + installed.stderr);
+      if (installed.status !== 0) throw new Error('upgrade install failed; see evidence/upgrade-install.log');
+
+      const upgraded = readJson(path.join(installRoot, 'install-receipt.json'));
+      appendFileSync(ledger, JSON.stringify({
+        case: 'W-N036',
+        step: 'in-place-upgrade',
+        from_version: receipt.version,
+        to_version: upgraded.version,
+        from_sha256: receipt.executable_sha256,
+        to_sha256: upgraded.executable_sha256,
+        payload_changed: receipt.executable_sha256 !== upgraded.executable_sha256,
+        app_commit: head,
+        run_id: path.basename(runRoot),
+        configuration: 'win11-x64',
+        recorded_at: new Date().toISOString()
+      }) + '\n');
+      record('upgrade', 'installed ' + upgraded.version + ' sha256=' + upgraded.executable_sha256);
+      receipt = upgraded;
+    }
   }
 
   if (!flags.has('skip-web')) {
     record('web', 'independent read-back');
+    // Only the phases that ran may be expected on the independent read-back.
+    const expectedTexts = [OFFLINE_TEXT, DROP_TEXT, KILL_TEXT];
+    if (phases.includes('11')) expectedTexts.push(QUICK_TEXT);
+    if (phases.includes('14a') && phases.includes('14b')) expectedTexts.push(REPEAT_A, REPEAT_B);
+    if (phases.includes('15')) expectedTexts.push(CONVERGE_TEXTS[0], CONVERGE_TEXTS[9]);
+    if (phases.includes('17a') && phases.includes('17b')) expectedTexts.push(UPGRADE_TEXT);
+    const absentArgs = phases.includes('12') ? ['--expect-absent', DELETE_TEXT] : [];
     const observed = run(process.execPath, [
       path.join(repo, 'apps', 'windows', 'eval', 'web-observer.mjs'),
       '--origin', accountA.origin,
@@ -303,10 +400,11 @@ async function runAsync() {
       '--out', path.join(evidence, 'web-observer.json'),
       '--query', OFFLINE_TEXT,
       '--expect-text', OFFLINE_TEXT,
-      '--expect-texts', [OFFLINE_TEXT, DROP_TEXT, KILL_TEXT].join('||'),
+      '--expect-texts', expectedTexts.join('||'),
       '--expect-reply', replyText,
       '--expect-source', fixtureNote.id + ':1',
-      '--deny-record', canary.id
+      '--deny-record', canary.id,
+      ...absentArgs
     ], { cwd: repo, env, timeout: 600000 });
     writeFileSync(path.join(evidence, 'web-observer.log'), observed.stdout + '\n' + observed.stderr);
     results.push({ phase: 'web', exit: observed.status });

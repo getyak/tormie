@@ -37,6 +37,14 @@ public sealed partial class MainWindow : Window
 
         Nav.SelectedItem = NotesItem;
         ShowPage("notes");
+
+        // A floating capture window belongs to this workspace, so it closes with it.
+        Closed += (_, _) =>
+        {
+            var capture = _quickCapture;
+            _quickCapture = null;
+            capture?.Close();
+        };
     }
 
     private void ApplyWindowPlacement()
@@ -209,11 +217,6 @@ public sealed partial class MainWindow : Window
                     await target.OpenSourceAsync(request.RecordId, request.Version);
                 }
             };
-        }
-
-        if (page is SettingsPage settings)
-        {
-            settings.SignedOut += (_, _) => Close();
         }
 
         _pages[key] = page;

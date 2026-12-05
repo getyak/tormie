@@ -138,6 +138,19 @@ try {
     );
   }
 
+  if (args['expect-absent']) {
+    // An original the Windows client deleted must not come back through an independent read.
+    const needles = String(args['expect-absent']).split('||').map(item => item.trim()).filter(Boolean);
+    const all = await apiGet('/records?limit=200');
+    const list = all.body?.records || [];
+    const present = needles.filter(needle => list.some(record => typeof record.text === 'string' && record.text.includes(needle)));
+    record(
+      'every deleted original is absent',
+      present.length === 0,
+      present.length === 0 ? needles.length + ' absent' : 'still present: ' + present.join(' ; ')
+    );
+  }
+
   if (args['expect-reply'] || args['expect-source']) {
     // The Windows client may have started its own conversation, so every conversation of the
     // account is read back through the browser session rather than one assumed identifier.

@@ -81,9 +81,11 @@
                   Tag="{Binding}"
                   SelectionChanged="OnStatusChanged"
                   AutomationProperties.AutomationId="Tormie.Spaces.Status">
-                <ComboBoxItem Content="open" />
-                <ComboBoxItem Content="done" />
-                <ComboBoxItem Content="dropped" />
+                <!-- The service stores exactly these states; any other value is rejected. -->
+                <ComboBoxItem Content="open" AutomationProperties.AutomationId="Tormie.Spaces.StatusOption" />
+                <ComboBoxItem Content="working" AutomationProperties.AutomationId="Tormie.Spaces.StatusOption" />
+                <ComboBoxItem Content="verify" AutomationProperties.AutomationId="Tormie.Spaces.StatusOption" />
+                <ComboBoxItem Content="done" AutomationProperties.AutomationId="Tormie.Spaces.StatusOption" />
               </ComboBox>
               <Button
                   Grid.Column="2"
@@ -122,7 +124,7 @@
               Text="{Binding StatusText}"
               Style="{StaticResource TormieMetaText}"
               VerticalAlignment="Center"
-              AutomationProperties.AutomationId="Tormie.Spaces.Status" />
+              AutomationProperties.AutomationId="Tormie.Spaces.PageStatus" />
         </StackPanel>
       </StackPanel>
     </Grid>

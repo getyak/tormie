@@ -33,27 +33,29 @@ Add-Type -AssemblyName UIAutomationTypes
 
 $root = [System.Windows.Automation.AutomationElement]::RootElement
 
-function Get-AppWindow {
-  param([int]$ProcessId, [int]$TimeoutMs = 60000)
-  $deadline = (Get-Date).AddMilliseconds($TimeoutMs)
-  while ((Get-Date) -lt $deadline) {
-    $condition = New-Object System.Windows.Automation.PropertyCondition(
-      [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $ProcessId)
-    $window = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
-    if ($null -ne $window) { return $window }
-    Start-Sleep -Milliseconds 25
-  }
-  throw "The application window for process $ProcessId never appeared."
+# Signing in replaces the sign-in window with the workspace window, so every lookup searches
+# every top-level window of the process instead of holding one element across the switch.
+function Get-ProcessWindows {
+  param([int]$ProcessId)
+  $condition = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $ProcessId)
+  return $root.FindAll([System.Windows.Automation.TreeScope]::Children, $condition)
 }
 
 function Find-Id {
-  param($Window, [string]$AutomationId, [int]$TimeoutMs = 30000)
+  param([int]$ProcessId, [string]$AutomationId, [int]$TimeoutMs = 30000)
   $deadline = (Get-Date).AddMilliseconds($TimeoutMs)
+  $condition = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $AutomationId)
   while ((Get-Date) -lt $deadline) {
-    $condition = New-Object System.Windows.Automation.PropertyCondition(
-      [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $AutomationId)
-    $element = $Window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
-    if ($null -ne $element) { return $element }
+    foreach ($window in Get-ProcessWindows -ProcessId $ProcessId) {
+      try {
+        $element = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+        if ($null -ne $element) { return $element }
+      } catch [System.Windows.Automation.ElementNotAvailableException] {
+        # The window went away while it was being searched.
+      }
+    }
     Start-Sleep -Milliseconds 50
   }
   throw "The element $AutomationId never appeared."
@@ -70,11 +72,22 @@ function Set-Value {
 
 function Invoke-Element {
   param($Element)
+  # A navigation item is selectable rather than invokable, so the same fallbacks the evaluation
+  # runner uses are applied here: invoke, then select, then expand.
   $pattern = $null
-  if (-not $Element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
-    throw 'The element has no invoke pattern.'
+  if ($Element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+    $pattern.Invoke()
+    return
   }
-  $pattern.Invoke()
+  if ($Element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+    $pattern.Select()
+    return
+  }
+  if ($Element.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) {
+    $pattern.Expand()
+    return
+  }
+  throw 'The element has no invokable pattern.'
 }
 
 function Read-Name {
@@ -95,18 +108,15 @@ if ($StateRoot) { $env:TORMIE_WINDOWS_STATE_ROOT = $StateRoot }
 
 $process = Start-Process -FilePath $Shortcut -PassThru
 try {
-  $window = Get-AppWindow -ProcessId $process.Id
+  Set-Value -Element (Find-Id -ProcessId $process.Id -AutomationId 'Tormie.SignIn.Origin' -TimeoutMs 60000) -Text $Origin
+  Set-Value -Element (Find-Id -ProcessId $process.Id -AutomationId 'Tormie.SignIn.Email') -Text $Email
+  Set-Value -Element (Find-Id -ProcessId $process.Id -AutomationId 'Tormie.SignIn.Password') -Text $Password
+  Invoke-Element -Element (Find-Id -ProcessId $process.Id -AutomationId 'Tormie.SignIn.Submit')
 
-  $originField = Find-Id -Window $window -AutomationId 'Tormie.SignIn.Origin'
-  Set-Value -Element $originField -Text $Origin
-  Set-Value -Element (Find-Id -Window $window -AutomationId 'Tormie.SignIn.Email') -Text $Email
-  Set-Value -Element (Find-Id -Window $window -AutomationId 'Tormie.SignIn.Password') -Text $Password
-  Invoke-Element -Element (Find-Id -Window $window -AutomationId 'Tormie.SignIn.Submit')
-
-  Start-Sleep -Milliseconds 4000
-  $window = Get-AppWindow -ProcessId $process.Id
-  Invoke-Element -Element (Find-Id -Window $window -AutomationId 'Tormie.Nav.Notes')
-  $null = Find-Id -Window $window -AutomationId 'Tormie.Notes.List'
+  # The workspace replaces the sign-in window, so the navigation is awaited rather than slept on.
+  $null = Find-Id -ProcessId $process.Id -AutomationId 'Tormie.Nav' -TimeoutMs 60000
+  Invoke-Element -Element (Find-Id -ProcessId $process.Id -AutomationId 'Tormie.Nav.Notes')
+  $null = Find-Id -ProcessId $process.Id -AutomationId 'Tormie.Notes.List'
 
   if ($ControlOrigin) {
     $headers = @{ 'X-Fixture-Token' = $ControlToken }
@@ -118,19 +128,19 @@ try {
   $badge = New-Object System.Collections.Generic.List[double]
 
   for ($index = 0; $index -lt $Iterations; $index++) {
-    Invoke-Element -Element (Find-Id -Window $window -AutomationId 'Tormie.Notes.New')
+    Invoke-Element -Element (Find-Id -ProcessId $process.Id -AutomationId 'Tormie.Notes.New')
     Start-Sleep -Milliseconds 400
 
-    $editor = Find-Id -Window $window -AutomationId 'Tormie.Notes.Editor'
+    $editor = Find-Id -ProcessId $process.Id -AutomationId 'Tormie.Notes.Editor'
     Set-Value -Element $editor -Text ("离线落盘测量 sample {0} {1}" -f ($index + 1), [DateTime]::UtcNow.Ticks)
     Start-Sleep -Milliseconds 250
 
-    $pending = Find-Id -Window $window -AutomationId 'Tormie.Status.PendingCount'
-    $saveState = Find-Id -Window $window -AutomationId 'Tormie.Notes.SaveState'
+    $pending = Find-Id -ProcessId $process.Id -AutomationId 'Tormie.Status.PendingCount'
+    $saveState = Find-Id -ProcessId $process.Id -AutomationId 'Tormie.Notes.SaveState'
     $before = Read-Name -Element $pending
 
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    Invoke-Element -Element (Find-Id -Window $window -AutomationId 'Tormie.Notes.Save')
+    Invoke-Element -Element (Find-Id -ProcessId $process.Id -AutomationId 'Tormie.Notes.Save')
 
     $durableAt = $null
     $badgeAt = $null

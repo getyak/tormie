@@ -1,3 +1,4 @@
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Tormie.Windows.App.Composition;
 using Tormie.Windows.App.Infrastructure;
@@ -9,6 +10,9 @@ namespace Tormie.Windows.App;
 public partial class App : Application
 {
     private Window? _window;
+    private IWorkspaceController? _controller;
+    private DispatcherQueue? _dispatcher;
+    private bool _showingSignIn;
 
     public App()
     {
@@ -17,6 +21,7 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        _dispatcher = DispatcherQueue.GetForCurrentThread();
         _ = StartAsync();
     }
 
@@ -36,6 +41,16 @@ public partial class App : Application
             }
 
             AppServices.SetController(controller);
+            _controller = controller;
+
+            // A revoked session has to retire the visible workspace rather than leave it on
+            // screen with credentials that no longer work, so the application watches the
+            // account state for the whole run.
+            controller.StateChanged += (_, state) =>
+            {
+                if (state.SignedIn || _showingSignIn) return;
+                _dispatcher?.TryEnqueue(ReturnToSignIn);
+            };
 
             try
             {
@@ -48,28 +63,51 @@ public partial class App : Application
 
             if (!controller.State.SignedIn)
             {
-                var signIn = new SignInWindow(controller);
-                signIn.Completed += (_, _) =>
-                {
-                    // The main window opens before the sign-in window closes so the app never
-                    // runs without a window.
-                    _window = new MainWindow(controller);
-                    _window.Activate();
-                    signIn.Close();
-                };
-
-                signIn.Activate();
+                ShowSignIn(controller);
                 return;
             }
 
-            _window = new MainWindow(controller);
-            _window.Activate();
+            ShowWorkspace(controller);
         }
         catch (Exception ex)
         {
             StartupLog.Write("startup failed: " + ex);
             ShowFatal(ex.Message);
         }
+    }
+
+    private void ShowSignIn(IWorkspaceController controller)
+    {
+        _showingSignIn = true;
+        var signIn = new SignInWindow(controller);
+        signIn.Completed += (_, _) =>
+        {
+            _showingSignIn = false;
+            // The main window opens before the sign-in window closes so the app never runs
+            // without a window.
+            ShowWorkspace(controller);
+            signIn.Close();
+        };
+
+        _window = signIn;
+        signIn.Activate();
+    }
+
+    private void ShowWorkspace(IWorkspaceController controller)
+    {
+        var workspace = new MainWindow(controller);
+        _window = workspace;
+        workspace.Activate();
+    }
+
+    private void ReturnToSignIn()
+    {
+        // Only an open workspace is retired; startup and sign-in publish the same signed-out
+        // state before any workspace exists.
+        if (_showingSignIn || _controller is null || _window is not MainWindow workspace) return;
+
+        ShowSignIn(_controller);
+        workspace.Close();
     }
 
     private static void ShowFatal(string message)

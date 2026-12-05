@@ -190,8 +190,11 @@ public sealed class SpacesViewModel : ObservableObject
     /// <summary>Set by the page when a space item is chosen.</summary>
     public SpaceItem? SelectedItem { get; set; }
 
-    /// <summary>The status the page asks the service to store.</summary>
-    public string SelectedStatus { get; set; } = "done";
+    /// <summary>
+    /// The status the page asks the service to store. It starts at the state the status list
+    /// shows, so saving without touching the list stores what the person can see.
+    /// </summary>
+    public string SelectedStatus { get; set; } = "open";
 
     private void OnStateChanged(object? sender, WorkspaceState state) => _dispatcher.TryEnqueue(() => OnPropertyChanged(nameof(IsAvailable)));
 }

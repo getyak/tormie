@@ -11,19 +11,19 @@ import { MESSAGE_ONLY_REPLY } from '../fixture-content.mjs';
 export const OFFLINE_TEXT = '离线保存的原始记录 offline original captured while disconnected.';
 export const SEARCH_NEEDLE = '中文笔记';
 
-function shot(evidence, name) {
+export function shot(evidence, name) {
   return { op: 'screenshot', path: evidence + '/' + name + '.png' };
 }
 
-function note(automationId, name, extra = {}) {
+export function note(automationId, name, extra = {}) {
   return { op: 'readText', automationId, name, ...extra };
 }
 
-function check(kind, left, right, extra = {}) {
+export function check(kind, left, right, extra = {}) {
   return { op: 'assert', kind, left, right, ...extra };
 }
 
-function row(fields) {
+export function row(fields) {
   return { op: 'ledger', ...fields };
 }
 
