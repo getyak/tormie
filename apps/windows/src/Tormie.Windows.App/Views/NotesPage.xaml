@@ -51,6 +51,8 @@
           <ToggleSwitch
               x:Name="SortToggle"
               IsOn="True"
+              OnContent="Newest"
+              OffContent="Oldest"
               Toggled="OnSortToggled"
               AutomationProperties.AutomationId="Tormie.Notes.SortToggle"
               AutomationProperties.Name="Sort newest first" />
@@ -58,8 +60,7 @@
               Text="{Binding SortText}"
               Style="{StaticResource TormieMetaText}"
               VerticalAlignment="Center"
-              AutomationProperties.AutomationId="Tormie.Notes.SortText"
-              AutomationProperties.Name="Sort order" />
+              AutomationProperties.AutomationId="Tormie.Notes.SortText" />
         </StackPanel>
       </StackPanel>
 
@@ -67,6 +68,8 @@
           x:Name="NotesList"
           Grid.Row="2"
           Background="Transparent"
+          ItemsSource="{Binding Notes}"
+          SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
           SelectionMode="Single"
           ItemContainerStyle="{StaticResource TormieListItem}"
           AutomationProperties.AutomationId="Tormie.Notes.List"
@@ -102,8 +105,7 @@
             Text="{Binding TotalText}"
             Style="{StaticResource TormieMetaText}"
             Margin="0,6,0,0"
-            AutomationProperties.AutomationId="Tormie.Notes.Total"
-            AutomationProperties.Name="Note count" />
+            AutomationProperties.AutomationId="Tormie.Notes.Total" />
       </StackPanel>
 
       <TextBlock
@@ -111,8 +113,7 @@
           Text="{Binding StatusText}"
           Style="{StaticResource TormieMetaText}"
           Margin="16,0,16,12"
-          AutomationProperties.AutomationId="Tormie.Notes.ListStatus"
-          AutomationProperties.Name="Notes status" />
+          AutomationProperties.AutomationId="Tormie.Notes.ListStatus" />
     </Grid>
 
     <!-- Note detail -->
@@ -144,8 +145,7 @@
               Text="{Binding DetailTitle}"
               Style="{StaticResource TormieSectionText}"
               TextTrimming="CharacterEllipsis"
-              AutomationProperties.AutomationId="Tormie.Notes.DetailTitle"
-              AutomationProperties.Name="Open note" />
+              AutomationProperties.AutomationId="Tormie.Notes.DetailTitle" />
           <StackPanel Orientation="Horizontal" Spacing="8">
             <Border
                 x:Name="SaveStateBadge"
@@ -158,16 +158,14 @@
                   Text="{Binding SaveStateText}"
                   FontSize="12"
                   Foreground="{ThemeResource TormieActionBrush}"
-                  AutomationProperties.AutomationId="Tormie.Notes.SaveState"
-                  AutomationProperties.Name="Save state" />
+                  AutomationProperties.AutomationId="Tormie.Notes.SaveState" />
             </Border>
             <TextBlock
                 Text="{Binding StatusText}"
                 Style="{StaticResource TormieMetaText}"
                 VerticalAlignment="Center"
                 TextTrimming="CharacterEllipsis"
-                AutomationProperties.AutomationId="Tormie.Notes.Status"
-                AutomationProperties.Name="Note status" />
+                AutomationProperties.AutomationId="Tormie.Notes.Status" />
           </StackPanel>
         </StackPanel>
 
@@ -260,6 +258,7 @@
             <ListView
                 x:Name="AttachmentList"
                 Background="Transparent"
+                ItemsSource="{Binding Attachments}"
                 SelectionMode="Single"
                 ItemContainerStyle="{StaticResource TormieListItem}"
                 AutomationProperties.AutomationId="Tormie.Notes.Attachments"
@@ -312,6 +311,7 @@
             <ListView
                 x:Name="VersionList"
                 Background="Transparent"
+                ItemsSource="{Binding Versions}"
                 SelectionMode="Single"
                 ItemContainerStyle="{StaticResource TormieListItem}"
                 SelectionChanged="OnVersionSelectionChanged"
@@ -325,7 +325,12 @@
                       <ColumnDefinition Width="Auto" />
                       <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="Version" Style="{StaticResource TormieBodyText}" VerticalAlignment="Center" />
+                    <TextBlock
+                        Grid.Column="0"
+                        Text="{Binding}"
+                        Style="{StaticResource TormieBodyText}"
+                        VerticalAlignment="Center"
+                        AutomationProperties.AutomationId="Tormie.Notes.HistoryVersion" />
                     <Button
                         Grid.Column="1"
                         Content="Open"
@@ -359,7 +364,8 @@
                     x:Name="SnapshotTitleText"
                     Text="{Binding SnapshotTitle}"
                     Style="{StaticResource TormieSectionText}"
-                    VerticalAlignment="Center" />
+                    VerticalAlignment="Center"
+                    AutomationProperties.AutomationId="Tormie.Notes.SnapshotTitle" />
                 <Button
                     Content="Close"
                     Style="{StaticResource TormieQuietButton}"
@@ -373,8 +379,7 @@
                   IsTextSelectionEnabled="True"
                   TextWrapping="Wrap"
                   Style="{StaticResource TormieBodyText}"
-                  AutomationProperties.AutomationId="Tormie.Notes.SnapshotText"
-                  AutomationProperties.Name="Version text" />
+                  AutomationProperties.AutomationId="Tormie.Notes.SnapshotText" />
             </StackPanel>
           </Border>
 
@@ -383,6 +388,7 @@
             <ListView
                 x:Name="RelatedList"
                 Background="Transparent"
+                ItemsSource="{Binding RelatedNotes}"
                 SelectionMode="None"
                 ItemContainerStyle="{StaticResource TormieListItem}"
                 AutomationProperties.AutomationId="Tormie.Notes.Related"

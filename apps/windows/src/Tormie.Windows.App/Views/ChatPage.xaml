@@ -33,6 +33,7 @@
           x:Name="ConversationList"
           Grid.Row="1"
           Background="Transparent"
+          ItemsSource="{Binding Conversations}"
           SelectionMode="Single"
           ItemContainerStyle="{StaticResource TormieListItem}"
           SelectionChanged="OnConversationSelectionChanged"
@@ -53,8 +54,7 @@
           Text="{Binding StatusText}"
           Style="{StaticResource TormieMetaText}"
           Margin="16,8,16,12"
-          AutomationProperties.AutomationId="Tormie.Chat.Status"
-          AutomationProperties.Name="Chat status" />
+          AutomationProperties.AutomationId="Tormie.Chat.Status" />
     </Grid>
 
     <!-- Conversation thread -->
@@ -86,8 +86,7 @@
           <TextBlock
               Text="{Binding SelectedConversation.Title}"
               Style="{StaticResource TormieSectionText}"
-              AutomationProperties.AutomationId="Tormie.Chat.Title"
-              AutomationProperties.Name="Conversation" />
+              AutomationProperties.AutomationId="Tormie.Chat.Title" />
           <StackPanel Orientation="Horizontal" Spacing="8">
             <Border
                 x:Name="RunBadge"
@@ -99,8 +98,7 @@
                   Text="{Binding RunStateText}"
                   FontSize="12"
                   Foreground="{ThemeResource TormieActionBrush}"
-                  AutomationProperties.AutomationId="Tormie.Chat.RunState"
-                  AutomationProperties.Name="Run state" />
+                  AutomationProperties.AutomationId="Tormie.Chat.RunState" />
             </Border>
             <Button
                 x:Name="CancelRunButton"
@@ -117,6 +115,7 @@
           x:Name="MessageList"
           Grid.Row="1"
           Background="Transparent"
+          ItemsSource="{Binding Messages}"
           SelectionMode="None"
           ItemContainerStyle="{StaticResource TormieListItem}"
           AutomationProperties.AutomationId="Tormie.Chat.Messages"
@@ -154,7 +153,11 @@
                     <DataTemplate>
                       <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
                         <Border CornerRadius="4" Background="{ThemeResource TormieSourceHighlightBrush}" Padding="8,2">
-                          <TextBlock Text="{Binding Label}" FontSize="12" Foreground="{ThemeResource TormieTextBrush}" />
+                          <TextBlock
+                              Text="{Binding Label}"
+                              FontSize="12"
+                              Foreground="{ThemeResource TormieTextBrush}"
+                              AutomationProperties.AutomationId="Tormie.Chat.SourceLabel" />
                         </Border>
                         <Button
                             Content="Open source"
@@ -190,9 +193,13 @@
                       Background="{ThemeResource TormieSourceHighlightBrush}"
                       Padding="8,3"
                       Margin="0,0,6,0"
-                      HorizontalAlignment="Left">
+                      HorizontalAlignment="Left"
+                      AutomationProperties.AutomationId="Tormie.Chat.ReferenceChip">
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                      <TextBlock FontSize="12" Foreground="{ThemeResource TormieTextBrush}">
+                      <TextBlock
+                          FontSize="12"
+                          Foreground="{ThemeResource TormieTextBrush}"
+                          AutomationProperties.AutomationId="Tormie.Chat.ReferenceChipText">
                         <Run Text="{Binding RecordId}" />
                         <Run Text=" v" />
                         <Run Text="{Binding Version}" />
@@ -244,8 +251,7 @@
                 Text="References are sent only when you press Send."
                 Style="{StaticResource TormieMetaText}"
                 VerticalAlignment="Center"
-                AutomationProperties.AutomationId="Tormie.Chat.ReferenceHint"
-                AutomationProperties.Name="Reference hint" />
+                AutomationProperties.AutomationId="Tormie.Chat.ReferenceHint" />
           </StackPanel>
         </StackPanel>
       </Border>

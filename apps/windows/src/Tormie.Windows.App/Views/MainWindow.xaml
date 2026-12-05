@@ -73,14 +73,12 @@
               Text="{Binding AccountEmail}"
               Style="{StaticResource TormieBodyText}"
               TextTrimming="CharacterEllipsis"
-              AutomationProperties.AutomationId="Tormie.Status.Account"
-              AutomationProperties.Name="Signed-in account" />
+              AutomationProperties.AutomationId="Tormie.Status.Account" />
           <TextBlock
               Text="{Binding Origin}"
               Style="{StaticResource TormieMetaText}"
               TextTrimming="CharacterEllipsis"
-              AutomationProperties.AutomationId="Tormie.Status.Origin"
-              AutomationProperties.Name="Service origin" />
+              AutomationProperties.AutomationId="Tormie.Status.Origin" />
         </StackPanel>
       </NavigationView.PaneFooter>
 
@@ -106,16 +104,14 @@
             Text="{Binding ConnectionText}"
             Style="{StaticResource TormieMetaText}"
             VerticalAlignment="Center"
-            AutomationProperties.AutomationId="Tormie.Status.Connection"
-            AutomationProperties.Name="Connection state" />
+            AutomationProperties.AutomationId="Tormie.Status.Connection" />
 
         <TextBlock
             Grid.Column="1"
             Text="{Binding PendingText}"
             Style="{StaticResource TormieMetaText}"
             VerticalAlignment="Center"
-            AutomationProperties.AutomationId="Tormie.Status.PendingCount"
-            AutomationProperties.Name="Pending operation count" />
+            AutomationProperties.AutomationId="Tormie.Status.PendingCount" />
 
         <TextBlock
             Grid.Column="2"
@@ -123,8 +119,7 @@
             Style="{StaticResource TormieMetaText}"
             VerticalAlignment="Center"
             HorizontalAlignment="Right"
-            AutomationProperties.AutomationId="Tormie.Status.LastSync"
-            AutomationProperties.Name="Last sync time" />
+            AutomationProperties.AutomationId="Tormie.Status.LastSync" />
 
         <Button
             Grid.Column="3"

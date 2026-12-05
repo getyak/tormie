@@ -18,8 +18,7 @@
             <TextBlock
                 Text="{Binding AccountEmail}"
                 Style="{StaticResource TormieBodyText}"
-                AutomationProperties.AutomationId="Tormie.Settings.Email"
-                AutomationProperties.Name="Account email" />
+                AutomationProperties.AutomationId="Tormie.Settings.Email" />
           </StackPanel>
           <StackPanel Orientation="Horizontal" Spacing="10">
             <TextBlock Text="Verified UUID" Style="{StaticResource TormieMetaText}" VerticalAlignment="Center" Width="120" />
@@ -27,24 +26,21 @@
                 Text="{Binding AccountId}"
                 Style="{StaticResource TormieBodyText}"
                 FontFamily="Consolas"
-                AutomationProperties.AutomationId="Tormie.Settings.UserId"
-                AutomationProperties.Name="Verified account identifier" />
+                AutomationProperties.AutomationId="Tormie.Settings.UserId" />
           </StackPanel>
           <StackPanel Orientation="Horizontal" Spacing="10">
             <TextBlock Text="Service origin" Style="{StaticResource TormieMetaText}" VerticalAlignment="Center" Width="120" />
             <TextBlock
                 Text="{Binding Origin}"
                 Style="{StaticResource TormieBodyText}"
-                AutomationProperties.AutomationId="Tormie.Settings.Origin"
-                AutomationProperties.Name="Service origin" />
+                AutomationProperties.AutomationId="Tormie.Settings.Origin" />
           </StackPanel>
           <StackPanel Orientation="Horizontal" Spacing="10">
             <TextBlock Text="Capabilities" Style="{StaticResource TormieMetaText}" VerticalAlignment="Top" Width="120" />
             <TextBlock
                 Text="{Binding CapabilitiesText}"
                 Style="{StaticResource TormieBodyText}"
-                AutomationProperties.AutomationId="Tormie.Settings.Capabilities"
-                AutomationProperties.Name="Advertised capabilities" />
+                AutomationProperties.AutomationId="Tormie.Settings.Capabilities" />
           </StackPanel>
         </StackPanel>
       </Border>
@@ -64,6 +60,7 @@
           <ListView
               x:Name="DeviceList"
               Background="Transparent"
+              ItemsSource="{Binding Devices}"
               SelectionMode="Single"
               ItemContainerStyle="{StaticResource TormieListItem}"
               SelectionChanged="OnDeviceSelectionChanged"
@@ -110,8 +107,7 @@
                 Text="{Binding OutboxSummary}"
                 Style="{StaticResource TormieMetaText}"
                 VerticalAlignment="Center"
-                AutomationProperties.AutomationId="Tormie.Settings.OutboxSummary"
-                AutomationProperties.Name="Outbox summary" />
+                AutomationProperties.AutomationId="Tormie.Settings.OutboxSummary" />
             <Button
                 Content="Sync now"
                 Style="{StaticResource TormieQuietButton}"
@@ -123,6 +119,7 @@
           <ListView
               x:Name="OutboxList"
               Background="Transparent"
+              ItemsSource="{Binding Outbox}"
               SelectionMode="Single"
               ItemContainerStyle="{StaticResource TormieListItem}"
               SelectionChanged="OnOutboxSelectionChanged"
@@ -182,8 +179,7 @@
             Text="{Binding StatusText}"
             Style="{StaticResource TormieMetaText}"
             VerticalAlignment="Center"
-            AutomationProperties.AutomationId="Tormie.Settings.Status"
-            AutomationProperties.Name="Settings status" />
+            AutomationProperties.AutomationId="Tormie.Settings.Status" />
       </StackPanel>
     </StackPanel>
   </ScrollViewer>

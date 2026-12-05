@@ -127,9 +127,6 @@ public sealed class NotesViewModel : ObservableObject
     /// <summary>Raised when the note pane asks the shell to show Chat.</summary>
     public event EventHandler? RequestNavigateToChat;
 
-    /// <summary>Raised when a related note should be opened.</summary>
-    public event EventHandler<string>? RequestOpenNote;
-
     public string SearchText
     {
         get => _searchText;
@@ -270,6 +267,11 @@ public sealed class NotesViewModel : ObservableObject
         {
             if (SetProperty(ref _snapshotText, value))
             {
+                if (value is null)
+                {
+                    _snapshotVersion = null;
+                }
+
                 OnPropertyChanged(nameof(HasSnapshot));
                 OnPropertyChanged(nameof(SnapshotTitle));
             }
@@ -416,6 +418,7 @@ public sealed class NotesViewModel : ObservableObject
         await SaveDraftForOpenAsync();
 
         _selectedRecordId = note.Id;
+        SnapshotText = null;
         EditorText = note.Text;
         TagsText = string.Join(", ", note.Tags);
         Attachments.Clear();
@@ -711,18 +714,25 @@ public sealed class NotesViewModel : ObservableObject
     /// <summary>Raised when the user should choose a destination file for the note export.</summary>
     public Func<NoteRecord, string?>? ExportRequested;
 
-    private async Task StageReferenceAsync()
+    private Task StageReferenceAsync()
     {
         var note = SelectedNote;
         if (note is null)
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        var quote = Preview(EditorText.Length > 0 ? EditorText : note.Text, 80);
-        _controller.StageReference(new MessageSource(note.Id, note.Version, quote, "original_text"));
-        StatusText = "Reference staged for Chat. Nothing was sent.";
+        // A reference names the exact version the reader is looking at. When a version
+        // snapshot is open, that snapshot is cited rather than the current version.
+        var version = _snapshotVersion ?? note.Version;
+        var sourceText = _snapshotVersion is not null
+            ? SnapshotText ?? string.Empty
+            : EditorText.Length > 0 ? EditorText : note.Text;
+        var quote = Preview(sourceText, 80);
+        _controller.StageReference(new MessageSource(note.Id, version, quote, "original_text"));
+        StatusText = "Reference staged for Chat at version " + version + ". Nothing was sent.";
         RequestNavigateToChat?.Invoke(this, EventArgs.Empty);
+        return Task.CompletedTask;
     }
 
     private async Task ToggleHistoryAsync()
@@ -891,11 +901,12 @@ public sealed class NotesViewModel : ObservableObject
     }
 
     /// <summary>Stages an asset that the page picked with the Windows file picker.</summary>
-    public async Task AddAttachmentAsync(StagedAsset staged)
+    public Task AddAttachmentAsync(StagedAsset staged)
     {
         _stagedAssets.Add(staged);
         Attachments.Add(new AttachmentItem(staged.LocalId, staged.FileName, staged.MimeType, staged.SizeBytes, staged.LocalPath));
         StatusText = staged.FileName + " is attached to this note. Save to keep it.";
+        return Task.CompletedTask;
     }
 
     private void OnStateChanged(object? sender, WorkspaceState state) => _dispatcher.TryEnqueue(async () => await RefreshStageAsync());
