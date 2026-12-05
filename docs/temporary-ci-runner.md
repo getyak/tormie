@@ -1,6 +1,6 @@
-# Temporary CI on the shared Mac
+# Historical temporary CI on the shared Mac
 
-The ordinary service/Web and native workflows still select GitHub-hosted workers. A repository administrator can temporarily route a single reviewed, same-repository private PR to dedicated one-job runners when hosted execution is unavailable. This executes real GitHub Actions jobs; no check result is written manually. A macOS service/Web result is macOS evidence, not an Ubuntu result.
+Current repository workflows run on standard GitHub-hosted workers. This page records how the former private-repository fallback operated. Its route variables are no longer consumed by current workflows.
 
 ## Service and Web operator
 

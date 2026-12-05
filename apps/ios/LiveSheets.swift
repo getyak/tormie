@@ -765,11 +765,13 @@ struct LiveSourceSheet: View {
   let source: SourceReference
   var referencedAssets: [ServiceAsset] = []
   var presentedFromChat = false
+  var noteEditEpoch: UUID? = nil
   @Environment(\.dismiss) private var dismiss
   @State private var original: ServiceRecord?
   @State private var citedVersion: RecordVersion?
   @State private var originalOwner: WorkspaceIdentity?
   @State private var error: String?
+  @State private var draftError: String?
   @State private var loading = true
   @State private var showCurrent = false
   private var currentOriginal: ServiceRecord? {
@@ -791,6 +793,17 @@ struct LiveSourceSheet: View {
           Text("Referenced record · version \(source.version)").font(.headline)
           if !exactText.isEmpty {
             Text(exactText).font(.body).lineSpacing(5).textSelection(.enabled)
+          }
+          if let epoch = noteEditEpoch, epoch == store.connectionOwnerEpoch,
+            store.noteEditDraftAvailable, let original = currentOriginal, original.version == source.version,
+            source.coordinate == nil || source.coordinate == "original_text", let target = original.noteEditSource {
+            Button("Draft note update", systemImage: "square.and.pencil") {
+              do {
+                try store.draftNoteEdit(from: target, epoch: epoch)
+                dismiss()
+              } catch { draftError = error.localizedDescription }
+            }.buttonStyle(.bordered).controlSize(.large).accessibilityIdentifier("source-draft-note-update")
+            if let draftError { Text(draftError).font(.footnote).foregroundStyle(.secondary) }
           }
           ForEach(exactAssets) { asset in
             LiveAssetView(client: store.client, asset: asset, identity: store.identity)
@@ -858,6 +871,113 @@ struct LiveSourceSheet: View {
     }
   }
 }
+struct NoteEditReviewPresentation: Identifiable {
+  let message: ServiceMessage
+  let epoch: UUID
+  var id: String { message.id }
+}
+
+struct LiveNoteEditReview: View {
+  @Bindable var store: WorkspaceStore
+  let presentation: NoteEditReviewPresentation
+  @Environment(\.dismiss) private var dismiss
+  @State private var proposal: NoteEditProposal?
+  @State private var savedVersion: Int?
+  @State private var error: String?
+  @State private var loading = true
+  @State private var saving = false
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 20) {
+          if store.connectionOwnerEpoch == presentation.epoch {
+            if let version = savedVersion ?? proposal?.appliedVersion {
+              Label("Saved as note version \(version).", systemImage: "checkmark.circle")
+                .accessibilityIdentifier("note-update-saved")
+            } else if let proposal {
+              comparison("Current original · version \(proposal.currentVersion)", words: proposal.currentText)
+              comparison("Suggested wording", words: proposal.text)
+              reviewActions(proposal)
+            } else if loading {
+              ProgressView().accessibilityLabel("Loading note update")
+            } else {
+              WorkspaceStateView(kind: .error, title: "Couldn’t load the note update", message: error,
+                compact: true, actionTitle: "Try again", action: { Task { await load() } })
+            }
+            if proposal != nil, let error { Text(error).font(.footnote).foregroundStyle(.red) }
+          }
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
+      }.navigationTitle("Review note update").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.disabled(saving) }
+        }
+    }.task { await load() }
+      .onChange(of: store.connectionOwnerEpoch) { _, epoch in
+        if epoch != presentation.epoch { dismiss() }
+      }
+      .interactiveDismissDisabled(saving)
+  }
+
+  private func comparison(_ title: String, words: String) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(title).font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
+      Text(words.isEmpty ? "No written text" : words).textSelection(.enabled)
+    }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
+      .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+  }
+
+  @ViewBuilder private func reviewActions(_ proposal: NoteEditProposal) -> some View {
+    if proposal.currentVersion != proposal.baseVersion {
+      Text("This suggestion was drafted for version \(proposal.baseVersion). Request an update for the current version.")
+        .font(.footnote).foregroundStyle(.secondary)
+      if store.noteEditDraftAvailable, !proposal.currentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        Button("Draft update for current version") {
+          let source = SourceReference(recordID: proposal.recordId, version: proposal.currentVersion,
+            quote: proposal.currentText, purpose: "reference", coordinate: "original_text")
+          do {
+            try store.draftNoteEdit(from: source, epoch: presentation.epoch)
+            dismiss()
+          } catch { self.error = error.localizedDescription }
+        }.buttonStyle(.bordered).controlSize(.large)
+      }
+    } else if proposal.canSave {
+      Button(saving ? "Saving…" : "Save note version") {
+        saving = true
+        Task { await save(proposal) }
+      }.buttonStyle(.borderedProminent).tint(liveGreen).controlSize(.large).disabled(saving)
+        .accessibilityIdentifier("save-note-update-version")
+    } else {
+      Text("The current version already has these words.").font(.footnote).foregroundStyle(.secondary)
+    }
+  }
+
+  private func load() async {
+    guard store.connectionOwnerEpoch == presentation.epoch else { return }
+    loading = true
+    proposal = nil
+    error = nil
+    defer { loading = false }
+    do { proposal = try await store.reviewNoteEdit(presentation.message, epoch: presentation.epoch) }
+    catch is CancellationError {} catch {
+      if store.connectionOwnerEpoch == presentation.epoch { self.error = error.localizedDescription }
+    }
+  }
+
+  private func save(_ proposal: NoteEditProposal) async {
+    defer { saving = false }
+    error = nil
+    do {
+      savedVersion = try await store.saveNoteEdit(proposal, for: presentation.message, epoch: presentation.epoch).version
+    } catch let request as ServiceRequestError where request.status == 409 &&
+      (request.code == "version_conflict" || request.code == "note_edit_target_changed") {
+      await load()
+    } catch is CancellationError {} catch {
+      if store.connectionOwnerEpoch == presentation.epoch { self.error = error.localizedDescription }
+    }
+  }
+}
+
 struct LiveAssetView: View {
   let client: ServiceClient?
   let asset: ServiceAsset

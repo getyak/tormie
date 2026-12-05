@@ -68,6 +68,8 @@ export class TormieClient {
   login(email, password) { return this.request('/auth/email/login', { method: 'POST', body: { email, password, client: 'cli' } }); }
   notes({ q, limit = 60, cursor } = {}) { return this.request(`/records?${query({ q, limit, cursor })}`); }
   note(id) { return this.request(`/records/${encodeURIComponent(id)}`); }
+  proposeNote(input, key) { return this.request('/note-action-requests', { method: 'POST', body: input, key }); }
+  noteRequest(id) { return this.request('/note-action-requests/' + encodeURIComponent(id)); }
   noteVersion(id, version) { return this.request(`/records/${encodeURIComponent(id)}/versions/${encodeURIComponent(version)}`); }
   cardTools(agent = 'tormie') { return this.request(`/agents/${encodeURIComponent(agent)}/card-tools`); }
   setCardTools(agent, input, key) { return this.request(`/agents/${encodeURIComponent(agent)}/card-tools`, { method: 'PATCH', body: input, key }); }

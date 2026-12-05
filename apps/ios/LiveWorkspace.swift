@@ -1400,6 +1400,7 @@ private struct RecordListPlaceholder: View {
 struct SourcePresentation: Identifiable {
   let reference: SourceReference
   let originID: String
+  var noteEditEpoch: UUID? = nil
   var id: String { originID }
 }
 @MainActor private final class ConversationScrollTracker {
@@ -1476,7 +1477,7 @@ struct LiveConversation: View {
     source = nil; quotedExcerpt = nil; preparedOwner = nil; following = true
     tracker = ConversationScrollTracker(); latest = LatestScrollState(); groupCache = ChatTimeGroupCache()
   }
-  @ViewBuilder private func conversationRow(_ row: ChatTimelineRow, timeGroup: Date?, activity: [ChatRunActivity], replyOwner: WorkspaceIdentity?, proxy: ScrollViewProxy) -> some View {
+  @ViewBuilder private func conversationRow(_ row: ChatTimelineRow, timeGroup: Date?, replyOwner: WorkspaceIdentity?, proxy: ScrollViewProxy) -> some View {
     let onQuote: (() -> Void)? = row.message.flatMap { message in
       guard message.canPrepareReply, let owner = replyOwner else { return nil }
       let messageID = message.id
@@ -1504,7 +1505,8 @@ struct LiveConversation: View {
         onSource: { reference in
           beforeOriginalPresentation()
           source = SourcePresentation(reference: reference,
-            originID: "message:" + (row.message?.id ?? row.id) + ":" + reference.contextKey)
+            originID: "message:" + (row.message?.id ?? row.id) + ":" + reference.contextKey,
+            noteEditEpoch: store.connectionOwnerEpoch)
         }, onQuote: onQuote, onSelect: { beginSelection(row.message) }, onReact: { beforeOriginalPresentation(); reacting = row.message })
     } else {
     switch row.content {
@@ -1513,7 +1515,7 @@ struct LiveConversation: View {
       onSource: { reference in
         beforeOriginalPresentation()
         source = SourcePresentation(reference: reference,
-          originID: "message:" + message.id + ":" + reference.contextKey)
+          originID: "message:" + message.id + ":" + reference.contextKey, noteEditEpoch: store.connectionOwnerEpoch)
       }, onQuote: onQuote, onOpenQuote: { openQuote($0, proxy: proxy) },
       onShowReply: { id in
         guard store.messages.contains(where: { $0.id == id }) else { return }
@@ -1554,9 +1556,6 @@ struct LiveConversation: View {
     }
     }
     }
-    ForEach(activity) { entry in
-      ChatRunToolCards(activity: entry, store: store)
-    }
     }.id(row.id)
   }
   private func conversationList(_ proxy: ScrollViewProxy, displayRows: [ChatTimelineRow], replyOwner: WorkspaceIdentity?, timeGroups: [String: Date]) -> some View {
@@ -1583,8 +1582,16 @@ struct LiveConversation: View {
           }.frame(maxWidth: .infinity, minHeight: 44).disabled(store.loadingMessages)
         }
         ForEach(displayRows) { row in
-          conversationRow(row, timeGroup: timeGroups[row.id], activity: tools.byRow[row.id] ?? [],
-            replyOwner: replyOwner, proxy: proxy)
+          conversationRow(row, timeGroup: timeGroups[row.id], replyOwner: replyOwner, proxy: proxy)
+          if let activity = tools.byRow[row.id], !activity.isEmpty {
+            // UIKit's message context menu owns its List cell. Keep the tool
+            // editor's native selection menu in a separate cell.
+            VStack(alignment: .leading, spacing: 12) {
+              ForEach(activity) { entry in
+                ChatRunToolCards(activity: entry, store: store)
+              }
+            }.id("tool-activity:" + row.id)
+          }
         }
         ForEach(tools.unplaced) { entry in
           ForEach(entry.requests.filter(\.needsApproval)) { request in
@@ -1742,10 +1749,12 @@ struct LiveConversation: View {
     .sheet(item: $source) { selected in
       if reduceMotion || selected.originID.hasPrefix("onboarding:") {
         LiveSourceSheet(store: store, source: selected.reference,
-          referencedAssets: store.referenceAssets(for: selected.reference), presentedFromChat: true)
+          referencedAssets: store.referenceAssets(for: selected.reference), presentedFromChat: true,
+          noteEditEpoch: selected.noteEditEpoch)
       } else {
         LiveSourceSheet(store: store, source: selected.reference,
-          referencedAssets: store.referenceAssets(for: selected.reference), presentedFromChat: true)
+          referencedAssets: store.referenceAssets(for: selected.reference), presentedFromChat: true,
+          noteEditEpoch: selected.noteEditEpoch)
           .navigationTransition(.zoom(sourceID: selected.originID, in: sourceZoom))
       }
     }
@@ -1853,14 +1862,15 @@ struct ReferencePreviewContent: View {
   let reference: SourceReference
   var draft = false
   var compact = false
+  var noteUpdate = false
   private var assets: [ServiceAsset] { store.referenceAssets(for: reference) }
   private var image: ServiceAsset? {
     assets.first { $0.mimeType?.lowercased().hasPrefix("image/") == true }
   }
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text(draft ? "Reference · version \(reference.version) · not sent"
-                 : "From your record · version \(reference.version)")
+      Text(noteUpdate ? "Note update · version \(reference.version)"
+        : draft ? "Reference · version \(reference.version) · not sent" : "From your record · version \(reference.version)")
         .font(.caption.weight(.medium)).foregroundStyle(.secondary)
       if compact {
         HStack(alignment: .center, spacing: 12) {
@@ -2053,6 +2063,8 @@ private struct LiveAssistantBubble: View {
   var onQuote: (() -> Void)?
   var onSelect: (() -> Void)? = nil
   var onReact: (() -> Void)? = nil
+  @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
+  @State private var noteEditReview: NoteEditReviewPresentation?
   var body: some View {
     let text = message?.text ?? partialText ?? ""
     let readingWidth = text.prefix(241).count > 240 || text.contains(where: \.isNewline)
@@ -2062,6 +2074,13 @@ private struct LiveAssistantBubble: View {
       AssistantMarkdown(text: text, sources: message?.inlineCitationSources ?? [],
         allowsTextSelection: false, fillsWidth: readingWidth, onSource: onSource)
       if let message {
+        if store.canReviewNoteEdit(message) {
+          Button("Review note update", systemImage: "square.and.pencil") {
+            guard let epoch = store.connectionOwnerEpoch else { return }
+            beforeOriginalPresentation()
+            noteEditReview = NoteEditReviewPresentation(message: message, epoch: epoch)
+          }.font(.footnote).frame(minHeight: 44).accessibilityIdentifier("chat-review-note-update")
+        }
         ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
       } else {
         if let error = failure {
@@ -2090,5 +2109,8 @@ private struct LiveAssistantBubble: View {
       onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: message.map(store.messageAuthor) ?? store.runAuthor(runID),
       shareOwner: store.identity, shareEpoch: store.connectionOwnerEpoch,
       shareIsCurrent: { owner, epoch in store.identity == owner && store.connectionOwnerEpoch == epoch }))
+      .sheet(item: $noteEditReview) { review in
+        LiveNoteEditReview(store: store, presentation: review)
+      }
   }
 }

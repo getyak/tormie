@@ -6,6 +6,7 @@ struct WatchRootView: View {
   @State private var session = WatchSession.shared
   @Environment(\.scenePhase) private var scenePhase
   var body: some View {
+    @Bindable var session = self.session
     NavigationStack {
       TimelineView(.animation(minimumInterval: 0.2, paused: session.recorder.policy.phase != .recording)) { _ in
         WatchCaptureFace(state: face, primary: {
@@ -22,6 +23,12 @@ struct WatchRootView: View {
           }
         }
       }
+      .safeAreaInset(edge: .top) {
+        if session.pendingReminder != nil, session.recorder.policy.canNavigate {
+          Button("Review reminder", action: session.reviewPendingReminder).font(.caption).frame(minHeight: 44)
+        }
+      }
+    }
       .sheet(item: $session.route) { route in
         NavigationStack {
           switch route {
@@ -31,12 +38,7 @@ struct WatchRootView: View {
           }
         }
       }
-      .safeAreaInset(edge: .top) {
-        if session.pendingReminder != nil, session.recorder.policy.canNavigate {
-          Button("Review reminder", action: session.reviewPendingReminder).font(.caption).frame(minHeight: 44)
-        }
-      }
-    }.tint(WatchPalette.sage)
+      .tint(WatchPalette.sage)
       .onChange(of: scenePhase) { _, next in
         if next == .active { session.foreground() }
         else if next == .background { session.background() }

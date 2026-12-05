@@ -183,6 +183,11 @@ private struct SavedVoiceTextKey: Hashable {
     if usesSharedConversation && config?.capabilities.sharedAgentConversation != true { return "Connect to a service that supports this shared conversation. Your draft stays here." }
     if config?.capabilities.sharedAgentConversation == true && !usesSharedConversation { return "Connect to open this conversation before sending." }
     if conversationWaitingForReply { return "Wait for the current reply before sending another message." }
+    if let target = noteEditTarget {
+      return noteEditDraftAvailable
+        ? Self.noteEditRequestError(target: target, text: messageDraft, sources: references, hasAttachments: !chatMedia.isEmpty)
+        : "Choose Tormie in Main to send this note update."
+    }
     if references.count + chatMedia.count > 20 { return "Use at most twenty note references and attachments." }
     return conversationMessageDisabledReason(text: messageDraft, sources: references,
       hasAttachments: !chatMedia.isEmpty, analyzeImages: analyzeChatImages)
@@ -208,13 +213,23 @@ private struct SavedVoiceTextKey: Hashable {
       }
       return Self.validMessageOnlyText(text) ? nil : "Enter message text without a reply quote."
     }
+    if let target = saved.noteEditTarget {
+      guard noteEditDraftAvailable, saved.agentID == "tormie", saved.conversationID == selectedConversationID else {
+        return "Choose Tormie in Main to send this note update."
+      }
+      if saved.noteEditTargetChanged == true { return "Review the current note version before sending." }
+      return Self.noteEditRequestError(target: target, text: text, sources: saved.sources,
+        hasAttachments: !(saved.attachments ?? []).isEmpty)
+    }
     if saved.noteResearch == true {
       return noteResearchAvailable ? nil : "Ask AI is unavailable on this service."
     }
     return conversationMessageDisabledReason(text: text, sources: saved.sources,
       hasAttachments: !(saved.attachments ?? []).isEmpty, analyzeImages: saved.analyzeImages == true)
   }
-  var canAttachChatMedia: Bool { !selectedConversationAgentIsMac && config?.capabilities.chatMedia != false }
+  var canAttachChatMedia: Bool {
+    noteEditTarget == nil && !selectedConversationAgentIsMac && config?.capabilities.chatMedia != false
+  }
   var selectedConversationCanReply: Bool {
     selectedConversationAgentIsMac ? selectedMacCanReply : config?.capabilities.ai == true
   }
@@ -348,12 +363,13 @@ private struct SavedVoiceTextKey: Hashable {
   var nextMessageCursor: String?
   var totalRecords = 0
   var reference: SourceReference?
+  private(set) var noteEditTarget: NoteEditTarget?
   private var additionalReferences: [SourceReference] = []
   var references: [SourceReference] { (reference.map { [$0] } ?? []) + additionalReferences }
   var includeTodayWithReference = false
   var canIncludeTodayWithReference: Bool {
     config?.capabilities.referenceDayContext == true && !selectedConversationAgentIsMac
-      && selectedConversationCanReply && !references.isEmpty
+      && selectedConversationCanReply && noteEditTarget == nil && !references.isEmpty
   }
   private var feedbackReplyID: String?
   private var selectedFeedbackReplyID: String? {
@@ -457,7 +473,7 @@ private struct SavedVoiceTextKey: Hashable {
     guard hasCurrentComposer, state?.identity == owner, let currentSession = session,
       let currentURL = URL(string: serverAddress),
       (try? WorkspaceIdentity(baseURL: currentURL, userID: currentSession.user.id)) == owner,
-      !selectingMessages,
+      !selectingMessages, noteEditTarget == nil,
       let message = messages.first(where: { $0.id.lowercased() == messageID.lowercased() }),
       message.canPrepareReply else { return false }
     let next = ChatReplyText.quoting(id: message.id, text: ChatMessageShare.text(message), draft: messageDraft,
@@ -1011,7 +1027,7 @@ private struct SavedVoiceTextKey: Hashable {
       while true {
         let snapshot = ChatDraftSnapshot(owner: owner, text: messageDraft, reference: reference,
           referenceRecord: referenceRecordSnapshot, media: chatMedia, analyzeImages: analyzeChatImages, agentID: previous,
-          additionalReferences: additionalReferences, feedbackReplyID: selectedFeedbackReplyID)
+          additionalReferences: additionalReferences, feedbackReplyID: selectedFeedbackReplyID, noteEditTarget: noteEditTarget)
         if snapshot.isEmpty && (restoredChatDraftOwner != owner || restoredChatDraftAgentID != previous) { break }
         chatDraftRevision += 1
         try await chatFiles.save(snapshot, revision: chatDraftRevision)
@@ -1020,7 +1036,7 @@ private struct SavedVoiceTextKey: Hashable {
         if state?.sharedConversationID == conversation.id { return true }
         let latest = ChatDraftSnapshot(owner: owner, text: messageDraft, reference: reference,
           referenceRecord: referenceRecordSnapshot, media: chatMedia, analyzeImages: analyzeChatImages, agentID: previous,
-          additionalReferences: additionalReferences, feedbackReplyID: selectedFeedbackReplyID)
+          additionalReferences: additionalReferences, feedbackReplyID: selectedFeedbackReplyID, noteEditTarget: noteEditTarget)
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         if try encoder.encode(snapshot) == encoder.encode(latest) { break }
       }
@@ -1074,14 +1090,14 @@ private struct SavedVoiceTextKey: Hashable {
       while true {
         let snapshot = ChatDraftSnapshot(owner: owner, text: messageDraft, reference: reference,
           referenceRecord: referenceRecordSnapshot, media: chatMedia, analyzeImages: analyzeChatImages, agentID: selectedConversationAgentID,
-          additionalReferences: additionalReferences, feedbackReplyID: selectedFeedbackReplyID)
+          additionalReferences: additionalReferences, feedbackReplyID: selectedFeedbackReplyID, noteEditTarget: noteEditTarget)
         if snapshot.isEmpty && (restoredChatDraftOwner != owner || restoredChatDraftAgentID != selectedConversationAgentID) { break }
         chatDraftRevision += 1
         try await chatFiles.save(snapshot, revision: chatDraftRevision)
         guard generation == stamp, hasCurrentConversationOwner(owner), selectionRequestID == request, !Task.isCancelled else { return false }
         let latest = ChatDraftSnapshot(owner: owner, text: messageDraft, reference: reference,
           referenceRecord: referenceRecordSnapshot, media: chatMedia, analyzeImages: analyzeChatImages, agentID: selectedConversationAgentID,
-          additionalReferences: additionalReferences, feedbackReplyID: selectedFeedbackReplyID)
+          additionalReferences: additionalReferences, feedbackReplyID: selectedFeedbackReplyID, noteEditTarget: noteEditTarget)
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         if try encoder.encode(snapshot) == encoder.encode(latest) { break }
       }
@@ -2108,6 +2124,105 @@ private struct SavedVoiceTextKey: Hashable {
     guard connectionOwnerEpoch == epoch, !Task.isCancelled else { throw CancellationError() }
   }
 
+  private var noteEditAvailable: Bool {
+    noteResearchAvailable && config?.capabilities.noteEditProposals == true
+  }
+  var noteEditDraftAvailable: Bool {
+    hasCurrentComposer && noteEditAvailable && usesSharedConversation && selectedConversationAgentID == "tormie"
+  }
+  private static func noteEditRequestError(target: NoteEditTarget, text: String, sources: [SourceReference],
+    hasAttachments: Bool) -> String? {
+    guard Self.validMessageOnlyText(text) else { return "Enter a request for how to update this note." }
+    guard !hasAttachments, sources.count == 1, let source = sources.first, target.matches(source) else {
+      return "Keep the written note as the only reference for this update."
+    }
+    return nil
+  }
+  func draftNoteEdit(from source: SourceReference, epoch: UUID) throws {
+    guard connectionOwnerEpoch == epoch else { throw WorkspaceError.notAuthenticated }
+    let target = NoteEditTarget(recordID: source.recordID, version: source.version)
+    guard noteEditDraftAvailable, UUID(uuidString: source.recordID) != nil, source.version > 0, target.matches(source) else {
+      throw WorkspaceError.server("Open the current written note with Tormie in Main to draft an update.")
+    }
+    guard !savingMessage, !preparingChatMedia, !selectingMessages, messageDraft.isEmpty,
+      chatMedia.isEmpty, noteEditTarget == nil,
+      references.allSatisfy({ $0.citationKey == source.citationKey }), references.count <= 1 else {
+      throw WorkspaceError.server("Finish or clear the current message draft before starting a note update.")
+    }
+    reference = source
+    referenceRecordSnapshot = nil
+    noteEditTarget = target
+    includeTodayWithReference = false
+    referenceSelectionRevision &+= 1
+    messageDraft = "Draft updated wording for this note based on what we just found."
+    scheduleChatDraftSave(immediate: true)
+  }
+  private func noteEditRecoveryDraft(_ id: UUID) -> QueuedMessage? {
+    guard noteEditDraftAvailable else { return nil }
+    return conversationUnsentMessageDrafts.first {
+      $0.id == id && $0.noteEditTargetChanged == true && $0.agentID == "tormie"
+        && $0.conversationID == selectedConversationID
+    }
+  }
+  func reviewNoteEditRecovery(_ message: QueuedMessage, epoch: UUID) async throws -> SourceReference {
+    guard connectionOwnerEpoch == epoch, let target = noteEditRecoveryDraft(message.id)?.noteEditTarget,
+      let client else { throw WorkspaceError.notAuthenticated }
+    let record = try await client.record(target.recordID).record
+    try Task.checkCancellation()
+    guard connectionOwnerEpoch == epoch, noteEditRecoveryDraft(message.id)?.noteEditTarget == target else {
+      throw WorkspaceError.notAuthenticated
+    }
+    guard record.id.lowercased() == target.recordID.lowercased(), record.version > target.version,
+      let source = record.noteEditSource else { throw WorkspaceError.server("The current written original is unavailable.") }
+    return source
+  }
+  func useNoteEditRecoverySource(_ source: SourceReference, for message: QueuedMessage, epoch: UUID) async throws {
+    guard connectionOwnerEpoch == epoch, let saved = noteEditRecoveryDraft(message.id), let previous = saved.noteEditTarget,
+      let index = state?.messageDrafts?.firstIndex(where: { $0.id == saved.id }), !committingMessages.contains(saved.id)
+    else { throw WorkspaceError.notAuthenticated }
+    let target = NoteEditTarget(recordID: source.recordID, version: source.version)
+    guard target.recordID.lowercased() == previous.recordID.lowercased(), target.version > previous.version, target.matches(source)
+    else { throw WorkspaceError.server("Open the current written note before sending.") }
+    committingMessages.insert(saved.id)
+    defer { if connectionOwnerEpoch == epoch { committingMessages.remove(saved.id) } }
+    state?.messageDrafts?[index].sources = [source]
+    state?.messageDrafts?[index].noteEditTarget = target
+    state?.messageDrafts?[index].noteEditTargetChanged = nil
+    do { try await persist() } catch {
+      if connectionOwnerEpoch == epoch, let index = state?.messageDrafts?.firstIndex(where: { $0.id == saved.id }) {
+        state?.messageDrafts?[index].sources = saved.sources
+        state?.messageDrafts?[index].noteEditTarget = previous
+        state?.messageDrafts?[index].noteEditTargetChanged = true
+      }
+      throw error
+    }
+    guard connectionOwnerEpoch == epoch else { throw WorkspaceError.notAuthenticated }
+  }
+  func canReviewNoteEdit(_ message: ServiceMessage) -> Bool {
+    config?.capabilities.noteEditProposals == true && usesSharedConversation && connectionOwnerEpoch != nil
+      && message.role == "assistant" && (message.agentID == nil || message.agentID == "tormie")
+      && message.noteEditProposal == true && message.conversationID == selectedConversationID
+  }
+  func reviewNoteEdit(_ message: ServiceMessage, epoch: UUID) async throws -> NoteEditProposal {
+    guard connectionOwnerEpoch == epoch, canReviewNoteEdit(message), let client else { throw WorkspaceError.notAuthenticated }
+    let proposal = try await client.noteEditProposal(messageID: message.id)
+    try Task.checkCancellation()
+    guard connectionOwnerEpoch == epoch, canReviewNoteEdit(message) else { throw WorkspaceError.notAuthenticated }
+    return proposal
+  }
+  func saveNoteEdit(_ proposal: NoteEditProposal, for message: ServiceMessage, epoch: UUID) async throws -> ServiceRecord {
+    guard connectionOwnerEpoch == epoch, canReviewNoteEdit(message), let owner = identity,
+      let conversationID = message.conversationID, let client else { throw WorkspaceError.notAuthenticated }
+    let record = try await client.applyNoteEdit(proposal, messageID: message.id, conversationID: conversationID)
+    try Task.checkCancellation()
+    guard connectionOwnerEpoch == epoch, hasCurrentConversationOwner(owner) else { throw WorkspaceError.notAuthenticated }
+    try await applyRecords([record], accepting: { self.connectionOwnerEpoch == epoch && self.hasCurrentConversationOwner(owner) })
+    guard connectionOwnerEpoch == epoch, hasCurrentConversationOwner(owner) else { throw WorkspaceError.notAuthenticated }
+    try await persist()
+    guard connectionOwnerEpoch == epoch, hasCurrentConversationOwner(owner) else { throw WorkspaceError.notAuthenticated }
+    return record
+  }
+
   func queueNoteSearchQuestion(_ text: String, epoch: UUID) async throws {
     guard connectionOwnerEpoch == epoch, hasCurrentComposer else { throw WorkspaceError.notAuthenticated }
     guard noteResearchAvailable else { throw WorkspaceError.server("Ask AI is unavailable on this service.") }
@@ -2235,6 +2350,7 @@ private struct SavedVoiceTextKey: Hashable {
       createdAt: Self.timestamp(), attachments: selectedMedia.isEmpty ? nil : selectedMedia, analyzeImages: shareImages,
       notBefore: undoWindow.map { _ in .distantFuture }, agentID: selectedConversationAgentID, conversationID: selectedConversationID,
       feedbackReplyID: selectedFeedbackReplyID,
+      noteResearch: noteEditTarget != nil ? true : nil, noteEditTarget: noteEditTarget,
       referenceDay: includeTodayWithReference && canIncludeTodayWithReference ? ChatReferenceDay() : nil,
       messageOnlyText: messageOnly ? text : nil,
       messageOnlyAcceptWhileReplying: messageOnly ? continuousChatAvailable : nil,
@@ -2732,7 +2848,7 @@ private struct SavedVoiceTextKey: Hashable {
       guard item.text.isEmpty, item.wireBody == nil, item.requestAI, item.agentID == "tormie",
         let conversationID = item.conversationID, conversationID == state?.sharedConversationID,
         Self.validMessageOnlyText(text), item.sources.isEmpty, (item.attachments ?? []).isEmpty,
-        item.analyzeImages != true, item.feedbackReplyID == nil, item.noteResearch != true, item.referenceDay == nil else {
+        item.analyzeImages != true, item.feedbackReplyID == nil, item.noteResearch != true, item.noteEditTarget == nil, item.referenceDay == nil else {
         throw WorkspaceError.server("This draft can’t be sent without notes. It’s still saved on this device.")
       }
     }
@@ -2741,6 +2857,18 @@ private struct SavedVoiceTextKey: Hashable {
       guard generation == stamp, hasCurrentConversationOwner(owner) else { return }
       guard config?.capabilities.sharedAgentConversation == true else {
         throw WorkspaceError.server("Shared conversation delivery is unavailable. This message stays on this device.")
+      }
+    }
+    if let target = item.noteEditTarget {
+      guard noteEditAvailable else {
+        throw WorkspaceError.server("Note updates are unavailable on this service. Your draft stays on this device.")
+      }
+      guard item.agentID == "tormie", item.conversationID != nil, item.conversationID == state?.sharedConversationID,
+        item.requestAI, item.noteResearch == true, item.analyzeImages != true, item.feedbackReplyID == nil,
+        item.referenceDay == nil, item.noteEditTargetChanged != true,
+        Self.noteEditRequestError(target: target, text: item.text, sources: item.sources,
+          hasAttachments: !(item.attachments ?? []).isEmpty) == nil else {
+        throw WorkspaceError.server("Review the note update before sending.")
       }
     }
     if item.noteResearch == true {
@@ -2890,7 +3018,7 @@ private struct SavedVoiceTextKey: Hashable {
         analyzeImages: item.analyzeImages == true, allowReaction: config?.capabilities.messageReactions == true,
         agentID: item.agentID, conversationID: item.conversationID, replyTo: replyID, noteResearch: item.noteResearch == true,
         acceptWhileReplying: continuousChatAvailable, referenceDay: item.referenceDay,
-        noteCreateReview: config?.capabilities.noteCreateReview == true)
+        noteCreateReview: config?.capabilities.noteCreateReview == true, noteEditTarget: item.noteEditTarget)
       try await checkpointChatMessage(item)
     }
     let firstMessageOnlyAttempt = item.messageOnlyText != nil && item.messageOnlyDeliveryAttempted != true
@@ -2919,8 +3047,16 @@ private struct SavedVoiceTextKey: Hashable {
         throw WorkspaceError.invalidResponse
       }
     } else {
-      response = try await client.send(
-        text: item.text, sources: sources, requestAI: item.requestAI, id: item.id, frozenBody: item.wireBody, agentID: item.agentID, conversationID: item.conversationID)
+      do {
+        response = try await client.send(
+          text: item.text, sources: sources, requestAI: item.requestAI, id: item.id, frozenBody: item.wireBody,
+          agentID: item.agentID, conversationID: item.conversationID)
+      } catch let error as ServiceRequestError where item.noteEditTarget != nil && error.code == "note_edit_target_changed" {
+        item.noteEditTargetChanged = true
+        try await retainMessageForReview(item, owner: owner, generation: stamp)
+        if connectionOwnerEpoch == stamp { composerError = "The note changed. Review the current version in Unsent captures." }
+        return
+      }
     }
     guard stamp == generation, hasCurrentConversationOwner(owner) else { return }
     let targetAgent = item.agentID ?? "tormie"
@@ -3422,12 +3558,14 @@ private struct SavedVoiceTextKey: Hashable {
     // A selected original is context, never a fabricated user message or automatic AI call.
   }
   func clearReference() {
+    noteEditTarget = nil
     includeTodayWithReference = false
     reference = nil
     referenceRecordSnapshot = nil
     additionalReferences.removeAll()
   }
   func removeReference(_ source: SourceReference) {
+    if noteEditTarget?.matches(source) == true { noteEditTarget = nil }
     if reference?.citationKey == source.citationKey {
       reference = additionalReferences.first
       if !additionalReferences.isEmpty { additionalReferences.removeFirst() }
@@ -4406,7 +4544,7 @@ private struct SavedVoiceTextKey: Hashable {
     agentDraftMedia[chatDraftStorageID] = chatMedia
     let snapshot = ChatDraftSnapshot(owner: owner, text: messageDraft, reference: reference,
       referenceRecord: referenceRecordSnapshot, media: chatMedia, analyzeImages: analyzeChatImages, agentID: chatDraftStorageID,
-      additionalReferences: additionalReferences, feedbackReplyID: selectedFeedbackReplyID)
+      additionalReferences: additionalReferences, feedbackReplyID: selectedFeedbackReplyID, noteEditTarget: noteEditTarget)
     // An initial empty UI is not a user clearing a draft that has not loaded.
     guard !snapshot.isEmpty || (restoredChatDraftOwner == owner && restoredChatDraftAgentID == chatDraftStorageID) else { return }
     restoredChatDraftOwner = owner
@@ -4480,6 +4618,7 @@ private struct SavedVoiceTextKey: Hashable {
     referenceRecordSnapshot = saved?.referenceRecord
     additionalReferences = saved?.additionalReferences ?? []
     feedbackReplyID = saved?.feedbackReplyID
+    noteEditTarget = saved?.noteEditTarget
     chatMedia = saved?.media ?? []
     agentDraftMedia[chatDraftStorageID] = chatMedia
     analyzeChatImages = saved?.analyzeImages ?? false

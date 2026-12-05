@@ -41,7 +41,9 @@ for(const width of [1440,390])test(`title date, tag and keyword search scopes in
  assert.match(await page.locator('[data-note-filter-status]').innerText(),/2026-10-30/);
  assert.equal(await editor.evaluate(node=>node===window.keptFilterEditor),true);
  // Existing Command-K and clear/cancel behavior must retain the date+tag scope.
- await page.keyboard.press('Meta+k');assert.equal(await search.evaluate(node=>node===document.activeElement),true);
+ await panel.waitFor({state:'hidden'});
+ await page.keyboard.press('Meta+k');
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
  const responseFor=query=>page.waitForResponse(response=>{const url=new URL(response.url());return url.pathname.endsWith('/records')&&url.searchParams.get('q')===query&&url.searchParams.has('captured_from');});
  let response=responseFor('Synthetic');await search.fill('Synthetic');await response;
  response=page.waitForResponse(reply=>{const url=new URL(reply.url());return url.pathname.endsWith('/records')&&!url.searchParams.get('q')&&url.searchParams.has('captured_from');});

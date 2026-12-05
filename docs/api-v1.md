@@ -305,6 +305,43 @@ All messages are retained. Context compilation supplies system rules, a bounded 
 
 `/config.capabilities.cli_knowledge_read` advertises dedicated CLI Beta grants. Issue one from an interactive session with `scopes: ["knowledge:read"]` and the expected owner UUID in `X-Tormie-User-ID`. This scope must be the token's sole scope. It permits `GET /auth/session`, `GET /config`, and the `tormie_notes_search` and `tormie_notes_read` operations on `POST /card-tools/call`. The two reads require the same owner UUID, the exact shared card schema, and a live bearer token. The server applies Library source exclusions and supplies exact text-layer references and continuations. This grant omits attachment metadata and denies binary access, general record reads, writes, model dispatch and other tools.
 
+## Reviewed note requests from external clients
+
+`/config.capabilities.external_note_actions` advertises this contract. Issue a
+scoped API token with `notes:propose`; updates additionally require `records:read`
+and honor Agent source exclusions. The grant only submits proposals.
+
+- `POST /note-action-requests` accepts `{action:"create",text}` or
+  `{action:"update",record_id,expected_version,text}`, a stable
+  `Idempotency-Key`, and the expected `X-Tormie-User-ID`. Both actions accept
+  nonempty original text up to 16 KiB. The same key and payload return the same
+  request. The response reports `awaiting_review` and a Tormie review URL.
+  Proposals expire after 24 hours.
+- `GET /note-action-requests/:id` returns status and, once saved, the exact
+  record ID, version and link. Only the original API token can read a request
+  through token authentication. The same token can recover a lost submission
+  acknowledgement with `GET /note-action-requests/by-key?key=…`. A signed-in owner can also read the proposed
+  text and the current original when reviewing.
+- `GET /note-action-requests/:id/review` opens the authenticated Tormie review.
+  The owner can inspect the destination account, edit the proposed wording,
+  save or decline. `POST /note-action-requests/:id/decision` takes
+  `{decision:"approve",text}` or `{decision:"reject"}` and requires an
+  interactive account session and expected owner header. The save commits one
+  original version and its receipt together. A stale version or revoked
+  requester prevents a new save. Replaying the same decision returns its
+  receipt.
+
+`POST /tokens` with `{purpose:"agentroom",name,expires_in_days}` creates a
+dedicated conversation and returns its `conversation_id` with a scoped token.
+The credential can run Tormie and read replies within that conversation, read
+the connector profile, and submit or read its own reviewed note requests.
+Other workspace conversations, direct record writes and account settings are
+outside the credential's authority. The bound conversation is returned by
+`GET /auth/session` when called with that token and the expected workspace ID.
+
+The [AgentRoom connector](a2a-agentroom.md) maps the request to an A2A task so
+the calling client can show approval and later read the original task receipt.
+
 ## Conversation originals and photo understanding (October 31 continuation)
 
 This additive implementation is deployed on the owner-private service. `/config.capabilities.chat_media` identifies support for enriched exact-version sources; `vision` identifies the configured DeepSeek Flash image adapter. Existing clients and legacy sources remain readable. Native distribution is recorded separately in [the release record](testflight.md).

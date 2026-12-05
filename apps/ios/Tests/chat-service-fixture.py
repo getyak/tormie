@@ -7,12 +7,16 @@ from http.server import BaseHTTPRequestHandler
 from fixture_server import LoopbackHTTPServer
 print('Chat send HTTP fixture: imports ready.',file=sys.stderr,flush=True)
 USER='12345678-1234-4234-8234-123456789012'
+EDIT_RECORD='55555555-5555-4555-8555-555555555555'
+edit_record={'id':EDIT_RECORD,'kind':'text','version':3,'text':'Synthetic current wording\n',
+                  'captured_at':'2026-10-31T01:00:00Z','assets':[],'meta':{}}
 assets={};asset_bytes={};records={};messages={};receipts={};counts={'uploads':0,'records':0,'messages':0,'record_attempts':0,'message_attempts':0,'message_only_attempts':0,'message_only_messages':0,'feedback':0,'transcriptions':0}
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,*args):pass
  def reply(self,status,value):
   b=json.dumps(value).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
  def do_GET(self):
+  if self.path==f'/api/v1/records/{EDIT_RECORD}':return self.reply(200,{'record':edit_record})
   if self.path.endswith('/qa-counts'):return self.reply(200,counts)
   if '/assets/' in self.path:
    value=asset_bytes[self.path.rsplit('/',1)[-1]];self.send_response(200);self.send_header('Content-Length',str(len(value)));self.end_headers();self.wfile.write(value);return
@@ -31,6 +35,13 @@ class Handler(BaseHTTPRequestHandler):
    counts['transcriptions']+=1;time.sleep(0.4);a=assets[value['asset_id']]
    if 'fail' in a['filename']:return self.reply(502,{'error':{'message':'Explicit synthetic provider failure'}})
    return self.reply(200,{'asset':a,'transcript':{'text':'今天下雨，记得带伞。','provider':'doubao','derived':True}})
+  if route.endswith('/messages') and value.get('note_edit_target',{}).get('record_id')==EDIT_RECORD:
+   if value['note_edit_target']['version']!=edit_record['version']:
+    return self.reply(409,{'error':{'code':'note_edit_target_changed','message':'Review the newest version before requesting a suggested update.'}})
+   if value['sources'][0]['quote']!=edit_record['text'] or value.get('note_create_review') is not None:
+    return self.reply(400,{'error':{'code':'invalid_note_edit','message':'An exact reviewed source is required.'}})
+   message=dict(value,role='user',created_at='2026-10-31T01:00:00Z',status='complete')
+   return self.reply(200,{'message':message,'run':{'status':'not_requested'}})
   prior=receipts.get((route,key))
   if route.endswith('/records'):counts['record_attempts']+=1
   elif route.endswith('/messages'):counts['message_attempts']+=1

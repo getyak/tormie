@@ -44,6 +44,9 @@ revocation are enforced by the backend on every request.
 | `tormie_notes_list` | `records:read` | Up to 20 concise record previews |
 | `tormie_notes_search` | `records:read` | Up to 20 original-text/tag search previews |
 | `tormie_notes_read` | `records:read` | Exact original-version text chunks |
+| `tormie_notes_propose_create` | `notes:propose` | Send exact draft text for the owner to review in Tormie |
+| `tormie_notes_propose_update` | `notes:propose,records:read` | Propose a replacement for an exact saved version |
+| `tormie_note_request_status` | `notes:propose` | Read the request status or saved note ID, version and link |
 | `tormie_notes_create` | `records:write` | Intentional original text save |
 | `tormie_notes_update` | `records:read,records:write` | Reviewed written-text or tag update to one saved note version |
 | `tormie_conversations_list` | `messages:read` | Conversation list |

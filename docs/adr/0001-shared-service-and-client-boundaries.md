@@ -1,12 +1,12 @@
 # ADR 0001: one shared service, immutable originals and bounded adapters
 
-Status: agent-selected implementation decision under the owner's explicit request to run backend and database at `https://smile-m4-minimac-mini.tail25e61f.ts.net/`. This is separate from the previous scaffold-only stage. No paid service or unrelated DayPage resource is changed.
+Status: accepted for the initial single-host implementation.
 
 ## Context and selection
 
-The existing Supabase configuration points to an inactive DayPage project. The owner selected their Mac mini for Tormie's backend and database. Retain plain Web for future Web/macOS reuse and native SwiftUI on iOS. Use a small Node service with SQLite WAL, full synchronous commits and one write authority for this initial single-host deployment. API clients depend on versioned JSON, not the SQLite layout. A later multi-node deployment would require a separate store/migration decision.
+Keep Web and macOS on the shared Web front end and iOS on SwiftUI. Use a small Node service with SQLite WAL, full synchronous commits and one write authority. API clients depend on versioned JSON. A multi-node deployment would require its own storage and migration decision.
 
-Alternatives considered: resume/reconfigure the DayPage Supabase project (wrong project boundary), provision a separate cloud project (owner selected their host instead), or keep independent local demo stores (cannot meet cross-platform synchronization). SQLite is an intentional backend choice for this request, not a side effect of scaffolding.
+A shared service lets each client synchronize data under the same account. Separate local stores remain appropriate for explicitly isolated demos.
 
 ## Record, session and run boundaries
 
@@ -32,4 +32,4 @@ The frozen architecture-v1 contracts remain proposals and are not overwritten. `
 
 Keep the database and assets in an owner-private data directory outside Git. Backups and readable exports are separate: a backup captures the database plus original assets and must be restore-tested. Do not treat a text export as an asset backup. Never delete offline obligations as cache cleanup.
 
-Deployment is Tailscale-private unless the owner separately authorizes public exposure. Preserve existing services/routes. Do not claim end-to-end encryption, full device acceptance, production durability under power loss or completed Google/Apple provider setup without the corresponding evidence.
+Deploy behind HTTPS and verify recovery in the target environment. Device, provider and power-loss acceptance each need the corresponding evidence.

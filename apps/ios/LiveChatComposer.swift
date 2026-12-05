@@ -96,7 +96,8 @@ struct LiveMessageComposer: View {
         }
       if ProcessInfo.processInfo.environment["TORMIE_QA_RUN"] != nil {
         Text(emojiInput.metadata).font(.system(size: 1)).foregroundStyle(.clear).frame(height: 1)
-          .accessibilityIdentifier("chat-input-state").allowsHitTesting(false)
+          .accessibilityIdentifier("chat-input-state").accessibilityValue(Text(emojiInput.diagnosticTextState))
+          .allowsHitTesting(false)
       }
 
       if !typeSize.isAccessibilitySize && (draftBody.utf8.count > 240 || draftBody.contains("\n")) {
@@ -159,7 +160,8 @@ struct LiveMessageComposer: View {
       .sheet(isPresented: $editor) { ChatFullDraftEditor(store: store) }
       .sheet(item: $source) { selected in
         LiveSourceSheet(store: store, source: selected.reference,
-          referencedAssets: store.referenceAssets(for: selected.reference), presentedFromChat: true)
+          referencedAssets: store.referenceAssets(for: selected.reference), presentedFromChat: true,
+          noteEditEpoch: selected.noteEditEpoch)
       }
   }
   private func dismissAttachmentPanel() {
@@ -203,11 +205,16 @@ struct LiveMessageComposer: View {
         HStack(alignment: .center, spacing: 4) {
           Button {
             stopForPresentation()
-            source = SourcePresentation(reference: reference, originID: "draft:" + reference.contextKey)
-          } label: { ReferencePreviewContent(store: store, reference: reference, draft: true, compact: true) }
+            source = SourcePresentation(reference: reference, originID: "draft:" + reference.contextKey,
+              noteEditEpoch: store.connectionOwnerEpoch)
+          } label: {
+            ReferencePreviewContent(store: store, reference: reference, draft: true, compact: true,
+              noteUpdate: store.noteEditTarget?.matches(reference) == true)
+          }
             .buttonStyle(.plain)
             .matchedTransitionSource(id: "draft:" + reference.contextKey, in: sourceZoom)
-            .accessibilityLabel("Open unsent reference, version \(reference.version)")
+            .accessibilityLabel(store.noteEditTarget?.matches(reference) == true
+              ? "Open note update target, version \(reference.version)" : "Open unsent reference, version \(reference.version)")
           Button { store.removeReference(reference) } label: { icon("xmark", size: 44) }
             .buttonStyle(.plain).accessibilityLabel("Remove unsent reference")
         }.padding(12).background(liveSurface, in: RoundedRectangle(cornerRadius: 14))
@@ -302,7 +309,7 @@ struct LiveMessageComposer: View {
     guard isActive, !busy, !chatVoice.active, store.canUseChatEmoji else { return }
     let original = Data(store.messageDraft.utf8)
     guard let range = emojiInput.prepare(body: draftBody), Data(store.messageDraft.utf8) == original else {
-      store.composerError = emojiInput.metadata.contains("marked=true")
+      store.composerError = emojiInput.hasMarkedText
         ? "Finish typing, then add an emoji." : "Tap the message, then try Emoji again."
       return
     }

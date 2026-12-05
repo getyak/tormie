@@ -15,6 +15,7 @@ import {connectionManagementDefinitions,connectionManagementNames,connectionMana
 import { z } from 'zod';
 import { LIBRARY_CONNECTION_ID, libraryRecallInput, libraryToolDefinitions } from '../packages/knowledge/library-tools.mjs';
 import { RunWorkspaceTools, scheduledWorkspaceTool, workspaceTool } from './run-workspace-tools.mjs';
+import { activeAgentRoomToolActor } from './agentroom-credentials.mjs';
 
 const stamp = () => new Date().toISOString();
 const activeToolSession = (service, user, hash) => typeof hash === 'string' && !!service.store.db.prepare("SELECT 1 FROM sessions WHERE hash=? AND user_id=? AND kind='session' AND expires_at>?").get(hash, user, stamp());
@@ -22,6 +23,7 @@ export const terminalToolScopes=['records:read','messages:read','messages:write'
 export function activeRunToolActor(service,user,input){
   if(!input.terminal_read_tools)return activeToolSession(service,user,input.tool_session_hash);
   if(typeof input.tool_session_hash!=='string')return false;
+  if(input.agentroom_connector)return activeAgentRoomToolActor(service.store,user,input.tool_session_hash,input.agentroom_connector);
   const actor=service.store.db.prepare("SELECT scopes FROM sessions WHERE hash=? AND user_id=? AND kind='api' AND expires_at>?").get(input.tool_session_hash,user,stamp());
   const scopes=actor?JSON.parse(actor.scopes):[];
   return terminalToolScopes.every(scope=>scopes.includes(scope));
@@ -176,7 +178,7 @@ export class RunTools {
   terminalReadAllowed(connection,name) {
     if(this.input.note_research_session)
       return connection===CARD_CONNECTION_ID && CARD_TOOL_NAMES.includes(name) && name!=='tormie_collection_save';
-    return connection===CONVERSATION_CONNECTION_ID ||
+    return (connection===CONVERSATION_CONNECTION_ID && !this.input.agentroom_connector) ||
       (connection===CARD_CONNECTION_ID && CARD_TOOL_NAMES.includes(name) && name!=='tormie_collection_save') ||
       this.publicFallbackAllowed(connection,name);
   }

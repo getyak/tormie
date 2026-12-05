@@ -210,7 +210,79 @@ private func rewriteLegacyQueues(_ file: URL, client: ServiceClient, checkpointE
   check(!FileManager.default.fileExists(atPath: sidecar.path), "Acknowledging the protected queue entry removes its companion copy")
   try await testScopedDraftHandoff(root: root.appendingPathComponent("scoped-handoff"), url: url,
     user: user, owner: owner, privacy: store.processingPrivacy, check: check)
+  try await testNoteEdit(root: root.appendingPathComponent("note-edit"), url: url, user: user, owner: owner,
+    conversationID: conversationID, privacy: store.processingPrivacy, check: check)
   print("\(checks) chat send checks, 0 failures")
+ }
+
+ private static func testNoteEdit(root: URL, url: URL, user: ServiceUser, owner: WorkspaceIdentity,
+   conversationID: String, privacy: ProcessingPrivacy?, check: (Bool, String) -> Void) async throws {
+  let disk = WorkspaceDisk(cache: WorkspaceCache(root: root))
+  let files = ChatMediaStore(root: disk.chatDraftRoot)
+  let editStore = WorkspaceStore(cache: disk, chatFiles: files)
+  editStore.serverAddress = url.absoluteString
+  editStore.session = ServiceSession(user: user, accessToken: "synthetic-session")
+  editStore.processingPrivacy = privacy
+  editStore.config = ServiceConfig(auth: .init(mode: "server", providers: [:]), capabilities: .init(
+    ai: true, voice: false, sync: true, sharedAgentConversation: true, continuousChat: true,
+    noteResearch: true, noteCreateReview: true, noteEditProposals: true))
+  editStore.state = CachedWorkspace(identity: owner, primaryConversationID: conversationID, sharedConversationID: conversationID)
+  let editID = "55555555-5555-4555-8555-555555555555"
+  let editSource = SourceReference(recordID: editID, version: 2, quote: "Synthetic original\n",
+    purpose: "reference", coordinate: "original_text")
+  let editEpoch = editStore.connectionOwnerEpoch!
+  do {
+   try editStore.draftNoteEdit(from: editSource, epoch: UUID())
+   check(false, "A retired source must never seed an update")
+  } catch WorkspaceError.notAuthenticated {
+   check(editStore.noteEditTarget == nil, "A retired source leaves the composer untouched")
+  }
+  editStore.messageDraft = "Unrelated unsent words"
+  do {
+   try editStore.draftNoteEdit(from: editSource, epoch: editEpoch)
+   check(false, "An update cannot replace an occupied draft")
+  } catch {
+   check(editStore.messageDraft == "Unrelated unsent words" && editStore.noteEditTarget == nil,
+     "The existing draft stays in the composer")
+  }
+  editStore.messageDraft = ""
+  try editStore.draftNoteEdit(from: editSource, epoch: editEpoch)
+  editStore.messageDraft = "  Add the confirmed detail.\n"
+  await editStore.prepareChatDraft()
+  let restored = try await files.load(owner: owner, agentID: "conversation:" + conversationID)
+  check(restored?.noteEditTarget?.recordID == editID && restored?.reference == editSource,
+    "The explicit update target and original survive reopening")
+  editStore.syncing = true
+  await editStore.sendMessage()
+  let edit = editStore.pendingMessages.first
+  check(edit?.text == "  Add the confirmed detail.\n" && edit?.noteEditTarget?.version == 2
+    && edit?.noteResearch == true && edit?.requestAI == true && edit?.sources == [editSource]
+    && edit?.conversationID == conversationID && edit?.agentID == "tormie",
+    "The update admission freezes exact typed words, source, version and Main routing")
+  check(editStore.noteEditTarget == nil, "Later chat turns do not inherit update mode")
+  editStore.syncing = false
+  await editStore.flush()
+  let stale = editStore.unsentMessageDrafts.first { $0.id == edit?.id }!
+  check(editStore.pendingMessages.isEmpty && stale.noteEditTargetChanged == true
+    && stale.sources == [editSource] && stale.text == edit?.text,
+    "A stale admission releases the lane and preserves the request and original in recovery")
+  check(editStore.messageRecoveryDisabledReason(stale, text: stale.text) != nil,
+    "A stale update cannot be resent without reviewing the current version")
+  let current = try await editStore.reviewNoteEditRecovery(stale, epoch: editEpoch)
+  check(current.version == 3 && current.quote == "Synthetic current wording\n",
+    "Recovery reads the full current original through the authenticated service")
+  try await editStore.useNoteEditRecoverySource(current, for: stale, epoch: editEpoch)
+  let recoveredEdit = editStore.unsentMessageDrafts.first { $0.id == stale.id }!
+  check(recoveredEdit.noteEditTarget?.version == 3 && recoveredEdit.sources == [current]
+    && recoveredEdit.text == stale.text && recoveredEdit.noteEditTargetChanged != true,
+    "Confirming the reviewed source updates only the target and exact reference")
+  editStore.syncing = true
+  check(await editStore.resendMessage(recoveredEdit, text: recoveredEdit.text), "The refreshed update can be sent explicitly")
+  editStore.syncing = false
+  await editStore.flush()
+  check(editStore.pendingMessages.isEmpty && editStore.messages.contains { $0.id == stale.id.uuidString.lowercased() },
+    "Only the current exact source reaches the successful send route")
+
  }
 
  private static func testScopedDraftHandoff(root: URL, url: URL, user: ServiceUser, owner: WorkspaceIdentity,

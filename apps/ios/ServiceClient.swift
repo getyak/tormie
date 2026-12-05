@@ -83,6 +83,7 @@ struct ServiceConfig: Decodable, Sendable {
     var noteResearchSessions: Bool? = nil
     var referenceDayContext: Bool? = nil
     var noteCreateReview: Bool? = nil
+    var noteEditProposals: Bool? = nil
     var agentMarkdownWorkspace: Bool? = nil
     var agentMarkdownMemorySafeEdits: Bool? = nil
   }
@@ -119,8 +120,9 @@ struct RecordMetadata: Codable, Equatable, Sendable {
   var textLayer: String?
   var transcriptionFailed: Bool? = nil
   var audioDurationSeconds: Double? = nil
+  var noteEdit: NoteEditProvenance? = nil
   enum CodingKeys: String, CodingKey {
-    case source, sourceHash, schemaVersion, textSha256, transcript, textLayer, systemCapture, transcriptionFailed, audioDurationSeconds, captureContext
+    case source, sourceHash, schemaVersion, textSha256, transcript, textLayer, systemCapture, transcriptionFailed, audioDurationSeconds, captureContext, noteEdit
     case sourceID = "sourceId"
     case timezone
     case originalHTML = "originalHtml"
@@ -143,9 +145,17 @@ extension RecordMetadata {
       transcript: try values.decodeIfPresent(TranscriptProvenance.self, forKey: .transcript),
       textLayer: try values.decodeIfPresent(String.self, forKey: .textLayer),
       transcriptionFailed: try values.decodeIfPresent(Bool.self, forKey: .transcriptionFailed),
-      audioDurationSeconds: try values.decodeIfPresent(Double.self, forKey: .audioDurationSeconds))
+      audioDurationSeconds: try values.decodeIfPresent(Double.self, forKey: .audioDurationSeconds),
+      noteEdit: try? values.decodeIfPresent(NoteEditProvenance.self, forKey: .noteEdit))
   }
 }
+struct NoteEditProvenance: Codable, Equatable, Sendable {
+  let messageId: String
+  let conversationId: String
+  let fromVersion: Int
+  let toVersion: Int
+}
+
 struct SystemCaptureProvenance: Codable, Equatable, Sendable {
   var channel: String
   var sourceURLs: [String]
@@ -202,6 +212,11 @@ struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
     return meta?.source == "ios" && meta?.transcript?.derived == true
   }
   var reference: SourceReference { SourceReference(recordID: id, version: version, quote: text) }
+  var noteEditSource: SourceReference? {
+    guard version > 0, !bodyIsDerivedTranscript, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+    return SourceReference(recordID: id, version: version, quote: text, purpose: "reference",
+      kind: kind, coordinate: "original_text")
+  }
   var attachmentReference: SourceReference {
     SourceReference(recordID: id, version: version, quote: text, purpose: "attachment", kind: kind,
       assets: assets, coordinate: bodyIsDerivedTranscript ? "derived_transcript" : "original_text")
@@ -325,6 +340,20 @@ struct RecordResponse: Decodable, Sendable {
   var record: ServiceRecord
   var versions: [RecordVersion]?
 }
+struct NoteEditProposal: Decodable, Sendable {
+  let recordId: String
+  let baseVersion: Int
+  var currentVersion: Int
+  let currentText: String
+  var text: String
+  let appliedVersion: Int?
+
+  var canSave: Bool {
+    appliedVersion == nil && baseVersion == currentVersion && baseVersion < Int.max
+      && !currentText.utf8.elementsEqual(text.utf8)
+  }
+}
+
 struct RecordVersion: Decodable, Identifiable, Sendable {
   var version: Int
   var text: String
@@ -466,13 +495,14 @@ struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
     var quote: String
   }
   var replyTo: Reply? = nil
+  var noteEditProposal: Bool? = nil
   var createdAt: String
   var status: String?
   enum CodingKeys: String, CodingKey {
     case id
     case conversationID = "conversationId"
     case agentID = "agentId"
-    case role, text, sources, memorySources, citationSources, agentName, spaceVersion, reactions, reactionVersion, replyTo, createdAt, status
+    case role, text, sources, memorySources, citationSources, agentName, spaceVersion, reactions, reactionVersion, replyTo, noteEditProposal, createdAt, status
   }
 }
 // Shared conversation identities must remain available to lightweight client
@@ -832,6 +862,32 @@ struct ServiceClient: Sendable {
   func record(_ id: String, version: Int? = nil) async throws -> RecordResponse {
     try await request("records/" + id + (version.map { "/versions/\($0)" } ?? ""))
   }
+  func noteEditProposal(messageID: String) async throws -> NoteEditProposal {
+    guard UUID(uuidString: messageID) != nil else { throw WorkspaceError.invalidResponse }
+    struct Response: Decodable, Sendable { let proposal: NoteEditProposal }
+    let response: Response = try await request("messages/" + messageID.lowercased() + "/note-edit")
+    let proposal = response.proposal
+    guard UUID(uuidString: proposal.recordId) != nil,
+      proposal.baseVersion > 0, proposal.baseVersion < Int.max, proposal.currentVersion >= proposal.baseVersion,
+      proposal.appliedVersion.map({ $0 == proposal.baseVersion + 1 && $0 <= proposal.currentVersion }) ?? true,
+      !proposal.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw WorkspaceError.invalidResponse }
+    return proposal
+  }
+  func applyNoteEdit(_ proposal: NoteEditProposal, messageID: String, conversationID: String) async throws -> ServiceRecord {
+    guard proposal.canSave, proposal.baseVersion > 0, UUID(uuidString: messageID) != nil,
+      UUID(uuidString: proposal.recordId) != nil else { throw WorkspaceError.invalidResponse }
+    let messageID = messageID.lowercased()
+    let receipt: RecordResponse = try await request("records/" + proposal.recordId.lowercased() + "/note-edit",
+      method: "POST", body: json(["message_id": messageID, "expected_version": proposal.baseVersion]),
+      idempotency: "note-edit:" + messageID)
+    let record = receipt.record
+    guard record.id.lowercased() == proposal.recordId.lowercased(), record.version == proposal.baseVersion + 1,
+      !record.bodyIsDerivedTranscript, record.text.utf8.elementsEqual(proposal.text.utf8),
+      let lineage = record.meta?.noteEdit, lineage.messageId.lowercased() == messageID,
+      lineage.conversationId.lowercased() == conversationID.lowercased(),
+      lineage.fromVersion == proposal.baseVersion, lineage.toVersion == record.version else { throw WorkspaceError.invalidResponse }
+    return record
+  }
   func recordFeedbackWork(_ ids: [String]) async throws -> [RecordFeedbackWork] {
     struct Response: Decodable, Sendable { var work: [RecordFeedbackWork] }
     let response: Response = try await request("record-work", query: [URLQueryItem(name: "record_ids", value: ids.joined(separator: ","))])
@@ -1066,7 +1122,7 @@ struct ServiceClient: Sendable {
       method: "PUT", body: json(payload), idempotency: id.uuidString)
     return result.message
   }
-  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false, acceptWhileReplying: Bool = false, referenceDay: ChatReferenceDay? = nil, noteCreateReview: Bool = false) throws -> Data {
+  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false, acceptWhileReplying: Bool = false, referenceDay: ChatReferenceDay? = nil, noteCreateReview: Bool = false, noteEditTarget: NoteEditTarget? = nil) throws -> Data {
     let refs = sources.map {
       var value: [String: Any] = ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote]
       if let purpose = $0.purpose { value["purpose"] = purpose }
@@ -1080,12 +1136,16 @@ struct ServiceClient: Sendable {
     if let replyTo { value["reply_to_message_id"] = replyTo }
     if analyzeImages { value["analyze_images"] = true }
     if allowReaction { value["allow_reaction"] = true }
-    if noteResearch { value["note_research"] = true }
+    if let noteEditTarget {
+      value["note_edit_target"] = ["record_id": noteEditTarget.recordID, "version": noteEditTarget.version,
+        "coordinate": "original_text"]
+    }
+    if noteResearch || noteEditTarget != nil { value["note_research"] = true }
     if requestAI && acceptWhileReplying { value["accept_while_replying"] = true }
     if requestAI && (agentID == nil || agentID == "tormie") {
       value["context_timezone"] = TimeZone.current.identifier
     }
-    if requestAI && noteCreateReview && !noteResearch && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+    if requestAI && noteCreateReview && !noteResearch && noteEditTarget == nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       value["note_create_review"] = true
     }
     if requestAI, let referenceDay, sources.contains(where: { $0.purpose != "attachment" }) {

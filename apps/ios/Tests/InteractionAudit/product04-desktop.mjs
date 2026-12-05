@@ -67,17 +67,33 @@ async function macReady() {
 }
 
 async function readExpected() {
+  const captureIdleTimeout = 10 * 60 * 1000;
+  let savedCount = 0;
   let deadline;
-  while (deadline === undefined || Date.now() < deadline) {
+  while (true) {
     try { return await json(file('expected')); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
+
     if (deadline === undefined) {
-      try { await access(file('native-start')); deadline = Date.now() + 240_000; }
+      try { await access(file('native-start')); deadline = Date.now() + captureIdleTimeout; }
       catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    if (deadline !== undefined) {
+      // Hosted XCTest may spend minutes waiting for UI quiescence between saves.
+      // Extend the wait only after another capture reaches the durable outbox.
+      let outbox;
+      try { outbox = await json(file('outbox')); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      if (Array.isArray(outbox) && outbox.length > savedCount && outbox.length <= 10) {
+        savedCount = outbox.length;
+        deadline = Date.now() + captureIdleTimeout;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`iOS capture progress stopped at ${savedCount}/10 durable notes before reconnection.`);
+      }
     }
     await delay(150);
   }
-  throw new Error('Expected ten durable iOS captures before reconnection.');
 }
 
 async function openReader(engine, kind, origin) {
@@ -145,7 +161,10 @@ async function verifyReader(reader, expected) {
     const card = reader.page.locator(`[data-record="${original.id}"]`);
     assert.equal(await card.count(), 1, `${reader.kind} renders each iOS card once`);
     assert.equal(Date.parse(await card.locator('time.card-record-time').getAttribute('datetime')), Date.parse(original.captured_at));
-    if (original.text) assert.equal(await card.locator('.note-markdown > p').first().textContent(), original.text);
+    if (original.text) {
+      const copy = card.locator('.note-markdown > p, .note-markdown > .mac-note-copy > p').first();
+      assert.equal(await copy.textContent(), original.text, `${reader.kind} preserves the rendered original text`);
+    }
     const renderedTags = await card.locator('.record-tag').evaluateAll(buttons => buttons.map(button => button.dataset.recordTag).sort());
     assert.deepEqual(renderedTags, original.tags);
     const { record } = await (await api(reader, prefix + 'records/' + original.id, headers)).json();
@@ -167,7 +186,8 @@ async function verifyReader(reader, expected) {
         assert.ok(state.width > 0 && !state.hidden, `${reader.kind} displays the photo (${JSON.stringify({ ...state,
           responses: reader.mediaRequests.filter(entry => entry.path.includes(asset.id)) })})`);
       } else if (asset.mime_type.startsWith('audio/')) {
-        await card.locator(`[data-voice-slot="${record.id}/${asset.id}"] .voice-player button`).first().waitFor();
+        const originalAudio = card.locator(`[data-voice-asset="${asset.id}"]`);
+        await originalAudio.getByRole('button', { name: 'Play original audio', exact: true }).waitFor();
       }
       const content = await (await api(reader, prefix + 'assets/' + asset.id, headers)).body();
       assert.equal(content.length, asset.size_bytes);

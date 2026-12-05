@@ -596,7 +596,14 @@ test('desktop tool activity and a late reply stay with their earlier turn when s
     }];
     document.body.setAttribute('data-chat-page', '');
     document.querySelector('#chat').style.height = '320px';
-    await makeChat({ chatPage: true }).open();
+    await makeChat({ chatPage: true, request: async (path, options) => {
+      const response = await request(path, options);
+      if (path !== '/messages' || options.method !== 'POST') return response;
+      if (!syntheticMessages.some(message => message.id === response.message.id)) {
+        syntheticMessages.push(response.message);
+      }
+      return { ...response, run: { id: null, status: 'not_requested' } };
+    }}).open();
   });
   const card = page.locator('[data-chat-tool]');
   const order = () => page.locator('[data-account-messages]').evaluate(list =>
@@ -631,14 +638,17 @@ test('desktop tool activity and a late reply stay with their earlier turn when s
   await scroller.evaluate(element => { element.scrollTop = 0; });
   await input.fill('One more question at the bottom');
   await input.press('Enter');
-  await page.getByText('One more question at the bottom', { exact: true }).waitFor();
+  await page.locator('[data-account-messages] > [data-message-id]')
+    .getByText('One more question at the bottom', { exact: true }).waitFor();
   assert.equal(await card.evaluate(tool => Boolean(tool.compareDocumentPosition(
     [...document.querySelectorAll('.message.user')].find(row => row.textContent.includes('One more question at the bottom'))
   ) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
   assert.equal(await scroller.evaluate(element => element.scrollTop > 0 &&
     element.scrollHeight - element.clientHeight - element.scrollTop < 2), true);
   await page.evaluate(() => { syntheticRuns = []; return chat.refresh(); });
-  assert.deepEqual(await order(), ['Find my synthetic notes', 'Here are the matching notes.', 'Which one should I read first?']);
+  assert.deepEqual(await order(), [
+    'Find my synthetic notes', 'Here are the matching notes.', 'Which one should I read first?', 'One more question at the bottom'
+  ]);
 });
 
 test('desktop tool approval shows the exact arguments at its turn before allowing the call', async t => {
@@ -1134,9 +1144,15 @@ test('message actions fit a narrow discussion and close without losing the selec
  const panel=page.locator('.conversation-message-actions');
  const scroller=page.locator('.message-scroller');
  async function assertPanelFits(){
-  const bounds=await panel.boundingBox(),region=await scroller.boundingBox();
-  assert.ok(bounds.x>=region.x && bounds.x+bounds.width<=region.x+region.width);
-  assert.ok(bounds.y>=region.y && bounds.y+bounds.height<=region.y+region.height);
+  const layout=await panel.evaluate(element=>({
+   bounds:element.getBoundingClientRect().toJSON(),
+   region:element.closest('.message-scroller').getBoundingClientRect().toJSON(),
+   anchor:element.parentElement.querySelector('summary').getBoundingClientRect().toJSON(),
+  }));
+  const {bounds,region}=layout;
+  assert.ok(bounds.left>=region.left && bounds.right<=region.right,JSON.stringify(layout));
+  assert.ok(bounds.top>=region.top && bounds.bottom<=region.bottom,JSON.stringify(layout));
+  return layout;
  }
  await trigger.press('Enter');
  await panel.waitFor();
@@ -1158,12 +1174,21 @@ test('message actions fit a narrow discussion and close without losing the selec
  await trigger.click();
  await page.getByRole('textbox',{name:'Message',exact:true}).click();
  assert.equal(await panel.isVisible(),false);
- await page.locator('[data-message-id]').evaluate(el=>{el.style.paddingTop='214px';});
+ // Leave room for the whole message while placing its trigger in the lower half.
+ await scroller.evaluate(element=>{
+  element.querySelector('[data-message-id]').style.paddingTop='156px';
+  element.scrollTop=0;
+ });
+ const lowerAnchor=await trigger.evaluate(element=>{
+  const anchor=element.getBoundingClientRect();
+  const region=element.closest('.message-scroller').getBoundingClientRect();
+  return anchor.top-region.top>region.bottom-anchor.bottom && anchor.bottom<=region.bottom;
+ });
+ assert.equal(lowerAnchor,true,'the trigger starts in the lower half of the scroller');
  await trigger.click();
  await panel.waitFor();
- await assertPanelFits();
- const above=await panel.boundingBox();
- assert.ok(above.y+above.height<=(await trigger.boundingBox()).y);
+ const layout=await assertPanelFits();
+ assert.ok(layout.bounds.bottom<=layout.anchor.top,JSON.stringify(layout));
 });
 
 test('review: concurrent delivery instances claim an owner drain once and report one saved event',async t=>{

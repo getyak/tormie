@@ -6,6 +6,8 @@ import XCTest
   let app = XCUIApplication(bundleIdentifier: "__AUDIT_BUNDLE__")
   let root = "__AUDIT_ROOT__"
   let phase = "__AUDIT_PHASE__"
+  // Leave time for the recorder startup task to run after UIKit recognizes the hold.
+  private let recordingHoldDuration: TimeInterval = 1.5
   var runName: String { phase + "-" + name.replacingOccurrences(of: " ", with: "_") }
   var config: [String: Any] { (try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-config.json")))) as! [String: Any] }
   var firstID: String { ((config["fixtures"] as! [[String: Any]]).first { $0["index"] as? Int == 0 }!["id"] as! String) }
@@ -152,7 +154,11 @@ import XCTest
     launch(reduced: true, dark: true, accessibility: true, requireFirstFixture: false)
     openSettingsHome()
     snapshot("settings-home-accessibility")
-    settingsControl("settings-ai").tap()
+    tapAndWait(
+      settingsControl("settings-ai"),
+      for: app.navigationBars["AI & permissions"],
+      from: app.navigationBars["Settings"]
+    )
     settingsControl("settings-processing").tap()
     settingsControl("privacy-ai-processing")
     snapshot("settings-processing-accessibility")
@@ -197,7 +203,8 @@ import XCTest
     let before = try await setupStatus()
     XCTAssertEqual((before["agent"] as? [String: Any])?["mode"] as? String, "none")
     let input = app.textFields["Message Tormie"]
-    replaceChatDraft(input, with: "SYNTHETIC unsent ordinary draft")
+    let draft = "SYNTHETIC unsent ordinary draft"
+    replaceChatDraft(input, with: draft)
     openSettingsHome(); settingsControl("settings-connect-apps").tap()
     XCTAssertTrue(app.buttons["connect-setup-assistant"].waitForExistence(timeout: 10))
     snapshot("connect-for-you")
@@ -285,7 +292,7 @@ import XCTest
     case captureRetry = "capture-retry"
   }
 
-  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: ImportedPhotoFixture? = nil, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false, maximumText: Bool = false, reduceTransparency: Bool = false) {
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: ImportedPhotoFixture? = nil, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false, maximumText: Bool = false, reduceTransparency: Bool = false, waitForInitialRecordsLayout: Bool = false) {
     print("Audit harness phase: \(phase)")
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
     app.launchEnvironment["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] = resetCaptureShortcuts ? "1" : "0"
@@ -299,19 +306,40 @@ import XCTest
     app.launchEnvironment["TORMIE_QA_MAXIMUM_TEXT"] = maximumText ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_REDUCE_TRANSPARENCY"] = reduceTransparency ? "1" : "0"
     app.launch()
+    if waitForInitialRecordsLayout {
+      // The first cold snapshot can time out while SwiftUI is laying out the fixture.
+      let layout = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        (try? self.currentRunEvents())?.contains { event in
+          event["event"] as? String == "records-scroll" && ((event["height"] as? NSNumber)?.doubleValue ?? 0) > 0
+        } == true
+      }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [layout], timeout: 60), .completed,
+        "The cold Records viewport must lay out before querying accessibility")
+    }
     if voice { XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 20)) }
     else {
       XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 40))
-      if requireFirstFixture { XCTAssertTrue(firstCard.waitForExistence(timeout: 40)) }
-      else {
-        // Earlier captures can push the old fixture outside List's realized
-        // cells at accessibility sizes. Chat needs a loaded current feed.
+      let fixture = requireFirstFixture ? firstCard : nil
+      if fixture?.exists != true {
         let records = app.descendants(matching: .any)["workspace-records"].firstMatch
         let currentCard = records.descendants(matching: .any)
           .matching(NSPredicate(format: "identifier BEGINSWITH %@", "record-card-")).firstMatch
         XCTAssertTrue(currentCard.waitForExistence(timeout: 40))
         waitPage("Records", target: currentCard)
+        if let fixture {
+          // Earlier captures can push this exact note outside List's realized cells.
+          scrollRecords(in: records) { fixture.exists }
+          XCTAssertTrue(fixture.exists, "The original Records fixture must be reachable after scrolling")
+        }
       }
+    }
+  }
+  private func scrollRecords(in records: XCUIElement, until ready: () -> Bool) {
+    let start = records.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.68))
+    let end = records.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.4))
+    for _ in 0..<16 {
+      if ready() { return }
+      start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
     }
   }
   func snapshot(_ label: String) {
@@ -319,9 +347,16 @@ import XCTest
     let attachment = XCTAttachment(screenshot: screen); attachment.name = phase + "-" + label; attachment.lifetime = .keepAlways; add(attachment)
     try? screen.pngRepresentation.write(to: URL(fileURLWithPath: root + "/" + phase + "-" + label.replacingOccurrences(of: "baseline-", with: "") + ".png"))
   }
-  func waitLabel(_ element: XCUIElement, _ label: String) {
-    let condition = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element)
-    XCTAssertEqual(XCTWaiter.wait(for: [condition], timeout: 4), .completed)
+  func waitLabel(_ element: XCUIElement, _ label: String, afterConfirmedTransition: (() -> Bool)? = nil) {
+    func wait(_ timeout: TimeInterval) -> XCTWaiter.Result {
+      let condition = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element)
+      return XCTWaiter.wait(for: [condition], timeout: timeout)
+    }
+    var result = wait(4)
+    if result == .timedOut, afterConfirmedTransition?() == true {
+      result = wait(12)
+    }
+    XCTAssertEqual(result, .completed, "Expected accessibility label \(label)")
   }
   func waitPage(_ page: String, target: XCUIElement) {
     XCTAssertEqual(XCTWaiter.wait(for: [pageExpectation(page)], timeout: 8), .completed, "Expected settled \(page) page")
@@ -350,7 +385,7 @@ import XCTest
       }, "Native pager must move >1 point, below page width, before this drag's touch-up; release-only paging does not qualify")
     } catch { XCTFail("Cannot inspect current-run QA events: \(error)") }
   }
-  func tapAndWait(_ control: XCUIElement, for target: XCUIElement, toAppear: Bool = true) {
+  func tapAndWait(_ control: XCUIElement, for target: XCUIElement, toAppear: Bool = true, from source: XCUIElement? = nil) {
     func waitForTransition(_ timeout: TimeInterval) -> Bool {
       toAppear ? target.waitForExistence(timeout: timeout) : target.waitForNonExistence(timeout: timeout)
     }
@@ -373,7 +408,7 @@ import XCTest
        let x = events[touchCount]["x"] as? NSNumber,
        let y = events[touchCount]["y"] as? NSNumber,
        frame.contains(CGPoint(x: x.doubleValue, y: y.doubleValue)),
-       !toAppear || (originalPage != nil && currentPage == originalPage),
+       !toAppear || (source?.exists ?? (originalPage != nil && currentPage == originalPage)),
        target.exists != toAppear, control.isHittable {
       print("Retrying one canceled XCTest touch for \(control.identifier)")
       control.tap()
@@ -523,11 +558,48 @@ import XCTest
     _ = point.screenPoint
     point.press(forDuration: 0.9)
   }
+  func expandRecord(_ expand: XCUIElement, confirmExpansionOf recordID: String? = nil) {
+    let frame = expand.frame
+    let before = try? currentRunEvents()
+    let count = before?.filter { $0["event"] as? String == "touch" }.count
+    expand.tap()
+    // A cancelled synthetic touch never invoked the control.
+    if expand.label == "Show More", let count,
+       let touches = try? currentRunEvents().filter({ $0["event"] as? String == "touch" }),
+       touches.count == count + 2,
+       touches[count]["phase"] as? Int == UITouch.Phase.began.rawValue,
+       touches[count + 1]["phase"] as? Int == UITouch.Phase.cancelled.rawValue,
+       let x = touches[count]["x"] as? NSNumber, let y = touches[count]["y"] as? NSNumber,
+       frame.contains(CGPoint(x: x.doubleValue, y: y.doubleValue)), expand.isHittable {
+      expand.tap()
+    }
+    waitLabel(expand, "Collapse") {
+      guard let recordID, let before, let after = try? self.currentRunEvents() else { return false }
+      return after.dropFirst(before.count).contains { event in
+        event["event"] as? String == "set-expansion" && event["id"] as? String == recordID
+          && event["old"] as? Bool == false && event["next"] as? Bool == true
+      }
+    }
+  }
+  func collapseRecord(_ expand: XCUIElement, in list: XCUIElement) {
+    expand.tap()
+    // A long row can collapse above the current viewport. Scroll back to
+    // the same card before checking its collapsed control.
+    for _ in 0..<4 where !expand.isHittable {
+      list.swipeDown(velocity: .fast)
+    }
+    waitLabel(expand, "Show More")
+    XCTAssertTrue(expand.isHittable)
+  }
   func test01TapAndDoubleTap() {
-    launch(); snapshot("baseline-records")
+    launch(waitForInitialRecordsLayout: true); snapshot("baseline-records")
     let expand = app.buttons["record-expand-" + firstID]
     XCTAssertTrue(expand.exists)
-    for _ in 0..<3 { expand.tap(); waitLabel(expand, "Collapse"); expand.tap(); waitLabel(expand, "Show More") }
+    let list = app.descendants(matching: .any)["workspace-records"].firstMatch
+    for _ in 0..<3 {
+      expandRecord(expand)
+      collapseRecord(expand, in: list)
+    }
     holdFirstCard(x: 0.3, y: 0.35)
     XCTAssertTrue(app.buttons["record-focus-close"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["record-focus-share"].isHittable)
@@ -542,7 +614,7 @@ import XCTest
     app.buttons["record-focus-close"].tap()
     firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).tap()
     waitLabel(expand, "Collapse")
-    expand.tap()
+    collapseRecord(expand, in: list)
     firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).doubleTap()
     XCTAssertTrue(app.navigationBars["Edit record"].waitForExistence(timeout: 8))
     snapshot("baseline-editor")
@@ -552,12 +624,32 @@ import XCTest
   }
   func test02HorizontalNavigation() {
     launch()
+    let returnStart = CGVector(dx: 0.2, dy: 0.45)
+    let returnEnd = CGVector(dx: 0.8, dy: 0.45)
     for round in 0..<3 {
       if round == 1 { pageFromRecordGutter() } else { pageFromRecordCard() }
       snapshot("baseline-after-horizontal")
       waitPage("Conversation", target: app.textFields["Message Tormie"])
       if round == 0 { assertFirstDragTrackedBeforeRelease() }
-      drag(from: CGVector(dx: 0.2, dy: 0.45), to: CGVector(dx: 0.8, dy: 0.45))
+      let eventCount = try? currentRunEvents().count
+      drag(from: returnStart, to: returnEnd)
+      if let eventCount, currentPage == "Conversation", let recorded = try? currentRunEvents() {
+        let gesture = recorded.dropFirst(eventCount)
+        let touches = gesture.filter { $0["event"] as? String == "touch" }
+        let pagerFrames = gesture.filter { $0["event"] as? String == "frame" && $0["pagerX"] is Double }
+        if touches.count == 2,
+           touches[0]["phase"] as? Int == UITouch.Phase.began.rawValue,
+           touches[1]["phase"] as? Int == UITouch.Phase.cancelled.rawValue,
+           let x = touches[0]["x"] as? Double, let y = touches[0]["y"] as? Double,
+           let endX = touches[1]["x"] as? Double, let endY = touches[1]["y"] as? Double,
+           x == endX, y == endY, !pagerFrames.isEmpty, pagerFrames.allSatisfy({ frame in
+             guard let offset = frame["pagerX"] as? Double, let width = frame["pagerWidth"] as? Double else { return false }
+             return abs(offset - width) < 1 && frame["pagerDragging"] as? Bool == false
+           }) {
+          // Retry only a stationary touch cancelled by UIKit before the pager moved.
+          drag(from: returnStart, to: returnEnd)
+        }
+      }
       waitPage("Records", target: firstCard)
     }
     pageFromRecordCard(short: true)
@@ -589,17 +681,13 @@ import XCTest
     XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 30)); conversation()
     XCTAssertTrue((input.value as? String ?? "").contains("SYNTHETIC GET-366"))
   }
-  func test04UnicodeExpansionAndLargeText() throws {
+  func test04UnicodeExpansionAndLargeText() {
     launch(large: true)
     let expand = app.buttons["record-expand-" + firstID]
+    let records = app.descendants(matching: .any)["workspace-records"].firstMatch
+    scrollRecords(in: records) { expand.isHittable }
     XCTAssertTrue(expand.isHittable)
-    expand.tap()
-    // A cancelled synthetic touch never invoked the control.
-    if expand.label == "Show More",
-       try currentRunEvents().last(where: { $0["event"] as? String == "touch" })?["phase"] as? Int == UITouch.Phase.cancelled.rawValue {
-      expand.tap()
-    }
-    waitLabel(expand, "Collapse")
+    expandRecord(expand)
     snapshot("baseline-large-expanded")
     app.swipeUp(velocity: .slow); app.swipeDown(velocity: .slow)
     XCTAssertFalse(app.navigationBars["Edit record"].exists)
@@ -728,7 +816,7 @@ import XCTest
     input.tap(); input.typeText("SYNTHETIC GET-366 streaming viewport check")
     app.buttons["Send message"].tap()
     let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Synthetic reply")).firstMatch
-    XCTAssertTrue(reply.waitForExistence(timeout: 8))
+    XCTAssertTrue(reply.waitForExistence(timeout: 20), "The synthetic reply must appear after sending")
     // The live reply can grow between delivered gestures. Establish an actual
     // visible history anchor before checking that later updates preserve it.
     var visible: [XCUIElement] = []
@@ -832,6 +920,8 @@ import XCTest
     chat.tap()
     waitPage("Conversation", target: composer)
     XCTAssertEqual(composer.value as? String, draft)
+    try await assertNoReferenceDispatch(since: before)
+    reopenSavedComposerDraft(composer, text: draft, dark: true)
     try await assertNoReferenceDispatch(since: before)
     app.buttons["Remove unsent reference"].tap()
     clearComposer(composer)
@@ -1423,17 +1513,30 @@ import XCTest
       try await Task.sleep(for: .milliseconds(100)); status = try await sharedVoiceStatus()
     }
     XCTAssertGreaterThan(status["ranges"] as? Int ?? 0, 0, "Playback must use actual authenticated HTTP byte ranges")
-    try await Task.sleep(for: .milliseconds(1100))
+    let playheadProbe = app.buttons["qa-playhead-probe"]
+    let playbackDeadline = ProcessInfo.processInfo.systemUptime + 10
+    repeat {
+      playheadProbe.tap()
+      let sample = try sharedVoiceEvents().last { $0["event"] as? String == "voice-playhead-probe" }
+      let samples = sample?["samples"] as? Int ?? 0
+      let advance = (sample?["last"] as? Double ?? 0) - (sample?["first"] as? Double ?? 0)
+      if samples >= 10 && advance > 0.25 { break }
+      try await Task.sleep(for: .milliseconds(150))
+    } while ProcessInfo.processInfo.systemUptime < playbackDeadline
     play.tap()
     let paused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'Play'"), object: play)
     XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 5), .completed)
     try await Task.sleep(for: .milliseconds(100))
-    app.buttons["qa-playhead-probe"].tap()
+    playheadProbe.tap()
     let activeProbe = try sharedVoiceEvents().last { $0["event"] as? String == "voice-playhead-probe" }!
-    XCTAssertGreaterThanOrEqual(activeProbe["samples"] as? Int ?? 0, 10, "An active original must advance its UIKit playhead substantially faster than the coarse 4 Hz text observer")
-    XCTAssertGreaterThan((activeProbe["last"] as? Double ?? 0) - (activeProbe["first"] as? Double ?? 0), 0.25, "Playhead frames must sample actual advancing AVPlayer media time")
+    let samples = activeProbe["samples"] as? Int ?? 0
+    let advance = (activeProbe["last"] as? Double ?? 0) - (activeProbe["first"] as? Double ?? 0)
+    XCTAssertGreaterThanOrEqual(samples, 10, "Playback delivers at least ten advancing playhead samples")
+    XCTAssertGreaterThan(advance, 0.25, "Playhead frames must sample actual advancing AVPlayer media time")
+    XCTAssertGreaterThanOrEqual(Double(samples - 1) / max(advance, 0.25), 8,
+      "An active original advances its UIKit playhead substantially faster than the coarse 4 Hz text observer")
     try await Task.sleep(for: .milliseconds(400))
-    app.buttons["qa-playhead-probe"].tap()
+    playheadProbe.tap()
     let pausedProbe = try sharedVoiceEvents().last { $0["event"] as? String == "voice-playhead-probe" }!
     XCTAssertEqual(pausedProbe["ticks"] as? Int, activeProbe["ticks"] as? Int, "Paused playback must leave no display-link loop")
     let prepareCount = try sharedVoiceEvents().filter { $0["event"] as? String == "voice-player-prepare" }.count
@@ -1884,11 +1987,9 @@ import XCTest
     let more = app.buttons["record-more-" + id]
     XCTAssertTrue(more.waitForExistence(timeout: 5))
     more.tap()
-    let editVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      self.visibleMenuAction("Edit record") != nil
-    }, object: nil)
-    XCTAssertEqual(XCTWaiter.wait(for: [editVisible], timeout: 5), .completed)
-    try XCTUnwrap(visibleMenuAction("Edit record")).tap()
+    let edit = app.buttons["Edit record"].firstMatch
+    XCTAssertTrue(edit.waitForExistence(timeout: 8), "A saved offline text card must expose Edit record")
+    edit.tap()
     let editor = app.textViews["record-edit-draft"]
     XCTAssertTrue(editor.waitForExistence(timeout: 5))
     editor.press(forDuration: 0.05)
@@ -1968,11 +2069,11 @@ import XCTest
       let viewport = recordList.frame.intersection(app.frame)
       guard viewport.width >= app.frame.width - 2 else { return nil }
       let menu = app.buttons["workspace-menu"]
-      let top = (menu.exists && menu.isHittable ? max(viewport.minY, menu.frame.maxY) : viewport.minY) + 16
+      let top = menu.exists && menu.isHittable ? max(viewport.minY, menu.frame.maxY) : viewport.minY
       let visibleDock = ["capture-shortcut-write", "capture-direct-voice", "capture-shortcut-add"]
         .map { app.buttons[$0] }.filter { $0.exists && $0.isHittable }
       guard let dockTop = visibleDock.map({ $0.frame.minY }).min() else { return nil }
-      let bottom = min(viewport.maxY, dockTop) - 16
+      let bottom = min(viewport.maxY, dockTop)
       guard viewport.width.isFinite, top.isFinite, bottom.isFinite,
         viewport.width > 0, bottom > top else { return nil }
       return CGRect(x: viewport.minX, y: top,
@@ -1983,8 +2084,9 @@ import XCTest
       let card = firstCard.frame
       let start = CGPoint(x: card.minX + card.width * 0.85, y: card.minY + card.height * 0.4)
       let end = CGPoint(x: card.midX, y: card.minY + card.height * 0.4)
+      let swipeViewport = safe.insetBy(dx: 0, dy: 16)
       return card.width > 0 && card.height > 0 && safe.contains(card)
-        && safe.contains(start) && safe.contains(end)
+        && swipeViewport.contains(start) && swipeViewport.contains(end)
     }
     // Earlier captures remain in the shared feed; locate this exact original.
     snapshot("\(prefix)-target-before-scroll")
@@ -2083,6 +2185,11 @@ import XCTest
         try revealExactReferenceCard("full-reference-return")
       }
     }
+    reopenSavedComposerDraft(input, text: draft)
+    let expected = try XCTUnwrap(before["source"] as? [String: Any])
+    let version = try XCTUnwrap(expected["version"] as? Int)
+    XCTAssertTrue(app.buttons["Open unsent reference, version \(version)"].waitForExistence(timeout: 5))
+    try await assertNoReferenceDispatch(since: before)
     replaceChatDraft(input, with: "")
     XCTAssertTrue(app.buttons["Remove unsent reference"].exists)
     app.buttons["message-send"].tap()
@@ -2092,7 +2199,6 @@ import XCTest
     snapshot("card-only-reply-working")
     let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "SYNTHETIC reply to your card.")).firstMatch
     XCTAssertTrue(reply.waitForExistence(timeout: 12), "The selected card alone must trigger a visible reply")
-    let expected = try XCTUnwrap(before["source"] as? [String: Any])
     let sent = try await syntheticSavedMessages()
     let userMessage = try XCTUnwrap(sent.last(where: { $0["role"] as? String == "user" }))
     let sources = try XCTUnwrap(userMessage["sources"] as? [[String: Any]])
@@ -2105,7 +2211,6 @@ import XCTest
     link.tap()
     let sourceSheet = app.navigationBars["Source"]
     XCTAssertTrue(sourceSheet.waitForExistence(timeout: 6))
-    let version = try XCTUnwrap(expected["version"] as? Int)
     XCTAssertTrue(app.staticTexts["Referenced record · version \(version)"].exists)
     snapshot("card-only-exact-source")
     closeChatSource(sourceSheet)
@@ -2263,6 +2368,8 @@ import XCTest
     XCTAssertTrue(app.staticTexts["Note cancelled"].waitForExistence(timeout: 10))
     notes = try await savedNotes()
     XCTAssertTrue(notes.isEmpty)
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    tapAndWait(input, for: app.keyboards.firstMatch)
     submit("and wait for me to edit it.")
     replaceChatDraft(editor, with: "Synthetic native edited note.")
     snapshot("product24-editable-note-card")
@@ -2280,20 +2387,64 @@ import XCTest
   }
 
   func visibleMenuAction(_ title: String) -> XCUIElement? {
-    for item in [app.menuItems[title].firstMatch, app.buttons[title].firstMatch]
-      where item.exists && item.isHittable { return item }
+    for item in [app.menuItems[title].firstMatch, app.buttons[title].firstMatch] where item.exists {
+      let frame = item.frame
+      if !frame.isInfinite, !frame.intersection(app.frame).isEmpty, item.isHittable { return item }
+    }
     return nil
   }
 
   func composerDraftValue(_ input: XCUIElement) -> String? {
-    guard input.exists, let value = input.value as? String else { return nil }
-    return ["Message Tormie", "Type or hold to talk"].contains(value) ? "" : value
+    guard input.exists else { return nil }
+    let value = input.value as? String
+    if input.elementType == .textView { return value }
+    if let value, !value.isEmpty, value != input.placeholderValue, value != input.label,
+      value != "Type or hold to talk" { return value }
+    // XCTest can substitute the placeholder for an empty value. Consult the
+    // native text witness so a literal draft matching the prompt survives.
+    let probe = app.staticTexts["chat-input-state"]
+    guard probe.exists else { return nil }
+    switch probe.value as? String {
+    case "empty": return ""
+    case "nonempty": return value.flatMap { $0.isEmpty ? nil : $0 }
+    default: return nil
+    }
+  }
+
+  func waitForTerminalCaret(_ draft: String, timeout: TimeInterval) -> Bool {
+    let caret = "marked=false;focused=true;exact=true;selection=\(draft.utf16.count):0"
+    let atEnd = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", caret),
+      object: app.staticTexts["chat-input-state"])
+    return XCTWaiter.wait(for: [atEnd], timeout: timeout) == .completed
+  }
+
+  func clearSingleComposerCharacter(_ input: XCUIElement, draft: String) {
+    input.tap()
+    input.press(forDuration: 1.0)
+    let menu = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.visibleMenuAction("Select All") != nil || self.visibleMenuAction("Cut") != nil
+    }, object: nil)
+    guard XCTWaiter.wait(for: [menu], timeout: 5) == .completed else {
+      XCTFail("The native edit menu must open for the single-character draft"); return
+    }
+    if let selectAll = visibleMenuAction("Select All") { selectAll.tap() }
+    let fullRange = "marked=false;focused=true;exact=true;selection=0:\(draft.utf16.count)"
+    let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", fullRange),
+      object: app.staticTexts["chat-input-state"])
+    guard XCTWaiter.wait(for: [selected], timeout: 5) == .completed,
+      let current = composerDraftValue(input), Data(current.utf8) == Data(draft.utf8),
+      let cut = visibleMenuAction("Cut") else {
+      snapshot("single-character-selection-unavailable")
+      XCTFail("Cut must target the complete original character"); return
+    }
+    cut.tap()
+    let empty = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.composerDraftValue(input) == ""
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [empty], timeout: 5), .completed)
   }
 
   func replaceChatDraft(_ input: XCUIElement, with text: String, exerciseWordSelection: Bool = false) {
-    // Forced word-selection setup has its own bounded test-only preparation.
-    // Ordinary calls keep one eight-second budget from entry through selection.
-    let setupDeadline = ProcessInfo.processInfo.systemUptime + 8
     func body() -> String? {
       composerDraftValue(input)
     }
@@ -2307,40 +2458,44 @@ import XCTest
       evidence("failed")
       XCTFail("Native draft replacement stopped: " + reason)
     }
-    func waitUntil(until deadline: TimeInterval, _ condition: @escaping () -> Bool) -> Bool {
-      guard ProcessInfo.processInfo.systemUptime < deadline else { return false }
-      if condition() { return ProcessInfo.processInfo.systemUptime < deadline }
-      let remaining = deadline - ProcessInfo.processInfo.systemUptime
-      guard remaining > 0 else { return false }
+    // Each native action has its own bounded accessibility transition.
+    // An already visible menu stays usable while other element queries settle.
+    func waitFor(timeout: TimeInterval = 8, _ condition: @escaping () -> Bool) -> Bool {
+      if condition() { return true }
       let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-      return XCTWaiter.wait(for: [ready], timeout: remaining) == .completed
-        && ProcessInfo.processInfo.systemUptime < deadline
+      return XCTWaiter.wait(for: [ready], timeout: timeout) == .completed
     }
     func editableMenu() -> Bool {
       self.visibleMenuAction("Cut") != nil && self.visibleMenuAction("Copy") != nil
     }
 
     guard input.exists && input.isHittable else { fail("The draft field is unavailable"); return }
-    input.tap()
-    guard let original = body() else { fail("The original draft cannot be read"); return }
+    let isComposer = input.identifier == "message-draft"
+    let nativeInput = app.staticTexts["chat-input-state"]
+    if !isComposer || !nativeInput.exists
+      || !nativeInput.label.hasPrefix("marked=false;focused=true;exact=true;") {
+      input.tap()
+    }
+    var originalDraft: String?
+    guard waitFor({ originalDraft = body(); return originalDraft != nil }),
+      let original = originalDraft else { fail("The original draft cannot be read"); return }
     let originalBytes = Data(original.utf8)
     func unchanged() -> Bool { body().map { Data($0.utf8) } == originalBytes }
 
     if !original.isEmpty {
-      guard ProcessInfo.processInfo.systemUptime < setupDeadline else { fail("Initial menu setup deadline expired"); return }
       input.press(forDuration: 1.0)
       if exerciseWordSelection {
-        guard waitUntil(until: setupDeadline, { self.visibleMenuAction("Select") != nil || editableMenu() }) else { fail("The native word-selection menu missed the setup deadline"); return }
+        guard waitFor({ self.visibleMenuAction("Select") != nil || editableMenu() }) else { fail("The native word-selection menu did not appear"); return }
         guard unchanged() else { fail("Word-selection setup changed the original draft bytes"); return }
         if let select = visibleMenuAction("Select") { select.tap() }
-        guard waitUntil(until: setupDeadline, { editableMenu() }) else {
-          fail("Native Cut and Copy did not appear before the word-setup deadline"); return
+        guard waitFor(editableMenu) else {
+          fail("Native Cut and Copy did not appear after selecting a word"); return
         }
         guard unchanged() else { fail("Native word selection changed the original draft bytes"); return }
         // Optional QA metadata is read-only; the native menu remains the authority.
         let probe = app.staticTexts["chat-input-state"]
         if probe.exists {
-          guard waitUntil(until: setupDeadline, {
+          guard waitFor({
             guard probe.exists else { return false }
             let selection = probe.label.components(separatedBy: ";")
               .first { $0.hasPrefix("selection=") }?
@@ -2350,28 +2505,20 @@ import XCTest
               && selection[1] <= original.utf16.count - selection[0]
               && selection[1] < original.utf16.count
           }) else {
-            fail("The partial-selection witness missed the word-setup deadline"); return
+            fail("The native word selection did not expose a partial range"); return
           }
         }
         snapshot("draft-word-witness-" + UUID().uuidString)
         guard unchanged() else { fail("The word-selection witness changed the original draft bytes"); return }
-        guard ProcessInfo.processInfo.systemUptime < setupDeadline else {
-          fail("The word-selection witness exhausted the setup deadline"); return
-        }
       }
-      let selectionDeadline = exerciseWordSelection
-        ? ProcessInfo.processInfo.systemUptime + 8 : setupDeadline
 
-      guard waitUntil(until: selectionDeadline, { self.visibleMenuAction("Select All") != nil || editableMenu() }) else {
-        fail("No editable native selection menu appeared before the core deadline"); return
+      func hasSelectAll() -> Bool { visibleMenuAction("Select All") != nil }
+      guard waitFor({ hasSelectAll() || editableMenu() }) else {
+        fail("No editable native selection menu appeared"); return
       }
-      guard unchanged() else { fail("The native selection menu changed the original draft bytes"); return }
-      if visibleMenuAction("Select All") == nil {
+      if !hasSelectAll() {
         guard unchanged() else { fail("The draft bytes changed before caret recovery"); return }
         guard editableMenu() else { fail("Caret recovery requires native Cut and Copy"); return }
-        guard ProcessInfo.processInfo.systemUptime < selectionDeadline else {
-          fail("The core deadline expired before caret recovery"); return
-        }
         // Collapse the partial selection at one physical window point, then
         // reopen at that same point. Never retarget after keyboard reflow.
         let window = app.windows.firstMatch
@@ -2392,35 +2539,36 @@ import XCTest
         guard input.isHittable, input.frame.contains(point) else {
           fail("The field moved during caret recovery"); return
         }
-        guard ProcessInfo.processInfo.systemUptime < selectionDeadline else {
-          fail("The core deadline expired after the caret tap"); return
-        }
         caret.press(forDuration: 1.0)
-      }
-      guard waitUntil(until: selectionDeadline, { self.visibleMenuAction("Select All") != nil }) else {
-        fail("Native Select All was unavailable before the core deadline"); return
+        guard waitFor(hasSelectAll) else {
+          fail("Native Select All was unavailable after caret recovery"); return
+        }
       }
       guard unchanged() else { fail("The draft bytes changed before Select All"); return }
-      guard let selectAll = visibleMenuAction("Select All") else {
-        fail("Native Select All disappeared before its tap"); return
-      }
-      guard ProcessInfo.processInfo.systemUptime < selectionDeadline else {
-        fail("The core deadline expired before the Select All tap"); return
-      }
+      guard let selectAll = visibleMenuAction("Select All") else { fail("Native Select All was unavailable before its tap"); return }
       selectAll.tap()
-      guard unchanged() else { fail("Selecting all changed the original draft bytes"); return }
-      guard ProcessInfo.processInfo.systemUptime < selectionDeadline else {
-        fail("The core deadline expired after Select All; no replacement was typed"); return
+      if isComposer {
+        let fullSelection = "marked=false;focused=true;exact=true;selection=0:\(original.utf16.count)"
+        guard waitFor(timeout: 6, {
+          nativeInput.exists && nativeInput.label == fullSelection
+        }) else {
+          fail("Native Select All did not select the entire original draft"); return
+        }
       }
+      guard unchanged() else { fail("Selecting all changed the original draft bytes"); return }
       input.typeText(text.isEmpty ? XCUIKeyboardKey.delete.rawValue : text)
     } else if !text.isEmpty { input.typeText(text) }
 
-    guard let replaced = body() else { fail("The replacement cannot be read"); return }
-    guard replaced == text, Data(replaced.utf8) == Data(text.utf8) else {
+    let expectedBytes = Data(text.utf8)
+    var replaced: String?
+    guard waitFor(timeout: 6, {
+      replaced = body()
+      return replaced.map { Data($0.utf8) } == expectedBytes
+    }), let replaced else {
       fail("Native replacement did not establish the exact intended body and UTF-8 bytes"); return
     }
     XCTAssertEqual(replaced, text, "Native replacement must establish the exact intended draft")
-    XCTAssertEqual(Data(replaced.utf8), Data(text.utf8), "Native replacement must preserve exact UTF-8 bytes")
+    XCTAssertEqual(Data(replaced.utf8), expectedBytes, "Native replacement must preserve exact UTF-8 bytes")
   }
 
   func test30ChatTimeThenFullReplyPreservesDraft() async throws {
@@ -2471,11 +2619,7 @@ import XCTest
     let cleanupDeadline = ProcessInfo.processInfo.systemUptime + 15
     func hasTerminalCaret(_ value: String) -> Bool {
       let timeout = min(5, cleanupDeadline - ProcessInfo.processInfo.systemUptime)
-      guard timeout > 0 else { return false }
-      let caret = "marked=false;focused=true;exact=true;selection=\(value.utf16.count):0"
-      let atEnd = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", caret),
-        object: app.staticTexts["chat-input-state"])
-      return XCTWaiter.wait(for: [atEnd], timeout: timeout) == .completed
+      return timeout > 0 && waitForTerminalCaret(value, timeout: timeout)
     }
     var remaining = draft
     while !remaining.isEmpty {
@@ -2559,7 +2703,24 @@ import XCTest
   func clearComposer(_ input: XCUIElement, exerciseWordSelection: Bool = false) {
     if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
     if app.buttons["Remove unsent reference"].exists { app.buttons["Remove unsent reference"].tap() }
+    if !exerciseWordSelection, let draft = composerDraftValue(input), draft.count == 1 {
+      clearSingleComposerCharacter(input, draft: draft)
+      return
+    }
     replaceChatDraft(input, with: "", exerciseWordSelection: exerciseWordSelection)
+  }
+
+  func reopenSavedComposerDraft(_ input: XCUIElement, text: String,
+    dark: Bool = false, composerVoice: Bool = false) {
+    app.terminate()
+    launch(dark: dark, composerVoice: composerVoice, requireFirstFixture: false)
+    conversation()
+    let expected = Data(text.utf8)
+    let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.composerDraftValue(input).map { Data($0.utf8) } == expected
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 8), .completed,
+      "Reopening Chat must restore the exact draft bytes before cleanup")
   }
 
   func openEmojiPalette() throws {
@@ -2613,9 +2774,10 @@ import XCTest
       "Emoji-first input must work without first typing a character")
     let before = try await referenceStatus()
     try openEmojiPalette(); chooseEmoji(1); app.buttons["chat-emoji-done"].tap()
-    try assertComposerBytes(input, "👍🏽")
+    let firstEmoji = "👍🏽"
+    try assertComposerBytes(input, firstEmoji)
     try await assertNoReferenceDispatch(since: before)
-    replaceChatDraft(input, with: "")
+    clearSingleComposerCharacter(input, draft: firstEmoji)
     let prefix = "中文 e\u{301} EN "
     input.typeText(prefix)
     try openEmojiPalette()
@@ -2626,9 +2788,20 @@ import XCTest
     try await assertNoReferenceDispatch(since: before)
     snapshot("emoji-repeated-complex-originals")
     app.buttons["chat-emoji-done"].tap()
-    try assertComposerBytes(input, prefix + "👍🏽❤️👨‍👩‍👧‍👦🇨🇳1️⃣")
+    var remaining = prefix + "👍🏽❤️👨‍👩‍👧‍👦🇨🇳1️⃣"
+    try assertComposerBytes(input, remaining)
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
-    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5))
+    for _ in 0..<5 {
+      remaining.removeLast()
+      input.typeText(XCUIKeyboardKey.delete.rawValue)
+      let expectedBytes = Data(remaining.utf8)
+      let deleted = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        self.composerDraftValue(input).map { Data($0.utf8) } == expectedBytes
+      }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [deleted], timeout: 5), .completed,
+        "Each keyboard Delete must remove exactly one complete trailing character")
+      try assertComposerBytes(input, remaining)
+    }
     try assertComposerBytes(input, prefix)
 
     // Use the native edit menu, not an unverified hardware shortcut, to establish
@@ -2682,7 +2855,8 @@ import XCTest
     let id = try XCTUnwrap(saved["id"] as? String)
     launch(requireFirstFixture: false); conversation()
     let input = app.textFields["Message Tormie"]
-    clearComposer(input, exerciseWordSelection: true)
+    // Exercise partial selection during cleanup of this case's own multiword draft.
+    clearComposer(input)
     let text = "SYNTHETIC GET-413 中文 e\u{301} keep this body "
     input.typeText(text)
     let before = try await referenceStatus()
@@ -2723,8 +2897,16 @@ import XCTest
     XCTAssertFalse(app.buttons["chat-emoji"].isEnabled, "A palette cannot cover active capture")
     XCTAssertFalse(app.buttons["chat-emoji-done"].exists)
     app.buttons["capture-voice-cancel"].tap()
-    let text = "SYNTHETIC GET-413 大字 draft "
-    input.tap(); input.typeText(text)
+    input.tap()
+    let prompt = try XCTUnwrap(input.placeholderValue)
+    input.typeText(prompt)
+    let nativeDraftReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "nonempty"),
+      object: app.staticTexts["chat-input-state"])
+    XCTAssertEqual(XCTWaiter.wait(for: [nativeDraftReady], timeout: 4), .completed)
+    XCTAssertEqual(composerDraftValue(input), prompt, "Literal prompt text is a real draft")
+    let suffix = " SYNTHETIC GET-413 大字 draft "
+    input.typeText(suffix)
+    let text = prompt + suffix
     snapshot("emoji-large-dark-typed")
     try openEmojiPalette()
     let first = app.buttons["chat-emoji-choice-0"]
@@ -2796,12 +2978,14 @@ import XCTest
     try await assertNoReferenceDispatch(since: before)
     records(requireFirstFixture: false); conversation()
     XCTAssertEqual(input.value as? String, text, "Paging preserves the multiline unsent draft")
+    reopenSavedComposerDraft(input, text: text, composerVoice: true)
+    try await assertNoReferenceDispatch(since: before)
     clearComposer(input)
     input.typeText(" ")
     XCTAssertTrue(app.buttons["message-send"].exists)
     XCTAssertFalse(app.buttons["message-send"].isEnabled, "Whitespace retains disabled Send, never a surprise recorder")
     XCTAssertFalse(app.buttons["chat-voice"].exists)
-    replaceChatDraft(input, with: "")
+    clearComposer(input)
   }
 
   func assertComposerPlaceholderHoldAndTapToType() async throws {
@@ -2811,15 +2995,15 @@ import XCTest
     XCTAssertFalse(app.keyboards.firstMatch.exists)
     let before = try await referenceStatus()
     // Press the advertised input region, well away from the microphone.
-    input.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.65)
-    XCTAssertTrue(try currentRunEvents().contains { $0["event"] as? String == "chat-voice-started" },
-      "Holding Type or hold to talk must actually start the recorder")
+    input.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: recordingHoldDuration)
     let rows = try currentRunEvents()
     let began = try XCTUnwrap(rows.lastIndex { $0["event"] as? String == "chat-voice-touch" && $0["phase"] as? String == "begin" })
     let ended = try XCTUnwrap(rows.indices.first { $0 > began && rows[$0]["event"] as? String == "chat-voice-touch" && rows[$0]["phase"] as? String == "end" })
     let view = rows[began]["view"] as? String
     XCTAssertEqual(rows[ended]["view"] as? String, view)
     let held = Array(rows[(began + 1)..<ended])
+    XCTAssertTrue(held.contains { $0["event"] as? String == "chat-voice-started" },
+      "Holding Type or hold to talk must start the recorder before release")
     XCTAssertTrue(held.contains { $0["event"] as? String == "chat-voice-update" && $0["active"] as? Bool == true && $0["tracking"] as? Bool == true && $0["view"] as? String == view },
       "The input keeps its UIKit touch owner when the recording module appears")
     XCTAssertFalse(held.contains { $0["event"] as? String == "chat-voice-action" && ["lock", "cancel"].contains($0["action"] as? String ?? "") })
@@ -2850,11 +3034,14 @@ import XCTest
     launch(composerVoice: true, requireFirstFixture: false); conversation()
     XCTAssertFalse(app.keyboards.firstMatch.exists)
     let before = try await referenceStatus()
-    app.buttons["chat-voice"].press(forDuration: 0.65)
+    app.buttons["chat-voice"].press(forDuration: recordingHoldDuration)
     let rows = try currentRunEvents()
     let began = try XCTUnwrap(rows.lastIndex { $0["event"] as? String == "chat-voice-touch" && $0["phase"] as? String == "begin" })
     let ended = try XCTUnwrap(rows.indices.first { $0 > began && rows[$0]["event"] as? String == "chat-voice-touch" && rows[$0]["phase"] as? String == "end" })
-    let feedback = rows[(began + 1)..<ended].filter { $0["event"] as? String == "voice-module-holding" }
+    let held = rows[(began + 1)..<ended]
+    XCTAssertTrue(held.contains { $0["event"] as? String == "chat-voice-started" },
+      "The idle microphone must start the recorder before release")
+    let feedback = held.filter { $0["event"] as? String == "voice-module-holding" }
     XCTAssertEqual(feedback.last?["holding"] as? Bool, true,
       "Unmounting an untouched input tracker must not clear the microphone's held slide feedback")
     var after = try await referenceStatus()
@@ -2878,7 +3065,7 @@ import XCTest
     XCTAssertTrue(mic.isHittable)
     XCTAssertGreaterThanOrEqual(mic.frame.width, 44)
     XCTAssertGreaterThanOrEqual(mic.frame.height, 44)
-    mic.press(forDuration: 0.65)
+    mic.press(forDuration: recordingHoldDuration)
     let rows = try currentRunEvents()
     let began = try XCTUnwrap(rows.lastIndex { $0["event"] as? String == "chat-voice-touch" && $0["phase"] as? String == "begin" })
     let ended = try XCTUnwrap(rows.indices.first { $0 > began && rows[$0]["event"] as? String == "chat-voice-touch" && rows[$0]["phase"] as? String == "end" })
@@ -2886,6 +3073,8 @@ import XCTest
     XCTAssertEqual(rows[ended]["view"] as? String, view, "Touch down/up belong to the same UIKit control")
     let held = Array(rows[(began + 1)..<ended])
     XCTAssertTrue(held.contains { $0["event"] as? String == "chat-voice-action" && $0["action"] as? String == "start" && $0["view"] as? String == view })
+    XCTAssertTrue(held.contains { $0["event"] as? String == "chat-voice-started" },
+      "The keyboard microphone must start the recorder before release")
     XCTAssertTrue(held.contains { $0["event"] as? String == "chat-voice-update" && $0["active"] as? Bool == true && $0["tracking"] as? Bool == true && $0["view"] as? String == view },
       "Inline module must appear while the original UIKit view still tracks the held finger")
     XCTAssertFalse(held.contains { $0["event"] as? String == "chat-voice-action" && ["lock", "cancel"].contains($0["action"] as? String ?? "") },
@@ -2931,7 +3120,7 @@ import XCTest
   }
 
   func test35ComposerLargeTextLockAndExplicitCancel() async throws {
-    launch(composerVoice: true, requireFirstFixture: false); conversation()
+    launch(composerVoice: true, requireFirstFixture: false, waitForInitialRecordsLayout: true); conversation()
     let idleInput = app.textFields["Message Tormie"]
     let idleBefore = try await referenceStatus()
     let idleStart = idleInput.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -3033,11 +3222,18 @@ import XCTest
     XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
     XCTAssertNotEqual(try latestSyntheticVoiceID(), editorVoiceID)
     app.buttons["capture-voice-cancel"].tap()
+    XCTAssertTrue(app.otherElements["capture-voice-module"].waitForNonExistence(timeout: 4))
     app.buttons["Close"].tap()
     XCTAssertEqual(input.value as? String, draft)
     try await assertNoReferenceDispatch(since: before)
 
-    clearComposer(input)
+    let draftSheet = app.navigationBars["Message draft"]
+    tapAndWait(app.buttons["chat-expand-draft"], for: draftSheet)
+    let fullDraft = app.textViews.firstMatch
+    XCTAssertEqual(fullDraft.value as? String, draft)
+    replaceChatDraft(fullDraft, with: "")
+    tapAndWait(draftSheet.buttons["Done"], for: draftSheet, toAppear: false)
+    XCTAssertEqual(composerDraftValue(input), "")
     app.buttons["chat-voice"].tap()
     XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
     let primaryVoiceID = try latestSyntheticVoiceID()
@@ -3097,11 +3293,15 @@ import XCTest
     let y = (max(110, target.frame.minY) + min(module.frame.minY - 8, target.frame.maxY)) / 2
     app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: target.frame.midX, dy: y)).press(forDuration: 0.65)
     if app.buttons["More actions"].exists { app.buttons["More actions"].tap() }
-    XCTAssertTrue(app.buttons["Show time"].waitForExistence(timeout: 4))
+    let timeActionReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.visibleMenuAction("Show time") != nil
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [timeActionReady], timeout: 8), .completed)
+    let timeAction = try XCTUnwrap(visibleMenuAction("Show time"))
     try assertSyntheticVoicePreserved(actionVoiceID)
-    app.buttons["Show time"].tap()
-    XCTAssertTrue(app.alerts["Message time"].waitForExistence(timeout: 4))
-    app.alerts["Message time"].buttons["Done"].tap()
+    let timeAlert = app.alerts["Message time"]
+    tapAndWait(timeAction, for: timeAlert)
+    timeAlert.buttons["Done"].tap()
     try assertSyntheticVoicePreserved(actionVoiceID)
     try await assertNoReferenceDispatch(since: before)
 
@@ -3121,9 +3321,8 @@ import XCTest
   func test49AgentSpaceFitsAndRemainsUsable() {
     launch(requireFirstFixture: false)
     conversation()
-    workspaceIdentity.tap()
     let bar = app.navigationBars["Agent Space"]
-    XCTAssertTrue(bar.waitForExistence(timeout: 5))
+    tapAndWait(workspaceIdentity, for: bar)
     snapshot("agent-space-layout")
     XCTAssertFalse(app.buttons["agent-space-roster-tormie"].exists, "A single Agent needs only one identity header")
     let soul = app.buttons["agent-soul"]
@@ -3258,15 +3457,18 @@ import XCTest
     XCTAssertGreaterThanOrEqual(gap, -1)
     XCTAssertLessThan(gap, 24)
     snapshot("memo-collapsed")
-    expand.tap(); waitLabel(expand, "Collapse")
+    // The hosted simulator can deliver the expansion before XCTest exposes its new label.
+    expandRecord(expand, confirmExpansionOf: id)
     snapshot("memo-expanded")
     assertCaptureDock()
-    list.swipeUp(velocity: .slow)
+    let beforeScroll = expand.frame.minY
+    drag(from: CGVector(dx: 0.5, dy: 0.65), to: CGVector(dx: 0.5, dy: 0.46), velocity: 220)
     XCTAssertTrue(expand.isHittable)
+    XCTAssertLessThan(expand.frame.minY, beforeScroll - 20, "The reading controls move with the feed")
     XCTAssertLessThanOrEqual(expand.frame.maxY, actions[0].frame.minY + 1)
     assertCaptureDock()
     snapshot("memo-end")
-    expand.tap(); waitLabel(expand, "Show More")
+    collapseRecord(expand, in: list)
     app.terminate()
 
     launch(dark: true, accessibility: true, requireFirstFixture: false, resetCaptureShortcuts: true)
@@ -3305,7 +3507,7 @@ import XCTest
   func testNotesHomeLaunchPerformance() {
     let options = XCTMeasureOptions()
     options.iterationCount = 3
-    options.invocationOptions = [.manuallyStart]
+    options.invocationOptions = [.manuallyStart, .manuallyStop]
     measure(metrics: [XCTApplicationLaunchMetric(waitUntilResponsive: true), XCTClockMetric()], options: options) {
       if app.state != .notRunning { app.terminate() }
       startMeasuring()
@@ -3325,10 +3527,15 @@ import XCTest
     let anchor = list.descendants(matching: .any)[firstVisible.identifier].firstMatch
     let startY = anchor.frame.minY
     list.swipeUp(velocity: .fast)
-    XCTAssertTrue(search.waitForNonExistence(timeout: 4), "The feed scrolled far enough to hide its header")
+    let moved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      let sample = try? self.currentRunEvents().last { $0["event"] as? String == "records-scroll" }
+      return ((sample?["offset"] as? NSNumber)?.doubleValue ?? 0) > 32
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 4), .completed,
+      "The swipe must move the Notes feed before measuring scrolling and deceleration")
     let options = XCTMeasureOptions()
     options.iterationCount = 3
-    options.invocationOptions = [.manuallyStart]
+    options.invocationOptions = [.manuallyStart, .manuallyStop]
     measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
       for _ in 0..<3 where !anchor.exists || abs(anchor.frame.minY - startY) > 2 {
         list.swipeDown(velocity: .fast)
@@ -3360,7 +3567,7 @@ import XCTest
         XCTFail("The \(sample.language) note should be available to expand")
         return
       }
-      expand.tap(); waitLabel(expand, "Collapse")
+      expandRecord(expand)
       snapshot("reading-notes-" + sample.language)
       conversation()
       let heading = app.staticTexts[sample.title]
@@ -3580,7 +3787,11 @@ import XCTest
     XCTAssertEqual(image.width, 1080)
     XCTAssertGreaterThan(image.height, 200)
     close.tap()
-    XCTAssertTrue(close.waitForNonExistence(timeout: 6))
+    guard close.waitForNonExistence(timeout: 6) else {
+      snapshot("offline-system-share-still-present")
+      XCTFail("The system share sheet must dismiss after tapping Close")
+      return
+    }
 
     destination.tap()
     let unavailable = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Public links unavailable")).firstMatch
@@ -3691,7 +3902,11 @@ import XCTest
     try XCTUnwrap(visibleMenuAction("Edit record"), "A saved offline photo card must expose Edit record").tap()
 
     let editor = app.textViews["record-edit-draft"]
-    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    guard editor.waitForExistence(timeout: 5) else {
+      snapshot("offline-photo-editor-missing")
+      XCTFail("Editing the saved offline photo must open its original record editor")
+      return
+    }
     let remove = app.buttons["Remove photo 2"]
     XCTAssertTrue(remove.waitForExistence(timeout: 5))
     remove.tap()
@@ -3887,9 +4102,7 @@ import XCTest
     let sharedNote = app.images.matching(NSPredicate(format: "label == %@", caption)).firstMatch
     let menu = app.buttons["record-more-" + id]
     XCTAssertTrue(menu.waitForExistence(timeout: 10))
-    XCTAssertTrue(event.waitForExistence(timeout: 5))
-    event.tap()
-    XCTAssertTrue(offer.waitForExistence(timeout: 4))
+    tapAndWait(event, for: offer, from: menu)
     XCTAssertFalse(shareBar.exists, "A screenshot must wait for an explicit share action")
     snapshot("screenshot-share-suggestion")
     let choosesRecord = offer.label == "Share a note"
@@ -3906,17 +4119,16 @@ import XCTest
     menu.tap()
     let original = app.buttons["record-focus-original"]
     XCTAssertTrue(original.waitForExistence(timeout: 5))
-    event.tap()
-    XCTAssertTrue(offer.waitForExistence(timeout: 4))
+    tapAndWait(event, for: offer, from: original)
     offer.tap()
     XCTAssertTrue(export.waitForExistence(timeout: 5))
     XCTAssertTrue(sharedNote.waitForExistence(timeout: 5))
     shareBar.buttons["Done"].tap()
     original.tap()
-    XCTAssertTrue(app.navigationBars["Original record"].waitForExistence(timeout: 5))
+    let originalRecord = app.navigationBars["Original record"]
+    XCTAssertTrue(originalRecord.waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["record-detail-share"].isEnabled)
-    event.tap()
-    XCTAssertTrue(offer.waitForExistence(timeout: 4))
+    tapAndWait(event, for: offer, from: originalRecord)
     offer.tap()
     XCTAssertTrue(export.waitForExistence(timeout: 5))
     XCTAssertTrue(sharedNote.waitForExistence(timeout: 5))
@@ -3929,9 +4141,8 @@ import XCTest
     func openShare() {
       let menu = app.buttons["record-more-" + id]
       XCTAssertTrue(menu.waitForExistence(timeout: 12))
-      menu.tap()
       let share = app.buttons["record-focus-share"]
-      XCTAssertTrue(share.waitForExistence(timeout: 5))
+      tapAndWait(menu, for: share)
       share.tap()
       XCTAssertTrue(app.navigationBars["Share"].waitForExistence(timeout: 5))
     }

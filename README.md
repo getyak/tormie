@@ -6,13 +6,13 @@ Tormie is an English-first product being designed for quick, voice-first capture
 
 ## Project status
 
-Tormie now has a real shared service, a live Web client, a SwiftUI iOS client, CLI, scoped MCP and a bounded AI harness. The owner-private [running service](https://smile-m4-minimac-mini.tail25e61f.ts.net:18443/) uses the selected Mac mini and one account-scoped API. The supplied flomo archive has been imported and reconciled. See the [delivery and acceptance record](docs/delivery-2026-10-30.md) for actual checks and remaining gates.
+Tormie includes a shared account service, Web and macOS clients, a SwiftUI iOS client, a CLI, scoped MCP and a bounded AI harness. Email sign-in is available, and deployments can configure Google and Apple sign-in. The [shared-service acceptance record](docs/delivery-2026-10-30.md) documents the scope of earlier verification.
 
-The public [Tormie website](https://tormie.com/) presents the product and accepts TestFlight applications. The application service remains owner-private. Email/password login is active. Google and Apple are configured on the private service; owner linking and repeat Web sign-in were verified against the same account. Public Google availability, separate Apple private-relay cases and physical native sign-in remain unverified. A paper companion is the current visual implementation.
+Visit the [Tormie website](https://tormie.com/) for the product and download options. The hosted app uses the [Tormie account service](https://api.tormie.com/).
 
 ## Public website
 
-The independent [official website source](apps/website/README.md) presents Tormie’s TestFlight stage with an interactive paper-world demonstration and an early-access application. It has its own Cloudflare Worker and application database; it does not expose the private application service or change TestFlight distribution. Actual public domain and deployment acceptance are recorded in [the website launch record](docs/website-2026-11-07.md). The later [iPhone presentation](docs/website-iphone-2026-11-07.md) records its motion and responsive acceptance.
+The [official website source](apps/website/README.md) includes an interactive paper-world demonstration and an early-access application. The [website launch record](docs/website-2026-11-07.md) and the later [iPhone presentation record](docs/website-iphone-2026-11-07.md) cover its published behavior and responsive design.
 
 ## Working principles
 
@@ -27,8 +27,6 @@ The independent [official website source](apps/website/README.md) presents Tormi
 | Space | Purpose |
 | --- | --- |
 | [GitHub](https://github.com/getyak/tormie) | Product source and implementation review |
-| [Linear](https://linear.app/getyak/project/tormie-2be70138d87b) | Planned work and delivery status |
-| [Notion](https://app.notion.com/p/408a444a6c00817bbc4feb82b1dcd9d6?pvs=204) | Project knowledge and decisions |
 | [tormie.com](https://tormie.com) | Public product website and TestFlight application |
 
 Start with the [product baseline](docs/product.md), [decision record](docs/decisions.md), [design system](DESIGN.md) and [repository map](docs/structure.md). [AGENTS.md](AGENTS.md) is the shared working guidance; [CLAUDE.md](CLAUDE.md) is the Claude entry point.
@@ -48,12 +46,12 @@ Use Node.js 22 or later:
 ```sh
 npm ci
 npx playwright install chromium
-npm run dev
+TORMIE_LOCAL_SERVICE=1 npm run dev
 ```
 
-Open [Web](http://127.0.0.1:4173). Normal startup redirects to the canonical shared HTTPS workspace used by the native clients, retaining its browser cookie and registered OAuth flows. It does not create another account database. `TORMIE_SHARED_SERVICE_URL` can select another explicit HTTPS service origin.
+Open the [local Web client](http://127.0.0.1:4173/). This starts an independent service with its own data. Set server options using the keys in [.env.example](.env.example). A configured `TORMIE_PUBLIC_URL` also selects service mode. Running `npm run dev` without either setting opens the shared HTTPS workspace through the local Web entry. Set `TORMIE_SHARED_SERVICE_URL` to use a different HTTPS origin.
 
-Use `TORMIE_LOCAL_SERVICE=1 npm run dev` only for an independent development service; a configured `TORMIE_PUBLIC_URL` also selects authoritative service mode. Existing local data is preserved and stays separate. Server-only keys use [.env.example](.env.example). In isolated service mode the [brand specimen](http://127.0.0.1:4173/brand/) and explicit `?demo=1` exploration remain available; the native synthetic entry uses `-demo`. Startup generates the specimen outside Git from [its portable source](scripts/render-brand.mjs).
+In local service mode, the [brand specimen](http://127.0.0.1:4173/brand/) and explicit `?demo=1` exploration are available. The native synthetic entry uses `-demo`. Startup generates the specimen outside Git from [its portable source](scripts/render-brand.mjs).
 
 ```sh
 npm run check
@@ -69,7 +67,7 @@ tormie export --local --output .private/notes
 tormie import --local --input .private/notes --apply
 ```
 
-`--local` selects the managed test workspace. Without it, the CLI uses the configured account. `--notes` exports active notes and their referenced originals from that account. `--text-only` exports or imports text without needing original files. Omit `--apply` to validate an import offline. An existing saved Notes snapshot (`source.json`) is also accepted directly.
+`--local` selects the configured local test workspace. Without it, the CLI uses the configured account. `--notes` exports active notes and their referenced originals from that account. `--text-only` exports or imports text without needing original files. Omit `--apply` to validate an import offline. An existing saved Notes snapshot (`source.json`) is also accepted directly.
 
 Import checks original file checksums, creates missing notes, and applies a newer source version when the destination still matches its last import. A full import can fill originals after a text-only import. The report shows identical replays, older source versions, and conflicts with the IDs and versions needed to review them. Destination edits are preserved on conflict. The transfer covers note text, capture time, tags and referenced originals. Earlier source revisions, conversations, and credentials stay outside note transfers. The existing full export and `tormie import flomo` remain available.
 
@@ -82,4 +80,8 @@ Use [user stories](docs/user-stories.md), [active API](docs/api-v1.md), [operati
 
 ## iPhone beta releases
 
-The normal internal TestFlight pipeline starts from an annotated semantic-version tag. Version **0.1.17 (1018)** is verified and available in the existing Private Preview group, with direct Chat Photos permission and composed record/conversation image sharing. It retains the published Watch app, quick capture entrances, original-only incoming sharing, recording Live Activities and exact-version reminders. For this release, GitHub billing prevented hosted execution, so publication used the owner's approved serial local verification, signing/export and upload path. Apple processing and internal installability were read back independently. See [the release guide](docs/testflight.md) for source, artifact, workflow and physical-device boundaries. The app uses the approved private-network service.
+The internal TestFlight pipeline starts from an annotated semantic-version tag. See the [release guide](docs/testflight.md) for native build, signing, distribution and device verification.
+
+## License
+
+Tormie is available under the [Apache License 2.0](LICENSE). Third-party assets and dependencies retain their respective licenses.

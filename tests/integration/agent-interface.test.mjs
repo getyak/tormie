@@ -386,3 +386,27 @@ test('MCP-only writes appear in Web and semantic record actions preserve an unse
   assert.equal(f.app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n, 0);
   assert.deepEqual(errors, []);
 });
+
+test('a proposal-only MCP token can request a reviewed save and read its receipt without an original write tool', async t => {
+  const { app, user, client, connect } = await fixture(t, ['notes:propose']);
+  const mcp = await connect();
+  const names = (await mcp.listTools()).tools.map(tool => tool.name);
+  assert.ok(names.includes('tormie_notes_propose_create'));
+  assert.ok(names.includes('tormie_note_request_status'));
+  assert.ok(!names.includes('tormie_notes_create'));
+  assert.ok(!names.includes('tormie_notes_propose_update'));
+  const args = { text: 'Synthetic pending note.', idempotency_key: 'mcp-review-note' };
+  const result = await mcp.callTool({ name: 'tormie_notes_propose_create', arguments: args });
+  assert.equal(result.isError, undefined);
+  const request = result.structuredContent.data.request;
+  assert.equal(request.status, 'awaiting_review');
+  assert.equal(Object.hasOwn(request, 'text'), false);
+  assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM records WHERE user_id=?').get(user.id).n, 0);
+  const reviewer = new TormieClient({ baseUrl: client.origin, expectedUserId: user.id, token: app.store.issueSession(user.id).token });
+  const approved = await reviewer.request('/note-action-requests/' + request.id + '/decision', {
+    method: 'POST', body: { decision: 'approve', text: 'Synthetic reviewed note.' },
+  });
+  const status = await mcp.callTool({ name: 'tormie_note_request_status', arguments: { id: request.id } });
+  assert.deepEqual(status.structuredContent.data.request.result, approved.request.result);
+  assert.equal(app.store.getCurrentRecord(user.id, approved.request.result.record_id).text, 'Synthetic reviewed note.');
+});

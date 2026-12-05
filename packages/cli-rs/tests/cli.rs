@@ -142,8 +142,17 @@ const OTHER: &str = "6c9e8faf-070f-4aa0-b7a2-760c70b08f9f";
 const TOKEN: &str = "tmk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 fn invoke(origin: &str, args: &[&str], input: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_tormie-native"))
-        .env_clear()
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tormie-native"));
+    command.env_clear();
+    #[cfg(windows)]
+    {
+        // Winsock expands %SystemRoot% when it loads network providers.
+        command.env(
+            "SystemRoot",
+            std::env::var_os("SystemRoot").expect("Windows requires SystemRoot"),
+        );
+    }
+    let mut child = command
         .env("TORMIE_API_URL", origin)
         .env("TORMIE_EXPECTED_USER_ID", ACCOUNT)
         .env("TORMIE_TOKEN", TOKEN)

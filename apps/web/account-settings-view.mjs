@@ -39,7 +39,7 @@ function cliDeviceMarkup(user,{review,pending,message,error,approved},canCopy){
  </section>`;
 }
 
-function developerMarkup(user,{available,tokens,loading,pending,issued,confirming,cliDevice}){
+function developerMarkup(user,{available,knowledgeAvailable,agentRoomAvailable,tokens,loading,pending,issued,confirming,cliDevice}){
  const signIn=cliDevice?cliDeviceMarkup(user,cliDevice,available):'';
  if(!available)return signIn||'<p class="as-note">Developer access is unavailable on this service.</p>';
  const unknown=tokens?.find(item=>item.name===pending);
@@ -49,7 +49,7 @@ function developerMarkup(user,{available,tokens,loading,pending,issued,confirmin
    ${unknown?'':button('Refresh credentials','data-developer-refresh')}${tokens!==null&&!unknown?button('Dismiss attempt','data-developer-dismiss'):''}</div>`:'';
  const newCredential=issued?`<div class="as-developer-notice" aria-label="New developer credential"><strong>Save this token now</strong><p class="as-note">It is shown once. Store it in your terminal or MCP host’s secret store.</p>
    <label class="as-field">Token<input id="as-developer-token" data-developer-token readonly autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="as-developer-token-help"></label>
-   <p class="as-note" id="as-developer-token-help">Use as <code>TORMIE_TOKEN</code>.</p>
+   <p class="as-note" id="as-developer-token-help">Use a read-only CLI token as <code>TORMIE_TOKEN</code>. Use an AgentRoom credential as <code>api_token</code> in the connector.</p>
    <div class="as-form-actions">${button('Copy token','id="as-developer-copy-token" data-developer-copy="token"')}${button('Done','id="as-developer-done" data-developer-done','as-primary')}</div></div>`:'';
  const cliTokens=tokens?.filter(item=>item.scopes.length===1&&item.scopes[0]==='knowledge:read')||[];
  const otherTokens=tokens?.filter(item=>!cliTokens.includes(item))||[];
@@ -57,8 +57,10 @@ function developerMarkup(user,{available,tokens,loading,pending,issued,confirmin
    ${signIn?'':`<h3>Account</h3>${developerWorkspace(user,true)}`}
    <form data-developer-form class="as-developer-form">
      <label class="as-field">Credential name<input id="as-developer-name" name="label" required maxlength="60" autocomplete="off" placeholder="e.g. My terminal"></label>
-     <p class="as-note">Read access covers original text and available transcripts of eligible notes across this account, subject to your Library exclusions. Each credential lasts 30 days. Create one per terminal or MCP host.</p>
-     <button id="as-developer-create" class="as-primary" type="submit" ${loading||tokens===null||pending||issued?'disabled':''}>Create read-only credential</button>
+     ${knowledgeAvailable?`<p class="as-note">Read-only access covers eligible notes and transcripts. Each credential lasts 30 days.</p>
+     <button id="as-developer-create" class="as-primary" type="submit" value="knowledge" ${loading||tokens===null||pending||issued?'disabled':''}>Create read-only credential</button>`:''}
+     ${agentRoomAvailable?`<p class="as-note">AgentRoom can chat with Tormie in a dedicated conversation, ask about eligible notes and submit note drafts for your review. This credential lasts 30 days.</p>
+     <button id="as-developer-create-agentroom" class="as-primary" type="submit" value="agentroom" ${loading||tokens===null||pending||issued?'disabled':''}>Create AgentRoom credential</button>`:''}
    </form>${recovery}${newCredential}
  </section>
  <section class="as-group" aria-label="Developer credentials">

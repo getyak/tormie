@@ -2,7 +2,7 @@
 
 > Execute in the order shown. Add or extend a regression at each case's normal product entry point, run it on the current behavior, fix any regression it exposes, and record fresh evidence before claiming the case passed.
 
-**Goal** — Implement and verify every described Product Eval in [the Notion specification](https://traveling-thistle-a0c.notion.site/Product-eval-408a444a6c008170a5c2e687e342f66f).
+**Goal** — Implement and verify the numbered Product Eval cases below.
 
 **Architecture** — Extend the account-bound SwiftUI outbox and the shared Web/macOS Notes UI. Verify retrieval and Agent actions through the existing HTTP, evidence, review and tool boundaries.
 

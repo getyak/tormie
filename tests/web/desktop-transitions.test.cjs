@@ -51,7 +51,7 @@ for(const engine of [chromium,webkit]){
   const composer=chat.locator('.conversation-composer textarea');
   const send=chat.getByRole('button',{name:'Send',exact:true});
   await composer.waitFor({timeout:4000});
-  await page.waitForFunction(()=>!document.querySelector('.conversation-fields')?.disabled);
+  await page.waitForFunction(()=>document.querySelector('.conversation-fields')?.disabled===false);
   assert.equal(await composer.inputValue(),'Retained synthetic chat draft');
   await composer.fill('Typed while history was waiting');
   assert.equal(await send.isDisabled(),true);
@@ -62,6 +62,7 @@ for(const engine of [chromium,webkit]){
   assert.deepEqual(await page.evaluate(id=>window.drafts.read('conversation-reading:'+id),id),{cursor:null,scrollTop:30,atEnd:false});
   await page.evaluate(()=>{window.opening=window.workspace.open('conversation');});
   await composer.waitFor();
+  await page.waitForFunction(()=>document.querySelector('.conversation-fields')?.disabled===false);
   assert.equal(await composer.inputValue(),'Typed while history was waiting');
   assert.equal(await send.isDisabled(),true);
   reads.release();

@@ -141,6 +141,18 @@ export async function createTormieMcp({ client = new TormieClient(), requestedSc
     tool('tormie_notes_search', 'records:read', 'Search original text/tags. At most 20 concise previews automatically reduced for the context budget, with the actual API cursor.', { ...page, q: z.string().min(1).max(1000).describe('Text or tag query.') }, args => adaptivePage(query => client.notes(query), notesPage, args, 20));
     tool('tormie_notes_read', 'records:read', 'Read one exact saved text layer; omit coordinate for the existing body, or select derived_transcript for attached spoken words. Offset/max_chars count Unicode code points. Follow next_offset until null; output may use fewer characters to respect 32 KiB. HTML and full version bodies are omitted.', { id, version: z.number().int().min(1).optional(), coordinate, offset: z.number().int().min(0).default(0), max_chars: z.number().int().min(1).max(6000).default(6000) }, async args => noteChunk(await client.note(args.id), args));
   }
+  if (capabilities.external_note_actions === true) {
+    const draft = { text: z.string().min(1).max(16384), idempotency_key: key };
+    tool('tormie_notes_propose_create', 'notes:propose',
+      'Send exact draft text for the Tormie owner to review. The returned review URL opens their Tormie account. No note exists until the receipt says saved.',
+      draft, ({ text, idempotency_key }) => client.proposeNote({ action: 'create', text }, idempotency_key), false, 'external_note_actions');
+    tool('tormie_notes_propose_update', ['notes:propose', 'records:read'],
+      'Send a complete replacement for one exact saved note version. The owner reviews it in Tormie. The original stays unchanged until the receipt says saved.',
+      { ...draft, record_id: id, expected_version: z.number().int().positive() },
+      ({ idempotency_key, ...input }) => client.proposeNote({ action: 'update', ...input }, idempotency_key), false, 'external_note_actions');
+    tool('tormie_note_request_status', 'notes:propose', 'Read the review or saved receipt for a note request created by this credential.',
+      { id }, ({ id }) => client.noteRequest(id), true, 'external_note_actions');
+  }
   tool('tormie_notes_create', 'records:write', 'Intentionally save a new original text record. Returns saved ID/version, preview and a scope-aware read-back instruction. Requires user authorization; no AI feedback or external action.', { text: z.string().min(1).max(1_000_000), tags: z.array(z.string().max(200)).max(100).default([]), idempotency_key: key }, async (args, authority) => savedNote(await client.createNote({ text: args.text, tags: args.tags, meta: { source: 'mcp' } }, args.idempotency_key), { readAllowed: authority.allowed.has('records:read') }), false);
   if (capabilities.exact_record_versions === true) tool('tormie_notes_update', ['records:read', 'records:write'],
     'Save a version of one owned note after intentional user authorization. Read and review the exact current version first. Provide replacement written text, replacement tags, or both. To rename a Markdown heading, change that heading in the full text. Returns the same record ID, new version and a read-back instruction.',
