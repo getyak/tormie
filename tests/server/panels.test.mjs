@@ -106,6 +106,11 @@ test('Spaces organize new originals, retain verifiable follow-ups, and isolate o
   assert.deepEqual(redacted.items, []);
   assert.equal((await request('/records/' + planSource.record_id + '/restore', 'POST', { expected_deleted_at: deletion.data.deleted_at })).status, 200);
   assert.equal((await request('/panels/' + planSpace.id)).data.panel.title, 'Reading Companion');
+  assert.equal((await request('/records/' + planSource.record_id, 'DELETE', { expected_version: 1 })).status, 200);
+  app.store.db.prepare("UPDATE record_trash SET expires_at='2000-01-01T00:00:00.000Z' WHERE record_id=?").run(planSource.record_id);
+  app.store.recordTrash.purgeExpired();
+  assert.equal(app.store.db.prepare('SELECT title FROM panels WHERE id=?').get(planSpace.id).title, 'Untitled Space');
+  assert.equal(app.store.db.prepare('SELECT count(*) count FROM panel_items WHERE panel_id=?').get(planSpace.id).count, 0);
   const bogus = 'Synthetic unrelated sentence.';
   await request('/records', 'POST', { text: bogus });
   reply = () => ({ action: 'create', panel_title: 'Made up', title: 'Made up', quote: 'Absent evidence' });

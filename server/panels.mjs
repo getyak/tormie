@@ -47,6 +47,7 @@ export class Panels {
         title TEXT NOT NULL, title_key TEXT NOT NULL, kind TEXT NOT NULL,
         source_record_id TEXT REFERENCES records(id) ON DELETE SET NULL,
         UNIQUE(user_id, title_key));
+      CREATE INDEX IF NOT EXISTS panels_source_owner ON panels(user_id,source_record_id);
       CREATE TRIGGER IF NOT EXISTS panels_forget_source_title AFTER UPDATE OF source_record_id ON panels
         WHEN old.source_record_id IS NOT NULL AND new.source_record_id IS NULL
         BEGIN UPDATE panels SET title='Untitled Space',title_key='archived-source:'||id WHERE id=new.id; END;
@@ -56,6 +57,14 @@ export class Panels {
         origin_record_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE,
         status TEXT NOT NULL DEFAULT 'open', revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS panel_items_owner ON panel_items(user_id,panel_id,updated_at DESC,id);
+      CREATE INDEX IF NOT EXISTS panel_items_origin ON panel_items(user_id,origin_record_id);
+      -- Purge removes revisions and leaves the record's sync tombstone.
+      CREATE TRIGGER IF NOT EXISTS panels_forget_expired_source AFTER DELETE ON revisions
+        WHEN NOT EXISTS(SELECT 1 FROM revisions WHERE record_id=old.record_id AND user_id=old.user_id)
+        BEGIN
+          UPDATE panels SET source_record_id=NULL WHERE user_id=old.user_id AND source_record_id=old.record_id;
+          DELETE FROM panel_items WHERE user_id=old.user_id AND origin_record_id=old.record_id;
+        END;
       CREATE TABLE IF NOT EXISTS panel_notes(
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         item_id TEXT NOT NULL REFERENCES panel_items(id) ON DELETE CASCADE,
