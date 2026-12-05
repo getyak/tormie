@@ -153,9 +153,15 @@ powershell apps/windows/eval/measure-offline-save.ps1 -Shortcut "$env:APPDATA\Mi
 ```
 
 Both scripts stop the stopwatch on an observation, so a passing sample is an upper bound that
-includes a few milliseconds of UI Automation latency. The offline save sample stops when the
-pending-operation counter changes, which the controller publishes right after the durable enqueue
-and before the delivery attempt; the save-state badge is recorded as a second, slower series.
+includes a few milliseconds of UI Automation latency.
+
+The cold start sample records two moments: the first window, and the first moment that window
+offers a usable surface — the sign-in form or the main navigation. The acceptance line is applied
+to the usable surface, because W-N042 asks for startup that reaches a usable UI.
+
+The offline save sample stops when the pending-operation counter changes, which the controller
+publishes right after the durable enqueue and before the delivery attempt; the save-state badge is
+recorded as a second, slower series.
 
 ## Evidence
 
