@@ -2,7 +2,7 @@
 
 Source baseline is Tormie main at `f78441bfacfa03aa1679c98ac79fbf2dac596499`. Start through the Windows candidate's normal user entry points. Shared HTTP and cross-client tests provide contract evidence. Record fresh Windows evidence for each Windows behavior.
 
-The **fixture** lane uses an installed or release-equivalent Windows build, an isolated real Tormie service and synthetic accounts and assets. Faults belong at a controllable boundary that still exercises the normal app code. Deterministic providers are allowed in this lane. The **account** lane verifies the configured service and the dedicated test identity, with synthetic creations and identity-only verification wherever possible. The **live provider** lane verifies one deliberately approved synthetic flow against the actual configured provider. Store redacted outcomes and hashes only. Record each lane's result independently. An absent service capability or unavailable provider has a conditional or blocked outcome in that lane. Verify the UI behavior when availability is absent.
+The **fixture** lane uses an installed or release-equivalent Windows build, an isolated real Tormie service and synthetic accounts and assets. Faults belong at a controllable boundary that still exercises the normal app code. Deterministic providers are allowed in this lane. The **account** lane verifies the configured service and the dedicated test identity, with synthetic creations and identity-only verification wherever possible. The **live provider** lane verifies one deliberately approved synthetic flow against the actual configured provider. Store redacted outcomes and hashes only. Record each lane's result independently. W-S021 and W-S022 in the [system matrix](system-evals.md) govern every account and live-provider variant here. The designated QA identity can contain private copied material. Before any write, verify automatic capture feedback, ASR and Spaces organization are inactive or explicitly excluded. Scope ordinary context-bearing Chat and any note research to a synthetic-only workspace. In a mixed-content QA workspace, use only verified bounded message-only mode for a live text check. Keep unavailable production variants blocked and continue the disposable run. An absent service capability or unavailable provider has a conditional or blocked outcome in that lane. Verify the UI behavior when availability is absent.
 
 For comparisons, seed disposable account A and account B in the same realm, plus an account in a second disposable realm. Keep a version and SHA-256 ledger for expected original bytes. Seed 0, 1, 50, 120, 2,000 and 5,025 Notes where the case requests that size. Include Simplified Chinese, English, mixed Markdown and emoji, duplicate timestamps, nested tags, multiline originals, a preserved audio caption, image/file/audio/video hashes and record captures near a timezone boundary. Include an excluded source and a B-only canary for privacy assertions. Build provider counters, transport fault points and fixed clocks into the test environment. Each retried mutation is checked against canonical readback.
 
@@ -32,8 +32,8 @@ For comparisons, seed disposable account A and account B in the same realm, plus
 
 - **Given** supported browser sign-in or explicit provider linking and the service's allowlisted native return mechanism.
 - **When** a person completes, cancels or abandons a flow, replays a used return, tries a wrong flow, or attempts to link a distinct verified email.
-- **Then** the system browser and installed activation path restore the intended window and exact account once. Cancellation, wrong/expired flow and email mismatch fail with a reachable recovery path. A short-lived one-use exchange preserves existing account boundaries. Provider-disabled sign-in retains the configured alternatives.
-- **Evidence** sanitized activation and one-use exchange statuses and actual browser/app handoff. The baseline OAuth broker admits the existing `tormie://auth-callback` return. Any additional route or scheme needs a compatible service change and its own acceptance.
+- **Then** the system browser and installed activation path restore the intended window and exact account once. Cancellation, wrong/expired flow and email mismatch fail with a reachable recovery path. A short-lived one-use exchange preserves existing account boundaries. Provider-disabled sign-in retains the configured alternatives. Windows redemption requires proof of the initiating client or an equivalent protected return binding. A valid callback delivered to an unrelated process must not establish a session.
+- **Evidence** sanitized activation and one-use exchange statuses and actual browser/app handoff. The baseline OAuth broker admits the existing `tormie://auth-callback` return. Any additional route or scheme needs a compatible service change and its own acceptance. Capture allow/deny results for the same Windows flow with and without the initiating-client proof.
 
 ### W-P004 — Device listing, revocation and sign-out
 
@@ -147,7 +147,7 @@ For comparisons, seed disposable account A and account B in the same realm, plus
 
 ### W-P016 — Ten cross-client captures converge without manual refresh
 
-**Priority** P0 · **Lanes** fixture and account with available peer clients · **Prior Eval** 4.
+**Priority** P0 · **Lanes** fixture and eligible account with available peer clients under W-S021 · **Prior Eval** 4.
 
 - **Given** Windows and at least one independent client already open under the same verified synthetic account. For prior Eval reproduction, keep Mac and Web open and use an iOS origin when available.
 - **When** the source captures ten mixed text/photos/audio/files, reconnects and keeps readers open. Repeat in the opposite direction with Windows as the writer.
@@ -250,7 +250,7 @@ For comparisons, seed disposable account A and account B in the same realm, plus
 
 ### W-P027 — Chat saves first and publishes one ordered final reply
 
-**Priority** P0 · **Lanes** fixture and account with synthetic content when enabled.
+**Priority** P0 · **Lanes** fixture and optional synthetic-only account with a verified context boundary under W-S022.
 
 - **Given** a delayed configured-provider fixture, saved history and a service advertising continuous chat.
 - **When** the user sends A, types and sends B while A is replying, loses A's acknowledgment, reconnects while partial text is visible and opens Chat after the final reply commits.
@@ -259,7 +259,7 @@ For comparisons, seed disposable account A and account B in the same realm, plus
 
 ### W-P028 — Message-only mode keeps private context out across recovery
 
-**Priority** P0 · **Lane** fixture · **Applies** `message_only_chat`.
+**Priority** P0 · **Lanes** fixture and an optional bounded live text check under W-S022 · **Applies** `message_only_chat`.
 
 - **Given** Main with nearby original refs, attached media, prior turns, a private workspace and visible tool grants.
 - **When** the user deliberately selects the eligible plain-text-only send mode, saves during a transport fault, reconnects, cancels and retries an eligible attempt.
