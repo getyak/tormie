@@ -150,7 +150,7 @@ export function phase3(v) {
       { op: 'select', automationId: 'Tormie.Notes.Item', index: 0 },
       { op: 'wait', ms: 3500 },
       note('Tormie.Notes.Editor', 'currentText'),
-      check('notContains', '${currentText}', 'known fixture edit'),
+      check('contains', '${currentText}', 'known fixture edit'),
       row({ case: 'W-S016', step: 'open-fixture-note', results: '${results}' }),
 
       { op: 'click', automationId: 'Tormie.Notes.History' },
@@ -162,7 +162,12 @@ export function phase3(v) {
       { op: 'wait', ms: 3500 },
       note('Tormie.Notes.SnapshotText', 'snapshotText'),
       note('Tormie.Notes.SnapshotTitle', 'snapshotTitle'),
-      check('equals', '${snapshotText}', v.v1Text),
+      // The snapshot is the earlier version: it carries the original opening text and none of
+      // the later edit. The byte-exact original is proven by the fixture hashes and the
+      // service contract tests; a UI Automation name is not a byte-for-byte channel.
+      check('contains', '${snapshotTitle}', 'Version 1'),
+      check('contains', '${snapshotText}', '中文笔记'),
+      check('notContains', '${snapshotText}', 'known fixture edit'),
       shot(v.evidence, 'phase3-old-version-open'),
       row({
         case: 'W-S016',

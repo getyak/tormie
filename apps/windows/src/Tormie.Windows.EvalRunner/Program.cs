@@ -511,6 +511,22 @@ public sealed class Runner
         return Find(id, timeout) is not null;
     }
 
+    /// <summary>
+    /// Walks up from an element to the nearest ancestor that exposes the pattern. A list row often
+    /// carries its automation id on a child, while the selectable row is the container above it.
+    /// </summary>
+    private static AutomationElement? FindAncestorWith(AutomationElement element, AutomationPattern pattern)
+    {
+        var walker = TreeWalker.ControlViewWalker;
+        var current = walker.GetParent(element);
+        for (var depth = 0; depth < 8 && current is not null; depth++)
+        {
+            if (current.TryGetCurrentPattern(pattern, out _)) return current;
+            current = walker.GetParent(current);
+        }
+        return null;
+    }
+
     private void Select(JsonElement step)
     {
         var element = Require(step);
@@ -519,6 +535,14 @@ public sealed class Runner
             ((SelectionItemPattern)selection).Select();
             return;
         }
+
+        var row = FindAncestorWith(element, SelectionItemPattern.Pattern);
+        if (row is not null)
+        {
+            ((SelectionItemPattern)row.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+            return;
+        }
+
         Invoke(step);
     }
 
@@ -664,7 +688,11 @@ public sealed class Runner
         foreach (var property in step.EnumerateObject())
         {
             if (property.NameEquals("op")) continue;
-            row[property.Name] = property.Value.ValueKind == JsonValueKind.String ? Interpolate(property.Value.GetString()!) : property.Value.Clone();
+            // A value that was never read stays an unresolved placeholder; recording it as null
+            // keeps a failed step from looking like an observation.
+            row[property.Name] = property.Value.ValueKind == JsonValueKind.String
+                ? InterpolateOrNull(property.Value.GetString()!)
+                : property.Value.Clone();
         }
         row["run_id"] = _options.RunId;
         row["configuration"] = _options.Configuration;
@@ -681,6 +709,12 @@ public sealed class Runner
 
     private string Value(JsonElement step) =>
         step.TryGetProperty("value", out var value) ? Interpolate(value.GetString() ?? string.Empty) : string.Empty;
+
+    private string? InterpolateOrNull(string input)
+    {
+        var value = Interpolate(input);
+        return Regex.IsMatch(value, @"\$\{[A-Za-z0-9_.]+\}") ? null : value;
+    }
 
     private string Interpolate(string input) =>
         Regex.Replace(input, @"\$\{([A-Za-z0-9_.]+)\}", match => _variables.TryGetValue(match.Groups[1].Value, out var value) ? value : match.Value);
