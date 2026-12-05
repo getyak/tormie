@@ -57,6 +57,13 @@ export function createControlServer({ token, gate, ledger, status, actions }) {
         const input = await body(request);
         return json(response, 201, { rule: gate.armDrop(input) });
       }
+      if (path === '/control/model/hold' && request.method === 'POST') {
+        const input = await body(request);
+        return json(response, 201, { model: await actions.holdModel(input.count) });
+      }
+      if (path === '/control/model/release' && request.method === 'POST') {
+        return json(response, 200, { released: await actions.releaseModel() });
+      }
       if (path === '/control/cut' && request.method === 'POST') return json(response, 200, { cut: await actions.cut() });
       if (path === '/control/restore' && request.method === 'POST') return json(response, 200, { cut: await actions.restore() });
       if (path === '/control/restart' && request.method === 'POST') {

@@ -11,7 +11,7 @@ import { createApplication } from '../../../server/http.mjs';
 import { configuration } from '../../../server/config.mjs';
 import { createPreviewServer } from '../../../scripts/serve.mjs';
 import { grantSyntheticProcessing } from '../../../tests/helpers/privacy.mjs';
-import { createLedger, createGate } from './fixture-gate.mjs';
+import { createLedger, createGate, createModelGate } from './fixture-gate.mjs';
 import { createControlServer } from './fixture-control.mjs';
 import {
   ASR_TRANSCRIPT, ASR_UTTERANCES, FIXTURE_EQUAL_TIMESTAMP, FIXTURE_MULTILINE_TEXT,
@@ -78,7 +78,7 @@ async function api(origin, { method = 'GET', path, token, body, headers = {}, ke
 // The deterministic provider transport. The service reaches the model and the
 // transcription service through this function, so no external provider is
 // ever contacted. Anything else is refused and counted.
-function createProviderTransport({ realm, ledger, refs }) {
+function createProviderTransport({ realm, ledger, refs, modelGate }) {
   return async function providerFetch(url, options = {}) {
     const target = String(url);
     if (target.includes('/chat/completions')) {
@@ -90,6 +90,9 @@ function createProviderTransport({ realm, ledger, refs }) {
       if (mode === 'message_only' && leaksFixtureText) {
         ledger.append({ type: 'provider_scope_violation', realm, mode, detail: 'A message-only request carried fixture source text.' });
       }
+      // A held model call has been admitted but not answered yet, so a run can be
+      // cancelled or a client killed while the model is still working.
+      if (modelGate) await modelGate.wait();
       const reply = mode === 'notes_citation' ? refs.notes_citation_reply : MESSAGE_ONLY_REPLY;
       ledger.count(realm, 'model_receipts', { mode, reply_sha256: sha256Text(reply), leaked_fixture_text: leaksFixtureText });
       return Response.json({ choices: [{ finish_reason: 'stop', message: { content: reply } }] });
@@ -132,9 +135,9 @@ function fixtureConfig(directory, port) {
   return config;
 }
 
-async function startRealm({ name, port, directory, ledger, refs, gate }) {
+async function startRealm({ name, port, directory, ledger, refs, gate, modelGate }) {
   const config = fixtureConfig(directory, port);
-  const fetchImpl = createProviderTransport({ realm: name, ledger, refs });
+  const fetchImpl = createProviderTransport({ realm: name, ledger, refs, modelGate });
   const application = createApplication({ config, fetchImpl });
   const activeGate = gate || createGate({ application, ledger });
   activeGate.setApplication(application);
@@ -372,10 +375,13 @@ async function main() {
     ledger.append({ type: 'fixture_reinitialized', seed: options.seed, notes: options.notes, previous_primary: previousPrimary, previous_second_realm: previousSecondary });
   }
 
-  let primary = await startRealm({ name: 'primary', port: options.port, directory: serviceDirectory, ledger, refs, gate: primaryGate });
+  const primaryModelGate = createModelGate({ ledger, realm: 'primary' });
+  const secondaryModelGate = createModelGate({ ledger, realm: 'second-realm' });
+
+  let primary = await startRealm({ name: 'primary', port: options.port, directory: serviceDirectory, ledger, refs, gate: primaryGate, modelGate: primaryModelGate });
   let secondary = null;
   if (options.secondRealmPort) {
-    secondary = await startRealm({ name: 'second-realm', port: options.secondRealmPort, directory: secondDirectory, ledger, refs: secondaryRefs, gate: secondaryGate });
+    secondary = await startRealm({ name: 'second-realm', port: options.secondRealmPort, directory: secondDirectory, ledger, refs: secondaryRefs, gate: secondaryGate, modelGate: secondaryModelGate });
   }
 
   const accounts = [
@@ -444,9 +450,9 @@ async function main() {
       mkdirSync(serviceDirectory, { recursive: true, mode: 0o700 });
       if (secondary) mkdirSync(secondDirectory, { recursive: true, mode: 0o700 });
       ledger.append({ type: 'fixture_reinitialized', seed: options.seed, notes: options.notes, previous_primary: previousPrimary, previous_second_realm: previousSecondary });
-      primary = await startRealm({ name: 'primary', port: options.port, directory: serviceDirectory, ledger, refs, gate: primaryGate });
+      primary = await startRealm({ name: 'primary', port: options.port, directory: serviceDirectory, ledger, refs, gate: primaryGate, modelGate: primaryModelGate });
       if (secondary) {
-        secondary = await startRealm({ name: 'second-realm', port: options.secondRealmPort, directory: secondDirectory, ledger, refs: secondaryRefs, gate: secondaryGate });
+        secondary = await startRealm({ name: 'second-realm', port: options.secondRealmPort, directory: secondDirectory, ledger, refs: secondaryRefs, gate: secondaryGate, modelGate: secondaryModelGate });
       }
       await ensureAccounts();
       await seedContent();
@@ -522,6 +528,7 @@ async function main() {
     status: () => ({
       seed: options.seed, mode, digest, origins: manifest.origins, data_root: root,
       cut: primary.gate.isCut(), held: primary.gate.held(), rules: primary.gate.rules(),
+      model: primaryModelGate.state(),
       counters: ledger.counters, manifest,
     }),
     actions: {
@@ -539,10 +546,12 @@ async function main() {
         primary.gate.setCut(false);
         return false;
       },
+      holdModel: async count => primaryModelGate.arm(count),
+      releaseModel: async () => primaryModelGate.release(),
       restart: async realmName => {
         if (realmName !== 'primary') throw new Error('Only the primary realm restarts in this fixture.');
         await stopRealm(primary);
-        primary = await startRealm({ name: 'primary', port: options.port, directory: serviceDirectory, ledger, refs, gate: primaryGate });
+        primary = await startRealm({ name: 'primary', port: options.port, directory: serviceDirectory, ledger, refs, gate: primaryGate, modelGate: primaryModelGate });
         ledger.append({ type: 'service_restarted', realm: 'primary', origin: primary.origin, data_directory: serviceDirectory });
         return { restarted: true, origin: primary.origin, data_directory: serviceDirectory };
       },

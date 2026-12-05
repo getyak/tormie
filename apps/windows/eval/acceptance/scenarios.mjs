@@ -6,6 +6,8 @@
 // The expected values come from the fixture manifest and from fixture-content.mjs, so a
 // scenario never hard-codes a hash or an identifier that the fixture derives from its seed.
 
+import { MESSAGE_ONLY_REPLY } from '../fixture-content.mjs';
+
 export const OFFLINE_TEXT = '离线保存的原始记录 offline original captured while disconnected.';
 export const SEARCH_NEEDLE = '中文笔记';
 
@@ -370,6 +372,112 @@ export function phase6(v) {
         account: '${account}',
         total: '${total}',
         matches: '${matches}'
+      }),
+      { op: 'quit', pid: '${app.pid}' }
+    ]
+  };
+}
+
+export const CANCEL_TEXT = '取消竞态 cancel this run while the model is still answering.';
+export const RECOVERY_TEXT = '运行恢复 run interrupted by a process kill.';
+
+/// Phase 7 — a run is cancelled while the model is still answering. The reply that arrives
+/// afterwards must never be published, and the person's own message must stay.
+export function phase7(v) {
+  return {
+    name: 'cancel-beats-late-model-output',
+    steps: [
+      { op: 'set', name: 'app.pid', value: String(v.pid) },
+      { op: 'attach', pid: '${app.pid}', timeoutMs: 60000 },
+      { op: 'window', state: 'maximize' },
+      { op: 'waitFor', automationId: 'Tormie.Nav', timeoutMs: 45000 },
+      { op: 'click', automationId: 'Tormie.Nav.Chat' },
+      { op: 'waitFor', automationId: 'Tormie.Chat.Composer', timeoutMs: 30000 },
+
+      // The service admits the model call and then waits, so the run exists and is running.
+      { op: 'control', method: 'POST', path: '/control/model/hold', body: { count: 1 } },
+      { op: 'setText', automationId: 'Tormie.Chat.Composer', text: CANCEL_TEXT },
+      { op: 'click', automationId: 'Tormie.Chat.Send' },
+      { op: 'wait', ms: 4000 },
+      note('Tormie.Chat.RunState', 'runStateBeforeCancel'),
+      check('contains', '${runStateBeforeCancel}', 'Run'),
+      row({ case: 'W-S012', step: 'run-in-flight', run_state: '${runStateBeforeCancel}' }),
+
+      { op: 'click', automationId: 'Tormie.Chat.RunCancel' },
+      { op: 'wait', ms: 3000 },
+      note('Tormie.Chat.RunState', 'runStateAfterCancel'),
+      check('contains', '${runStateAfterCancel}', 'cancelled'),
+
+      // The model answers only now, after the cancellation.
+      { op: 'control', method: 'POST', path: '/control/model/release' },
+      { op: 'wait', ms: 7000 },
+      note('Tormie.Chat.RunState', 'runStateAfterRelease'),
+      { op: 'readAll', automationId: 'Tormie.Chat.MessageText', name: 'messages', separator: '|' },
+      check('contains', '${messages}', CANCEL_TEXT),
+      check('notContains', '${messages}', MESSAGE_ONLY_REPLY),
+      check('notContains', '${messages}', v.replyText),
+      shot(v.evidence, 'phase7-cancelled'),
+      row({
+        case: 'W-S012',
+        step: 'late-output-discarded',
+        run_state: '${runStateAfterRelease}',
+        messages: '${messages}'
+      }),
+      { op: 'quit', pid: '${app.pid}' }
+    ]
+  };
+}
+
+/// Phase 8a — the client is killed while a run is still answering.
+export function phase8a(v) {
+  return {
+    name: 'run-interrupted-by-kill',
+    steps: [
+      { op: 'set', name: 'app.pid', value: String(v.pid) },
+      { op: 'attach', pid: '${app.pid}', timeoutMs: 60000 },
+      { op: 'window', state: 'maximize' },
+      { op: 'waitFor', automationId: 'Tormie.Nav', timeoutMs: 45000 },
+      { op: 'click', automationId: 'Tormie.Nav.Chat' },
+      { op: 'waitFor', automationId: 'Tormie.Chat.Composer', timeoutMs: 30000 },
+
+      { op: 'control', method: 'POST', path: '/control/model/hold', body: { count: 1 } },
+      { op: 'setText', automationId: 'Tormie.Chat.Composer', text: RECOVERY_TEXT },
+      { op: 'click', automationId: 'Tormie.Chat.Send' },
+      { op: 'wait', ms: 4000 },
+      note('Tormie.Chat.RunState', 'runStateBeforeKill'),
+      check('contains', '${runStateBeforeKill}', 'Run'),
+      row({ case: 'W-S011', step: 'run-in-flight-before-kill', run_state: '${runStateBeforeKill}' }),
+      { op: 'kill', pid: '${app.pid}' }
+    ]
+  };
+}
+
+/// Phase 8b — a fresh launch after that kill: the run finishes on the service and the reply is
+/// readable in the conversation the person was writing in.
+export function phase8b(v) {
+  return {
+    name: 'run-recovered-after-kill',
+    steps: [
+      { op: 'set', name: 'app.pid', value: String(v.pid) },
+      { op: 'attach', pid: '${app.pid}', timeoutMs: 60000 },
+      { op: 'window', state: 'maximize' },
+      { op: 'waitFor', automationId: 'Tormie.Nav', timeoutMs: 45000 },
+
+      { op: 'control', method: 'POST', path: '/control/model/release' },
+      { op: 'wait', ms: 6000 },
+      { op: 'click', automationId: 'Tormie.Nav.Chat' },
+      { op: 'waitFor', automationId: 'Tormie.Chat.Composer', timeoutMs: 30000 },
+      { op: 'wait', ms: 3000 },
+      note('Tormie.Chat.RunState', 'runStateAfterRecovery'),
+      { op: 'readAll', automationId: 'Tormie.Chat.MessageText', name: 'messages', separator: '|' },
+      check('contains', '${messages}', RECOVERY_TEXT),
+      check('contains', '${messages}', MESSAGE_ONLY_REPLY),
+      shot(v.evidence, 'phase8b-run-recovered'),
+      row({
+        case: 'W-S011',
+        step: 'run-recovered-after-kill',
+        run_state: '${runStateAfterRecovery}',
+        messages: '${messages}'
       }),
       { op: 'quit', pid: '${app.pid}' }
     ]

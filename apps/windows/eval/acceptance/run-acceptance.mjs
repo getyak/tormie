@@ -23,7 +23,10 @@ import {
   phase4,
   phase5a,
   phase5b,
-  phase6
+  phase6,
+  phase7,
+  phase8a,
+  phase8b
 } from './scenarios.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -174,7 +177,7 @@ async function runAsync() {
   const installRoot = map['install-root'] || path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Tormie');
   const version = map.version || '0.1.0.0';
   const notes = Number(map.notes || 120);
-  const phases = (map.phases || '1,2,3,4,5a,5b,6').split(',').map(item => item.trim()).filter(Boolean);
+  const phases = (map.phases || '1,2,3,4,5a,5b,6,7,8a,8b').split(',').map(item => item.trim()).filter(Boolean);
   const appProject = map['app-project'] || path.join(repo, 'apps', 'windows', 'src', 'Tormie.Windows.App', 'Tormie.Windows.App.csproj');
   const runnerProject = path.join(repo, 'apps', 'windows', 'src', 'Tormie.Windows.EvalRunner', 'Tormie.Windows.EvalRunner.csproj');
   const runnerDll = path.join(repo, 'apps', 'windows', 'src', 'Tormie.Windows.EvalRunner', 'bin', 'Release', 'net8.0-windows', 'Tormie.Windows.EvalRunner.dll');
@@ -234,7 +237,15 @@ async function runAsync() {
   const head = run('git', ['rev-parse', 'HEAD'], { cwd: repo }).stdout.trim();
   const ledger = path.join(evidence, 'ledger.jsonl');
   const runnerEnv = { ...env, TORMIE_EVAL_CONTROL: credentials.control.origin, TORMIE_EVAL_TOKEN: credentials.control.token };
-  const builders = { '1': phase1, '2': phase2, '3': phase3, '4': phase4, '5a': phase5a, '5b': phase5b, '6': phase6 };
+  const builders = {
+    '1': phase1, '2': phase2, '3': phase3, '4': phase4, '5a': phase5a, '5b': phase5b, '6': phase6,
+    '7': phase7, '8a': phase8a, '8b': phase8b,
+  };
+  const resetControls = () => run(process.execPath, [
+    path.join(repo, 'apps', 'windows', 'eval', 'reset-controls.mjs'),
+    credentials.control.origin,
+    credentials.control.token,
+  ], { cwd: repo, env, timeout: 60000 });
   const isolatedPhases = new Set(['6']);
   const results = [];
 
@@ -275,6 +286,11 @@ async function runAsync() {
     killIfRunning(pid);
     results.push({ phase, name: scenario.name, exit: executed.status });
     record('phase ' + phase, 'exit ' + executed.status);
+
+    // A phase that stopped on a failed assertion never reached its own release step, so the
+    // next phase must not inherit a held model call, a held request or a cut connection.
+    const released = resetControls();
+    if (released.status !== 0) record('phase ' + phase, 'controls not fully released: ' + released.stdout.trim() + released.stderr.trim());
   }
 
   if (!flags.has('skip-web')) {

@@ -48,6 +48,49 @@ export function createLedger({ root }) {
   return { counters, eventsPath, countersPath, append, count, reset, realm, since: (from = 0, limit = 200) => events.filter(entry => entry.seq > from).slice(0, limit) };
 }
 
+// A model hold keeps the provider call pending after the service admitted it.
+// The service has already created the run, so a harness can cancel that run, or
+// kill the client, while the model is still answering. Nothing about the
+// service changes: the call is simply not answered until it is released.
+export function createModelGate({ ledger, realm }) {
+  let armed = 0;
+  const waiting = [];
+
+  return {
+    arm(count = 1) {
+      armed += Math.max(1, Number(count) || 1);
+      ledger.append({ type: 'model_hold_armed', realm, armed });
+      return { armed };
+    },
+    async wait() {
+      if (armed <= 0) return false;
+      armed -= 1;
+      const entry = { id: 'model-' + (waiting.length + 1) + '-' + Date.now(), held_at: new Date().toISOString(), resolve: null };
+      waiting.push(entry);
+      ledger.append({ type: 'model_call_held', realm, id: entry.id });
+      await new Promise(resolve => { entry.resolve = resolve; });
+      ledger.append({ type: 'model_call_released', realm, id: entry.id });
+      return true;
+    },
+    release() {
+      const pending = waiting.filter(entry => typeof entry.resolve === 'function');
+      for (const entry of pending) {
+        const resolve = entry.resolve;
+        entry.resolve = null;
+        resolve();
+      }
+      ledger.append({ type: 'control_model_release', realm, released: pending.map(entry => entry.id) });
+      return pending.map(entry => entry.id);
+    },
+    state() {
+      return {
+        armed,
+        waiting: waiting.filter(entry => typeof entry.resolve === 'function').map(entry => ({ id: entry.id, held_at: entry.held_at })),
+      };
+    },
+  };
+}
+
 // Rules select the requests a harness wants to hold or to lose. A rule is
 // consumed once it matches, so each fault variant needs one explicit arm.
 function matches(rule, method, path) {
