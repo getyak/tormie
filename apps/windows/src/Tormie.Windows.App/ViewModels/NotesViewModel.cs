@@ -1,0 +1,902 @@
+using System.Collections.ObjectModel;
+using Microsoft.UI.Dispatching;
+using Tormie.Windows.App.Infrastructure;
+using Tormie.Windows.Core.Contracts;
+
+namespace Tormie.Windows.App.ViewModels;
+
+/// <summary>One attachment row shown in the note detail pane.</summary>
+public sealed record AttachmentItem(string Id, string FileName, string MimeType, long SizeBytes, string? LocalPath)
+{
+    public string SizeText => SizeBytes >= 1024 * 1024
+        ? (SizeBytes / (1024.0 * 1024.0)).ToString("0.0") + " MB"
+        : Math.Max(1, SizeBytes / 1024) + " KB";
+
+    public bool CanExport => !string.IsNullOrEmpty(LocalPath);
+}
+
+/// <summary>One note row in the notes list.</summary>
+public sealed class NoteListItem
+{
+    public required string RecordId { get; init; }
+
+    public required string Preview { get; init; }
+
+    public required string DateText { get; init; }
+
+    public required string MetaText { get; init; }
+
+    public required int Version { get; init; }
+
+    public required NoteRecord Record { get; init; }
+}
+
+public sealed class NotesViewModel : ObservableObject
+{
+    private readonly IWorkspaceController _controller;
+    private readonly DispatcherQueue _dispatcher;
+
+    private readonly List<NoteRecord> _loaded = new();
+    private string? _cursor;
+    private bool _hasMore;
+    private NoteRecord? _selected;
+    private NoteListItem? _selectedItem;
+    private string _editorText = string.Empty;
+    private string _tagsText = string.Empty;
+    private SaveStage _saveStage = SaveStage.Editing;
+    private string _saveStateText = "Editing";
+    private string _searchText = string.Empty;
+    private bool _newestFirst = true;
+    private bool _historyVisible;
+    private string _statusText = string.Empty;
+    private string _undoText = string.Empty;
+    private bool _undoVisible;
+    private bool _isComposing;
+    private bool _isBusy;
+    private string? _snapshotText;
+    private int? _snapshotVersion;
+    private DateTimeOffset? _deletedAt;
+    private string? _selectedRecordId;
+    private CancellationTokenSource? _undoTimer;
+
+    public NotesViewModel(IWorkspaceController controller)
+    {
+        _controller = controller;
+        _dispatcher = DispatcherQueue.GetForCurrentThread();
+
+        SearchCommand = new AsyncRelayCommand(SearchAsync);
+        ToggleSortCommand = new AsyncRelayCommand(ToggleSortAsync);
+        LoadMoreCommand = new AsyncRelayCommand(LoadMoreAsync);
+        NewNoteCommand = new AsyncRelayCommand(NewNoteAsync);
+        SaveCommand = new AsyncRelayCommand(SaveAsync);
+        DeleteCommand = new AsyncRelayCommand(DeleteAsync);
+        UndoDeleteCommand = new AsyncRelayCommand(UndoDeleteAsync);
+        ExportCommand = new AsyncRelayCommand(ExportAsync);
+        ReferenceCommand = new AsyncRelayCommand(StageReferenceAsync);
+        ToggleHistoryCommand = new AsyncRelayCommand(ToggleHistoryAsync);
+        LoadMoreVersionsCommand = new AsyncRelayCommand(LoadMoreVersionsAsync);
+        OpenVersionCommand = new AsyncRelayCommand(OpenVersionAsync);
+        RestoreVersionCommand = new AsyncRelayCommand(RestoreVersionAsync);
+        RemoveAttachmentCommand = new AsyncRelayCommand(RemoveAttachmentAsync);
+        LoadRelatedCommand = new AsyncRelayCommand(LoadRelatedAsync);
+        DismissSnapshotCommand = new AsyncRelayCommand(DismissSnapshotAsync);
+
+        _controller.StateChanged += OnStateChanged;
+    }
+
+    public ObservableCollection<NoteListItem> Notes { get; } = new();
+
+    public ObservableCollection<AttachmentItem> Attachments { get; } = new();
+
+    public ObservableCollection<RelatedNote> RelatedNotes { get; } = new();
+
+    public ObservableCollection<int> Versions { get; } = new();
+
+    public AsyncRelayCommand SearchCommand { get; }
+
+    public AsyncRelayCommand ToggleSortCommand { get; }
+
+    public AsyncRelayCommand LoadMoreCommand { get; }
+
+    public AsyncRelayCommand NewNoteCommand { get; }
+
+    public AsyncRelayCommand SaveCommand { get; }
+
+    public AsyncRelayCommand DeleteCommand { get; }
+
+    public AsyncRelayCommand UndoDeleteCommand { get; }
+
+    public AsyncRelayCommand ExportCommand { get; }
+
+    public AsyncRelayCommand ReferenceCommand { get; }
+
+    public AsyncRelayCommand ToggleHistoryCommand { get; }
+
+    public AsyncRelayCommand LoadMoreVersionsCommand { get; }
+
+    public AsyncRelayCommand OpenVersionCommand { get; }
+
+    public AsyncRelayCommand RestoreVersionCommand { get; }
+
+    public AsyncRelayCommand RemoveAttachmentCommand { get; }
+
+    public AsyncRelayCommand LoadRelatedCommand { get; }
+
+    public AsyncRelayCommand DismissSnapshotCommand { get; }
+
+    /// <summary>Raised when the note pane asks the shell to show Chat.</summary>
+    public event EventHandler? RequestNavigateToChat;
+
+    /// <summary>Raised when a related note should be opened.</summary>
+    public event EventHandler<string>? RequestOpenNote;
+
+    public string SearchText
+    {
+        get => _searchText;
+        set
+        {
+            if (SetProperty(ref _searchText, value))
+            {
+                OnPropertyChanged(nameof(SortText));
+            }
+        }
+    }
+
+    public string SortText => _newestFirst ? "Newest first" : "Oldest first";
+
+    public bool NewestFirst
+    {
+        get => _newestFirst;
+        private set => SetProperty(ref _newestFirst, value);
+    }
+
+    public bool HasMore
+    {
+        get => _hasMore;
+        private set => SetProperty(ref _hasMore, value);
+    }
+
+    public string StatusText
+    {
+        get => _statusText;
+        set => SetProperty(ref _statusText, value);
+    }
+
+    public string UndoText
+    {
+        get => _undoText;
+        private set => SetProperty(ref _undoText, value);
+    }
+
+    public bool UndoVisible
+    {
+        get => _undoVisible;
+        set => SetProperty(ref _undoVisible, value);
+    }
+
+    public bool IsBusy
+    {
+        get => _isBusy;
+        private set => SetProperty(ref _isBusy, value);
+    }
+
+    public bool IsComposing
+    {
+        get => _isComposing;
+        private set => SetProperty(ref _isComposing, value);
+    }
+
+    public NoteRecord? SelectedNote
+    {
+        get => _selected;
+        set
+        {
+            if (!SetProperty(ref _selected, value))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(HasSelection));
+            OnPropertyChanged(nameof(DetailTitle));
+
+            var item = Notes.FirstOrDefault(n => n.RecordId == value?.Id);
+            if (!ReferenceEquals(SelectedItem, item))
+            {
+                SelectedItem = item;
+            }
+
+            _ = OpenSelectedAsync();
+        }
+    }
+
+    /// <summary>The row the user picked in the notes list.</summary>
+    public NoteListItem? SelectedItem
+    {
+        get => _selectedItem;
+        set
+        {
+            if (!SetProperty(ref _selectedItem, value))
+            {
+                return;
+            }
+
+            if (value is not null && !ReferenceEquals(SelectedNote, value.Record))
+            {
+                SelectedNote = value.Record;
+            }
+        }
+    }
+
+    public bool HasSelection => _selected is not null;
+
+    public string DetailTitle => _selected is null
+        ? "No note selected"
+        : string.IsNullOrEmpty(_selected.Text) ? "Untitled note" : Preview(_selected.Text, 60);
+
+    public string EditorText
+    {
+        get => _editorText;
+        set => SetProperty(ref _editorText, value);
+    }
+
+    public string TagsText
+    {
+        get => _tagsText;
+        private set => SetProperty(ref _tagsText, value);
+    }
+
+    public string SaveStateText
+    {
+        get => _saveStateText;
+        private set => SetProperty(ref _saveStateText, value);
+    }
+
+    public SaveStage SaveStage
+    {
+        get => _saveStage;
+        private set => SetProperty(ref _saveStage, value);
+    }
+
+    public bool HistoryVisible
+    {
+        get => _historyVisible;
+        private set => SetProperty(ref _historyVisible, value);
+    }
+
+    public string? SnapshotText
+    {
+        get => _snapshotText;
+        set
+        {
+            if (SetProperty(ref _snapshotText, value))
+            {
+                OnPropertyChanged(nameof(HasSnapshot));
+                OnPropertyChanged(nameof(SnapshotTitle));
+            }
+        }
+    }
+
+    public bool HasSnapshot => SnapshotText is not null;
+
+    public string SnapshotTitle => _snapshotVersion is null ? "Version" : "Version " + _snapshotVersion + " (read only)";
+
+    public string TotalText => _loaded.Count + (_loaded.Count == 1 ? " note" : " notes") + (_hasMore ? " loaded so far" : string.Empty);
+
+    private static NoteListItem ToItem(NoteRecord note)
+    {
+        var tags = note.Tags.Count > 0 ? string.Join(" ", note.Tags.Select(t => "#" + t)) : string.Empty;
+        return new NoteListItem
+        {
+            RecordId = note.Id,
+            Record = note,
+            Preview = Preview(note.Text, 90),
+            Version = note.Version,
+            DateText = note.CapturedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+            MetaText = string.Join("  ", new[] { "v" + note.Version, tags }.Where(s => !string.IsNullOrEmpty(s))),
+        };
+    }
+
+    private static string Preview(string text, int length)
+    {
+        var flat = text.ReplaceLineEndings(" ").Trim();
+        return flat.Length <= length ? flat : flat[..length] + "...";
+    }
+
+    public async Task LoadAsync()
+    {
+        await ReloadAsync();
+    }
+
+    public async Task ReloadAsync()
+    {
+        IsBusy = true;
+        try
+        {
+            var query = new NoteListQuery(25, null, string.IsNullOrWhiteSpace(SearchText) ? null : SearchText.Trim(), _newestFirst ? "newest" : "oldest");
+            var view = await _controller.LoadNotesAsync(query);
+            _loaded.Clear();
+            _loaded.AddRange(view.Notes);
+            _cursor = view.NextCursor;
+            HasMore = !string.IsNullOrEmpty(view.NextCursor);
+            Notes.Clear();
+            foreach (var note in view.Notes)
+            {
+                Notes.Add(ToItem(note));
+            }
+
+            StatusText = view.FromCache
+                ? "Showing locally cached notes. The service could not be reached."
+                : view.Total + " notes on the service";
+            OnPropertyChanged(nameof(TotalText));
+        }
+        catch (Exception ex)
+        {
+            StatusText = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task SearchAsync()
+    {
+        await ReloadAsync();
+    }
+
+    private async Task ToggleSortAsync()
+    {
+        NewestFirst = !NewestFirst;
+        OnPropertyChanged(nameof(SortText));
+        await ReloadAsync();
+    }
+
+    private async Task LoadMoreAsync()
+    {
+        if (!HasMore)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            var query = new NoteListQuery(25, _cursor, string.IsNullOrWhiteSpace(SearchText) ? null : SearchText.Trim(), _newestFirst ? "newest" : "oldest");
+            var view = await _controller.LoadNotesAsync(query);
+            foreach (var note in view.Notes)
+            {
+                Notes.Add(ToItem(note));
+                _loaded.Add(note);
+            }
+
+            _cursor = view.NextCursor;
+            HasMore = !string.IsNullOrEmpty(view.NextCursor);
+            StatusText = view.Total + " notes on the service";
+            OnPropertyChanged(nameof(TotalText));
+        }
+        catch (Exception ex)
+        {
+            StatusText = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task NewNoteAsync()
+    {
+        var localId = "draft-" + Guid.NewGuid().ToString("N")[..8];
+        await _controller.SaveDraftAsync(new Draft(localId, DraftKind.Note, string.Empty, Array.Empty<StagedAsset>(), null, null, DateTimeOffset.UtcNow, Array.Empty<MessageSource>()));
+        StatusText = "New note ready. Type in the editor and press Ctrl+S to save.";
+        SetSaveStage(SaveStage.Editing);
+        EditorText = string.Empty;
+        TagsText = string.Empty;
+        _selectedRecordId = null;
+        _selected = null;
+        OnPropertyChanged(nameof(HasSelection));
+        OnPropertyChanged(nameof(DetailTitle));
+        Attachments.Clear();
+        RelatedNotes.Clear();
+        Versions.Clear();
+        EditorRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Raised when the editor should take focus for a new note.</summary>
+    public event EventHandler? EditorRequested;
+
+    private async Task OpenSelectedAsync()
+    {
+        var note = SelectedNote;
+        if (note is null)
+        {
+            return;
+        }
+
+        await SaveDraftForOpenAsync();
+
+        _selectedRecordId = note.Id;
+        EditorText = note.Text;
+        TagsText = string.Join(", ", note.Tags);
+        Attachments.Clear();
+        foreach (var asset in note.Assets)
+        {
+            Attachments.Add(new AttachmentItem(asset.Id, asset.Filename, asset.MimeType, asset.SizeBytes, LocalPathFor(asset.Id)));
+        }
+
+        await RefreshStageAsync();
+        await LoadVersionsAsync();
+        await LoadRelatedAsync();
+    }
+
+    private string? LocalPathFor(string assetId)
+    {
+        foreach (var staged in _stagedAssets)
+        {
+            if (staged.UploadedAssetId == assetId || staged.LocalId == assetId)
+            {
+                return staged.LocalPath;
+            }
+        }
+
+        return null;
+    }
+
+    private readonly List<StagedAsset> _stagedAssets = new();
+
+    private async Task RefreshStageAsync()
+    {
+        if (_selectedRecordId is null)
+        {
+            SetSaveStage(SaveStage.Editing);
+            return;
+        }
+
+        try
+        {
+            var detail = await _controller.OpenNoteAsync(_selectedRecordId);
+            SetSaveStage(detail.Stage);
+        }
+        catch (Exception ex)
+        {
+            StatusText = ex.Message;
+        }
+    }
+
+    private void SetSaveStage(SaveStage stage)
+    {
+        SaveStage = stage;
+        SaveStateText = stage switch
+        {
+            SaveStage.Editing => "Editing",
+            SaveStage.SavedLocally => "Saved locally",
+            SaveStage.PendingSync => "Pending sync",
+            SaveStage.Acknowledged => "Acknowledged",
+            SaveStage.Failed => "Failed",
+            _ => "Editing",
+        };
+    }
+
+    public void NotifyCompositionStarted()
+    {
+        IsComposing = true;
+        StatusText = "Composition in progress. Saving is paused until the composition ends.";
+    }
+
+    public void NotifyCompositionEnded()
+    {
+        IsComposing = false;
+        StatusText = "Composition finished. Nothing was saved; press Ctrl+S to save the note.";
+        SetSaveStage(SaveStage.Editing);
+    }
+
+    public void NotifyEditorChanged()
+    {
+        if (IsComposing)
+        {
+            return;
+        }
+
+        if (SaveStage != SaveStage.Editing)
+        {
+            SetSaveStage(SaveStage.Editing);
+        }
+    }
+
+    private async Task SaveDraftForOpenAsync()
+    {
+        if (_selectedRecordId is null)
+        {
+            return;
+        }
+
+        var draft = new Draft(
+            "note:" + _selectedRecordId,
+            DraftKind.Note,
+            EditorText,
+            _stagedAssets.ToArray(),
+            _selectedRecordId,
+            _selected?.Version,
+            DateTimeOffset.UtcNow,
+            Array.Empty<MessageSource>());
+
+        try
+        {
+            await _controller.SaveDraftAsync(draft);
+        }
+        catch (Exception)
+        {
+            // Draft persistence is best effort.
+        }
+    }
+
+    public async Task SaveDraftAsync()
+    {
+        if (_selectedRecordId is null)
+        {
+            return;
+        }
+
+        await SaveDraftForOpenAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        if (IsComposing)
+        {
+            StatusText = "An input method composition may still be running, so the note was not saved. Press Ctrl+S again to save the composed text.";
+            IsComposing = false;
+            return;
+        }
+
+        if (_selectedRecordId is null)
+        {
+            await CommitNewNoteAsync();
+            return;
+        }
+
+        var note = SelectedNote;
+        if (note is null)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            var result = await _controller.UpdateNoteAsync(note.Id, EditorText, note.Version, _stagedAssets.Count > 0 ? _stagedAssets.ToArray() : null, null);
+            _stagedAssets.Clear();
+            SetSaveStage(result.Stage);
+            StatusText = "Saved locally. The service has not acknowledged it yet.";
+            await ReloadAsync();
+            await RefreshStageAsync();
+        }
+        catch (Exception ex)
+        {
+            SetSaveStage(SaveStage.Failed);
+            StatusText = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task CommitNewNoteAsync()
+    {
+        IsBusy = true;
+        try
+        {
+            var contextKey = "note:new:" + Guid.NewGuid().ToString("N")[..8];
+            var draft = new Draft(contextKey, DraftKind.Note, EditorText, _stagedAssets.ToArray(), null, null, DateTimeOffset.UtcNow, Array.Empty<MessageSource>());
+            var result = await _controller.CommitNoteAsync(draft);
+            _stagedAssets.Clear();
+            SetSaveStage(result.Stage);
+            StatusText = "Saved locally. The service has not acknowledged it yet.";
+            _selectedRecordId = result.RecordId;
+            await ReloadAsync();
+            await RefreshStageAsync();
+        }
+        catch (Exception ex)
+        {
+            SetSaveStage(SaveStage.Failed);
+            StatusText = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        var note = SelectedNote;
+        if (note is null)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            var receipt = await _controller.DeleteNoteAsync(note.Id, note.Version);
+            _deletedAt = receipt.DeletedAt;
+            UndoText = "Deleted. Recover from Trash within 7 days.";
+            UndoVisible = true;
+            StatusText = "Deleted. Recover from Trash within 7 days.";
+            StartUndoTimer();
+            await ReloadAsync();
+            SelectedNote = null;
+        }
+        catch (Exception ex)
+        {
+            StatusText = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void StartUndoTimer()
+    {
+        _undoTimer?.Cancel();
+        _undoTimer = new CancellationTokenSource();
+        var token = _undoTimer.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(6), token);
+                _dispatcher.TryEnqueue(() => UndoVisible = false);
+            }
+            catch (TaskCanceledException)
+            {
+                // The timer was replaced by a newer deletion.
+            }
+        });
+    }
+
+    private async Task UndoDeleteAsync()
+    {
+        var noteId = _selectedRecordId;
+        if (noteId is null || _deletedAt is null)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            await _controller.RestoreNoteAsync(noteId, _deletedAt.Value);
+            UndoVisible = false;
+            StatusText = "The note was restored.";
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusText = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task ExportAsync()
+    {
+        var note = SelectedNote;
+        if (note is null)
+        {
+            return;
+        }
+
+        var path = ExportRequested?.Invoke(note);
+        if (string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+
+        try
+        {
+            var written = await _controller.ExportNoteAsync(note.Id, path);
+            StatusText = "Exported to " + written;
+        }
+        catch (Exception ex)
+        {
+            StatusText = ex.Message;
+        }
+    }
+
+    /// <summary>Raised when the user should choose a destination file for the note export.</summary>
+    public Func<NoteRecord, string?>? ExportRequested;
+
+    private async Task StageReferenceAsync()
+    {
+        var note = SelectedNote;
+        if (note is null)
+        {
+            return;
+        }
+
+        var quote = Preview(EditorText.Length > 0 ? EditorText : note.Text, 80);
+        _controller.StageReference(new MessageSource(note.Id, note.Version, quote, "original_text"));
+        StatusText = "Reference staged for Chat. Nothing was sent.";
+        RequestNavigateToChat?.Invoke(this, EventArgs.Empty);
+    }
+
+    private async Task ToggleHistoryAsync()
+    {
+        HistoryVisible = !HistoryVisible;
+        if (HistoryVisible)
+        {
+            await LoadVersionsAsync();
+        }
+    }
+
+    private int? _versionCursor;
+
+    private async Task LoadVersionsAsync()
+    {
+        if (_selectedRecordId is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var page = await _controller.LoadVersionsAsync(_selectedRecordId, _versionCursor);
+            Versions.Clear();
+            foreach (var version in page.Versions)
+            {
+                Versions.Add(version);
+            }
+
+            _versionCursor = page.NextBeforeVersion;
+            OnPropertyChanged(nameof(HasMoreVersions));
+        }
+        catch (Exception ex)
+        {
+            StatusText = ex.Message;
+        }
+    }
+
+    public bool HasMoreVersions => _versionCursor is not null;
+
+    private async Task LoadMoreVersionsAsync()
+    {
+        await LoadVersionsAsync();
+    }
+
+    private async Task OpenVersionAsync()
+    {
+        if (_selectedRecordId is null || SelectedVersion is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var snapshot = await _controller.OpenVersionAsync(_selectedRecordId, SelectedVersion.Value);
+            SnapshotText = snapshot.Record.Text;
+            _snapshotVersion = snapshot.Version;
+            OnPropertyChanged(nameof(SnapshotTitle));
+        }
+        catch (Exception ex)
+        {
+            StatusText = ex.Message;
+        }
+    }
+
+    /// <summary>Set by the page when a version row is chosen.</summary>
+    public int? SelectedVersion { get; set; }
+
+    /// <summary>Raised when a restore needs an explicit review decision.</summary>
+    public Func<int, string, Task<bool>>? RestoreReviewRequested;
+
+    private async Task RestoreVersionAsync()
+    {
+        if (_selectedRecordId is null || SelectedVersion is null)
+        {
+            return;
+        }
+
+        var note = SelectedNote;
+        if (note is null)
+        {
+            return;
+        }
+
+        var review = RestoreReviewRequested;
+        if (review is not null)
+        {
+            var approved = await review(SelectedVersion.Value, SnapshotText ?? string.Empty);
+            if (!approved)
+            {
+                StatusText = "Restore was not applied.";
+                return;
+            }
+        }
+
+        try
+        {
+            var updated = await _controller.RestoreVersionTextAsync(_selectedRecordId, SelectedVersion.Value, note.Version);
+            EditorText = updated.Text;
+            SnapshotText = null;
+            SetSaveStage(SaveStage.Editing);
+            StatusText = "The text of version " + SelectedVersion.Value + " was restored as version " + updated.Version + ". Save to keep it.";
+            await ReloadAsync();
+            await LoadVersionsAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusText = ex.Message;
+        }
+    }
+
+    private async Task RemoveAttachmentAsync()
+    {
+        var note = SelectedNote;
+        var attachment = SelectedAttachment;
+        if (note is null || attachment is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _controller.UpdateNoteAsync(note.Id, EditorText, note.Version, null, new[] { attachment.Id });
+            StatusText = "Removed " + attachment.FileName + ". Save to keep the change.";
+            SetSaveStage(SaveStage.SavedLocally);
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusText = ex.Message;
+        }
+    }
+
+    /// <summary>Set by the page when an attachment row is chosen.</summary>
+    public AttachmentItem? SelectedAttachment { get; set; }
+
+    /// <summary>Raised when the user should pick a file to attach.</summary>
+    public Func<Task<StagedAsset?>>? AttachFileRequested;
+
+    private async Task LoadRelatedAsync()
+    {
+        if (_selectedRecordId is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var related = await _controller.LoadRelatedAsync(_selectedRecordId, SelectedNote?.Version ?? 1, "original_text");
+            RelatedNotes.Clear();
+            foreach (var item in related)
+            {
+                RelatedNotes.Add(item);
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText = ex.Message;
+        }
+    }
+
+    private async Task DismissSnapshotAsync()
+    {
+        SnapshotText = null;
+        await Task.CompletedTask;
+    }
+
+    /// <summary>Stages an asset that the page picked with the Windows file picker.</summary>
+    public async Task AddAttachmentAsync(StagedAsset staged)
+    {
+        _stagedAssets.Add(staged);
+        Attachments.Add(new AttachmentItem(staged.LocalId, staged.FileName, staged.MimeType, staged.SizeBytes, staged.LocalPath));
+        StatusText = staged.FileName + " is attached to this note. Save to keep it.";
+    }
+
+    private void OnStateChanged(object? sender, WorkspaceState state) => _dispatcher.TryEnqueue(async () => await RefreshStageAsync());
+}

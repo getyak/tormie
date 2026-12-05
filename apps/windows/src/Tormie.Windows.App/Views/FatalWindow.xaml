@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Tormie.Windows.App.Views.FatalWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Tormie">
+  <Grid Padding="32" Background="{ThemeResource TormieCanvasBrush}">
+    <StackPanel Spacing="12" VerticalAlignment="Center">
+      <TextBlock Text="Tormie cannot start" Style="{StaticResource TormieTitleText}" />
+      <TextBlock x:Name="DetailText" Style="{StaticResource TormieBodyText}" TextWrapping="Wrap"
+                 AutomationProperties.AutomationId="Tormie.Fatal.Detail" />
+    </StackPanel>
+  </Grid>
+</Window>

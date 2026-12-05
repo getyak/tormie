@@ -1,0 +1,9 @@
+<!-- The self-contained Windows App SDK payload is unpacked into the project intermediate path.
+     On deeply nested workspaces the resulting file names exceed the Windows MAX_PATH limit, so the
+     payload is staged in a short temporary directory instead. Only the payload staging moves; the
+     build output still lands in the project bin directory. -->
+<Project>
+  <PropertyGroup>
+    <SelfContainedIntermediateOutputPath>$([System.IO.Path]::GetTempPath())tormie-winapp-sc\</SelfContainedIntermediateOutputPath>
+  </PropertyGroup>
+</Project>

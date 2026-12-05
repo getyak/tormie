@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Tormie.Windows.App.Views.SignInWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Tormie - Sign in">
+
+  <Grid x:Name="RootGrid" Background="{ThemeResource TormieSurfaceBrush}">
+    <Border
+        Background="{ThemeResource TormieCanvasBrush}"
+        BorderBrush="{ThemeResource TormieLineBrush}"
+        BorderThickness="1"
+        CornerRadius="12"
+        Padding="32"
+        Width="420"
+        VerticalAlignment="Center"
+        HorizontalAlignment="Center">
+      <StackPanel Spacing="14">
+
+        <StackPanel Spacing="4">
+          <TextBlock Text="Tormie" FontSize="30" FontWeight="SemiBold" Foreground="{ThemeResource TormieTextBrush}" />
+          <TextBlock Text="Sign in to your Tormie workspace." Style="{StaticResource TormieMetaText}" />
+        </StackPanel>
+
+        <TextBlock Text="Service origin" Style="{StaticResource TormieMetaText}" Margin="0,6,0,0" />
+        <TextBox
+            x:Name="OriginBox"
+            Style="{StaticResource TormieField}"
+            AutomationProperties.AutomationId="Tormie.SignIn.Origin"
+            AutomationProperties.Name="Service origin"
+            TextChanged="OnOriginChanged" />
+        <TextBlock Text="The origin of the Tormie service this account uses. It is remembered on this device."
+                   Style="{StaticResource TormieMetaText}" />
+
+        <TextBlock Text="Email" Style="{StaticResource TormieMetaText}" Margin="0,6,0,0" />
+        <TextBox
+            x:Name="EmailBox"
+            Style="{StaticResource TormieField}"
+            AutomationProperties.AutomationId="Tormie.SignIn.Email"
+            AutomationProperties.Name="Email"
+            TextChanged="OnEmailChanged" />
+
+        <TextBlock Text="Password" Style="{StaticResource TormieMetaText}" />
+        <PasswordBox
+            x:Name="PasswordBox"
+            Style="{StaticResource TormiePasswordField}"
+            PasswordRevealMode="Peek"
+            AutomationProperties.AutomationId="Tormie.SignIn.Password"
+            AutomationProperties.Name="Password"
+            PasswordChanged="OnPasswordChanged" />
+
+        <InfoBar
+            x:Name="StatusBar"
+            IsOpen="{Binding HasStatus}"
+            Message="{Binding StatusMessage}"
+            Severity="Informational"
+            AutomationProperties.AutomationId="Tormie.SignIn.Status"
+            AutomationProperties.Name="Sign-in status" />
+
+        <TextBlock
+            x:Name="ErrorText"
+            Text="{Binding ErrorMessage}"
+            Foreground="{ThemeResource TormieErrorBrush}"
+            TextWrapping="Wrap"
+            Visibility="{Binding ErrorVisibility}"
+            AutomationProperties.AutomationId="Tormie.SignIn.Error"
+            AutomationProperties.Name="Sign-in error" />
+
+        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
+          <Button
+              Content="Sign in"
+              Style="{StaticResource TormiePrimaryButton}"
+              Command="{Binding SignInCommand}"
+              AutomationProperties.AutomationId="Tormie.SignIn.Submit"
+              AutomationProperties.Name="Sign in" />
+          <Button
+              Content="Create account"
+              Style="{StaticResource TormieQuietButton}"
+              Command="{Binding CreateAccountCommand}"
+              AutomationProperties.AutomationId="Tormie.SignIn.CreateAccount"
+              AutomationProperties.Name="Create account" />
+          <Button
+              Content="Retry"
+              Style="{StaticResource TormieQuietButton}"
+              Command="{Binding RetryCommand}"
+              Visibility="{Binding RetryVisibility}"
+              AutomationProperties.AutomationId="Tormie.SignIn.Retry"
+              AutomationProperties.Name="Retry sign in" />
+        </StackPanel>
+
+        <ProgressRing
+            x:Name="BusyRing"
+            IsActive="{Binding IsBusy}"
+            Width="18"
+            Height="18"
+            HorizontalAlignment="Left"
+            AutomationProperties.AutomationId="Tormie.SignIn.Busy"
+            AutomationProperties.Name="Working" />
+
+      </StackPanel>
+    </Border>
+  </Grid>
+</Window>

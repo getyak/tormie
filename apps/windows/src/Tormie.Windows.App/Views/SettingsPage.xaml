@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Tormie.Windows.App.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="{ThemeResource TormieCanvasBrush}">
+
+  <ScrollViewer x:Name="RootGrid" Padding="24,18,24,24" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+    <StackPanel Spacing="18" MaxWidth="980" HorizontalAlignment="Left">
+
+      <TextBlock Text="Settings" Style="{StaticResource TormieTitleText}" />
+
+      <Border Style="{StaticResource TormiePaperCard}">
+        <StackPanel Spacing="8">
+          <TextBlock Text="Account" Style="{StaticResource TormieSectionText}" />
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <TextBlock Text="Email" Style="{StaticResource TormieMetaText}" VerticalAlignment="Center" Width="120" />
+            <TextBlock
+                Text="{Binding AccountEmail}"
+                Style="{StaticResource TormieBodyText}"
+                AutomationProperties.AutomationId="Tormie.Settings.Email"
+                AutomationProperties.Name="Account email" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <TextBlock Text="Verified UUID" Style="{StaticResource TormieMetaText}" VerticalAlignment="Center" Width="120" />
+            <TextBlock
+                Text="{Binding AccountId}"
+                Style="{StaticResource TormieBodyText}"
+                FontFamily="Consolas"
+                AutomationProperties.AutomationId="Tormie.Settings.UserId"
+                AutomationProperties.Name="Verified account identifier" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <TextBlock Text="Service origin" Style="{StaticResource TormieMetaText}" VerticalAlignment="Center" Width="120" />
+            <TextBlock
+                Text="{Binding Origin}"
+                Style="{StaticResource TormieBodyText}"
+                AutomationProperties.AutomationId="Tormie.Settings.Origin"
+                AutomationProperties.Name="Service origin" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <TextBlock Text="Capabilities" Style="{StaticResource TormieMetaText}" VerticalAlignment="Top" Width="120" />
+            <TextBlock
+                Text="{Binding CapabilitiesText}"
+                Style="{StaticResource TormieBodyText}"
+                AutomationProperties.AutomationId="Tormie.Settings.Capabilities"
+                AutomationProperties.Name="Advertised capabilities" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource TormiePaperCard}">
+        <StackPanel Spacing="10">
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <TextBlock Text="Devices" Style="{StaticResource TormieSectionText}" VerticalAlignment="Center" />
+            <Button
+                Content="Sign out other devices"
+                Style="{StaticResource TormieQuietButton}"
+                Click="OnSignOutOtherDevicesClick"
+                AutomationProperties.AutomationId="Tormie.Settings.SignOutOtherDevices"
+                AutomationProperties.Name="Sign out other devices" />
+          </StackPanel>
+
+          <ListView
+              x:Name="DeviceList"
+              Background="Transparent"
+              SelectionMode="Single"
+              ItemContainerStyle="{StaticResource TormieListItem}"
+              SelectionChanged="OnDeviceSelectionChanged"
+              AutomationProperties.AutomationId="Tormie.Settings.Devices"
+              AutomationProperties.Name="Signed-in devices">
+            <ListView.ItemTemplate>
+              <DataTemplate>
+                <Grid ColumnSpacing="10">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Grid.Column="0">
+                    <TextBlock Text="{Binding Client}" Style="{StaticResource TormieBodyText}" />
+                    <TextBlock Style="{StaticResource TormieMetaText}">
+                      <Run Text="{Binding Platform}" />
+                      <Run Text=" - " />
+                      <Run Text="{Binding Status}" />
+                      <Run Text=" - " />
+                      <Run Text="{Binding LastSeenText}" />
+                    </TextBlock>
+                  </StackPanel>
+                  <Button
+                      Grid.Column="1"
+                      Content="Revoke"
+                      Style="{StaticResource TormieQuietButton}"
+                      Tag="{Binding}"
+                      Click="OnRevokeDeviceClick"
+                      AutomationProperties.AutomationId="Tormie.Settings.DeviceRevoke"
+                      AutomationProperties.Name="Revoke this device" />
+                </Grid>
+              </DataTemplate>
+            </ListView.ItemTemplate>
+          </ListView>
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource TormiePaperCard}">
+        <StackPanel Spacing="10">
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <TextBlock Text="Outbox" Style="{StaticResource TormieSectionText}" VerticalAlignment="Center" />
+            <TextBlock
+                Text="{Binding OutboxSummary}"
+                Style="{StaticResource TormieMetaText}"
+                VerticalAlignment="Center"
+                AutomationProperties.AutomationId="Tormie.Settings.OutboxSummary"
+                AutomationProperties.Name="Outbox summary" />
+            <Button
+                Content="Sync now"
+                Style="{StaticResource TormieQuietButton}"
+                Click="OnSyncNowClick"
+                AutomationProperties.AutomationId="Tormie.Settings.SyncNow"
+                AutomationProperties.Name="Sync now" />
+          </StackPanel>
+
+          <ListView
+              x:Name="OutboxList"
+              Background="Transparent"
+              SelectionMode="Single"
+              ItemContainerStyle="{StaticResource TormieListItem}"
+              SelectionChanged="OnOutboxSelectionChanged"
+              AutomationProperties.AutomationId="Tormie.Settings.Outbox"
+              AutomationProperties.Name="Outbox operations">
+            <ListView.ItemTemplate>
+              <DataTemplate>
+                <Grid ColumnSpacing="10">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Grid.Column="0">
+                    <TextBlock Style="{StaticResource TormieBodyText}">
+                      <Run Text="{Binding Kind}" />
+                      <Run Text=" - " />
+                      <Run Text="{Binding StateText}" />
+                    </TextBlock>
+                    <TextBlock Style="{StaticResource TormieMetaText}">
+                      <Run Text="{Binding AttemptsText}" />
+                      <Run Text=" - " />
+                      <Run Text="{Binding DetailText}" />
+                    </TextBlock>
+                  </StackPanel>
+                  <Button
+                      Grid.Column="1"
+                      Content="Retry"
+                      Style="{StaticResource TormieQuietButton}"
+                      Tag="{Binding}"
+                      Click="OnRetryClick"
+                      AutomationProperties.AutomationId="Tormie.Settings.OutboxRetry"
+                      AutomationProperties.Name="Retry this operation" />
+                  <Button
+                      Grid.Column="2"
+                      Content="Discard"
+                      Style="{StaticResource TormieQuietButton}"
+                      Tag="{Binding}"
+                      Click="OnDiscardClick"
+                      AutomationProperties.AutomationId="Tormie.Settings.OutboxDiscard"
+                      AutomationProperties.Name="Discard this operation" />
+                </Grid>
+              </DataTemplate>
+            </ListView.ItemTemplate>
+          </ListView>
+        </StackPanel>
+      </Border>
+
+      <StackPanel Orientation="Horizontal" Spacing="10">
+        <Button
+            Content="Sign out"
+            Style="{StaticResource TormieDangerButton}"
+            Click="OnSignOutClick"
+            AutomationProperties.AutomationId="Tormie.Settings.SignOut"
+            AutomationProperties.Name="Sign out" />
+        <TextBlock
+            Text="{Binding StatusText}"
+            Style="{StaticResource TormieMetaText}"
+            VerticalAlignment="Center"
+            AutomationProperties.AutomationId="Tormie.Settings.Status"
+            AutomationProperties.Name="Settings status" />
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</Page>

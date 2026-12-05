@@ -1,0 +1,122 @@
+using System;
+using System.Net;
+using System.Net.Http;
+using System.Threading.Tasks;
+using Tormie.Windows.Core.Contracts;
+using Tormie.Windows.Core.Transport;
+using Xunit;
+
+namespace Tormie.Windows.Tests;
+
+public sealed class ApiClientTests
+{
+    private static TormieApiClient Client(Func<HttpRequestMessage, HttpResponseMessage> respond, out StubHandler handler)
+    {
+        handler = new StubHandler(respond);
+        return new TormieApiClient("http://127.0.0.1:4173", new HttpClient(handler));
+    }
+
+    [Fact]
+    public async Task Config_tolerates_unknown_additive_fields()
+    {
+        var client = Client(_ => StubHandler.Json(HttpStatusCode.OK, """
+        {"product":"Tormie","auth":{"mode":"server","providers":{"email":true},"identity_linking":true,"identity_policy":"email-scoped-v1"},
+         "capabilities":{"sync":true,"exact_record_versions":true,"future_flag":true},"limits":{"record_page":100,"message_page":100,"trash_retention_days":7},
+         "api_version":"1","unknown_top_level":{"nested":true}}
+        """), out _);
+
+        var config = await client.GetConfigAsync();
+
+        Assert.Equal("Tormie", config.Product);
+        Assert.True(config.Capabilities.Has("exact_record_versions"));
+        Assert.True(config.Capabilities.Has("future_flag"));
+        Assert.False(config.Capabilities.Has("spaces_panel"));
+        Assert.Equal(100, config.Limits.RecordPage);
+        Assert.Equal(7, config.Limits.TrashRetentionDays);
+    }
+
+    [Fact]
+    public async Task Session_binds_the_expected_owner_and_bearer()
+    {
+        var client = Client(request =>
+        {
+            Assert.Equal("Bearer token-1", request.Headers.Authorization?.ToString());
+            Assert.Equal("11111111-1111-4111-8111-111111111111", string.Join(",", request.Headers.GetValues("X-Tormie-User-ID")));
+            return StubHandler.Json(HttpStatusCode.OK, """{"records":[],"next_cursor":null,"total":0,"server_time":"2026-12-05T10:00:00.000Z","sort_scope":"newest"}""");
+        }, out var handler);
+
+        client.Bind(new SessionInfo(new SessionUser("11111111-1111-4111-8111-111111111111", "a@example.test", new[] { "email" }), DateTimeOffset.UtcNow.AddDays(1), "http://127.0.0.1:4173", "token-1", 0));
+
+        await client.ListNotesAsync(new NoteListQuery(60, null, "hello"));
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task Version_conflict_is_typed_and_not_retryable()
+    {
+        var client = Client(_ => StubHandler.Json(HttpStatusCode.Conflict, """
+        {"error":{"code":"version_conflict","message":"This note changed elsewhere.","retryable":false},"request_id":"req-9"}
+        """), out _);
+
+        var failure = await Assert.ThrowsAsync<ApiException>(() => client.UpdateNoteAsync("record-1", new NoteUpdateInput("text", 1, null, null, null, null), "key-1"));
+
+        Assert.True(failure.IsConflict);
+        Assert.True(failure.IsVersionConflict);
+        Assert.False(failure.Retryable);
+        Assert.Equal("req-9", failure.RequestId);
+    }
+
+    [Fact]
+    public async Task Unauthorized_is_typed()
+    {
+        var client = Client(_ => StubHandler.Json(HttpStatusCode.Unauthorized, """
+        {"error":{"code":"unauthorized","message":"Sign in to continue.","retryable":false}}
+        """), out _);
+
+        var failure = await Assert.ThrowsAsync<ApiException>(() => client.GetSessionAsync());
+        Assert.True(failure.IsUnauthorized);
+        Assert.True(failure.IsTerminal);
+    }
+
+    [Fact]
+    public async Task Writes_send_a_stable_idempotency_key()
+    {
+        var client = Client(_ => StubHandler.Json(HttpStatusCode.OK, """{"record":{"id":"r1","version":1,"text":"t","kind":"text","created_at":"2026-12-05T10:00:00.000Z","updated_at":"2026-12-05T10:00:00.000Z","captured_at":"2026-12-05T10:00:00.000Z","tags":[],"assets":[],"meta":{"schema_version":1}},"feedback":{"status":"not_requested"}}"""), out var handler);
+
+        await client.CreateNoteAsync(new NoteCreateInput("r1", "t", "text", DateTimeOffset.UtcNow, Array.Empty<string>(), Array.Empty<string>(), "windows", "UTC", null), "note.create:r1");
+
+        Assert.Equal("note.create:r1", string.Join(",", handler.Requests[0].Headers.GetValues("Idempotency-Key")));
+    }
+
+    [Fact]
+    public async Task Record_shape_is_read_including_deleted_state()
+    {
+        var client = Client(_ => StubHandler.Json(HttpStatusCode.OK, """
+        {"record":{"id":"r2","user_id":"u","text":"原文","kind":"text","created_at":"2026-12-05T10:00:00.000Z","updated_at":"2026-12-05T11:00:00.000Z",
+         "captured_at":"2026-12-05T09:00:00.000Z","version":4,"tags":["#Work/Project"],
+         "assets":[{"id":"a1","sha256":"abc","filename":"图.png","mime_type":"image/png","size_bytes":12,"url":"/api/v1/assets/a1"}],
+         "meta":{"schema_version":1,"source":"web","source_hash":"sha","timezone":"Asia/Shanghai"},"deleted_at":"2026-12-05T12:00:00.000Z"},"versions":[4,3,2]}
+        """), out _);
+
+        var (record, versions) = await client.GetNoteAsync("r2");
+
+        Assert.Equal("原文", record.Text);
+        Assert.Equal(4, record.Version);
+        Assert.Equal(new[] { "#Work/Project" }, record.Tags);
+        Assert.Single(record.Assets);
+        Assert.Equal("图.png", record.Assets[0].Filename);
+        Assert.True(record.IsDeleted);
+        Assert.Equal(new[] { 4, 3, 2 }, versions);
+        Assert.Equal("Asia/Shanghai", record.Meta.Timezone);
+    }
+
+    [Fact]
+    public async Task Transport_failure_is_retryable_and_not_terminal()
+    {
+        var client = Client(_ => throw new HttpRequestException("connection refused"), out _);
+        var failure = await Assert.ThrowsAsync<ApiException>(() => client.GetConfigAsync());
+        Assert.Equal(0, failure.Status);
+        Assert.True(failure.Retryable);
+        Assert.False(failure.IsTerminal);
+    }
+}
