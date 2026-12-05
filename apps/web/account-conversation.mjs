@@ -559,7 +559,9 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(chatPage)iconControl(refreshButton,'refresh','Refresh');
     if(chatPage){
       const identity=node('div',undefined,'chat-identity');
-      identity.append(ui.title,node('span',!target?.kind||['daily','primary'].includes(target.kind)?'Main chat':'Side chat'));
+      const type=target?.researchHistory?'Notes research':target?.kind==='card'?'Note discussion'
+        :!target?.kind||['daily','primary'].includes(target.kind)?'Main chat':'Side chat';
+      identity.append(ui.title,node('span',type));
       heading.append(ui.avatar,identity,headerControls);
     }else if(contextBar){
       const identity=node('div',undefined,'discussion-identity');
@@ -690,9 +692,8 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       ui.runAnnouncement.setAttribute('role','status');
       history.append(ui.scroller,ui.jumpToLatest,ui.runAnnouncement);
     }
-    const replyArea=target?.researchHistory
-      ?node('p','To continue this research, open it from Notes on iPhone.','conversation-research-history')
-      :ui.form;
+    const replyArea=target?.researchHistory?node('div',undefined,'conversation-research-history'):ui.form;
+    if(target?.researchHistory)replyArea.append(node('div','Notes research history'),ui.status);
     root.append(heading,...(contextBar?[contextBar]:[]),ui.selectBar,history,ui.recovery,replyArea);renderMessages();renderContexts();resizeInput();updateReplyAvailability();
   }
   function renderContexts() {
@@ -906,7 +907,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       const statusSlot = chatPage && message.role==='user' ? retained?.statusSlot || node('div',undefined,'chat-turn-status') : null;
       const appendRow = row => {
         if(chatPage&&message.role==='user'){
-          const recovery=unconfirmed.get(message.id), prior=row.querySelector(':scope>.chat-send-failure');
+          const recovery=target?.researchHistory?null:unconfirmed.get(message.id), prior=row.querySelector(':scope>.chat-send-failure');
           if(recovery&&!prior)row.append(sendFailure(recovery));
           else if(!recovery)prior?.remove();
           row.classList.toggle('chat-send-failed',Boolean(recovery));
@@ -1129,6 +1130,11 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         if(original.blob instanceof Blob)row.append(originalDownload(original.blob,original.filename,'Download '+original.filename,deliveryURLs));
       }
     }
+    if(target?.researchHistory){
+      row.append(node('small','Retained on this device'),
+        button('Copy retained words',runAction(()=>copyMessages([{role:'user',text:queuedWords(item)}]))));
+      return row;
+    }
     if (checkingDeliveryID === item.id && item.status === 'failed') {
       row.setAttribute('aria-busy', 'true');
       row.append(node('small', 'Checking delivery…'));
@@ -1169,7 +1175,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     tools?.dispose();
     const owner=bound,token=epoch,conversation=conversationID;
     const valid=()=>current(owner,token)&&conversationID===conversation;
-    tools=createChatTools({root:ui.tools,isCurrent:valid,compactNoteReads:Boolean(contextBar),inlineActivity:chatPage,
+    tools=createChatTools({root:ui.tools,isCurrent:valid,compactNoteReads:Boolean(contextBar),inlineActivity:chatPage,readOnly:target?.researchHistory===true,
       request:async(path,options)=>{const result=await call(path,options,owner,token);if(result.run?.conversation_id&&result.run.conversation_id!==conversation)throw problem('conversation_scope','This tool decision belongs to a different conversation.');return result;},
       getRetainedNote:(run,item)=>composer.toolDecisions?.[run.id+':'+item.id+':true']?.noteText,
       getDecisionKey:async(run,item,approved,confirmation)=>{
@@ -1201,7 +1207,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     supersededRuns.add(id);clearTimeout(runTimers.get(id));runTimers.delete(id);runs.delete(id);
   }
   async function changeRun(run,action){
-    if(!current()||run.conversation_id!==conversationID||activeRunActions.has(run.id))return;
+    if(target?.researchHistory||!current()||run.conversation_id!==conversationID||activeRunActions.has(run.id))return;
     const owner=bound,token=epoch;
     if(action==='retry'&&status===retryConnectionMessage)announce('');
     activeRunActions.add(run.id);renderPartials();
@@ -1250,7 +1256,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       row.append(node('small',status));
       const body=node('div',undefined,'message-body');body.innerHTML=markdown(run.partial_text||'',{sources:sourcesFor(null,run)});
       row.append(body);renderSources(row,run.memory_sources,true);
-      if(capability('conversation_run_retry')===true && (!terminalReply(run)||run.can_retry)){
+      if(!target?.researchHistory && capability('conversation_run_retry')===true && (!terminalReply(run)||run.can_retry)){
         const action=terminalReply(run)?'retry':'cancel';
         const control=button(action==='retry'?'Retry reply':'Stop reply',runAction(async()=>{
           const owner=bound,token=epoch;
@@ -1521,7 +1527,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       }
       await refreshDelivery({ checkUnconfirmed: true });
       if(!current(owner,token))return;
-      if(chatPage)void delivery.scheduleMessageRetry().catch(()=>{});
+      if(chatPage&&!target?.researchHistory)void delivery.scheduleMessageRetry().catch(()=>{});
       await reconcileAcceptedDraft(owner,token);
       if(!current(owner,token))return;
       if(delaySelection&&requested&&!composer.prepared)await selectAgent(requested);

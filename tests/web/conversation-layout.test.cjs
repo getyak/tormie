@@ -750,12 +750,13 @@ for(const engine of [chromium,webkit]){
   assert.equal(await drawer.getByRole('button',{name:topic.title,exact:true}).count(),0);
   assert.equal(await editor.inputValue(),'Synthetic main draft stays');
   await discussion.click();
-  await page.getByText('Synthetic note discussion question',{exact:true}).waitFor();
-  await editor.waitFor();
+  await page.locator('.message-scroller').getByText('Synthetic note discussion question',{exact:true}).waitFor();
+  await page.waitForFunction(title=>document.activeElement?.matches('.chat-identity h2')&&document.activeElement.textContent===title,note.title);
   await page.getByRole('button',{name:'Side chats',exact:true}).click();
+  await notes.click();
   await drawer.getByRole('button',{name:research.title,exact:true}).click();
   await page.getByText('Synthetic research question',{exact:true}).waitFor();
-  await page.getByText('To continue this research, open it from Notes on iPhone.',{exact:true}).waitFor();
+  await page.getByText('Notes research history',{exact:true}).waitFor();
   assert.equal(await editor.count(),0);
   await page.getByRole('button',{name:'Back to main chat',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic main draft stays');

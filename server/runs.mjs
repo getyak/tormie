@@ -293,6 +293,8 @@ export class RunService {
         .get(user,previous.conversation_id,id);
       if(successor)return publicRun(successor);
       if(!canRetryConversation(previous,input))fail(409,'run_retry_unavailable','This reply cannot be retried safely.');
+      if(!input.note_research_session&&this.agents.contexts.get(user,previous.conversation_id).is_note_research)
+        fail(409,'note_research_session_required','Continue this research from Notes using its research mode.');
       this.store.privacy?.requireRun(user,input);
       if(!this.store.db.prepare("SELECT 1 FROM messages WHERE user_id=? AND conversation_id=? AND id=? AND role='user'")
         .get(user,previous.conversation_id,input.message_id))fail(409,'run_retry_unavailable','The original message is unavailable.');

@@ -339,7 +339,7 @@ function assembleApplication({
         shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true,
         desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true,
         setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true,
-        conversation_context_management: true, conversation_directory_scopes: true, focused_card_discussions: true, shared_card_discussions: true,
+        conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true,
         card_handoff: true, terminal_read_tools: true, deepseek_harness: !!config.ai.dsh,
         conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true,
         typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true,
@@ -359,7 +359,7 @@ function assembleApplication({
         card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
         note_create_review: true, external_note_actions: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
         message_only_chat: true,
-        calendar_note_search: true, spaces_panel: true,
+        calendar_note_search: true, spaces_panel: true, conversation_directory_scopes: true,
       },
     };
   }

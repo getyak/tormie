@@ -98,8 +98,14 @@ test('Chat and Notes directory scopes keep ownership, search and pagination inde
  const historicalSend={conversation_id:research.id,text:'Synthetic question',request_ai:false};
  const researchReceipt=await request('/messages','POST',historicalSend,undefined,'historical-research-send');
  assert.equal(researchReceipt.status,201);
- const researchRun=app.runs.insert(owner,{kind:'conversation',agent_id:'tormie',conversation_id:research.id,
-  message_id:researchReceipt.message.id,note_research:true,note_research_session:true});
+ const attempt={kind:'conversation',agent_id:'tormie',conversation_id:research.id,message_id:researchReceipt.message.id};
+ const ordinaryRun=app.runs.insert(owner,attempt);
+ app.store.db.prepare("UPDATE runs SET status='failed',error=? WHERE id=?")
+  .run(JSON.stringify({code:'ai_queue_full',retryable:true}),ordinaryRun.id);
+ const researchRun=app.runs.insert(owner,{...attempt,note_research:true,note_research_session:true});
+ const retry=await request('/runs/'+ordinaryRun.id+'/retry','POST',{});
+ assert.equal(retry.status,409);
+ assert.equal(retry.error.code,'note_research_session_required');
  const mistaken=await send(research.id,'Synthetic ordinary follow-up');
  assert.equal(mistaken.status,409);
  assert.equal(mistaken.error.code,'note_research_session_required');
