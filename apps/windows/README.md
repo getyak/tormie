@@ -14,7 +14,7 @@ Native WinUI 3 + C# desktop client for the shared Tormie account service.
 | `src/Tormie.Windows.App` | WinUI 3 presentation, Windows adapters (DPAPI credentials, per-user filesystem, window placement, pickers) and the composition root. |
 | `src/Tormie.Windows.Tests` | Unit tests for state transitions and durability, plus contract tests against the real service. |
 | `src/Tormie.Windows.EvalRunner` | JSON-driven UI Automation driver that runs installed-candidate cases and writes the JSON Lines ledger. |
-| `eval/` | Persistent fixture launcher, deterministic providers, gate/release controls and the fixture verification harness. |
+| `eval/` | Persistent fixture launcher, deterministic providers, gate/release controls, the fixture verification harness and the installed acceptance run. |
 | `packaging/` | Per-user installer and the MSIX build/sign script. |
 
 ## Pinned toolchain
@@ -45,7 +45,7 @@ dotnet build apps/windows/src/Tormie.Windows.Core/Tormie.Windows.Core.csproj -c 
 dotnet test  apps/windows/src/Tormie.Windows.Tests/Tormie.Windows.Tests.csproj -c Release
 
 # Unpackaged, self-contained candidate (no framework package or trust required)
-dotnet publish apps/windows/src/Tormie.Windows.App/Tormie.Windows.App.csproj -c Release -r win-x64 -p:WindowsPackageType=None -p:WindowsAppSDKSelfContained=true
+dotnet publish apps/windows/src/Tormie.Windows.App/Tormie.Windows.App.csproj -c Release -r win-x64 -o <dir>
 ```
 
 Contract tests run against a fixture data root:
@@ -55,25 +55,90 @@ $env:TORMIE_EVAL_DATA_DIR = 'C:\Users\49595\tormie-win-eval\fixture-contract'
 dotnet test apps/windows/src/Tormie.Windows.Tests/Tormie.Windows.Tests.csproj -c Release
 ```
 
+## Composition and private state
+
+`Composition/WindowsComposition.cs` binds the presentation layer to the real controller: the
+shared-service transport, the transactional SQLite store, the per-account private filesystem and
+`Infrastructure/DpapiCredentialVault.cs`, which seals every secret with Windows DPAPI at
+CurrentUser scope through the platform `DataProtectionProvider`. The opaque session token is
+never written to disk in the clear.
+
+Private state lives under `%LOCALAPPDATA%\Tormie`. `TORMIE_WINDOWS_STATE_ROOT` relocates it so an
+evaluation run can start from a clean profile; the credentials stay DPAPI-sealed at CurrentUser
+scope in either location.
+
 ## Installation channels
 
 | Channel | Command | Requirements |
 | --- | --- | --- |
-| Per-user install (used for the installed acceptance run) | `pwsh apps/windows/packaging/Install-TormieWindows.ps1 -Source <publish dir> -Version <x.y.z.w>` | none; registers a Start menu entry, an uninstall entry and an install receipt |
-| MSIX | `pwsh apps/windows/packaging/build-msix.ps1 -Version <x.y.z.w> [-Pfx <pfx> -PfxPassword <pw>]` | installing needs a trusted publisher or sideloading/developer mode |
+| Per-user install (used for the installed acceptance run) | `powershell apps/windows/packaging/Install-TormieWindows.ps1 -Source <publish dir> -Version <x.y.z.w>` | none; registers a Start menu entry, an uninstall entry and an install receipt |
+| Per-user install of a payload already in place | `powershell apps/windows/packaging/Install-TormieWindows.ps1 -PayloadPath <dir> -Version <x.y.z.w>` | the payload is already under the install root, for example published straight into `versions/<version>` |
+| MSIX | `powershell apps/windows/packaging/build-msix.ps1 -Version <x.y.z.w> [-Pfx <pfx> -PfxPassword <pw>]` | installing needs a trusted publisher or sideloading/developer mode |
 
-The per-user channel installs the exact published build, keeps every version under
-`%LOCALAPPDATA%\Programs\Tormie\versions\<version>`, and writes `install-receipt.json`
-with the executable SHA-256.
+The per-user channel keeps every version under `%LOCALAPPDATA%\Programs\Tormie\versions\<version>`,
+points `current` at the installed version with a directory junction so a version switch is atomic
+and never duplicates the payload, and writes `install-receipt.json` with the executable SHA-256.
 
-## Running the installed candidate through UI Automation
+### MSIX installation on the evaluation host
+
+The MSIX package builds and signs, but this host cannot install it: the account is a
+non-elevated UAC-filtered token, developer mode is off, and `HKLM` and the machine certificate
+store are not writable. Installing a signed package then fails with `0x800B0109` (untrusted root),
+registering the manifest fails with `0x80073CFF` (no developer licence) and `-AllowUnsigned` fails
+with `0x80073D2C`. The package is therefore delivered as a build and sign artifact, and the
+installed acceptance run uses the per-user channel. Installing the MSIX needs an elevated session
+with developer mode or a publisher certificate trusted on the machine.
+
+## Installed acceptance run (W-S016)
+
+`eval/acceptance/run-acceptance.mjs` drives the whole journey: it starts the real account service
+through the fixture, publishes and installs the candidate, launches it from the installed Start
+menu entry, runs the scenario phases with UI Automation and reads the result back from an
+independent Web session.
+
+```powershell
+node apps/windows/eval/acceptance/run-acceptance.mjs --run-root C:\Users\49595\tormie-win-eval\runs\<id>
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `--run-root` | private root for the fixture data, the app state, receipts, screenshots and the ledger |
+| `--notes` | synthetic filler note count (default 120) |
+| `--phases` | comma-separated phases to run (default `1,2,3`) |
+| `--skip-publish`, `--skip-install`, `--skip-web` | reuse an existing payload, installation or skip the Web read-back |
+
+The phases are declared in `eval/acceptance/scenarios.mjs`:
+
+1. installed first launch, sign in, then capture a note while the service is unreachable;
+2. a fresh launch that still shows the offline original, then the service returns and it syncs;
+3. cite an older version's exact original text, send it to Chat and read the reply back.
+
+Expected values come from the fixture manifest and `eval/fixture-content.mjs`, so a scenario never
+hard-codes a hash or an identifier the fixture derives from its seed.
+
+## Driving a single scenario
 
 ```powershell
 $env:TORMIE_EVAL_CONTROL = 'http://127.0.0.1:<control-port>'
 $env:TORMIE_EVAL_TOKEN   = '<fixture control token>'
-dotnet run --project apps/windows/src/Tormie.Windows.EvalRunner -c Release -- --scenario apps/windows/eval/scenarios/w-s016.json --ledger C:\Users\49595\tormie-win-eval\ledger\w-s016.jsonl --app "$env:LOCALAPPDATA\Programs\Tormie\current\Tormie.Windows.App.exe"
+dotnet apps/windows/src/Tormie.Windows.EvalRunner/bin/Release/net8.0-windows/Tormie.Windows.EvalRunner.dll --scenario <file.json> --ledger <file.jsonl>
 ```
 
-Evidence, receipts, screenshots and ledgers stay outside the repository under the
-private evaluation root. Only synthetic fixtures, hashes and redacted status rows are
-committed.
+A step may address a list row with `index` or `last`, read every match with `readAll`, count
+matches with `count`, put the window into a visual state with `window`, and ask the application to
+quit the way a user does with `quit`.
+
+## Measurements
+
+```powershell
+# launch to first window, from the installed Start menu entry
+powershell apps/windows/eval/measure-cold-start.ps1 -Shortcut "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Tormie.lnk" -Iterations 20 -Output <json>
+
+# offline save to durable local commit
+dotnet test apps/windows/src/Tormie.Windows.Tests/Tormie.Windows.Tests.csproj -c Release --filter 'FullyQualifiedName~DurabilityBenchmark' --logger 'console;verbosity=detailed'
+```
+
+## Evidence
+
+Evidence, receipts, screenshots and ledgers stay outside the repository under the private
+evaluation root. Only synthetic fixtures, hashes and redacted status rows are committed.

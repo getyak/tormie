@@ -261,7 +261,36 @@ public sealed class Runner
     private void CloseApp(JsonElement step, bool force)
     {
         var name = step.TryGetProperty("name", out var nameElement) ? nameElement.GetString()! : "app";
-        if (!_processes.TryGetValue(name, out var process)) return;
+        _processes.TryGetValue(name, out var process);
+
+        // The application may have been started outside this runner, so a step may name the
+        // process id directly. A forced close is the crash case: no graceful shutdown runs.
+        if (process is null && step.TryGetProperty("pid", out var pidElement))
+        {
+            var pid = int.Parse(Interpolate(pidElement.GetString()!), CultureInfo.InvariantCulture);
+            try
+            {
+                using var external = Process.GetProcessById(pid);
+                if (force)
+                {
+                    external.Kill(entireProcessTree: true);
+                    external.WaitForExit(15000);
+                }
+                else
+                {
+                    external.CloseMainWindow();
+                    if (!external.WaitForExit(10000)) external.Kill(entireProcessTree: true);
+                }
+            }
+            catch (ArgumentException)
+            {
+                // The process is already gone.
+            }
+            _window = null;
+            return;
+        }
+
+        if (process is null) return;
         try
         {
             if (force)

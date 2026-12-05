@@ -13,7 +13,18 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FIXTURE_NOTE_TEXT } from '../fixture-content.mjs';
-import { OFFLINE_TEXT, phase1, phase2, phase3 } from './scenarios.mjs';
+import {
+  DROP_TEXT,
+  KILL_TEXT,
+  OFFLINE_TEXT,
+  phase1,
+  phase2,
+  phase3,
+  phase4,
+  phase5a,
+  phase5b,
+  phase6
+} from './scenarios.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..', '..', '..', '..');
@@ -149,7 +160,7 @@ async function runAsync() {
   const installRoot = map['install-root'] || path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Tormie');
   const version = map.version || '0.1.0.0';
   const notes = Number(map.notes || 120);
-  const phases = (map.phases || '1,2,3').split(',').map(item => item.trim()).filter(Boolean);
+  const phases = (map.phases || '1,2,3,4,5a,5b,6').split(',').map(item => item.trim()).filter(Boolean);
   const appProject = map['app-project'] || path.join(repo, 'apps', 'windows', 'src', 'Tormie.Windows.App', 'Tormie.Windows.App.csproj');
   const runnerProject = path.join(repo, 'apps', 'windows', 'src', 'Tormie.Windows.EvalRunner', 'Tormie.Windows.EvalRunner.csproj');
   const runnerDll = path.join(repo, 'apps', 'windows', 'src', 'Tormie.Windows.EvalRunner', 'bin', 'Release', 'net8.0-windows', 'Tormie.Windows.EvalRunner.dll');
@@ -206,19 +217,26 @@ async function runAsync() {
   const head = run('git', ['rev-parse', 'HEAD'], { cwd: repo }).stdout.trim();
   const ledger = path.join(evidence, 'ledger.jsonl');
   const runnerEnv = { ...env, TORMIE_EVAL_CONTROL: credentials.control.origin, TORMIE_EVAL_TOKEN: credentials.control.token };
-  const builders = { '1': phase1, '2': phase2, '3': phase3 };
+  const builders = { '1': phase1, '2': phase2, '3': phase3, '4': phase4, '5a': phase5a, '5b': phase5b, '6': phase6 };
+  const isolatedPhases = new Set(['6']);
   const results = [];
 
   for (const phase of phases) {
     const build = builders[phase];
     if (!build) throw new Error('unknown phase ' + phase);
-    const pid = launchFromStartMenu(receipt.shortcut, stateRoot);
+    // Every phase continues the same profile except the account-isolation phase, which must
+    // start from a clean profile so it signs in as a different account.
+    const phaseStateRoot = isolatedPhases.has(phase) ? path.join(stateRoot, 'isolation') : stateRoot;
+    mkdirSync(phaseStateRoot, { recursive: true });
+    const pid = launchFromStartMenu(receipt.shortcut, phaseStateRoot);
     record('phase ' + phase, 'launched from the Start menu entry as pid ' + pid);
     const scenario = build({
       pid,
       origin: accountA.origin,
       email: accountA.email,
       password: accountA.password,
+      emailB: accountB.email,
+      passwordB: accountB.password,
       evidence,
       recordId: fixtureNote.id,
       v1Text: FIXTURE_NOTE_TEXT,
@@ -252,6 +270,7 @@ async function runAsync() {
       '--out', path.join(evidence, 'web-observer.json'),
       '--query', OFFLINE_TEXT,
       '--expect-text', OFFLINE_TEXT,
+      '--expect-texts', [OFFLINE_TEXT, DROP_TEXT, KILL_TEXT].join('||'),
       '--expect-reply', replyText,
       '--expect-source', fixtureNote.id + ':1',
       '--deny-record', canary.id
@@ -259,6 +278,21 @@ async function runAsync() {
     writeFileSync(path.join(evidence, 'web-observer.log'), observed.stdout + '\n' + observed.stderr);
     results.push({ phase: 'web', exit: observed.status });
     record('web', 'exit ' + observed.status);
+
+    if (phases.includes('6')) {
+      record('web', 'second account must not read the first account\'s original');
+      const denied = run(process.execPath, [
+        path.join(repo, 'apps', 'windows', 'eval', 'web-observer.mjs'),
+        '--origin', accountB.origin,
+        '--email', accountB.email,
+        '--password', accountB.password,
+        '--out', path.join(evidence, 'web-observer-b.json'),
+        '--deny-record', fixtureNote.id
+      ], { cwd: repo, env, timeout: 600000 });
+      writeFileSync(path.join(evidence, 'web-observer-b.log'), denied.stdout + '\n' + denied.stderr);
+      results.push({ phase: 'web-b', exit: denied.status });
+      record('web-b', 'exit ' + denied.status);
+    }
   }
 
   log.finished_at = new Date().toISOString();

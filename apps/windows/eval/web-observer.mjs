@@ -125,6 +125,19 @@ try {
     receipt.messages = (messages.body?.messages || []).map(message => ({ id: message.id, role: message.role, status: message.status, sources: message.sources || [] }));
   }
 
+  if (args['expect-texts']) {
+    // Several originals from different phases, read back from one unfiltered page.
+    const needles = String(args['expect-texts']).split('||').map(item => item.trim()).filter(Boolean);
+    const all = await apiGet('/records?limit=200');
+    const list = all.body?.records || [];
+    const missing = needles.filter(needle => !list.some(record => typeof record.text === 'string' && record.text.includes(needle)));
+    record(
+      'every expected original is present',
+      missing.length === 0,
+      missing.length === 0 ? needles.length + ' matched' : 'missing: ' + missing.join(' ; ')
+    );
+  }
+
   if (args['expect-reply'] || args['expect-source']) {
     // The Windows client may have started its own conversation, so every conversation of the
     // account is read back through the browser session rather than one assumed identifier.

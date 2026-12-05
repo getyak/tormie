@@ -201,3 +201,169 @@ export function phase3(v) {
     ]
   };
 }
+
+export const DROP_TEXT = '回执丢失后仍只保存一次 dropped acknowledgement saved exactly once.';
+export const KILL_TEXT = '强杀前保存的原始记录 saved before the process was killed.';
+
+/// Phase 4 — the service commits a create and the client never sees the acknowledgement.
+/// The replay must resolve to the original receipt, so the note exists exactly once.
+export function phase4(v) {
+  return {
+    name: 'lost-acknowledgement',
+    steps: [
+      { op: 'set', name: 'app.pid', value: String(v.pid) },
+      { op: 'attach', pid: '${app.pid}', timeoutMs: 60000 },
+      { op: 'window', state: 'maximize' },
+      { op: 'waitFor', automationId: 'Tormie.Nav', timeoutMs: 45000 },
+      { op: 'click', automationId: 'Tormie.Nav.Notes' },
+      { op: 'waitFor', automationId: 'Tormie.Notes.List', timeoutMs: 30000 },
+
+      { op: 'control', method: 'POST', path: '/control/drop', body: { method: 'POST', path: '/api/v1/records', count: 1 } },
+      { op: 'wait', ms: 1200 },
+      { op: 'click', automationId: 'Tormie.Notes.New' },
+      { op: 'wait', ms: 1200 },
+      { op: 'setText', automationId: 'Tormie.Notes.Editor', text: DROP_TEXT },
+      { op: 'click', automationId: 'Tormie.Notes.Save' },
+      { op: 'wait', ms: 7000 },
+      note('Tormie.Status.PendingCount', 'pendingAfterDrop'),
+      check('contains', '${pendingAfterDrop}', 'pending operation'),
+      shot(v.evidence, 'phase4-acknowledgement-lost'),
+      row({ case: 'W-S005', step: 'acknowledgement-lost', pending: '${pendingAfterDrop}' }),
+
+      { op: 'click', automationId: 'Tormie.Status.Sync' },
+      { op: 'wait', ms: 10000 },
+      note('Tormie.Status.PendingCount', 'pendingAfterReplay'),
+      check('equals', '${pendingAfterReplay}', 'No pending operations'),
+      { op: 'focus', automationId: 'Tormie.Notes.Search' },
+      { op: 'setText', automationId: 'Tormie.Notes.Search', text: DROP_TEXT },
+      { op: 'keys', keys: '{ENTER}' },
+      { op: 'wait', ms: 4000 },
+      { op: 'count', automationId: 'Tormie.Notes.Item', name: 'matches' },
+      check('numericEquals', '${matches}', '1'),
+      shot(v.evidence, 'phase4-replayed-once'),
+      row({
+        case: 'W-S005',
+        step: 'replay-resolved-once',
+        pending: '${pendingAfterReplay}',
+        matches: '${matches}'
+      }),
+      { op: 'quit', pid: '${app.pid}' }
+    ]
+  };
+}
+
+/// Phase 5a — an offline original is durable, then the process is killed without a shutdown.
+export function phase5a(v) {
+  return {
+    name: 'kill-with-pending',
+    steps: [
+      { op: 'set', name: 'app.pid', value: String(v.pid) },
+      { op: 'attach', pid: '${app.pid}', timeoutMs: 60000 },
+      { op: 'window', state: 'maximize' },
+      { op: 'waitFor', automationId: 'Tormie.Nav', timeoutMs: 45000 },
+      { op: 'click', automationId: 'Tormie.Nav.Notes' },
+      { op: 'waitFor', automationId: 'Tormie.Notes.List', timeoutMs: 30000 },
+
+      { op: 'control', method: 'POST', path: '/control/cut' },
+      { op: 'wait', ms: 2500 },
+      { op: 'click', automationId: 'Tormie.Notes.New' },
+      { op: 'wait', ms: 1200 },
+      { op: 'setText', automationId: 'Tormie.Notes.Editor', text: KILL_TEXT },
+      { op: 'click', automationId: 'Tormie.Notes.Save' },
+      { op: 'wait', ms: 5000 },
+      note('Tormie.Notes.Editor', 'editorBeforeKill'),
+      note('Tormie.Status.PendingCount', 'pendingBeforeKill'),
+      check('equals', '${editorBeforeKill}', KILL_TEXT),
+      check('contains', '${pendingBeforeKill}', 'pending operation'),
+      shot(v.evidence, 'phase5-before-kill'),
+      row({ case: 'W-S007', step: 'pending-before-kill', pending: '${pendingBeforeKill}' }),
+      { op: 'kill', pid: '${app.pid}' }
+    ]
+  };
+}
+
+/// Phase 5b — the killed client's original and its obligation survive, and it delivers exactly once.
+export function phase5b(v) {
+  return {
+    name: 'recover-after-kill',
+    steps: [
+      { op: 'set', name: 'app.pid', value: String(v.pid) },
+      { op: 'attach', pid: '${app.pid}', timeoutMs: 60000 },
+      { op: 'window', state: 'maximize' },
+      { op: 'waitFor', automationId: 'Tormie.Nav', timeoutMs: 45000 },
+      { op: 'exists', automationId: 'Tormie.SignIn.Email', name: 'signInShown', timeoutMs: 2500 },
+      check('false', '${signInShown}', ''),
+      note('Tormie.Status.Account', 'account'),
+      note('Tormie.Status.PendingCount', 'pendingAfterKill'),
+      check('equals', '${account}', v.email),
+      check('contains', '${pendingAfterKill}', 'pending operation'),
+      { op: 'click', automationId: 'Tormie.Nav.Notes' },
+      { op: 'waitFor', automationId: 'Tormie.Notes.List', timeoutMs: 30000 },
+      { op: 'select', automationId: 'Tormie.Notes.Item', index: 0 },
+      { op: 'wait', ms: 3000 },
+      note('Tormie.Notes.Editor', 'editorAfterKill'),
+      check('equals', '${editorAfterKill}', KILL_TEXT),
+      shot(v.evidence, 'phase5-recovered'),
+      row({ case: 'W-S007', step: 'recovered-after-kill', pending: '${pendingAfterKill}', text: '${editorAfterKill}' }),
+
+      { op: 'control', method: 'POST', path: '/control/restore' },
+      { op: 'wait', ms: 2500 },
+      { op: 'click', automationId: 'Tormie.Status.Sync' },
+      { op: 'wait', ms: 10000 },
+      note('Tormie.Status.PendingCount', 'pendingAfterRecovery'),
+      check('equals', '${pendingAfterRecovery}', 'No pending operations'),
+      { op: 'focus', automationId: 'Tormie.Notes.Search' },
+      { op: 'setText', automationId: 'Tormie.Notes.Search', text: KILL_TEXT },
+      { op: 'keys', keys: '{ENTER}' },
+      { op: 'wait', ms: 4000 },
+      { op: 'count', automationId: 'Tormie.Notes.Item', name: 'matches' },
+      check('numericEquals', '${matches}', '1'),
+      shot(v.evidence, 'phase5-delivered'),
+      row({ case: 'W-S007', step: 'delivered-after-kill', pending: '${pendingAfterRecovery}', matches: '${matches}' }),
+      { op: 'quit', pid: '${app.pid}' }
+    ]
+  };
+}
+
+/// Phase 6 — a second account on its own clean profile never sees the first account's originals.
+export function phase6(v) {
+  return {
+    name: 'account-isolation',
+    // The orchestrator starts this phase on its own clean profile.
+    steps: [
+      { op: 'set', name: 'app.pid', value: String(v.pid) },
+      { op: 'attach', pid: '${app.pid}', timeoutMs: 60000 },
+      { op: 'window', state: 'maximize' },
+      { op: 'waitFor', automationId: 'Tormie.SignIn.Origin', timeoutMs: 45000 },
+      { op: 'setText', automationId: 'Tormie.SignIn.Origin', text: v.origin },
+      { op: 'setText', automationId: 'Tormie.SignIn.Email', text: v.emailB },
+      { op: 'setText', automationId: 'Tormie.SignIn.Password', text: v.passwordB },
+      { op: 'click', automationId: 'Tormie.SignIn.Submit' },
+      { op: 'wait', ms: 4000 },
+      { op: 'attach', pid: '${app.pid}', timeoutMs: 30000 },
+      { op: 'window', state: 'maximize' },
+      { op: 'waitFor', automationId: 'Tormie.Nav', timeoutMs: 45000 },
+      note('Tormie.Status.Account', 'account'),
+      check('equals', '${account}', v.emailB),
+      { op: 'click', automationId: 'Tormie.Nav.Notes' },
+      { op: 'waitFor', automationId: 'Tormie.Notes.List', timeoutMs: 30000 },
+      note('Tormie.Notes.Total', 'total'),
+      check('contains', '${total}', 'note'),
+      { op: 'focus', automationId: 'Tormie.Notes.Search' },
+      { op: 'setText', automationId: 'Tormie.Notes.Search', text: SEARCH_NEEDLE },
+      { op: 'keys', keys: '{ENTER}' },
+      { op: 'wait', ms: 4000 },
+      { op: 'count', automationId: 'Tormie.Notes.Item', name: 'matches' },
+      check('numericEquals', '${matches}', '0'),
+      shot(v.evidence, 'phase6-account-isolation'),
+      row({
+        case: 'W-S009',
+        step: 'other-account-sees-nothing',
+        account: '${account}',
+        total: '${total}',
+        matches: '${matches}'
+      }),
+      { op: 'quit', pid: '${app.pid}' }
+    ]
+  };
+}
