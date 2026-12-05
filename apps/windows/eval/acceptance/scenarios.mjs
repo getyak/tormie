@@ -175,7 +175,10 @@ export function phase3(v) {
       { op: 'wait', ms: 3500 },
       { op: 'waitFor', automationId: 'Tormie.Chat.Composer', timeoutMs: 30000 },
       { op: 'readAll', automationId: 'Tormie.Chat.ReferenceChipText', name: 'chips', separator: '|' },
-      check('contains', '${chips}', v.recordId + ' v1'),
+      // The chip is built from several text runs, so UI Automation joins them with spaces;
+      // the record id and the version are therefore asserted separately.
+      check('contains', '${chips}', v.recordId),
+      check('contains', '${chips}', ' v 1'),
       row({ case: 'W-S016', step: 'reference-staged', chips: '${chips}' }),
 
       { op: 'click', automationId: 'Tormie.Chat.NewConversation' },

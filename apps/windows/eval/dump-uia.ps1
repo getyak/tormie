@@ -37,6 +37,12 @@ function Get-Value {
   return $null
 }
 
+function Test-ValuePattern {
+  param($Element)
+  $pattern = $null
+  return [bool]$Element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)
+}
+
 function Walk {
   param($Element, [int]$Depth)
   if ($Depth -gt 24) { return }
@@ -49,6 +55,7 @@ function Walk {
     class_name = $info.ClassName
     is_offscreen = $info.IsOffscreen
     is_enabled = $info.IsEnabled
+    has_value_pattern = (Test-ValuePattern -Element $Element)
     value = (Get-Value -Element $Element)
   })
   $children = $Element.FindAll([System.Windows.Automation.TreeScope]::Children,
@@ -62,7 +69,7 @@ $document = [ordered]@{
   process_id = $ProcessId
   window_name = $window.Current.Name
   window_class = $window.Current.ClassName
-  captured_at = (Get-Date).ToUniversalTime().ToString('o'),
+  captured_at = (Get-Date).ToUniversalTime().ToString('o')
   elements = $rows
 }
 
