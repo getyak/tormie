@@ -114,6 +114,8 @@ export function createConversationWorkspace(options) {
   const sharedMain=options.capabilities?.shared_agent_conversation===true;
   const cardPane=options.cardPane===true;
   const chatPage=managed && !cardPane && options.composeConversationHeader===true && !options.hasConversationDirectory?.();
+  const scopedDirectory=chatPage&&options.capabilities?.conversation_directory_scopes===true;
+  let directoryScope='chat';
   let panelOpener=null,panelRequest=0,discussionSource=null;
   let serial=0,listSerial=0,chat=null,chatReady=false,disposed=false,target=null,context=null,selection={},search='',filter='All',cursor=null,directoryTouched=false;
   const live=token=>!disposed && token===serial && identityKey(workspaceIdentity(getIdentity()))===ownerKey;
@@ -258,8 +260,22 @@ export function createConversationWorkspace(options) {
   function directoryControls() {
     let form=directory.querySelector('form'),select=directory.querySelector('select');
     if(!form){
-      const input=element('input');input.type='search';input.placeholder=chatPage?'Search side chats':'Search conversations';input.setAttribute('aria-label',input.placeholder);input.value=search;
-      const submit=button('Search',()=>{search=input.value;return list();});submit.className='conversation-search-submit';submit.setAttribute('aria-label','Search');submit.title=input.placeholder;submit.innerHTML=icon('search',16);
+      if(scopedDirectory){
+        const group=element('div');group.className='side-chats-scope';
+        group.setAttribute('role','group');group.setAttribute('aria-label','Conversation type');
+        for(const [scope,title] of [['chat','Chats'],['notes','Note discussions']]){
+          const choice=button(title,()=>{
+            if(directoryScope===scope)return;
+            directoryScope=scope;
+            return list();
+          });
+          choice.dataset.directoryScope=scope;
+          group.append(choice);
+        }
+        directory.append(group);
+      }
+      const input=element('input');input.type='search';input.value=search;
+      const submit=button('Search',()=>{search=input.value;return list();});submit.className='conversation-search-submit';submit.setAttribute('aria-label','Search');submit.innerHTML=icon('search',16);
       form=element('form');form.append(input,submit);form.onsubmit=event=>{event.preventDefault();submit.click();};
       select=element('select');select.setAttribute('aria-label','Conversation filter');
       for(const value of ['All','Active','Needs attention','Archived'])select.append(element('option',value));
@@ -269,7 +285,13 @@ export function createConversationWorkspace(options) {
       }else directory.append(form,select);
     }
     select.value=filter;
-    if(shelf.dataset.focusSearch){delete shelf.dataset.focusSearch;form.querySelector('input').focus({preventScroll:true});}
+    const input=form.querySelector('input');
+    const searchLabel=directoryScope==='notes'?'Search note discussions':chatPage?'Search side chats':'Search conversations';
+    input.placeholder=searchLabel;input.setAttribute('aria-label',searchLabel);
+    form.querySelector('button').title=searchLabel;
+    for(const choice of directory.querySelectorAll('[data-directory-scope]'))
+      choice.setAttribute('aria-pressed',String(choice.dataset.directoryScope===directoryScope));
+    if(shelf.dataset.focusSearch){delete shelf.dataset.focusSearch;input.focus({preventScroll:true});}
   }
   function renderLocalSideDrafts(pending) {
     directory.querySelector('.side-chats-local')?.remove();
@@ -291,32 +313,40 @@ export function createConversationWorkspace(options) {
   async function list(more=false) {
     const ticket=++listSerial,view=serial;
     const currentList=()=>ticket===listSerial&&live(view);
+    const notes=directoryScope==='notes';
+    const directoryName=notes?'note discussions':chatPage?'side chats':'conversations';
     const params=new URLSearchParams({view:'workspace',q:search,limit:'30',archived:String(filter==='Archived')});
+    if(scopedDirectory)params.set('directory_scope',directoryScope);
     if(filter==='Needs attention'||filter==='Active')params.set('activity',filter==='Active'?'active':'attention');
     if(more&&cursor)params.set('cursor',cursor);
+    if(!more)cursor=null;
     directoryControls();
     let results=directory.querySelector('.side-chats-results');
     if(!results){results=element('div');results.className='side-chats-results';directory.append(results);}
     let pending=[];
-    if(chatPage&&!more){
-      pending=await localSideDrafts(view);
-      if(!currentList())return;
-      renderLocalSideDrafts(pending);
+    if(!more){
+      const loading=element('p','Loading '+directoryName+'…');
+      loading.className='side-chats-loading';loading.setAttribute('role','status');
+      results.replaceChildren(loading);
+      if(notes)directory.querySelector('.side-chats-local')?.remove();
+      else if(chatPage){
+        pending=await localSideDrafts(view);
+        if(!currentList())return;
+        renderLocalSideDrafts(pending);
+      }
     }
-    const loading=element('p',chatPage?'Loading side chats…':'Loading conversations…');loading.className='side-chats-loading';loading.setAttribute('role','status');
-    if(!more)results.replaceChildren(loading);
     let result;
     try{result=await call('/conversations?'+params,{},view);}
     catch(error){
       if(!currentList())return;
       if(!chatPage||more)throw error;
-      results.replaceChildren(element('p','Side chats could not be loaded.'),button('Retry side chats',()=>list()));return;
+      results.replaceChildren(element('p',notes?'Note discussions could not be loaded.':'Side chats could not be loaded.'),button('Retry '+directoryName,()=>list()));return;
     }
     if(!currentList())return;
     if(!more){
       results.replaceChildren();
       if(!chatPage)results.append(button('New topic',()=>pickSources(true)));
-      if(!search&&filter==='All'){
+      if(!notes&&!search&&filter==='All'){
         const daily=button(chatPage?'Main chat':'With Tormie',()=>choose(null));
         daily.setAttribute('aria-current',target?.kind==='daily'?'page':'false');results.append(daily);
       }
@@ -341,7 +371,7 @@ export function createConversationWorkspace(options) {
       for(const work of workRows)results.append(button((work.status==='failed'?'Needs attention':'In progress')+' · '+(work.text||'Note feedback'),()=>open(workTarget(work))));
     }
     if(chatPage&&!more&&!rows.length&&!workRows.length){
-      const empty=element('p',search?'No side chats match your search.':filter==='All'?'No side chats yet.':'Nothing here yet.');
+      const empty=element('p',search?'No '+directoryName+' match your search.':filter==='All'?'No '+directoryName+' yet.':'Nothing here yet.');
       empty.className='side-chats-empty';results.append(empty);
     }
     cursor=result.next_cursor;

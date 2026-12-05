@@ -6,7 +6,7 @@ import {createReinstallPanel} from './moving-day-settings.mjs';
 import {createMovingDay} from './moving-day.mjs';
 import {createRecordTrash} from '/record-trash.mjs';
 import {workTarget} from './workspace-conversations.mjs';
-import {localRows,rowKey} from './conversation-directory.mjs';
+import { isNoteDiscussion, localRows, rowKey } from './conversation-directory.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
 import {desktopNavItem,desktopSidebar,desktopCard,desktopCaptureFooter,desktopMarkdown,desktopInsightButton,desktopShareButton,desktopTimestamp} from './desktop-view.mjs';
 import { createTagNavigation } from './tag-navigation.mjs';
@@ -695,14 +695,15 @@ function sidebar() {
   return desktopSidebar({navigation,contacts,addition:`<button id="sidebar-add-agent" class="agent-nav add-agent" data-action="add-agent" aria-label="Add an Agent" title="Add an Agent">${icon('plus',16)}<span>Add an Agent</span></button>`,footer:accountRow(app.state.account)});
 }
 
-let directory={owner:'',serial:0,rows:[],work:[],filter:'All',query:'',cursor:null,error:''};
+let directory={owner:'',serial:0,rows:[],work:[],scope:'chat',filter:'All',query:'',cursor:null,error:''};
 async function loadDirectory(more=false){
  const owner=cardOwner();
- if(directory.owner!==owner)directory={owner,serial:0,rows:[],work:[],filter:'All',query:'',cursor:null,error:''};
+ if(directory.owner!==owner)directory={owner,serial:0,rows:[],work:[],scope:'chat',filter:'All',query:'',cursor:null,error:''};
  const d=directory,ticket=++d.serial;
  if(!more){d.rows=[];d.work=[];d.cursor=null;}d.error='';render();
  if(app.state.account.status!=='signed_in'||!app.state.account.capabilities?.conversation_context_management)return;
  const params={view:'workspace',limit:'30',q:d.query,archived:String(d.filter==='Archived')};
+ if(app.state.account.capabilities?.conversation_directory_scopes)params.directory_scope=d.scope;
  if(d.filter==='Active'||d.filter==='Needs attention')params.activity=d.filter==='Active'?'active':'attention';
  if(more&&d.cursor)params.cursor=d.cursor;
  try{
@@ -732,17 +733,21 @@ async function selectDirectoryRow(location,id,remember=true){
  app.hideInspector=false;render();
 }
 function conversationsPage(){
- const d=directory.owner===cardOwner()?directory:{rows:[],work:[],filter:'All',query:''};
+ const d=directory.owner===cardOwner()?directory:{rows:[],work:[],scope:'chat',filter:'All',query:''};
  const row=(location,id,title,caption)=>button('open-directory-row',esc(title)+'<small>'+esc(caption)+'</small>','directory-row','data-key="'+esc(rowKey(app.state,location,id))+'" aria-current="'+(d.selection?.location===location&&d.selection.id===id?'true':'false')+'" data-location="'+location+'" data-id="'+esc(id)+'"');
- const local=localRows(app.state,d.filter,d.query).map(r=>({...r,location:'local',caption:'On this Mac'+(r.work?' · '+label(r.work):'')}));
+ const accountPage=app.state.account.status==='signed_in';
+ const scoped=accountPage&&app.state.account.capabilities?.conversation_directory_scopes===true;
+ const scope=scoped?d.scope:undefined;
+ const notes=scope==='notes';
+ const local=localRows(app.state,d.filter,d.query,scope).map(r=>({...r,location:'local',caption:'On this Mac'+(r.work?' · '+label(r.work):'')}));
  const shared=d.rows.filter(r=>!r.is_primary||d.query||d.filter!=='All').map(r=>({id:r.id,title:r.title||'With Tormie',location:'account',caption:'In your account',updatedAt:r.updated_at||''}));
  const history=[...shared,...local].sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id)).map(r=>row(r.location,r.id,r.title,r.caption)).join('');
- const pendingMirrors=app.state.runs.filter(r=>app.state.threads.some(t=>t.id===r.threadId&&t.agentId==='tormie')&&(d.filter==='Needs attention'?['interrupted','failed','awaiting_approval'].includes(r.status):d.filter==='Active'&&active(r))).filter(r=>!d.work.some(w=>w.run_id===r.remoteRunId)&&!d.rows.some(row=>row.id===r.remoteConversationId)).map(r=>row('receipt',r.id,r.followup||'Note work',label(r.status))).join('');
+ const pendingMirrors=app.state.runs.filter(r=>app.state.threads.some(t=>t.id===r.threadId&&t.agentId==='tormie'&&(!scope||notes===isNoteDiscussion(t)))&&(d.filter==='Needs attention'?['interrupted','failed','awaiting_approval'].includes(r.status):d.filter==='Active'&&active(r))).filter(r=>!d.work.some(w=>w.run_id===r.remoteRunId)&&!d.rows.some(row=>row.id===r.remoteConversationId)).map(r=>row('receipt',r.id,r.followup||'Note work',label(r.status))).join('');
  const work=d.work.filter(w=>d.filter==='Needs attention'?['failed','awaiting_approval'].includes(w.status):d.filter==='Active'&&['running','pending','awaiting_approval'].includes(w.status)).map(w=>row('work',w.run_id,w.text||'Note feedback',label(w.status))).join('');
- const accountPage=app.state.account.status==='signed_in';
- const topic=accountPage&&app.state.account.capabilities?.conversation_context_management?button('new-topic','New conversation','subtle'):'';
- const daily=accountPage&&!d.query&&d.filter==='All'?button('daily-discussion','With Tormie','directory-row'):'';
- return '<section class="full-pane"><h1>Conversations</h1><div class="directory-controls"><input type="search" id="directory-query" aria-label="Search conversations" placeholder="Search conversations" value="'+esc(d.typedQuery??d.query)+'">'+button('directory-search','Search','subtle')+'<select id="directory-filter" aria-label="Conversation filter">'+['All','Active','Needs attention','Archived'].map(f=>'<option '+(f===d.filter?'selected':'')+'>'+f+'</option>').join('')+'</select>'+topic+'</div>'+daily+history+work+pendingMirrors+(d.cursor?button('directory-more','More conversations'):'')+(d.error?'<p role="alert">'+esc(d.error)+'</p>'+button('directory-search','Try again'):'')+'</section>';
+ const topic=accountPage&&!notes&&app.state.account.capabilities?.conversation_context_management?button('new-topic','New conversation','subtle'):'';
+ const daily=accountPage&&!notes&&!d.query&&d.filter==='All'?button('daily-discussion','With Tormie','directory-row'):'';
+ const scopeControl=scoped?'<select id="directory-scope" aria-label="Conversation type"><option value="chat"'+(notes?'':' selected')+'>Chats</option><option value="notes"'+(notes?' selected':'')+'>Note discussions</option></select>':'';
+ return '<section class="full-pane"><h1>Conversations</h1><div class="directory-controls">'+scopeControl+'<input type="search" id="directory-query" aria-label="Search conversations" placeholder="Search conversations" value="'+esc(d.typedQuery??d.query)+'">'+button('directory-search','Search','subtle')+'<select id="directory-filter" aria-label="Conversation filter">'+['All','Active','Needs attention','Archived'].map(f=>'<option '+(f===d.filter?'selected':'')+'>'+f+'</option>').join('')+'</select>'+topic+'</div>'+daily+history+work+pendingMirrors+(d.cursor?button('directory-more','More conversations'):'')+(d.error?'<p role="alert">'+esc(d.error)+'</p>'+button('directory-search','Try again'):'')+'</section>';
 }
 function assistantSettings(){
  const nav=(page,title)=>button('nav',title,'directory-row','data-page="'+page+'"');
@@ -1580,6 +1585,13 @@ document.addEventListener('input', event => {
   }
 });
 document.addEventListener('change', event => {
+  if(event.target.id==='directory-scope'){
+    directory.scope=event.target.value;
+    void loadDirectory().then(()=>{
+      if(document.activeElement===document.body)$('#directory-scope')?.focus({preventScroll:true});
+    });
+    return;
+  }
   if(event.target.id==='directory-filter'){directory.filter=event.target.value;void loadDirectory();return;}
   const input = event.target;
   if(input.id==='reply-language'){void saveReplyLanguage(input.value);return;}

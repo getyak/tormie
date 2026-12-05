@@ -4,10 +4,12 @@ export function rowKey(state,location,id){
  const account=state.account;
  return JSON.stringify([account.origin||'device',account.userId||state.workspaceKey,location,id]);
 }
-export function localRows(state,filter,query){
+export function isNoteDiscussion(thread){return Boolean(thread.recordId&&!thread.direct);}
+export function localRows(state,filter,query,scope){
  const rows=[];
  for(const thread of state.threads){
   if(thread.agentId==='tormie'||thread.remoteConversationId)continue;
+  if(scope&&(scope==='notes')!==isNoteDiscussion(thread))continue;
   const human=thread.messages.find(m=>m.role==='user');
   const work=state.runs.filter(r=>r.threadId===thread.id);
   const selected=filter==='Needs attention'?work.slice(-1).filter(r=>attention.has(r.status)):filter==='Active'?work.filter(r=>active.has(r.status)):[];

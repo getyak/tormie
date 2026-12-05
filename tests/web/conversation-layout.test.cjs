@@ -709,6 +709,42 @@ for(const engine of [chromium,webkit]){
   await page.getByRole('button',{name:'Close workspace',exact:true}).click();
   assert.equal(await capture.innerText(),'Synthetic writing remains while browsing menus');
  });
+ test(`${engine.name()}: the side chat drawer keeps note discussions out of ordinary chat`,async t=>{
+  const {page,app,user,origin}=await fixture(t,engine);
+  const record=app.store.createRecord(user.id,{text:'Synthetic draft source'},randomUUID());
+  const session=app.store.issueSession(user.id);
+  const post=(path,data)=>page.request.post(origin+'/api/v1'+path,{
+   headers:{Authorization:'Bearer '+session.token,'Idempotency-Key':randomUUID()},data
+  });
+  const topicResponse=await post('/conversations',{kind:'topic',title:'Synthetic team chat'});
+  assert.equal(topicResponse.status(),201);
+  const {conversation:topic}=await topicResponse.json();
+  assert.equal((await post('/messages',{conversation_id:topic.id,text:'Synthetic chat text',request_ai:false})).status(),201);
+  const response=await post('/messages',{text:'Synthetic note discussion question',
+   card_context:{record_id:record.id,version:1},request_ai:false});
+  assert.equal(response.status(),201);
+  const {conversation:note}=await response.json();
+  await openAgent(page);
+  const editor=page.getByRole('textbox',{name:'Message',exact:true});
+  await editor.fill('Synthetic main draft stays');
+  await page.getByRole('button',{name:'Side chats',exact:true}).click();
+  const drawer=page.locator('.conversation-directory');
+  await drawer.getByRole('button',{name:topic.title,exact:true}).waitFor();
+  assert.equal(await drawer.getByRole('button',{name:note.title,exact:true}).count(),0);
+  const scope=drawer.getByRole('group',{name:'Conversation type'});
+  assert.equal(await scope.getByRole('button',{name:'Chats',exact:true}).getAttribute('aria-pressed'),'true');
+  const notes=scope.getByRole('button',{name:'Note discussions',exact:true});
+  await notes.click();
+  const discussion=drawer.getByRole('button',{name:note.title,exact:true});
+  await discussion.waitFor();
+  assert.equal(await notes.getAttribute('aria-pressed'),'true');
+  assert.equal(await drawer.getByRole('button',{name:topic.title,exact:true}).count(),0);
+  assert.equal(await editor.inputValue(),'Synthetic main draft stays');
+  await discussion.click();
+  await page.getByText('Synthetic note discussion question',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Back to main chat',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic main draft stays');
+ });
  test(`${engine.name()}: the main chat keeps side chats out of the way and retains a side-chat draft`,async t=>{
   const {page,app}=await fixture(t,engine);await openAgent(page);
   const drawer=page.locator('.conversation-directory');

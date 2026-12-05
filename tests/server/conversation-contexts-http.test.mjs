@@ -83,6 +83,58 @@ test('card sends atomically reuse the exact version, workspace reads are passive
  assert.equal((await send({conversation_id:topic.conversation.id,text:'Discuss together',request_ai:false})).message.sources.length,2);
 });
 
+test('Chat and Notes directory scopes keep ownership, search and pagination independent',async t=>{
+ const {app,owner,peer,request}=await fixture(t);
+ const primary=app.store.primaryConversation(owner);
+ const note=app.store.createRecord(owner,{text:'Synthetic note'},'directory-note');
+ const send=(conversation_id,text)=>request('/messages','POST',{conversation_id,text,request_ai:false});
+ const topic=async title=>{
+  const {conversation}=await request('/conversations','POST',{kind:'topic',title});
+  assert.equal((await send(conversation.id,'Synthetic question')).status,201);
+  return conversation;
+ };
+ const chat=await topic('Synthetic ordinary chat');
+ const research=await topic('Synthetic lookup');
+ const tip=app.store.listMessages(owner,{conversation_id:research.id}).messages.at(-1);
+ const researchRun=app.runs.insert(owner,{kind:'conversation',agent_id:'tormie',conversation_id:research.id,
+  message_id:tip.id,note_research:true,note_research_session:true});
+ const card=(await request('/messages','POST',{text:'Discuss the note',
+  card_context:{record_id:note.id,version:1},request_ai:false})).conversation;
+ await send(primary.id,'Synthetic main message');
+ app.store.insertMessage(peer,{text:'Unrelated workspace message'},'user');
+ for(const [index,item] of [chat,primary,research,card].entries())
+  app.store.db.prepare('UPDATE conversations SET updated_at=? WHERE id=?').run(new Date(1000*(index+1)).toISOString(),item.id);
+ const base='/conversations?view=workspace';
+ const chatScope=base+'&directory_scope=chat', notesScope=base+'&directory_scope=notes';
+ const ids=result=>result.conversations.map(row=>row.id);
+ const all=await request(base);
+ assert.deepEqual(ids(all),[card.id,research.id,primary.id,chat.id]);
+ const first=await request(chatScope+'&limit=1');
+ assert.deepEqual(ids(first),[primary.id]);
+ assert.ok(first.next_cursor);
+ const second=await request(chatScope+'&limit=1&cursor='+first.next_cursor);
+ assert.deepEqual(ids(second),[chat.id]);
+ assert.equal(second.next_cursor,null);
+ assert.deepEqual(ids(await request(notesScope)),[card.id,research.id]);
+ assert.deepEqual(ids(await request(chatScope+'&q=lookup')),[]);
+ assert.deepEqual(ids(await request(notesScope+'&q=lookup')),[research.id]);
+ assert.equal((await request(base+'&directory_scope=missing')).status,400);
+ const peerSession=app.store.issueSession(peer).token;
+ assert.deepEqual(ids(await request(notesScope,'GET',null,peerSession)),[]);
+ assert.equal((await request('/conversations/'+card.id,'PATCH',{archived:true})).status,200);
+ assert.deepEqual(ids(await request(notesScope+'&archived=true')),[card.id]);
+ assert.deepEqual(ids(await request(chatScope+'&archived=true')),[]);
+ assert.equal((await request('/messages?conversation_id='+card.id)).messages.length,1);
+ const feedback=app.runs.insert(owner,{kind:'feedback',record_id:note.id});
+ for(const run of [researchRun,feedback])
+  app.store.db.prepare("UPDATE runs SET status='failed' WHERE id=?").run(run.id);
+ assert.deepEqual(ids(await request(chatScope+'&activity=attention')),[]);
+ assert.deepEqual((await request(chatScope+'&activity=attention')).note_work,[]);
+ const attention=await request(notesScope+'&activity=attention');
+ assert.deepEqual(ids(attention),[research.id]);
+ assert.equal(attention.note_work.some(work=>work.run_id===feedback.id),true);
+});
+
 test('paginated replies require grants for inherited history and record-backed Memory',async t=>{
  const {app,owner,request}=await fixture(t);
  const {store}=app;
