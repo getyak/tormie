@@ -114,7 +114,10 @@ $receipt = [ordered]@{
   shortcut = $shortcut
   channel = 'per-user-unpackaged'
 }
-$receipt | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $InstallRoot 'install-receipt.json') -Encoding utf8
+# Windows PowerShell 5.1 writes a BOM with -Encoding utf8, which stops a JSON reader from
+# parsing the receipt, so the file is written as BOM-free UTF-8.
+$receiptJson = $receipt | ConvertTo-Json -Depth 4
+[System.IO.File]::WriteAllText((Join-Path $InstallRoot 'install-receipt.json'), $receiptJson, (New-Object System.Text.UTF8Encoding($false)))
 
 Write-Output "Installed Tormie $Version"
 Write-Output "  payload    : $payload ($layout)"

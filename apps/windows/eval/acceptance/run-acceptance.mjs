@@ -47,6 +47,11 @@ function parseArgs(argv) {
   return { map, flags };
 }
 
+function readJson(file) {
+  // A file written by Windows PowerShell may start with a UTF-8 byte order mark.
+  return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+}
+
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: 'utf8', ...options });
   return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '', error: result.error };
@@ -143,11 +148,20 @@ function killIfRunning(pid) {
   run('powershell', ['-NoProfile', '-Command', "Stop-Process -Id " + pid + ' -Force -ErrorAction SilentlyContinue']);
 }
 
+// The fixture stays up across the whole run, so it is stopped even when a phase fails.
+let activeFixture = null;
+let activeControl = null;
+let activeToken = null;
+
 function main() {
-  return runAsync().catch(error => {
-    console.error('acceptance failed: ' + (error?.stack || error));
-    process.exitCode = 1;
-  });
+  return runAsync()
+    .catch(error => {
+      console.error('acceptance failed: ' + (error?.stack || error));
+      process.exitCode = 1;
+    })
+    .finally(async () => {
+      if (activeFixture) await stopFixture(activeFixture.child, activeControl, activeToken);
+    });
 }
 
 async function runAsync() {
@@ -181,8 +195,11 @@ async function runAsync() {
 
   record('fixture', 'starting on ' + port + ' with ' + notes + ' filler notes');
   const fixture = await startFixture({ dataDir, port, controlPort, secondRealmPort, notes });
-  const credentials = JSON.parse(readFileSync(path.join(dataDir, 'fixture-credentials.json'), 'utf8'));
-  const manifest = JSON.parse(readFileSync(path.join(dataDir, 'fixture-manifest.json'), 'utf8'));
+  activeFixture = fixture;
+  const credentials = readJson(path.join(dataDir, 'fixture-credentials.json'));
+  const manifest = readJson(path.join(dataDir, 'fixture-manifest.json'));
+  activeControl = credentials.control.origin;
+  activeToken = credentials.control.token;
   const accountA = credentials.accounts.find(account => account.alias === 'A');
   const accountB = credentials.accounts.find(account => account.alias === 'B');
   const fixtureNote = manifest.fixture.records.find(item => item.role === 'fixture_note' && item.alias === 'A');
@@ -206,7 +223,7 @@ async function runAsync() {
     if (installed.status !== 0) throw new Error('install failed; see evidence/install.log');
   }
 
-  const receipt = JSON.parse(readFileSync(path.join(installRoot, 'install-receipt.json'), 'utf8'));
+  const receipt = readJson(path.join(installRoot, 'install-receipt.json'));
   record('installed', receipt.executable + ' sha256=' + receipt.executable_sha256);
 
   if (!existsSync(runnerDll)) {
@@ -302,6 +319,7 @@ async function runAsync() {
   writeFileSync(path.join(evidence, 'acceptance-summary.json'), JSON.stringify(log, null, 2));
   console.log('\nacceptance ' + (log.passed ? 'PASSED' : 'FAILED') + ' — evidence in ' + evidence);
 
+  activeFixture = null;
   await stopFixture(fixture.child, credentials.control.origin, credentials.control.token);
   if (!log.passed) process.exitCode = 1;
 }
