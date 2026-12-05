@@ -90,6 +90,25 @@ async function openAgent(page){
  await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();
  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));
 }
+test('Mac account Chat passes both directory scopes through its signed-in bridge',async t=>{
+ const {page,app,user}=await fixture(t,chromium,{mac:true});
+ const note=app.store.createRecord(user.id,{text:'Synthetic original for directory'},randomUUID());
+ const topic=app.agents.contexts.topic(user.id,'tormie',{title:'Synthetic Mac side chat'});
+ const card=app.agents.contexts.card(user.id,'tormie',{record_id:note.id,version:1},'card','Synthetic Mac note discussion');
+ app.store.insertMessage(user.id,{conversation_id:topic.id,text:'Synthetic chat'},'user');
+ app.store.insertMessage(user.id,{conversation_id:card.id,text:'Synthetic discussion'},'user');
+ await openAgent(page);
+ const drawer=page.locator('.conversation-directory');
+ const ordinary=drawer.getByRole('button',{name:topic.title,exact:true});
+ const discussion=drawer.getByRole('button',{name:card.title,exact:true});
+ await page.getByRole('button',{name:'Side chats',exact:true}).click();
+ await ordinary.waitFor();
+ assert.equal(await discussion.count(),0);
+ await drawer.getByRole('button',{name:'Note discussions',exact:true}).click();
+ await discussion.waitFor();
+ assert.equal(await ordinary.count(),0);
+});
+
 for(const engine of [chromium,webkit]){
  test(`${engine.name()}: PRODUCT-24 review card cancels or saves exact edited words once after a failed request`,{timeout:50000},async t=>{
   const proposed='Synthetic draft with the proposed comparison.';
