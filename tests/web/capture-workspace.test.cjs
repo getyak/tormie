@@ -176,12 +176,14 @@ test('live history handles rapid undo, Mac redo, focused Edit commands and a new
   const {page} = await fixture(t, {live:true});
   const live = page.getByRole('textbox', {name:'Note',exact:true});
   const original = 'Synthetic 中文 🌱';
+  const modifier = process.env.TORMIE_HISTORY_PROBE_MODIFIER || 'Meta';
+  await page.evaluate(() => {window.historyTrace = []; document.addEventListener('keydown', event => historyTrace.push([event.key, event.code, event.metaKey, event.ctrlKey, event.shiftKey]), true);});
   await live.focus();
   await page.keyboard.insertText(original);
-  await page.keyboard.press('Meta+z');
+  await page.keyboard.press(modifier + '+z');
   assert.equal((await live.textContent()).trim(), '');
-  await page.keyboard.press('Meta+Shift+z');
-  assert.equal(await live.textContent(), original);
+  await page.keyboard.press(modifier + '+Shift+z');
+  assert.equal(await live.textContent(), original, JSON.stringify(await page.evaluate(() => ({events:historyTrace, applied:window.appliedHistory, html:document.querySelector('.vditor-ir pre').innerHTML}))));
 
   const menu = (target, action) => target.evaluate((element, command) => !element.dispatchEvent(new CustomEvent('tormie-edit-history', {
     detail:command, bubbles:true, cancelable:true
@@ -197,16 +199,16 @@ test('live history handles rapid undo, Mac redo, focused Edit commands and a new
 
   const replacement = 'Synthetic fresh branch 🪷';
   await page.keyboard.insertText(replacement);
-  await page.keyboard.press('Meta+Shift+z');
+  await page.keyboard.press(modifier + '+Shift+z');
   assert.equal(await live.textContent(), replacement);
   assert.equal(await menu(live, 'undo'), true);
   assert.equal(await menu(live, 'redo'), true);
   assert.equal(await page.evaluate(() => calls.length), 0);
-  await page.keyboard.press('Meta+Enter');
+  await page.keyboard.press(modifier + '+Enter');
   await page.waitForFunction(() => calls.some(call => call.path === '/records'));
   assert.equal(await page.evaluate(() => calls.find(call => call.path === '/records').body.text), replacement + '\n');
   await live.waitFor();
-  await live.press('Meta+Shift+z');
+  await live.press(modifier + '+Shift+z');
   assert.equal((await live.textContent()).trim(), '');
 });
 

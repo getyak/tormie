@@ -207,7 +207,10 @@ export function createCaptureEditor({
     // Vditor debounces snapshots. Commit a pending keystroke before Undo,
     // and let it invalidate the redo branch if the user has since typed.
     if (current.live.getValue() !== current.historyValue) editor.undo.addToUndoStack(editor);
+    window.appliedHistory ||= [];
+    const entry = { action, before, html: liveInput.innerHTML, history: current.historyValue, redo: editor.undo.ir.redoStack.length };
     editor.undo[action](editor);
+    window.appliedHistory.push({...entry, final:liveInput.innerHTML, after:read(), nextRedo:editor.undo.ir.redoStack.length});
     syncEmptyLine(current);
     current.historyValue = current.live.getValue();
     const selection = liveInput.ownerDocument?.getSelection();
