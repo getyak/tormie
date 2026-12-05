@@ -61,9 +61,19 @@ export class AgentHost {
   }
   start(){if(this.timer||this.closed)return;this.timer=setInterval(()=>{void this.tick();},this.pollMs);this.timer.unref?.();void this.tick();}
   close(){this.closed=true;clearInterval(this.timer);this.timer=null;}
+  #pollFinished=null;
+  async waitForIdle(timeoutMs){
+    const poll=this.#pollFinished;
+    if(!poll)return true;
+    let timeout;
+    try{
+      return await Promise.race([poll.then(()=>true),new Promise(resolve=>{timeout=setTimeout(()=>resolve(false),timeoutMs);})]);
+    }finally{clearTimeout(timeout);}
+  }
   async tick(){
     if(this.busy||this.closed||this.restartPaused||this.account.status!=='signed_in')return;
     const store=this.getStore(),epoch=this.account.epoch;if(!this.current(store,epoch)||store.data.agentHostRevoked)return;
+    const poll=Promise.withResolvers();this.#pollFinished=poll.promise;
     this.busy=true;
     try{
       store.data.agentHostID ||= randomUUID();store.data.agentInstallationID ||= store.data.agentHostID;store.data.agentTaskReceipts ||= {};store.data.agentSettingsReceipts ||= {};
@@ -140,6 +150,6 @@ export class AgentHost {
         store.data.agentHostRevoked=true;store.save();
         for(const run of store.data.runs.filter(x=>(x.delegation||x.remoteChat)&&active.has(x.status))){if(!this.current(store,epoch))return;await this.cancel(run);}
       }else if([401,403,404,409].includes(error.status))this.registered=null;
-    }finally{this.busy=false;}
+    }finally{this.busy=false;this.#pollFinished=null;poll.resolve();}
   }
 }

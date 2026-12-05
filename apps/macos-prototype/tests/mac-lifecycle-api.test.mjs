@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {AgentHost} from '../agent-host.mjs';
 import {MacLifecycleAPI} from '../mac-lifecycle-api.mjs';
 function fixture(){
  const root=mkdtempSync(join(tmpdir(),'tormie-life-api-')),directory=join(root,'accounts','fixture');mkdirSync(directory,{recursive:true});
@@ -47,20 +48,91 @@ test('the previous service acknowledges an already-revoked same-session host wit
 test('only the current native owner can reserve an idle desk for an update',async()=>{
  const f=fixture();
  try{
-  let held=false;
-  f.api.holdUpdate=()=>{if(held)return null;held=true;return 'synthetic-hold';};
-  f.api.releaseUpdate=token=>{if(token!=='synthetic-hold'||!held)return false;held=false;return true;};
+  f.api.agentHost=new AgentHost({account:f.account,getStore:()=>f.store});
   const reserve=(context=f.context)=>f.api.handle('POST','/api/lifecycle/update-hold',{},context);
   await assert.rejects(reserve({...f.context,native:false}),/Mac app/);
   await assert.rejects(reserve({...f.context,epoch:f.context.epoch+1}),/workspace changed/);
   f.store.data.runs.push({status:'running'});
   await assert.rejects(reserve(),/Finish active work/);
-  assert.equal(held,false);
+  assert.equal(f.api.updateHeld,false);
   f.store.data.runs.length=0;
-  assert.deepEqual(await reserve(),{hold:'synthetic-hold'});
-  await assert.rejects(reserve(),/Finish active work/);
+  const {hold}=await reserve();assert.equal(typeof hold,'string');
+  await assert.rejects(reserve(),{code:'update_hold_unavailable'});
   assert.deepEqual(await f.api.handle('POST','/api/lifecycle/update-release',{hold:'wrong-token'},f.context),{released:false});
-  assert.deepEqual(await f.api.handle('POST','/api/lifecycle/update-release',{hold:'synthetic-hold'},f.context),{released:true});
-  assert.equal(held,false);
+  assert.deepEqual(await f.api.handle('POST','/api/lifecycle/update-release',{hold},f.context),{released:true});
+  assert.equal(f.api.updateHeld,false);
  }finally{rmSync(f.root,{recursive:true,force:true});}
+});
+
+test('an update waits for a background Agent poll and reserves the idle desk',async t=>{
+ const f=fixture();t.after(()=>rmSync(f.root,{recursive:true,force:true}));
+ f.store.data.agents=[];f.account.store=f.store;
+ const registration=Promise.withResolvers();
+ f.account.signedInRequest=async path=>path==='agent-hosts'?registration.promise:{command:null};
+ const host=new AgentHost({account:f.account,getStore:()=>f.store,getHost:()=>({connected:false})});
+ t.after(()=>host.close());f.api.agentHost=host;
+ const poll=host.tick();
+ const reserve=()=>f.api.handle('POST','/api/lifecycle/update-hold',{},f.context);
+ const reservation=reserve().catch(error=>error);
+ assert.equal(host.restartPaused,true);
+ await assert.rejects(reserve(),{code:'update_hold_unavailable'});
+ registration.resolve({});await poll;
+ const result=await reservation;
+ assert.equal(typeof result.hold,'string');
+ assert.equal(f.api.updateHeld,true);
+ assert.deepEqual(await f.api.handle('POST','/api/lifecycle/update-release',{hold:result.hold},f.context),{released:true});
+ assert.equal(host.restartPaused,false);
+});
+
+test('a stalled poll releases the restart pause at the deadline',async t=>{
+ const f=fixture();t.after(()=>rmSync(f.root,{recursive:true,force:true}));
+ t.mock.timers.enable({apis:['setTimeout']});
+ f.store.data.agents=[];f.account.store=f.store;
+ const registration=Promise.withResolvers();
+ f.account.signedInRequest=async path=>path==='agent-hosts'?registration.promise:{command:null};
+ const host=new AgentHost({account:f.account,getStore:()=>f.store,getHost:()=>({connected:false})});
+ t.after(()=>host.close());f.api.agentHost=host;
+ const poll=host.tick();
+ const reservation=assert.rejects(f.api.handle('POST','/api/lifecycle/update-hold',{},f.context),{code:'update_agent_poll_timeout'});
+ t.mock.timers.tick(3000);await reservation;
+ assert.equal(f.api.updateHeld,false);
+ assert.equal(host.restartPaused,false);
+ registration.resolve({});await poll;
+});
+
+test('a workspace generation change while waiting prevents a stale reservation',async t=>{
+ const f=fixture();t.after(()=>rmSync(f.root,{recursive:true,force:true}));
+ f.store.data.agents=[];f.account.store=f.store;
+ const registration=Promise.withResolvers();
+ f.account.signedInRequest=async()=>registration.promise;
+ const host=new AgentHost({account:f.account,getStore:()=>f.store,getHost:()=>({connected:false})});
+ t.after(()=>host.close());f.api.agentHost=host;
+ const poll=host.tick();
+ const reservation=assert.rejects(f.api.handle('POST','/api/lifecycle/update-hold',{},f.context),{code:'workspace_changed'});
+ f.account.epoch++;
+ registration.resolve({});await poll;await reservation;
+ assert.equal(f.api.updateHeld,false);
+ assert.equal(host.restartPaused,false);
+});
+
+test('an Agent poll that admits work prevents the restart reservation',async t=>{
+ const f=fixture();t.after(()=>rmSync(f.root,{recursive:true,force:true}));
+ f.store.data.agents=[{id:'fixture-agent',kind:'pi',enabled:true,revision:1}];f.account.store=f.store;
+ const claim=Promise.withResolvers(),claimStarted=Promise.withResolvers();
+ f.account.signedInRequest=async path=>{
+  if(path.endsWith('/settings/claim'))return {command:null};
+  if(path.endsWith('/claim')){claimStarted.resolve();return claim.promise;}
+  return {};
+ };
+ const host=new AgentHost({account:f.account,getStore:()=>f.store,getHost:()=>({connected:true}),admit(){
+  const run={id:'fixture-run',status:'running'};f.store.data.runs.push(run);return run;
+ }});
+ t.after(()=>host.close());f.api.agentHost=host;
+ const poll=host.tick();await claimStarted.promise;
+ const reservation=assert.rejects(f.api.handle('POST','/api/lifecycle/update-hold',{},f.context),{code:'update_work_pending'});
+ claim.resolve({task:{id:'fixture-task',lease_id:'fixture-lease',local_agent_id:'fixture-agent',agent_revision:1}});
+ await poll;await reservation;
+ assert.equal(f.store.data.runs.length,1);
+ assert.equal(f.api.updateHeld,false);
+ assert.equal(host.restartPaused,false);
 });
