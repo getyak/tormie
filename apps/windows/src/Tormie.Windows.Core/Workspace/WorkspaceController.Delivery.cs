@@ -244,6 +244,22 @@ public sealed partial class WorkspaceController
     {
         var store = RequireStore();
         var now = _clock.UtcNow;
+
+        // A note that only exists locally has nothing to delete on the service: retire its queued creation.
+        var local = await store.GetLocalNoteAsync(recordId, ct).ConfigureAwait(false);
+        if (local is not null && local.LocalState == "pending_create")
+        {
+            var queued = await store.ListOperationsAsync(null, ct).ConfigureAwait(false);
+            foreach (var queuedOperation in queued.Where(op => string.Equals(op.RecordId, recordId, StringComparison.Ordinal) && op.State != OutboxState.Completed))
+            {
+                await store.UpdateOperationAsync(queuedOperation with { State = OutboxState.FailedTerminal, LastError = "Discarded with the local original.", UpdatedAt = now }, ct).ConfigureAwait(false);
+            }
+            await store.DeleteLocalNoteAsync(recordId, ct).ConfigureAwait(false);
+            _pendingCount = await store.PendingCountAsync(ct).ConfigureAwait(false);
+            Publish();
+            return new DeleteReceipt(recordId, expectedVersion, now, now, null);
+        }
+
         var payload = SerializePayload(new NoteDeletePayload(recordId, expectedVersion));
         var operation = new OutboxOperation(
             Guid.NewGuid().ToString(),

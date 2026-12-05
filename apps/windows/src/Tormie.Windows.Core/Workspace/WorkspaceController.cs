@@ -381,6 +381,13 @@ public sealed partial class WorkspaceController : IWorkspaceController
             if (cached is null) throw;
             return new NoteDetailView(cached, Array.Empty<int>(), stage, pending?.Id, null);
         }
+        catch (ApiException error) when (error.Status == 404)
+        {
+            // A note created offline has no server identity yet; the local original is authoritative.
+            var cached = await store.GetNoteAsync(recordId, ct).ConfigureAwait(false);
+            if (cached is null) throw;
+            return new NoteDetailView(cached, Array.Empty<int>(), stage, pending?.Id, null);
+        }
     }
 
     private static NoteRecord EmptyRecord(string id) => new(id, string.Empty, string.Empty, "text", DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1, Array.Empty<string>(), Array.Empty<RecordAsset>(), new RecordMeta(1, null, null, null, null, null, null), null, null);

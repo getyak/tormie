@@ -1,0 +1,545 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Automation;
+
+namespace Tormie.Windows.EvalRunner;
+
+/// <summary>
+/// JSON-driven UI Automation driver for the installed Windows candidate.
+/// Every step is an ordinary product entry point; the runner records what it
+/// observed and writes one JSON Lines ledger row per declared case.
+/// </summary>
+public static class Program
+{
+    public static async Task<int> Main(string[] args)
+    {
+        var options = Options.Parse(args);
+        if (options is null)
+        {
+            Console.Error.WriteLine("usage: Tormie.Windows.EvalRunner --scenario <file.json> --ledger <file.jsonl> [--run-id <id>] [--app <exe>]");
+            return 2;
+        }
+
+        var runner = new Runner(options);
+        try
+        {
+            await runner.ExecuteAsync();
+            return runner.Failed == 0 ? 0 : 1;
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine("runner failed: " + error);
+            return 3;
+        }
+        finally
+        {
+            runner.Shutdown();
+        }
+    }
+}
+
+public sealed class Options
+{
+    public required string ScenarioPath { get; init; }
+    public required string LedgerPath { get; init; }
+    public string RunId { get; init; } = "win-eval-" + DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+    public string? AppPath { get; init; }
+    public string? AppCommit { get; init; }
+    public string? ServiceCommit { get; init; }
+    public string? PackageSha256 { get; init; }
+    public string Configuration { get; init; } = "win11-x64";
+
+    public static Options? Parse(string[] args)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index + 1 < args.Length; index += 2) map[args[index].TrimStart('-')] = args[index + 1];
+        if (!map.TryGetValue("scenario", out var scenario) || !map.TryGetValue("ledger", out var ledger)) return null;
+        return new Options
+        {
+            ScenarioPath = scenario,
+            LedgerPath = ledger,
+            RunId = map.GetValueOrDefault("run-id") ?? "win-eval-" + DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture),
+            AppPath = map.GetValueOrDefault("app"),
+            AppCommit = map.GetValueOrDefault("app-commit"),
+            ServiceCommit = map.GetValueOrDefault("service-commit"),
+            PackageSha256 = map.GetValueOrDefault("package-sha256"),
+            Configuration = map.GetValueOrDefault("configuration") ?? "win11-x64"
+        };
+    }
+}
+
+public sealed class Runner
+{
+    private readonly Options _options;
+    private readonly Dictionary<string, string> _variables = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Process> _processes = new(StringComparer.Ordinal);
+    private readonly HttpClient _http = new();
+    private AutomationElement? _window;
+    private StreamWriter? _ledger;
+    private string? _controlToken;
+    private string? _controlOrigin;
+
+    public int Failed { get; private set; }
+
+    public Runner(Options options)
+    {
+        _options = options;
+        _controlOrigin = Environment.GetEnvironmentVariable("TORMIE_EVAL_CONTROL");
+        _controlToken = Environment.GetEnvironmentVariable("TORMIE_EVAL_TOKEN");
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(options.LedgerPath))!);
+        _ledger = new StreamWriter(new FileStream(options.LedgerPath, FileMode.Append, FileAccess.Write, FileShare.Read), new UTF8Encoding(false));
+        _ledger.AutoFlush = true;
+    }
+
+    public async Task ExecuteAsync()
+    {
+        var json = await File.ReadAllTextAsync(_options.ScenarioPath);
+        using var document = JsonDocument.Parse(json);
+        var steps = document.RootElement.GetProperty("steps");
+        var total = steps.GetArrayLength();
+        var index = 0;
+        foreach (var step in steps.EnumerateArray())
+        {
+            index++;
+            var op = step.GetProperty("op").GetString() ?? string.Empty;
+            var label = step.TryGetProperty("label", out var labelElement) ? labelElement.GetString() : null;
+            Console.WriteLine($"[{index}/{total}] {op}{(label is null ? string.Empty : " — " + label)}");
+            try
+            {
+                await RunStepAsync(op, step);
+            }
+            catch (Exception error)
+            {
+                Failed++;
+                Console.Error.WriteLine($"  step failed: {error.Message}");
+                if (step.TryGetProperty("fatal", out var fatal) && fatal.GetBoolean()) throw;
+            }
+        }
+    }
+
+    private async Task RunStepAsync(string op, JsonElement step)
+    {
+        switch (op)
+        {
+            case "set":
+                _variables[Name(step)] = Value(step);
+                break;
+            case "launch":
+                Launch(step);
+                break;
+            case "attach":
+                Attach(step);
+                break;
+            case "close":
+                CloseApp(step, force: false);
+                break;
+            case "kill":
+                CloseApp(step, force: true);
+                break;
+            case "wait":
+                await Task.Delay(step.GetProperty("ms").GetInt32());
+                break;
+            case "waitFor":
+                WaitFor(step);
+                break;
+            case "click":
+                Invoke(step);
+                break;
+            case "setText":
+                SetText(step);
+                break;
+            case "readText":
+                _variables[Name(step)] = ReadText(step);
+                break;
+            case "exists":
+                _variables[Name(step)] = Exists(step) ? "true" : "false";
+                break;
+            case "select":
+                Select(step);
+                break;
+            case "toggle":
+                Toggle(step);
+                break;
+            case "expand":
+                Expand(step);
+                break;
+            case "focus":
+                Focus(step);
+                break;
+            case "keys":
+                SendKeys(step);
+                break;
+            case "screenshot":
+                Screenshot(step);
+                break;
+            case "http":
+                await HttpAsync(step);
+                break;
+            case "control":
+                await ControlAsync(step);
+                break;
+            case "assert":
+                Assert(step);
+                break;
+            case "ledger":
+                Ledger(step);
+                break;
+            case "log":
+                Console.WriteLine("  " + Value(step));
+                break;
+            default:
+                throw new InvalidOperationException("unknown op " + op);
+        }
+    }
+
+    // ------------------------------------------------------------- app control
+
+    private void Launch(JsonElement step)
+    {
+        var path = step.TryGetProperty("path", out var pathElement) ? Interpolate(pathElement.GetString()!) : _options.AppPath;
+        if (string.IsNullOrEmpty(path)) throw new InvalidOperationException("no application path");
+        var arguments = step.TryGetProperty("args", out var argsElement) ? Interpolate(argsElement.GetString()!) : string.Empty;
+        var info = new ProcessStartInfo(path, arguments) { UseShellExecute = false };
+        if (step.TryGetProperty("env", out var environment))
+        {
+            foreach (var property in environment.EnumerateObject()) info.Environment[property.Name] = Interpolate(property.Value.GetString() ?? string.Empty);
+        }
+        var process = Process.Start(info) ?? throw new InvalidOperationException("the application did not start");
+        var key = step.TryGetProperty("name", out var nameElement) ? nameElement.GetString()! : "app";
+        _processes[key] = process;
+        _variables[key + ".pid"] = process.Id.ToString(CultureInfo.InvariantCulture);
+        _window = null;
+    }
+
+    private void Attach(JsonElement step)
+    {
+        var timeout = step.TryGetProperty("timeoutMs", out var timeoutElement) ? timeoutElement.GetInt32() : 30000;
+        var name = step.TryGetProperty("name", out var nameElement) ? nameElement.GetString()! : "app";
+        var process = _processes.GetValueOrDefault(name);
+        var pid = step.TryGetProperty("pid", out var pidElement) ? int.Parse(Interpolate(pidElement.GetString()!), CultureInfo.InvariantCulture) : process?.Id ?? 0;
+        if (pid == 0) throw new InvalidOperationException("no process to attach to");
+
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeout);
+        while (DateTime.UtcNow < deadline)
+        {
+            var condition = new PropertyCondition(AutomationElement.ProcessIdProperty, pid);
+            var candidate = AutomationElement.RootElement.FindFirst(TreeScope.Children, condition);
+            if (candidate is not null)
+            {
+                _window = candidate;
+                return;
+            }
+            Thread.Sleep(200);
+        }
+        throw new TimeoutException($"no window for pid {pid} within {timeout} ms");
+    }
+
+    private void CloseApp(JsonElement step, bool force)
+    {
+        var name = step.TryGetProperty("name", out var nameElement) ? nameElement.GetString()! : "app";
+        if (!_processes.TryGetValue(name, out var process)) return;
+        try
+        {
+            if (force)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            else
+            {
+                if (process.HasExited) return;
+                process.CloseMainWindow();
+                if (!process.WaitForExit(10000)) process.Kill(entireProcessTree: true);
+            }
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        _window = null;
+    }
+
+    public void Shutdown()
+    {
+        foreach (var process in _processes.Values)
+        {
+            try
+            {
+                if (!process.HasExited) process.Kill(entireProcessTree: true);
+            }
+            catch (Exception)
+            {
+            }
+        }
+        _ledger?.Dispose();
+        _http.Dispose();
+    }
+
+    // ------------------------------------------------------------- interaction
+
+    private AutomationElement Root() => _window ?? throw new InvalidOperationException("no attached window");
+
+    private AutomationElement? Find(string automationId, int timeoutMs = 15000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (true)
+        {
+            var condition = new PropertyCondition(AutomationElement.AutomationIdProperty, automationId);
+            var element = Root().FindFirst(TreeScope.Descendants, condition);
+            if (element is not null) return element;
+            if (DateTime.UtcNow >= deadline) return null;
+            Thread.Sleep(150);
+        }
+    }
+
+    private AutomationElement Require(JsonElement step)
+    {
+        var id = Interpolate(step.GetProperty("automationId").GetString()!);
+        var timeout = step.TryGetProperty("timeoutMs", out var timeoutElement) ? timeoutElement.GetInt32() : 15000;
+        return Find(id, timeout) ?? throw new InvalidOperationException($"element '{id}' was not found");
+    }
+
+    private void WaitFor(JsonElement step)
+    {
+        var id = Interpolate(step.GetProperty("automationId").GetString()!);
+        var timeout = step.TryGetProperty("timeoutMs", out var timeoutElement) ? timeoutElement.GetInt32() : 20000;
+        if (Find(id, timeout) is null) throw new TimeoutException($"'{id}' did not appear within {timeout} ms");
+    }
+
+    private void Invoke(JsonElement step)
+    {
+        var element = Require(step);
+        if (element.TryGetCurrentPattern(InvokePattern.Pattern, out var invoke))
+        {
+            ((InvokePattern)invoke).Invoke();
+            return;
+        }
+        if (element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var selection))
+        {
+            ((SelectionItemPattern)selection).Select();
+            return;
+        }
+        if (element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var expand))
+        {
+            ((ExpandCollapsePattern)expand).Expand();
+            return;
+        }
+        throw new InvalidOperationException("element has no invokable pattern");
+    }
+
+    private void SetText(JsonElement step)
+    {
+        var element = Require(step);
+        var text = Interpolate(step.GetProperty("text").GetString() ?? string.Empty);
+        if (element.TryGetCurrentPattern(ValuePattern.Pattern, out var value))
+        {
+            ((ValuePattern)value).SetValue(text);
+            return;
+        }
+        throw new InvalidOperationException("element does not accept a value");
+    }
+
+    private string ReadText(JsonElement step)
+    {
+        var element = Require(step);
+        if (element.TryGetCurrentPattern(ValuePattern.Pattern, out var value)) return ((ValuePattern)value).Current.Value ?? string.Empty;
+        if (element.TryGetCurrentPattern(TextPattern.Pattern, out var text)) return ((TextPattern)text).DocumentRange.GetText(-1);
+        return element.Current.Name ?? string.Empty;
+    }
+
+    private bool Exists(JsonElement step)
+    {
+        var id = Interpolate(step.GetProperty("automationId").GetString()!);
+        var timeout = step.TryGetProperty("timeoutMs", out var timeoutElement) ? timeoutElement.GetInt32() : 2000;
+        return Find(id, timeout) is not null;
+    }
+
+    private void Select(JsonElement step)
+    {
+        var element = Require(step);
+        if (element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var selection))
+        {
+            ((SelectionItemPattern)selection).Select();
+            return;
+        }
+        Invoke(step);
+    }
+
+    private void Toggle(JsonElement step)
+    {
+        var element = Require(step);
+        if (element.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle))
+        {
+            var pattern = (TogglePattern)toggle;
+            var desired = step.TryGetProperty("on", out var on) && on.GetBoolean();
+            if ((pattern.Current.ToggleState == ToggleState.On) != desired) pattern.Toggle();
+            return;
+        }
+        Invoke(step);
+    }
+
+    private void Expand(JsonElement step)
+    {
+        var element = Require(step);
+        if (element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var expand))
+        {
+            var pattern = (ExpandCollapsePattern)expand;
+            var collapse = step.TryGetProperty("collapse", out var collapseElement) && collapseElement.GetBoolean();
+            if (collapse) pattern.Collapse(); else pattern.Expand();
+            return;
+        }
+        Invoke(step);
+    }
+
+    private void Focus(JsonElement step)
+    {
+        Require(step).SetFocus();
+    }
+
+    private void SendKeys(JsonElement step)
+    {
+        var keys = Interpolate(step.GetProperty("keys").GetString() ?? string.Empty);
+        System.Windows.Forms.SendKeys.SendWait(keys);
+    }
+
+    private void Screenshot(JsonElement step)
+    {
+        var path = Interpolate(step.GetProperty("path").GetString()!);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        var bounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080);
+        using var bitmap = new Bitmap(bounds.Width, bounds.Height);
+        using (var graphics = Graphics.FromImage(bitmap)) graphics.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size);
+        bitmap.Save(path, ImageFormat.Png);
+    }
+
+    // ------------------------------------------------------------------ http
+
+    private async Task HttpAsync(JsonElement step)
+    {
+        var method = new HttpMethod(step.GetProperty("method").GetString() ?? "GET");
+        var url = Interpolate(step.GetProperty("url").GetString()!);
+        using var request = new HttpRequestMessage(method, url);
+        if (step.TryGetProperty("headers", out var headers))
+        {
+            foreach (var header in headers.EnumerateObject()) request.Headers.TryAddWithoutValidation(header.Name, Interpolate(header.Value.GetString() ?? string.Empty));
+        }
+        if (step.TryGetProperty("body", out var body)) request.Content = new StringContent(Interpolate(body.GetRawText()), Encoding.UTF8, "application/json");
+        using var response = await _http.SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        _variables["http.status"] = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
+        _variables["http.body"] = text;
+        if (step.TryGetProperty("store", out var store))
+        {
+            var name = store.GetString()!;
+            _variables[name] = text;
+            var path = step.TryGetProperty("jsonPath", out var jsonPath) ? jsonPath.GetString() : null;
+            if (path is not null) _variables[name] = ExtractJson(text, path);
+        }
+    }
+
+    private async Task ControlAsync(JsonElement step)
+    {
+        var method = new HttpMethod(step.GetProperty("method").GetString() ?? "GET");
+        var path = Interpolate(step.GetProperty("path").GetString()!);
+        var origin = _controlOrigin ?? throw new InvalidOperationException("TORMIE_EVAL_CONTROL is not set");
+        using var request = new HttpRequestMessage(method, origin + path);
+        if (_controlToken is not null) request.Headers.TryAddWithoutValidation("X-Fixture-Token", _controlToken);
+        if (step.TryGetProperty("body", out var body)) request.Content = new StringContent(Interpolate(body.GetRawText()), Encoding.UTF8, "application/json");
+        using var response = await _http.SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        _variables["control.status"] = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
+        _variables["control.body"] = text;
+        if (step.TryGetProperty("store", out var store)) _variables[store.GetString()!] = text;
+    }
+
+    // ------------------------------------------------------------- assertions
+
+    private void Assert(JsonElement step)
+    {
+        var kind = step.GetProperty("kind").GetString();
+        var left = step.TryGetProperty("left", out var leftElement) ? Interpolate(leftElement.GetString() ?? string.Empty) : string.Empty;
+        var right = step.TryGetProperty("right", out var rightElement) ? Interpolate(rightElement.GetString() ?? string.Empty) : string.Empty;
+        var passed = kind switch
+        {
+            "equals" => string.Equals(left, right, StringComparison.Ordinal),
+            "contains" => left.Contains(right, StringComparison.Ordinal),
+            "notContains" => !left.Contains(right, StringComparison.Ordinal),
+            "notEmpty" => !string.IsNullOrWhiteSpace(left),
+            "empty" => string.IsNullOrWhiteSpace(left),
+            "true" => string.Equals(left, "true", StringComparison.OrdinalIgnoreCase),
+            "false" => string.Equals(left, "false", StringComparison.OrdinalIgnoreCase),
+            "numericEquals" => decimal.Parse(left, CultureInfo.InvariantCulture) == decimal.Parse(right, CultureInfo.InvariantCulture),
+            "greaterOrEqual" => decimal.Parse(left, CultureInfo.InvariantCulture) >= decimal.Parse(right, CultureInfo.InvariantCulture),
+            "lessOrEqual" => decimal.Parse(left, CultureInfo.InvariantCulture) <= decimal.Parse(right, CultureInfo.InvariantCulture),
+            _ => throw new InvalidOperationException("unknown assertion kind " + kind)
+        };
+        if (!passed)
+        {
+            Failed++;
+            Console.Error.WriteLine($"  assertion failed ({kind}): '{left}' vs '{right}'");
+        }
+        if (step.TryGetProperty("store", out var store)) _variables[store.GetString()!] = passed ? "pass" : "fail";
+    }
+
+    private void Ledger(JsonElement step)
+    {
+        var row = new Dictionary<string, object?>();
+        foreach (var property in step.EnumerateObject())
+        {
+            if (property.NameEquals("op")) continue;
+            row[property.Name] = property.Value.ValueKind == JsonValueKind.String ? Interpolate(property.Value.GetString()!) : property.Value.Clone();
+        }
+        row["run_id"] = _options.RunId;
+        row["configuration"] = _options.Configuration;
+        row["app_commit"] = _options.AppCommit;
+        row["service_commit"] = _options.ServiceCommit;
+        row["package_sha256"] = _options.PackageSha256;
+        row["recorded_at"] = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+        _ledger!.WriteLine(JsonSerializer.Serialize(row));
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private static string Name(JsonElement step) => step.GetProperty("name").GetString()!;
+
+    private string Value(JsonElement step) =>
+        step.TryGetProperty("value", out var value) ? Interpolate(value.GetString() ?? string.Empty) : string.Empty;
+
+    private string Interpolate(string input) =>
+        Regex.Replace(input, @"\$\{([A-Za-z0-9_.]+)\}", match => _variables.TryGetValue(match.Groups[1].Value, out var value) ? value : match.Value);
+
+    private static string ExtractJson(string json, string path)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var element = document.RootElement;
+            foreach (var segment in path.Split('.', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (int.TryParse(segment, NumberStyles.Integer, CultureInfo.InvariantCulture, out var index))
+                {
+                    element = element.EnumerateArray().ElementAt(index);
+                }
+                else
+                {
+                    element = element.GetProperty(segment);
+                }
+            }
+            return element.ValueKind == JsonValueKind.String ? element.GetString() ?? string.Empty : element.GetRawText();
+        }
+        catch (Exception error)
+        {
+            return "error:" + error.Message;
+        }
+    }
+}
