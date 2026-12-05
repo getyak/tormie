@@ -406,11 +406,13 @@ test('desktop Notes can retry a timed-out initial page without losing the draft'
   const pending = new Promise(resolve => { release = resolve; });
   const requested = new Promise(resolve => { started = resolve; });
   t.after(() => release());
-  await page.route('**/api/v1/records?*', async route => {
+  // The fallback workspace may read Notes before desktop initialization completes.
+  await page.route(url => url.pathname === '/api/v1/records' && url.searchParams.get('sort') === 'newest', async route => {
     started(); await pending; await route.continue().catch(() => {});
   }, { times: 1 });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await requested;
+  await page.clock.runFor(200);
   const feed = page.getByRole('region', { name: 'Saved notes' });
   await feed.getByText('Loading notes…', { exact: true }).waitFor();
   const draft = page.getByRole('textbox', { name: 'New record', exact: true });

@@ -18,6 +18,7 @@ const paths = {
   link: '<path d="m10 13 4-4m-6 7-2 2a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m4 0 2-2a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0"/>',
   trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/>',
   bell: '<path d="M6 9a6 6 0 0 1 12 0v7l2 2H4l2-2V9m4 12h4"/>',
+  spaces: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16M5.5 9h1M11.5 9h1M17.5 9h1"/>',
   library: '<path d="M4 4h5v17H4zM10 4h5v17h-5M17 5l3-1 4 16-3 1z"/>',
   film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16m10-16v16M3 9h4m-4 6h4m10-6h4m-4 6h4"/>',
   person: '<circle cx="12" cy="7.5" r="3.5"/><path d="M5 20v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2"/>',
