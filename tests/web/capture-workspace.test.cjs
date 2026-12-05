@@ -281,6 +281,31 @@ test('explicit location is visible Markdown and capture metadata while restore n
   assert.deepEqual(await page.evaluate(() => calls[0].body.meta.capture_context.location),{latitude:1.25,longitude:-2.5,horizontal_accuracy_meters:12,captured_at:'1970-01-01T00:00:01.000Z',precision:'full',source:'device_one_shot'});
 });
 
+test('undoing a location omits it from Save while redo restores its structured metadata', async t => {
+  const {page} = await fixture(t);
+  const raw = input(page), original = 'Synthetic note without a location';
+  const location = page.getByRole('button', {name:'Add current location',exact:true});
+  const save = page.getByRole('button', {name:'Save note',exact:true});
+  await page.evaluate(() => {
+    window.offline = false;
+    window.locationGate = Promise.resolve({coords:{latitude:1.25,longitude:-2.5,accuracy:12}});
+  });
+  for (const redo of [false, true]) {
+    await page.evaluate(text => capture.open({text}), original);
+    await raw.evaluate(node => node.setSelectionRange(node.value.length, node.value.length));
+    await location.click();
+    await page.getByRole('status').filter({hasText:'Location added'}).waitFor();
+    await raw.press('ControlOrMeta+z');
+    assert.equal(await raw.inputValue(), original);
+    if (redo) await raw.press('ControlOrMeta+Shift+z');
+    await save.click();
+    await page.waitForFunction(count => events.filter(event => event.type === 'saved').length === count, redo ? 2 : 1);
+    const body = await page.evaluate(() => calls.at(-1).body);
+    assert.equal(body.text.includes('maps.apple.com'), redo);
+    assert.equal(body.meta.capture_context.location?.latitude, redo ? 1.25 : undefined);
+  }
+});
+
 test('failed local queue commit keeps the current draft and never starts network', async t => {
   const {page}=await fixture(t);
   await input(page).fill('Synthetic must remain');
