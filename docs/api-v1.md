@@ -261,6 +261,16 @@ Record shape: `{ "id": "uuid", "user_id": "uuid", "text": "unaltered original", 
 - `POST /assets`: binary body with `Content-Type`, `X-Filename` (URL-encoded UTF-8), `X-Content-SHA256`; optional `X-Record-ID`. -> `{ "asset": { "id": "uuid", "sha256": "...", "filename": "...", "mime_type": "...", "size_bytes": 0, "url": "/api/v1/assets/id" } }`.
 - `GET /assets/:id`: authenticated, account-scoped bytes. Never render imported HTML as active document content.
 
+## Spaces
+
+The `spaces_panel` capability exposes private, account-wide boards in Web and the Mac account workspace. The board is a fixed application view over saved items and exact note versions. An interactive account session is required for every endpoint.
+
+- `GET /panels` returns `{panels,settings,pending}`. `POST /panels` creates a board from `{title,kind}` with `kind` set to `board` or `bugs`. A workspace can have 24 Spaces.
+- `GET /panels/:id` returns one board, up to 100 recently updated items, and up to 12 sources and 12 status events per item. Each source identifies the original record, version and exact quote.
+- `POST /panels/:id/items` accepts `{title,text}`, saves the original in Notes and links it to the new item in the same transaction. `PATCH /panels/:id/items/:item_id` accepts `{status,expected_revision}` and records the owner-confirmed change. The statuses are `open`, `working`, `verify` `done` and `archived`. An archived item can be restored by setting one of the active statuses. Send a stable `Idempotency-Key` for these mutations and board creation.
+- `PUT /panels/settings` accepts `{enabled,disclosure_version}`. Automatic organization starts off and requires current AI processing consent and a separate choice in Spaces. Opting in admits new interactive captures with eligible original text through Notes and Library. Imports, earlier notes, API-token captures and derived transcripts are outside this path. A durable worker starts after the note transaction and checks for retryable jobs each minute for up to 24 hours after capture. Turning automatic organization off clears pending jobs.
+- Classification sends a bounded excerpt and owned Space and item labels to the configured AI provider. A validated outcome can create a board, add an item, attach a follow-up, or leave the note alone. It can suggest a status for an item, with the exact source quote beside the suggestion. Applying a status requires an owner action.
+
 ## Shared Library
 
 The `shared_library` capability advertises a private account-wide Library. Interactive text captures can use `POST /library/captures` with the existing record input and a stable `Idempotency-Key`. The saved record is returned immediately with a separate `organization.status`. At `GET/PATCH /library/settings`, owners can control organization of newly admitted captures (`enabled`) and allow built-in Agents to recall organized entries (`agent_read_enabled`). The latter starts off. Conversation-only Agents retain their tool-free mode. Ordinary record saves and imports retain their existing behavior.

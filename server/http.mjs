@@ -51,6 +51,7 @@ import { noteReviewPage } from './external-note-review-page.mjs';
 import { AgentRoomCredentials } from './agentroom-credentials.mjs';
 import {SetupSuggestions} from './setup-suggestions.mjs';
 import { Library } from './library.mjs';
+import { Panels, panelRoute } from './panels.mjs';
 import { libraryRoute } from './library-routes.mjs';
 import { createOriginalVerifier, importBundleRecords } from './record-bundle-import.mjs';
 import { AgentWorkspace } from './agent-workspace.mjs';
@@ -111,6 +112,8 @@ function assembleApplication({
   const privacy = new AccountPrivacy({store,config}); store.privacy=privacy;
   const library = new Library(store, { config, privacy, fetchImpl, extract: libraryExtract });
   store.library = library;
+  const panels = new Panels({ store, privacy, config, fetchImpl });
+  store.panels = panels;
   const feedback = new FeedbackService({ store, config: config.feedback, fetchImpl });
   oauth ||= new OAuthBroker({ store, config, fetchImpl });
   const nativeLinks = new NativeLinkTickets({ store, oauth });
@@ -195,7 +198,7 @@ function assembleApplication({
   const trashCleanup=new TrashCleanupService(store);
   try {
     if (startBackgroundWork) {
-      library.start(); trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start();
+      library.start(); panels.start(); trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start();
     }
   } catch (error) {
     remoteChat.close();
@@ -203,6 +206,7 @@ function assembleApplication({
     trashCleanup.close();
     tasks.close();
     void library.stop().catch(() => {});
+    void panels.stop().catch(() => {});
     void voiceJobs.close().catch(() => {});
     void waveforms.close().catch(() => {});
     try { void runs.close()?.catch(() => {}); } catch { /* Preserve the startup error. */ }
@@ -246,6 +250,7 @@ function assembleApplication({
   privacy.onRevoke = (user, { ai, voice }) => {
     if (ai) {
       setupSuggestions.revoke(user);
+      panels.revoke(user);
       runs.cancelActiveForOwner(user);
       remoteChat.reconcile();
     }
@@ -354,7 +359,7 @@ function assembleApplication({
         card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
         note_create_review: true, external_note_actions: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
         message_only_chat: true,
-        calendar_note_search: true,
+        calendar_note_search: true, spaces_panel: true,
       },
     };
   }
@@ -598,6 +603,7 @@ function assembleApplication({
         : remoteChat.workspaceToolForHost(user, session.hash, host, await data(request, 48 * 1024));
       return json(response, 200, result);
     }
+    if (await panelRoute(panels, request, response, { path, method, session, json, data, key, sessionOnly, reauth: () => store.authenticate(supplied) })) return;
     if (await libraryRoute(library, request, response, { path, method, session, origin, url, json, data, key, scope, sessionOnly, reauth:() => store.authenticate(supplied) })) return;
     if(await collaborationRoute(agentTools,request,response,{path,method,session,json,data,remoteChat}))return;
     if(await capabilityRoute(capabilities,request,response,{path,method,session,json,data,url,reauth:()=>store.authenticate(supplied)}))return;
@@ -765,7 +771,7 @@ function assembleApplication({
     }
     if (path === '/records' && method === 'POST') {
       scope(session, 'records:write'); const input = await data(request); checkAssetReferences([input]);
-      const record = store.createRecord(user, input, key(request)); agentSource(record.id);
+      const record = store.createRecord(user, input, key(request), { organizePanel: session.kind === 'session' }); agentSource(record.id);
       return json(response, 201, { record, feedback: { status: 'not_requested', text: null } });
     }
     if (path === '/records/import' && method === 'POST') {
@@ -1357,10 +1363,10 @@ function assembleApplication({
     } finally {request.releasePrivacy?.();}
   };
   let closed = false;
-  return { handle, upgrade: voiceBridge.upgrade, store, library, config, agents, runs, tasks, workspace, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,imagePreviews,trashCleanup,
+  return { handle, upgrade: voiceBridge.upgrade, store, library, panels, config, agents, runs, tasks, workspace, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,imagePreviews,trashCleanup,
     async close() {
       if (closed) return; closed = true; setupSuggestions.close(); trashCleanup.close(); voiceShutdown.abort(); voiceBridge.close(); tasks.close(); agentTools.close(); remoteChat.close();
-      try { await library.stop(); await imagePreviews.close(); await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
+      try { await panels.stop(); await library.stop(); await imagePreviews.close(); await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
       finally { store.close(); releaseInstance(); }
     } };
 }

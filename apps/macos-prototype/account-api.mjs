@@ -8,6 +8,11 @@ const skillVersion = { version: value => /^[1-9]\d*$/.test(value) && Number.isSa
 const routes = [
   ['GET', /^records\/share-stats$/],
   ['GET|PUT', /^privacy$/],
+  ['GET|POST', /^panels$/],
+  ['PUT', /^panels\/settings$/],
+  ['GET', new RegExp(`^panels/${uuid}$`, 'i')],
+  ['POST', new RegExp(`^panels/${uuid}/items$`, 'i')],
+  ['PATCH', new RegExp(`^panels/${uuid}/items/${uuid}$`, 'i')],
   ['GET|PATCH', /^library\/settings$/],
   ['POST', /^library\/(?:captures|search|recall|changes)$/],
   ['GET', new RegExp(`^library/entities/${uuid}$`, 'i'), page],
