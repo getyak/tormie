@@ -83,7 +83,7 @@ public sealed partial class WorkspaceController
             var upload = new OutboxOperation(
                 uploadId,
                 OutboxKind.AssetUpload,
-                "asset.upload:" + asset.Sha256 + ":" + asset.FileName,
+                "asset.upload:" + asset.Sha256 + ":" + asset.FileName + ":" + uploadId,
                 SerializePayload(new AssetUploadPayload(asset.LocalId, asset.FileName, asset.MimeType, asset.Sha256)),
                 null,
                 null,
@@ -173,7 +173,7 @@ public sealed partial class WorkspaceController
             operations.Add(new OutboxOperation(
                 uploadId,
                 OutboxKind.AssetUpload,
-                "asset.upload:" + asset.Sha256 + ":" + asset.FileName,
+                "asset.upload:" + asset.Sha256 + ":" + asset.FileName + ":" + uploadId,
                 SerializePayload(new AssetUploadPayload(asset.LocalId, asset.FileName, asset.MimeType, asset.Sha256)),
                 recordId,
                 null,
@@ -189,10 +189,13 @@ public sealed partial class WorkspaceController
 
         var payload = new NoteUpdatePayload(recordId, text, expectedVersion, assets.Select(a => a.LocalId).ToArray(), removeImageAssetIds ?? Array.Empty<string>());
         var payloadJson = SerializePayload(payload);
+        // The key names this attempt, not just its intent: a second edit against the same version
+        // is a new operation and must not be swallowed by the row the first one left behind.
+        var updateId = Guid.NewGuid().ToString();
         var update = new OutboxOperation(
-            Guid.NewGuid().ToString(),
+            updateId,
             OutboxKind.NoteUpdate,
-            "note.update:" + recordId + ":" + expectedVersion.ToString(CultureInfo.InvariantCulture) + ":" + HashOf(payloadJson),
+            "note.update:" + recordId + ":" + expectedVersion.ToString(CultureInfo.InvariantCulture) + ":" + HashOf(payloadJson) + ":" + updateId,
             payloadJson,
             recordId,
             expectedVersion,
@@ -242,6 +245,22 @@ public sealed partial class WorkspaceController
         return new CommitResult(recordId, recordId, stage, stored ?? update);
     }
 
+    /// <summary>
+    /// Publishes the author's text on top of the version the service holds now. An update rejected
+    /// as a version conflict leaves the author's text on this device only, and re-saving it against
+    /// the stale version would be rejected again; this reads the current version and asks once more.
+    /// </summary>
+    public async Task<CommitResult> RebaseNoteAsync(string recordId, string text, CancellationToken ct = default)
+    {
+        var api = RequireApi();
+        var (current, _) = await api.GetNoteAsync(recordId, ct).ConfigureAwait(false);
+        if (current.DeletedAt is not null)
+        {
+            throw new ApiException(409, "record_in_trash", "This original is in Trash. Restore it before continuing.", false, null);
+        }
+        return await UpdateNoteAsync(recordId, text, current.Version, null, null, ct).ConfigureAwait(false);
+    }
+
     public async Task<DeleteReceipt> DeleteNoteAsync(string recordId, int expectedVersion, CancellationToken ct = default)
     {
         var store = RequireStore();
@@ -263,10 +282,13 @@ public sealed partial class WorkspaceController
         }
 
         var payload = SerializePayload(new NoteDeletePayload(recordId, expectedVersion));
+        // A deletion cycle is its own operation: after a restore the same version can be deleted
+        // again, and that second deletion must reach the service instead of replaying the first.
+        var deleteId = Guid.NewGuid().ToString();
         var operation = new OutboxOperation(
-            Guid.NewGuid().ToString(),
+            deleteId,
             OutboxKind.NoteDelete,
-            "note.delete:" + recordId + ":" + expectedVersion.ToString(CultureInfo.InvariantCulture),
+            "note.delete:" + recordId + ":" + expectedVersion.ToString(CultureInfo.InvariantCulture) + ":" + deleteId,
             payload,
             recordId,
             expectedVersion,
@@ -305,10 +327,11 @@ public sealed partial class WorkspaceController
         var store = RequireStore();
         var now = _clock.UtcNow;
         var payload = SerializePayload(new NoteRestorePayload(recordId, expectedDeletedAt));
+        var restoreId = Guid.NewGuid().ToString();
         var operation = new OutboxOperation(
-            Guid.NewGuid().ToString(),
+            restoreId,
             OutboxKind.NoteRestore,
-            "note.restore:" + recordId + ":" + expectedDeletedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+            "note.restore:" + recordId + ":" + expectedDeletedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) + ":" + restoreId,
             payload,
             recordId,
             null,
@@ -333,10 +356,11 @@ public sealed partial class WorkspaceController
         var store = RequireStore();
         var now = _clock.UtcNow;
         var payload = SerializePayload(new TextRestorationPayload(recordId, fromVersion, expectedVersion));
+        var restorationId = Guid.NewGuid().ToString();
         var operation = new OutboxOperation(
-            Guid.NewGuid().ToString(),
+            restorationId,
             OutboxKind.NoteTextRestoration,
-            "note.text-restoration:" + recordId + ":" + fromVersion.ToString(CultureInfo.InvariantCulture) + ":" + expectedVersion.ToString(CultureInfo.InvariantCulture),
+            "note.text-restoration:" + recordId + ":" + fromVersion.ToString(CultureInfo.InvariantCulture) + ":" + expectedVersion.ToString(CultureInfo.InvariantCulture) + ":" + restorationId,
             payload,
             recordId,
             expectedVersion,

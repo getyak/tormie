@@ -183,6 +183,10 @@ public sealed partial class NotesPage : Page, IWorkspacePage
 
     private void OnUndoClick(object sender, RoutedEventArgs e) => _viewModel.UndoDeleteCommand.Execute(null);
 
+    private void OnKeepMineClick(object sender, RoutedEventArgs e) => _viewModel.KeepMineCommand.Execute(null);
+
+    private void OnConflictCloseClick(InfoBar sender, object args) => _viewModel.ConflictVisible = false;
+
     private void OnUndoCloseClick(InfoBar sender, object args) => _viewModel.UndoVisible = false;
 
     private void OnReferenceClick(object sender, RoutedEventArgs e) => _viewModel.ReferenceCommand.Execute(null);

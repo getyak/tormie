@@ -223,6 +223,23 @@
             </InfoBar.ActionButton>
           </InfoBar>
 
+          <InfoBar
+              x:Name="ConflictBar"
+              IsOpen="{Binding ConflictVisible}"
+              Severity="Warning"
+              Title="{Binding ConflictText}"
+              CloseButtonClick="OnConflictCloseClick"
+              AutomationProperties.AutomationId="Tormie.Notes.Conflict"
+              AutomationProperties.Name="This note changed elsewhere">
+            <InfoBar.ActionButton>
+              <Button
+                  Content="Save my text as the next version"
+                  Click="OnKeepMineClick"
+                  AutomationProperties.AutomationId="Tormie.Notes.ConflictKeepMine"
+                  AutomationProperties.Name="Save my text as the next version" />
+            </InfoBar.ActionButton>
+          </InfoBar>
+
           <TextBox
               x:Name="Editor"
               AcceptsReturn="True"

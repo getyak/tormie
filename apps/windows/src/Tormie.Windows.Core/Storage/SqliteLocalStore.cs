@@ -438,6 +438,12 @@ ON CONFLICT(stable_key) DO UPDATE SET updated_at=$updated";
             BindOperation(command, operation);
             await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             var stored = await FindByStableKeyCoreAsync(connection, operation.StableKey, token).ConfigureAwait(false);
+            // A key another operation already owns means this write was dropped. Returning the older
+            // row would let the surface claim work the journal will never deliver.
+            if (stored is not null && !string.Equals(stored.Id, operation.Id, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("The operation journal already holds another operation for key " + operation.StableKey + ".");
+            }
             return stored ?? operation;
         }, ct);
 

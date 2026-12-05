@@ -51,6 +51,8 @@ public sealed class NotesViewModel : ObservableObject
     private string _statusText = string.Empty;
     private string _undoText = string.Empty;
     private bool _undoVisible;
+    private string _conflictText = string.Empty;
+    private bool _conflictVisible;
     private bool _isComposing;
     private bool _isBusy;
     private string? _snapshotText;
@@ -71,6 +73,7 @@ public sealed class NotesViewModel : ObservableObject
         SaveCommand = new AsyncRelayCommand(SaveAsync);
         DeleteCommand = new AsyncRelayCommand(DeleteAsync);
         UndoDeleteCommand = new AsyncRelayCommand(UndoDeleteAsync);
+        KeepMineCommand = new AsyncRelayCommand(KeepMineAsync);
         ExportCommand = new AsyncRelayCommand(ExportAsync);
         ReferenceCommand = new AsyncRelayCommand(StageReferenceAsync);
         ToggleHistoryCommand = new AsyncRelayCommand(ToggleHistoryAsync);
@@ -105,6 +108,8 @@ public sealed class NotesViewModel : ObservableObject
     public AsyncRelayCommand DeleteCommand { get; }
 
     public AsyncRelayCommand UndoDeleteCommand { get; }
+
+    public AsyncRelayCommand KeepMineCommand { get; }
 
     public AsyncRelayCommand ExportCommand { get; }
 
@@ -169,6 +174,18 @@ public sealed class NotesViewModel : ObservableObject
     {
         get => _undoVisible;
         set => SetProperty(ref _undoVisible, value);
+    }
+
+    public string ConflictText
+    {
+        get => _conflictText;
+        private set => SetProperty(ref _conflictText, value);
+    }
+
+    public bool ConflictVisible
+    {
+        get => _conflictVisible;
+        set => SetProperty(ref _conflictVisible, value);
     }
 
     public bool IsBusy
@@ -570,7 +587,16 @@ public sealed class NotesViewModel : ObservableObject
             var result = await _controller.UpdateNoteAsync(note.Id, EditorText, note.Version, _stagedAssets.Count > 0 ? _stagedAssets.ToArray() : null, null);
             _stagedAssets.Clear();
             SetSaveStage(result.Stage);
-            StatusText = "Saved locally. The service has not acknowledged it yet.";
+            StatusText = SaveMessage(result);
+            if (IsVersionConflict(result))
+            {
+                // The author's text stays exactly where it is. Reloading the list would replace the
+                // open note with the other version and quietly drop what this person wrote.
+                ConflictText = "This note changed elsewhere. Your text is kept here and is not on the service yet.";
+                ConflictVisible = true;
+                await RefreshStageAsync();
+                return;
+            }
             await ReloadAsync();
             await RefreshStageAsync();
         }
@@ -595,8 +621,51 @@ public sealed class NotesViewModel : ObservableObject
             var result = await _controller.CommitNoteAsync(draft);
             _stagedAssets.Clear();
             SetSaveStage(result.Stage);
-            StatusText = "Saved locally. The service has not acknowledged it yet.";
+            StatusText = SaveMessage(result);
             _selectedRecordId = result.RecordId;
+            await ReloadAsync();
+            await RefreshStageAsync();
+        }
+        catch (Exception ex)
+        {
+            SetSaveStage(SaveStage.Failed);
+            StatusText = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private static string SaveMessage(CommitResult result) => result.Stage switch
+    {
+        SaveStage.Acknowledged => "Saved. The service acknowledged this version.",
+        SaveStage.Failed => "The service rejected this change, so it exists on this device only." +
+                            (string.IsNullOrWhiteSpace(result.Operation?.LastError) ? string.Empty : " " + result.Operation!.LastError),
+        _ => "Saved locally. The service has not acknowledged it yet."
+    };
+
+    private static bool IsVersionConflict(CommitResult result) =>
+        result.Stage == SaveStage.Failed &&
+        result.Operation?.LastError is { Length: > 0 } error &&
+        error.StartsWith("version_conflict", StringComparison.Ordinal);
+
+    /// <summary>Publishes the author's text on top of the version the service holds now.</summary>
+    private async Task KeepMineAsync()
+    {
+        var note = SelectedNote;
+        if (note is null)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            var result = await _controller.RebaseNoteAsync(note.Id, EditorText);
+            SetSaveStage(result.Stage);
+            StatusText = SaveMessage(result);
+            ConflictVisible = IsVersionConflict(result);
             await ReloadAsync();
             await RefreshStageAsync();
         }

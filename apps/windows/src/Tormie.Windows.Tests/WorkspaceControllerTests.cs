@@ -239,6 +239,66 @@ public sealed class WorkspaceControllerTests
     }
 
     [Fact]
+    public async Task A_second_deletion_of_the_same_version_reaches_the_service()
+    {
+        var (controller, api, _, directory) = ControllerFactory.Create();
+        await using (controller)
+        using (directory)
+        {
+            await controller.SignInAsync("http://127.0.0.1:4173", "a@example.test", "correct-password");
+            var now = DateTimeOffset.UtcNow;
+            api.Server["record-1"] = new NoteRecord("record-1", "user-a", "原文", "text", now, now, now, 1, Array.Empty<string>(), Array.Empty<RecordAsset>(), new RecordMeta(1, "web", null, null, null, null, null), null, 1);
+            await controller.LoadNotesAsync(new NoteListQuery(60, null, null));
+
+            var first = await controller.DeleteNoteAsync("record-1", 1);
+            await controller.RestoreNoteAsync("record-1", first.DeletedAt);
+            Assert.Null(api.Server["record-1"].DeletedAt);
+
+            var second = await controller.DeleteNoteAsync("record-1", 1);
+
+            Assert.NotNull(api.Server["record-1"].DeletedAt);
+            Assert.Equal(second.DeletedAt, api.Server["record-1"].DeletedAt);
+            var keys = api.IdempotencyKeys.Where(key => key.StartsWith("note.delete:", StringComparison.Ordinal)).ToList();
+            Assert.Equal(2, keys.Count);
+            Assert.NotEqual(keys[0], keys[1]);
+            var outbox = await controller.LoadOutboxAsync();
+            Assert.Equal(0, outbox.FailedTerminal);
+        }
+    }
+
+    [Fact]
+    public async Task A_rejected_update_keeps_the_text_and_the_author_can_publish_it_on_top()
+    {
+        var (controller, api, _, directory) = ControllerFactory.Create();
+        await using (controller)
+        using (directory)
+        {
+            await controller.SignInAsync("http://127.0.0.1:4173", "a@example.test", "correct-password");
+            var now = DateTimeOffset.UtcNow;
+            var created = new NoteRecord("record-1", "user-a", "v1", "text", now, now, now, 1, Array.Empty<string>(), Array.Empty<RecordAsset>(), new RecordMeta(1, "web", null, null, null, null, null), null, 1);
+            api.Server["record-1"] = created;
+            await controller.LoadNotesAsync(new NoteListQuery(60, null, null));
+
+            // Another client moved the original on while this one held version 1.
+            api.Server["record-1"] = created with { Text = "peer v2", Version = 2 };
+
+            var rejected = await controller.UpdateNoteAsync("record-1", "my wording", 1, null, null);
+            Assert.Equal(SaveStage.Failed, rejected.Stage);
+
+            var cached = await controller.OpenNoteAsync("record-1");
+            Assert.Equal(SaveStage.Failed, cached.Stage);
+            Assert.Equal("my wording", cached.Note.Text);
+            Assert.Equal("peer v2", api.Server["record-1"].Text);
+
+            var resolved = await controller.RebaseNoteAsync("record-1", "my wording");
+
+            Assert.Equal(SaveStage.Acknowledged, resolved.Stage);
+            Assert.Equal("my wording", api.Server["record-1"].Text);
+            Assert.Equal(3, api.Server["record-1"].Version);
+        }
+    }
+
+    [Fact]
     public async Task Invalid_credentials_do_not_open_a_workspace()
     {
         var (controller, _, _, directory) = ControllerFactory.Create();

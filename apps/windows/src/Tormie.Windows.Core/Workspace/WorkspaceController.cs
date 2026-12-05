@@ -363,7 +363,18 @@ public sealed partial class WorkspaceController : IWorkspaceController
         var generation = CurrentGeneration;
 
         var pending = await FindPendingOperationAsync(store, recordId, ct).ConfigureAwait(false);
-        var stage = pending is null ? SaveStage.Acknowledged : SaveStage.PendingSync;
+        var stage = SaveStage.Acknowledged;
+        if (pending is not null)
+        {
+            stage = SaveStage.PendingSync;
+        }
+        else
+        {
+            // No operation can deliver this note's local change any more, so the service never
+            // accepted it. Saying "acknowledged" here would hide a rejected edit.
+            var local = await store.GetLocalNoteAsync(recordId, ct).ConfigureAwait(false);
+            if (local is not null && !string.Equals(local.LocalState, "synced", StringComparison.Ordinal)) stage = SaveStage.Failed;
+        }
 
         try
         {

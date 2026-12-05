@@ -306,7 +306,25 @@ public sealed class Runner
             return null;
         }
 
-        return wantedIndex >= 0 && wantedIndex < windows.Count ? (AutomationElement)windows[wantedIndex] : null;
+        if (wantedIndex < 0 || wantedIndex >= windows.Count) return null;
+
+        // A process can own a top-level element that is not a window a person can act on. Prefer
+        // one that offers the window pattern, so a state change and a close have something to act on.
+        var ordered = new List<AutomationElement>();
+        foreach (AutomationElement window in windows) ordered.Add(window);
+        var withPattern = ordered.Where(window =>
+        {
+            try
+            {
+                return window.TryGetCurrentPattern(WindowPattern.Pattern, out _);
+            }
+            catch (ElementNotAvailableException)
+            {
+                return false;
+            }
+        }).ToList();
+        if (withPattern.Count > wantedIndex) return withPattern[wantedIndex];
+        return ordered[wantedIndex];
     }
 
     /// <summary>
@@ -434,9 +452,43 @@ public sealed class Runner
             }
         }
 
+        if (!closed)
+        {
+            // The attached element may not be the window that owns the application, so ask the
+            // process itself to close, and close any other window of the same process first.
+            try
+            {
+                var condition = new PropertyCondition(AutomationElement.ProcessIdProperty, pid);
+                foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, condition))
+                {
+                    if (window.TryGetCurrentPattern(WindowPattern.Pattern, out var other))
+                    {
+                        ((WindowPattern)other).Close();
+                        closed = true;
+                    }
+                }
+            }
+            catch (ElementNotAvailableException)
+            {
+                // The windows went away while they were being inspected.
+            }
+        }
+
         if (!closed && _processes.TryGetValue(name, out var process))
         {
             process.CloseMainWindow();
+        }
+        else if (!closed)
+        {
+            try
+            {
+                using var owned = Process.GetProcessById(pid);
+                owned.CloseMainWindow();
+            }
+            catch (ArgumentException)
+            {
+                // The process already exited.
+            }
         }
 
         var timeout = step.TryGetProperty("timeoutMs", out var timeoutElement) ? timeoutElement.GetInt32() : 20000;
@@ -710,7 +762,13 @@ public sealed class Runner
         {
             foreach (var header in headers.EnumerateObject()) request.Headers.TryAddWithoutValidation(header.Name, Interpolate(header.Value.GetString() ?? string.Empty));
         }
-        if (step.TryGetProperty("body", out var body)) request.Content = new StringContent(Interpolate(body.GetRawText()), Encoding.UTF8, "application/json");
+        // A body written as a JSON string is sent as written, so a scenario can interpolate a
+        // number the service compares strictly; an object body keeps its own JSON types.
+        if (step.TryGetProperty("body", out var body))
+        {
+            var payload = body.ValueKind == JsonValueKind.String ? body.GetString() ?? string.Empty : body.GetRawText();
+            request.Content = new StringContent(Interpolate(payload), Encoding.UTF8, "application/json");
+        }
         using var response = await _http.SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
         _variables["http.status"] = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);

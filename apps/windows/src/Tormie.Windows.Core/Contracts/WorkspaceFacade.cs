@@ -85,6 +85,11 @@ public interface IWorkspaceController : IAsyncDisposable
     Task SaveDraftAsync(Draft draft, CancellationToken ct = default);
     Task<CommitResult> CommitNoteAsync(Draft draft, CancellationToken ct = default);
     Task<CommitResult> UpdateNoteAsync(string recordId, string text, int expectedVersion, IReadOnlyList<StagedAsset>? newAssets, IReadOnlyList<string>? removeImageAssetIds, CancellationToken ct = default);
+    /// <summary>
+    /// Publishes the author's text on top of the version the service holds now, after an update was
+    /// rejected as a version conflict. Nothing is merged on its own: the author asked for this.
+    /// </summary>
+    Task<CommitResult> RebaseNoteAsync(string recordId, string text, CancellationToken ct = default);
     Task<DeleteReceipt> DeleteNoteAsync(string recordId, int expectedVersion, CancellationToken ct = default);
     Task<RestoreReceipt> RestoreNoteAsync(string recordId, DateTimeOffset expectedDeletedAt, CancellationToken ct = default);
     Task<NoteVersionsPage> LoadVersionsAsync(string recordId, int? beforeVersion = null, CancellationToken ct = default);

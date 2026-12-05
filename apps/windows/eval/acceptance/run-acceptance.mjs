@@ -51,6 +51,7 @@ import {
   phase17a,
   phase17b
 } from './scenarios-upgrade.mjs';
+import { CONFLICT_MINE, phase18 } from './scenarios-conflicts.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..', '..', '..', '..');
@@ -204,7 +205,7 @@ async function runAsync() {
   const installRoot = map['install-root'] || path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Tormie');
   const version = map.version || '0.1.0.0';
   const notes = Number(map.notes || 120);
-  const phases = (map.phases || '1,2,3,4,5a,5b,6,7,8a,8b,9,10,11,12,13,14a,14b,15,16a,16b,17a,17b').split(',').map(item => item.trim()).filter(Boolean);
+  const phases = (map.phases || '1,2,3,4,5a,5b,6,7,8a,8b,9,10,11,12,13,14a,14b,15,16a,16b,17a,17b,18').split(',').map(item => item.trim()).filter(Boolean);
   const appProject = map['app-project'] || path.join(repo, 'apps', 'windows', 'src', 'Tormie.Windows.App', 'Tormie.Windows.App.csproj');
   const runnerProject = path.join(repo, 'apps', 'windows', 'src', 'Tormie.Windows.EvalRunner', 'Tormie.Windows.EvalRunner.csproj');
   const runnerDll = path.join(repo, 'apps', 'windows', 'src', 'Tormie.Windows.EvalRunner', 'bin', 'Release', 'net8.0-windows', 'Tormie.Windows.EvalRunner.dll');
@@ -294,6 +295,7 @@ async function runAsync() {
     '9': phase9, '10': phase10, '11': phase11, '12': phase12, '13': phase13,
     '14a': phase14a, '14b': phase14b,
     '15': phase15, '16a': phase16a, '16b': phase16b, '17a': phase17a, '17b': phase17b,
+    '18': phase18,
   };
   const resetControls = () => run(process.execPath, [
     path.join(repo, 'apps', 'windows', 'eval', 'reset-controls.mjs'),
@@ -391,6 +393,7 @@ async function runAsync() {
     if (phases.includes('14a') && phases.includes('14b')) expectedTexts.push(REPEAT_A, REPEAT_B);
     if (phases.includes('15')) expectedTexts.push(CONVERGE_TEXTS[0], CONVERGE_TEXTS[9]);
     if (phases.includes('17a') && phases.includes('17b')) expectedTexts.push(UPGRADE_TEXT);
+    if (phases.includes('18')) expectedTexts.push(CONFLICT_MINE);
     const absentArgs = phases.includes('12') ? ['--expect-absent', DELETE_TEXT] : [];
     const observed = run(process.execPath, [
       path.join(repo, 'apps', 'windows', 'eval', 'web-observer.mjs'),

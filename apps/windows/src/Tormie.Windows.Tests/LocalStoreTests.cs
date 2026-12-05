@@ -45,7 +45,7 @@ public sealed class LocalStoreTests
     }
 
     [Fact]
-    public async Task Operation_journal_reuses_a_stable_key()
+    public async Task Operation_journal_reuses_a_key_only_for_the_same_operation()
     {
         var (store, directory) = Open();
         await using (store)
@@ -53,13 +53,17 @@ public sealed class LocalStoreTests
         {
             var now = DateTimeOffset.UtcNow;
             var first = new OutboxOperation("op-1", OutboxKind.NoteCreate, "note.create:abc", "{}", "abc", null, OutboxState.Pending, 0, null, null, Array.Empty<string>(), now, now);
-            var replay = first with { Id = "op-2" };
             await store.EnqueueAsync(first);
-            await store.EnqueueAsync(replay);
+            await store.EnqueueAsync(first);
 
             var stored = await store.FindByStableKeyAsync("note.create:abc");
             Assert.NotNull(stored);
             Assert.Equal("op-1", stored!.Id);
+            Assert.Single(await store.ListOperationsAsync());
+
+            // A second operation may not take a key the first one owns: silently returning the
+            // older row would let a caller believe its write is queued when nothing will deliver it.
+            await Assert.ThrowsAsync<InvalidOperationException>(() => store.EnqueueAsync(first with { Id = "op-2" }));
             Assert.Single(await store.ListOperationsAsync());
         }
     }
