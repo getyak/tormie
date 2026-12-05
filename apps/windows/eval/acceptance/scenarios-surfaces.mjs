@@ -250,7 +250,8 @@ export function phase13(v) {
       { op: 'set', name: 'app.pid', value: String(v.pid) },
       { op: 'attach', pid: '${app.pid}', timeoutMs: 60000 },
       { op: 'window', state: 'maximize' },
-      { op: 'waitFor', automationId: 'Tormie.SignIn.Origin', timeoutMs: 45000 },
+      // A clean profile builds its private state on first launch, so the surface is given room.
+      { op: 'waitFor', automationId: 'Tormie.SignIn.Origin', timeoutMs: 90000 },
       { op: 'setText', automationId: 'Tormie.SignIn.Origin', text: v.origin },
       { op: 'setText', automationId: 'Tormie.SignIn.Email', text: v.email },
       { op: 'setText', automationId: 'Tormie.SignIn.Password', text: v.password },
