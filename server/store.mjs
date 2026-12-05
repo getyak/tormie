@@ -346,7 +346,13 @@ export class Store {
     if (refreshLibrary) this.library?.onRecordEdited(user, record);
     this.event(user, 'record', id, record); return record;
   }
-  createRecord(user, input, key) { return this.receipt(user, 'records:create', key, input, () => this.insertRecord(user, input)); }
+  createRecord(user, input, key, { organizePanel = false } = {}) {
+    return this.receipt(user, 'records:create', key, input, () => {
+      const record = this.insertRecord(user, input);
+      if (organizePanel) this.panels?.enqueue(user, record);
+      return record;
+    });
+  }
   importRecords(user, records, batch) {
     if (!Array.isArray(records) || records.length > 100 || !records.length) fail(400, 'invalid_batch', 'Import 1 to 100 records per batch.');
     return this.receipt(user, 'records:import', batch, records, () => {

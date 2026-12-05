@@ -176,6 +176,7 @@ export class Library {
     }
     const receipt = this.store.receipt(user,'library:capture',key,input,() => {
       const record = this.store.insertRecord(user,input);
+      if (ownerView) this.store.panels?.enqueue(user, record);
       const organization = { status:this.settings(user).enabled ? 'queued' : 'not_requested' };
       if (organization.status === 'queued') this.queue(user,record);
       return { id:record.id, version:record.version, organization };

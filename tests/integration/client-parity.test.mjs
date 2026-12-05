@@ -83,7 +83,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   await step('shipping entrypoints sign in to the same synthetic UUID and expose common workspace navigation',async()=>{
     await web.goto(origin,{waitUntil:'domcontentloaded'});await web.locator('#authEmail').fill(accounts[0].user.email);await web.locator('#authPassword').fill('synthetic-password');await web.locator('#authSubmit').click();await web.locator('#captureForm').waitFor({state:'attached'});await web.locator('[data-card-nav="records"]').waitFor();
     await mac.goto(helperURL,{waitUntil:'domcontentloaded'});await mac.locator('#auth-email').fill(accounts[0].user.email);await mac.locator('#auth-password').fill('synthetic-password');await mac.locator('#sign-in-form button[type="submit"]').click();await mac.locator('#sidebar-more-toggle').waitFor();
-    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await visible(page)).includes(accounts[0].user.id));assert.deepEqual(await page.locator('.sidebar [id^=sidebar-nav-]:visible > span:first-of-type').allTextContents(),['Notes','Chat','Library','Tags']);await close(page);}
+    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await visible(page)).includes(accounts[0].user.id));assert.deepEqual(await page.locator('.sidebar [id^=sidebar-nav-]:visible > span:first-of-type').allTextContents(),['Notes','Chat','Library','Spaces','Tags']);await close(page);}
     const status=await mac.request.get(helperURL+'/api/account/status');assert.equal((await status.json()).account.userId,accounts[0].user.id);
   });
   const noteWriter = page => page.locator('[data-capture-ready][data-editor-ready=true]');
@@ -364,8 +364,30 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     await mac.getByRole('button',{name:'Account workspace',exact:true}).click();
     await mac.locator('[data-desktop-application]').waitFor();
   });
+  await step('a Bug Inbox Space created on Web is readable and editable through the Mac account bridge', async () => {
+    await web.locator('#sidebar-nav-spaces').click();
+    await web.getByText('New Space', { exact: true }).click();
+    await web.getByLabel('Space name').fill('Synthetic Bug Inbox');
+    await web.getByLabel('Template').selectOption('bugs');
+    await web.getByRole('button', { name: 'Create Space' }).click();
+    await web.getByRole('heading', { name: 'Synthetic Bug Inbox', exact: true }).waitFor();
+    await mac.locator('#sidebar-nav-spaces').click();
+    await mac.getByRole('heading', { name: 'Synthetic Bug Inbox', exact: true }).waitFor();
+    await mac.getByRole('button', { name: 'Report a bug' }).click();
+    await mac.getByLabel('Title', { exact: true }).fill('Synthetic report');
+    await mac.getByLabel('Original note').fill('A test note from the Mac account bridge.');
+    await mac.getByRole('button', { name: 'Save item' }).click();
+    await mac.getByRole('heading', { name: 'Synthetic report', exact: true }).waitFor();
+    await mac.getByRole('combobox', { name: 'Status for Synthetic report', exact: true }).selectOption('working');
+    await mac.getByRole('region', { name: 'In progress', exact: true }).getByRole('heading', { name: 'Synthetic report' }).waitFor();
+    await web.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await web.getByRole('region', { name: 'In progress', exact: true }).getByRole('heading', { name: 'Synthetic report' }).waitFor();
+    await web.locator('#sidebar-nav-records').click();
+    await mac.locator('#sidebar-nav-records').click();
+  });
   await step('switch to distinct synthetic UUID redacts previous common UI, sources and original records',async()=>{
     for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByRole('button',{name:'Sign out',exact:true}).click();if(page===web){await page.locator('#authEmail').fill(accounts[1].user.email);await page.locator('#authPassword').fill('synthetic-password');await page.locator('#authSubmit').click();await page.locator('#captureForm').waitFor({state:'attached'});await close(page);}else{await page.locator('#auth-email').fill(accounts[1].user.email);await page.locator('#auth-password').fill('synthetic-password');await page.locator('#sign-in-form button[type="submit"]').click();await page.locator('#sidebar-more-toggle').waitFor();}await commonPage(page,'conversation');await common(page).getByRole('textbox',{name:'Message',exact:true}).waitFor();assert.equal(await common(page).locator('[data-message-id]').count(),0);assert.doesNotMatch(await common(page).innerText(),/Synthetic shared chat|Mac v2|Original · version 1/);await commonPage(page,'settings');await common(page).getByText(accounts[1].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await common(page).innerText()).includes(accounts[1].user.id));assert.ok(!(await common(page).innerText()).includes(accounts[0].user.id));await close(page);assert.equal(await page.locator('[data-record="'+note.id+'"]').count(),0);assert.doesNotMatch(await visible(page),/Synthetic shared chat|Mac v2|Synthetic pending Mac note/);}
+    assert.deepEqual((await api('/panels',{account:accounts[1]})).panels,[]);
     assert.deepEqual((await api('/records',{account:accounts[1]})).records,[]);assert.deepEqual((await api('/messages',{account:accounts[1]})).messages,[]);
   });
   await step('no external provider/private-service requests or unhandled UI errors',async()=>{assert.deepEqual(network,[]);assert.deepEqual(errors,[]);assert.deepEqual(moduleFailures,[]);assert.equal(app.store.db.prepare('SELECT COUNT(*) AS total FROM runs').get().total,0);});

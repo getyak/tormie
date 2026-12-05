@@ -22,5 +22,7 @@
   "desktop-mentions.css",
   "desktop-library.mjs",
   "desktop-library.css",
+  "desktop-panels.mjs",
+  "desktop-panels.css",
   "library-status.mjs"
 ]
