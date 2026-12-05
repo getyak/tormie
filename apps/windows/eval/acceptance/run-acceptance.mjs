@@ -1,0 +1,275 @@
+#!/usr/bin/env node
+// W-S016 acceptance orchestrator for the installed Tormie Windows candidate.
+//
+// It starts the real account service through the evaluation fixture, publishes and installs the
+// candidate through the per-user channel, launches it from the installed Start menu entry, drives
+// the journey with UI Automation and reads the result back from an independent Web session.
+//
+// Everything it writes stays in the private run root: receipts, screenshots, the JSON Lines
+// ledger and the fixture data directory. Nothing here belongs in Git.
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { FIXTURE_NOTE_TEXT } from '../fixture-content.mjs';
+import { OFFLINE_TEXT, phase1, phase2, phase3 } from './scenarios.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repo = path.resolve(here, '..', '..', '..', '..');
+
+function parseArgs(argv) {
+  const map = {};
+  const flags = new Set();
+  for (let index = 0; index < argv.length; index++) {
+    const token = argv[index];
+    if (!token.startsWith('--')) continue;
+    const key = token.slice(2);
+    const next = argv[index + 1];
+    if (next === undefined || next.startsWith('--')) {
+      flags.add(key);
+      continue;
+    }
+    map[key] = next;
+    index++;
+  }
+  return { map, flags };
+}
+
+function run(command, args, options = {}) {
+  const result = spawnSync(command, args, { encoding: 'utf8', ...options });
+  return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '', error: result.error };
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+function dotnetEnv() {
+  const root = process.env.DOTNET_ROOT || path.join(process.env.USERPROFILE || '', '.dotnet');
+  return {
+    ...process.env,
+    DOTNET_ROOT: root,
+    PATH: root + path.delimiter + (process.env.PATH || ''),
+    DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  };
+}
+
+function startFixture(options) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [
+      path.join(repo, 'apps', 'windows', 'eval', 'start-fixture.mjs'),
+      '--port', String(options.port),
+      '--data-dir', options.dataDir,
+      '--seed', 'windows-eval-v1',
+      '--notes', String(options.notes),
+      '--control-port', String(options.controlPort),
+      '--second-realm-port', String(options.secondRealmPort)
+    ], { cwd: repo, stdio: ['ignore', 'pipe', 'pipe'] });
+
+    let buffer = '';
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('the fixture did not become ready within 180 s'));
+    }, 180000);
+
+    child.stdout.on('data', chunk => {
+      buffer += chunk.toString();
+      const line = buffer.split('\n').find(item => item.includes('"event":"ready"'));
+      if (line && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve({ child, ready: JSON.parse(line) });
+      }
+    });
+    child.stderr.on('data', chunk => process.stderr.write('[fixture] ' + chunk.toString()));
+    child.on('exit', code => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error('the fixture exited before it was ready: ' + code));
+    });
+  });
+}
+
+async function stopFixture(child, control, token) {
+  try {
+    await fetch(control + '/control/stop', { method: 'POST', headers: { 'X-Fixture-Token': token } });
+  } catch {
+    // The fixture may already be gone.
+  }
+  await new Promise(resolve => {
+    if (child.exitCode !== null) return resolve();
+    const timer = setTimeout(() => { child.kill(); resolve(); }, 15000);
+    child.on('exit', () => { clearTimeout(timer); resolve(); });
+  });
+}
+
+function launchFromStartMenu(shortcut, stateRoot) {
+  const script = [
+    "$env:TORMIE_WINDOWS_STATE_ROOT='" + stateRoot + "'",
+    "$process = Start-Process -FilePath '" + shortcut + "' -PassThru",
+    'Start-Sleep -Milliseconds 400',
+    'Write-Output $process.Id'
+  ].join('; ');
+  const result = run('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script]);
+  if (result.status !== 0) throw new Error('could not launch the Start menu entry: ' + result.stderr);
+  const pid = Number(result.stdout.trim().split(/\s+/).pop());
+  if (!Number.isInteger(pid) || pid <= 0) throw new Error('the Start menu entry did not report a process id: ' + result.stdout);
+  return pid;
+}
+
+function killIfRunning(pid) {
+  run('powershell', ['-NoProfile', '-Command', "Stop-Process -Id " + pid + ' -Force -ErrorAction SilentlyContinue']);
+}
+
+function main() {
+  return runAsync().catch(error => {
+    console.error('acceptance failed: ' + (error?.stack || error));
+    process.exitCode = 1;
+  });
+}
+
+async function runAsync() {
+  const { map, flags } = parseArgs(process.argv.slice(2));
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const runRoot = map['run-root'] || path.join(process.env.USERPROFILE || '', 'tormie-win-eval', 'runs', stamp);
+  const evidence = path.join(runRoot, 'evidence');
+  const dataDir = map['data-dir'] || path.join(runRoot, 'fixture');
+  const stateRoot = map['state-root'] || path.join(runRoot, 'state');
+  const installRoot = map['install-root'] || path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Tormie');
+  const version = map.version || '0.1.0.0';
+  const notes = Number(map.notes || 120);
+  const phases = (map.phases || '1,2,3').split(',').map(item => item.trim()).filter(Boolean);
+  const appProject = map['app-project'] || path.join(repo, 'apps', 'windows', 'src', 'Tormie.Windows.App', 'Tormie.Windows.App.csproj');
+  const runnerProject = path.join(repo, 'apps', 'windows', 'src', 'Tormie.Windows.EvalRunner', 'Tormie.Windows.EvalRunner.csproj');
+  const runnerDll = path.join(repo, 'apps', 'windows', 'src', 'Tormie.Windows.EvalRunner', 'bin', 'Release', 'net8.0-windows', 'Tormie.Windows.EvalRunner.dll');
+  const installScript = path.join(repo, 'apps', 'windows', 'packaging', 'Install-TormieWindows.ps1');
+  const payloadDir = path.join(installRoot, 'versions', version);
+
+  for (const directory of [runRoot, evidence, dataDir, stateRoot]) mkdirSync(directory, { recursive: true });
+
+  const log = { started_at: new Date().toISOString(), run_root: runRoot, steps: [] };
+  const record = (name, detail) => {
+    log.steps.push({ name, detail, at: new Date().toISOString() });
+    console.log('· ' + name + (detail ? ' — ' + detail : ''));
+  };
+
+  const port = Number(map.port || await freePort());
+  const controlPort = Number(map['control-port'] || await freePort());
+  const secondRealmPort = Number(map['second-realm-port'] || await freePort());
+
+  record('fixture', 'starting on ' + port + ' with ' + notes + ' filler notes');
+  const fixture = await startFixture({ dataDir, port, controlPort, secondRealmPort, notes });
+  const credentials = JSON.parse(readFileSync(path.join(dataDir, 'fixture-credentials.json'), 'utf8'));
+  const manifest = JSON.parse(readFileSync(path.join(dataDir, 'fixture-manifest.json'), 'utf8'));
+  const accountA = credentials.accounts.find(account => account.alias === 'A');
+  const accountB = credentials.accounts.find(account => account.alias === 'B');
+  const fixtureNote = manifest.fixture.records.find(item => item.role === 'fixture_note' && item.alias === 'A');
+  const canary = manifest.fixture.records.find(item => item.role === 'b_canary');
+  const replyText = manifest.fixture.expected.model_replies.notes_citation;
+  record('fixture', 'ready; account A owns ' + fixtureNote.id + ' at version ' + fixtureNote.version);
+
+  const env = dotnetEnv();
+
+  if (!flags.has('skip-publish')) {
+    record('publish', payloadDir);
+    const published = run('dotnet', ['publish', appProject, '-c', 'Release', '-r', 'win-x64', '-o', payloadDir], { cwd: repo, env, timeout: 1800000 });
+    writeFileSync(path.join(evidence, 'publish.log'), published.stdout + '\n' + published.stderr);
+    if (published.status !== 0) throw new Error('publish failed; see evidence/publish.log');
+  }
+
+  if (!flags.has('skip-install')) {
+    record('install', installRoot);
+    const installed = run('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', installScript, '-PayloadPath', payloadDir, '-InstallRoot', installRoot, '-Version', version]);
+    writeFileSync(path.join(evidence, 'install.log'), installed.stdout + '\n' + installed.stderr);
+    if (installed.status !== 0) throw new Error('install failed; see evidence/install.log');
+  }
+
+  const receipt = JSON.parse(readFileSync(path.join(installRoot, 'install-receipt.json'), 'utf8'));
+  record('installed', receipt.executable + ' sha256=' + receipt.executable_sha256);
+
+  if (!existsSync(runnerDll)) {
+    const built = run('dotnet', ['build', runnerProject, '-c', 'Release'], { cwd: repo, env, timeout: 900000 });
+    if (built.status !== 0) throw new Error('could not build the evaluation runner: ' + built.stderr);
+  }
+
+  const head = run('git', ['rev-parse', 'HEAD'], { cwd: repo }).stdout.trim();
+  const ledger = path.join(evidence, 'ledger.jsonl');
+  const runnerEnv = { ...env, TORMIE_EVAL_CONTROL: credentials.control.origin, TORMIE_EVAL_TOKEN: credentials.control.token };
+  const builders = { '1': phase1, '2': phase2, '3': phase3 };
+  const results = [];
+
+  for (const phase of phases) {
+    const build = builders[phase];
+    if (!build) throw new Error('unknown phase ' + phase);
+    const pid = launchFromStartMenu(receipt.shortcut, stateRoot);
+    record('phase ' + phase, 'launched from the Start menu entry as pid ' + pid);
+    const scenario = build({
+      pid,
+      origin: accountA.origin,
+      email: accountA.email,
+      password: accountA.password,
+      evidence,
+      recordId: fixtureNote.id,
+      v1Text: FIXTURE_NOTE_TEXT,
+      replyText
+    });
+    const scenarioPath = path.join(evidence, 'scenario-phase' + phase + '.json');
+    writeFileSync(scenarioPath, JSON.stringify({ name: scenario.name, steps: scenario.steps }, null, 2));
+
+    const executed = run('dotnet', [
+      runnerDll,
+      '--scenario', scenarioPath,
+      '--ledger', ledger,
+      '--run-id', path.basename(runRoot),
+      '--app-commit', head,
+      '--service-commit', head,
+      '--package-sha256', receipt.executable_sha256
+    ], { cwd: repo, env: runnerEnv, timeout: 1200000 });
+    writeFileSync(path.join(evidence, 'phase' + phase + '.log'), executed.stdout + '\n' + executed.stderr);
+    killIfRunning(pid);
+    results.push({ phase, name: scenario.name, exit: executed.status });
+    record('phase ' + phase, 'exit ' + executed.status);
+  }
+
+  if (!flags.has('skip-web')) {
+    record('web', 'independent read-back');
+    const observed = run(process.execPath, [
+      path.join(repo, 'apps', 'windows', 'eval', 'web-observer.mjs'),
+      '--origin', accountA.origin,
+      '--email', accountA.email,
+      '--password', accountA.password,
+      '--out', path.join(evidence, 'web-observer.json'),
+      '--query', OFFLINE_TEXT,
+      '--expect-text', OFFLINE_TEXT,
+      '--expect-reply', replyText,
+      '--expect-source', fixtureNote.id + ':1',
+      '--deny-record', canary.id
+    ], { cwd: repo, env, timeout: 600000 });
+    writeFileSync(path.join(evidence, 'web-observer.log'), observed.stdout + '\n' + observed.stderr);
+    results.push({ phase: 'web', exit: observed.status });
+    record('web', 'exit ' + observed.status);
+  }
+
+  log.finished_at = new Date().toISOString();
+  log.results = results;
+  log.install_receipt = receipt;
+  log.passed = results.every(item => item.exit === 0);
+  writeFileSync(path.join(evidence, 'acceptance-summary.json'), JSON.stringify(log, null, 2));
+  console.log('\nacceptance ' + (log.passed ? 'PASSED' : 'FAILED') + ' — evidence in ' + evidence);
+
+  await stopFixture(fixture.child, credentials.control.origin, credentials.control.token);
+  if (!log.passed) process.exitCode = 1;
+}
+
+main();

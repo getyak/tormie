@@ -145,6 +145,9 @@ public sealed class Runner
             case "close":
                 CloseApp(step, force: false);
                 break;
+            case "quit":
+                await QuitAsync(step);
+                break;
             case "kill":
                 CloseApp(step, force: true);
                 break;
@@ -163,6 +166,12 @@ public sealed class Runner
             case "readText":
                 _variables[Name(step)] = ReadText(step);
                 break;
+            case "readAll":
+                _variables[Name(step)] = ReadAll(step);
+                break;
+            case "count":
+                _variables[Name(step)] = Count(step).ToString(CultureInfo.InvariantCulture);
+                break;
             case "exists":
                 _variables[Name(step)] = Exists(step) ? "true" : "false";
                 break;
@@ -177,6 +186,9 @@ public sealed class Runner
                 break;
             case "focus":
                 Focus(step);
+                break;
+            case "window":
+                SetWindowState(step);
                 break;
             case "keys":
                 SendKeys(step);
@@ -269,6 +281,77 @@ public sealed class Runner
         _window = null;
     }
 
+    /// <summary>
+    /// Asks the application to quit the way a user does — by closing its window — and waits for
+    /// the process to go away. The application may have been started outside this runner, for
+    /// example from the installed Start menu entry, so the process id is read from the step.
+    /// </summary>
+    private async Task QuitAsync(JsonElement step)
+    {
+        var name = step.TryGetProperty("name", out var nameElement) ? nameElement.GetString()! : "app";
+        var pid = 0;
+        if (step.TryGetProperty("pid", out var pidElement))
+        {
+            pid = int.Parse(Interpolate(pidElement.GetString()!), CultureInfo.InvariantCulture);
+        }
+        else if (_processes.TryGetValue(name, out var tracked))
+        {
+            pid = tracked.Id;
+        }
+        else if (_variables.TryGetValue(name + ".pid", out var recorded))
+        {
+            pid = int.Parse(recorded, CultureInfo.InvariantCulture);
+        }
+
+        if (pid == 0) throw new InvalidOperationException("no process to quit");
+
+        var closed = false;
+        if (_window is not null && _window.TryGetCurrentPattern(WindowPattern.Pattern, out var pattern))
+        {
+            try
+            {
+                ((WindowPattern)pattern).Close();
+                closed = true;
+            }
+            catch (ElementNotAvailableException)
+            {
+                // The window went away on its own; fall through to the process check.
+            }
+        }
+
+        if (!closed && _processes.TryGetValue(name, out var process))
+        {
+            process.CloseMainWindow();
+        }
+
+        var timeout = step.TryGetProperty("timeoutMs", out var timeoutElement) ? timeoutElement.GetInt32() : 20000;
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeout);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (!IsRunning(pid))
+            {
+                _window = null;
+                return;
+            }
+            await Task.Delay(250);
+        }
+
+        throw new TimeoutException($"process {pid} did not exit within {timeout} ms");
+    }
+
+    private static bool IsRunning(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
     public void Shutdown()
     {
         foreach (var process in _processes.Values)
@@ -289,24 +372,38 @@ public sealed class Runner
 
     private AutomationElement Root() => _window ?? throw new InvalidOperationException("no attached window");
 
-    private AutomationElement? Find(string automationId, int timeoutMs = 15000)
+    private AutomationElementCollection? FindAll(string automationId, int timeoutMs)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         while (true)
         {
             var condition = new PropertyCondition(AutomationElement.AutomationIdProperty, automationId);
-            var element = Root().FindFirst(TreeScope.Descendants, condition);
-            if (element is not null) return element;
+            var elements = Root().FindAll(TreeScope.Descendants, condition);
+            if (elements.Count > 0) return elements;
             if (DateTime.UtcNow >= deadline) return null;
             Thread.Sleep(150);
         }
+    }
+
+    /// <summary>
+    /// Locates one element by automation id. A list surface exposes the same id on every row,
+    /// so a step may pick a row with "index" (zero based) or "last": true.
+    /// </summary>
+    private AutomationElement? Find(string automationId, int timeoutMs = 15000, int index = 0, bool last = false)
+    {
+        var elements = FindAll(automationId, timeoutMs);
+        if (elements is null) return null;
+        var position = last ? elements.Count - 1 : index;
+        return position >= 0 && position < elements.Count ? elements[position] : null;
     }
 
     private AutomationElement Require(JsonElement step)
     {
         var id = Interpolate(step.GetProperty("automationId").GetString()!);
         var timeout = step.TryGetProperty("timeoutMs", out var timeoutElement) ? timeoutElement.GetInt32() : 15000;
-        return Find(id, timeout) ?? throw new InvalidOperationException($"element '{id}' was not found");
+        var index = step.TryGetProperty("index", out var indexElement) ? indexElement.GetInt32() : 0;
+        var last = step.TryGetProperty("last", out var lastElement) && lastElement.GetBoolean();
+        return Find(id, timeout, index, last) ?? throw new InvalidOperationException($"element '{id}' was not found");
     }
 
     private void WaitFor(JsonElement step)
@@ -349,12 +446,33 @@ public sealed class Runner
         throw new InvalidOperationException("element does not accept a value");
     }
 
-    private string ReadText(JsonElement step)
+    private static string TextOf(AutomationElement element)
     {
-        var element = Require(step);
         if (element.TryGetCurrentPattern(ValuePattern.Pattern, out var value)) return ((ValuePattern)value).Current.Value ?? string.Empty;
         if (element.TryGetCurrentPattern(TextPattern.Pattern, out var text)) return ((TextPattern)text).DocumentRange.GetText(-1);
         return element.Current.Name ?? string.Empty;
+    }
+
+    private string ReadText(JsonElement step) => TextOf(Require(step));
+
+    /// <summary>Reads every matching element and joins the values with the step's separator.</summary>
+    private string ReadAll(JsonElement step)
+    {
+        var id = Interpolate(step.GetProperty("automationId").GetString()!);
+        var timeout = step.TryGetProperty("timeoutMs", out var timeoutElement) ? timeoutElement.GetInt32() : 15000;
+        var separator = step.TryGetProperty("separator", out var separatorElement) ? separatorElement.GetString() ?? "|" : "|";
+        var elements = FindAll(id, timeout);
+        if (elements is null) return string.Empty;
+        var values = new List<string>();
+        foreach (AutomationElement element in elements) values.Add(TextOf(element));
+        return string.Join(separator, values);
+    }
+
+    private int Count(JsonElement step)
+    {
+        var id = Interpolate(step.GetProperty("automationId").GetString()!);
+        var timeout = step.TryGetProperty("timeoutMs", out var timeoutElement) ? timeoutElement.GetInt32() : 15000;
+        return FindAll(id, timeout)?.Count ?? 0;
     }
 
     private bool Exists(JsonElement step)
@@ -404,6 +522,26 @@ public sealed class Runner
     private void Focus(JsonElement step)
     {
         Require(step).SetFocus();
+    }
+
+    /// <summary>Puts the attached top-level window into a visual state, so a run is not layout dependent.</summary>
+    private void SetWindowState(JsonElement step)
+    {
+        var state = step.TryGetProperty("state", out var stateElement) ? stateElement.GetString() : "maximize";
+        var window = Root();
+        if (!window.TryGetCurrentPattern(WindowPattern.Pattern, out var pattern))
+        {
+            throw new InvalidOperationException("the attached window has no window pattern");
+        }
+
+        var visualState = state switch
+        {
+            "maximize" => WindowVisualState.Maximized,
+            "minimize" => WindowVisualState.Minimized,
+            "normal" => WindowVisualState.Normal,
+            _ => throw new InvalidOperationException("unknown window state " + state)
+        };
+        ((WindowPattern)pattern).SetWindowVisualState(visualState);
     }
 
     private void SendKeys(JsonElement step)
