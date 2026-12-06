@@ -9,7 +9,7 @@
 // ledger and the fixture data directory. Nothing here belongs in Git.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,6 +52,7 @@ import {
   phase17b
 } from './scenarios-upgrade.mjs';
 import { CONFLICT_MINE, phase18 } from './scenarios-conflicts.mjs';
+import { phase19, phase20 } from './scenarios-paging.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..', '..', '..', '..');
@@ -205,7 +206,7 @@ async function runAsync() {
   const installRoot = map['install-root'] || path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Tormie');
   const version = map.version || '0.1.0.0';
   const notes = Number(map.notes || 120);
-  const phases = (map.phases || '1,2,3,4,5a,5b,6,7,8a,8b,9,10,11,12,13,14a,14b,15,16a,16b,17a,17b,18').split(',').map(item => item.trim()).filter(Boolean);
+  const phases = (map.phases || '1,2,3,4,5a,5b,6,7,8a,8b,9,10,11,12,13,14a,14b,15,16a,16b,17a,17b,18,19,20').split(',').map(item => item.trim()).filter(Boolean);
   const appProject = map['app-project'] || path.join(repo, 'apps', 'windows', 'src', 'Tormie.Windows.App', 'Tormie.Windows.App.csproj');
   const runnerProject = path.join(repo, 'apps', 'windows', 'src', 'Tormie.Windows.EvalRunner', 'Tormie.Windows.EvalRunner.csproj');
   const runnerDll = path.join(repo, 'apps', 'windows', 'src', 'Tormie.Windows.EvalRunner', 'bin', 'Release', 'net8.0-windows', 'Tormie.Windows.EvalRunner.dll');
@@ -257,7 +258,9 @@ async function runAsync() {
   let receipt = readJson(path.join(installRoot, 'install-receipt.json'));
   record('installed', receipt.executable + ' sha256=' + receipt.executable_sha256);
 
-  if (!existsSync(runnerDll)) {
+  // The runner is rebuilt every time: a stale binary would drive the installed candidate with
+  // an older observation surface than the source under review.
+  {
     const built = run('dotnet', ['build', runnerProject, '-c', 'Release'], { cwd: repo, env, timeout: 900000 });
     if (built.status !== 0) throw new Error('could not build the evaluation runner: ' + built.stderr);
   }
@@ -296,6 +299,7 @@ async function runAsync() {
     '14a': phase14a, '14b': phase14b,
     '15': phase15, '16a': phase16a, '16b': phase16b, '17a': phase17a, '17b': phase17b,
     '18': phase18,
+    '19': phase19, '20': phase20,
   };
   const resetControls = () => run(process.execPath, [
     path.join(repo, 'apps', 'windows', 'eval', 'reset-controls.mjs'),

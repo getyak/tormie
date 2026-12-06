@@ -206,8 +206,11 @@ node apps/windows/eval/acceptance/run-acceptance.mjs --run-root <private-run-roo
 
 The orchestrator publishes and installs the candidate, launches each phase from the installed Start
 menu entry, drives it through `Tormie.Windows.EvalRunner` and writes one JSON Lines ledger row per
-declared case. Phases: `1,2,3,4,5a,5b,6,7,8a,8b`; `--phases` selects a subset and `--skip-install`,
-`--skip-web` skip the corresponding steps.
+declared case. It hashes the installed executable, compares it with the install receipt and records
+the commit and whether the working tree was clean; `--require-clean` refuses a dirty tree. The
+default run is every phase — `1,2,3,4,5a,5b,6,7,8a,8b,9,10,11,12,13,14a,14b,15,16a,16b,17a,17b,18,19,20` —
+`--phases` selects a subset and `--skip-install`, `--skip-web` skip the corresponding steps. What
+each case is covered by is recorded in [COVERAGE.md](COVERAGE.md).
 
 Between phases the orchestrator runs `reset-controls.mjs`, which releases every held model call,
 every held request and any cut connection. A phase that stops on a failed assertion never reaches

@@ -104,11 +104,13 @@ node apps/windows/eval/acceptance/run-acceptance.mjs --run-root C:\Users\49595\t
 | --- | --- |
 | `--run-root` | private root for the fixture data, the app state, receipts, screenshots and the ledger |
 | `--notes` | synthetic filler note count (default 120) |
-| `--phases` | comma-separated phases to run (default `1,2,3,4,5a,5b,6,7,8a,8b`) |
+| `--phases` | comma-separated phases to run (default: every phase, see the table below) |
 | `--skip-publish`, `--skip-install`, `--skip-web` | reuse an existing payload, installation or skip the Web read-back |
+| `--require-clean` | refuse to run when the working tree has uncommitted changes, so the installed artifact comes from the recorded commit |
 
-The phases are declared in `eval/acceptance/scenarios.mjs`. Each phase is one launch of the
-installed candidate, and each writes ledger rows for the cases it exercises:
+The phases are declared in `eval/acceptance/scenarios.mjs`, `scenarios-surfaces.mjs`,
+`scenarios-upgrade.mjs`, `scenarios-conflicts.mjs` and `scenarios-paging.mjs`. Each phase is one launch of the installed
+candidate, and each writes ledger rows for the cases it exercises:
 
 | Phase | What it does | Cases |
 | --- | --- | --- |
@@ -120,6 +122,18 @@ installed candidate, and each writes ledger rows for the cases it exercises:
 | 6 | a second account on its own clean profile never sees the first account's originals | W-S001 |
 | 7 | a run is cancelled while the model is still answering; the late reply is discarded | W-S012 |
 | 8a/8b | the client is killed mid-run, and the finished reply is readable on the next launch | W-S011 |
+| 9 | Settings shows the real account, devices, capabilities and outbox, and a manual sync drains it | W-P049, W-P004, W-P054 |
+| 10 | a Spaces board takes a manual entry and records a status change with its revision | W-P047 |
+| 11 | the floating capture window saves an original while the workspace stays open | W-P006, W-N007, W-N008 |
+| 12 | delete to Trash, undo from the offer, then delete again for good | W-P018 |
+| 13 | another device revokes this session mid-run: the late reply never arrives and the workspace retires | W-S010, W-N031 |
+| 14a/14b | two interruptions in one session converge with each original present once | W-S019 |
+| 15 | ten captures converge in the background without a manual refresh | W-P016 |
+| 16a/16b | a run keeps going after its window is closed and is recovered on the next launch | W-S011 |
+| 17a/17b | an in-place upgrade keeps the account and its pending work | W-N036, W-S024 |
+| 18 | another client commits a newer version: both authors' text survives and the author decides what is published | W-P008 |
+| 19 | an appended page keeps the open note and its text, the mounted pages survive a return, and clearing a search restores the loaded feed | W-P022 |
+| 20 | a continuation that was in flight when the scope changed stays retired instead of appending | W-P022 |
 
 The Web read-back then proves from an independent browser session that the offline original, the
 deterministic reply and the cited source at its exact version are readable, and that another

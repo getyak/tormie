@@ -542,14 +542,116 @@ public sealed class Runner
     private AutomationElementCollection? FindAll(string automationId, int timeoutMs)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        var condition = new PropertyCondition(AutomationElement.AutomationIdProperty, automationId);
         while (true)
         {
-            var condition = new PropertyCondition(AutomationElement.AutomationIdProperty, automationId);
-            var elements = Root().FindAll(TreeScope.Descendants, condition);
-            if (elements.Count > 0) return elements;
+            var elements = Search(Root(), condition);
+            if (elements is { Count: > 0 }) return elements;
+
+            // An application may replace the window a step was attached to: a revoked session
+            // retires the workspace and opens its sign-in window instead. Observing must follow
+            // the surface a person now sees, so a window that no longer exists hands the search
+            // to the window that owns the wanted element.
+            if (!AttachedWindowIsLive())
+            {
+                var adopted = AdoptWindowContaining(automationId);
+                if (adopted is not null)
+                {
+                    elements = Search(adopted, condition);
+                    if (elements is { Count: > 0 }) return elements;
+                }
+            }
+
             if (DateTime.UtcNow >= deadline) return null;
             Thread.Sleep(150);
         }
+    }
+
+    private static AutomationElementCollection? Search(AutomationElement root, Condition condition)
+    {
+        try
+        {
+            return root.FindAll(TreeScope.Descendants, condition);
+        }
+        catch (ElementNotAvailableException)
+        {
+            // The window closed while it was being inspected.
+            return null;
+        }
+    }
+
+    /// <summary>Whether the attached window is still one of its process's top-level windows.</summary>
+    private bool AttachedWindowIsLive()
+    {
+        var root = _window;
+        if (root is null) return false;
+        try
+        {
+            var handle = root.Current.NativeWindowHandle;
+            var pid = root.Current.ProcessId;
+            var condition = new PropertyCondition(AutomationElement.ProcessIdProperty, pid);
+            foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, condition))
+            {
+                try
+                {
+                    if (window.Current.NativeWindowHandle == handle) return true;
+                }
+                catch (ElementNotAvailableException)
+                {
+                    // The window closed while it was being inspected.
+                }
+            }
+
+            return false;
+        }
+        catch (ElementNotAvailableException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Re-attaches to another window of the same process that contains the wanted id.</summary>
+    private AutomationElement? AdoptWindowContaining(string automationId)
+    {
+        var root = _window;
+        if (root is null) return null;
+        int pid;
+        try
+        {
+            pid = root.Current.ProcessId;
+        }
+        catch (ElementNotAvailableException)
+        {
+            // The process handle is gone with its window; fall back to the recorded process.
+            pid = _processes.Values.Select(process => process.Id).FirstOrDefault(id => IsRunning(id));
+        }
+
+        if (pid == 0) return null;
+        try
+        {
+            var condition = new PropertyCondition(AutomationElement.ProcessIdProperty, pid);
+            var idCondition = new PropertyCondition(AutomationElement.AutomationIdProperty, automationId);
+            foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, condition))
+            {
+                try
+                {
+                    if (window.FindFirst(TreeScope.Descendants, idCondition) is null) continue;
+                    _window = window;
+                    Console.WriteLine("  re-attached to the window that owns '" + automationId + "'");
+                    return window;
+                }
+                catch (ElementNotAvailableException)
+                {
+                    // The window closed while it was being inspected.
+                }
+            }
+        }
+        catch (ElementNotAvailableException)
+        {
+            // The process is going away.
+        }
+
+        return null;
     }
 
     /// <summary>

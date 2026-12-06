@@ -29,7 +29,7 @@ against a 250 ms line. Evidence, screenshots and ledgers stay in the private run
 | W-P005 | Start, save and reopen an exact text Note | automated | Phases 1 and 2 save and reopen the exact text; byte exactness is covered by the service contract tests. |
 | W-P006 | Draft and quick capture survive window changes | partial | Phase 11 saves from the floating capture window; draft survival across window changes is not asserted. |
 | W-P007 | Offline edit, share, relaunch and reconcile the same Note | partial | An offline edit survives a relaunch and reconciles; sharing is not implemented. |
-| W-P008 | Edit conflicts preserve both authors' work | not run | A competing edit from a second client is not driven. |
+| W-P008 | Edit conflicts preserve both authors' work | failing | Phase 18 drives a competing edit. The last run shows the synced version replacing the author's unsent text and no update being queued, so the author is never asked to decide; the defect is open. |
 | W-P009 | History, related Notes and text-only restoration | partial | Phase 3 lists versions and opens the older original; restore and related Notes are not driven. |
 | W-P010 | Photo originals stay exact through selection, removal and sync | not run | Attachment selection, removal and sync are not driven. |
 | W-P011 | Local audio capture and playback survive connectivity loss | not implemented | Voice capture is not started from this slice. |
@@ -43,7 +43,7 @@ against a 250 ms line. Evidence, screenshots and ledgers stay in the private run
 | W-P019 | Optional brief feedback follows original commit | not implemented | There is no feedback surface. |
 | W-P020 | Search is one Windows keyboard route | partial | Search is used through the keyboard route in several phases; the single-route claim is not asserted on its own. |
 | W-P021 | Filters intersect before paging and preserve Note actions | not run | Filter intersection before paging is not driven. |
-| W-P022 | Continuous reading survives refresh, stale pages and failure | partial | Paging exists and is used; stale pages and failures are not driven. |
+| W-P022 | Continuous reading survives refresh, stale pages and failure | partial | Phases 19 and 20 drive an appended page that keeps the open note, mounted pages that survive a return, the loaded feed restored after a search is cleared, and a late page that must stay retired. A failed page's retry and the 5,025-note scale are not driven. |
 | W-P023 | Fuzzy spelling variants return the same authorized matches | not run | Fuzzy spelling variants are not driven. |
 | W-P024 | Share Studio works with the network disconnected | not implemented | There is no Share Studio. |
 | W-P025 | Full Note reading stays composed at every width | not run | Reading composition is not driven at several widths. |

@@ -60,6 +60,13 @@ public sealed class NotesViewModel : ObservableObject
     private DateTimeOffset? _deletedAt;
     private string? _selectedRecordId;
     private CancellationTokenSource? _undoTimer;
+    private int _requestGeneration;
+    private bool _mounted;
+    private bool _filteredSinceSnapshot;
+    private List<NoteRecord>? _unfilteredFeed;
+    private string? _unfilteredCursor;
+    private bool _unfilteredHasMore;
+    private bool _unfilteredNewestFirst;
 
     public NotesViewModel(IWorkspaceController controller)
     {
@@ -321,40 +328,104 @@ public sealed class NotesViewModel : ObservableObject
         return flat.Length <= length ? flat : flat[..length] + "...";
     }
 
+    /// <summary>
+    /// Mounts the notes list. Pages that are already loaded are retained, so coming back to the
+    /// list neither repeats a completed fetch nor throws away appended pages, the open note or
+    /// the draft that has not been sent yet.
+    /// </summary>
     public async Task LoadAsync()
     {
+        if (_mounted)
+        {
+            return;
+        }
+
         await ReloadAsync();
     }
 
     public async Task ReloadAsync()
     {
+        var generation = ++_requestGeneration;
         IsBusy = true;
         try
         {
-            var query = new NoteListQuery(25, null, string.IsNullOrWhiteSpace(SearchText) ? null : SearchText.Trim(), _newestFirst ? "newest" : "oldest");
-            var view = await _controller.LoadNotesAsync(query);
-            _loaded.Clear();
-            _loaded.AddRange(view.Notes);
-            _cursor = view.NextCursor;
-            HasMore = !string.IsNullOrEmpty(view.NextCursor);
-            Notes.Clear();
-            foreach (var note in view.Notes)
+            var search = string.IsNullOrWhiteSpace(SearchText) ? null : SearchText.Trim();
+            if (search is null && _filteredSinceSnapshot && _unfilteredFeed is not null && _unfilteredNewestFirst == _newestFirst)
             {
-                Notes.Add(ToItem(note));
+                // Clearing the search brings back the pages the reader had already loaded.
+                _filteredSinceSnapshot = false;
+                ApplyFeed(_unfilteredFeed, _unfilteredCursor, _unfilteredHasMore, "Showing the pages you had already loaded.");
+                return;
             }
 
-            StatusText = view.FromCache
-                ? "Showing locally cached notes. The service could not be reached."
-                : view.Total + " notes on the service";
-            OnPropertyChanged(nameof(TotalText));
+            var query = new NoteListQuery(25, null, search, _newestFirst ? "newest" : "oldest");
+            var view = await _controller.LoadNotesAsync(query);
+            if (generation != _requestGeneration)
+            {
+                // A newer scope owns the list now, so this late page stays retired.
+                return;
+            }
+
+            ApplyFeed(
+                view.Notes,
+                view.NextCursor,
+                !string.IsNullOrEmpty(view.NextCursor),
+                view.FromCache
+                    ? "Showing locally cached notes. The service could not be reached."
+                    : view.Total + " notes on the service");
+
+            if (search is null)
+            {
+                _unfilteredFeed = new List<NoteRecord>(_loaded);
+                _unfilteredCursor = _cursor;
+                _unfilteredHasMore = HasMore;
+                _unfilteredNewestFirst = _newestFirst;
+                _filteredSinceSnapshot = false;
+            }
+            else
+            {
+                _filteredSinceSnapshot = true;
+            }
         }
         catch (Exception ex)
         {
-            StatusText = ex.Message;
+            if (generation == _requestGeneration)
+            {
+                StatusText = ex.Message;
+            }
         }
         finally
         {
-            IsBusy = false;
+            if (generation == _requestGeneration)
+            {
+                IsBusy = false;
+            }
+        }
+    }
+
+    private void ApplyFeed(IReadOnlyList<NoteRecord> notes, string? cursor, bool hasMore, string status)
+    {
+        _loaded.Clear();
+        _loaded.AddRange(notes);
+        _cursor = cursor;
+        HasMore = hasMore;
+        Notes.Clear();
+        foreach (var note in notes)
+        {
+            Notes.Add(ToItem(note));
+        }
+
+        _mounted = true;
+        StatusText = status;
+        OnPropertyChanged(nameof(TotalText));
+
+        // The open note keeps its place in the list. The highlight is restored without reopening
+        // the note, so an unsent draft is never replaced by the version the service holds.
+        var restored = _selectedRecordId is null ? null : Notes.FirstOrDefault(n => n.RecordId == _selectedRecordId);
+        if (!ReferenceEquals(_selectedItem, restored))
+        {
+            _selectedItem = restored;
+            OnPropertyChanged(nameof(SelectedItem));
         }
     }
 
@@ -377,13 +448,30 @@ public sealed class NotesViewModel : ObservableObject
             return;
         }
 
+        var generation = _requestGeneration;
+        var cursor = _cursor;
+        var search = string.IsNullOrWhiteSpace(SearchText) ? null : SearchText.Trim();
         IsBusy = true;
         try
         {
-            var query = new NoteListQuery(25, _cursor, string.IsNullOrWhiteSpace(SearchText) ? null : SearchText.Trim(), _newestFirst ? "newest" : "oldest");
+            var query = new NoteListQuery(25, cursor, search, _newestFirst ? "newest" : "oldest");
             var view = await _controller.LoadNotesAsync(query);
+            if (generation != _requestGeneration || !string.Equals(cursor, _cursor, StringComparison.Ordinal))
+            {
+                // A newer scope or a newer continuation owns the feed, so this late page stays retired.
+                return;
+            }
+
+            // The appended page extends the mounted pages: it never repeats a note the reader
+            // already has, so the loaded set stays free of holes and duplicates.
+            var seen = new HashSet<string>(_loaded.Select(n => n.Id), StringComparer.Ordinal);
             foreach (var note in view.Notes)
             {
+                if (!seen.Add(note.Id))
+                {
+                    continue;
+                }
+
                 Notes.Add(ToItem(note));
                 _loaded.Add(note);
             }
@@ -392,10 +480,18 @@ public sealed class NotesViewModel : ObservableObject
             HasMore = !string.IsNullOrEmpty(view.NextCursor);
             StatusText = view.Total + " notes on the service";
             OnPropertyChanged(nameof(TotalText));
+
+            if (search is null && _unfilteredFeed is not null && !_filteredSinceSnapshot)
+            {
+                _unfilteredFeed = new List<NoteRecord>(_loaded);
+                _unfilteredCursor = _cursor;
+                _unfilteredHasMore = HasMore;
+            }
         }
         catch (Exception ex)
         {
-            StatusText = ex.Message;
+            // The cursor is untouched, so the footer button is the retry for the page that failed.
+            StatusText = "The next page could not be loaded, so the list is unchanged. Press Load more to retry. " + ex.Message;
         }
         finally
         {
