@@ -66,6 +66,7 @@ jobs:
       - run: npm ci
       - run: npm ci --prefix apps/website
       - run: npm run test --prefix apps/website
+      - run: npm run build:chat
       - run: npm run build --prefix apps/website
   publish-windows:
     if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'windows-v')

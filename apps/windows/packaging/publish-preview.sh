@@ -20,24 +20,33 @@ if [[ -n "$channel_parent" ]]; then
   fi
 fi
 
-if gh release view "$tag" --repo "$repo" > /dev/null 2>&1; then
-  echo "Release $tag already exists; verifying its published checksum."
-else
+trusted_digest=$(cut -d ' ' -f1 "$artifacts/SHA256SUMS.txt")
+if [[ "$tag" == "${published_tag:-}" ]]; then
+  [[ "$(git show "$channel_parent:windows-x64.json" | jq -er .source)" == "$source_sha" ]]
+  trusted_digest=$(git show "$channel_parent:windows-x64.json" | jq -er .sha256)
+fi
+[[ "$trusted_digest" =~ ^[a-f0-9]{64}$ ]]
+
+if ! gh release view "$tag" --repo "$repo" > /dev/null 2>&1; then
   gh release create "$tag" --repo "$repo" --verify-tag --prerelease --latest=false \
     --title "Tormie for Windows ${tag#windows-v} Preview" \
     --notes "Per-user preview installer for Windows 11 x64. Includes the .NET runtime. This preview has no publisher signature. Source commit: $source_sha." \
     "$artifacts/Tormie-Windows-x64-Setup.exe" "$artifacts/SHA256SUMS.txt"
 fi
 
+gh release view "$tag" --repo "$repo" --json isDraft,isPrerelease |
+  jq -e '.isDraft == false and .isPrerelease == true' > /dev/null
+
 verified=$(mktemp -d)
 trap 'rm -rf "$verified"' EXIT
 gh release download "$tag" --repo "$repo" --pattern Tormie-Windows-x64-Setup.exe \
   --pattern SHA256SUMS.txt --dir "$verified"
-(cd "$verified" && sha256sum -c SHA256SUMS.txt)
-digest=$(cut -d ' ' -f1 "$verified/SHA256SUMS.txt")
+digest=$(sha256sum "$verified/Tormie-Windows-x64-Setup.exe" | cut -d ' ' -f1)
+[[ "$digest" == "$trusted_digest" ]]
+[[ "$(tr -d '\r' < "$verified/SHA256SUMS.txt")" == "$digest  Tormie-Windows-x64-Setup.exe" ]]
+curl -fsSLI --retry 3 --max-time 30 \
+  "https://github.com/$repo/releases/download/$tag/Tormie-Windows-x64-Setup.exe" > /dev/null
 if [[ "$tag" == "${published_tag:-}" ]]; then
-  committed_digest=$(git show "$channel_parent:windows-x64.json" | jq -er .sha256)
-  [[ "$digest" == "$committed_digest" ]]
   exit 0
 fi
 
