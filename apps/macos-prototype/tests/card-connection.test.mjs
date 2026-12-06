@@ -30,6 +30,13 @@ test('library scope requires both grants and arguments cannot widen it',async()=
  f.store.data.agents[0].capabilities.connections[0].scope='selected';
  await f.service.call({},f.input,f.store,{run:f.run,epoch:4});assert.equal(f.requests[1].body.scope.kind,'selected');
 });
+test('a research turn narrows the existing library grant to the selected note versions',async()=>{
+ const f=fixture(),refs=[{record_id:'searched-note',version:3}];
+ Object.assign(f.run,{direct:true,researchRefs:refs});
+ f.run.profile.capabilitySnapshot.connections[0].scope='library';
+ await f.service.call({},f.input,f.store,{run:f.run,epoch:4});
+ assert.deepEqual(f.requests[0].body.scope,{kind:'selected',refs});
+});
 test('expired or switched account never dispatches and revocation after request hides results',async()=>{
  const f=fixture();f.stop();await assert.rejects(f.service.call({},f.input,f.store,{run:f.run,epoch:4}),/changed|active/i);assert.equal(f.requests.length,0);
  const g=fixture();g.account.signedInRequest=async()=>{g.stop();return{result:{secret:'synthetic'}};};
