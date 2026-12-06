@@ -65,6 +65,7 @@ public sealed class NotesViewModel : ObservableObject
     private bool _mounted;
     private bool _applyingFeed;
     private bool _refreshingStage;
+    private bool _deliveryPending;
     private int _editorGeneration;
     private int? _baseVersion;
     private bool _hasDraft;
@@ -540,36 +541,25 @@ public sealed class NotesViewModel : ObservableObject
             }
 
             var draft = await _controller.GetDraftAsync(DraftContext(note?.Id), DraftKind.Note);
+            var detail = note is null ? null : await _controller.OpenNoteAsync(note.Id, preferLocal: true);
+            note = detail?.Note ?? note;
             SetSelectedNote(note);
             SnapshotText = null;
             SelectedVersion = null;
             _versionCursor = null;
             HistoryVisible = false;
-            ConflictVisible = false;
             _hasDraft = draft.BaseRecordId == note?.Id &&
                 (draft.BaseVersion.HasValue || draft.Text.Length > 0 || draft.Assets.Count > 0);
             _baseVersion = _hasDraft ? draft.BaseVersion ?? note?.Version : note?.Version;
             EditorText = _hasDraft ? draft.Text : note?.Text ?? string.Empty;
             TagsText = note is null ? string.Empty : string.Join(", ", note.Tags);
-            _stagedAssets.Clear();
-            Attachments.Clear();
-            foreach (var asset in note?.Assets ?? Array.Empty<RecordAsset>())
-            {
-                Attachments.Add(new AttachmentItem(asset.Id, asset.Filename, asset.MimeType, asset.SizeBytes, null));
-            }
-
-            if (_hasDraft)
-            {
-                _stagedAssets.AddRange(draft.Assets);
-                foreach (var asset in draft.Assets)
-                {
-                    Attachments.Add(new AttachmentItem(asset.LocalId, asset.FileName, asset.MimeType, asset.SizeBytes, asset.LocalPath));
-                }
-            }
+            SetEditorAttachments(note, _hasDraft ? draft.Assets : detail?.StagedAssets);
 
             RelatedNotes.Clear();
             Versions.Clear();
-            SetSaveStage(SaveStage.Editing);
+            _deliveryPending = detail?.Stage == SaveStage.PendingSync;
+            SetConflictVisible(detail?.HasVersionConflict == true);
+            SetSaveStage(_hasDraft && !ConflictVisible ? SaveStage.Editing : detail?.Stage ?? SaveStage.Editing);
         }
         catch (Exception ex)
         {
@@ -585,11 +575,7 @@ public sealed class NotesViewModel : ObservableObject
 
         if (generation == _editorGeneration)
         {
-            await RefreshStageAsync();
-            if (generation == _editorGeneration)
-            {
-                await LoadRelatedAsync();
-            }
+            await LoadRelatedAsync();
         }
     }
 
@@ -597,9 +583,28 @@ public sealed class NotesViewModel : ObservableObject
 
     private readonly List<StagedAsset> _stagedAssets = new();
 
+    private void SetEditorAttachments(NoteRecord? note, IReadOnlyList<StagedAsset>? staged)
+    {
+        _stagedAssets.Clear();
+        Attachments.Clear();
+        foreach (var asset in note?.Assets ?? Array.Empty<RecordAsset>())
+        {
+            Attachments.Add(new AttachmentItem(asset.Id, asset.Filename, asset.MimeType, asset.SizeBytes, null));
+        }
+
+        if (staged is not null)
+        {
+            _stagedAssets.AddRange(staged);
+            foreach (var asset in staged)
+            {
+                Attachments.Add(new AttachmentItem(asset.LocalId, asset.FileName, asset.MimeType, asset.SizeBytes, asset.LocalPath));
+            }
+        }
+    }
+
     private async Task RefreshStageAsync()
     {
-        if (_selectedRecordId is not { } id || _refreshingStage || _hasDraft)
+        if (_selectedRecordId is not { } id || _refreshingStage)
         {
             return;
         }
@@ -608,34 +613,33 @@ public sealed class NotesViewModel : ObservableObject
         var generation = _editorGeneration;
         try
         {
-            var detail = await _controller.OpenNoteAsync(id);
-            if (generation == _editorGeneration && id == _selectedRecordId && !_hasDraft)
+            var detail = await _controller.OpenNoteAsync(id, preferLocal: true);
+            if (generation != _editorGeneration || id != _selectedRecordId || !EditorReady)
+            {
+                return;
+            }
+
+            _deliveryPending = detail.Stage == SaveStage.PendingSync;
+            SetConflictVisible(detail.HasVersionConflict);
+            if (!_hasDraft && !IsComposing)
             {
                 SetSelectedNote(detail.Note);
                 EditorText = detail.Note.Text;
                 TagsText = string.Join(", ", detail.Note.Tags);
-                Attachments.Clear();
-                foreach (var asset in detail.Note.Assets)
-                {
-                    Attachments.Add(new AttachmentItem(asset.Id, asset.Filename, asset.MimeType, asset.SizeBytes, null));
-                }
-
-                _stagedAssets.Clear();
-                if (detail.StagedAssets is { } staged)
-                {
-                    _stagedAssets.AddRange(staged);
-                    foreach (var asset in staged)
-                    {
-                        Attachments.Add(new AttachmentItem(asset.LocalId, asset.FileName, asset.MimeType, asset.SizeBytes, asset.LocalPath));
-                    }
-                }
-
+                SetEditorAttachments(detail.Note, detail.StagedAssets);
                 SetSaveStage(detail.Stage);
-                if (detail.HasVersionConflict)
-                {
-                    ConflictText = "This note changed elsewhere. Your text is kept here and is not on the service yet.";
-                    ConflictVisible = true;
-                }
+            }
+            else if (detail.Stage == SaveStage.Acknowledged && detail.Note.Text == _selected?.Text)
+            {
+                // Advance past this device's acknowledged save, keeping the subsequent draft.
+                var accepted = detail.Note.Assets.Select(asset => (asset.Sha256, asset.Filename)).ToHashSet();
+                var staged = _stagedAssets.Where(asset => !accepted.Contains((asset.Sha256, asset.FileName))).ToArray();
+                SetSelectedNote(detail.Note);
+                SetEditorAttachments(detail.Note, staged);
+            }
+            else if (detail.HasVersionConflict)
+            {
+                SetSaveStage(SaveStage.Failed);
             }
         }
         catch (Exception ex)
@@ -649,6 +653,16 @@ public sealed class NotesViewModel : ObservableObject
         {
             _refreshingStage = false;
         }
+    }
+
+    private void SetConflictVisible(bool conflict)
+    {
+        if (conflict)
+        {
+            ConflictText = "This note changed elsewhere. Your text is kept here and is not on the service yet.";
+        }
+
+        ConflictVisible = conflict;
     }
 
     private void SetSaveStage(SaveStage stage)
@@ -721,6 +735,17 @@ public sealed class NotesViewModel : ObservableObject
             return;
         }
 
+        if (_deliveryPending)
+        {
+            await RefreshStageAsync();
+            if (_deliveryPending)
+            {
+                StatusText = "The previous save is still syncing. Your current draft is kept here.";
+                await SaveDraftAsync();
+                return;
+            }
+        }
+
         if (!_hasDraft && _selectedRecordId is not null)
         {
             return;
@@ -748,8 +773,7 @@ public sealed class NotesViewModel : ObservableObject
             {
                 // The author's text stays exactly where it is. Reloading the list would replace the
                 // open note with the other version and quietly drop what this person wrote.
-                ConflictText = "This note changed elsewhere. Your text is kept here and is not on the service yet.";
-                ConflictVisible = true;
+                SetConflictVisible(true);
                 await SaveDraftAsync();
                 return;
             }
@@ -775,13 +799,16 @@ public sealed class NotesViewModel : ObservableObject
         {
             var draft = new Draft(NewNoteContext, DraftKind.Note, EditorText, _stagedAssets.ToArray(), null, null, DateTimeOffset.UtcNow, Array.Empty<MessageSource>());
             var result = await _controller.CommitNoteAsync(draft);
-            _stagedAssets.Clear();
             _hasDraft = false;
+            _deliveryPending = result.Stage == SaveStage.PendingSync;
             SetSaveStage(result.Stage);
             if (result.RecordId is { } id)
             {
-                var detail = await _controller.OpenNoteAsync(id);
+                var detail = await _controller.OpenNoteAsync(id, preferLocal: true);
                 SetSelectedNote(detail.Note);
+                _deliveryPending = detail.Stage == SaveStage.PendingSync;
+                SetSaveStage(detail.Stage);
+                SetEditorAttachments(detail.Note, detail.StagedAssets);
             }
 
             await ReloadAsync();
@@ -813,7 +840,12 @@ public sealed class NotesViewModel : ObservableObject
         }
 
         _hasDraft = false;
-        _stagedAssets.Clear();
+        _deliveryPending = result.Stage == SaveStage.PendingSync;
+        if (!_deliveryPending)
+        {
+            _stagedAssets.Clear();
+        }
+
         SetSelectedNote(note with { Text = EditorText, Version = version });
         await _controller.SaveDraftAsync(new Draft(DraftContext(note.Id), DraftKind.Note, string.Empty,
             Array.Empty<StagedAsset>(), null, null, DateTimeOffset.UtcNow, Array.Empty<MessageSource>()));
@@ -966,7 +998,7 @@ public sealed class NotesViewModel : ObservableObject
         var generation = _editorGeneration;
         var version = _snapshotVersion ?? note.Version;
         var text = SnapshotText;
-        if (text is null && SaveStage is SaveStage.PendingSync or SaveStage.Failed)
+        if (text is null && (_deliveryPending || SaveStage == SaveStage.Failed))
         {
             StatusText = "Sync this edit or open a saved version from version history before referencing it.";
             return;
@@ -1202,7 +1234,7 @@ public sealed class NotesViewModel : ObservableObject
 
     private void OnStateChanged(object? sender, WorkspaceState state) => _dispatcher.TryEnqueue(async () =>
     {
-        if (SaveStage == SaveStage.PendingSync && CanChangeNote)
+        if (_deliveryPending && CanChangeNote)
         {
             await RefreshStageAsync();
         }

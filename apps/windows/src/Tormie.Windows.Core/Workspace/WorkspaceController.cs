@@ -356,38 +356,39 @@ public sealed partial class WorkspaceController : IWorkspaceController
         }
     }
 
-    public async Task<NoteDetailView> OpenNoteAsync(string recordId, CancellationToken ct = default)
+    public async Task<NoteDetailView> OpenNoteAsync(string recordId, CancellationToken ct = default, bool preferLocal = false)
     {
         var store = RequireStore();
         var api = RequireApi();
         var generation = CurrentGeneration;
 
-        NoteRecord visible;
-        IReadOnlyList<int> versions;
-        try
+        var visible = preferLocal ? await store.GetNoteAsync(recordId, ct).ConfigureAwait(false) : null;
+        IReadOnlyList<int> versions = Array.Empty<int>();
+        if (visible is null)
         {
-            var (record, history) = await api.GetNoteAsync(recordId, ct).ConfigureAwait(false);
-            if (!IsCurrent(generation))
+            try
             {
-                return new NoteDetailView(EmptyRecord(recordId), Array.Empty<int>(), SaveStage.Editing, null, null);
-            }
+                var (record, history) = await api.GetNoteAsync(recordId, ct).ConfigureAwait(false);
+                if (!IsCurrent(generation))
+                {
+                    return new NoteDetailView(EmptyRecord(recordId), Array.Empty<int>(), SaveStage.Editing, null, null);
+                }
 
-            await store.UpsertNotesAsync(new[] { record }, ct).ConfigureAwait(false);
-            visible = await store.GetNoteAsync(recordId, ct).ConfigureAwait(false) ?? record;
-            versions = history;
-        }
-        catch (ApiException error) when (error.Status == 0 || error.Retryable || error.Status == 404)
-        {
-            if (error.Status != 404)
+                await store.UpsertNotesAsync(new[] { record }, ct).ConfigureAwait(false);
+                visible = await store.GetNoteAsync(recordId, ct).ConfigureAwait(false) ?? record;
+                versions = history;
+            }
+            catch (ApiException error) when (error.Status == 0 || error.Retryable || error.Status == 404)
             {
-                _connection = ConnectionState.Offline;
-                _lastError = error.Message;
-            }
+                if (error.Status != 404)
+                {
+                    _connection = ConnectionState.Offline;
+                    _lastError = error.Message;
+                }
 
-            var cached = await store.GetNoteAsync(recordId, ct).ConfigureAwait(false);
-            if (cached is null) throw;
-            visible = cached;
-            versions = Array.Empty<int>();
+                visible = await store.GetNoteAsync(recordId, ct).ConfigureAwait(false);
+                if (visible is null) throw;
+            }
         }
 
         var local = await store.GetLocalNoteAsync(recordId, ct).ConfigureAwait(false);
@@ -399,15 +400,18 @@ public sealed partial class WorkspaceController : IWorkspaceController
             : null;
         var conflict = operation is { Kind: OutboxKind.NoteUpdate, State: OutboxState.FailedTerminal }
             && operation.LastError?.StartsWith("version_conflict:", StringComparison.Ordinal) == true;
-        IReadOnlyList<StagedAsset>? staged = null;
-        if (operation?.Kind == OutboxKind.NoteUpdate)
+        var ids = operation?.Kind switch
         {
-            var ids = DeserializePayload<NoteUpdatePayload>(operation.PayloadJson).StagedAssetIds.ToHashSet(StringComparer.Ordinal);
-            if (ids.Count > 0)
-            {
-                staged = (await store.ListStagedAssetsAsync(ct).ConfigureAwait(false))
-                    .Where(asset => ids.Contains(asset.LocalId)).ToArray();
-            }
+            OutboxKind.NoteUpdate => DeserializePayload<NoteUpdatePayload>(operation.PayloadJson).StagedAssetIds,
+            OutboxKind.NoteCreate => DeserializePayload<NoteCreatePayload>(operation.PayloadJson).StagedAssetIds,
+            _ => Array.Empty<string>(),
+        };
+        IReadOnlyList<StagedAsset>? staged = null;
+        if (ids.Count > 0)
+        {
+            var pendingAssetIds = ids.ToHashSet(StringComparer.Ordinal);
+            staged = (await store.ListStagedAssetsAsync(ct).ConfigureAwait(false))
+                .Where(asset => pendingAssetIds.Contains(asset.LocalId)).ToArray();
         }
 
         return new NoteDetailView(visible, versions, stage, pending?.Id, null, conflict, staged);

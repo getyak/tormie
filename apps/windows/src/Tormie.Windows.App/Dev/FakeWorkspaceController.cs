@@ -271,7 +271,7 @@ public sealed class FakeWorkspaceController : IWorkspaceController
         return new NoteListView(page, next, ordered.Count, FromCache: Offline, NotesRevision: "rev-" + ordered.Count, ScopeDescription: query.Query);
     }
 
-    public async Task<NoteDetailView> OpenNoteAsync(string recordId, CancellationToken ct = default)
+    public async Task<NoteDetailView> OpenNoteAsync(string recordId, CancellationToken ct = default, bool preferLocal = false)
     {
         await DelayAsync(ct);
         var note = _notes.FirstOrDefault(n => n.Id == recordId);
