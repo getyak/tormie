@@ -40,7 +40,9 @@ public sealed record NoteDetailView(
     IReadOnlyList<int> Versions,
     SaveStage Stage,
     string? PendingOperationId,
-    string? LocalId);
+    string? LocalId,
+    bool HasVersionConflict = false,
+    IReadOnlyList<StagedAsset>? StagedAssets = null);
 
 public sealed record CommitResult(
     string LocalId,

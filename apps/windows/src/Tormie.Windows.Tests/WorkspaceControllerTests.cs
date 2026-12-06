@@ -88,17 +88,22 @@ public sealed class WorkspaceControllerTests
             var created = new NoteRecord("record-1", "user-a", "v1", "text", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 1, Array.Empty<string>(), Array.Empty<RecordAsset>(), new RecordMeta(1, "web", null, null, null, null, null), null, 1);
             api.Server["record-1"] = created;
 
-            // The peer commits first.
-            api.Server["record-1"] = created with { Text = "peer v2", Version = 2 };
-
+            api.Reachable = false;
             var result = await controller.UpdateNoteAsync("record-1", "my v2 wording", expectedVersion: 1, null, null);
+            Assert.Equal(SaveStage.PendingSync, result.Stage);
 
-            Assert.Equal(SaveStage.Failed, result.Stage);
+            // A peer commits before the offline update reaches the service.
+            api.Server["record-1"] = created with { Text = "peer v2", Version = 2 };
+            api.Reachable = true;
+            await controller.SyncNowAsync();
             var outbox = await controller.LoadOutboxAsync();
             Assert.Equal(1, outbox.FailedTerminal);
 
             var cached = await controller.OpenNoteAsync("record-1");
+            Assert.Equal(SaveStage.Failed, cached.Stage);
+            Assert.True(cached.HasVersionConflict);
             Assert.Equal("my v2 wording", cached.Note.Text);
+            Assert.Equal(1, cached.Note.Version);
             Assert.Equal("peer v2", api.Server["record-1"].Text);
         }
     }

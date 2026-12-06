@@ -138,22 +138,29 @@
                 <ItemsControl ItemsSource="{Binding Sources}" AutomationProperties.AutomationId="Tormie.Chat.MessageSources">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                      <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
-                        <Border CornerRadius="4" Background="{ThemeResource TormieSourceHighlightBrush}" Padding="8,2">
+                      <Grid ColumnSpacing="8" Margin="0,2,0,0" HorizontalAlignment="Left">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*" />
+                          <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border CornerRadius="4" Background="{ThemeResource TormieSourceHighlightBrush}" Padding="8,4" VerticalAlignment="Center">
                           <TextBlock
                               Text="{Binding Label}"
+                              TextTrimming="CharacterEllipsis"
+                              ToolTipService.ToolTip="{Binding Label}"
                               FontSize="12"
                               Foreground="{ThemeResource TormieTextBrush}"
                               AutomationProperties.AutomationId="Tormie.Chat.SourceLabel" />
                         </Border>
                         <Button
+                            Grid.Column="1"
                             Content="Open source"
                             Style="{StaticResource TormieQuietButton}"
                             Tag="{Binding}"
                             Click="OnOpenSourceClick"
                             AutomationProperties.AutomationId="Tormie.Chat.OpenSource"
                             AutomationProperties.Name="Open the cited source at its exact version" />
-                      </StackPanel>
+                      </Grid>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
@@ -182,9 +189,15 @@
                       Margin="0,0,6,0"
                       HorizontalAlignment="Left"
                       AutomationProperties.AutomationId="Tormie.Chat.ReferenceChip">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Grid ColumnSpacing="8">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
                       <TextBlock
                           FontSize="12"
+                          TextTrimming="CharacterEllipsis"
+                          VerticalAlignment="Center"
                           Foreground="{ThemeResource TormieTextBrush}"
                           AutomationProperties.AutomationId="Tormie.Chat.ReferenceChipText">
                         <Run Text="{Binding RecordId}" />
@@ -194,13 +207,14 @@
                         <Run Text="{Binding Quote}" />
                       </TextBlock>
                       <Button
+                          Grid.Column="1"
                           Content="Remove"
                           Style="{StaticResource TormieQuietButton}"
                           Tag="{Binding}"
                           Click="OnRemoveReferenceClick"
                           AutomationProperties.AutomationId="Tormie.Chat.ReferenceRemove"
                           AutomationProperties.Name="Remove this unsent reference" />
-                    </StackPanel>
+                    </Grid>
                   </Border>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>

@@ -41,7 +41,6 @@ public sealed partial class NotesPage : Page, IWorkspacePage
         _viewModel.KeepMineCommand.CanExecuteChanged += (_, _) => UpdateEditorAvailability();
         _viewModel.RestoreVersionCommand.CanExecuteChanged += (_, _) => UpdateEditorAvailability();
         _viewModel.DeleteCommand.CanExecuteChanged += (_, _) => UpdateEditorAvailability();
-        _viewModel.ExportRequested = PickExportPath;
         _viewModel.RestoreReviewRequested = ReviewRestoreAsync;
 
         SearchBox.Text = _viewModel.SearchText;
@@ -81,6 +80,11 @@ public sealed partial class NotesPage : Page, IWorkspacePage
 
     public void Dismiss()
     {
+        if (_viewModel.IsComposing)
+        {
+            return;
+        }
+
         if (SnapshotBorder.Visibility == Visibility.Visible)
         {
             SnapshotBorder.Visibility = Visibility.Collapsed;
@@ -147,6 +151,15 @@ public sealed partial class NotesPage : Page, IWorkspacePage
     }
 
     private void OnBackClick(object sender, RoutedEventArgs e) => ShowList();
+
+    private void OnNoteItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (_narrow && e.ClickedItem is NoteListItem row && row.RecordId == _viewModel.SelectedNote?.Id)
+        {
+            _showingDetail = true;
+            ApplyLayout();
+        }
+    }
 
     private void OnNewNoteClick(object sender, RoutedEventArgs e) => CreateNew();
 
@@ -292,6 +305,7 @@ public sealed partial class NotesPage : Page, IWorkspacePage
 
     private async void OnAttachClick(object sender, RoutedEventArgs e)
     {
+        var generation = _viewModel.EditorGeneration;
         var picker = new FileOpenPicker();
         picker.FileTypeFilter.Add("*");
         InitializeWithWindow.Initialize(picker, _ownerHandle);
@@ -305,7 +319,14 @@ public sealed partial class NotesPage : Page, IWorkspacePage
         try
         {
             var staged = await _controller.StageAssetAsync(file.Path, file.Name, file.ContentType);
-            await _viewModel.AddAttachmentAsync(staged);
+            if (_viewModel.EditorGeneration == generation && _viewModel.CanChangeNote && IsLoaded)
+            {
+                await _viewModel.AddAttachmentAsync(staged);
+            }
+            else
+            {
+                _viewModel.StatusText = "The editor changed. Reopen the note to attach this file.";
+            }
         }
         catch (Exception ex)
         {
@@ -332,11 +353,8 @@ public sealed partial class NotesPage : Page, IWorkspacePage
             return;
         }
 
-        _viewModel.ExportRequested = _ => file.Path;
-        _viewModel.ExportCommand.Execute(null);
+        await _viewModel.ExportAsync(note.Id, file.Path);
     }
-
-    private string? PickExportPath(NoteRecord note) => null;
 
     private async Task<bool> ReviewRestoreAsync(int version, string text)
     {

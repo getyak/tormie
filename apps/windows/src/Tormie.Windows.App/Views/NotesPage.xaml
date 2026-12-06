@@ -67,6 +67,8 @@
           ItemsSource="{Binding Notes}"
           SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
           SelectionMode="Single"
+          IsItemClickEnabled="True"
+          ItemClick="OnNoteItemClick"
           ItemContainerStyle="{StaticResource TormieListItem}"
           AutomationProperties.AutomationId="Tormie.Notes.List"
           AutomationProperties.Name="Notes list">
@@ -199,7 +201,7 @@
       </Grid>
 
       <ScrollViewer Grid.Row="1" Padding="24,0,24,24" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
-        <StackPanel x:Name="EditorContent" Spacing="16" MaxWidth="772">
+        <StackPanel Spacing="16" MaxWidth="772">
 
           <InfoBar
               x:Name="UndoBar"

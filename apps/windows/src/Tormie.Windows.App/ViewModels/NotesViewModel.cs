@@ -71,6 +71,7 @@ public sealed class NotesViewModel : ObservableObject
     private bool _editorOpening;
 
     public bool EditorReady => !_editorOpening;
+    public int EditorGeneration => _editorGeneration;
     public bool CanChangeNote => EditorReady && !SaveCommand.IsRunning && !KeepMineCommand.IsRunning &&
         !DeleteCommand.IsRunning && !RestoreVersionCommand.IsRunning;
     private bool _filteredSinceSnapshot;
@@ -92,7 +93,6 @@ public sealed class NotesViewModel : ObservableObject
         DeleteCommand = new AsyncRelayCommand(DeleteAsync, () => CanChangeNote);
         UndoDeleteCommand = new AsyncRelayCommand(UndoDeleteAsync);
         KeepMineCommand = new AsyncRelayCommand(KeepMineAsync, () => CanChangeNote);
-        ExportCommand = new AsyncRelayCommand(ExportAsync);
         ReferenceCommand = new AsyncRelayCommand(StageReferenceAsync);
         ToggleHistoryCommand = new AsyncRelayCommand(ToggleHistoryAsync);
         LoadMoreVersionsCommand = new AsyncRelayCommand(LoadMoreVersionsAsync);
@@ -128,8 +128,6 @@ public sealed class NotesViewModel : ObservableObject
     public AsyncRelayCommand UndoDeleteCommand { get; }
 
     public AsyncRelayCommand KeepMineCommand { get; }
-
-    public AsyncRelayCommand ExportCommand { get; }
 
     public AsyncRelayCommand ReferenceCommand { get; }
 
@@ -345,7 +343,7 @@ public sealed class NotesViewModel : ObservableObject
     /// </summary>
     public async Task LoadAsync()
     {
-        if (_mounted)
+        if (_mounted || _editorOpening)
         {
             return;
         }
@@ -588,7 +586,10 @@ public sealed class NotesViewModel : ObservableObject
         if (generation == _editorGeneration)
         {
             await RefreshStageAsync();
-            await LoadRelatedAsync();
+            if (generation == _editorGeneration)
+            {
+                await LoadRelatedAsync();
+            }
         }
     }
 
@@ -610,14 +611,31 @@ public sealed class NotesViewModel : ObservableObject
             var detail = await _controller.OpenNoteAsync(id);
             if (generation == _editorGeneration && id == _selectedRecordId && !_hasDraft)
             {
-                // Delivery can advance this editor's committed version. A peer edit never
-                // changes the base underneath a draft.
-                if (SaveStage == SaveStage.PendingSync && detail.Stage == SaveStage.Acknowledged &&
-                    detail.Note.Text == EditorText)
+                SetSelectedNote(detail.Note);
+                EditorText = detail.Note.Text;
+                TagsText = string.Join(", ", detail.Note.Tags);
+                Attachments.Clear();
+                foreach (var asset in detail.Note.Assets)
                 {
-                    SetSelectedNote(detail.Note);
+                    Attachments.Add(new AttachmentItem(asset.Id, asset.Filename, asset.MimeType, asset.SizeBytes, null));
                 }
+
+                _stagedAssets.Clear();
+                if (detail.StagedAssets is { } staged)
+                {
+                    _stagedAssets.AddRange(staged);
+                    foreach (var asset in staged)
+                    {
+                        Attachments.Add(new AttachmentItem(asset.LocalId, asset.FileName, asset.MimeType, asset.SizeBytes, asset.LocalPath));
+                    }
+                }
+
                 SetSaveStage(detail.Stage);
+                if (detail.HasVersionConflict)
+                {
+                    ConflictText = "This note changed elsewhere. Your text is kept here and is not on the service yet.";
+                    ConflictVisible = true;
+                }
             }
         }
         catch (Exception ex)
@@ -656,8 +674,8 @@ public sealed class NotesViewModel : ObservableObject
     public void NotifyCompositionEnded()
     {
         IsComposing = false;
-        StatusText = "Composition finished. Nothing was saved; press Ctrl+S to save the note.";
-        SetSaveStage(SaveStage.Editing);
+        NotifyEditorChanged();
+        StatusText = string.Empty;
     }
 
     public void NotifyEditorChanged()
@@ -699,8 +717,12 @@ public sealed class NotesViewModel : ObservableObject
     {
         if (IsComposing)
         {
-            StatusText = "An input method composition may still be running, so the note was not saved. Press Ctrl+S again to save the composed text.";
-            IsComposing = false;
+            StatusText = "Finish composing the text before saving.";
+            return;
+        }
+
+        if (!_hasDraft && _selectedRecordId is not null)
+        {
             return;
         }
 
@@ -921,23 +943,11 @@ public sealed class NotesViewModel : ObservableObject
         }
     }
 
-    private async Task ExportAsync()
+    public async Task ExportAsync(string recordId, string path)
     {
-        var note = SelectedNote;
-        if (note is null)
-        {
-            return;
-        }
-
-        var path = ExportRequested?.Invoke(note);
-        if (string.IsNullOrEmpty(path))
-        {
-            return;
-        }
-
         try
         {
-            var written = await _controller.ExportNoteAsync(note.Id, path);
+            var written = await _controller.ExportNoteAsync(recordId, path);
             StatusText = "Exported to " + written;
         }
         catch (Exception ex)
@@ -946,34 +956,51 @@ public sealed class NotesViewModel : ObservableObject
         }
     }
 
-    /// <summary>Raised when the user should choose a destination file for the note export.</summary>
-    public Func<NoteRecord, string?>? ExportRequested;
-
-    private Task StageReferenceAsync()
+    private async Task StageReferenceAsync()
     {
-        var note = SelectedNote;
-        if (note is null)
+        if (SelectedNote is not { } note)
         {
-            return Task.CompletedTask;
+            return;
         }
 
-        // A reference names the exact version the reader is looking at. When a version
-        // snapshot is open, that snapshot is cited rather than the current version.
+        var generation = _editorGeneration;
         var version = _snapshotVersion ?? note.Version;
+        var text = SnapshotText;
+        if (text is null && SaveStage is SaveStage.PendingSync or SaveStage.Failed)
+        {
+            StatusText = "Sync this edit or open a saved version from version history before referencing it.";
+            return;
+        }
 
-        // The service requires the quote to be an exact substring of the cited
-        // version's saved text, so the excerpt is taken verbatim from that text and
-        // never from unsaved editor content. Without a provable excerpt the quote is
-        // omitted and the service quotes the cited version itself.
-        var quote = _snapshotVersion is not null
-            ? SourceQuote.Excerpt(SnapshotText)
-            : string.Equals(EditorText, note.Text, StringComparison.Ordinal)
-                ? SourceQuote.Excerpt(note.Text)
-                : null;
-        _controller.StageReference(new MessageSource(note.Id, version, quote, "original_text"));
-        StatusText = "Reference staged for Chat at version " + version + ". Nothing was sent.";
-        RequestNavigateToChat?.Invoke(this, EventArgs.Empty);
-        return Task.CompletedTask;
+        try
+        {
+            if (text is null)
+            {
+                var snapshot = await _controller.OpenVersionAsync(note.Id, version);
+                if (snapshot.Record.Id != note.Id || snapshot.Version != version)
+                {
+                    throw new InvalidOperationException("The service returned a different version.");
+                }
+
+                text = snapshot.Record.Text;
+            }
+
+            if (generation != _editorGeneration)
+            {
+                return;
+            }
+
+            _controller.StageReference(new MessageSource(note.Id, version, SourceQuote.Excerpt(text), "original_text"));
+            StatusText = "Version " + version + " added to the Chat draft.";
+            RequestNavigateToChat?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception)
+        {
+            if (generation == _editorGeneration)
+            {
+                StatusText = "This saved version is unavailable. Sync the note and try again.";
+            }
+        }
     }
 
     private async Task ToggleHistoryAsync()
