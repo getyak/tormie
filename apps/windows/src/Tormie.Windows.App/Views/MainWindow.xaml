@@ -5,22 +5,34 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Tormie">
 
-  <Grid x:Name="RootGrid" Background="{ThemeResource TormieCanvasBrush}">
+  <Window.SystemBackdrop>
+    <MicaBackdrop />
+  </Window.SystemBackdrop>
+
+  <Grid x:Name="RootGrid">
     <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
       <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
 
+    <TitleBar x:Name="WorkspaceTitleBar" Title="Tormie"
+        IsPaneToggleButtonVisible="True" PaneToggleRequested="OnPaneToggleRequested" />
+
     <NavigationView
         x:Name="Nav"
-        Grid.Row="0"
+        Grid.Row="1"
         AutomationProperties.AutomationId="Tormie.Nav"
         AutomationProperties.Name="Workspace navigation"
         IsBackButtonVisible="Collapsed"
         IsSettingsVisible="False"
         IsPaneOpen="True"
-        OpenPaneLength="228"
-        PaneDisplayMode="Left"
+        IsPaneToggleButtonVisible="False"
+        OpenPaneLength="188"
+        CompactPaneLength="48"
+        CompactModeThresholdWidth="720"
+        ExpandedModeThresholdWidth="1160"
+        PaneDisplayMode="Auto"
         SelectionChanged="OnNavSelectionChanged">
 
       <NavigationView.MenuItems>
@@ -55,6 +67,9 @@
             <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe MDL2 Assets" />
           </NavigationViewItem.Icon>
         </NavigationViewItem>
+      </NavigationView.MenuItems>
+
+      <NavigationView.FooterMenuItems>
         <NavigationViewItem
             x:Name="SettingsItem"
             Content="Settings"
@@ -65,19 +80,17 @@
             <FontIcon Glyph="&#xE713;" FontFamily="Segoe MDL2 Assets" />
           </NavigationViewItem.Icon>
         </NavigationViewItem>
-      </NavigationView.MenuItems>
+      </NavigationView.FooterMenuItems>
 
       <NavigationView.PaneFooter>
-        <StackPanel Padding="12,10" Spacing="2">
-          <TextBlock
-              Text="{Binding AccountEmail}"
-              Style="{StaticResource TormieBodyText}"
-              TextTrimming="CharacterEllipsis"
+        <StackPanel Padding="12,8" Spacing="3">
+          <TextBlock Text="{Binding AccountEmail}" Style="{StaticResource TormieMetaText}"
+              TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+              ToolTipService.ToolTip="{Binding AccountEmail}"
               AutomationProperties.AutomationId="Tormie.Status.Account" />
-          <TextBlock
-              Text="{Binding Origin}"
-              Style="{StaticResource TormieMetaText}"
-              TextTrimming="CharacterEllipsis"
+          <TextBlock Text="{Binding Origin}" Style="{StaticResource TormieMetaText}"
+              TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+              ToolTipService.ToolTip="{Binding Origin}"
               AutomationProperties.AutomationId="Tormie.Status.Origin" />
         </StackPanel>
       </NavigationView.PaneFooter>
@@ -86,12 +99,12 @@
     </NavigationView>
 
     <Border
-        Grid.Row="1"
+        Grid.Row="2"
         Background="{ThemeResource TormieSurfaceBrush}"
         BorderBrush="{ThemeResource TormieLineBrush}"
         BorderThickness="0,1,0,0"
-        Padding="16,7">
-      <Grid ColumnSpacing="18">
+        Padding="16,4">
+      <Grid ColumnSpacing="14">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="Auto" />
@@ -119,6 +132,8 @@
             Style="{StaticResource TormieMetaText}"
             VerticalAlignment="Center"
             HorizontalAlignment="Right"
+            TextTrimming="CharacterEllipsis"
+            TextWrapping="NoWrap"
             AutomationProperties.AutomationId="Tormie.Status.LastSync" />
 
         <Button

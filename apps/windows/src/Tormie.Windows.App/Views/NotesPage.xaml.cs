@@ -14,22 +14,33 @@ public sealed partial class NotesPage : Page, IWorkspacePage
 {
     private readonly NotesViewModel _viewModel;
     private readonly IWorkspaceController _controller;
+    private readonly IntPtr _ownerHandle;
     private bool _ready;
     private bool _syncingEditor;
     private bool _narrow;
     private bool _showingDetail;
 
-    public NotesPage(IWorkspaceController controller)
+    public NotesPage(IWorkspaceController controller, IntPtr ownerHandle)
     {
         InitializeComponent();
 
         _controller = controller;
+        _ownerHandle = ownerHandle;
         _viewModel = new NotesViewModel(controller);
         RootGrid.DataContext = _viewModel;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
 
         _viewModel.RequestNavigateToChat += (_, _) => RequestNavigateToChat?.Invoke(this, EventArgs.Empty);
-        _viewModel.EditorRequested += (_, _) => Editor.Focus(FocusState.Programmatic);
+        _viewModel.EditorRequested += (_, _) =>
+        {
+            _showingDetail = true;
+            ApplyLayout();
+            DispatcherQueue.TryEnqueue(() => Editor.Focus(FocusState.Programmatic));
+        };
+        _viewModel.SaveCommand.CanExecuteChanged += (_, _) => UpdateEditorAvailability();
+        _viewModel.KeepMineCommand.CanExecuteChanged += (_, _) => UpdateEditorAvailability();
+        _viewModel.RestoreVersionCommand.CanExecuteChanged += (_, _) => UpdateEditorAvailability();
+        _viewModel.DeleteCommand.CanExecuteChanged += (_, _) => UpdateEditorAvailability();
         _viewModel.ExportRequested = PickExportPath;
         _viewModel.RestoreReviewRequested = ReviewRestoreAsync;
 
@@ -49,43 +60,23 @@ public sealed partial class NotesPage : Page, IWorkspacePage
 
     public void FocusSearch()
     {
-        SearchBox.Focus(FocusState.Programmatic);
-        SearchBox.SelectAll();
+        _showingDetail = false;
+        ApplyLayout();
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            SearchBox.Focus(FocusState.Programmatic);
+            SearchBox.SelectAll();
+        });
     }
 
     public void CreateNew()
     {
         _viewModel.NewNoteCommand.Execute(null);
-        Editor.Focus(FocusState.Programmatic);
     }
 
     public void Save()
     {
         _viewModel.SaveCommand.Execute(null);
-    }
-
-    /// <summary>Opens a cited source at its exact version.</summary>
-    public async Task OpenSourceAsync(string recordId, int version)
-    {
-        var item = _viewModel.Notes.FirstOrDefault(n => n.RecordId == recordId);
-        if (item is null)
-        {
-            await _viewModel.ReloadAsync();
-            item = _viewModel.Notes.FirstOrDefault(n => n.RecordId == recordId);
-        }
-
-        if (item is not null)
-        {
-            _viewModel.SelectedItem = item;
-        }
-
-        for (var attempt = 0; attempt < 40 && _viewModel.SelectedNote is null; attempt++)
-        {
-            await Task.Delay(50);
-        }
-
-        _viewModel.SelectedVersion = version;
-        _viewModel.OpenVersionCommand.Execute(null);
     }
 
     public void Dismiss()
@@ -94,6 +85,10 @@ public sealed partial class NotesPage : Page, IWorkspacePage
         {
             SnapshotBorder.Visibility = Visibility.Collapsed;
             _viewModel.SnapshotText = null;
+        }
+        else if (_narrow && _showingDetail)
+        {
+            ShowList();
         }
     }
 
@@ -112,8 +107,8 @@ public sealed partial class NotesPage : Page, IWorkspacePage
                 }
 
                 break;
-            case nameof(NotesViewModel.SaveStage):
-                UpdateSaveBadge();
+            case nameof(NotesViewModel.EditorReady):
+                UpdateEditorAvailability();
                 break;
             case nameof(NotesViewModel.HasSnapshot):
                 SnapshotBorder.Visibility = _viewModel.HasSnapshot ? Visibility.Visible : Visibility.Collapsed;
@@ -124,52 +119,34 @@ public sealed partial class NotesPage : Page, IWorkspacePage
         }
     }
 
-    private void UpdateSaveBadge()
-    {
-        var (background, foreground) = _viewModel.SaveStage switch
-        {
-            SaveStage.SavedLocally => ("TormieWarningSurfaceBrush", "TormieWarningBrush"),
-            SaveStage.PendingSync => ("TormieWarningSurfaceBrush", "TormieWarningBrush"),
-            SaveStage.Acknowledged => ("TormieActionSurfaceBrush", "TormieActionBrush"),
-            SaveStage.Failed => ("TormieErrorSurfaceBrush", "TormieErrorBrush"),
-            _ => ("TormieActionSurfaceBrush", "TormieMutedBrush"),
-        };
-
-        var resources = Application.Current.Resources;
-        SaveStateBadge.Background = (Microsoft.UI.Xaml.Media.Brush)resources[background];
-        SaveStateText.Foreground = (Microsoft.UI.Xaml.Media.Brush)resources[foreground];
-    }
+    private void UpdateEditorAvailability() => Editor.IsReadOnly = !_viewModel.CanChangeNote;
 
     private void OnRootSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        _narrow = e.NewSize.Width < 900;
+        _narrow = e.NewSize.Width < 800;
         ApplyLayout();
     }
 
     private void ApplyLayout()
     {
-        var showDetail = _viewModel.HasSelection;
-        if (_narrow)
-        {
-            _showingDetail = showDetail;
-            ListColumn.Width = _showingDetail ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
-            DetailColumn.Width = _showingDetail ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-            BackButton.Visibility = _showingDetail ? Visibility.Visible : Visibility.Collapsed;
-        }
-        else
-        {
-            ListColumn.Width = new GridLength(360);
-            DetailColumn.Width = new GridLength(1, GridUnitType.Star);
-            BackButton.Visibility = Visibility.Collapsed;
-        }
+        ListPane.Visibility = _narrow && _showingDetail ? Visibility.Collapsed : Visibility.Visible;
+        DetailPane.Visibility = _narrow && !_showingDetail ? Visibility.Collapsed : Visibility.Visible;
+        ListColumn.Width = _narrow
+            ? new GridLength(_showingDetail ? 0 : 1, GridUnitType.Star)
+            : new GridLength(316);
+        DetailColumn.Width = new GridLength(_narrow && !_showingDetail ? 0 : 1, GridUnitType.Star);
+        BackButton.Visibility = _narrow && _showingDetail ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void OnBackClick(object sender, RoutedEventArgs e)
+    private void ShowList()
     {
         _showingDetail = false;
+        NotesList.SelectedItem = null;
         ApplyLayout();
         NotesList.Focus(FocusState.Programmatic);
     }
+
+    private void OnBackClick(object sender, RoutedEventArgs e) => ShowList();
 
     private void OnNewNoteClick(object sender, RoutedEventArgs e) => CreateNew();
 
@@ -226,6 +203,12 @@ public sealed partial class NotesPage : Page, IWorkspacePage
         _viewModel.EditorText = Editor.Text;
         _viewModel.NotifyEditorChanged();
     }
+
+    private void OnEditorCompositionStarted(TextBox sender, TextCompositionStartedEventArgs args) =>
+        _viewModel.NotifyCompositionStarted();
+
+    private void OnEditorCompositionEnded(TextBox sender, TextCompositionEndedEventArgs args) =>
+        _viewModel.NotifyCompositionEnded();
 
     private void OnEditorLostFocus(object sender, RoutedEventArgs e)
     {
@@ -286,7 +269,7 @@ public sealed partial class NotesPage : Page, IWorkspacePage
         var picker = new FileSavePicker();
         picker.FileTypeChoices.Add(attachment.FileName, new[] { Path.GetExtension(attachment.FileName).TrimStart('.') is { Length: > 0 } ext ? "*." + ext : "*" });
         picker.SuggestedFileName = attachment.FileName;
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+        InitializeWithWindow.Initialize(picker, _ownerHandle);
 
         var file = await picker.PickSaveFileAsync();
         if (file is null)
@@ -311,7 +294,7 @@ public sealed partial class NotesPage : Page, IWorkspacePage
     {
         var picker = new FileOpenPicker();
         picker.FileTypeFilter.Add("*");
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+        InitializeWithWindow.Initialize(picker, _ownerHandle);
 
         var file = await picker.PickSingleFileAsync();
         if (file is null)
@@ -341,7 +324,7 @@ public sealed partial class NotesPage : Page, IWorkspacePage
         var picker = new FileSavePicker();
         picker.FileTypeChoices.Add("Text", new[] { ".txt" });
         picker.SuggestedFileName = "tormie-note-" + note.Id + ".txt";
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+        InitializeWithWindow.Initialize(picker, _ownerHandle);
 
         var file = await picker.PickSaveFileAsync();
         if (file is null)

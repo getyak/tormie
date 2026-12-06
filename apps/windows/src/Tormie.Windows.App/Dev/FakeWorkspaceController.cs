@@ -344,10 +344,10 @@ public sealed class FakeWorkspaceController : IWorkspaceController
         return new CommitResult(id, id, SaveStage.SavedLocally, op);
     }
 
-    public Task<CommitResult> RebaseNoteAsync(string recordId, string text, CancellationToken ct = default)
+    public Task<CommitResult> RebaseNoteAsync(string recordId, string text, CancellationToken ct = default, IReadOnlyList<StagedAsset>? newAssets = null)
     {
         var note = _notes.FirstOrDefault(n => n.Id == recordId);
-        return UpdateNoteAsync(recordId, text, note?.Version ?? 1, null, null, ct);
+        return UpdateNoteAsync(recordId, text, note?.Version ?? 1, newAssets, null, ct);
     }
 
     public async Task<CommitResult> UpdateNoteAsync(string recordId, string text, int expectedVersion, IReadOnlyList<StagedAsset>? newAssets, IReadOnlyList<string>? removeImageAssetIds, CancellationToken ct = default)

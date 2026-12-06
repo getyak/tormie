@@ -32,6 +32,8 @@ public sealed partial class MainWindow : Window
         _viewModel = new MainViewModel(controller);
         RootGrid.DataContext = _viewModel;
 
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(WorkspaceTitleBar);
         ApplyWindowPlacement();
         RegisterShortcuts();
 
@@ -57,11 +59,11 @@ public sealed partial class MainWindow : Window
         if (placement is not null)
         {
             var (left, top, width, height) = placement.Value;
-            var display = DisplayArea.GetFromWindowId(windowId, DisplayAreaFallback.Nearest);
+            var display = DisplayArea.GetFromPoint(new PointInt32(left + width / 2, top + height / 2), DisplayAreaFallback.Nearest);
             var work = display.WorkArea;
 
-            var w = Math.Clamp(width, 900, Math.Max(900, work.Width));
-            var h = Math.Clamp(height, 600, Math.Max(600, work.Height));
+            var w = Math.Clamp(width, Math.Min(480, work.Width), work.Width);
+            var h = Math.Clamp(height, Math.Min(420, work.Height), work.Height);
             var x = Math.Clamp(left, work.X, Math.Max(work.X, work.X + work.Width - w));
             var y = Math.Clamp(top, work.Y, Math.Max(work.Y, work.Y + work.Height - h));
 
@@ -70,7 +72,7 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            WindowSizer.SetSizeInDips(this, 1320, 860);
+            WindowSizer.SetSizeInDips(this, 1240, 820);
         }
 
         Closed += (_, _) => PersistPlacement();
@@ -92,8 +94,8 @@ public sealed partial class MainWindow : Window
     {
         AddShortcut(VirtualKey.N, VirtualKeyModifiers.Control, () => CurrentTarget()?.CreateNew());
         AddShortcut(VirtualKey.S, VirtualKeyModifiers.Control, () => CurrentTarget()?.Save());
-        AddShortcut(VirtualKey.K, VirtualKeyModifiers.Control, () => OpenQuickCapture());
-        AddShortcut(VirtualKey.F, VirtualKeyModifiers.Control, () => CurrentTarget()?.FocusSearch());
+        AddShortcut(VirtualKey.K, VirtualKeyModifiers.Control, OpenQuickCapture);
+        AddShortcut(VirtualKey.F, VirtualKeyModifiers.Control, FocusNotesSearch);
         AddShortcut(VirtualKey.F5, VirtualKeyModifiers.None, () => _viewModel.SyncCommand.Execute(null));
         AddShortcut(VirtualKey.Escape, VirtualKeyModifiers.None, () => Dismiss());
     }
@@ -101,8 +103,21 @@ public sealed partial class MainWindow : Window
     private void AddShortcut(VirtualKey key, VirtualKeyModifiers modifiers, Action action)
     {
         var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
-        accelerator.Invoked += (_, _) => action();
+        accelerator.Invoked += (_, args) =>
+        {
+            action();
+            args.Handled = key != VirtualKey.Escape;
+        };
         RootGrid.KeyboardAccelerators.Add(accelerator);
+    }
+
+    private void FocusNotesSearch()
+    {
+        Nav.SelectedItem = NotesItem;
+        if (PageHost.Content is NotesPage notes)
+        {
+            notes.FocusSearch();
+        }
     }
 
     private IWorkspacePage? CurrentTarget() => PageHost.Content as IWorkspacePage;
@@ -132,6 +147,8 @@ public sealed partial class MainWindow : Window
         _quickCapture.Closed += (_, _) => _quickCapture = null;
         _quickCapture.Activate();
     }
+
+    private void OnPaneToggleRequested(TitleBar sender, object args) => Nav.IsPaneOpen = !Nav.IsPaneOpen;
 
     private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
@@ -198,25 +215,20 @@ public sealed partial class MainWindow : Window
             "chat" => new ChatPage(_controller),
             "spaces" => new SpacesPage(_controller),
             "settings" => new SettingsPage(_controller),
-            _ => new NotesPage(_controller),
+            _ => new NotesPage(_controller, WindowNative.GetWindowHandle(this)),
         };
 
         if (page is NotesPage notes)
         {
-            notes.RequestNavigateToChat += (_, _) => Nav.SelectedItem = ChatItem;
-            notes.RequestQuickCapture += (_, _) => OpenQuickCapture();
-        }
-
-        if (page is ChatPage chat)
-        {
-            chat.RequestOpenSource += async (_, request) =>
+            notes.RequestNavigateToChat += (_, _) =>
             {
-                Nav.SelectedItem = NotesItem;
-                if (_pages.TryGetValue("notes", out var notesPage) && notesPage is NotesPage target)
+                Nav.SelectedItem = ChatItem;
+                if (PageHost.Content is ChatPage chat)
                 {
-                    await target.OpenSourceAsync(request.RecordId, request.Version);
+                    chat.AcceptStagedReferences();
                 }
             };
+            notes.RequestQuickCapture += (_, _) => OpenQuickCapture();
         }
 
         _pages[key] = page;

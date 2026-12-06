@@ -6,9 +6,6 @@ using Tormie.Windows.Core.Contracts;
 
 namespace Tormie.Windows.App.ViewModels;
 
-/// <summary>A request to open a cited source at its exact version.</summary>
-public sealed record SourceRequest(string RecordId, int Version);
-
 /// <summary>One cited source shown under a message.</summary>
 public sealed record SourceItem(string RecordId, int Version, string Quote, string Label);
 
@@ -41,7 +38,11 @@ public sealed class ChatViewModel : ObservableObject
     private readonly IWorkspaceController _controller;
     private readonly DispatcherQueue _dispatcher;
 
+    private readonly Dictionary<string, (string Text, ReferenceChip[] References)> _drafts = new(StringComparer.Ordinal);
     private Conversation? _selectedConversation;
+    private int _conversationGeneration;
+    private int _messageRequest;
+    private bool _sending;
     private string _composerText = string.Empty;
     private string _runStateText = "No run in this conversation.";
     private string _statusText = string.Empty;
@@ -50,7 +51,7 @@ public sealed class ChatViewModel : ObservableObject
     private bool _messageOnlyAvailable;
     private bool _isBusy;
     private RunInfo? _activeRun;
-    private string? _pollingRunId;
+    private (string Id, int Generation)? _watchingRun;
 
     public ChatViewModel(IWorkspaceController controller)
     {
@@ -62,7 +63,6 @@ public sealed class ChatViewModel : ObservableObject
         SendOnlyCommand = new AsyncRelayCommand(() => SendAsync(messageOnly: true));
         RemoveReferenceCommand = new AsyncRelayCommand(RemoveReferenceAsync);
         CancelRunCommand = new AsyncRelayCommand(CancelRunAsync);
-        OpenSourceCommand = new AsyncRelayCommand(OpenSourceAsync);
 
         _messageOnlyAvailable = controller.State.Capabilities.Has("message_only_chat");
         controller.StateChanged += OnStateChanged;
@@ -83,11 +83,6 @@ public sealed class ChatViewModel : ObservableObject
     public AsyncRelayCommand RemoveReferenceCommand { get; }
 
     public AsyncRelayCommand CancelRunCommand { get; }
-
-    public AsyncRelayCommand OpenSourceCommand { get; }
-
-    /// <summary>Raised when a cited source should be opened at its exact version.</summary>
-    public event EventHandler<SourceRequest>? RequestOpenSource;
 
     public string ComposerText
     {
@@ -144,11 +139,33 @@ public sealed class ChatViewModel : ObservableObject
         get => _selectedConversation;
         set
         {
-            if (!SetProperty(ref _selectedConversation, value))
+            if (_selectedConversation?.Id == value?.Id)
             {
+                SetProperty(ref _selectedConversation, value);
                 return;
             }
 
+            if (_selectedConversation is { } previous)
+            {
+                _drafts[previous.Id] = (ComposerText, References.ToArray());
+            }
+
+            _conversationGeneration++;
+            Messages.Clear();
+            _activeRun = null;
+            HasRun = false;
+            CanCancelRun = false;
+            StatusText = string.Empty;
+            References.Clear();
+            var draft = value is not null && _drafts.TryGetValue(value.Id, out var saved) ? saved : default;
+            ComposerText = draft.Text ?? string.Empty;
+            foreach (var chip in draft.References ?? Array.Empty<ReferenceChip>())
+            {
+                References.Add(chip);
+            }
+
+            SetProperty(ref _selectedConversation, value);
+            AcceptStagedReferences();
             _ = LoadMessagesAsync();
         }
     }
@@ -174,7 +191,7 @@ public sealed class ChatViewModel : ObservableObject
                 await LoadMessagesAsync();
             }
 
-            RefreshReferences();
+            AcceptStagedReferences();
         }
         catch (Exception ex)
         {
@@ -186,12 +203,19 @@ public sealed class ChatViewModel : ObservableObject
         }
     }
 
-    public void RefreshReferences()
+    public void AcceptStagedReferences()
     {
-        References.Clear();
-        foreach (var reference in _controller.StagedReferences)
+        if (SelectedConversation is not null)
         {
-            References.Add(new ReferenceChip(reference, reference.RecordId, reference.Version, SourceQuote.Label(reference.Quote)));
+            foreach (var source in _controller.StagedReferences)
+            {
+                if (!References.Any(chip => chip.RecordId == source.RecordId && chip.Version == source.Version))
+                {
+                    References.Add(new ReferenceChip(source, source.RecordId, source.Version, SourceQuote.Label(source.Quote)));
+                }
+            }
+
+            _controller.ClearStagedReferences();
         }
 
         OnPropertyChanged(nameof(HasReferences));
@@ -208,9 +232,16 @@ public sealed class ChatViewModel : ObservableObject
             return;
         }
 
+        var generation = _conversationGeneration;
+        var request = ++_messageRequest;
         try
         {
             var view = await _controller.LoadMessagesAsync(conversation.Id);
+            if (generation != _conversationGeneration || request != _messageRequest)
+            {
+                return;
+            }
+
             Messages.Clear();
             foreach (var message in view.Messages)
             {
@@ -228,6 +259,7 @@ public sealed class ChatViewModel : ObservableObject
             }
             else
             {
+                _activeRun = null;
                 HasRun = false;
                 CanCancelRun = false;
                 RunStateText = "No run in this conversation.";
@@ -235,7 +267,10 @@ public sealed class ChatViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            StatusText = ex.Message;
+            if (generation == _conversationGeneration && request == _messageRequest)
+            {
+                StatusText = ex.Message;
+            }
         }
     }
 
@@ -280,6 +315,11 @@ public sealed class ChatViewModel : ObservableObject
 
     private async Task SendAsync(bool messageOnly)
     {
+        if (_sending)
+        {
+            return;
+        }
+
         var conversation = SelectedConversation;
         if (conversation is null)
         {
@@ -294,15 +334,34 @@ public sealed class ChatViewModel : ObservableObject
         }
 
         var text = ComposerText;
-        var references = References.Select(chip => chip.Source).ToArray();
+        var chips = References.ToArray();
+        var references = chips.Select(chip => chip.Source).ToArray();
 
+        _sending = true;
         IsBusy = true;
         try
         {
             var outcome = await _controller.SendChatAsync(conversation.Id, text, references, messageOnly);
-            ComposerText = string.Empty;
-            _controller.ClearStagedReferences();
-            RefreshReferences();
+            if (SelectedConversation?.Id != conversation.Id)
+            {
+                if (_drafts.TryGetValue(conversation.Id, out var draft))
+                {
+                    _drafts[conversation.Id] = (draft.Text == text ? string.Empty : draft.Text,
+                        draft.References.Except(chips).ToArray());
+                }
+
+                return;
+            }
+
+            if (ComposerText == text)
+            {
+                ComposerText = string.Empty;
+            }
+            foreach (var chip in chips)
+            {
+                References.Remove(chip);
+            }
+            OnPropertyChanged(nameof(HasReferences));
             StatusText = messageOnly
                 ? "Message saved. No run was requested."
                 : "Message sent.";
@@ -322,10 +381,14 @@ public sealed class ChatViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            StatusText = ex.Message;
+            if (SelectedConversation?.Id == conversation.Id)
+            {
+                StatusText = ex.Message;
+            }
         }
         finally
         {
+            _sending = false;
             IsBusy = false;
         }
     }
@@ -348,100 +411,93 @@ public sealed class ChatViewModel : ObservableObject
 
     private async void PollRun(string runId)
     {
-        // One watcher per run: a reload must not start a second loop over the same run.
-        if (_pollingRunId == runId) return;
-        _pollingRunId = runId;
-        try
-        {
-            await PollRunCoreAsync(runId);
-        }
-        finally
-        {
-            if (_pollingRunId == runId) _pollingRunId = null;
-        }
-    }
-
-    private async Task PollRunCoreAsync(string runId)
-    {
-        for (var attempt = 0; attempt < 60; attempt++)
-        {
-            await Task.Delay(700);
-            RunInfo? run;
-            try
-            {
-                run = await _controller.RefreshRunAsync(runId);
-            }
-            catch (Exception)
-            {
-                return;
-            }
-
-            if (run is null)
-            {
-                return;
-            }
-
-            _dispatcher.TryEnqueue(() => ApplyRun(run));
-            if (run.Status is not ("pending" or "running"))
-            {
-                _dispatcher.TryEnqueue(async () => await LoadMessagesAsync());
-                return;
-            }
-        }
-    }
-
-    private async Task CancelRunAsync()
-    {
-        if (_activeRun is null)
+        var watch = (Id: runId, Generation: _conversationGeneration);
+        if (_watchingRun == watch)
         {
             return;
         }
 
+        _watchingRun = watch;
         try
         {
-            var run = await _controller.CancelRunAsync(_activeRun.Id);
-            ApplyRun(run);
-            StatusText = "The run was cancelled.";
+            for (var attempt = 0; attempt < 60; attempt++)
+            {
+                await Task.Delay(700);
+                if (!IsActiveRun(watch))
+                {
+                    return;
+                }
+
+                var run = await _controller.RefreshRunAsync(runId);
+                if (run is null || !IsActiveRun(watch))
+                {
+                    return;
+                }
+
+                ApplyRun(run);
+                if (run.Status is not ("pending" or "running"))
+                {
+                    await LoadMessagesAsync();
+                    return;
+                }
+            }
         }
         catch (Exception ex)
         {
-            StatusText = ex.Message;
+            if (IsActiveRun(watch))
+            {
+                StatusText = ex.Message;
+            }
+        }
+        finally
+        {
+            if (_watchingRun == watch)
+            {
+                _watchingRun = null;
+            }
         }
     }
 
-    private async Task RemoveReferenceAsync()
+    private bool IsActiveRun((string Id, int Generation) watch) =>
+        _conversationGeneration == watch.Generation && _activeRun?.Id == watch.Id;
+
+    private async Task CancelRunAsync()
     {
-        if (SelectedReference is null)
+        if (_activeRun is not { } active)
         {
             return;
         }
 
-        _controller.ClearStagedReferences();
-        foreach (var chip in References.Where(r => !ReferenceEquals(r, SelectedReference)))
+        var watch = (active.Id, _conversationGeneration);
+        try
         {
-            _controller.StageReference(chip.Source);
+            var run = await _controller.CancelRunAsync(active.Id);
+            if (IsActiveRun(watch))
+            {
+                ApplyRun(run);
+                StatusText = "The run was cancelled.";
+            }
         }
-
-        RefreshReferences();
-        await Task.CompletedTask;
+        catch (Exception ex)
+        {
+            if (IsActiveRun(watch))
+            {
+                StatusText = ex.Message;
+            }
+        }
     }
 
-    /// <summary>Set by the page when a reference chip is chosen.</summary>
+    private Task RemoveReferenceAsync()
+    {
+        if (SelectedReference is { } chip && References.Remove(chip))
+        {
+            OnPropertyChanged(nameof(HasReferences));
+        }
+
+        return Task.CompletedTask;
+    }
+
     public ReferenceChip? SelectedReference { get; set; }
-
-    private async Task OpenSourceAsync()
-    {
-        if (SelectedSource is null)
-        {
-            return;
-        }
-
-        RequestOpenSource?.Invoke(this, new SourceRequest(SelectedSource.RecordId, SelectedSource.Version));
-        await Task.CompletedTask;
-    }
-
-    /// <summary>Set by the page when a cited source row is chosen.</summary>
-    public SourceItem? SelectedSource { get; set; }
 
     private void OnStateChanged(object? sender, WorkspaceState state) =>
         _dispatcher.TryEnqueue(() => MessageOnlyAvailable = state.Capabilities.Has("message_only_chat"));

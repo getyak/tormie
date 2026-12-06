@@ -155,6 +155,7 @@ export function phase3(v) {
       check('contains', '${currentText}', 'known fixture edit'),
       row({ case: 'W-S016', step: 'open-fixture-note', results: '${results}' }),
 
+      { op: 'click', automationId: 'Tormie.Notes.Actions' },
       { op: 'click', automationId: 'Tormie.Notes.History' },
       { op: 'wait', ms: 3000 },
       { op: 'readAll', automationId: 'Tormie.Notes.HistoryVersion', name: 'versions', separator: '|' },
@@ -178,6 +179,7 @@ export function phase3(v) {
         snapshot_text: '${snapshotText}'
       }),
 
+      { op: 'click', automationId: 'Tormie.Notes.Actions' },
       { op: 'click', automationId: 'Tormie.Notes.ReferenceInChat' },
       { op: 'wait', ms: 3500 },
       { op: 'waitFor', automationId: 'Tormie.Chat.Composer', timeoutMs: 30000 },
