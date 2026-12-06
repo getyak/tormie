@@ -87,6 +87,7 @@ public sealed class Runner
     private readonly Dictionary<string, Process> _processes = new(StringComparer.Ordinal);
     private readonly HttpClient _http = new();
     private AutomationElement? _window;
+    private int _attachedPid;
     private StreamWriter? _ledger;
     private string? _controlToken;
     private string? _controlOrigin;
@@ -262,6 +263,7 @@ public sealed class Runner
             if (candidate is not null)
             {
                 _window = candidate;
+                _attachedPid = pid;
                 return;
             }
             Thread.Sleep(200);
@@ -615,15 +617,16 @@ public sealed class Runner
     {
         var root = _window;
         if (root is null) return null;
-        int pid;
+        // The window this step was attached to may already be gone, so its process id is taken
+        // from the attach that found it rather than from the element.
+        var pid = _attachedPid;
         try
         {
             pid = root.Current.ProcessId;
         }
         catch (ElementNotAvailableException)
         {
-            // The process handle is gone with its window; fall back to the recorded process.
-            pid = _processes.Values.Select(process => process.Id).FirstOrDefault(id => IsRunning(id));
+            // The window closed; the recorded process id still names the application.
         }
 
         if (pid == 0) return null;
