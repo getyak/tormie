@@ -5,7 +5,7 @@ import {fixture} from './helpers/mac-surface.mjs';
 
 for (const desktop of [false,true]) {
   test(`Mac update arrives in the ${desktop?'account':'local'} sidebar without stealing focus`,async t=>{
-    const {page,errors}=await fixture(t,webkit,{desktop,native:true,signedIn:true});
+    const {page,errors}=await fixture(t,webkit,{desktop,native:true,signedIn:true,localNotes:!desktop});
     const footer = page.locator('.sidebar-bottom');
     const update = footer.getByRole('button',{name:'Update available, version 0.2.9'});
     assert.equal(await update.count(),0);

@@ -5,8 +5,8 @@ import {fixture} from './helpers/mac-surface.mjs';
 import {compareRecordOrder} from '../../web/record-order.mjs';
 import {noteFilterTerms,foldCardText} from '../../web/note-filter-terms.mjs';
 
-test('Mac Notes opens search from its header and keeps the query while reading a transcript match', async t=>{
-  const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true});
+test('Mac Local notes opens search from its header and keeps the query while reading a transcript match', async t=>{
+  const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,localNotes:true});
   state.records[0].meta={transcript:{text:'晨间海边散步'}};
   await page.evaluate(value=>window.emitSyntheticState(value),state);
   const search=page.locator('.feed-heading, .mac-notes-heading').getByRole('button',{name:'Search Notes',exact:true});
@@ -93,7 +93,7 @@ test('Mac account search keeps an unsaved edit while its card leaves and returns
 
 for (const desktop of [false]) {
   test(`Mac ${desktop?'account':'local'} search lets an open note edit continue and returns the selection on Escape`, async t=>{
-    const {page,state,errors,writes}=await fixture(t,webkit,{signedIn:true,native:true,desktop});
+    const {page,state,errors,writes}=await fixture(t,webkit,{signedIn:true,native:true,localNotes:true});
     const card=page.locator('[data-record="note"]');
     await card.locator('.record-body').dblclick();
     const editor=card.getByRole('textbox',{name:'Edit note',exact:true});
@@ -129,7 +129,7 @@ for (const desktop of [false]) {
 }
 
 test('Short Mac window leaves the editor usable with AI and search results open',async t=>{
-  const {page,errors}=await fixture(t,webkit,{signedIn:true,native:true});
+  const {page,errors}=await fixture(t,webkit,{signedIn:true,native:true,localNotes:true});
   await page.setViewportSize({width:650,height:500});
   await page.locator('#record-work-completed').click();
   const capture=page.getByRole('textbox',{name:'New record',exact:true});
