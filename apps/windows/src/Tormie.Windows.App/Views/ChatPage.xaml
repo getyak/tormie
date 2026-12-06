@@ -1,0 +1,260 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Tormie.Windows.App.Views.ChatPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="{ThemeResource TormieCanvasBrush}">
+
+  <Grid x:Name="RootGrid" SizeChanged="OnRootSizeChanged">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition x:Name="ListColumn" Width="280" />
+      <ColumnDefinition x:Name="ThreadColumn" Width="*" />
+    </Grid.ColumnDefinitions>
+
+    <!-- Conversations -->
+    <Grid x:Name="ConversationPane" Grid.Column="0" Background="{ThemeResource TormieSurfaceBrush}">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+
+      <StackPanel Grid.Row="0" Padding="16,14,16,8" Spacing="10">
+        <TextBlock Text="Chat" Style="{StaticResource TormieTitleText}" />
+        <Button
+            Content="New conversation"
+            Style="{StaticResource TormiePrimaryButton}"
+            Click="OnNewConversationClick"
+            AutomationProperties.AutomationId="Tormie.Chat.NewConversation"
+            AutomationProperties.Name="New conversation" />
+      </StackPanel>
+
+      <ListView
+          x:Name="ConversationList"
+          Grid.Row="1"
+          Background="Transparent"
+          ItemsSource="{Binding Conversations}"
+          SelectionMode="Single"
+          ItemContainerStyle="{StaticResource TormieListItem}"
+          SelectionChanged="OnConversationSelectionChanged"
+          AutomationProperties.AutomationId="Tormie.Chat.Conversations"
+          AutomationProperties.Name="Conversations">
+        <ListView.ItemTemplate>
+          <DataTemplate>
+            <StackPanel Spacing="2">
+              <TextBlock Text="{Binding Title}" Style="{StaticResource TormieBodyText}" TextTrimming="CharacterEllipsis" />
+              <TextBlock Text="{Binding UpdatedAt}" Style="{StaticResource TormieMetaText}" />
+            </StackPanel>
+          </DataTemplate>
+        </ListView.ItemTemplate>
+      </ListView>
+
+      <TextBlock
+          Grid.Row="2"
+          Text="{Binding StatusText}"
+          Style="{StaticResource TormieMetaText}"
+          Margin="16,8,16,12"
+          AutomationProperties.AutomationId="Tormie.Chat.Status" />
+    </Grid>
+
+    <!-- Conversation thread -->
+    <Grid x:Name="ThreadPane" Grid.Column="1">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+
+      <Grid Grid.Row="0" Padding="20,14,20,8" ColumnSpacing="12">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <Button
+            x:Name="BackButton"
+            Grid.Column="0"
+            Content="Back"
+            Style="{StaticResource TormieQuietButton}"
+            Click="OnBackClick"
+            Visibility="Collapsed"
+            AutomationProperties.AutomationId="Tormie.Chat.Back"
+            AutomationProperties.Name="Back to the conversation list" />
+
+        <StackPanel Grid.Column="1" Spacing="4">
+          <TextBlock
+              Text="{Binding SelectedConversation.Title}"
+              Style="{StaticResource TormieSectionText}"
+              AutomationProperties.AutomationId="Tormie.Chat.Title" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Border
+                x:Name="RunBadge"
+                CornerRadius="4"
+                Background="{ThemeResource TormieActionSurfaceBrush}"
+                Padding="8,2">
+              <TextBlock
+                  x:Name="RunStateText"
+                  Text="{Binding RunStateText}"
+                  FontSize="12"
+                  Foreground="{ThemeResource TormieActionBrush}"
+                  AutomationProperties.AutomationId="Tormie.Chat.RunState" />
+            </Border>
+            <Button
+                x:Name="CancelRunButton"
+                Content="Cancel run"
+                Style="{StaticResource TormieQuietButton}"
+                Click="OnCancelRunClick"
+                AutomationProperties.AutomationId="Tormie.Chat.RunCancel"
+                AutomationProperties.Name="Cancel the running agent" />
+          </StackPanel>
+        </StackPanel>
+      </Grid>
+
+      <ListView
+          x:Name="MessageList"
+          Grid.Row="1"
+          Background="Transparent"
+          ItemsSource="{Binding Messages}"
+          SelectionMode="None"
+          ItemContainerStyle="{StaticResource TormieListItem}"
+          AutomationProperties.AutomationId="Tormie.Chat.Messages"
+          AutomationProperties.Name="Messages">
+        <ListView.ItemTemplate>
+          <DataTemplate>
+            <Grid ColumnSpacing="12">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+
+              <Border
+                  Grid.Column="0"
+                  CornerRadius="4"
+                  Padding="6,2"
+                  Background="{ThemeResource TormieActionSurfaceBrush}"
+                  VerticalAlignment="Top">
+                <TextBlock
+                    Text="{Binding RoleLabel}"
+                    FontSize="11"
+                    Foreground="{ThemeResource TormieMutedBrush}"
+                    AutomationProperties.AutomationId="Tormie.Chat.MessageRole" />
+              </Border>
+
+              <StackPanel Grid.Column="1" Spacing="6">
+                <TextBlock
+                    Text="{Binding Text}"
+                    Style="{StaticResource TormieBodyText}"
+                    AutomationProperties.AutomationId="Tormie.Chat.MessageText" />
+                <TextBlock Text="{Binding TimeText}" Style="{StaticResource TormieMetaText}" />
+
+                <ItemsControl ItemsSource="{Binding Sources}" AutomationProperties.AutomationId="Tormie.Chat.MessageSources">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
+                        <Border CornerRadius="4" Background="{ThemeResource TormieSourceHighlightBrush}" Padding="8,2">
+                          <TextBlock
+                              Text="{Binding Label}"
+                              FontSize="12"
+                              Foreground="{ThemeResource TormieTextBrush}"
+                              AutomationProperties.AutomationId="Tormie.Chat.SourceLabel" />
+                        </Border>
+                        <Button
+                            Content="Open source"
+                            Style="{StaticResource TormieQuietButton}"
+                            Tag="{Binding}"
+                            Click="OnOpenSourceClick"
+                            AutomationProperties.AutomationId="Tormie.Chat.OpenSource"
+                            AutomationProperties.Name="Open the cited source at its exact version" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Grid>
+          </DataTemplate>
+        </ListView.ItemTemplate>
+      </ListView>
+
+      <Border
+          Grid.Row="2"
+          Background="{ThemeResource TormieSurfaceBrush}"
+          BorderBrush="{ThemeResource TormieLineBrush}"
+          BorderThickness="0,1,0,0"
+          Padding="20,12">
+        <StackPanel Spacing="8">
+          <StackPanel Spacing="4">
+            <TextBlock Text="Unsent references" Style="{StaticResource TormieMetaText}" />
+            <ItemsControl ItemsSource="{Binding References}" AutomationProperties.AutomationId="Tormie.Chat.ReferenceChips">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border
+                      CornerRadius="4"
+                      Background="{ThemeResource TormieSourceHighlightBrush}"
+                      Padding="8,3"
+                      Margin="0,0,6,0"
+                      HorizontalAlignment="Left"
+                      AutomationProperties.AutomationId="Tormie.Chat.ReferenceChip">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <TextBlock
+                          FontSize="12"
+                          Foreground="{ThemeResource TormieTextBrush}"
+                          AutomationProperties.AutomationId="Tormie.Chat.ReferenceChipText">
+                        <Run Text="{Binding RecordId}" />
+                        <Run Text=" v" />
+                        <Run Text="{Binding Version}" />
+                        <Run Text=" " />
+                        <Run Text="{Binding Quote}" />
+                      </TextBlock>
+                      <Button
+                          Content="Remove"
+                          Style="{StaticResource TormieQuietButton}"
+                          Tag="{Binding}"
+                          Click="OnRemoveReferenceClick"
+                          AutomationProperties.AutomationId="Tormie.Chat.ReferenceRemove"
+                          AutomationProperties.Name="Remove this unsent reference" />
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+
+          <TextBox
+              x:Name="Composer"
+              AcceptsReturn="True"
+              TextWrapping="Wrap"
+              MinHeight="72"
+              MaxHeight="160"
+              Style="{StaticResource TormieField}"
+              PlaceholderText="Write a message"
+              TextChanged="OnComposerTextChanged"
+              AutomationProperties.AutomationId="Tormie.Chat.Composer"
+              AutomationProperties.Name="Message composer" />
+
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button
+                Content="Send"
+                Style="{StaticResource TormiePrimaryButton}"
+                Click="OnSendClick"
+                AutomationProperties.AutomationId="Tormie.Chat.Send"
+                AutomationProperties.Name="Send the message" />
+            <Button
+                x:Name="SendOnlyButton"
+                Content="Send without a reply"
+                Style="{StaticResource TormieQuietButton}"
+                Click="OnSendOnlyClick"
+                Visibility="{Binding MessageOnlyVisibility}"
+                AutomationProperties.AutomationId="Tormie.Chat.SendOnly"
+                AutomationProperties.Name="Send the message without asking for a reply" />
+            <TextBlock
+                Text="References are sent only when you press Send."
+                Style="{StaticResource TormieMetaText}"
+                VerticalAlignment="Center"
+                AutomationProperties.AutomationId="Tormie.Chat.ReferenceHint" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+  </Grid>
+</Page>

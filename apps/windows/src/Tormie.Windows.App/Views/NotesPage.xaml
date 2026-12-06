@@ -1,0 +1,427 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Tormie.Windows.App.Views.NotesPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="{ThemeResource TormieCanvasBrush}">
+
+  <Grid x:Name="RootGrid" SizeChanged="OnRootSizeChanged">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition x:Name="ListColumn" Width="360" />
+      <ColumnDefinition x:Name="DetailColumn" Width="*" />
+    </Grid.ColumnDefinitions>
+
+    <!-- Notes list -->
+    <Grid x:Name="ListPane" Grid.Column="0" Background="{ThemeResource TormieSurfaceBrush}">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+
+      <StackPanel Grid.Row="0" Padding="16,14,16,6" Spacing="10">
+        <TextBlock Text="Notes" Style="{StaticResource TormieTitleText}" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button
+              Content="New note"
+              Style="{StaticResource TormiePrimaryButton}"
+              Click="OnNewNoteClick"
+              AutomationProperties.AutomationId="Tormie.Notes.New"
+              AutomationProperties.Name="New note" />
+          <Button
+              Content="Quick capture"
+              Style="{StaticResource TormieQuietButton}"
+              Click="OnQuickCaptureClick"
+              AutomationProperties.AutomationId="Tormie.Notes.QuickCapture"
+              AutomationProperties.Name="Quick capture" />
+        </StackPanel>
+      </StackPanel>
+
+      <StackPanel Grid.Row="1" Padding="16,0,16,8" Spacing="6">
+        <TextBox
+            x:Name="SearchBox"
+            Style="{StaticResource TormieField}"
+            PlaceholderText="Search notes on the service"
+            KeyDown="OnSearchKeyDown"
+            AutomationProperties.AutomationId="Tormie.Notes.Search"
+            AutomationProperties.Name="Search notes" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <ToggleSwitch
+              x:Name="SortToggle"
+              IsOn="True"
+              OnContent="Newest"
+              OffContent="Oldest"
+              Toggled="OnSortToggled"
+              AutomationProperties.AutomationId="Tormie.Notes.SortToggle"
+              AutomationProperties.Name="Sort newest first" />
+          <TextBlock
+              Text="{Binding SortText}"
+              Style="{StaticResource TormieMetaText}"
+              VerticalAlignment="Center"
+              AutomationProperties.AutomationId="Tormie.Notes.SortText" />
+        </StackPanel>
+      </StackPanel>
+
+      <ListView
+          x:Name="NotesList"
+          Grid.Row="2"
+          Background="Transparent"
+          ItemsSource="{Binding Notes}"
+          SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
+          SelectionMode="Single"
+          ItemContainerStyle="{StaticResource TormieListItem}"
+          AutomationProperties.AutomationId="Tormie.Notes.List"
+          AutomationProperties.Name="Notes list">
+        <ListView.ItemTemplate>
+          <DataTemplate>
+            <StackPanel Spacing="3">
+              <TextBlock
+                  Text="{Binding Preview}"
+                  Style="{StaticResource TormieBodyText}"
+                  MaxLines="2"
+                  TextTrimming="CharacterEllipsis"
+                  AutomationProperties.AutomationId="Tormie.Notes.Item" />
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <TextBlock Text="{Binding DateText}" Style="{StaticResource TormieMetaText}" />
+                <TextBlock Text="{Binding MetaText}" Style="{StaticResource TormieMetaText}" />
+              </StackPanel>
+            </StackPanel>
+          </DataTemplate>
+        </ListView.ItemTemplate>
+      </ListView>
+
+      <StackPanel Grid.Row="3" Padding="16,0,16,8">
+        <Button
+            x:Name="LoadMoreButton"
+            Content="Load more"
+            Style="{StaticResource TormieQuietButton}"
+            HorizontalAlignment="Stretch"
+            Click="OnLoadMoreClick"
+            AutomationProperties.AutomationId="Tormie.Notes.LoadMore"
+            AutomationProperties.Name="Load more notes" />
+        <TextBlock
+            Text="{Binding TotalText}"
+            Style="{StaticResource TormieMetaText}"
+            Margin="0,6,0,0"
+            AutomationProperties.AutomationId="Tormie.Notes.Total" />
+      </StackPanel>
+
+      <TextBlock
+          Grid.Row="4"
+          Text="{Binding StatusText}"
+          Style="{StaticResource TormieMetaText}"
+          Margin="16,0,16,12"
+          AutomationProperties.AutomationId="Tormie.Notes.ListStatus" />
+    </Grid>
+
+    <!-- Note detail -->
+    <Grid x:Name="DetailPane" Grid.Column="1">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+      </Grid.RowDefinitions>
+
+      <Grid Grid.Row="0" Padding="20,14,20,10" ColumnSpacing="12">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <Button
+            x:Name="BackButton"
+            Grid.Column="0"
+            Content="Back"
+            Style="{StaticResource TormieQuietButton}"
+            Click="OnBackClick"
+            Visibility="Collapsed"
+            AutomationProperties.AutomationId="Tormie.Notes.Back"
+            AutomationProperties.Name="Back to the notes list" />
+
+        <StackPanel Grid.Column="1" Spacing="4">
+          <TextBlock
+              Text="{Binding DetailTitle}"
+              Style="{StaticResource TormieSectionText}"
+              TextTrimming="CharacterEllipsis"
+              AutomationProperties.AutomationId="Tormie.Notes.DetailTitle" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Border
+                x:Name="SaveStateBadge"
+                CornerRadius="4"
+                Background="{ThemeResource TormieActionSurfaceBrush}"
+                Padding="8,2"
+                AutomationProperties.AutomationId="Tormie.Notes.SaveStateBadge">
+              <TextBlock
+                  x:Name="SaveStateText"
+                  Text="{Binding SaveStateText}"
+                  FontSize="12"
+                  Foreground="{ThemeResource TormieActionBrush}"
+                  AutomationProperties.AutomationId="Tormie.Notes.SaveState" />
+            </Border>
+            <TextBlock
+                Text="{Binding StatusText}"
+                Style="{StaticResource TormieMetaText}"
+                VerticalAlignment="Center"
+                TextTrimming="CharacterEllipsis"
+                AutomationProperties.AutomationId="Tormie.Notes.Status" />
+          </StackPanel>
+        </StackPanel>
+
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+          <Button
+              Content="Save"
+              Style="{StaticResource TormiePrimaryButton}"
+              Click="OnSaveClick"
+              AutomationProperties.AutomationId="Tormie.Notes.Save"
+              AutomationProperties.Name="Save note" />
+          <Button
+              Content="History"
+              Style="{StaticResource TormieQuietButton}"
+              Click="OnHistoryClick"
+              AutomationProperties.AutomationId="Tormie.Notes.History"
+              AutomationProperties.Name="Note history" />
+          <Button
+              Content="Export"
+              Style="{StaticResource TormieQuietButton}"
+              Click="OnExportClick"
+              AutomationProperties.AutomationId="Tormie.Notes.Export"
+              AutomationProperties.Name="Export note to a file" />
+          <Button
+              Content="Reference in Chat"
+              Style="{StaticResource TormieQuietButton}"
+              Click="OnReferenceClick"
+              AutomationProperties.AutomationId="Tormie.Notes.ReferenceInChat"
+              AutomationProperties.Name="Reference this note in Chat" />
+          <Button
+              Content="Delete"
+              Style="{StaticResource TormieDangerButton}"
+              Click="OnDeleteClick"
+              AutomationProperties.AutomationId="Tormie.Notes.Delete"
+              AutomationProperties.Name="Delete note to Trash" />
+        </StackPanel>
+      </Grid>
+
+      <ScrollViewer Grid.Row="1" Padding="20,0,20,18" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="14">
+
+          <InfoBar
+              x:Name="UndoBar"
+              IsOpen="{Binding UndoVisible}"
+              Severity="Informational"
+              Title="{Binding UndoText}"
+              CloseButtonClick="OnUndoCloseClick"
+              AutomationProperties.AutomationId="Tormie.Notes.Undo"
+              AutomationProperties.Name="Undo delete">
+            <InfoBar.ActionButton>
+              <Button
+                  Content="Undo"
+                  Click="OnUndoClick"
+                  AutomationProperties.AutomationId="Tormie.Notes.UndoButton"
+                  AutomationProperties.Name="Undo delete" />
+            </InfoBar.ActionButton>
+          </InfoBar>
+
+          <InfoBar
+              x:Name="ConflictBar"
+              IsOpen="{Binding ConflictVisible}"
+              Severity="Warning"
+              Title="{Binding ConflictText}"
+              CloseButtonClick="OnConflictCloseClick"
+              AutomationProperties.AutomationId="Tormie.Notes.Conflict"
+              AutomationProperties.Name="This note changed elsewhere">
+            <InfoBar.ActionButton>
+              <Button
+                  Content="Save my text as the next version"
+                  Click="OnKeepMineClick"
+                  AutomationProperties.AutomationId="Tormie.Notes.ConflictKeepMine"
+                  AutomationProperties.Name="Save my text as the next version" />
+            </InfoBar.ActionButton>
+          </InfoBar>
+
+          <TextBox
+              x:Name="Editor"
+              AcceptsReturn="True"
+              TextWrapping="Wrap"
+              MinHeight="220"
+              Style="{StaticResource TormieField}"
+              PlaceholderText="Write the original text of this note."
+              TextChanged="OnEditorTextChanged"
+              LostFocus="OnEditorLostFocus"
+              AutomationProperties.AutomationId="Tormie.Notes.Editor"
+              AutomationProperties.Name="Note text" />
+
+          <StackPanel Spacing="6">
+            <TextBlock Text="Tags" Style="{StaticResource TormieMetaText}" />
+            <TextBox
+                x:Name="TagsBox"
+                Style="{StaticResource TormieField}"
+                PlaceholderText="tag, tag"
+                AutomationProperties.AutomationId="Tormie.Notes.Tags"
+                AutomationProperties.Name="Tags" />
+          </StackPanel>
+
+          <StackPanel Spacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <TextBlock Text="Attachments" Style="{StaticResource TormieSectionText}" VerticalAlignment="Center" />
+              <Button
+                  Content="Add file"
+                  Style="{StaticResource TormieQuietButton}"
+                  Click="OnAttachClick"
+                  AutomationProperties.AutomationId="Tormie.Notes.AttachAdd"
+                  AutomationProperties.Name="Attach a file" />
+            </StackPanel>
+            <ListView
+                x:Name="AttachmentList"
+                Background="Transparent"
+                ItemsSource="{Binding Attachments}"
+                SelectionMode="Single"
+                ItemContainerStyle="{StaticResource TormieListItem}"
+                AutomationProperties.AutomationId="Tormie.Notes.Attachments"
+                AutomationProperties.Name="Attachments">
+              <ListView.ItemTemplate>
+                <DataTemplate>
+                  <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                      <TextBlock Text="{Binding FileName}" Style="{StaticResource TormieBodyText}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding SizeText}" Style="{StaticResource TormieMetaText}" />
+                    </StackPanel>
+                    <Button
+                        Grid.Column="1"
+                        Content="Export"
+                        Style="{StaticResource TormieQuietButton}"
+                        Tag="{Binding}"
+                        Click="OnAttachmentExportClick"
+                        AutomationProperties.AutomationId="Tormie.Notes.AttachmentExport"
+                        AutomationProperties.Name="Export attachment" />
+                    <Button
+                        Grid.Column="2"
+                        Content="Remove"
+                        Style="{StaticResource TormieQuietButton}"
+                        Tag="{Binding}"
+                        Click="OnAttachmentRemoveClick"
+                        AutomationProperties.AutomationId="Tormie.Notes.AttachmentRemove"
+                        AutomationProperties.Name="Remove attachment" />
+                  </Grid>
+                </DataTemplate>
+              </ListView.ItemTemplate>
+            </ListView>
+          </StackPanel>
+
+          <StackPanel Spacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <TextBlock Text="History" Style="{StaticResource TormieSectionText}" VerticalAlignment="Center" />
+              <Button
+                  Content="More versions"
+                  Style="{StaticResource TormieQuietButton}"
+                  Click="OnLoadMoreVersionsClick"
+                  AutomationProperties.AutomationId="Tormie.Notes.HistoryLoadMore"
+                  AutomationProperties.Name="Load more versions" />
+            </StackPanel>
+            <ListView
+                x:Name="VersionList"
+                Background="Transparent"
+                ItemsSource="{Binding Versions}"
+                SelectionMode="Single"
+                ItemContainerStyle="{StaticResource TormieListItem}"
+                SelectionChanged="OnVersionSelectionChanged"
+                AutomationProperties.AutomationId="Tormie.Notes.HistoryList"
+                AutomationProperties.Name="Note versions">
+              <ListView.ItemTemplate>
+                <DataTemplate>
+                  <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        Grid.Column="0"
+                        Text="{Binding}"
+                        Style="{StaticResource TormieBodyText}"
+                        VerticalAlignment="Center"
+                        AutomationProperties.AutomationId="Tormie.Notes.HistoryVersion" />
+                    <Button
+                        Grid.Column="1"
+                        Content="Open"
+                        Style="{StaticResource TormieQuietButton}"
+                        Tag="{Binding}"
+                        Click="OnOpenVersionClick"
+                        AutomationProperties.AutomationId="Tormie.Notes.HistoryOpen"
+                        AutomationProperties.Name="Open this version" />
+                    <Button
+                        Grid.Column="2"
+                        Content="Restore"
+                        Style="{StaticResource TormieQuietButton}"
+                        Tag="{Binding}"
+                        Click="OnRestoreVersionClick"
+                        AutomationProperties.AutomationId="Tormie.Notes.HistoryRestore"
+                        AutomationProperties.Name="Restore this version" />
+                  </Grid>
+                </DataTemplate>
+              </ListView.ItemTemplate>
+            </ListView>
+          </StackPanel>
+
+          <Border
+              x:Name="SnapshotBorder"
+              Style="{StaticResource TormiePaperCard}"
+              Visibility="Collapsed"
+              AutomationProperties.AutomationId="Tormie.Notes.Snapshot">
+            <StackPanel Spacing="8">
+              <StackPanel Orientation="Horizontal" Spacing="12">
+                <TextBlock
+                    x:Name="SnapshotTitleText"
+                    Text="{Binding SnapshotTitle}"
+                    Style="{StaticResource TormieSectionText}"
+                    VerticalAlignment="Center"
+                    AutomationProperties.AutomationId="Tormie.Notes.SnapshotTitle" />
+                <Button
+                    Content="Close"
+                    Style="{StaticResource TormieQuietButton}"
+                    Click="OnSnapshotCloseClick"
+                    AutomationProperties.AutomationId="Tormie.Notes.SnapshotClose"
+                    AutomationProperties.Name="Close the version snapshot" />
+              </StackPanel>
+              <TextBlock
+                  x:Name="SnapshotText"
+                  Text="{Binding SnapshotText}"
+                  IsTextSelectionEnabled="True"
+                  TextWrapping="Wrap"
+                  Style="{StaticResource TormieBodyText}"
+                  AutomationProperties.AutomationId="Tormie.Notes.SnapshotText" />
+            </StackPanel>
+          </Border>
+
+          <StackPanel Spacing="8">
+            <TextBlock Text="Related notes" Style="{StaticResource TormieSectionText}" />
+            <ListView
+                x:Name="RelatedList"
+                Background="Transparent"
+                ItemsSource="{Binding RelatedNotes}"
+                SelectionMode="None"
+                ItemContainerStyle="{StaticResource TormieListItem}"
+                AutomationProperties.AutomationId="Tormie.Notes.Related"
+                AutomationProperties.Name="Related notes">
+              <ListView.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="{Binding Preview}" Style="{StaticResource TormieBodyText}" />
+                    <TextBlock Text="{Binding CapturedAt}" Style="{StaticResource TormieMetaText}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ListView.ItemTemplate>
+            </ListView>
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
+  </Grid>
+</Page>
