@@ -8,6 +8,7 @@ import {createCardMenu} from './desktop-card-menu.mjs';
 import {createInlineCardEditor} from './desktop-inline-editor.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
 import {icon} from './desktop-icons.mjs';
+import {agentPortrait} from './agent-identity.mjs';
 import {organizationLabel} from './library-status.mjs';
 import {identityKey,workspaceIdentity} from './workspace-drafts.mjs';
 export const escapeDesktop=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -26,6 +27,16 @@ function workPreview(item){
 const photoLimit=6;
 const heicPhoto=mime=>/^image\/hei[cf]$/i.test(mime||'');
 const photoStateLabel={loading:'Loading photo…',ready:'',failed:'Preview unavailable',unsupported:'Preview unavailable for this format'};
+const noteWorkStates=new Map([
+ ['pending',{label:'Queued',icon:'clock'}],
+ ['running',{label:'Working'}],
+ ['waiting_for_agent',{label:'Waiting for Agent',icon:'clock'}],
+ ['awaiting_approval',{label:'Approval needed',icon:'warning',attention:true}],
+ ['failed',{label:'Reply failed',icon:'warning',attention:true}],
+ ['uncertain',{label:'Reply needs review',icon:'warning',attention:true}],
+ ['cancelled',{label:'Cancelled',icon:'stop'}],
+ ['complete',{label:'Completed'}],
+]);
 function photoPreview(host,asset,original,size){
  const supported=supportsImagePreview(asset.mime_type)||host.source==='web'&&heicPhoto(asset.mime_type);
  return host.capabilities?.()?.image_previews&&supported?imagePreviewURL(original,size):null;
@@ -44,15 +55,21 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
  dialog.className='desktop-photo-viewer';
  dialog.setAttribute('aria-label','Note photos');
  dialog.innerHTML=`
-  <header><div role="status"><strong data-photo-name></strong><span data-photo-position></span></div>
-   <button type="button" data-photo-close aria-label="Close photos" title="Close photos" autofocus>${icon('close',18)}</button></header>
+  <header>
+   <div class="sr-only" role="status"><span data-photo-name></span> <span data-photo-position></span></div>
+   <div class="desktop-photo-pager" aria-hidden="true"></div>
+   <div class="desktop-photo-tools">
+    <button type="button" data-photo-inspect aria-label="Inspect original note" title="Inspect original note">${icon('records',18)}</button>
+    <button type="button" data-photo-close aria-label="Close photos" title="Close photos" autofocus>${icon('close',18)}</button>
+   </div>
+  </header>
   <div class="desktop-photo-stage">
    <button type="button" data-photo-prev aria-label="Previous photo" title="Previous photo">${icon('left',20)}</button>
    <div data-photo-frame></div>
    <button type="button" data-photo-next aria-label="Next photo" title="Next photo">${icon('right',20)}</button>
-  </div>
-  <footer><button type="button" data-photo-inspect>Inspect original note</button></footer>`;
+  </div>`;
  const frame=dialog.querySelector('[data-photo-frame]'),name=dialog.querySelector('[data-photo-name]'),position=dialog.querySelector('[data-photo-position]');
+ const pager=dialog.querySelector('.desktop-photo-pager');
  const previous=dialog.querySelector('[data-photo-prev]'),next=dialog.querySelector('[data-photo-next]'),close=dialog.querySelector('[data-photo-close]');
  let selection,attempt;
  function render(){
@@ -62,6 +79,14 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
   name.textContent=filename;
   position.textContent=photos.length>1?`${index+1} of ${photos.length}`:'';
   previous.hidden=next.hidden=photos.length===1;
+  pager.replaceChildren();
+  if(photos.length>1){
+   for(let offset=0;offset<photos.length;offset++){
+    const segment=document.createElement('span');
+    segment.toggleAttribute('data-current',offset===index);
+    pager.append(segment);
+   }
+  }
   const original=host.assetURL(asset,selection.note);
   const preview=photoPreview(host,asset,original,1600);
   const photo=document.createElement('img');
@@ -454,6 +479,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
       <strong>Preview unavailable</strong><span class="desktop-photo-filename" title="${esc(filename)}">${esc(filename)}</span>
     </span></span>
     <img loading="lazy" decoding="async" src="${esc(recovery?.src||source)}" ${responsive} data-photo-src="${esc(source)}" ${recovery?.unavailable?"hidden":""} ${preview?`data-original-src="${esc(original)}"`:''} alt="${esc(filename)}">
+    <span class="desktop-photo-expand" aria-hidden="true">${icon('expand',14)}</span>
     ${remaining?`<span class="desktop-photo-more" aria-hidden="true">+${remaining}</span>`:''}
    </button>`;
   }).join('');
@@ -511,15 +537,29 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  }
  function workMarkup(note){
   return work.filter(item=>item.record_id===note.id).map(item=>{
-   const name=esc(item.agent_name||item.agent_id||'Tormie'),finished=item.status==='complete',
-    status=esc(finished?'Completed':item.status),version=Number(item.version),
-    label=finished?'Read result':'Inspect work',preview=item.text?'<p>'+esc(workPreview(item))+'</p>':'';
-   if(mac){
-    const versionLabel=Number.isSafeInteger(version)&&version>0?'v'+version:'';
-    const metadata=[label,versionLabel,item.scope==='local'?'On this Mac':''].filter(Boolean).join(' · ');
-    return `<section class="record-work" aria-label="Agent work on this note"><button type="button" data-desktop-work="${esc(item.run_id)}" title="${metadata}"><span class="sr-only">${label}</span><small><strong>${name}</strong>${!finished?' · '+status:''}${versionLabel&&version!==Number(note.version)?' · '+versionLabel:''}</small>${preview}<span class="record-work-arrow">${icon('right',14)}</span></button></section>`;
-   }
-   return `<section class="record-work" aria-label="Agent work on this note"><button type="button" data-desktop-work="${esc(item.run_id)}"><small>${name} · ${status} · v${version}${item.scope==='local'?' · On this Mac':''}</small>${preview}<span>${label}</span></button></section>`;
+   const name=item.agent_name||(item.agent_id==='tormie'?'Tormie':'Agent');
+   const state=noteWorkStates.get(item.status)||{label:'Status unavailable'};
+   const action=item.status==='complete'?'Read result':'Inspect work';
+   const version=Number(item.version);
+   const earlier=Number.isSafeInteger(version)&&version>0&&version<Number(note.version);
+   const label=[action+' from '+name,state.label,earlier?'Based on version '+version:'',item.scope==='local'?'On this Mac':''].filter(Boolean).join(' · ');
+   const preview=item.text?workPreview(item):'';
+   const previewID='note-work-preview-'+esc(item.run_id);
+   return `<div class="record-work note-work">
+    <button type="button" data-desktop-work="${esc(item.run_id)}" data-work-status="${esc(item.status)}"
+      aria-label="${esc(label)}" title="${esc(label)}" ${preview?`aria-describedby="${previewID}"`:''}>
+     <span class="note-work-avatar" aria-hidden="true">${agentPortrait({id:item.agent_id,kind:item.agent_kind,name},28)}</span>
+     <span class="note-work-content">
+      ${state.attention?`<span class="note-work-attention">${state.label}</span>`:''}
+      ${preview?`<span class="note-work-excerpt" id="${previewID}">${esc(preview)}</span>`:''}
+     </span>
+     <span class="note-work-indicators" aria-hidden="true">
+      ${state.icon?icon(state.icon,14):''}
+      ${earlier?`<span title="Based on version ${version}">${icon('history',14)}</span>`:''}
+      <span class="note-work-arrow">${icon('right',14)}</span>
+     </span>
+    </button>
+   </div>`;
   }).join('');
  }
  function libraryMarkup(note){
@@ -625,7 +665,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  function noteMarkup(note,editing,hasDraft){
   const stamp=note.captured_at||note.created_at,id=esc(note.id),outbox=note.version===0;
   const syncLabel=note.pendingFailure?'Sync needs attention':'On this device';
-  const badges=(pins[note.id]?(mac?'<span class="record-pinned" role="img" aria-label="Pinned" title="Pinned">'+icon('pin',13)+'</span>':'<span class="record-pinned">Pinned</span>'):'')+
+  const badges=(pins[note.id]?'<span class="record-pinned" role="img" aria-label="Pinned" title="Pinned">'+icon('pin',13)+'</span>':'')+
    (note.pendingSync?'<span class="record-sync">'+esc(syncLabel)+'</span>':'')+placeMarkup(note);
   const actions=outbox?'':desktopInsightButton(note.id)+desktopShareButton(note.id)+
    `<button type="button" class="icon-button" data-desktop-menu="${id}" data-card-menu="${id}" aria-label="Note actions" title="Note actions">${icon('more',16)}</button>`;

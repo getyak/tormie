@@ -1,4 +1,4 @@
-import { markdown } from './markdown.mjs';
+import { noteMarkdown } from './markdown.mjs';
 import { createMacWorkspaceHost } from './shared-workspace-host.mjs';
 const $=id=>document.getElementById(id),params=new URLSearchParams(location.search);
 const recordID=params.get('record'),version=Number(params.get('version')),workspaceKey=params.get('workspace'),generation=Number(params.get('epoch')),native=params.get('native')==='1';
@@ -27,7 +27,7 @@ try{
   const result=await api('records/'+recordID+'/card?version='+version);record=result.record;
   if(record.id!==recordID||record.version!==version)throw new Error('This exact saved version is unavailable.');
   const meta=record.meta||{},derived=meta.text_layer==='derived_transcript'||record.derivedTranscript===true||(meta.text_layer==null&&meta.source==='ios'&&record.kind==='audio'&&meta.transcript?.derived===true);
-  $('provenance').textContent=(derived?'Derived transcript':'Original note')+' · Version '+version+(record.synthetic?' · Synthetic example':'');$('original').setAttribute('aria-label',derived?'Derived transcript':'Original note');$('original').innerHTML=markdown(record.text,{preserveLineBreaks:true});$('notice').textContent=result.latestVersion>version?'A newer version exists. This window keeps version '+version+'.':'';
+  $('provenance').textContent=(derived?'Derived transcript':'Original note')+' · Version '+version+(record.synthetic?' · Synthetic example':'');$('original').setAttribute('aria-label',derived?'Derived transcript':'Original note');$('original').innerHTML=noteMarkdown(record.text);$('notice').textContent=result.latestVersion>version?'A newer version exists. This window keeps version '+version+'.':'';
   for(const asset of record.assets||[]){
    if(!/^[a-f\d-]{36}$/i.test(asset.id||''))continue;
    const url='/api/account/assets/'+encodeURIComponent(asset.id)+'?'+new URLSearchParams({workspace:workspaceKey,epoch:generation}),type=asset.mime_type||asset.mimeType||'',container=document.createElement('div'),label=document.createElement('p');label.textContent=asset.filename||'Original file';container.append(label);

@@ -1,4 +1,4 @@
-import {markdown} from './workspace-markdown.mjs';
+import {noteMarkdown} from './workspace-markdown.mjs';
 import {tagSpans} from './record-tags.mjs';
 import {icon} from './desktop-icons.mjs';
 // Shared desktop presentation only. Hosts retain account authority and mounted writers.
@@ -31,7 +31,7 @@ export function desktopMoreMenu(items){
 }
 
 export function desktopMarkdown(source,{id,tags=[]}={}){
- const html=markdown(source,{preserveLineBreaks:true});
+ const html=noteMarkdown(source);
  if(typeof document==='undefined')return html;
  const template=document.createElement('template');template.innerHTML=html;
  const walker=document.createTreeWalker(template.content,NodeFilter.SHOW_TEXT),nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);
