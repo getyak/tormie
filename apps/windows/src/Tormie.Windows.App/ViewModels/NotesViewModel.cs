@@ -420,8 +420,13 @@ public sealed class NotesViewModel : ObservableObject
         OnPropertyChanged(nameof(TotalText));
 
         // The open note keeps its place in the list. The highlight is restored without reopening
-        // the note, so an unsent draft is never replaced by the version the service holds.
-        var restored = _selectedRecordId is null ? null : Notes.FirstOrDefault(n => n.RecordId == _selectedRecordId);
+        // the note, so an unsent draft is never replaced by the version the service holds. It is
+        // only restored while that note really is open: a row that looks selected while nothing is
+        // open would swallow the next click, because selecting an already selected row changes
+        // nothing and the note would never open.
+        var restored = _selected is null || _selectedRecordId is null || !string.Equals(_selected.Id, _selectedRecordId, StringComparison.Ordinal)
+            ? null
+            : Notes.FirstOrDefault(n => n.RecordId == _selectedRecordId);
         if (!ReferenceEquals(_selectedItem, restored))
         {
             _selectedItem = restored;
