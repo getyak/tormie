@@ -25,6 +25,48 @@ test('Web sidebar control names include visible account and Agent text', async t
  await shortcut.waitFor();
  assert.equal(await shortcut.and(page.getByRole('button',{name:/Tormie.*Your account/i})).count(),1);
 });
+
+test('pasted note URLs open without turning adjacent prose, tags or code into links', async t => {
+ const {page,context,records}=await current(t,{count:1,viewport:{width:640,height:780}});
+ const url='https://example.test/routes/vietnam?mode=track&view=full#day2';
+ const authored='http://example.test/tickets';
+ const code='https://example.test/literal';
+ records[0].text='旅程 '+url+'，回头再补。\n[车票]('+authored+')\n`'+code+'`\n#idea';
+ records[0].tags=['#idea'];
+ const requests=[];
+ await context.route('**://example.test/**',route=>{
+  requests.push(route.request());
+  return route.fulfill({body:'Synthetic link destination'});
+ });
+ await page.reload();
+ const card=page.locator('[data-record="'+records[0].id+'"]');
+ const pasted=card.getByRole('link',{name:url,exact:true});
+ const labeled=card.getByRole('link',{name:'车票',exact:true});
+ await pasted.waitFor();
+ assert.equal(await pasted.getAttribute('href'),url);
+ assert.equal(await labeled.getAttribute('href'),authored);
+ assert.equal(await card.getByRole('link').count(),2);
+ assert.equal(await card.locator('code').textContent(),code);
+ assert.equal(await card.getByRole('button',{name:'Filter by #idea',exact:true}).count(),1);
+ assert.match(await card.locator('.record-body').textContent(),/，回头再补。/);
+ assert.equal(requests.length,0);
+
+ const opened=page.waitForEvent('popup');
+ await pasted.click();
+ const destination=await opened;
+ await destination.waitForURL(url);
+ assert.equal(requests[0].headers().referer,undefined);
+ assert.equal(await card.locator('[data-inline-editor]').count(),0);
+ await destination.close();
+
+ const keyboardOpened=page.waitForEvent('popup');
+ await labeled.focus();
+ await page.keyboard.press('Enter');
+ const keyboardDestination=await keyboardOpened;
+ await keyboardDestination.waitForURL(authored);
+ assert.equal(await card.locator('[data-inline-editor]').count(),0);
+ await keyboardDestination.close();
+});
 test('desktop save distinguishes same-name Agent tasks and preserves a note after reply failure',async t=>{
  const {page,context,records,calls}=await current(t,{count:0});
  const {randomUUID}=require('node:crypto'),agents=[randomUUID(),randomUUID()];
@@ -167,9 +209,14 @@ test('AI note previews show readable words without exposing citation syntax or l
  const {page,context,records}=await current(t,{count:1}),id=records[0].id;
  await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[{record_id:id,run_id:'synthetic-preview',kind:'conversation',conversation_id:'synthetic-discussion',agent_id:'tormie',version:1,status:'complete',text:'**Next step:** walk.\n\nSee [morning note](#tormie-source/'+id+'/1/original_text). <img src="https://example.invalid/private" onerror="window.previewExecuted=true">'}]}}));
  await page.reload();const preview=page.locator('[data-desktop-work="synthetic-preview"]');await preview.waitFor();
- const text=await preview.locator('p').innerText();assert.ok(text.startsWith('Next step: walk. See morning note.'));
+ const excerpt=preview.locator('.note-work-excerpt');
+ const text=await excerpt.innerText();assert.ok(text.startsWith('Next step: walk. See morning note.'));
  assert.ok(!text.includes('#tormie-source')&&!text.includes('**'));assert.ok(text.includes('<img'));
- assert.equal(await preview.locator('a,img,script').count(),0);
+ assert.equal(await excerpt.locator('a,img,script').count(),0);
+ assert.equal(await preview.locator('.note-work-avatar img').getAttribute('src'),'/design/assets/tormie/idle.png');
+ assert.equal(await preview.getAttribute('aria-describedby'),await excerpt.getAttribute('id'));
+ assert.equal(await preview.getAttribute('aria-label'),'Read result from Tormie · Completed');
+ assert.equal(await preview.innerText(),text);
  assert.equal(await preview.evaluate(node=>getComputedStyle(node).textAlign),'left');
  assert.equal(await page.evaluate(()=>window.previewExecuted),undefined);
  assert.equal((await page.locator('[data-record="'+id+'"] .record-body').innerText()).trim(),records[0].text);
@@ -612,10 +659,17 @@ test('saved photo groups stay compact and open the selected photo in order',asyn
  await second.click();
  const viewer=page.getByRole('dialog',{name:'Note photos'});
  await viewer.getByRole('img',{name:photos[1].filename,exact:true}).waitFor();
- assert.equal(await viewer.locator('[data-photo-position]').innerText(),'2 of 2');
+ const segments=viewer.locator('.desktop-photo-pager > span');
+ assert.equal(await segments.count(),2);
+ assert.notEqual(await segments.nth(1).getAttribute('data-current'),null);
+ assert.equal(await viewer.locator('[data-photo-position]').textContent(),'2 of 2');
+ assert.equal(await viewer.getByRole('button',{name:'Inspect original note',exact:true}).innerText(),'');
  assert.equal(await viewer.locator('img').evaluate(photo=>getComputedStyle(photo).objectFit),'contain');
  await page.keyboard.press('ArrowLeft');
  await viewer.getByRole('img',{name:photos[0].filename,exact:true}).waitFor();
+ assert.notEqual(await segments.nth(0).getAttribute('data-current'),null);
+ await page.emulateMedia({reducedMotion:'reduce'});
+ assert.equal(await viewer.locator('img').evaluate(photo=>getComputedStyle(photo).animationName),'none');
  await page.keyboard.press('Escape');
  await viewer.waitFor({state:'hidden'});
  await page.waitForFunction(id=>document.activeElement?.dataset.asset===id,photos[1].id+'/0');
@@ -623,17 +677,17 @@ test('saved photo groups stay compact and open the selected photo in order',asyn
  const album=card(1).getByRole('group',{name:'8 note photos',exact:true});
  assert.equal(await album.getByRole('button').count(),6);
  await album.getByRole('button',{name:'Open photo 2 of 8: '+photos[0].filename}).click();
- assert.equal(await viewer.locator('[data-photo-position]').innerText(),'2 of 8');
+ assert.equal(await viewer.locator('[data-photo-position]').textContent(),'2 of 8');
  await viewer.getByRole('button',{name:'Close photos',exact:true}).click();
  await viewer.waitFor({state:'hidden'});
  assert.equal(await page.getByRole('button',{name:attachment.filename,exact:true}).count(),1);
  const more=album.getByRole('button',{name:'Open photo 6 of 8, 2 more photos'});
  assert.equal(await more.innerText(),'+2');
  await more.click();
- assert.equal(await viewer.locator('[data-photo-position]').innerText(),'6 of 8');
+ assert.equal(await viewer.locator('[data-photo-position]').textContent(),'6 of 8');
  await viewer.getByRole('button',{name:'Next photo',exact:true}).click();
  await viewer.getByText('Preview unavailable',{exact:true}).waitFor();
- assert.equal(await viewer.locator('[data-photo-position]').innerText(),'7 of 8');
+ assert.equal(await viewer.locator('[data-photo-position]').textContent(),'7 of 8');
  await viewer.getByRole('button',{name:'Next photo',exact:true}).click();
  await viewer.getByRole('img',{name:photos[7].filename,exact:true}).waitFor();
  await viewer.getByRole('button',{name:'Close photos',exact:true}).click();
@@ -1336,9 +1390,9 @@ test('AI previews handle truncated citations, table cell boundaries and bounded 
  const {page,context,records}=await current(t,{count:1}),id=records[0].id;
  const rows=[{run_id:'cut',text:'Before [saved note](#tormie-source/'+id.slice(0,8),truncated:true},{run_id:'table',text:'| First | Second |\n|---|---|\n| walk | then rest |'},{run_id:'local',text:'Local result '.repeat(2000),scope:'local'}].map(row=>({record_id:id,version:1,status:'complete',...row}));
  await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:rows}}));await page.reload();
- const cut=page.locator('[data-desktop-work="cut"] p');await cut.waitFor();assert.equal(await cut.innerText(),'Before saved note…');
- assert.equal(await page.locator('[data-desktop-work="table"] p').innerText(),'First Second walk then rest');
- const local=await page.locator('[data-desktop-work="local"] p').innerText();assert.ok(local.length<=401&&local.endsWith('…'));
+ const cut=page.locator('[data-desktop-work="cut"] .note-work-excerpt');await cut.waitFor();assert.equal(await cut.innerText(),'Before saved note…');
+ assert.equal(await page.locator('[data-desktop-work="table"] .note-work-excerpt').innerText(),'First Second walk then rest');
+ const local=await page.locator('[data-desktop-work="local"] .note-work-excerpt').innerText();assert.ok(local.length<=401&&local.endsWith('…'));
 });
 
 test('double-clicking rendered code edits the exact note while capture and explicit save stay independent',async t=>{

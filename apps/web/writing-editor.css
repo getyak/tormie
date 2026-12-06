@@ -97,6 +97,11 @@
   text-underline-offset: 3px;
 }
 :is(.note-markdown, .markdown, .capture-live .vditor-reset) a:hover { text-decoration-color: #6c7862; }
+.note-markdown a[href] {
+  color: var(--tormie-action, #375a4b);
+  text-decoration-color: currentColor;
+}
+.note-markdown a[href]:hover { color: var(--tormie-action-hover, #2d4a3e); }
 .capture-live .vditor-ir__link {
   color: var(--writing-ink);
   text-decoration-color: #b8c0b0;

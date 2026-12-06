@@ -1,8 +1,8 @@
 // The same pinned browser parser runs in Node acceptance and the local WebView.
 const { default: MarkdownIt } = await import(typeof window === 'undefined' ? 'markdown-it/browser' : '/vendor/markdown-it/dist/browser/markdown-it.esm.min.mjs');
 import { citationAttributes } from './card-citations.mjs';
-function parser(breaks) {
-  const md = new MarkdownIt({ html: false, breaks, linkify: false, typographer: false });
+function parser(breaks, linkify = false) {
+  const md = new MarkdownIt({ html: false, breaks, linkify, typographer: false });
   const validate = md.validateLink;
   md.validateLink = value => validate(value) && /^(?:https?:\/\/|mailto:|#)/i.test(value);
   md.renderer.rules.softbreak = () => breaks ? '<br>' : ' ';
@@ -40,6 +40,7 @@ function parser(breaks) {
   return md;
 }
 const ordinary = parser(false); const authored = parser(true);
+const note = parser(true, true);
 export function hasSingleLineOrderedListItem(source, line) {
   // Source line maps distinguish list markers from numbered lines inside code.
   const tokens = [];
@@ -50,8 +51,14 @@ export function hasSingleLineOrderedListItem(source, line) {
   return !!item && source.split('\n', item.map[1]).slice(line + 1).every(text => !text.trim());
 }
 export function markdown(text, { preserveLineBreaks = false, sources = [] } = {}) {
+  return render(preserveLineBreaks ? authored : ordinary, text, sources);
+}
+export function noteMarkdown(text) {
+  return render(note, text, []);
+}
+function render(md, text, sources) {
   const source = String(text || '');
   // Keep pathological nesting visible instead of dropping text at the parser's limit.
   if (/^(?:[ \t]*>[ \t]*){20}/m.test(source)) return '<pre><code>' + ordinary.utils.escapeHtml(source) + '</code></pre>';
-  return (preserveLineBreaks ? authored : ordinary).render(source, { sources }).trim().replace(/>\n</g, '><');
+  return md.render(source, { sources }).trim().replace(/>\n</g, '><');
 }

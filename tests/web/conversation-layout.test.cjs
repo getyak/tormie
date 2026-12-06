@@ -858,7 +858,7 @@ for(const engine of [chromium,webkit]){
    const before=await pane.locator('[data-account-messages]').innerText();
    firstGate.resolve();
    await expectRunComplete(a.run.id);
-   await page.locator('[data-desktop-work="'+a.run.id+'"]').getByText('Tormie · Completed · v1',{exact:true}).waitFor();
+   await page.locator('[data-desktop-work="'+a.run.id+'"]').and(page.getByRole('button',{name:'Read result from Tormie · Completed',exact:true})).waitFor();
    assert.equal(await pane.locator('[data-account-messages]').innerText(),before);
    assert.equal(await citation('A').count(),0);
    await assertCitation('B');

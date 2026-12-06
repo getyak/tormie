@@ -454,14 +454,14 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
 :root #app.common-desktop-root .note-markdown :is(pre, code) { background: var(--mac-canvas); }
 :root #app.common-desktop-root .note-markdown blockquote { border-color: var(--mac-line); color: var(--mac-secondary); }
 :root #app.common-desktop-root .record-media:empty { display: none; }
-:root #app.common-desktop-root .record-work {
+:root #app.common-desktop-root .record-work:not(.note-work) {
   margin-top: 9px;
   padding: 0;
   border: 0;
   border-radius: 9px;
   background: var(--mac-canvas);
 }
-:root #app.common-desktop-root .record-work > button {
+:root #app.common-desktop-root .record-work:not(.note-work) > button {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -469,11 +469,11 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   padding: 7px 9px;
   border-radius: inherit;
 }
-:root #app.common-desktop-root .record-work > button:hover { background: var(--mac-hover); }
-:root #app.common-desktop-root .record-work small { color: var(--mac-secondary); }
-:root #app.common-desktop-root .record-work small strong { color: var(--mac-ink); font-weight: 590; }
-:root #app.common-desktop-root .record-work :is(small, p) { grid-column: 1; }
-:root #app.common-desktop-root .record-work p {
+:root #app.common-desktop-root .record-work:not(.note-work) > button:hover { background: var(--mac-hover); }
+:root #app.common-desktop-root .record-work:not(.note-work) small { color: var(--mac-secondary); }
+:root #app.common-desktop-root .record-work:not(.note-work) small strong { color: var(--mac-ink); font-weight: 590; }
+:root #app.common-desktop-root .record-work:not(.note-work) :is(small, p) { grid-column: 1; }
+:root #app.common-desktop-root .record-work:not(.note-work) p {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -481,7 +481,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   margin: 0;
   font-size: 13px;
 }
-:root #app.common-desktop-root .record-work .record-work-arrow { grid-column: 2; grid-row: 1 / span 2; color: var(--mac-secondary); }
+:root #app.common-desktop-root .record-work:not(.note-work) .record-work-arrow { grid-column: 2; grid-row: 1 / span 2; color: var(--mac-secondary); }
 
 :root [data-workspace-navigation="host"] .discussion-workspace[data-chat-page] {
   --chat-width: 704px;
