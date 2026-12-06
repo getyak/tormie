@@ -212,9 +212,13 @@ default run is every phase — `1,2,3,4,5a,5b,6,7,8a,8b,9,10,11,12,13,14a,14b,15
 `--phases` selects a subset and `--skip-install`, `--skip-web` skip the corresponding steps. What
 each case is covered by is recorded in [COVERAGE.md](COVERAGE.md).
 
-Between phases the orchestrator runs `reset-controls.mjs`, which releases every held model call,
-every held request and any cut connection. A phase that stops on a failed assertion never reaches
-its own release step, so without this the next phase would inherit the fault.
+Between phases the orchestrator runs `reset-controls.mjs`, which releases every held model call
+and every held request. A phase that stops on a failed assertion never reaches its own release
+step, so without this the next phase would inherit the fault. A cut connection is deliberately
+left as the next phase found it, because a phase that begins offline asserts the offline state.
+Phase 1 ends with the connection cut, so a subset that starts a later phase straight after it —
+`--phases 1,13`, for example — has no service to reach; include phase 2, which restores the
+connection, or run the default order.
 
 ## Measurements
 
