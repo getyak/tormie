@@ -152,7 +152,8 @@ window.addEventListener('tormie-prepare-reinstall',()=>void reinstallPanel.open(
 
 let commonDesktop=null,commonDesktopOwner=null,localDesktop=false,accountQuickNote=false;
 let noteSearch;
-const hasAccountDesktop=()=>app.state?.account?.status==='signed_in'&&app.state.account.capabilities?.desktop_application===true;
+// The installed Mac app has the account desktop even before service discovery.
+const hasAccountDesktop=()=>app.state?.account?.status==='signed_in'&&(native||app.state.account.capabilities?.desktop_application===true);
 const usesHeaderSearch=()=>native || app.state?.account?.capabilities?.desktop_application===true;
 let sharedWorkspaceHost=null;
 let inlineMediaBinding=null,inlineMediaOwner=null;

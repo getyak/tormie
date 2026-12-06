@@ -129,7 +129,7 @@ test('shipping Mac account entry supports the compact Notes shortcut without ste
 });
 
 test('On this Mac keeps its existing search panel behind the named shortcut',async t=>{
- const {page,errors,writes}=await fixture(t,webkit,{signedIn:true,native:true});
+ const {page,errors,writes}=await fixture(t,webkit,{signedIn:true,native:true,localNotes:true});
  const capture=page.getByRole('textbox',{name:'New record',exact:true});
  await capture.fill('Synthetic Mac Notes draft.');
  const trigger=page.getByRole('button',{name:'Search Notes',exact:true});
