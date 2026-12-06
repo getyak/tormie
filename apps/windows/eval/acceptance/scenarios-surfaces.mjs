@@ -206,6 +206,7 @@ export function phase12(v) {
 
       { op: 'select', automationId: 'Tormie.Notes.Item', index: 0 },
       { op: 'wait', ms: 2500 },
+      { op: 'click', automationId: 'Tormie.Notes.Actions' },
       { op: 'click', automationId: 'Tormie.Notes.Delete' },
       { op: 'wait', ms: 1200 },
       // The undo offer is deliberately short-lived, so it is observed and used immediately.
@@ -225,6 +226,7 @@ export function phase12(v) {
 
       { op: 'select', automationId: 'Tormie.Notes.Item', index: 0 },
       { op: 'wait', ms: 2500 },
+      { op: 'click', automationId: 'Tormie.Notes.Actions' },
       { op: 'click', automationId: 'Tormie.Notes.Delete' },
       { op: 'wait', ms: 5000 },
       { op: 'focus', automationId: 'Tormie.Notes.Search' },

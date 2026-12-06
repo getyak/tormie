@@ -356,49 +356,65 @@ public sealed partial class WorkspaceController : IWorkspaceController
         }
     }
 
-    public async Task<NoteDetailView> OpenNoteAsync(string recordId, CancellationToken ct = default)
+    public async Task<NoteDetailView> OpenNoteAsync(string recordId, CancellationToken ct = default, bool preferLocal = false)
     {
         var store = RequireStore();
         var api = RequireApi();
         var generation = CurrentGeneration;
 
-        var pending = await FindPendingOperationAsync(store, recordId, ct).ConfigureAwait(false);
-        var stage = SaveStage.Acknowledged;
-        if (pending is not null)
+        var visible = preferLocal ? await store.GetNoteAsync(recordId, ct).ConfigureAwait(false) : null;
+        IReadOnlyList<int> versions = Array.Empty<int>();
+        if (visible is null)
         {
-            stage = SaveStage.PendingSync;
-        }
-        else
-        {
-            // No operation can deliver this note's local change any more, so the service never
-            // accepted it. Saying "acknowledged" here would hide a rejected edit.
-            var local = await store.GetLocalNoteAsync(recordId, ct).ConfigureAwait(false);
-            if (local is not null && !string.Equals(local.LocalState, "synced", StringComparison.Ordinal)) stage = SaveStage.Failed;
+            try
+            {
+                var (record, history) = await api.GetNoteAsync(recordId, ct).ConfigureAwait(false);
+                if (!IsCurrent(generation))
+                {
+                    return new NoteDetailView(EmptyRecord(recordId), Array.Empty<int>(), SaveStage.Editing, null, null);
+                }
+
+                await store.UpsertNotesAsync(new[] { record }, ct).ConfigureAwait(false);
+                visible = await store.GetNoteAsync(recordId, ct).ConfigureAwait(false) ?? record;
+                versions = history;
+            }
+            catch (ApiException error) when (error.Status == 0 || error.Retryable || error.Status == 404)
+            {
+                if (error.Status != 404)
+                {
+                    _connection = ConnectionState.Offline;
+                    _lastError = error.Message;
+                }
+
+                visible = await store.GetNoteAsync(recordId, ct).ConfigureAwait(false);
+                if (visible is null) throw;
+            }
         }
 
-        try
+        var local = await store.GetLocalNoteAsync(recordId, ct).ConfigureAwait(false);
+        var pending = await FindPendingOperationAsync(store, recordId, ct).ConfigureAwait(false);
+        var unacknowledged = local is not null && local.LocalState != "synced";
+        var stage = pending is not null ? SaveStage.PendingSync : unacknowledged ? SaveStage.Failed : SaveStage.Acknowledged;
+        var operation = unacknowledged && local?.PendingOperationId is { } operationId
+            ? await store.GetOperationAsync(operationId, ct).ConfigureAwait(false)
+            : null;
+        var conflict = operation is { Kind: OutboxKind.NoteUpdate, State: OutboxState.FailedTerminal }
+            && operation.LastError?.StartsWith("version_conflict:", StringComparison.Ordinal) == true;
+        var ids = operation?.Kind switch
         {
-            var (record, versions) = await api.GetNoteAsync(recordId, ct).ConfigureAwait(false);
-            if (!IsCurrent(generation)) return new NoteDetailView(EmptyRecord(recordId), Array.Empty<int>(), stage, pending?.Id, null);
-            await store.UpsertNotesAsync(new[] { record }, ct).ConfigureAwait(false);
-            var visible = await store.GetNoteAsync(recordId, ct).ConfigureAwait(false) ?? record;
-            return new NoteDetailView(visible, versions, stage, pending?.Id, null);
-        }
-        catch (ApiException error) when (error.Status == 0 || error.Retryable)
+            OutboxKind.NoteUpdate => DeserializePayload<NoteUpdatePayload>(operation.PayloadJson).StagedAssetIds,
+            OutboxKind.NoteCreate => DeserializePayload<NoteCreatePayload>(operation.PayloadJson).StagedAssetIds,
+            _ => Array.Empty<string>(),
+        };
+        IReadOnlyList<StagedAsset>? staged = null;
+        if (ids.Count > 0)
         {
-            _connection = ConnectionState.Offline;
-            _lastError = error.Message;
-            var cached = await store.GetNoteAsync(recordId, ct).ConfigureAwait(false);
-            if (cached is null) throw;
-            return new NoteDetailView(cached, Array.Empty<int>(), stage, pending?.Id, null);
+            var pendingAssetIds = ids.ToHashSet(StringComparer.Ordinal);
+            staged = (await store.ListStagedAssetsAsync(ct).ConfigureAwait(false))
+                .Where(asset => pendingAssetIds.Contains(asset.LocalId)).ToArray();
         }
-        catch (ApiException error) when (error.Status == 404)
-        {
-            // A note created offline has no server identity yet; the local original is authoritative.
-            var cached = await store.GetNoteAsync(recordId, ct).ConfigureAwait(false);
-            if (cached is null) throw;
-            return new NoteDetailView(cached, Array.Empty<int>(), stage, pending?.Id, null);
-        }
+
+        return new NoteDetailView(visible, versions, stage, pending?.Id, null, conflict, staged);
     }
 
     private static NoteRecord EmptyRecord(string id) => new(id, string.Empty, string.Empty, "text", DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1, Array.Empty<string>(), Array.Empty<RecordAsset>(), new RecordMeta(1, null, null, null, null, null, null), null, null);

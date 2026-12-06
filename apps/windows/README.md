@@ -55,6 +55,24 @@ $env:TORMIE_EVAL_DATA_DIR = 'C:\Users\49595\tormie-win-eval\fixture-contract'
 dotnet test apps/windows/src/Tormie.Windows.Tests/Tormie.Windows.Tests.csproj -c Release
 ```
 
+## Desktop workspace
+
+Windows follows the Mac workspace's Notes and Chat destinations, quiet paper surfaces and
+exact-version references. The WinUI title bar keeps system caption controls and uses the
+system Mica material on Windows 11. The navigation rail expands with the window; Notes and
+Chat switch to a single pane in a narrow window. Windows theme resources cover light, dark,
+and system contrast themes.
+
+Use Ctrl+F to search Notes, Ctrl+K for Quick Capture, Ctrl+N for the current page's new item,
+Ctrl+S to save a note, and F5 to sync. Note history, references, export and Trash are in the
+note's action menu. Opening a cited version keeps the conversation and its composer in place.
+Each conversation keeps its own unsent text and references when switching threads during the
+same workspace session.
+
+The **Check Windows desktop** workflow runs core tests, publishes the x64 WinUI candidate and
+builds the UI Automation runner on Windows. Installed interactive acceptance, Narrator,
+Snap, mixed DPI and MSIX publisher trust require their own target-host evidence.
+
 ## Composition and private state
 
 `Composition/WindowsComposition.cs` binds the presentation layer to the real controller: the

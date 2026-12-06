@@ -166,6 +166,8 @@ public sealed class FakeApiClient : ITormieApiClient
         return Task.FromResult((record, "not_requested"));
     }
 
+    public NoteUpdateInput? LastNoteUpdate { get; private set; }
+
     public Task<NoteRecord> UpdateNoteAsync(string id, NoteUpdateInput input, string idempotencyKey, CancellationToken ct = default)
     {
         EnsureReachable();
@@ -180,6 +182,7 @@ public sealed class FakeApiClient : ITormieApiClient
         {
             throw new ApiException(409, "version_conflict", "This note changed elsewhere.", false, "req-conflict");
         }
+        LastNoteUpdate = input;
         var updated = current with { Text = input.Text, Version = current.Version + 1, UpdatedAt = DateTimeOffset.UtcNow, SyncSeq = current.SyncSeq + 1 };
         Server[id] = updated;
         return Task.FromResult(updated);

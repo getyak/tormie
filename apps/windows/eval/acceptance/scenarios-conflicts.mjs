@@ -77,8 +77,18 @@ export function phase18(v) {
       },
       check('equals', '${http.status}', '200'),
 
-      // This client saves against the version it still holds, so the service rejects the change.
+      // A manual sync may refresh the feed; the open editor still owns its original base version.
       { op: 'setText', automationId: 'Tormie.Notes.Editor', text: CONFLICT_MINE },
+      { op: 'click', automationId: 'Tormie.Status.Sync' },
+      { op: 'wait', ms: 3000 },
+      { op: 'focus', automationId: 'Tormie.Notes.Search' },
+      { op: 'setText', automationId: 'Tormie.Notes.Search', text: CONFLICT_PEER },
+      { op: 'keys', keys: '{ENTER}' },
+      { op: 'wait', ms: 3500 },
+      { op: 'readAll', automationId: 'Tormie.Notes.Item', name: 'refreshedNotes', separator: '|' },
+      check('contains', '${refreshedNotes}', CONFLICT_PEER),
+      note('Tormie.Notes.Editor', 'editorAfterSync'),
+      check('equals', '${editorAfterSync}', CONFLICT_MINE),
       { op: 'click', automationId: 'Tormie.Notes.Save' },
       { op: 'wait', ms: 6000 },
       note('Tormie.Notes.SaveState', 'saveStateAfterConflict'),

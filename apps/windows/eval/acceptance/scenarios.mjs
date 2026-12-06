@@ -140,6 +140,10 @@ export function phase3(v) {
       { op: 'attach', pid: '${app.pid}', timeoutMs: 60000 },
       { op: 'window', state: 'maximize' },
       { op: 'waitFor', automationId: 'Tormie.Nav', timeoutMs: 45000 },
+      // Establish the destination before staging a citation in its composer.
+      { op: 'click', automationId: 'Tormie.Nav.Chat' },
+      { op: 'click', automationId: 'Tormie.Chat.NewConversation' },
+      { op: 'wait', ms: 3500 },
       { op: 'click', automationId: 'Tormie.Nav.Notes' },
       { op: 'waitFor', automationId: 'Tormie.Notes.List', timeoutMs: 30000 },
 
@@ -155,6 +159,7 @@ export function phase3(v) {
       check('contains', '${currentText}', 'known fixture edit'),
       row({ case: 'W-S016', step: 'open-fixture-note', results: '${results}' }),
 
+      { op: 'click', automationId: 'Tormie.Notes.Actions' },
       { op: 'click', automationId: 'Tormie.Notes.History' },
       { op: 'wait', ms: 3000 },
       { op: 'readAll', automationId: 'Tormie.Notes.HistoryVersion', name: 'versions', separator: '|' },
@@ -178,6 +183,7 @@ export function phase3(v) {
         snapshot_text: '${snapshotText}'
       }),
 
+      { op: 'click', automationId: 'Tormie.Notes.Actions' },
       { op: 'click', automationId: 'Tormie.Notes.ReferenceInChat' },
       { op: 'wait', ms: 3500 },
       { op: 'waitFor', automationId: 'Tormie.Chat.Composer', timeoutMs: 30000 },
@@ -188,8 +194,6 @@ export function phase3(v) {
       check('contains', '${chips}', ' v 1'),
       row({ case: 'W-S016', step: 'reference-staged', chips: '${chips}' }),
 
-      { op: 'click', automationId: 'Tormie.Chat.NewConversation' },
-      { op: 'wait', ms: 3500 },
       { op: 'setText', automationId: 'Tormie.Chat.Composer', text: 'Summarise the cited original.' },
       { op: 'click', automationId: 'Tormie.Chat.Send' },
       { op: 'wait', ms: 12000 },
@@ -207,6 +211,14 @@ export function phase3(v) {
         messages: '${messages}',
         sources: '${sources}'
       }),
+      { op: 'setText', automationId: 'Tormie.Chat.Composer', text: 'Unsent follow-up stays here.' },
+      { op: 'click', automationId: 'Tormie.Chat.OpenSource', last: true },
+      note('Tormie.Chat.SourceOriginal', 'citedOriginal'),
+      check('contains', '${citedOriginal}', '中文笔记'),
+      check('notContains', '${citedOriginal}', 'known fixture edit'),
+      { op: 'keys', keys: '{ESC}' },
+      note('Tormie.Chat.Composer', 'draftAfterSource'),
+      check('equals', '${draftAfterSource}', 'Unsent follow-up stays here.'),
       { op: 'quit', pid: '${app.pid}' }
     ]
   };

@@ -40,7 +40,9 @@ public sealed record NoteDetailView(
     IReadOnlyList<int> Versions,
     SaveStage Stage,
     string? PendingOperationId,
-    string? LocalId);
+    string? LocalId,
+    bool HasVersionConflict = false,
+    IReadOnlyList<StagedAsset>? StagedAssets = null);
 
 public sealed record CommitResult(
     string LocalId,
@@ -80,7 +82,7 @@ public interface IWorkspaceController : IAsyncDisposable
 
     // Notes
     Task<NoteListView> LoadNotesAsync(NoteListQuery query, CancellationToken ct = default);
-    Task<NoteDetailView> OpenNoteAsync(string recordId, CancellationToken ct = default);
+    Task<NoteDetailView> OpenNoteAsync(string recordId, CancellationToken ct = default, bool preferLocal = false);
     Task<Draft> GetDraftAsync(string contextKey, DraftKind kind, CancellationToken ct = default);
     Task SaveDraftAsync(Draft draft, CancellationToken ct = default);
     Task<CommitResult> CommitNoteAsync(Draft draft, CancellationToken ct = default);
@@ -89,7 +91,7 @@ public interface IWorkspaceController : IAsyncDisposable
     /// Publishes the author's text on top of the version the service holds now, after an update was
     /// rejected as a version conflict. Nothing is merged on its own: the author asked for this.
     /// </summary>
-    Task<CommitResult> RebaseNoteAsync(string recordId, string text, CancellationToken ct = default);
+    Task<CommitResult> RebaseNoteAsync(string recordId, string text, CancellationToken ct = default, IReadOnlyList<StagedAsset>? newAssets = null);
     Task<DeleteReceipt> DeleteNoteAsync(string recordId, int expectedVersion, CancellationToken ct = default);
     Task<RestoreReceipt> RestoreNoteAsync(string recordId, DateTimeOffset expectedDeletedAt, CancellationToken ct = default);
     Task<NoteVersionsPage> LoadVersionsAsync(string recordId, int? beforeVersion = null, CancellationToken ct = default);

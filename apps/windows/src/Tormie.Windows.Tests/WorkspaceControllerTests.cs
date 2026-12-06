@@ -88,18 +88,33 @@ public sealed class WorkspaceControllerTests
             var created = new NoteRecord("record-1", "user-a", "v1", "text", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 1, Array.Empty<string>(), Array.Empty<RecordAsset>(), new RecordMeta(1, "web", null, null, null, null, null), null, 1);
             api.Server["record-1"] = created;
 
-            // The peer commits first.
+            var input = Path.Combine(directory.Path, "fixture.txt");
+            await File.WriteAllTextAsync(input, "original attachment");
+            var asset = await controller.StageAssetAsync(input, "fixture.txt", "text/plain");
+            api.Reachable = false;
+            var result = await controller.UpdateNoteAsync("record-1", "my v2 wording", expectedVersion: 1, new[] { asset }, null);
+            Assert.Equal(SaveStage.PendingSync, result.Stage);
+
+            // A peer commits before the offline update reaches the service.
             api.Server["record-1"] = created with { Text = "peer v2", Version = 2 };
-
-            var result = await controller.UpdateNoteAsync("record-1", "my v2 wording", expectedVersion: 1, null, null);
-
-            Assert.Equal(SaveStage.Failed, result.Stage);
+            api.Reachable = true;
+            await controller.SyncNowAsync();
             var outbox = await controller.LoadOutboxAsync();
             Assert.Equal(1, outbox.FailedTerminal);
 
-            var cached = await controller.OpenNoteAsync("record-1");
+            var cached = await controller.OpenNoteAsync("record-1", preferLocal: true);
+            Assert.Equal(SaveStage.Failed, cached.Stage);
+            Assert.True(cached.HasVersionConflict);
             Assert.Equal("my v2 wording", cached.Note.Text);
+            Assert.Equal(1, cached.Note.Version);
             Assert.Equal("peer v2", api.Server["record-1"].Text);
+            Assert.Equal(asset.LocalId, Assert.Single(cached.StagedAssets!).LocalId);
+
+            var resolved = await controller.RebaseNoteAsync("record-1", cached.Note.Text, newAssets: cached.StagedAssets);
+            Assert.Equal(SaveStage.Acknowledged, resolved.Stage);
+            Assert.Equal("my v2 wording", api.Server["record-1"].Text);
+            Assert.Equal("asset-" + asset.Sha256[..8], Assert.Single(api.LastNoteUpdate!.AppendAssetIds!));
+            Assert.Equal(1, api.UploadCalls);
         }
     }
 

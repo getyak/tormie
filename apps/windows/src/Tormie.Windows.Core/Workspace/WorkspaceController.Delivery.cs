@@ -250,7 +250,7 @@ public sealed partial class WorkspaceController
     /// as a version conflict leaves the author's text on this device only, and re-saving it against
     /// the stale version would be rejected again; this reads the current version and asks once more.
     /// </summary>
-    public async Task<CommitResult> RebaseNoteAsync(string recordId, string text, CancellationToken ct = default)
+    public async Task<CommitResult> RebaseNoteAsync(string recordId, string text, CancellationToken ct = default, IReadOnlyList<StagedAsset>? newAssets = null)
     {
         var api = RequireApi();
         var (current, _) = await api.GetNoteAsync(recordId, ct).ConfigureAwait(false);
@@ -258,7 +258,7 @@ public sealed partial class WorkspaceController
         {
             throw new ApiException(409, "record_in_trash", "This original is in Trash. Restore it before continuing.", false, null);
         }
-        return await UpdateNoteAsync(recordId, text, current.Version, null, null, ct).ConfigureAwait(false);
+        return await UpdateNoteAsync(recordId, text, current.Version, newAssets, null, ct).ConfigureAwait(false);
     }
 
     public async Task<DeleteReceipt> DeleteNoteAsync(string recordId, int expectedVersion, CancellationToken ct = default)
@@ -568,7 +568,11 @@ public sealed partial class WorkspaceController
                 byId[stale.Id] = stale with { State = OutboxState.Pending };
             }
 
-            foreach (var operation in operations.OrderBy(op => op.CreatedAt).ThenBy(op => op.Id, StringComparer.Ordinal))
+            // A note and the uploads it depends on share the time of their transaction.
+            // Visit uploads first within that transaction so one sync can deliver the whole note.
+            foreach (var operation in operations.OrderBy(op => op.CreatedAt)
+                .ThenBy(op => op.DependsOn.Count)
+                .ThenBy(op => op.Id, StringComparer.Ordinal))
             {
                 if (!IsCurrent(generation)) break;
                 var current = byId[operation.Id];

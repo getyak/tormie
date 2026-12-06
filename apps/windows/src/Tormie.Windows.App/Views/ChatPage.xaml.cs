@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Automation;
 using Tormie.Windows.App.ViewModels;
 using Tormie.Windows.Core.Contracts;
 
@@ -8,6 +9,8 @@ namespace Tormie.Windows.App.Views;
 public sealed partial class ChatPage : Page, IWorkspacePage
 {
     private readonly ChatViewModel _viewModel;
+    private readonly IWorkspaceController _controller;
+    private bool _openingSource;
     private bool _narrow;
     private bool _showingThread;
 
@@ -15,15 +18,23 @@ public sealed partial class ChatPage : Page, IWorkspacePage
     {
         InitializeComponent();
 
+        _controller = controller;
         _viewModel = new ChatViewModel(controller);
         RootGrid.DataContext = _viewModel;
-        _viewModel.RequestOpenSource += (_, request) => RequestOpenSource?.Invoke(this, request);
+        _viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ChatViewModel.SelectedConversation))
+            {
+                ConversationList.SelectedItem = _viewModel.SelectedConversation;
+                _showingThread = _viewModel.SelectedConversation is not null;
+                ApplyLayout();
+            }
+        };
 
         Loaded += async (_, _) => await _viewModel.LoadAsync();
     }
 
-    /// <summary>Raised when a cited source should be opened at its exact version.</summary>
-    public event EventHandler<SourceRequest>? RequestOpenSource;
+    public void AcceptStagedReferences() => _viewModel.AcceptStagedReferences();
 
     public void FocusSearch() => Composer.Focus(FocusState.Programmatic);
 
@@ -35,16 +46,22 @@ public sealed partial class ChatPage : Page, IWorkspacePage
 
     public void Dismiss()
     {
+        if (_narrow && _showingThread && !_openingSource)
+        {
+            ShowConversationList();
+        }
     }
 
     private void OnRootSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        _narrow = e.NewSize.Width < 900;
+        _narrow = e.NewSize.Width < 800;
         ApplyLayout();
     }
 
     private void ApplyLayout()
     {
+        ConversationPane.Visibility = _narrow && _showingThread ? Visibility.Collapsed : Visibility.Visible;
+        ThreadPane.Visibility = _narrow && !_showingThread ? Visibility.Collapsed : Visibility.Visible;
         if (_narrow)
         {
             ListColumn.Width = _showingThread ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
@@ -53,16 +70,20 @@ public sealed partial class ChatPage : Page, IWorkspacePage
         }
         else
         {
-            ListColumn.Width = new GridLength(280);
+            ListColumn.Width = new GridLength(264);
             ThreadColumn.Width = new GridLength(1, GridUnitType.Star);
             BackButton.Visibility = Visibility.Collapsed;
         }
     }
 
-    private void OnBackClick(object sender, RoutedEventArgs e)
+    private void OnBackClick(object sender, RoutedEventArgs e) => ShowConversationList();
+
+    private void ShowConversationList()
     {
         _showingThread = false;
+        ConversationList.SelectedItem = null;
         ApplyLayout();
+        ConversationList.Focus(FocusState.Programmatic);
     }
 
     private void OnConversationSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -85,8 +106,6 @@ public sealed partial class ChatPage : Page, IWorkspacePage
 
     private void OnCancelRunClick(object sender, RoutedEventArgs e) => _viewModel.CancelRunCommand.Execute(null);
 
-    private void OnComposerTextChanged(object sender, TextChangedEventArgs e) => _viewModel.ComposerText = Composer.Text;
-
     private void OnRemoveReferenceClick(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement element && element.Tag is ReferenceChip reference)
@@ -96,12 +115,72 @@ public sealed partial class ChatPage : Page, IWorkspacePage
         }
     }
 
-    private void OnOpenSourceClick(object sender, RoutedEventArgs e)
+    private async void OnOpenSourceClick(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement element && element.Tag is SourceItem source)
+        if (_openingSource || sender is not FrameworkElement { Tag: SourceItem source })
         {
-            _viewModel.SelectedSource = source;
-            _viewModel.OpenSourceCommand.Execute(null);
+            return;
         }
+
+        _openingSource = true;
+        using var request = new CancellationTokenSource();
+        var root = XamlRoot;
+        RoutedEventHandler cancel = (_, _) => request.Cancel();
+        Unloaded += cancel;
+        try
+        {
+            var snapshot = await _controller.OpenVersionAsync(source.RecordId, source.Version, request.Token);
+            if (request.IsCancellationRequested || root is null)
+            {
+                return;
+            }
+
+            if (snapshot.Record.Id != source.RecordId || snapshot.Version != source.Version)
+            {
+                throw new InvalidOperationException("The service returned a different note version.");
+            }
+
+            await ShowSourceDialogAsync(root, "Note version " + source.Version, snapshot.Record.Text);
+        }
+        catch (Exception) when (request.IsCancellationRequested)
+        {
+            // Leaving the conversation dismisses the pending reader.
+        }
+        catch (Exception)
+        {
+            if (root is not null)
+            {
+                await ShowSourceDialogAsync(root, "Source unavailable", "This saved version could not be opened. Try again when the service is reachable.");
+            }
+        }
+        finally
+        {
+            Unloaded -= cancel;
+            _openingSource = false;
+            if (sender is Control { IsLoaded: true } control)
+            {
+                control.Focus(FocusState.Programmatic);
+            }
+        }
+    }
+
+    private static async Task ShowSourceDialogAsync(XamlRoot root, string title, string text)
+    {
+        var original = new TextBlock
+        {
+            Text = text,
+            IsTextSelectionEnabled = true,
+            Style = (Style)Application.Current.Resources["TormieBodyText"],
+        };
+        AutomationProperties.SetAutomationId(original, "Tormie.Chat.SourceOriginal");
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root,
+            Title = title,
+            Content = new ScrollViewer { MaxHeight = 420, Content = original },
+            CloseButtonText = "Back to chat",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        await dialog.ShowAsync();
     }
 }

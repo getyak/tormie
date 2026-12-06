@@ -1,0 +1,36 @@
+name: Check Windows desktop
+on:
+  pull_request:
+    paths:
+      - 'apps/windows/**'
+      - '.github/workflows/windows-desktop.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/windows/**'
+      - '.github/workflows/windows-desktop.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-desktop-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows-desktop:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 8.0.428
+      - name: Run Windows core tests
+        run: dotnet test apps/windows/src/Tormie.Windows.Tests/Tormie.Windows.Tests.csproj -c Release
+      - name: Publish WinUI candidate
+        run: >
+          dotnet publish apps/windows/src/Tormie.Windows.App/Tormie.Windows.App.csproj
+          -c Release -r win-x64 -o "${{ runner.temp }}/tormie-windows"
+      - name: Build UI Automation runner
+        run: dotnet build apps/windows/src/Tormie.Windows.EvalRunner/Tormie.Windows.EvalRunner.csproj -c Release
