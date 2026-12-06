@@ -9,7 +9,7 @@ public sealed class SignInViewModel : ObservableObject
     private readonly IWorkspaceController _controller;
     private readonly LocalSettings _settings;
 
-    private string _origin = "http://127.0.0.1:4173";
+    private string _origin = "https://api.tormie.com";
     private string _email = string.Empty;
     private string _password = string.Empty;
     private string _errorMessage = string.Empty;

@@ -38,6 +38,12 @@
 .platform-action:hover { background:#e6ecdb; }
 .platform-detail { font-size:10px;line-height:1.6;color:#5f6a56;margin:10px 0 0; }
 .platform-visual { height:272px;margin-top:22px;position:relative;overflow:hidden;isolation:isolate; }
+.windows-card { grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:28px;background:#e9eddf;padding:26px 28px; }
+.windows-card .platform-card-copy { padding:0; }
+.windows-card .platform-card-copy>p { margin:12px 0 0;min-height:0; }
+.windows-download { flex:none; }
+.windows-download .get-button { width:100%; }
+.windows-download .text-button { min-height:36px; }
 .mac-card { background:#e9eddf; }
 .mac-visual { padding:20px 24px 0; }
 .mac-visual>img { width:100%;height:auto;display:block;border-radius:7px 7px 0 0;box-shadow:0 14px 30px #334d3224; }
@@ -98,6 +104,7 @@
   .platform-group-heading { display:block; }
   .platform-group-heading p { margin-top:10px; }
   .platform-cards { grid-template-columns:1fr;gap:22px; }
+  .windows-card { flex-direction:column;align-items:flex-start;gap:20px;padding:24px 26px; }
   .platform-title-row h3 { font-size:19px; }
   .platform-card-copy { padding:28px 26px 0; }
   .platform-card-copy>p:not(.platform-detail) { min-height:0; }
@@ -118,7 +125,7 @@
   .desktop-break { display:none; }
   .download-hero-actions { flex-direction:column;gap:8px; }
   .get-button { font-size:12px; }
-  .device-jump { justify-content:space-between;gap:4px; }
+  .device-jump { justify-content:center;flex-wrap:wrap;gap:0 12px; }
   .device-jump a { gap:5px;font-size:10px; }
   .device-jump svg { width:18px;height:18px; }
   .platform-group { margin-top:38px; }

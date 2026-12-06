@@ -73,6 +73,23 @@ The **Check Windows desktop** workflow runs core tests, publishes the x64 WinUI 
 builds the UI Automation runner on Windows. Installed interactive acceptance, Narrator,
 Snap, mixed DPI and MSIX publisher trust require their own target-host evidence.
 
+## Public preview releases
+
+The [Windows download page](https://tormie.com/download/#windows) offers an unsigned per-user setup for
+Windows 11 x64. The package includes the .NET and Windows App SDK runtimes. A new installation uses
+`https://api.tormie.com` and supports email sign-in.
+
+The Windows workflow builds the application and installer, checks silent install and removal, and
+builds the UI Automation runner. It also tests and builds the download page. A tag such as
+`windows-v0.1.0` on a reviewed commit already reachable from `main` publishes the setup and
+SHA-256 file to a GitHub prerelease. The job downloads and verifies both assets before it advances
+the `windows-downloads` manifest. That manifest selects the version served by
+`/download/windows` and `/download/windows/checksum`, so later tags update the website links without a
+new Cloudflare deployment.
+
+The hosted installer smoke checks the installed executable, runtime and Start menu registration.
+Interactive Windows acceptance, Authenticode signing and MSIX publisher trust are separate release evidence.
+
 ## Composition and private state
 
 `Composition/WindowsComposition.cs` binds the presentation layer to the real controller: the
@@ -85,7 +102,7 @@ Private state lives under `%LOCALAPPDATA%\Tormie`. `TORMIE_WINDOWS_STATE_ROOT` r
 evaluation run can start from a clean profile; the credentials stay DPAPI-sealed at CurrentUser
 scope in either location.
 
-## Installation channels
+## Development installation channels
 
 | Channel | Command | Requirements |
 | --- | --- | --- |

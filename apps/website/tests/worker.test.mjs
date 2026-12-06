@@ -444,3 +444,39 @@ test('HTML declines edge script injection while retaining its existing cache pol
   assert.match(response.headers.get('Cache-Control'), /max-age=0/);
   assert.match(response.headers.get('Content-Security-Policy'), /connect-src 'none'/);
 });
+
+test("the Windows setup and checksum follow the published Windows channel", async (t) => {
+  const fetchChannel = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ tag: "windows-v0.2.1", sha256: "a".repeat(64) }));
+
+  const setup = await worker.fetch(request(valid, {
+    url: `${origin}/download/windows`,
+    method: "GET",
+  }), {});
+  assert.equal(setup.status, 302);
+  assert.equal(setup.headers.get("Location"),
+    "https://github.com/getyak/tormie/releases/download/windows-v0.2.1/Tormie-Windows-x64-Setup.exe");
+
+  const checksum = await worker.fetch(request(valid, {
+    url: `${origin}/download/windows/checksum`,
+    method: "HEAD",
+  }), {});
+  assert.equal(checksum.status, 302);
+  assert.equal(checksum.headers.get("Location"),
+    "https://github.com/getyak/tormie/releases/download/windows-v0.2.1/SHA256SUMS.txt");
+  assert.equal(fetchChannel.mock.calls.length, 2);
+  assert.ok(fetchChannel.mock.calls.every(call =>
+    call.arguments[0] === "https://raw.githubusercontent.com/getyak/tormie/windows-downloads/windows-x64.json"));
+});
+
+test("an invalid Windows channel entry falls back to the first published preview", async (t) => {
+  const fetchChannel = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ tag: "../cli-packages/v2", sha256: "f".repeat(64) }));
+  const url = `${origin}/download/windows`;
+  const denied = await worker.fetch(request(valid, { url }), {});
+  assert.equal(denied.status, 405);
+  assert.equal(fetchChannel.mock.calls.length, 0);
+  const response = await worker.fetch(request(valid, { url, method: "GET" }), {});
+  assert.equal(response.headers.get("Location"),
+    "https://github.com/getyak/tormie/releases/download/windows-v0.1.0/Tormie-Windows-x64-Setup.exe");
+});
