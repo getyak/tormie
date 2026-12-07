@@ -553,11 +553,28 @@ struct LiveRecordDetail: View {
     guard let synced = store.records.first(where: { $0.id == detail.id }) else { return detail }
     return RecordMerge.apply(existing: [detail], incoming: [synced]).first ?? detail
   }
+  /// Long identifiers must not be hyphenated: a dash inside a hash reads as part of it.
+  private func unbrokenIdentifier(_ value: String, monospaced: Bool = false) -> some View {
+    ScrollView(.horizontal) {
+      Text(value).font(monospaced ? .caption.monospaced() : .caption).fixedSize().textSelection(.enabled)
+    }
+  }
+  /// The wire timestamp is provenance, not the headline a reader wants.
+  private var capturedAtLabel: String {
+    guard let date = RecordTimestamp.date(current.capturedAt) else { return current.capturedAt }
+    var style = Date.FormatStyle(date: .long, time: .shortened)
+    style.timeZone = current.meta?.timezone.flatMap { TimeZone(identifier: $0) } ?? .current
+    return date.formatted(style)
+  }
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
-          Text(current.capturedAt).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+          VStack(alignment: .leading, spacing: 2) {
+            Text(capturedAtLabel).font(.subheadline).foregroundStyle(.secondary)
+            Text(current.capturedAt).font(.caption2.monospacedDigit()).foregroundStyle(.tertiary)
+              .textSelection(.enabled)
+          }
           if let location = current.meta?.captureContext?.savedLocationLabel { RecordPlaceLabel(label: location) }
           if editing {
             TextEditor(text: $draft).font(.body).frame(minHeight: 230)
@@ -640,14 +657,12 @@ struct LiveRecordDetail: View {
                 }
               }
               Text(meta.source ?? "Unknown source")
-              if let id = meta.sourceID { Text(id).font(.caption).textSelection(.enabled) }
+              if let id = meta.sourceID { unbrokenIdentifier(id) }
               if let hash = meta.sourceHash {
-                DisclosureGroup("Source fingerprint") {
-                  Text(hash).font(.caption.monospaced()).textSelection(.enabled)
-                }
+                DisclosureGroup("Source fingerprint") { unbrokenIdentifier(hash, monospaced: true) }
               }
               if let timezone = meta.timezone {
-                Text(timezone).font(.caption).foregroundStyle(.secondary)
+                Text("Time zone · " + timezone).font(.caption).foregroundStyle(.secondary)
               }
               if let html = meta.originalHTML {
                 DisclosureGroup("Original imported HTML") {
@@ -702,7 +717,7 @@ struct LiveRecordDetail: View {
                 .frame(minHeight: 44).accessibilityIdentifier("record-library-organization")
             }
             if let owner = detailOwner, owner == store.identity {
-              Button("Remind Me", systemImage: "bell") {
+              Button("Remind me", systemImage: "bell") {
                 if let account = try? SystemCaptureAccount(origin: owner.origin, userID: owner.userID) {
                   reminderTarget = ReminderEditorTarget(account: account, recordID: current.id, version: current.version)
                 }

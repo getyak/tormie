@@ -23,17 +23,17 @@ struct RecordReminderEditor: View {
     NavigationStack {
       Form {
         Section {
-          DatePicker("Remind Me", selection: $date, in: Date()..., displayedComponents: [.date, .hourAndMinute])
-          Toggle("Play Sound", isOn: $sound)
+          DatePicker("Remind me", selection: $date, in: Date()..., displayedComponents: [.date, .hourAndMinute])
+          Toggle("Play sound", isOn: $sound)
           Text("Tormie will remind you about this version. The notification hides your original text.")
             .font(.footnote).foregroundStyle(.secondary)
         }
         if let error { Section { Text(error).foregroundStyle(.red) } }
-      }.navigationTitle("Record Reminder").navigationBarTitleDisplayMode(.inline)
+      }.navigationTitle("Reminder").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
           ToolbarItem(placement: .confirmationAction) {
-            Button("Set Reminder") {
+            Button("Set reminder") {
               saving = true; error = nil
               Task {
                 defer { saving = false }
@@ -58,24 +58,24 @@ struct RecordReminderSettings: View {
       NavigationLink {
         List {
           Section {
-            LabeledContent("System Permission", value: reminders.authorization)
-            Text("Choose Remind Me on a record. Saving, syncing and ordinary AI replies never send a notification.")
+            LabeledContent("System permission", value: reminders.authorization)
+            Text("Choose Remind me on a record. Saving, syncing and ordinary AI replies never send a notification.")
               .font(.footnote).foregroundStyle(.secondary)
             Link("Open System Settings", destination: URL(string: UIApplication.openSettingsURLString)!)
           }
           if !reminders.reminders.isEmpty {
-            Section("Your Reminders") {
+            Section("Your reminders") {
               ForEach(reminders.reminders.filter { $0.phase != .completed }.sorted { $0.fireAt < $1.fireAt }) { reminder in
                 VStack(alignment: .leading, spacing: 8) {
                   Text(reminder.fireAt, format: .dateTime.year().month().day().hour().minute())
                   Text("Version \(reminder.version) · " + (reminder.phase == .scheduled ? "Scheduled" : "Not scheduled"))
                     .font(.caption).foregroundStyle(.secondary)
-                  if reminder.phase == .scheduled { Button("View Record") { reminders.open(reminder) } }
-                  Button("Change Time") {
+                  if reminder.phase == .scheduled { Button("View record") { reminders.open(reminder) } }
+                  Button("Change time") {
                     editing = ReminderEditorTarget(id: reminder.id, account: reminder.account, recordID: reminder.recordID,
                       version: reminder.version, fireAt: max(Date().addingTimeInterval(3600), reminder.fireAt), sound: reminder.sound)
                   }
-                  Button("Cancel Reminder", role: .destructive) {
+                  Button("Cancel reminder", role: .destructive) {
                     do { try reminders.complete(reminder) } catch { reminders.error = error.localizedDescription }
                   }
                 }.padding(.vertical, 6)
@@ -84,10 +84,10 @@ struct RecordReminderSettings: View {
           }
           if let notice = reminders.notice { Section { Text(notice).foregroundStyle(.secondary) } }
           if let error = reminders.error { Section { Text(error).foregroundStyle(.red) } }
-        }.navigationTitle("Record Reminders").settingsDone()
+        }.navigationTitle("Record reminders").settingsDone()
           .sheet(item: $editing) { RecordReminderEditor(target: $0) }
           .task { await reminders.bind(SystemCaptureBridge.shared.context?.account) }
-      } label: { Label("Record Reminders", systemImage: "bell") }
+      } label: { Label("Record reminders", systemImage: "bell") }
     }
   }
 }
@@ -113,15 +113,15 @@ struct ReminderOriginalView<AssetContent: View>: View {
             Text(text).font(.body).lineSpacing(5).textSelection(.enabled)
             ForEach(assets) { assetContent($0) }
             if let original, original.version != visibleVersion {
-              Button("View Current Version (\(original.version))") { self.text = original.text; assets = original.assets ?? []; visibleVersion = original.version }
+              Button("View current version (\(original.version))") { self.text = original.text; assets = original.assets ?? []; visibleVersion = original.version }
             }
-            Button("Mark Reviewed") {
+            Button("Mark reviewed") {
               do { try RecordReminders.shared.complete(reminder); dismiss() } catch { self.error = error.localizedDescription }
             }.frame(minHeight: 44)
           }
-          if let error { Text(error).foregroundStyle(.secondary); Button("Try Again") { Task { await load() } } }
+          if let error { Text(error).foregroundStyle(.secondary); Button("Try again") { Task { await load() } } }
         }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
-      }.navigationTitle("Reminded Record").navigationBarTitleDisplayMode(.inline)
+      }.navigationTitle("Reminded record").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         .task(id: store.identity?.storageKey) { await load() }
     }

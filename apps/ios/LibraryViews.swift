@@ -389,7 +389,7 @@ struct LibraryOrganizationDetail: View {
     return switch status {
     case "queued": "Waiting to organize"
     case "processing": "Organizing this note…"
-    case "ready": organization?.organization.entries.isEmpty == true ? "No entries found in this note" : "Organized"
+    case "ready": organization?.organization.entries.isEmpty == true ? "No Library entries for this note" : "Organized"
     case "needs_review": "Needs review"
     case "failed": "Couldn’t organize this note"
     case "not_requested": "No organization requested"
