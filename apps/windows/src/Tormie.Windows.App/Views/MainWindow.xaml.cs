@@ -212,6 +212,7 @@ public sealed partial class MainWindow : Window
 
         Page page = key switch
         {
+            "places" => new PlacesPage(_controller, OpenNoteFromPlaceAsync),
             "chat" => new ChatPage(_controller),
             "spaces" => new SpacesPage(_controller),
             "settings" => new SettingsPage(_controller),
@@ -233,5 +234,15 @@ public sealed partial class MainWindow : Window
 
         _pages[key] = page;
         return page;
+    }
+
+    private async Task OpenNoteFromPlaceAsync(string recordId)
+    {
+        Nav.SelectedItem = NotesItem;
+        ShowPage("notes");
+        if (PageHost.Content is NotesPage notes)
+        {
+            await notes.OpenFromPlacesAsync(recordId);
+        }
     }
 }

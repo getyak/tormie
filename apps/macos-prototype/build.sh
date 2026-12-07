@@ -18,6 +18,7 @@ mkdir -p "$bundle_path/Contents/MacOS" "$bundle_path/Contents/Resources/prototyp
 "$node_path" "$source_root/package-runtime.mjs" "$bundle_path/Contents/Resources/runtime"
 "$node_path" "$source_root/package-scenes.mjs" "$bundle_path/Contents/Resources/prototype/web/vendor/three"
 "$node_path" "$source_root/package-editor.mjs" "$bundle_path/Contents/Resources/prototype/vendor/vditor"
+"$node_path" "$source_root/package-map.mjs" "$bundle_path/Contents/Resources/prototype/web/vendor/maplibre"
 sparkle_flags=()
 if [[ -n "${TORMIE_SPARKLE_ROOT:-}${TORMIE_MAC_UPDATE_FEED:-}${TORMIE_MAC_UPDATE_PUBLIC_KEY:-}" ]]; then
   : "${TORMIE_SPARKLE_ROOT:?Point to the pinned Sparkle distribution}"

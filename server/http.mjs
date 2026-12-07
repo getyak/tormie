@@ -13,6 +13,7 @@ import {renameSync} from 'node:fs';
 import { join } from 'node:path';
 import { Store, Fault, fail, sha, validateID } from './store.mjs';
 import { configuration } from './config.mjs';
+import { RecordPlaces } from './record-places.mjs';
 import { OAuthBroker } from './oauth.mjs';
 import { RunService } from './runs.mjs';
 import { recordActivity } from './record-activity.mjs';
@@ -109,6 +110,7 @@ function assembleApplication({
   voiceProvider, libraryExtract, startBackgroundWork = true, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata))
 }) {
   const originalVerifier = createOriginalVerifier();
+  const recordPlaces = new RecordPlaces(store, config.photon_url, fetchImpl);
   const privacy = new AccountPrivacy({store,config}); store.privacy=privacy;
   const library = new Library(store, { config, privacy, fetchImpl, extract: libraryExtract });
   store.library = library;
@@ -357,7 +359,7 @@ function assembleApplication({
         record_version_pages: true, record_text_restoration: true, related_note_sources: true,
         notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true, note_research_sessions: true,
         card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
-        note_create_review: true, external_note_actions: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
+        note_places: true, note_create_review: true, external_note_actions: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
         message_only_chat: true,
         calendar_note_search: true, spaces_panel: true,
       },
@@ -639,7 +641,7 @@ function assembleApplication({
     if(path==='/onboarding'&&method==='GET') {sessionOnly(session);return json(response,200,{onboarding:onboarding.get(user)});}
     if(path==='/onboarding'&&method==='PUT') {sessionOnly(session);return json(response,200,{onboarding:onboarding.save(user,await data(request),key(request))});}
     if(path==='/privacy'&&['GET','PUT'].includes(method)){sessionOnly(session);return json(response,200,method==='GET'?privacy.read(user):privacy.update(user,await data(request)));}
-    if(path==='/auth/account'&&method==='DELETE'){sessionOnly(session);const input=await data(request);if(input.confirmation!=='DELETE')fail(400,'deletion_confirmation_required','Type DELETE to permanently delete this account.');privacy.assertIdle(user,{voiceBusy:(voiceOwners.get(user)||0)>0,runs});privacy.deleting.add(user);try{await oauth.revokeApple(user);store.authenticate(supplied);privacy.assertIdle(user,{voiceBusy:(voiceOwners.get(user)||0)>0,runs});const result=privacy.erase(user);setCookie(response,origin,'',new Date(0).toISOString());return json(response,200,result);}finally{privacy.deleting.delete(user);}}
+    if(path==='/auth/account'&&method==='DELETE'){sessionOnly(session);const input=await data(request);if(input.confirmation!=='DELETE')fail(400,'deletion_confirmation_required','Type DELETE to permanently delete this account.');privacy.assertIdle(user,{voiceBusy:(voiceOwners.get(user)||0)>0,runs});privacy.deleting.add(user);try{await oauth.revokeApple(user);store.authenticate(supplied);privacy.assertIdle(user,{voiceBusy:(voiceOwners.get(user)||0)>0,runs});const result=privacy.erase(user);recordPlaces.discovery.clear(user);setCookie(response,origin,'',new Date(0).toISOString());return json(response,200,result);}finally{privacy.deleting.delete(user);}}
     if (method === 'POST' && path === '/auth/logout') {
       store.revoke(supplied);
       if (session.kind === 'session') {
@@ -735,6 +737,29 @@ function assembleApplication({
     }
     const spaceVersion = path.match(/^\/agent-space\/versions\/(\d+)$/);
     if (spaceVersion && method === 'GET') { scope(session, 'space:read');const document=agents.spaceVersion(user, Number(spaceVersion[1]),agentID);if(document.memory.some(x=>x.sources.length))scope(session,'records:read');return json(response, 200, {space:{...document,memory:memoryItemsView(session,document.memory)}}); }
+    if (path === '/places' && method === 'GET') {
+      sessionOnly(session);
+      return json(response, 200, recordPlaces.list(user, url.searchParams.get('record_id')));
+    }
+    if (path === '/places/search' && method === 'GET') {
+      sessionOnly(session);
+      const controller = new AbortController();
+      const closed = () => controller.abort();
+      response.once('close', closed);
+      try {
+        const result = await recordPlaces.search(session, Object.fromEntries(url.searchParams), controller.signal);
+        if (controller.signal.aborted) return;
+        request.assertActive();
+        return json(response, 200, result);
+      } finally { response.removeListener('close', closed); }
+    }
+    const recordPlacePath = /^\/records\/([0-9a-f-]+)\/places$/i.exec(path);
+    if (recordPlacePath && method === 'PUT') {
+      sessionOnly(session);
+      const id = validateID(recordPlacePath[1]), input = await data(request, 28000);
+      request.assertActive();
+      return json(response, 200, recordPlaces.set(session, id, input));
+    }
     if (path === '/tags' && method === 'GET') { scope(session, 'records:read'); return json(response, 200, store.listTags(user)); }
     if(path==='/records/trash'&&method==='GET'){scope(session,'records:read');return json(response,200,store.listTrashedRecords(user,Object.fromEntries(url.searchParams),{agent:session.kind==='api'}));}
     const restorePath=path.match(/^\/records\/([0-9a-f-]+)\/restore$/i);

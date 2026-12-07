@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { editorAssetFiles, editorAssetRoot } from '../apps/macos-prototype/editor-assets.mjs';
+import { mapAssetFiles, mapAssetSource } from '../apps/macos-prototype/map-assets.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const webFiles = ['index.html', 'app.js', 'boot.js', 'api.mjs', 'workspace.mjs', 'workspace-layout.mjs', 'workspace-composer.mjs', 'workspace-quiet.mjs', 'workspace-motion.mjs', 'workspace-feedback.mjs', 'product-feedback.mjs', 'workspace-cards.mjs', 'workspace-record-work.mjs', 'workspace-onboarding.mjs', 'workspace-connections.mjs', 'workspace-chat-tools.mjs', 'outbox.mjs', 'style.css', 'shell.css', 'brand-shell.css', 'components.css', 'finishing.css', 'sw.js', 'companion.js', 'companion.css', 'companion-preview.html', 'companion-preview.css', 'companion-preview.js'];
@@ -22,6 +23,7 @@ routes.set('/design/workspace-sharing.css', resolve(root, 'design/workspace-shar
 for (const name of ['workspace-chat-tools.mjs','workspace-reminders.mjs','account-onboarding.mjs','live-caption-host.mjs','browser-workspace-host.mjs','capture-workspace.mjs','capture-workspace.css','writing-editor.mjs','writing-editor.css','desktop-workspace.mjs','desktop-workspace.css','workspace-markdown.mjs','workspace-drafts.mjs','capture-media.mjs','capture-media.css','agent-workspace.mjs','agent-workspace.css','account-conversation.mjs','account-conversation.css','workspace-delivery.mjs','workspace-conversations.mjs','reply-excerpt.mjs','account-records.mjs','account-records.css','account-privacy.mjs','account-settings.mjs','account-settings-view.mjs','account-settings.css','account-devices.mjs','account-devices.css']) routes.set('/' + name, resolve(root, 'apps/web', name));
 routes.set('/vendor/markdown-it/dist/browser/markdown-it.esm.min.mjs', resolve(root, 'node_modules/markdown-it/dist/browser/markdown-it.esm.min.mjs'));
 for (const name of editorAssetFiles) routes.set('/vendor/vditor/' + name, resolve(editorAssetRoot(resolve(root,'apps/macos-prototype')), name));
+for (const name of mapAssetFiles.keys()) routes.set('/vendor/maplibre/' + name, mapAssetSource(root, name));
 for(const name of desktopFiles)routes.set('/'+name,resolve(root,'apps/web',name));
 routes.set('/', routes.get('/index.html'));
 routes.set('/design/tokens.css', resolve(root, 'design/tokens.css'));

@@ -23,6 +23,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <TormieMapLibreDir Condition="'$(TormieMapLibreDir)' == ''">$(MSBuildProjectDirectory)\..\..\..\..\node_modules\maplibre-gl</TormieMapLibreDir>
   </PropertyGroup>
 
   <ItemGroup>
@@ -36,6 +37,11 @@
 
   <ItemGroup>
     <Content Include="Assets\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('$(TormieMapLibreDir)\dist\maplibre-gl.mjs')">
+    <Content Include="$(TormieMapLibreDir)\dist\maplibre-gl.mjs;$(TormieMapLibreDir)\dist\maplibre-gl-worker.mjs;$(TormieMapLibreDir)\dist\maplibre-gl-shared.mjs;$(TormieMapLibreDir)\dist\maplibre-gl.css;$(TormieMapLibreDir)\LICENSE.txt"
+        Link="Assets\Places\vendor\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

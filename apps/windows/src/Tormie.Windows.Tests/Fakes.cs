@@ -297,6 +297,15 @@ public sealed class FakeApiClient : ITormieApiClient
 
     public Task<int> SignOutOtherDevicesAsync(CancellationToken ct = default) => Task.FromResult(0);
 
+    public Task<PlacesSnapshot> GetPlacesAsync(string? recordId = null, CancellationToken ct = default) =>
+        Task.FromResult(new PlacesSnapshot(Array.Empty<PlaceGroup>(), Array.Empty<PlaceNoteReference>()));
+
+    public Task<PlaceSearchResult> SearchPlacesAsync(string query, string? recordId = null, bool discover = false, bool savedOnly = false, CancellationToken ct = default) =>
+        Task.FromResult(new PlaceSearchResult(Array.Empty<NotePlace>(), false));
+
+    public Task<PlacesSnapshot> SetNotePlaceAsync(string recordId, string role, string? selectionToken, CancellationToken ct = default) =>
+        GetPlacesAsync(recordId, ct);
+
     public Task<PanelsSnapshot> GetPanelsAsync(CancellationToken ct = default) =>
         Task.FromResult(new PanelsSnapshot(Array.Empty<PanelSummary>(), default, default));
 

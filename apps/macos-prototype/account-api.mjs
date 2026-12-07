@@ -5,7 +5,17 @@ const recordID = new RegExp(`^${uuid}$`, 'i');
 const page = ['limit', 'cursor'];
 const imageSize = { size: value => ['480', '960', '1600'].includes(value) };
 const skillVersion = { version: value => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value)) };
+const placeRecord = { record_id: value => recordID.test(value) };
+const placeSearch = {
+  ...placeRecord,
+  q: value => value.trim().length > 0 && [...value].length <= 120,
+  discover: value => value === '1',
+  saved: value => value === '1',
+};
 const routes = [
+  ['GET', /^places$/, ['record_id'], { values: placeRecord, error: 'Choose a saved note.' }],
+  ['GET', /^places\/search$/, ['q', 'record_id', 'discover', 'saved'], { values: placeSearch, error: 'Search for a place by name.', checkQuery: validatePlaceSearch }],
+  ['PUT', new RegExp(`^records/${uuid}/places$`, 'i'), [], { checkBody: validatePlaceWrite }],
   ['GET', /^records\/share-stats$/],
   ['GET|PUT', /^privacy$/],
   ['GET|POST', /^panels$/],
@@ -91,6 +101,19 @@ const routes = [
 ];
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 export const MAX_ACCOUNT_ASSET_BYTES = 32 * 1024 * 1024;
+
+function validatePlaceSearch(params) {
+  if (params.has('record_id') ? params.has('q') || params.has('discover') || params.has('saved') : !params.has('q')) {
+    throw fail('Choose a saved note for suggestions or search for a place by name.');
+  }
+}
+
+function validatePlaceWrite(body) {
+  if (!onlyKeys(body, ['role', 'selection_token']) || !['captured', 'mentioned'].includes(body.role) ||
+    !(body.selection_token === null || (typeof body.selection_token === 'string' && body.selection_token.length > 0 && body.selection_token.length <= 24000))) {
+    throw fail('Choose a place and its relationship to this note.');
+  }
+}
 
 function validateWaveformRange(params) {
   if (!params.size) return;

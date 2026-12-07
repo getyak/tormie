@@ -536,6 +536,7 @@ struct LiveRecordDetail: View {
   @State private var showsOriginalPhotos = false
   @State private var isReadingDetail = false
   @State private var reminderTarget: ReminderEditorTarget?
+  @State private var editingPlaces = false
   @State private var transcribing = false
   @State private var transcriptionRequest = UUID()
   @State private var editingTranscript = false
@@ -683,6 +684,11 @@ struct LiveRecordDetail: View {
             WorkspaceStateView(kind: .loading, title: "Saving this version…", compact: true)
           }
           if !editing {
+            if current.version > 0, store.config?.capabilities.notePlaces == true,
+              let detailSession, detailSession == store.connectionOwnerEpoch {
+              Button("Manage Places", systemImage: "mappin.and.ellipse") { editingPlaces = true }
+                .frame(minHeight: 44).accessibilityIdentifier("record-detail-places")
+            }
             if store.config?.capabilities.sharedLibrary == true, detailOwner == store.identity,
               let epoch = store.connectionOwnerEpoch {
               NavigationLink {
@@ -713,6 +719,11 @@ struct LiveRecordDetail: View {
         .onAppear { isReadingDetail = true }
         .onDisappear { isReadingDetail = false }
         .sheet(item: $reminderTarget) { RecordReminderEditor(target: $0) }
+        .sheet(isPresented: $editingPlaces) {
+          if let detailSession {
+            NotePlaceEditor(access: NotePlacesAccess(store: store, epoch: detailSession), recordID: record.id)
+          }
+        }
         .sheet(item: $shareRequest) { request in
           if request.isCurrent(in: store) {
             ShareCardStudio(document: request.document, client: store.client, owner: request.owner,
@@ -753,7 +764,7 @@ struct LiveRecordDetail: View {
   }
   private var canShareCard: Bool {
     isReadingDetail && detailOwner != nil && detailOwner == store.identity && detailSession == store.writingSessionID && !editing
-      && !editingTranscript && !saving && reminderTarget == nil && ShareCardDocument.record(current).hasContent
+      && !editingTranscript && !saving && reminderTarget == nil && !editingPlaces && ShareCardDocument.record(current).hasContent
   }
   private func presentShare(_ document: ShareCardDocument) {
     guard canShareCard, let owner = detailOwner, let session = detailSession else { return }

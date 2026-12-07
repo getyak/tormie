@@ -69,6 +69,15 @@ note's action menu. Opening a cited version keeps the conversation and its compo
 Each conversation keeps its own unsent text and references when switching threads during the
 same workspace session.
 
+When the workspace supports Places, the navigation rail opens a map and grouped notes. Search
+saved names and aliases there, or set the map to follow the system, light, or dark. A note's
+**Manage places** action edits its capture and mention independently. Typing searches the workspace
+and Tormie's place catalog. **Search public map sources** sends the typed place name for discovery.
+The map uses the Evergreen WebView2 runtime, a bundled MapLibre renderer, and OpenFreeMap tiles.
+The place list stays usable when the runtime or tiles are unavailable. The installer and MSIX
+scripts use Node.js, npm and `tar` to package the renderer from the root lockfile. For direct
+development builds with the map, run `npm ci` from the repository root first.
+
 The **Check Windows desktop** workflow runs core tests, publishes the x64 WinUI candidate and
 builds the UI Automation runner on Windows. Installed interactive acceptance, Narrator,
 Snap, mixed DPI and MSIX publisher trust require their own target-host evidence.

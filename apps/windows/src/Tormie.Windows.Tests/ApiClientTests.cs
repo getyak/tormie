@@ -81,6 +81,44 @@ public sealed class ApiClientTests
     }
 
     [Fact]
+    public async Task Clearing_a_place_sends_an_explicit_null_and_keeps_the_other_role()
+    {
+        var client = Client(request =>
+        {
+            Assert.Equal(HttpMethod.Put, request.Method);
+            Assert.Equal("/api/v1/records/sample-note/places", request.RequestUri?.AbsolutePath);
+            using var body = request.Content!.ReadAsStream();
+            using var payload = JsonDocument.Parse(body);
+            Assert.Equal("captured", payload.RootElement.GetProperty("role").GetString());
+            Assert.Equal(JsonValueKind.Null, payload.RootElement.GetProperty("selection_token").ValueKind);
+            return StubHandler.Json(HttpStatusCode.OK, """
+            {"places":[{"id":"area","label":"Sample district","detail":"Sample city","category":"District","precision":"area",
+             "aliases":["District"],"latitude":0,"longitude":1,"notes":[{"id":"sample-note","title":"Sample","role":"mentioned"}]}],"unlocated":[]}
+            """);
+        }, out _);
+
+        var group = Assert.Single((await client.SetNotePlaceAsync("sample-note", "captured", null)).Places);
+
+        Assert.Equal(0d, group.Place.Latitude);
+        Assert.Equal("mentioned", Assert.Single(group.Notes).Role);
+    }
+
+    [Fact]
+    public async Task Discovering_a_place_sends_only_the_typed_query()
+    {
+        var client = Client(request =>
+        {
+            Assert.Equal("/api/v1/places/search?q=O%27Fallon&discover=1", request.RequestUri?.PathAndQuery);
+            return StubHandler.Json(HttpStatusCode.OK, """{"places":[],"discovery_available":true,"discovery_unavailable":true}""");
+        }, out _);
+
+        var result = await client.SearchPlacesAsync("O'Fallon", "private-note-id", discover: true);
+
+        Assert.True(result.DiscoveryAvailable);
+        Assert.True(result.DiscoveryUnavailable);
+    }
+
+    [Fact]
     public async Task Writes_send_a_stable_idempotency_key()
     {
         var client = Client(_ => StubHandler.Json(HttpStatusCode.OK, """{"record":{"id":"r1","version":1,"text":"t","kind":"text","created_at":"2026-12-05T10:00:00.000Z","updated_at":"2026-12-05T10:00:00.000Z","captured_at":"2026-12-05T10:00:00.000Z","tags":[],"assets":[],"meta":{"schema_version":1}},"feedback":{"status":"not_requested"}}"""), out var handler);

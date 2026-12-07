@@ -189,6 +189,9 @@
                     AutomationProperties.AutomationId="Tormie.Notes.ReferenceInChat" />
                 <MenuFlyoutItem Text="Version history" Click="OnHistoryClick"
                     AutomationProperties.AutomationId="Tormie.Notes.History" />
+                <MenuFlyoutItem Text="Manage places" Click="OnManagePlacesClick"
+                    Visibility="{Binding ManagePlacesVisibility}"
+                    AutomationProperties.AutomationId="Tormie.Notes.ManagePlaces" />
                 <MenuFlyoutItem Text="Export text" Click="OnExportClick"
                     AutomationProperties.AutomationId="Tormie.Notes.Export" />
                 <MenuFlyoutSeparator />
@@ -298,6 +301,15 @@
                         AutomationProperties.Name="Export attachment" />
                     <Button
                         Grid.Column="2"
+                        Content="Preview"
+                        Visibility="{Binding CanPreview, Converter={StaticResource BooleanVisibility}}"
+                        Style="{StaticResource TormieQuietButton}"
+                        Tag="{Binding}"
+                        Click="OnAttachmentPreviewClick"
+                        AutomationProperties.AutomationId="Tormie.Notes.AttachmentPreview"
+                        AutomationProperties.Name="Preview original attachment" />
+                    <Button
+                        Grid.Column="3"
                         Content="Remove"
                         Style="{StaticResource TormieQuietButton}"
                         Tag="{Binding}"

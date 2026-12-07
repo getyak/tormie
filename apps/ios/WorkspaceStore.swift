@@ -7,6 +7,8 @@ private struct RecordTrashSyncRestart: Error {}
 enum WorkspaceSheet: Hashable, Identifiable {
   case capture, attachment, photos, voice, video, settings, syncSettings, privacy, search, conversationAgents, captureDrafts, connections, trash
   case library(UUID)
+  case places(UUID)
+  case placeEditor(recordID: String, epoch: UUID)
   case agentSpace(String)
   var id: Self { self }
   static func identityButton(onChat: Bool, agentID: String = "tormie") -> Self { .agentSpace(onChat ? agentID : "tormie") }

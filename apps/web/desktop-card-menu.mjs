@@ -54,7 +54,7 @@ export function createCardMenu({getIdentity,onAction,icon=()=>'',unavailable=()=
  }
  function activate(action){
   if(!current())return close();const selected=structuredClone(record),identity=owner;
-  const context={isCurrent:()=>identity===stamp(getIdentity())};close();
+  const context={isCurrent:()=>identity===stamp(getIdentity()),opener:anchor};close();
   Promise.resolve().then(()=>onAction(action,selected,context)).catch(()=>{});
  }
  function keydown(event){
@@ -84,7 +84,7 @@ export function createCardMenu({getIdentity,onAction,icon=()=>'',unavailable=()=
  }
  function openMore(){
   if(!current())return close();if(sub){sub.remove();sub=null;moreButton.setAttribute('aria-expanded','false');return;}
-  sub=document.createElement('div');sub.className='card-menu card-menu-sub';sub.role='menu';sub.setAttribute('aria-label','More note actions');sub.addEventListener('keydown',keydown);sub.append(...more.map(item));if(record.canOpenLibrary)sub.append(item(['library','View in Library','library']));document.body.append(sub);position(sub,moreButton.getBoundingClientRect(),true);moreButton.setAttribute('aria-expanded','true');items(sub)[0]?.focus();
+  sub=document.createElement('div');sub.className='card-menu card-menu-sub';sub.role='menu';sub.setAttribute('aria-label','More note actions');sub.addEventListener('keydown',keydown);sub.append(...more.map(item));if(record.canEditPlaces)sub.append(item(['place','Edit places','place']));if(record.canOpenLibrary)sub.append(item(['library','View in Library','library']));document.body.append(sub);position(sub,moreButton.getBoundingClientRect(),true);moreButton.setAttribute('aria-expanded','true');items(sub)[0]?.focus();
  }
  function countAfterOpening(text, opening, update) {
   const segments = wordSegments(text)[Symbol.iterator]();
