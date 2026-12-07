@@ -231,6 +231,7 @@ test('Mac Quick Note has a single compact toolbar, working overflow, and keeps i
    {id:'quick',title:'Quick Note',keys:['⌃','⌥','⌘','N'],enabled:true,active:true,global:true},
    {id:'voice',title:'Voice Note',keys:['⌃','⌥','⌘','V'],enabled:true,active:true,global:true},
    {id:'new',title:'New note',keys:['⌘','N'],enabled:true,active:true,global:false},
+   {id:'save',title:'Save',keys:['⌘','S'],enabled:true,active:true,global:false},
   ];
   window.webkit={messageHandlers:{tormie:{postMessage(message){
    window.calls.push(message);
@@ -256,7 +257,7 @@ test('Mac Quick Note has a single compact toolbar, working overflow, and keeps i
  const file=quick.getByRole('button',{name:'Add files',exact:true});
  const microphone=quick.getByRole('button',{name:'Record voice',exact:true});
  const more=quick.locator('summary[aria-label="More tools"]');
- const save=quick.getByRole('button',{name:'Save',exact:true});
+ const save=quick.locator('[data-capture-save]');
  for(const [width,height] of [[420,214],[336,178]]){
   await page.setViewportSize({width,height});
   const boxes=await Promise.all([file,microphone,more,save].map(control=>control.boundingBox()));
@@ -264,6 +265,7 @@ test('Mac Quick Note has a single compact toolbar, working overflow, and keeps i
   const centers=boxes.map(box=>box.y+box.height/2);
   assert.ok(Math.max(...centers)-Math.min(...centers)<=2,'All four controls are on a single line');
   assert.equal(await quick.evaluate(dialog=>dialog.scrollHeight<=dialog.clientHeight),true,'An empty note does not scroll');
+  assert.equal(await save.evaluate(button=>button.scrollWidth<=button.clientWidth),true,'Save has room for its keyboard hint');
  }
  assert.equal(await quick.getByRole('button',{name:'Record audio only'}).isVisible(),false);
  await more.click();

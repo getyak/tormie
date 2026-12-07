@@ -84,6 +84,9 @@
   line-height: 1.55;
   overflow: auto;
 }
+#mac-shortcut-capture :is(.capture-editor > textarea,.capture-live,.capture-live .vditor-content,.capture-live .vditor-ir,.capture-live .vditor-reset) {
+  background: transparent;
+}
 #mac-shortcut-capture .capture-live.vditor { min-height: 0 !important; }
 #mac-shortcut-capture [data-capture-media] { max-height: 35dvh; overflow: auto; }
 #mac-shortcut-capture .capture-editor > textarea { resize: none; }
@@ -167,6 +170,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  width: auto;
   min-height: 32px;
   padding: 0 11px;
   border: 0;
