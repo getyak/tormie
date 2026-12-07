@@ -191,14 +191,14 @@ test('Product 10 uses the ordinary note cards for text and media after applying 
   await card(written).getByRole('button', { name: 'Note actions' }).click();
   await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
   await card(written).getByRole('textbox', { name: 'Edit note', exact: true }).fill(revision);
-  await card(written).getByRole('button', { name: 'Save edit', exact: true }).click();
+  await card(written).getByRole('button', { name: 'Save changes', exact: true }).click();
   await page.waitForFunction(({ id, text }) => document.querySelector('[data-record="' + id + '"] .record-body')?.textContent.includes(text),
     { id: written.id, text: 'coastal field notes revised' });
   assert.equal(calls.filter(call => call.method === 'PATCH' && call.endpoint === '/records/' + written.id).length, 1);
   await card(written).hover();
   await card(written).getByRole('button', { name: 'Share card', exact: true }).click();
   const share = page.getByRole('dialog', { name: 'Share', exact: true });
-  await share.getByRole('button', { name: 'Share image', exact: true }).waitFor();
+  await share.getByRole('button', { name: /^(Share|Download) image$/ }).waitFor();
   await page.waitForFunction(() => document.querySelector('.share-studio [data-share]:enabled'));
   await page.keyboard.press('Escape');
   await share.waitFor({ state: 'hidden' });

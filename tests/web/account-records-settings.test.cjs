@@ -55,11 +55,11 @@ test('inspector fetches authoritative full versions, keeps exact cited version a
  const {page}=await fixture(t);const remote=[];page.on('request',r=>{if(r.url().includes('example.invalid'))remote.push(r.url());});
  await page.evaluate(()=>records.open({source:{record_id:id,version:1,quote:'Cited excerpt'}}));
  assert.equal(await page.locator('[data-record-text]').textContent(),'Synthetic original version 1');
- assert.equal(await page.getByRole('combobox',{name:'Saved version'}).count(),0);
+ assert.equal(await page.getByRole('combobox',{name:'Saved version'}).locator('option').count(),3);
  await page.getByText('Imported original HTML',{exact:true}).click();assert.match(await page.locator('[data-original-html]').textContent(),/<img src=/);assert.equal(await page.evaluate(()=>!!window.unsafe),false);assert.equal(remote.length,0);
  await page.getByRole('button',{name:'Reference in conversation',exact:true}).click();assert.equal(await page.evaluate(()=>references[0].version),1);assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages')),false);
  await page.getByRole('button',{name:'Share note',exact:true}).click();assert.equal(await page.evaluate(()=>shares[0][0].text),'Synthetic original version 1');
- await page.evaluate(()=>records.open({source:{record_id:id,version:99}}));await page.getByText('The cited note is unavailable.',{exact:false}).waitFor();assert.equal(await page.locator('[data-record-text]').count(),0);
+ await page.evaluate(()=>records.open({source:{record_id:id,version:99}}));await page.getByText('Version 99 is unavailable.',{exact:false}).waitFor();assert.equal(await page.locator('[data-record-text]').count(),0);
 });
 
 test('exact saved transcript timestamps seek a real original without dispatch on open or playing automatically', async t => {
@@ -102,7 +102,7 @@ test('exact saved transcript timestamps seek a real original without dispatch on
   assert.equal(assetRequests.length, 0);
   await page.getByRole('button', { name: 'Transcribe with timestamps', exact: true }).click();
   await page.getByText('Transcript timestamps', { exact: true }).waitFor();
-  assert.equal(app.store.getCurrentRecord(user.id, record.id).version, 2);
+  assert.equal(await page.getByRole('combobox', { name: 'Saved version' }).inputValue(), '2');
   await page.getByText('Transcript timestamps', { exact: true }).click();
   assert.equal(assetRequests.length, 0);
   await page.getByRole('button', { name: /0:01.*第二句/ }).click();
@@ -117,7 +117,7 @@ test('exact saved transcript timestamps seek a real original without dispatch on
   assert.equal(correction.status(), 200);
   await page.evaluate(() => records.refresh());
   assert.equal(await page.getByText('Transcript timestamps', { exact: true }).count(), 0);
-  await page.evaluate(id => records.open({ source: { record_id: id, version: 2 } }), record.id);
+  await page.getByRole('combobox', { name: 'Saved version' }).selectOption('2');
   await page.getByText('Transcript timestamps', { exact: true }).click();
   await page.getByRole('button', { name: /0:01.*第二句/ }).waitFor();
   assert.equal(providerCalls, 1);
@@ -146,17 +146,17 @@ test('an older ordinary transcription receipt leaves a newer timed retry in dura
 });
 
 test('dirty edit survives failure and reopen; conflict compares latest before explicit rebase',async t=>{
- const {page}=await fixture(t);await page.evaluate(()=>records.open({record:{id}}));await page.getByRole('button',{name:'Edit note',exact:true}).click();await page.getByRole('textbox',{name:'Note text'}).fill('Synthetic durable human edit');
- await page.waitForFunction(async()=>!!(await drafts.read('account-record-edit:'+id))?.text);await page.evaluate(()=>window.failSave=true);await page.getByRole('button',{name:'Save changes',exact:true}).click();await page.getByRole('status').filter({hasText:'Synthetic offline'}).waitFor();
- await page.evaluate(async()=>{records.dispose();makeRecords();await records.open({record:{id}});});assert.equal(await page.getByRole('textbox',{name:'Note text'}).inputValue(),'Synthetic durable human edit');
- await page.evaluate(()=>{failSave=false;conflict=true;versions.push({...versions.at(-1),version:4,text:'Synthetic latest remote edit'});});await page.getByRole('button',{name:'Save changes',exact:true}).click();await page.getByRole('region',{name:'Record conflict'}).waitFor();await page.getByRole('region',{name:'Record conflict'}).getByText('Synthetic latest remote edit',{exact:true}).waitFor();
- assert.equal(await page.getByRole('button',{name:'Save changes',exact:true}).isDisabled(),true);await page.getByRole('button',{name:'Keep my draft',exact:true}).click();await page.evaluate(()=>conflict=false);await page.getByRole('button',{name:'Save changes',exact:true}).click();await page.waitForFunction(()=>changed===1);assert.equal(await page.evaluate(()=>calls.filter(c=>c.options.method==='PATCH').at(-1).options.body.expected_version),4);
+ const {page}=await fixture(t);await page.evaluate(()=>records.open({record:{id}}));await page.getByRole('button',{name:'Edit as new version',exact:true}).click();await page.getByRole('textbox',{name:'New version text'}).fill('Synthetic durable human edit');
+ await page.waitForFunction(async()=>!!(await drafts.read('account-record-edit:'+id))?.text);await page.evaluate(()=>window.failSave=true);await page.getByRole('button',{name:'Save new version',exact:true}).click();await page.getByRole('status').filter({hasText:'Synthetic offline'}).waitFor();
+ await page.evaluate(async()=>{records.dispose();makeRecords();await records.open({record:{id}});});assert.equal(await page.getByRole('textbox',{name:'New version text'}).inputValue(),'Synthetic durable human edit');
+ await page.evaluate(()=>{failSave=false;conflict=true;versions.push({...versions.at(-1),version:4,text:'Synthetic latest remote edit'});});await page.getByRole('button',{name:'Save new version',exact:true}).click();await page.getByRole('region',{name:'Record conflict'}).waitFor();await page.getByText('Synthetic latest remote edit',{exact:true}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'Save new version',exact:true}).isDisabled(),true);await page.getByRole('button',{name:'Keep my draft',exact:true}).click();await page.evaluate(()=>conflict=false);await page.getByRole('button',{name:'Save new version',exact:true}).click();await page.waitForFunction(()=>changed===1);assert.equal(await page.evaluate(()=>calls.filter(c=>c.options.method==='PATCH').at(-1).options.body.expected_version),4);
 });
 
 test('saved audio retry retains durable request identity through module reopening',async t=>{
  const {page}=await fixture(t);await page.evaluate(async()=>{failTranscript=true;versions.forEach(record=>record.meta.text_layer='derived_transcript');await records.open({record:{id}});});await page.getByRole('button',{name:'Transcribe audio',exact:true}).click();await page.getByRole('status').filter({hasText:'Synthetic lost acknowledgement'}).waitFor();
  await page.evaluate(async()=>{records.dispose();makeRecords();failTranscript=false;versions.push({...versions.at(-1),version:5,text:'Synthetic later written caption',meta:{source:'web'}});await records.open({record:{id}});});await page.getByRole('button',{name:'Transcribe audio',exact:true}).click();await page.waitForFunction(()=>changed===1);
- const attempts=await page.evaluate(()=>calls.filter(c=>c.path.endsWith('/transcript')));assert.equal(attempts.length,2);assert.equal(attempts[0].options.idempotencyKey,attempts[1].options.idempotencyKey);assert.deepEqual(attempts[1].options.body,{expected_version:3});assert.equal(await page.locator('[data-record-text]').textContent(),'Synthetic later written caption');
+ const attempts=await page.evaluate(()=>calls.filter(c=>c.path.endsWith('/transcript')));assert.equal(attempts.length,2);assert.equal(attempts[0].options.idempotencyKey,attempts[1].options.idempotencyKey);assert.deepEqual(attempts[1].options.body,{expected_version:3});assert.equal(await page.locator('[data-record-text]').textContent(),'Synthetic derived transcript');await page.getByText(/Latest is version 5/).waitFor();
 });
 
 test('tag scope search and paging preserve exact tag and do not mutate originals',async t=>{
@@ -188,11 +188,11 @@ test('settings shows verified service identity/session, password and provider co
 
 test('rendered record edit and tag scope round-trip against temporary real SQLite HTTP service',async t=>{
  const {page,app,user}=await fixture(t,{real:true});const record=app.store.createRecord(user.id,{text:'Synthetic actual original #proof/child',kind:'text'},'synthetic-record-create');app.store.updateRecord(user.id,record.id,{expected_version:1,text:'Synthetic actual second #proof/child'},'synthetic-record-edit');
- await page.evaluate(id=>records.open({source:{record_id:id,version:1}}),record.id);assert.equal(await page.locator('[data-record-text]').textContent(),'Synthetic actual original #proof/child');assert.equal(await page.getByRole('button',{name:'Edit note',exact:true}).count(),0);assert.equal(await page.getByRole('textbox',{name:'Note text'}).count(),0);await page.getByRole('button',{name:'Open current note',exact:true}).click();await page.getByRole('button',{name:'Edit note',exact:true}).click();await page.getByRole('textbox',{name:'Note text'}).fill('Synthetic actual third #proof/child');await page.getByRole('button',{name:'Save changes',exact:true}).click();await page.waitForFunction(()=>changed===1);const saved=app.store.getRecord(user.id,record.id);assert.equal(saved.versions.length,3);assert.equal(saved.record.version,3);assert.equal(saved.versions[0].text,'Synthetic actual original #proof/child');
- await page.evaluate(()=>records.open({tag:'#proof'}));await page.getByRole('button',{name:'Open note',exact:true}).waitFor();assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n,0);
+ await page.evaluate(id=>records.open({source:{record_id:id,version:1}}),record.id);assert.equal(await page.locator('[data-record-text]').textContent(),'Synthetic actual original #proof/child');assert.equal(await page.getByRole('button',{name:'Edit as new version',exact:true}).count(),0);assert.equal(await page.getByRole('textbox',{name:'New version text'}).count(),0);await page.getByRole('combobox',{name:'Saved version'}).selectOption('2');await page.getByRole('button',{name:'Edit as new version',exact:true}).click();await page.getByRole('textbox',{name:'New version text'}).fill('Synthetic actual third #proof/child');await page.getByRole('button',{name:'Save new version',exact:true}).click();await page.waitForFunction(()=>changed===1);const saved=app.store.getRecord(user.id,record.id);assert.equal(saved.versions.length,3);assert.equal(saved.record.version,3);assert.equal(saved.versions[0].text,'Synthetic actual original #proof/child');
+ await page.evaluate(()=>records.open({tag:'#proof'}));await page.getByRole('button',{name:'Inspect version 3',exact:true}).waitFor();assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n,0);
 });
 
-test('ordinary note inspection shows current text and follows a concurrent save', async t => {
+test('a version page opens old originals on demand and ignores a late response from a previous selection', async t => {
  const { page, app, user, context, origin } = await fixture(t, { real: true });
  const capabilities = (await (await context.request.get(origin + '/api/v1/config')).json()).capabilities;
  const original = app.store.createRecord(user.id, { text: 'Synthetic first saved wording.' }, 'first');
@@ -207,10 +207,28 @@ test('ordinary note inspection shows current text and follows a concurrent save'
  }, { id: original.id, capabilities });
  await page.getByText(original.text, { exact: true }).waitFor();
  assert.deepEqual(await page.evaluate(path => calls.filter(call => call.path.startsWith(path)).map(call => call.path), path), [path + '/versions', path + '/versions/1']);
- assert.equal(await page.getByLabel('Saved version', { exact: true }).count(), 0);
- await page.getByRole('button', { name: 'Open current note', exact: true }).click();
- await page.getByRole('button', { name: 'Edit note', exact: true }).click();
- await page.getByRole('textbox', { name: 'Note text' }).fill('Synthetic reviewed version 104.');
+ const versions = page.getByLabel('Saved version', { exact: true });
+ assert.equal(await versions.locator('option').count(), 101);
+ await page.getByRole('button', { name: 'More versions', exact: true }).click();
+ await page.waitForFunction(() => document.querySelectorAll('select[aria-label="Saved version"] option').length === 103);
+
+ let release, started;
+ const hold = new Promise(resolve => { release = resolve; });
+ const received = new Promise(resolve => { started = resolve; });
+ t.after(release);
+ await page.route('**/api/v1' + path + '/versions/2', async route => { started(); await hold; await route.continue(); });
+ await versions.selectOption('2');
+ await received;
+ await versions.selectOption('3');
+ await page.getByText('Synthetic wording at version 3.', { exact: true }).waitFor();
+ const oldResponse = page.waitForResponse('**/api/v1' + path + '/versions/2');
+ release(); await (await oldResponse).finished();
+ await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+ assert.equal(await page.locator('[data-record-text]').textContent(), 'Synthetic wording at version 3.');
+
+ await versions.selectOption('103');
+ await page.getByRole('button', { name: 'Edit as new version', exact: true }).click();
+ await page.getByRole('textbox', { name: 'New version text' }).fill('Synthetic reviewed version 104.');
  let releaseReceipt, written;
  const waitForReceipt = new Promise(resolve => { releaseReceipt = resolve; });
  const patchWritten = new Promise(resolve => { written = resolve; });
@@ -225,22 +243,58 @@ test('ordinary note inspection shows current text and follows a concurrent save'
  const requestedLatest = new Promise(resolve => { requestedIndex = resolve; });
  t.after(releaseIndex);
  await page.route('**/api/v1' + path + '/versions', async route => { requestedIndex(); await holdIndex; await route.continue(); }, { times: 1 });
- await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+ await page.getByRole('button', { name: 'Save new version', exact: true }).click();
  await patchWritten;
  app.store.updateRecord(user.id, original.id, { expected_version: 104, text: 'Synthetic concurrent version 105.' }, 'v105');
  releaseReceipt();
- await page.getByText('Note updated.', { exact: true }).waitFor();
+ await page.getByText('New version saved. Previous versions retained.', { exact: true }).waitFor();
  assert.equal(await page.locator('[data-record-text]').textContent(), 'Synthetic reviewed version 104.');
  await requestedLatest;
  const reminder = page.getByLabel('Reminder time', { exact: true });
  await reminder.fill('2027-01-15T12:00');
  releaseIndex();
- await page.locator('[data-record-text]').getByText('Synthetic concurrent version 105.', { exact: true }).waitFor();
+ await versions.locator('option').filter({ hasText: 'Version 105 · latest' }).waitFor({ state: 'attached' });
  assert.equal(await reminder.inputValue(), '2027-01-15T12:00');
+ await versions.selectOption('105');
+ await page.locator('[data-record-text]').getByText('Synthetic concurrent version 105.', { exact: true }).waitFor();
  assert.equal(await page.evaluate(path => calls.filter(call => call.path === path && !call.options.method).length, path), 0);
 });
 
-test('audio polling updates the current note without requesting earlier pages', async t => {
+test('use latest after a restore conflict keeps the newest source when an older request is still loading', async t => {
+ const { page, app, user, context, origin } = await fixture(t, { real: true });
+ const capabilities = (await (await context.request.get(origin + '/api/v1/config')).json()).capabilities;
+ const original = app.store.createRecord(user.id, { text: 'Synthetic version one.' }, 'original');
+ app.store.updateRecord(user.id, original.id, { expected_version: 1, text: 'Synthetic version two.' }, 'edit-2');
+ app.store.updateRecord(user.id, original.id, { expected_version: 2, text: 'Synthetic version three.' }, 'edit-3');
+ await page.evaluate(async ({ id, capabilities }) => {
+  window.recordCapabilities = capabilities;
+  records.dispose(); makeRecords(); await records.open({ record: { id, version: 1 } });
+ }, { id: original.id, capabilities });
+ await page.getByRole('button', { name: 'Review text restoration', exact: true }).click();
+ app.store.updateRecord(user.id, original.id, { expected_version: 3, text: 'Synthetic version four.' }, 'edit-4');
+ await page.getByRole('button', { name: 'Restore as new version', exact: true }).click();
+ const conflict = page.getByRole('region', { name: 'Record conflict' });
+ await conflict.getByText('Synthetic version four.', { exact: true }).waitFor();
+ let release, requested;
+ const hold = new Promise(resolve => { release = resolve; });
+ const received = new Promise(resolve => { requested = resolve; });
+ t.after(release);
+ const routePath = '**/api/v1/records/' + original.id + '/versions/2';
+ await page.route(routePath, async route => { requested(); await hold; await route.continue(); });
+ await page.getByLabel('Saved version', { exact: true }).selectOption('2');
+ await received;
+ await conflict.getByRole('button', { name: 'Use latest', exact: true }).click();
+ await page.locator('[data-record-text]').getByText('Synthetic version four.', { exact: true }).waitFor();
+ const prior = page.waitForResponse(routePath);
+ release(); await (await prior).finished();
+ await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+ assert.equal(await page.locator('[data-record-text]').textContent(), 'Synthetic version four.');
+ assert.equal(await page.getByLabel('Saved version', { exact: true }).inputValue(), '4');
+ await page.getByRole('button', { name: 'Reference in conversation', exact: true }).click();
+ assert.equal(await page.evaluate(() => references.at(-1).version), 4);
+});
+
+test('an audio polling jump by more than a page leaves intervening versions reachable', async t => {
  const { page } = await fixture(t);
  await page.clock.install();
  await page.evaluate(async () => {
@@ -264,9 +318,10 @@ test('audio polling updates the current note without requesting earlier pages', 
   records.dispose(); makeRecords(); await records.open({ record: { id } });
  });
  await page.clock.fastForward(2100);
- await page.locator('[data-record-text]').getByText('Synthetic audio version 305.', { exact: true }).waitFor();
- assert.equal(await page.getByLabel('Saved version', { exact: true }).count(), 0);
- assert.equal(await page.evaluate(() => calls.some(call => call.path.includes('before_version='))), false);
+ await page.getByLabel('Saved version', { exact: true }).locator('option').filter({ hasText: 'Version 206' }).waitFor({ state: 'attached' });
+ await page.getByRole('button', { name: 'More versions', exact: true }).click();
+ await page.getByLabel('Saved version', { exact: true }).locator('option').filter({ hasText: 'Version 205' }).waitFor({ state: 'attached' });
+ assert.equal(await page.evaluate(() => calls.filter(call => call.path.includes('before_version=')).at(-1).path.endsWith('before_version=206')), true);
 });
 
 test('original media loads only on explicit inspection, uses authenticated Blob and releases viewer on account switch',async t=>{
@@ -290,7 +345,7 @@ test('native provider linking uses native capability and password updates never 
 });
 
 test('an edit draft survives page reload, and storage failure blocks dispatch with original words retained',async t=>{
- const {page,setup}=await fixture(t);await page.evaluate(()=>records.open({record:{id}}));await page.getByRole('button',{name:'Edit note',exact:true}).click();await page.getByRole('textbox',{name:'Note text'}).fill('Synthetic browser-restart edit');await page.waitForFunction(async()=>(await drafts.read('account-record-edit:'+id))?.text==='Synthetic browser-restart edit');await page.reload();await setup();await page.evaluate(()=>records.open({record:{id}}));assert.equal(await page.getByRole('textbox',{name:'Note text'}).inputValue(),'Synthetic browser-restart edit');await page.evaluate(()=>drafts.forIdentity=()=>({read:key=>drafts.read(key),save:async()=>{throw new Error('Synthetic storage unavailable');},remove:key=>drafts.remove(key)}));await page.evaluate(()=>records.open({record:{id}}));await page.getByRole('textbox',{name:'Note text'}).fill('Synthetic unsaved storage failure');await page.getByRole('button',{name:'Save changes',exact:true}).click();await page.getByRole('status').filter({hasText:'Synthetic storage unavailable'}).waitFor();assert.equal(await page.getByRole('textbox',{name:'Note text'}).inputValue(),'Synthetic unsaved storage failure');assert.equal(await page.evaluate(()=>calls.some(c=>c.options.method==='PATCH')),false);
+ const {page,setup}=await fixture(t);await page.evaluate(()=>records.open({record:{id}}));await page.getByRole('button',{name:'Edit as new version',exact:true}).click();await page.getByRole('textbox',{name:'New version text'}).fill('Synthetic browser-restart edit');await page.waitForFunction(async()=>(await drafts.read('account-record-edit:'+id))?.text==='Synthetic browser-restart edit');await page.reload();await setup();await page.evaluate(()=>records.open({record:{id}}));assert.equal(await page.getByRole('textbox',{name:'New version text'}).inputValue(),'Synthetic browser-restart edit');await page.evaluate(()=>drafts.forIdentity=()=>({read:key=>drafts.read(key),save:async()=>{throw new Error('Synthetic storage unavailable');},remove:key=>drafts.remove(key)}));await page.evaluate(()=>records.open({record:{id}}));await page.getByRole('textbox',{name:'New version text'}).fill('Synthetic unsaved storage failure');await page.getByRole('button',{name:'Save new version',exact:true}).click();await page.getByRole('status').filter({hasText:'Synthetic storage unavailable'}).waitFor();assert.equal(await page.getByRole('textbox',{name:'New version text'}).inputValue(),'Synthetic unsaved storage failure');assert.equal(await page.evaluate(()=>calls.some(c=>c.options.method==='PATCH')),false);
 });
 
 test('settings accepts the service six-character minimum and rejects a shorter submitted password',async t=>{
@@ -320,17 +375,65 @@ test('transcription cannot bypass failed durable storage on a second explicit at
 });
 
 
-test('direct edit uses the current note and restores its draft while a citation retains its source',async t=>{
+test('direct edit restores the durable draft, rejects a stale selected source, and reminder entry focuses its exact source',async t=>{
  const {page}=await fixture(t);
  await page.evaluate(()=>records.open({source:{record_id:id,version:1},edit:true}));
- assert.equal(await page.getByRole('textbox',{name:'Note text'}).inputValue(),'Synthetic original version 3');
- await page.getByRole('textbox',{name:'Note text'}).fill('Synthetic retained direct edit');
+ await page.getByRole('status').filter({hasText:'Reopen the latest version'}).waitFor();
+ assert.equal(await page.getByRole('textbox',{name:'New version text'}).count(),0);
+ assert.equal(await page.evaluate(async()=>await drafts.read('account-record-edit:'+id)),null);
+ await page.evaluate(()=>records.open({source:{record_id:id,version:3},edit:true}));
+ assert.equal(await page.getByRole('textbox',{name:'New version text'}).inputValue(),'Synthetic original version 3');
+ await page.getByRole('textbox',{name:'New version text'}).fill('Synthetic retained direct edit');
+ await page.evaluate(()=>records.open({source:{record_id:id,version:3},edit:true}));
+ assert.equal(await page.getByRole('textbox',{name:'New version text'}).inputValue(),'Synthetic retained direct edit');
  await page.evaluate(()=>records.open({source:{record_id:id,version:1},edit:true}));
- assert.equal(await page.getByRole('textbox',{name:'Note text'}).inputValue(),'Synthetic retained direct edit');
+ assert.equal(await page.getByRole('textbox',{name:'New version text'}).count(),0);
+ assert.equal(await page.evaluate(async()=>(await drafts.read('account-record-edit:'+id)).text),'Synthetic retained direct edit');
  await page.evaluate(()=>records.open({source:{record_id:id,version:1},reminder:true}));
  assert.equal(await page.getByLabel('Reminder time',{exact:true}).evaluate(node=>node===document.activeElement),true);
  assert.equal(await page.locator('[data-record-text]').textContent(),'Synthetic original version 1');
  assert.equal(await page.evaluate(()=>calls.some(call=>call.options.method)),false);
+});
+
+test('historical wording is reviewed beside the current original and needs a confirmed versioned save', async t => {
+ const { page, app, user, context, origin } = await fixture(t, { real: true });
+ const config = await context.request.get(origin + '/api/v1/config');
+ const capabilities = (await config.json()).capabilities;
+ const record = app.store.createRecord(user.id, { text: 'Synthetic early wording.' }, 'original');
+ app.store.updateRecord(user.id, record.id, { expected_version: 1, text: 'Synthetic current wording.' }, 'edit');
+ const open = async version => page.evaluate(({ id, version, capabilities }) => {
+  window.recordCapabilities = capabilities;
+  records.dispose(); makeRecords();
+  return records.open({ record: { id, version } });
+ }, { id: record.id, version, capabilities });
+
+ await open(2);
+ await page.getByRole('button', { name: 'Edit as new version', exact: true }).click();
+ await page.getByRole('textbox', { name: 'New version text' }).fill('Synthetic retained edit.');
+ await open(1);
+ assert.equal(await page.getByRole('button', { name: 'Review text restoration', exact: true }).count(), 0);
+ assert.equal(await page.getByRole('textbox', { name: 'New version text' }).inputValue(), 'Synthetic retained edit.');
+ await page.getByRole('button', { name: 'Discard edit draft', exact: true }).click();
+ await page.getByRole('button', { name: 'Review text restoration', exact: true }).click();
+ const preview = page.getByRole('form', { name: 'Review text restoration' });
+ await preview.getByText('Synthetic early wording.', { exact: true }).waitFor();
+ await preview.getByText('Synthetic current wording.', { exact: true }).waitFor();
+ assert.equal(app.store.getCurrentRecord(user.id, record.id).version, 2);
+ await open(1);
+ await preview.getByText('Synthetic early wording.', { exact: true }).waitFor();
+ app.store.updateRecord(user.id, record.id, { expected_version: 2, text: 'Synthetic concurrent wording.' }, 'other-device');
+ await preview.getByRole('button', { name: 'Restore as new version', exact: true }).click();
+ const conflict = page.getByRole('region', { name: 'Record conflict' });
+ await conflict.getByText('Synthetic concurrent wording.', { exact: true }).waitFor();
+ assert.equal(app.store.getCurrentRecord(user.id, record.id).version, 3);
+ await conflict.getByRole('button', { name: 'Keep my draft', exact: true }).click();
+ await preview.getByText('Synthetic concurrent wording.', { exact: true }).waitFor();
+ await preview.getByRole('button', { name: 'Restore as new version', exact: true }).click();
+ await page.getByText('Version 1 text restored as version 4.', { exact: true }).waitFor();
+ const history = app.store.getRecord(user.id, record.id);
+ assert.deepEqual(history.versions.map(version => version.text), ['Synthetic early wording.', 'Synthetic current wording.', 'Synthetic concurrent wording.', 'Synthetic early wording.']);
+ assert.deepEqual(history.record.meta.text_restoration, { from_version: 1, to_version: 4 });
+ assert.equal(await page.evaluate(() => calls.filter(call => call.path.endsWith('/text-restoration')).length), 2);
 });
 
 test('historical restoration retries a lost acknowledgement and leaves a separately open manual draft intact', async t => {
@@ -341,20 +444,17 @@ test('historical restoration retries a lost acknowledgement and leaves a separat
  await page.evaluate(async ({ id, capabilities }) => {
   window.recordCapabilities = capabilities;
   records.dispose(); makeRecords();
-  await drafts.save('account-record-text-restoration:' + id + ':legacy-draft', {
-    text: 'Synthetic first wording.', restoreFromVersion: 1, expectedVersion: 2,
-    draftID: 'legacy-draft', key: crypto.randomUUID(),
-  });
-  await records.open({ source: { record_id: id, version: 1 } });
+  await records.open({ record: { id, version: 1 } });
   const { createAccountRecords } = await import('/account-records.mjs');
   const root = document.body.appendChild(document.createElement('aside')); root.id = 'other-records';
   window.otherRecords = createAccountRecords({ root, request, getIdentity: () => identity, drafts, capabilities });
   await otherRecords.open({ record: { id, version: 2 }, edit: true });
  }, { id: original.id, capabilities });
- await page.locator('#other-records').getByRole('textbox', { name: 'Note text' }).fill('Synthetic separate manual draft.');
+ await page.locator('#other-records').getByRole('textbox', { name: 'New version text' }).fill('Synthetic separate manual draft.');
  const manualKey = 'account-record-edit:' + original.id;
  await page.waitForFunction(async key => (await drafts.read(key))?.text === 'Synthetic separate manual draft.', manualKey);
  const history = page.locator('#records');
+ await history.getByRole('button', { name: 'Review text restoration', exact: true }).click();
  const restoreURL = origin + '/api/v1/records/' + original.id + '/text-restoration';
  await page.route(restoreURL, async route => {
   assert.equal((await route.fetch()).status(), 200);
@@ -365,13 +465,13 @@ test('historical restoration retries a lost acknowledgement and leaves a separat
  assert.equal(app.store.getCurrentRecord(user.id, original.id).version, 3);
  assert.equal((await page.evaluate(key => drafts.read(key), manualKey)).text, 'Synthetic separate manual draft.');
  await page.evaluate(async id => {
-  records.dispose(); makeRecords(); await records.open({ source: { record_id: id, version: 1 } });
+  records.dispose(); makeRecords(); await records.open({ record: { id, version: 1 } });
  }, original.id);
  await history.getByText('Reviewed version 2', { exact: true }).waitFor();
  // The valid receipt alone is enough to acknowledge the write on replay.
  await page.route(origin + '/api/v1/records/' + original.id, route => route.abort('failed'));
  await history.getByRole('button', { name: 'Retry restoration', exact: true }).click();
- await history.getByText('Note text restored.', { exact: true }).waitFor();
+ await history.getByText('Version 1 text restored as version 3.', { exact: true }).waitFor();
  const writes = await page.evaluate(() => calls.filter(call => call.path.endsWith('/text-restoration')));
  assert.equal(writes.length, 2);
  assert.equal(writes[0].options.idempotencyKey, writes[1].options.idempotencyKey);

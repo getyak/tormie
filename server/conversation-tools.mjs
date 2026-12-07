@@ -5,6 +5,11 @@ import {fail,validateID} from './store.mjs';
 export {conversationDefinitions};
 export const CONVERSATION_CONNECTION_ID='tormie_conversations';
 const names=conversationDefinitions.map(def=>def.name);
+const localizedHistoryIntents=[
+ ['tormie_conversations_list',/列出|列表|有哪些/u],
+ ['tormie_conversations_search',/查找|搜索|检索|找出|查询/u],
+ ['tormie_conversations_read',/读取|读一下|打开|查看|翻看/u],
+];
 export function resultReferences(result){
  return (result?.messages||result?.matches||result?.conversations||[]).filter(row=>row.message_hash||row.title_hash).map(row=>row.message_hash?
   {location:'account',conversation_id:row.conversation_id,message_id:row.message_id,message_hash:row.message_hash,offset:row.offset,length:Array.from(row.text).length,truncated:row.truncated}:
@@ -46,10 +51,16 @@ export class ConversationTools {
   if(!frozen?.enabled)return [];
   const live=this.snapshot(user,agent);
   if(!live.enabled||live.generation!==frozen.generation)return [];
-  const words=query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const intent=query.trim().toLowerCase();
+  const preferred=names.find(name=>name===intent)??(/对话|会话|聊天记录|历史消息/u.test(intent)
+   ?localizedHistoryIntents.find(([,pattern])=>pattern.test(intent))?.[0]:undefined);
+  const englishHistory=/\b(?:conversations?|chats?|history|messages?)\b/u.test(intent)&&
+   /\b(?:list|search|read|find|recall|retrieve|past|previous|history)\b/u.test(intent);
+  const words=englishHistory?intent.match(/[a-z0-9]{3,}/gu)??[]:[];
   return conversationDefinitions.filter(d=>live.tools.includes(d.name)&&frozen.tools.includes(d.name))
-   .map(d=>({d,score:words.reduce((s,w)=>s+(d.name.includes(w)?3:d.description.toLowerCase().includes(w)||'conversation history chat'.includes(w)?1:0),0)}))
-   .filter(x=>x.score).sort((a,b)=>b.score-a.score).slice(0,limit).map(({d})=>({...d,...this.toolPolicy(user,agent,d.name,frozen),function_name:d.name,connection_id:CONVERSATION_CONNECTION_ID,service:'Account conversations'}));
+   .map(d=>({d,preferred:d.name===preferred,score:words.reduce((s,w)=>s+(d.name.includes(w)?3:d.description.toLowerCase().includes(w)||'conversation history chat'.includes(w)?1:0),0)}))
+   .filter(x=>x.preferred||x.score).sort((a,b)=>Number(b.preferred)-Number(a.preferred)||b.score-a.score).slice(0,limit)
+   .map(({d})=>({...d,...this.toolPolicy(user,agent,d.name,frozen),function_name:d.name,connection_id:CONVERSATION_CONNECTION_ID,service:'Account conversations'}));
  }
  execute(user,name,args={}, {scopes=historyScopes,fence,generation=0,context}={}){
   if(!scopes.includes('messages:read'))fail(403,'scope_denied','Reading conversations requires history access.');

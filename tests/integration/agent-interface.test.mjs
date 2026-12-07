@@ -156,6 +156,125 @@ test('agent observation separates available reads and writes from unavailable pr
   assert.equal(f.app.store.listMessages(f.user.id).messages.length, 0);
 });
 
+test('MCP updates one saved note version and can replay a lost acknowledgement', async t => {
+  const f = await fixture(t);
+  const mcp = await f.connect();
+  const tools = (await mcp.listTools()).tools;
+  const update = tools.find(tool => tool.name === 'tormie_notes_update');
+  assert.ok(update?.inputSchema.required.includes('expected_version'));
+  assert.ok(update.inputSchema.required.includes('idempotency_key'));
+
+  const text = '# Synthetic starting title\n\nAn original thought.';
+  const tags = ['#Project/Studio', '#ProductDesign'];
+  const created = await mcp.callTool({ name: 'tormie_notes_create', arguments: {
+    text, tags, idempotency_key: 'synthetic-create-card',
+  } });
+  assert.equal(created.isError, undefined);
+  const id = created.structuredContent.data.record.id;
+  assert.equal(created.structuredContent.data.open_url, 'tormie://record/' + id + '?version=1');
+
+  const fetch = f.client.fetch;
+  let drop = true;
+  f.client.fetch = async (url, options) => {
+    const response = await fetch(url, options);
+    if (drop && options.method === 'PATCH' && url.endsWith('/records/' + id)) {
+      drop = false;
+      await response.arrayBuffer();
+      throw new Error('Synthetic acknowledgement lost after commit');
+    }
+    return response;
+  };
+  const call = input => mcp.callTool({ name: 'tormie_notes_update', arguments: input });
+  const revisedText = '# Synthetic revised title\n\nAn original thought.';
+  const args = { id, text: revisedText, expected_version: 1, idempotency_key: 'synthetic-retitle-card' };
+  const uncertain = await call(args);
+  assert.equal(uncertain.structuredContent.data.error.write_outcome, 'unknown');
+  const saved = await call(args);
+  assert.equal(saved.isError, undefined);
+  assert.equal(saved.structuredContent.data.record.id, id);
+  assert.equal(saved.structuredContent.data.record.version, 2);
+  assert.equal(saved.structuredContent.data.open_url, 'tormie://record/' + id + '?version=2');
+  const { verification } = saved.structuredContent.data;
+  const opened = await mcp.callTool({ name: verification.tool, arguments: verification.arguments });
+  assert.equal(opened.structuredContent.data.record.text, revisedText);
+  assert.deepEqual(opened.structuredContent.data.record.tags, tags);
+  const original = await mcp.callTool({ name: verification.tool, arguments: { id, version: 1 } });
+  assert.equal(original.structuredContent.data.record.text, text);
+  assert.equal((await call({ ...args, text: '# A different change' })).structuredContent.data.error.code, 'idempotency_mismatch');
+  const stale = (await call({ ...args, idempotency_key: 'synthetic-stale-edit' })).structuredContent.data.error;
+  assert.equal(stale.code, 'version_conflict');
+  assert.equal(stale.next_action, 'read_current_note_and_review_new_edit');
+  assert.equal((await call({ id, expected_version: 2, idempotency_key: 'synthetic-empty-edit' })).isError, true);
+  assert.equal(f.app.store.listRecords(f.user.id).records.length, 1);
+  assert.deepEqual(f.app.store.getRecord(f.user.id, id).versions.map(record => record.version), [1, 2]);
+  assert.ok(f.requests.filter(request => request.method === 'PATCH').every(request => request.owner === f.user.id));
+});
+
+test('an MCP text edit can retain a former inline tag as explicitly requested metadata', async t => {
+  const f = await fixture(t);
+  const mcp = await f.connect();
+  const original = f.app.store.createRecord(f.user.id, {
+    text: 'Synthetic original #topic #remove',
+    tags: ['#topic', '#remove'],
+  }, 'inline-tags-original');
+  const text = 'Synthetic revised words #new';
+  const update = () => mcp.callTool({ name: 'tormie_notes_update', arguments: {
+    id: original.id, expected_version: original.version, text,
+    tags: ['#topic', '#manual'], idempotency_key: 'explicit-metadata-tags',
+  } });
+  const noteVersion = f.client.noteVersion.bind(f.client);
+  f.client.noteVersion = async (...args) => {
+    const { record, current } = await noteVersion(...args);
+    return { record, current };
+  };
+  const unsupported = await update();
+  assert.equal(unsupported.structuredContent.data.error.code, 'metadata_tag_edit_unavailable');
+  assert.equal(f.requests.some(request => request.method === 'PATCH'), false);
+  f.client.noteVersion = noteVersion;
+
+  const result = await update();
+  assert.equal(result.isError, undefined);
+  assert.equal(result.structuredContent.data.record.version, 2);
+  const saved = f.app.store.getCurrentRecord(f.user.id, original.id);
+  assert.equal(saved.text, text);
+  assert.deepEqual([...saved.tags].sort(), ['#manual', '#new', '#topic']);
+  assert.deepEqual(f.app.store.getRecordVersion(f.user.id, original.id, original.version).record.tags, original.tags);
+});
+
+test('MCP note updates require both granted scopes and an owned original', async t => {
+  const f = await fixture(t);
+  for (const scope of ['records:read', 'records:write']) {
+    const scoped = await f.connect({ requestedScopes: [scope] });
+    assert.ok(!(await scoped.listTools()).tools.some(tool => tool.name === 'tormie_notes_update'));
+  }
+  const mcp = await f.connect();
+  const other = f.app.store.createUser('synthetic-card-other@example.invalid', 'synthetic-password');
+  const record = f.app.store.createRecord(other.id, { text: 'An unrelated synthetic original.' }, 'other-record');
+  const forbidden = await mcp.callTool({ name: 'tormie_notes_update', arguments: {
+    id: record.id, expected_version: 1, tags: ['#Synthetic'], idempotency_key: 'forbidden-edit',
+  } });
+  assert.equal(forbidden.isError, true);
+  assert.equal(forbidden.structuredContent.data.error.http_status, 404);
+  assert.equal(f.app.store.getCurrentRecord(other.id, record.id).version, 1);
+});
+
+test('MCP written-text updates cannot overwrite a derived voice transcript', async t => {
+  const f = await fixture(t);
+  const mcp = await f.connect();
+  const record = f.app.store.createRecord(f.user.id, {
+    kind: 'audio', text: 'Synthetic derived words.',
+    meta: { source: 'ios', text_layer: 'derived_transcript', transcript: { derived: true } },
+  }, 'synthetic-derived-note');
+  const result = await mcp.callTool({ name: 'tormie_notes_update', arguments: {
+    id: record.id, expected_version: 1, text: 'Replacement written words.', idempotency_key: 'replace-derived-note',
+  } });
+  assert.equal(result.isError, true);
+  assert.equal(result.structuredContent.data.error.code, 'source_coordinate_missing');
+  assert.equal(f.app.store.getCurrentRecord(f.user.id, record.id).text, record.text);
+  assert.equal(f.app.store.getCurrentRecord(f.user.id, record.id).version, 1);
+  assert.ok(!f.requests.some(request => request.method === 'PATCH'));
+});
+
 test('invalid header retry keys are nonretryable input errors before any request is sent', async t => {
   const f = await fixture(t);
   const mcp = await f.connect();
@@ -176,6 +295,7 @@ test('a write-only receipt does not suggest a read tool outside its local scope'
   assert.equal(result.isError, undefined);
   assert.equal(result.structuredContent.data.saved, true);
   assert.deepEqual(result.structuredContent.data.verification, { state: 'unavailable', required_scope: 'records:read' });
+  assert.equal(result.structuredContent.data.open_url, undefined);
   assert.ok(!f.requests.some(request => request.method === 'GET' && request.path.startsWith('/api/v1/records')));
 });
 
@@ -242,7 +362,7 @@ test('MCP-only writes appear in Web and semantic record actions preserve an unse
   // An independent UI observes the tool write through the existing sync path.
   await page.getByText(text, { exact: true }).waitFor();
   await page.locator('[data-record="'+saved.structuredContent.data.record.id+'"] [data-card-menu]').click();
-  await page.getByRole('menuitem',{name:'More',exact:true}).click();await page.getByRole('menuitem',{name:'Open note',exact:true}).click();
+  await page.getByRole('menuitem',{name:'More',exact:true}).click();await page.getByRole('menuitem',{name:'Original and versions',exact:true}).click();
   await page.locator('.account-records [data-record-text]').waitFor();
   assert.equal(await page.locator('.account-records [data-record-text]').textContent(), text);
   await page.getByRole('button', { name: 'Close workspace', exact: true }).click();
@@ -254,9 +374,8 @@ test('MCP-only writes appear in Web and semantic record actions preserve an unse
   const conversation = page.locator('.account-conversation');
   assert.equal(await conversation.getByRole('textbox', { name: 'Message', exact: true }).inputValue(), '');
   await page.getByRole('button',{name:'View source',exact:true}).click();
-  const sourceNote = page.getByRole('dialog',{name:'Source note',exact:true});
-  await sourceNote.getByText(text,{exact:true}).waitFor();
-  await sourceNote.getByRole('button',{name:'Close details',exact:true}).click();
+  await page.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
+  assert.equal(await page.locator('.discussion-inspection p').textContent(),text);
   const lookup=f.app.agents.contexts.lookupCard(f.user.id,'tormie',{record_id:saved.structuredContent.data.record.id,version:1});
   assert.equal(lookup.conversation,null);
   await page.getByRole('button',{name:'Back to note'}).click();
@@ -266,4 +385,28 @@ test('MCP-only writes appear in Web and semantic record actions preserve an unse
   assert.equal(f.app.store.listMessages(f.user.id).messages.length, 0);
   assert.equal(f.app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n, 0);
   assert.deepEqual(errors, []);
+});
+
+test('a proposal-only MCP token can request a reviewed save and read its receipt without an original write tool', async t => {
+  const { app, user, client, connect } = await fixture(t, ['notes:propose']);
+  const mcp = await connect();
+  const names = (await mcp.listTools()).tools.map(tool => tool.name);
+  assert.ok(names.includes('tormie_notes_propose_create'));
+  assert.ok(names.includes('tormie_note_request_status'));
+  assert.ok(!names.includes('tormie_notes_create'));
+  assert.ok(!names.includes('tormie_notes_propose_update'));
+  const args = { text: 'Synthetic pending note.', idempotency_key: 'mcp-review-note' };
+  const result = await mcp.callTool({ name: 'tormie_notes_propose_create', arguments: args });
+  assert.equal(result.isError, undefined);
+  const request = result.structuredContent.data.request;
+  assert.equal(request.status, 'awaiting_review');
+  assert.equal(Object.hasOwn(request, 'text'), false);
+  assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM records WHERE user_id=?').get(user.id).n, 0);
+  const reviewer = new TormieClient({ baseUrl: client.origin, expectedUserId: user.id, token: app.store.issueSession(user.id).token });
+  const approved = await reviewer.request('/note-action-requests/' + request.id + '/decision', {
+    method: 'POST', body: { decision: 'approve', text: 'Synthetic reviewed note.' },
+  });
+  const status = await mcp.callTool({ name: 'tormie_note_request_status', arguments: { id: request.id } });
+  assert.deepEqual(status.structuredContent.data.request.result, approved.request.result);
+  assert.equal(app.store.getCurrentRecord(user.id, approved.request.result.record_id).text, 'Synthetic reviewed note.');
 });

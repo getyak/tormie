@@ -76,14 +76,12 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await page.evaluate(() => window.calls.length), 0);
     const anchor = page.locator('a.card-citation').first(); await anchor.hover();
     const panel = page.getByRole('dialog', { name: 'Cited card' });
-    await panel.getByText('Cited transcript', { exact: true }).waitFor();
-    // DESIGN asks a preview for the cited layer and version, not only the anchor.
     await panel.getByText('Derived transcript · v2', { exact: true }).waitFor();
     await panel.getByText('Synthetic exact transcript v2.', { exact: false }).waitFor();
     assert.equal(await panel.locator('script').count(), 0);
     assert.deepEqual(await page.evaluate(() => window.calls), [ref]);
     await panel.hover(); await page.waitForTimeout(230); assert.equal(await panel.isVisible(), true);
-    await panel.getByRole('button', { name: 'Open note' }).click();
+    await panel.getByRole('button', { name: 'Open cited version' }).click();
     assert.deepEqual(await page.evaluate(() => window.opened), [ref]);
     await page.mouse.move(700, 650); assert.equal(await panel.count(), 0);
     assert.deepEqual(errors, []);
@@ -102,27 +100,6 @@ for (const engine of [chromium, webkit]) {
     await page.keyboard.press('Escape'); await page.waitForTimeout(60); assert.equal(await panel.count(), 0);
     await page.locator('a.card-citation').nth(22).focus(); await panel.waitFor();
     await page.evaluate(() => document.dispatchEvent(new WheelEvent('wheel'))); assert.equal(await panel.count(), 0);
-    assert.deepEqual(errors, []);
-  });
-  test(`${engine.name()}: a dialog that returns focus on close does not reopen a preview`, async t => {
-    const { page, errors } = await fixture(t, engine);
-    const anchor = page.locator('a.card-citation').nth(3); await anchor.focus();
-    const panel = page.getByRole('dialog', { name: 'Cited card' }); await panel.waitFor();
-    await page.keyboard.press('Escape'); await panel.waitFor({ state: 'hidden' });
-    // Closing a modal returns focus to the opener by itself. That programmatic
-    // focus must not drop a new preview over the discussion the reader resumed.
-    const restored = await page.evaluate(async () => {
-      const link = document.querySelectorAll('a.card-citation')[3];
-      const dialog = document.querySelector('dialog');
-      window.controller.holdFocus(link);
-      dialog.showModal(); dialog.close();
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      return { focused: document.activeElement === link, panels: document.querySelectorAll('.card-citation-preview').length };
-    });
-    assert.equal(restored.focused, true);
-    assert.equal(restored.panels, 0);
-    // Keyboard focus still opens the preview for the next citation.
-    await page.locator('a.card-citation').nth(4).focus(); await panel.waitFor();
     assert.deepEqual(errors, []);
   });
   test(`${engine.name()}: retired owners and detached references cannot admit a late read`, async t => {

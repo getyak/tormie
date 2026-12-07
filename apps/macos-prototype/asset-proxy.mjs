@@ -1,5 +1,5 @@
 import {once} from 'node:events';
-import {PREVIEW_TTL,readPreviewCache,confirmPreviewCache,storePreviewCache} from './asset-preview-cache.mjs';
+import {PREVIEW_TTL,MAX_PREVIEW_BYTES,readPreviewCache,storePreviewCache} from './asset-preview-cache.mjs';
 const fail=(message,status=502)=>Object.assign(new Error(message),{status});
 /** How long one exact version confirmation may answer for the previews it shows. */
 const VERIFY_TTL=10_000;
@@ -18,6 +18,8 @@ export async function proxyAccountAsset({req,res,account,store,epoch,workspaceKe
  const session=account.session;
  const current=()=>account.status==='signed_in'&&account.epoch===epoch&&account.store===store&&account.workspaceKey===workspaceKey&&account.session===session;
  if(!current())throw fail('This original was not found in this workspace.',404);
+ const ensureCurrent=()=>{if(!current()||controller.signal.aborted)throw fail('The workspace changed before this original opened.',409);};
+ const validSession=()=>Date.parse(session.expiresAt)>Date.now();
  const containsAsset=record=>record?.assets?.some(asset=>asset.id===assetID);
  if(!recordID&&!store.data.records.some(containsAsset))throw fail('This original was not found in this workspace.',404);
  if(req.headers.range!==undefined&&!/^bytes=(?:\d+-\d*|-\d+)$/.test(req.headers.range))throw fail('Choose one valid audio byte range.',416);
@@ -35,21 +37,40 @@ export async function proxyAccountAsset({req,res,account,store,epoch,workspaceKe
     if(key)rememberVerification(key,record);
    }
   }
-  const cacheable=previewSize!==null&&req.method==='GET';
+  const cacheable=previewSize!==null&&req.method==='GET'&&req.headers.range===undefined;
   const cached=cacheable?await readPreviewCache(store,assetID,previewSize):null;
-  const serveCached=()=>{res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'");const headers={'Content-Type':cached.type,'Content-Length':cached.bytes.length,'Content-Disposition':'inline','Cache-Control':'private, no-cache'};if(cached.etag)headers.ETag=cached.etag;res.writeHead(200,headers);res.end(cached.bytes);};
-  // A recent copy of an immutable preview needs no service round trip.
-  if(cached&&Date.now()-cached.checkedAt<PREVIEW_TTL){
-   if(!current()||controller.signal.aborted)throw fail('The workspace changed before this original opened.',409);
-   // A page that still holds these exact bytes keeps its conditional read.
+  const serveCached=()=>{
+   ensureCurrent();
+   res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'");
+   const headers={'Content-Type':cached.type,'Content-Length':cached.bytes.length,'Content-Disposition':'inline','Cache-Control':'private, no-cache'};
+   if(cached.etag)headers.ETag=cached.etag;
    if(cached.etag&&req.headers['if-none-match']===cached.etag){res.writeHead(304,{'Cache-Control':'private, no-cache',ETag:cached.etag}).end();return;}
-   serveCached();return;
+   res.writeHead(200,headers).end(cached.bytes);
+  };
+  // A cache hit still crosses the same local session boundary as a service read.
+  if(cached&&Date.now()-cached.checkedAt<PREVIEW_TTL&&typeof account.verifySession==='function'){
+   const recentlyVerified=Date.now()-Date.parse(session.verifiedAt)<VERIFY_TTL;
+   try { await account.verifySession(epoch,!recentlyVerified); }
+   catch(error){ if(!validSession()||error.authenticationLost||error.status>=400&&error.status<500)throw error; }
+   ensureCurrent();
+   if(validSession()){serveCached();return;}
   }
   let result;
-  try{result=await account.signedInRequest('assets/'+assetID+(previewSize?'/preview?size='+previewSize:''),{method:req.method,binary:true,streaming:true,ifNoneMatch:previewSize?(cached?.etag||req.headers['if-none-match']):undefined,range:req.method==='GET'?req.headers.range:undefined,signal:controller.signal},epoch);}catch(error){if(error.status===416&&/^bytes \*\/\d+$/.test(error.contentRange||'')){res.writeHead(416,{'Content-Range':error.contentRange,'Accept-Ranges':'bytes'}).end();return;}if(cached&&!(error.status>=400&&error.status<500)){serveCached();return;}throw error;}
+  try{
+   result=await account.signedInRequest('assets/'+assetID+(previewSize?'/preview?size='+previewSize:''),{method:req.method,binary:true,streaming:true,ifNoneMatch:previewSize?(cached?.etag||req.headers['if-none-match']):undefined,range:req.method==='GET'?req.headers.range:undefined,signal:controller.signal},epoch);
+  }catch(error){
+   ensureCurrent();
+   if(error.status===416&&/^bytes \*\/\d+$/.test(error.contentRange||'')){res.writeHead(416,{'Content-Range':error.contentRange,'Accept-Ranges':'bytes'}).end();return;}
+   if(cached&&validSession()&&!error.authenticationLost&&!(error.status>=400&&error.status<500)){serveCached();return;}
+   throw error;
+  }
   upstream=result.stream;
-  if(!current()||controller.signal.aborted)throw fail('The workspace changed before this original opened.',409);
-  if(previewSize&&result.status===304){upstream?.destroy();if(cached){await confirmPreviewCache(store,assetID,previewSize,cached);serveCached();return;}res.writeHead(304,{'Cache-Control':'private, no-cache',ETag:result.headers.etag}).end();return;}
+  ensureCurrent();
+  if(previewSize&&result.status===304){
+   upstream?.destroy();
+   if(cached){await storePreviewCache(store,assetID,previewSize,cached);serveCached();return;}
+   res.writeHead(304,{'Cache-Control':'private, no-cache',ETag:result.headers.etag}).end();return;
+  }
   // Buffered test adapters/older custom transports remain compatible. The live
   // native service transport always returns the streaming branch below.
   if(!upstream){if(!Buffer.isBuffer(result.bytes))throw fail('Original bytes were not confirmed.');const safe=/^(?:image\/(?:png|jpeg|webp|gif)|audio\/|video\/)/i.test(result.type);res.writeHead(200,{'Content-Type':safe?result.type:'application/octet-stream','Content-Length':result.bytes.length,'Content-Disposition':safe?'inline':'attachment'}).end(req.method==='HEAD'?undefined:result.bytes);return;}
@@ -62,7 +83,7 @@ export async function proxyAccountAsset({req,res,account,store,epoch,workspaceKe
   if(status===206)forward['Content-Range']=range;if(/^"[a-f\d]{64}"$/i.test(headers.etag||''))forward.ETag=headers.etag;
   res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'");res.writeHead(status,forward);
   if(req.method==='HEAD'){upstream.destroy();res.end();return;}
-  const collect=cacheable&&status===200?[]:null;
+  const collect=cacheable&&status===200&&size<=MAX_PREVIEW_BYTES?[]:null;
   let sent=0;for await(const chunk of upstream){if(!current()||controller.signal.aborted)throw fail('The workspace changed while this original was playing.',409);sent+=chunk.length;if(sent>size)throw fail('The original response exceeded its confirmed byte length.');if(collect)collect.push(chunk);if(!res.write(chunk))await once(res,'drain',{signal:controller.signal});}
   if(sent!==size)throw fail('The original response ended before its confirmed byte length.');
   // Store the confirmed bytes before the page learns the preview is complete, so an

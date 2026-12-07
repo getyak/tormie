@@ -19,13 +19,10 @@ import Foundation
     var invalid = short
     invalid.id = "undated"; invalid.capturedAt = "not-a-date"
     let builder = RecordFeedBuilder()
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
     let first = await builder.merge(existing: [], incoming: [long, short, invalid], deleting: [],
-      identity: owner, calendar: calendar)
-    check(first.snapshot.sections.count == 3 && first.snapshot.count == 3,
-      "Absolute dates group into local days and retain an explicit undated section")
-    check(first.snapshot.sections.first?.records.first?.record.id == short.id,
+      identity: owner)
+    check(first.snapshot.count == 3, "The flat feed includes dated and undated originals")
+    check(first.snapshot.rows.first?.record.id == short.id,
       "Newest originals lead the feed")
     check(first.snapshot.rows.map(\.id) == [short.id, long.id, invalid.id], "Prepared flat rows retain stable chronology including undated originals")
     let queued = QueuedCapture(text: "Synthetic waiting note", createdAt: "2026-10-30T00:00:00Z")
@@ -35,7 +32,7 @@ import Foundation
     var acknowledged = queued.localRecord
     acknowledged.version = 1
     let confirmed = await builder.merge(existing: first.records, incoming: [acknowledged], deleting: [],
-      identity: owner, calendar: calendar)
+      identity: owner)
     let handoff = confirmed.snapshot.rows(including: [local])
     check(handoff.map(\.id) == [short.id, local.id, long.id, invalid.id] && handoff[1].record.version == 1,
       "When the receipt arrives the feed keeps one card with its original identity and position")
@@ -44,7 +41,7 @@ import Foundation
         capturedAt: Date(timeIntervalSince1970: 1_800_000_000 - Double(i) * 3600).formatted(.iso8601), version: 1)
     }
     let readAhead = await RecordFeedBuilder().merge(existing: [], incoming: readingRecords,
-      deleting: [], identity: owner, calendar: calendar).snapshot
+      deleting: [], identity: owner).snapshot
     check(!readAhead.shouldPrefetch(near: "reading-28", total: 90),
       "Reading with more than thirty records ahead does not fetch another page")
     check(readAhead.shouldPrefetch(near: "reading-29", total: 90)
@@ -53,31 +50,32 @@ import Foundation
     check(!readAhead.shouldPrefetch(near: "reading-59", total: 60)
       && !readAhead.shouldPrefetch(near: "missing", total: 90),
       "A complete sync-filled cache or a recycled unknown row cannot start redundant paging")
-    let preview = first.snapshot.sections.flatMap(\.records).first { $0.record.id == long.id }!
+    let preview = first.snapshot.rows.first { $0.record.id == long.id }!
     check(preview.preview.hasOmittedText && preview.preview.text.count <= 400,
       "Long originals receive a 400-grapheme-safe presentation preview")
     check(preview.record.text == long.text && preview.record.reference.quote == long.text,
       "Preview shortening never changes the original or exact-version reference")
-    var east = calendar; east.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
-    let regrouped = await builder.merge(existing: first.records, incoming: [], deleting: [],
-      identity: owner, calendar: east)
-    check(regrouped.snapshot.sections.count == 2 && regrouped.snapshot.sections.first?.records.count == 2,
-      "Changing time zone regroups originals without dropping or rewriting them")
+    var legacy = long
+    legacy.capturedAt = "1965-01-01T00:00:00Z"
+    let unordered = await builder.merge(existing: [invalid, legacy, short], incoming: [], deleting: [], identity: owner)
+    check(unordered.snapshot.rows.map(\.id) == [short.id, legacy.id, invalid.id]
+      && unordered.records == [invalid, legacy, short],
+      "The flat projection sorts old caches and puts undated originals after every valid date")
     let unchanged = await builder.merge(existing: first.records, incoming: [short], deleting: [],
-      identity: owner, calendar: calendar)
+      identity: owner)
     check(unchanged.records == first.records && unchanged.snapshot == first.snapshot,
       "A repeated record version produces the same feed snapshot")
     var stale = short; stale.version = 1; stale.text = "Stale synthetic text"
     let replay = await builder.merge(existing: first.records, incoming: [stale], deleting: [],
-      identity: owner, calendar: calendar)
+      identity: owner)
     check(replay.records.first?.text == short.text,
       "Historical replay cannot replace a newer original")
     let deleted = await builder.merge(existing: first.records, incoming: [], deleting: [long.id],
-      identity: owner, calendar: calendar)
+      identity: owner)
     check(!deleted.records.contains { $0.id == long.id } && deleted.snapshot.count == 2,
-      "Deleted originals leave both the retained collection and rendered sections")
+      "Deleted originals leave both the retained collection and flat feed")
     let other = await builder.merge(existing: [], incoming: [short], deleting: [],
-      identity: nextOwner, calendar: calendar)
+      identity: nextOwner)
     check(other.snapshot.identity == nextOwner && other.snapshot.count == 1,
       "Another account receives only its own prepared records")
     check(RecordTimestamp.date("2026-10-30T08:30:00.123+08:00") == RecordTimestamp.date(short.capturedAt),

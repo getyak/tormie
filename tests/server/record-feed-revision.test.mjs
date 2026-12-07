@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,6 +41,13 @@ test('Notes revision acknowledges only the same owned scope and still returns ne
   assert.equal(unchanged.tag_scope, '#Policy');
   assert.equal(unchanged.sort_scope, 'oldest');
   assert.equal(unchanged.capture_scope.from, '2026-11-01T00:00:00.000Z');
+  app.store.createMessage(user, { text: 'Unrelated synthetic chat message' }, 'message');
+  const run = randomUUID();
+  app.store.event(user, 'run', run, { id: run, status: 'running', partial_text: 'A synthetic reply in progress' });
+  const { body: afterChat } = await read({ ...scope, if_revision: page.notes_revision });
+  assert.equal(afterChat.unchanged, true);
+  assert.equal(afterChat.records, undefined);
+
   const { body: continuation } = await read({ ...scope, if_revision: page.notes_revision, cursor: page.next_cursor });
   assert.equal(continuation.records.length, 1);
   assert.equal(continuation.notes_revision, page.notes_revision);
@@ -66,6 +74,14 @@ test('Notes revision acknowledges only the same owned scope and still returns ne
   const { body: changed } = await read({ ...scope, if_revision: page.notes_revision });
   assert.equal(changed.records[0].version, 2);
   assert.notEqual(changed.notes_revision, page.notes_revision);
+  const deleted = app.store.deleteRecord(user, first.id, { expected_version: 2 }, 'trash');
+  const { body: afterTrash } = await read({ ...scope, if_revision: changed.notes_revision });
+  assert.notEqual(afterTrash.notes_revision, changed.notes_revision);
+  assert.equal(afterTrash.records.some(record => record.id === first.id), false);
+  app.store.restoreRecord(user, first.id, { expected_deleted_at: deleted.deleted_at }, 'restore');
+  const { body: restored } = await read({ ...scope, if_revision: afterTrash.notes_revision });
+  assert.equal(restored.records[0].id, first.id);
+  assert.notEqual(restored.notes_revision, afterTrash.notes_revision);
   await app.close();
   app = createApplication({ config, startBackgroundWork: false });
   const { body: restarted } = await read({ ...scope, if_revision: changed.notes_revision });

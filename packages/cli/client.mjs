@@ -68,10 +68,14 @@ export class TormieClient {
   login(email, password) { return this.request('/auth/email/login', { method: 'POST', body: { email, password, client: 'cli' } }); }
   notes({ q, limit = 60, cursor } = {}) { return this.request(`/records?${query({ q, limit, cursor })}`); }
   note(id) { return this.request(`/records/${encodeURIComponent(id)}`); }
+  proposeNote(input, key) { return this.request('/note-action-requests', { method: 'POST', body: input, key }); }
+  noteRequest(id) { return this.request('/note-action-requests/' + encodeURIComponent(id)); }
+  noteVersion(id, version) { return this.request(`/records/${encodeURIComponent(id)}/versions/${encodeURIComponent(version)}`); }
   cardTools(agent = 'tormie') { return this.request(`/agents/${encodeURIComponent(agent)}/card-tools`); }
   setCardTools(agent, input, key) { return this.request(`/agents/${encodeURIComponent(agent)}/card-tools`, { method: 'PATCH', body: input, key }); }
   callCardTool(name, args = {}, { scope, key, approved = false, agent } = {}) { return this.request(agent ? `/agents/${encodeURIComponent(agent)}/card-tools/call` : '/card-tools/call', { method: 'POST', body: { name, arguments: args, ...(scope === undefined ? {} : { scope }), ...(approved ? { approved: true } : {}) }, key }); }
   createNote(input, key) { return this.request('/records', { method: 'POST', body: { ...input, meta: { schema_version: 1, source: 'cli', ...input.meta } }, key }); }
+  updateNote(id, input, key) { return this.request(`/records/${encodeURIComponent(id)}`, { method: 'PATCH', body: input, key }); }
   callConversationTool(name,args={},scopeCeiling) { return this.request('/conversation-tools/call',{method:'POST',body:{name,arguments:args,...(scopeCeiling?{scope_ceiling:scopeCeiling}:{})}}); }
   conversations() { return this.request('/conversations'); }
   createConversation(title, key) { return this.request('/conversations', { method: 'POST', body: { ...(title ? { title } : {}) }, key }); }

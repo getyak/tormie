@@ -1,4 +1,4 @@
-import { markdown } from './markdown.mjs';
+import { noteMarkdown } from './markdown.mjs';
 import { createMacWorkspaceHost } from './shared-workspace-host.mjs';
 const $=id=>document.getElementById(id),params=new URLSearchParams(location.search);
 const recordID=params.get('record'),version=Number(params.get('version')),workspaceKey=params.get('workspace'),generation=Number(params.get('epoch')),native=params.get('native')==='1';
@@ -17,7 +17,7 @@ async function api(path){const response=await fetch('/api/'+path,{credentials:'s
 async function run(work){try{if(current())await work();}catch(error){if(current())$('notice').textContent=error.message;}}
 $('share').onclick=()=>run(()=>host.shareNote(record));
 $('edit').onclick=()=>run(()=>{if(account.status!=='signed_in')throw new Error('Sign in to edit this account note.');return host.open('records',{source:{record_id:record.id,version:record.version,quote:record.text,purpose:'reference'},edit:true});});
-$('inspect').onclick=()=>run(()=>{if(account.status!=='signed_in')throw new Error('Open this note’s menu in the main window to open the current note.');return host.open('records',{record:record.id});});
+$('inspect').onclick=()=>run(()=>{if(account.status!=='signed_in')throw new Error('Open this note’s menu in the main window to inspect saved versions.');return host.open('records',{source:{record_id:record.id,version:record.version,quote:record.text,purpose:'reference'}});});
 $('float').hidden=!native;$('float').onclick=()=>run(async()=>{const result=await nativeRequest('setRecordFloating',{floating:!floating});if(result?.error)throw new Error(result.error);if(result?.ok){floating=!!result.floating;$('float').setAttribute('aria-pressed',String(floating));}});
 $('close').onclick=()=>native?void nativeRequest('closeRecordWindow'):window.close();
 for(const control of document.querySelectorAll('header button:not(#close)'))control.disabled=true;
@@ -27,7 +27,7 @@ try{
   const result=await api('records/'+recordID+'/card?version='+version);record=result.record;
   if(record.id!==recordID||record.version!==version)throw new Error('This exact saved version is unavailable.');
   const meta=record.meta||{},derived=meta.text_layer==='derived_transcript'||record.derivedTranscript===true||(meta.text_layer==null&&meta.source==='ios'&&record.kind==='audio'&&meta.transcript?.derived===true);
-  $('provenance').textContent=(derived?'Derived transcript':'Original note')+' · Version '+version+(record.synthetic?' · Synthetic example':'');$('original').setAttribute('aria-label',derived?'Derived transcript':'Original note');$('original').innerHTML=markdown(record.text,{preserveLineBreaks:true});$('notice').textContent=result.latestVersion>version?'A newer version exists. This window keeps version '+version+'.':'';
+  $('provenance').textContent=(derived?'Derived transcript':'Original note')+' · Version '+version+(record.synthetic?' · Synthetic example':'');$('original').setAttribute('aria-label',derived?'Derived transcript':'Original note');$('original').innerHTML=noteMarkdown(record.text);$('notice').textContent=result.latestVersion>version?'A newer version exists. This window keeps version '+version+'.':'';
   for(const asset of record.assets||[]){
    if(!/^[a-f\d-]{36}$/i.test(asset.id||''))continue;
    // This window keeps one exact saved version, so each original is confirmed against that version.

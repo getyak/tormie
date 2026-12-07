@@ -7,7 +7,11 @@ export function syncLabel(account) {
   if (account.syncStatus === 'offline') return 'Showing saved records';
   if (account.needsReview) return account.needsReview + (account.needsReview === 1 ? ' record needs review' : ' records need review');
   if (account.pendingUploads) return account.pendingUploads + (account.pendingUploads === 1 ? ' record waiting to sync' : ' records waiting to sync');
-  if (account.syncStatus === 'loading') return account.loaded ? 'Syncing earlier records…' : 'Opening your records…';
+  if (account.syncStatus === 'loading') {
+    const loaded = Number(account.loaded || 0), total = Number(account.total || 0);
+    if (total > 0) return 'Loading ' + loaded.toLocaleString() + ' of ' + total.toLocaleString() + ' notes';
+    return loaded ? 'Syncing earlier records…' : 'Opening your records…';
+  }
   if (account.syncStatus === 'syncing') return 'Syncing…';
   return 'Up to date';
 }

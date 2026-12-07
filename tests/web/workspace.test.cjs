@@ -174,9 +174,7 @@ test('references preserve versions, do not fabricate messages, and inert HTML ne
   await page.getByRole('heading', { name: 'Original · version 2', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
   await page.locator('#accountDialog').waitFor({ state: 'hidden' });
-  await page.locator('.message.user').getByRole('button', { name: '1 source', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Sources', exact: true })
-    .getByRole('button', { name: 'Open original', exact: true }).click();
+  await page.locator('.sent-source').first().click();
   await page.getByRole('heading', { name: 'Original · version 1', exact: true }).waitFor();
   assert.match(await page.locator('#dialogBody .original-content').first().innerText(), /Synthetic <img/);
 });

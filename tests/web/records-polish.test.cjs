@@ -104,18 +104,14 @@ test('sent sources expose distinguishable snapshots and reopen the cited version
   await f.page.getByRole('button', { name: 'Close dialog', exact: true }).click();
   await f.page.locator('#accountDialog').waitFor({ state: 'hidden' });
   await chooseView(f.page, 'chat');
-  const trigger = f.page.locator('.message.assistant').getByRole('button', { name: '2 sources', exact: true });
-  assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
-  await trigger.click();
-  const preview = f.page.getByRole('dialog', { name: 'Sources', exact: true });
-  const sources = preview.locator('.source-preview-entry');
+  const sourceDetails = f.page.locator('.message.assistant .message-sources');
+  assert.equal(await sourceDetails.getAttribute('open'), null);
+  await sourceDetails.locator('summary').click();
+  const sources = f.page.locator('.sent-source');
   assert.match(await sources.nth(0).innerText(), /Synthetic cedar walk/);
   assert.match(await sources.nth(1).innerText(), /Synthetic harbor morning/);
-  // Each grouped entry names the layer and the exact version it previews.
-  assert.equal(await sources.nth(0).locator('.source-preview-kind').textContent(), 'Original');
-  assert.equal(await sources.nth(0).locator('.source-preview-version').textContent(), 'v1');
-  assert.equal(await sources.nth(1).locator('.source-preview-version').textContent(), 'v1');
-  await sources.nth(0).getByRole('button', { name: 'Open original' }).click();
+  assert.match(await sources.nth(0).innerText(), /version 1/);
+  await sources.nth(0).click();
   await f.page.getByRole('heading', { name: 'Original · version 1', exact: true }).waitFor();
   assert.equal(await f.page.locator('#dialogBody .original-content').first().textContent(), firstSnapshot);
 });

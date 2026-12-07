@@ -102,13 +102,21 @@ test('a recent preview on this Mac answers without a service read, keeps conditi
  await new Promise(r=>service.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+service.address().port;
  const user=app.store.createUser('synthetic-preview-cache@example.invalid','synthetic-password'),login=app.store.issueSession(user.id);
  const uploaded=await fetch(origin+'/api/v1/assets',{method:'POST',headers:{Authorization:'Bearer '+login.token,'Content-Type':'image/png','Idempotency-Key':'synthetic-cached-image'},body:original});const asset=(await uploaded.json()).asset;
- const store={directory:mkdtempSync(join(tmpdir(),'tormie-mac-preview-store-')),data:{records:[{assets:[asset]}]}},session={user},calls=[];
- let outage=false;
- const account={status:'signed_in',epoch:1,workspaceKey:'synthetic',store,session,async signedInRequest(path,options){calls.push(path);if(outage)throw Object.assign(new Error('The service is unavailable.'),{status:503});return serviceRequest(origin,path,{...options,token:login.token,owner:user.id});}};
+ const store={directory:mkdtempSync(join(tmpdir(),'tormie-mac-preview-store-')),data:{records:[{assets:[asset]}]}},session={user,expiresAt:new Date(Date.now()+60_000).toISOString()},calls=[];
+ let outage=false,revoked=false;
+ const account={status:'signed_in',epoch:1,workspaceKey:'synthetic',store,session,async verifySession(_epoch,force){
+  if(Date.parse(session.expiresAt)<=Date.now())throw Object.assign(new Error('Expired'),{status:401});
+  if(force&&revoked)throw Object.assign(new Error('Revoked'),{status:401,authenticationLost:true});
+ },async signedInRequest(path,options){calls.push(path);if(outage)throw Object.assign(new Error('The service is unavailable.'),{status:503});return serviceRequest(origin,path,{...options,token:login.token,owner:user.id});}};
  const proxy=createServer((req,res)=>proxyAccountAsset({req,res,account,store,epoch:1,workspaceKey:'synthetic',assetID:asset.id,previewSize:480}).catch(error=>{if(!res.headersSent)res.writeHead(error.status||500).end();else res.destroy();}));
  await new Promise(r=>proxy.listen(0,'127.0.0.1',r));
  t.after(async()=>{proxy.closeAllConnections();service.closeAllConnections();await Promise.all([new Promise(r=>proxy.close(r)),new Promise(r=>service.close(r))]);await app.close();rmSync(directory,{recursive:true,force:true});rmSync(store.directory,{recursive:true,force:true});});
- const url='http://127.0.0.1:'+proxy.address().port,meta=join(store.directory,'asset-previews',asset.id+'-480.meta');
+ const url='http://127.0.0.1:'+proxy.address().port,entryPath=join(store.directory,'asset-previews',asset.id+'-480.preview');
+ const metadata=()=>{
+  const data=readFileSync(entryPath),separator=data.indexOf(10);
+  return {info:JSON.parse(data.subarray(0,separator).toString()),contents:data.subarray(separator)};
+ };
+ const expireEntry=()=>{const {info,contents}=metadata();writeFileSync(entryPath,Buffer.concat([Buffer.from(JSON.stringify({...info,checkedAt:Date.now()-2*60*60*1000})),contents]));};
  const first=await fetch(url);assert.equal(first.status,200);const bytes=Buffer.from(await first.arrayBuffer());assert.equal((await sharp(bytes).metadata()).width,480);assert.deepEqual(calls,['assets/'+asset.id+'/preview?size=480']);
  // Inside its hour the stored copy answers, so no service read competes with the notes list.
  const second=await fetch(url);assert.equal(second.status,200);assert.deepEqual(Buffer.from(await second.arrayBuffer()),bytes);assert.equal(calls.length,1);
@@ -117,12 +125,18 @@ test('a recent preview on this Mac answers without a service read, keeps conditi
  // A service outage keeps an already confirmed preview readable, and a fresh copy never asks the service at all.
  outage=true;const offline=await fetch(url);assert.equal(offline.status,200);assert.deepEqual(Buffer.from(await offline.arrayBuffer()),bytes);assert.equal(calls.length,1);
  // After its hour the service confirms the stored bytes and no body crosses the network.
- outage=false;writeFileSync(meta,JSON.stringify({...JSON.parse(readFileSync(meta,'utf8')),checkedAt:Date.now()-2*60*60*1000}));
+ outage=false;expireEntry();
  const stale=await fetch(url);assert.equal(stale.status,200);assert.deepEqual(Buffer.from(await stale.arrayBuffer()),bytes);assert.equal(calls.length,2);
- assert.ok(Date.now()-JSON.parse(readFileSync(meta,'utf8')).checkedAt<60*60*1000,'the confirmation refreshes the stored hour');
+ assert.ok(Date.now()-metadata().info.checkedAt<60*60*1000,'the confirmation refreshes the stored hour');
  // An expired copy still reads while the service cannot be reached.
- outage=true;writeFileSync(meta,JSON.stringify({...JSON.parse(readFileSync(meta,'utf8')),checkedAt:Date.now()-2*60*60*1000}));
+ outage=true;expireEntry();
  const unreachable=await fetch(url);assert.equal(unreachable.status,200);assert.deepEqual(Buffer.from(await unreachable.arrayBuffer()),bytes);assert.equal(calls.length,3);
+ outage=false;await (await fetch(url)).arrayBuffer();
+ session.verifiedAt=new Date(Date.now()-11_000).toISOString();
+ revoked=true;
+ assert.equal((await fetch(url)).status,401);
+ revoked=false;session.expiresAt=new Date(0).toISOString();
+ assert.equal((await fetch(url)).status,401);
 });
 
 test('one exact note version is confirmed once for every preview it shows, and never for an asset it does not hold',async t=>{

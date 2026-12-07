@@ -135,6 +135,45 @@ async function limiterKey(ip, bucket, secret) {
   ).join("");
 }
 
+const windowsReleaseBase = "https://github.com/getyak/tormie/releases";
+const windowsChannel = "https://raw.githubusercontent.com/getyak/tormie/windows-downloads/windows-x64.json";
+const windowsTagPattern = /^windows-v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/;
+const windowsDownloadFiles = new Map([
+  ["/download/windows", "Tormie-Windows-x64-Setup.exe"],
+  ["/download/windows/checksum", "SHA256SUMS.txt"],
+]);
+
+async function windowsDownload(request, filename) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return failure(405, "Method not allowed.", { Allow: "GET, HEAD" });
+  }
+
+  let tag = "windows-v0.1.0";
+  try {
+    const response = await fetch(windowsChannel, {
+      redirect: "error",
+      signal: AbortSignal.timeout(2500),
+    });
+    if (response.ok) {
+      const release = await response.json();
+      if (typeof release?.tag === "string" && windowsTagPattern.test(release.tag)
+          && typeof release.sha256 === "string" && /^[a-f0-9]{64}$/.test(release.sha256)) {
+        tag = release.tag;
+      }
+    }
+  } catch {
+    // The first published preview remains available if the channel cannot be read.
+  }
+
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: `${windowsReleaseBase}/download/${tag}/${filename}`,
+      "Cache-Control": "public, max-age=60",
+    },
+  });
+}
+
 async function earlyAccess(request, env, url) {
   if (request.method !== "POST")
     return failure(405, "Method not allowed.", { Allow: "POST" });
@@ -231,6 +270,8 @@ export default {
         status: 308,
         headers: { Location: `https://tormie.com${url.pathname}${url.search}` },
       });
+    } else if (windowsDownloadFiles.has(url.pathname)) {
+      response = await windowsDownload(request, windowsDownloadFiles.get(url.pathname));
     } else if (url.pathname === "/api/early-access") {
       response = await earlyAccess(request, env, url);
     } else if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {

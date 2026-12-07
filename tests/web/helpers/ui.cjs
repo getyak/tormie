@@ -30,7 +30,7 @@ async function openOriginal(page, index = 0) {
   if (!await page.locator('#recordsPane').isVisible()) await chooseView(page, 'records');
   await page.locator('[data-record]').nth(index).locator('[data-card-menu]').click();
   await page.getByRole('menuitem', { name: 'More', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Open note', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Original and versions', exact: true }).click();
   await page.locator('#accountDialog').waitFor({ state: 'visible' });
 }
 module.exports = { openWorkspaceOptions, chooseView, refreshRecords, openSearch, referenceRecord, openOriginal };

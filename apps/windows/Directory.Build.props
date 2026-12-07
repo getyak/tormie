@@ -1,0 +1,15 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>12.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <WarningsNotAsErrors>CS1591</WarningsNotAsErrors>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <WindowsAppSdkVersion>1.8.260921001</WindowsAppSdkVersion>
+    <WindowsSdkBuildToolsVersion>10.0.28000.3231</WindowsSdkBuildToolsVersion>
+    <TargetFrameworkWindows>net8.0-windows10.0.19041.0</TargetFrameworkWindows>
+    <TargetPlatformMinVersionWindows>10.0.17763.0</TargetPlatformMinVersionWindows>
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+  </PropertyGroup>
+</Project>

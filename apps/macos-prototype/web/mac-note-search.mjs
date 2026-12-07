@@ -1,6 +1,6 @@
 import {compareRecordOrder,hasSortScope} from './record-order.mjs';
 import {desktopTimestamp} from './desktop-view.mjs';
-import {markdown} from './markdown.mjs';
+import {noteMarkdown} from './markdown.mjs';
 import {icon} from './icons.mjs';
 import {normalizeTag} from './record-tags.mjs';
 import {
@@ -349,7 +349,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
       const words = element('div');
       words.className = 'note-markdown';
       if (transcriptBody(note)) reader.append(element('small','Derived transcript'));
-      words.innerHTML = markdown(note.text || '',{preserveLineBreaks:true});
+      words.innerHTML = noteMarkdown(note.text);
       reader.append(words);
       for (const asset of note.assets || []) {
         const url = assetURL(asset,note,where);

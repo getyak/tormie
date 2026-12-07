@@ -27,7 +27,7 @@ test('scrolling the independent conversation preserves a note menu and its origi
     node.addEventListener('scroll', () => requestAnimationFrame(resolve), { once: true });
     node.scrollTop = 240;
   }));
-  await page.getByRole('menuitem', { name: 'Open note', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Original and versions', exact: true }).click();
   await page.locator('#accountDialog .original-content').waitFor();
   assert.equal(await page.locator('#accountDialog .original-content').innerText(), records[0].text);
   assert.equal(noWrites(calls).length, 0);
@@ -39,7 +39,7 @@ test('actions on a card brought into view remain open until reading actually scr
   await trigger.click();
   const menu = page.getByRole('menu', { name: 'Note actions' });
   await menu.waitFor({ state: 'visible' });
-  await menu.getByRole('menuitem', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Open note', exact: true }).click();
+  await menu.getByRole('menuitem', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Original and versions', exact: true }).click();
   await page.locator('#accountDialog .original-content').waitFor();
   assert.match(await page.locator('#accountDialog .original-content').innerText(), /Synthetic imported note 15/);
   await page.locator('#closeDialog').click();
@@ -101,7 +101,7 @@ test('card actions inspect and reference exact originals without sending or repl
   const menu = page.getByRole('menu', { name: 'Note actions' });
   await menu.waitFor({state:'visible'});assert.equal(await menu.isVisible(), true);
   assert.equal(await menu.getByRole('menuitem').count(), 12);
-  await menu.getByRole('menuitem', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Open note', exact: true }).click();
+  await menu.getByRole('menuitem', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Original and versions', exact: true }).click();
   await page.locator('#accountDialog[open] .original-content').waitFor();
   assert.match(await page.locator('#accountDialog .original-content').innerText(), /Synthetic imported note 1/);
   await page.locator('#closeDialog').click();

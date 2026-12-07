@@ -15,13 +15,15 @@ OpenClaw and Pi expose session and run controls next to the conversation compose
 | Pi and OpenClaw session names | `/rename <title>`, `/name <title>` | Update the saved title or choose the title for a new draft. |
 | OpenClaw status and Pi session details | `/status`, `/session` | Inspect the current account, conversation ID, loaded message count, and observed run. |
 | OpenClaw active-run abort | `/stop`, `/abort`, Esc with an empty draft | Cancel the active run currently tracked by the terminal, using its exact ID. |
-| Tormie shared history | `/refresh`, F5 | Reload saved history. |
+| Tormie shared history | `/refresh`, F5 | Reload saved history immediately. Open saved conversations also update in the background while you type. |
 | Tormie send receipts | `/retry`, F6 | Retry an unconfirmed send with its original text and idempotency key. |
 | Pi reply copy | `/copy` | Send the newest saved Agent reply to the terminal's OSC 52 clipboard handler. The terminal controls clipboard support. |
 
 Commands are single-line inputs. Unknown command names stay in the composer. Type `//exit` to send the literal text `/exit`. Multiline input beginning with a slash is sent as conversation text. Opening a saved conversation reads it before changing the current view. An active run or an unconfirmed send stays attached to the current conversation until resolved. Text typed while leaving a conversation without a saved ID is held in one unpublished draft slot. The next `/new` restores it for editing.
 
 ## Tool-enabled conversations and long runs
+
+`tormie chat --message-only` opens Main with only the current message available to Tormie for each reply. The terminal still shows the shared conversation. The mode requires a service that advertises `message_only_chat`, and retries use the same dedicated route and message ID.
 
 `tormie chat --tools` opts in to tools. With a scoped chat grant, Tormie loads only granted note, history and Library reads. With the namespace loader enabled, scoped Memory recall is also available. It requires messages read/write, record read, Space read and Agent run scopes. A history read configured to Ask waits for review in the interactive workspace. With an explicitly supplied interactive session, the terminal uses the same reviewed tool workflow as the Web conversation. Review and approve the exact action in Tormie, then the terminal continues polling the same Run.
 

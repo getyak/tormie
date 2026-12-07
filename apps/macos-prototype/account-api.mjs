@@ -8,6 +8,11 @@ const skillVersion = { version: value => /^[1-9]\d*$/.test(value) && Number.isSa
 const routes = [
   ['GET', /^records\/share-stats$/],
   ['GET|PUT', /^privacy$/],
+  ['GET|POST', /^panels$/],
+  ['PUT', /^panels\/settings$/],
+  ['GET', new RegExp(`^panels/${uuid}$`, 'i')],
+  ['POST', new RegExp(`^panels/${uuid}/items$`, 'i')],
+  ['PATCH', new RegExp(`^panels/${uuid}/items/${uuid}$`, 'i')],
   ['GET|PATCH', /^library\/settings$/],
   ['POST', /^library\/(?:captures|search|recall|changes)$/],
   ['GET', new RegExp(`^library/entities/${uuid}$`, 'i'), page],
@@ -36,6 +41,7 @@ const routes = [
   ['GET', /^conversations$/, [...page, 'q', 'view', 'archived', 'activity']],
   ['GET', /^messages$/, [...page, 'conversation_id', 'around']],
   ['POST', /^(records|assets|messages|agent\/run|conversations|agents|auth\/email\/password|auth\/link\/native(?:\/complete)?|voice\/transcribe)$/],
+  ['POST', /^messages\/message-only$/, [], { chatTools: false, checkBody: validateMessageOnly }],
   ['GET', /^records\/trash$/, page],
   ['POST', new RegExp(`^records/${uuid}/restore$`, 'i')],
   ['GET', /^record-work$/, ['record_ids']],
@@ -98,6 +104,17 @@ function onlyKeys(value, keys) {
   return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => keys.includes(key));
 }
 
+function validateMessageOnly(body) {
+  if (!onlyKeys(body, ['id', 'conversation_id', 'text', 'agent_id', 'accept_while_replying']) ||
+      typeof body.id !== 'string' || !recordID.test(body.id) ||
+      typeof body.conversation_id !== 'string' || !recordID.test(body.conversation_id) ||
+      typeof body.text !== 'string' || !body.text.trim() || Buffer.byteLength(body.text) > 256000 ||
+      (body.agent_id !== undefined && body.agent_id !== 'tormie') ||
+      (body.accept_while_replying !== undefined && typeof body.accept_while_replying !== 'boolean')) {
+    throw fail('Send plain text to Tormie in Main to use only this message.');
+  }
+}
+
 // The shared citation viewer can read one version. The upstream tool route
 // also serves Agent tools and collection writes under other host policies.
 function validateCitationRead(body) {
@@ -141,7 +158,7 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
   path = pathname + (params.size ? '?' + params.toString() : '');
   const safeHeaders = Object.fromEntries(Object.entries(headers).map(([key,value])=>[key.toLowerCase(),value]));
   for (const name of ['authorization','x-tormie-user-id']) if (safeHeaders[name] !== undefined) throw fail('Account authority cannot be supplied by this request.');
-  const options = { method, body, receipt: safeHeaders['idempotency-key'], chatTools: safeHeaders['x-tormie-chat-tools'] === '1' };
+  const options = { method, body, receipt: safeHeaders['idempotency-key'], chatTools: policy.chatTools !== false && safeHeaders['x-tormie-chat-tools'] === '1' };
   if (options.receipt !== undefined && (typeof options.receipt !== 'string' || !/^[\x21-\x7e]{1,200}$/.test(options.receipt))) throw fail('Use a valid stable request identity.');
   if (method === 'POST' && (pathname === 'assets' || (pathname === 'voice/transcribe' && (Buffer.isBuffer(body) || body instanceof Uint8Array)))) {
     if (!(Buffer.isBuffer(body) || body instanceof Uint8Array) || !body.length || body.length > MAX_ACCOUNT_ASSET_BYTES) throw fail('Choose an original file up to 32 MB.', 413);

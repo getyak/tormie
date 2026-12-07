@@ -23,7 +23,6 @@ import { mountOnboarding } from './workspace-onboarding.mjs';
 import { createConnections } from './workspace-connections.mjs';
 import {createCapabilitySettings} from './capability-settings.mjs';
 import { createChatTools } from './workspace-chat-tools.mjs';
-import { mountAssistantChat } from './assistant-ui.generated.mjs';
 import { mountChatAttachments } from './workspace-chat-attachments.mjs';
 import { readCitationSource } from './card-citation-read.mjs';
 import { createChatKeyboard } from './chat-keyboard.mjs';
@@ -47,6 +46,7 @@ let webInlineEditor;
 const voiceRecords=createVoiceRecords({request,getIdentity:()=>state.user?{origin:location.origin,userId:state.user.id,generation:state.epoch}:null,capabilities:()=>state.config?.capabilities||{},loadAudio:async asset=>safeMediaURL('/api/v1/assets/'+encodeURIComponent(asset.id),state.user?.id),onRecord:record=>{const index=state.records.findIndex(item=>recordID(item)===record.id);if(index>=0&&version(state.records[index])<=record.version){state.records[index]=record;renderRecords();}},drafts:{forIdentity:bound=>commonWorkspace().voiceDrafts.forIdentity(bound),read:async key=>(await commonWorkspace()).voiceDrafts.read(key),save:async(key,value)=>(await commonWorkspace()).voiceDrafts.save(key,value),remove:async key=>(await commonWorkspace()).voiceDrafts.remove(key)}});
 let composingRecord=null,pendingRecordRender=false,fullCaptureLease=null;
 let onboardingGuide, connections, chatTools, assistantChat, chatAttachments, capabilitySession;
+let accountDeletionEpoch, signOutConfirmation;
 const $ = selector => document.querySelector(selector);
 const state = { conversationID: null, primaryConversationID: null, conversationAgentID: 'tormie', conversationName: 'Tormie', messageAnchor: null, user: null, epoch: 0, config: {}, records: [], messages: [], contexts: [], cursor: null, nextCursor: null, previous: [], total: 0, query: '', tag: '', tagReturn: null, messageCursor: null, messageNextCursor: null, messageRequest: 0, request: 0, busy: false, saving: false, sending: false, status: '', captureMutation: null, messageMutation: null, importResult: null, runTimers: new Set() };
 let searchTimer, refreshTimer, mediaRecorder, mediaStream, voiceChunks = [], voiceBlob, voiceURL, voiceDerived, dialogRevision = 0, selectedMedia = [], dialogURLs = [];
@@ -73,7 +73,7 @@ function commonWorkspace() {
     onMoreSettings:()=>account({legacy:true,section:'data'}),
     onSaved:()=>loadRecords(),
     onQueued:(receipt,item)=>{if(item?.body?.meta?.annotation_source)return;const input=$('#captureInput');if(input&&input.value===item?.body?.text&&sharedBrowserWorkspace?.ownsWritingDraft(fullCaptureLease)){input.value='';void sharedBrowserWorkspace.clearWritingDraft(fullCaptureLease);fullCaptureLease=null;composerControls?.update();}},
-    onSignOut:async()=>{await request('/auth/logout',{method:'POST',body:{}});state.outboxFlushing?.controller?.abort();state.epoch++;recordTrash.reset();clearInterval(refreshTimer);state.runTimers.forEach(clearTimeout);state.runTimers.clear();clearSelectedFiles();discardVoice();state.user=null;state.recordWork=[];state.records=[];state.messages=[];state.chatToolRuns=[];state.contexts=[];state.queued=[];api.bindUser(null);const prior=sharedBrowserWorkspace;sharedBrowserWorkspace=null;void prior?.dispose();authGate();}});
+    onSignOut: signOutBrowser});
   return sharedBrowserWorkspace;
 }
 function inlineEditor(){
@@ -303,6 +303,7 @@ function beginAuthAttempt() {
   return attempt;
 }
 function authGate(message = '', unavailable = false) {
+  document.title = 'Tormie · Sign in';
   recordContinuation?.dispose(); recordContinuation = null;
   desktopApplication?.dispose();desktopApplication=null;
   capabilitySession?.configurationController?.abort();
@@ -310,6 +311,7 @@ function authGate(message = '', unavailable = false) {
   bootNeedsRetry = false;
   webInlineEditor?.reset();webInlineEditor=null;inlineEditReceipts.clear();composingRecord=null;pendingRecordRender=false;fullCaptureLease=null;retainedCardDrafts.clear();
   state.epoch++;recordTrash.reset();
+  accountDeletionEpoch = undefined;
   recordWork?.dispose(); recordWork = null;
   state.saving = false; state.sending = false;
   api.bindUser(null);
@@ -318,6 +320,9 @@ function authGate(message = '', unavailable = false) {
   state.runTimers.forEach(clearTimeout); state.runTimers.clear();
   clearSelectedFiles(); discardVoice();
   state.user = null; state.recordWork=[];state.records = []; state.messages = []; state.chatToolRuns = []; state.contexts = []; state.queued = [];
+  const previousWorkspace = sharedBrowserWorkspace;
+  sharedBrowserWorkspace = null;
+  void previousWorkspace?.dispose().catch(() => {});
   state.captureMutation = null; state.messageMutation = null;
   onboardingGuide?.dispose(); onboardingGuide = null;
   connections?.dispose(); connections = null; chatTools?.dispose(); chatTools = null;
@@ -327,7 +332,6 @@ function authGate(message = '', unavailable = false) {
   quietWorkspace?.dispose(); quietWorkspace = null;
   shareStudio?.dispose(); shareStudio = null;
   composerControls?.dispose(); composerControls = null;
-  recordWork?.dispose(); recordWork = null;
   conversationDrafts.clear();
   cardWorkspace?.dispose(); cardWorkspace = null;
   workspaceLayout?.dispose(); workspaceLayout = null;
@@ -348,6 +352,14 @@ function authGate(message = '', unavailable = false) {
   $('#application').removeAttribute('aria-busy');
   $('#application').innerHTML = `<main class="auth-card" aria-labelledby="authTitle"><div class="auth-identity"><tormie-companion state="wave" motion="once"></tormie-companion><a class="auth-wordmark" href="/">Tormie</a></div><h1 id="authTitle">Your words, a place to return.</h1><p class="auth-intro">Keep your originals and carry the conversation with you.</p>${retryOnly ? `<div class="auth-service-feedback"><p class="inline-error" role="alert">${esc(message || 'Sign-in is not available on this service yet.')}</p><button id="retryBoot" class="solid-button" type="button">Try again</button><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie" hidden>Cancel</button></div>` : `${emailAvailable ? `<form id="authForm" aria-busy="false"><div class="auth-field"><label for="authEmail">Email</label><input id="authEmail" name="email" type="email" autocomplete="username" spellcheck="false" autocapitalize="none" aria-describedby="authError authRecovery" required maxlength="254"></div><div class="auth-field"><label for="authPassword">Password</label><input id="authPassword" name="password" type="password" autocomplete="current-password" aria-describedby="authPasswordHint authError authRecovery" required minlength="6" maxlength="256"><p id="authPasswordHint" class="auth-hint" hidden>Use at least 6 characters.</p></div><div id="authFeedback" class="auth-feedback" data-visible="${!!message}"><div><p id="authError" class="inline-error" role="alert" ${message ? '' : 'hidden'}>${esc(message)}</p><p id="authRecovery" class="auth-recovery" ${message ? '' : 'hidden'}>Check your details, then try again.</p></div></div><button id="authSubmit" class="solid-button" type="submit">Sign in</button><button id="cancelAuth" class="quiet-button auth-cancel" type="button" aria-label="Cancel sign-in" hidden>Cancel</button><button id="switchAuth" class="quiet-button" type="button">Create an account</button></form>` : `${message ? `<p class="inline-error" role="alert">${esc(message)}</p>` : ''}`}${providers ? `<section class="auth-alternatives${emailAvailable ? '' : ' auth-provider-only'}" aria-label="Other sign-in options">${emailAvailable ? '<p class="auth-alternative-label">Or continue with</p>' : ''}<div class="provider-group">${providers}</div></section>` : ''}${sharedProviders}`}<p class="auth-scope">Try Tormie with sample notes in the <a href="/?demo=1">synthetic demo</a>.</p></main>`;
   $('#application').insertAdjacentHTML('beforeend', supportLauncher);
+  if (signOutConfirmation) {
+    const status = document.createElement('p');
+    status.setAttribute('role', 'status');
+    status.className = 'auth-service-feedback';
+    status.textContent = signOutConfirmation;
+    $('.auth-intro').after(status);
+    signOutConfirmation = undefined;
+  }
   if (retryOnly) {
     $('#retryBoot').onclick = boot;
     return;
@@ -449,6 +461,17 @@ function authGate(message = '', unavailable = false) {
     }
   };
 }
+async function signOutBrowser({ accountDeleted = false, notice } = {}) {
+  const epoch = state.epoch;
+  if (!accountDeleted) {
+    await desktopApplication?.prepareClose();
+    if (epoch !== state.epoch) return;
+    await request('/auth/logout', { method: 'POST', body: {} });
+  }
+  if (epoch !== state.epoch) return;
+  signOutConfirmation = accountDeleted ? notice : undefined;
+  authGate();
+}
 async function boot() {
   restoreDeveloperContinuation();
   const attempt = beginAuthAttempt(), application = $('#application');
@@ -465,8 +488,8 @@ async function boot() {
   if (retry) { retry.disabled = true; retry.textContent = 'Connecting…'; retry.parentElement.setAttribute('aria-busy', 'true'); }
   if (cancel) { cancel.hidden = false; cancel.onclick = () => attempt.stop('cancelled'); }
   try {
-    // Public capabilities have their own bounded transport. They may finish
-    // after account binding changes and never gate a verified returning user.
+    // The session carries the workspace contract. Public sign-in discovery
+    // can finish later without changing the returning account's workspace.
     const configController = new AbortController();
     const cancelConfig = () => configController.abort();
     attempt.signal.addEventListener('abort', cancelConfig, { once: true });
@@ -505,31 +528,86 @@ async function boot() {
     else bootRecovery(navigator.onLine ? 'Tormie could not be reached. Your sign-in has been kept. Try again when you’re ready.' : 'You are offline. Your sign-in and queued originals remain on this device. Reconnect to continue.');
   } finally { clearTimeout(slowTimer); attempt.finish(); }
 }
-const keepLegacyWriting=()=>$('#workspace')&&(capabilitySession?.touched||$('#captureInput')?.value||$('#chatInput')?.value||state.contexts.length||selectedMedia.length||voiceBlob||mediaRecorder);
-async function activateDesktopApplication(){
- if(desktopApplication||!state.user||!state.config.capabilities?.desktop_application)return;
- const owner=state.epoch;if(desktopOpening?.owner===owner)return desktopOpening.promise;
- const promise=(async()=>{
-  const {mountBrowserDesktop}=await import('./browser-desktop-entry.mjs');if(owner!==state.epoch||!state.user)return;
-  if(keepLegacyWriting()){void attachWorkspaceCapabilities(owner).catch(error=>notice(error.message));return;}
-  await sharedBrowserWorkspace?.prepareBoundary();if(owner!==state.epoch)return;
-  const opened=await mountBrowserDesktop({root:$('#application'),beforeMount:()=>{if(owner!==state.epoch||keepLegacyWriting())return false;recordContinuation?.dispose();recordContinuation=null;voiceRecords.reset();clearInterval(refreshTimer);state.request++;state.messageRequest++;onboardingGuide?.dispose();assistantChat?.dispose();chatTools?.dispose();cardWorkspace?.dispose();workspaceLayout?.dispose?.();return true;},getIdentity:()=>state.user?{origin:location.origin,userId:state.user.id,generation:state.epoch}:null,request,user:state.user,config:state.config,onError:error=>notice(error.message),onRecovery:deviceDataSettings,onResume:async()=>{await refreshOutbox();await flushOutbox();if(Date.now()-state.sessionVerifiedAt>=86400000){await request('/auth/session');state.sessionVerifiedAt=Date.now();}},
-   onSignOut:async()=>{await desktopApplication?.prepareClose();await request('/auth/logout',{method:'POST',body:{}});desktopApplication?.dispose();desktopApplication=null;state.epoch++;state.user=null;api.bindUser(null);authGate();}
-  });
-  if(!opened){if(owner===state.epoch){startPolling();void attachWorkspaceCapabilities(owner).catch(error=>notice(error.message));}return;}
-  if(owner!==state.epoch){opened.dispose();return;}desktopApplication=opened;await opened.ready;await refreshOutbox();void flushOutbox();
- })();desktopOpening={owner,promise};try{await promise;}finally{if(desktopOpening?.promise===promise)desktopOpening=null;}
+const keepLegacyWriting = () => $('#workspace') && (capabilitySession?.touched || $('#captureInput')?.value ||
+  $('#chatInput')?.value || state.contexts.length || selectedMedia.length || voiceBlob || mediaRecorder);
+async function activateDesktopApplication() {
+  if (desktopApplication || !state.user || state.config.capabilities?.desktop_application !== true) return;
+  const owner = state.epoch;
+  if (desktopOpening?.owner === owner) return desktopOpening.promise;
+  const current = () => owner === state.epoch && !!state.user;
+  const report = error => { if (current()) notice(error.message); };
+  const recoverQueuedOriginals = () => navigator.onLine ? flushOutbox() : refreshOutbox();
+  const promise = (async () => {
+    const { mountBrowserDesktop } = await import('./browser-desktop-entry.mjs');
+    if (!current()) return;
+    if (keepLegacyWriting()) {
+      void attachWorkspaceCapabilities(owner).catch(report);
+      return;
+    }
+    await sharedBrowserWorkspace?.prepareBoundary();
+    if (!current()) return;
+    const opened = await mountBrowserDesktop({
+      root: $('#application'), request, user: state.user, getConfig: () => state.config,
+      getIdentity: () => state.user ? { origin: location.origin, userId: state.user.id, generation: state.epoch } : null,
+      beforeMount() {
+        if (!current() || keepLegacyWriting()) return false;
+        recordContinuation?.dispose();
+        recordContinuation = null;
+        voiceRecords.reset();
+        clearInterval(refreshTimer);
+        state.request++;
+        state.messageRequest++;
+        onboardingGuide?.dispose();
+        assistantChat?.dispose();
+        chatTools?.dispose();
+        cardWorkspace?.dispose();
+        workspaceLayout?.dispose?.();
+        return true;
+      },
+      onError: report,
+      onRecovery: deviceDataSettings,
+      async onResume() {
+        await recoverQueuedOriginals();
+        if (current() && Date.now() - state.sessionVerifiedAt >= 86_400_000) {
+          await request('/auth/session');
+          if (current()) state.sessionVerifiedAt = Date.now();
+        }
+      },
+      onSignOut: intent => current() ? signOutBrowser(intent) : undefined,
+    });
+    if (!opened) {
+      if (current()) {
+        startPolling();
+        void attachWorkspaceCapabilities(owner).catch(report);
+      }
+      return;
+    }
+    if (!current()) { opened.dispose(); return; }
+    desktopApplication = opened;
+    await opened.ready;
+    if (current()) void recoverQueuedOriginals();
+  })();
+  desktopOpening = { owner, promise };
+  try { await promise; }
+  finally { if (desktopOpening?.promise === promise) desktopOpening = null; }
 }
 function acceptWorkspaceConfiguration(session, outcome) {
   if (!currentCapabilities(session)) return;
   session.configurationPending = false; session.configurationController = null;
   session.configurationFailed = !!outcome.error;
   if (!outcome.value) return;
+  const previousCapabilities = state.config.capabilities || {};
   state.config = outcome.value;
-  // A discovered configuration must never retire an already mounted editor.
-  // The next account open/reload adopts the common shell.
+  if (desktopApplication) {
+    const nextCapabilities = state.config.capabilities || {};
+    if (Object.keys({...previousCapabilities, ...nextCapabilities}).some(key => previousCapabilities[key] !== nextCapabilities[key]))
+      desktopApplication.hostChanged();
+    return;
+  }
+  // Compatibility for services that only advertise the shared shell through
+  // public discovery. Preserve work already begun in their older entry.
   const retainWriting=keepLegacyWriting();
-  if(state.config.capabilities?.desktop_application&&!retainWriting){void activateDesktopApplication().catch(error=>notice(error.message));return;}
+  if(state.config.capabilities?.desktop_application===true&&!retainWriting){void activateDesktopApplication().catch(error=>notice(error.message));return;}
   const label = $('#aiAvailability');
   if (label) label.hidden = !!state.config.capabilities?.ai;
   composerControls?.update();
@@ -576,18 +654,24 @@ async function openSession(result) {
   state.user = result.user || result.account;
   state.sessionVerifiedAt = Date.now();
   if (!state.user) { await boot(); return; }
+  const verified = result.workspace;
+  if (verified?.capabilities?.desktop_application === true)
+    state.config = {...state.config, capabilities: verified.capabilities, voice: verified.voice};
+  document.title = 'Tormie · Records';
   api.bindUser(state.user.id);
   clearSelectedFiles(); discardVoice();
   state.recordWork=[];state.records = []; state.messages = []; state.contexts = []; state.previous = []; state.cursor = null; state.query = ''; state.tag = ''; state.tagReturn = null; state.renderedTag = null; state.messageCursor = null; state.messageNextCursor = null; state.failedMessage = null; state.captureMutation = null; state.messageMutation = null; state.queued = [];
   state.onboarding = null; state.chatToolRuns = [];
   if (epoch !== state.epoch) return;
-  if(state.config.capabilities?.desktop_application){const session=capabilitySession;session.ready=activateDesktopApplication();await session.ready;return;}
+  if(state.config.capabilities?.desktop_application===true){const session=capabilitySession;session.ready=activateDesktopApplication();await session.ready;return;}
   shell();
-  mountLegacyAssistant(epoch);
   const session = capabilitySession;
+  const assistant = mountLegacyAssistant(epoch).catch(error => {
+    if (currentCapabilities(session) && $('#workspace')) notice(error.message);
+  });
   // Inspect restored history, drafts and queued originals before guidance can
   // choose its initial entry. Optional guidance never gates capture or sync.
-  session.ready = Promise.all([loadRecords(), loadMessages(), refreshOutbox(), enhanceWorkspace()]);
+  session.ready = Promise.all([loadRecords(), loadMessages(), refreshOutbox(), enhanceWorkspace(), assistant]);
   await session.ready;
   if (epoch !== state.epoch || !state.user || !$('#workspace')) return;
   startPolling();
@@ -600,25 +684,22 @@ async function openSession(result) {
     await openOriginal(id,cited);
   }
 }
-function mountLegacyAssistant(epoch) {
-  const isCurrent = () => epoch === state.epoch && !!state.user;
+async function mountLegacyAssistant(epoch) {
+  const root = $('#messageList'), scroller = $('#messageScroller');
+  const isCurrent = () => epoch === state.epoch && !!state.user && root.isConnected;
   chatAttachments = mountChatAttachments({ root: $('#chatAttachmentPreview'), picker: $('#chatAttachmentInput'), button: $('#chatAttach'),
     onChange: count => { state.chatAttachmentCount = count; composerControls?.update(); },
     onError: notice, sourceCount: () => state.contexts.length });
-  assistantChat = mountAssistantChat({ root: $('#messageList'), scroller: $('#messageScroller'),
+  const { mountAssistantChat } = await import('./assistant-ui.generated.mjs');
+  if (!isCurrent()) return;
+  assistantChat = mountAssistantChat({ root, scroller,
     getCitationOwner: () => isCurrent() ? JSON.stringify([location.origin, state.user.id, state.epoch]) : null,
     loadCitationSource: (source, options) => {
       if (!isCurrent()) throw new Error('The account changed. Reopen this conversation.');
       return readCitationSource(request, source, { ...options, expectedUserID: state.user.id });
     },
-    onCitationSource: (source, anchor) => {
-      if (!isCurrent()) return;
-      const open = sharedWorkspaceAvailable(state.config)
-        ? openCommonWorkspace('records', { source })
-        : openOriginal(source.record_id, source.version, source, () => {
-          if (isCurrent() && anchor.isConnected) anchor.focus({ preventScroll: true });
-        });
-      void open.catch(error => { if (isCurrent()) notice(error.message); });
+    onCitationSource: source => {
+      if (isCurrent()) void (sharedWorkspaceAvailable(state.config) ? openCommonWorkspace('records', { source }) : openOriginal(source.record_id, source.version)).catch(error => { if (isCurrent()) notice(error.message); });
     },
     sourceHTML: conversationSource, onSource: openOriginal,
     onShare: id => shareDocument(conversationDocument(state.messages, new Set([id]))),
@@ -635,6 +716,8 @@ function mountLegacyAssistant(epoch) {
     onSend: sendMessage, onBrowse: () => document.dispatchEvent(new CustomEvent('tormie:browse-records')),
     onDecision: (id, approved) => chatTools?.decide(id, approved)
   });
+  renderMessages();
+  assistantChat.replaceRuns(state.chatToolRuns || []);
 }
 function attachSharedEntrances() {
   // Only the legacy form owns these capture-phase bindings. The common desktop
@@ -757,7 +840,7 @@ function enhanceWorkspace() {
     onConversation:()=>{if(sharedWorkspaceAvailable(state.config))return openCommonWorkspace('conversation');if(!switchConversation())return;void loadMessages(null,{around:null});workspaceLayout?.openConversation(true);quietWorkspace?.update();cardWorkspace?.update();},
     request, onSelectTag:selectTagPath,onAgent:()=>openCommonWorkspace('agent'),onError:error=>notice(error.message),
     onAccount: account,
-    onOriginal: id => openOriginal(id),
+    onOriginal: (id,snapshot) => openOriginal(id,snapshot?version(snapshot):undefined),
     onDiscuss: (id,snapshot) => {const record=snapshot||state.records.find(item=>recordID(item)===id);if(record)return openCommonWorkspace('conversation',{card:{record_id:id,version:version(record),coordinate:bodyIsDerivedTranscript(record)?'derived_transcript':'original_text',quote:text(record)}});},
     onReference: (id,snapshot) => {
       const record=snapshot||state.records.find(item=>recordID(item)===id);
@@ -877,23 +960,32 @@ function shell() {
 function toggleConversation(open) { workspaceLayout?.openConversation(open); quietWorkspace?.update(); cardWorkspace?.update(); }
 async function request(path, options) {
   const epoch = state.epoch;
+  const deletesAccount = path === '/auth/account' && options?.method === 'DELETE';
+  if (deletesAccount) accountDeletionEpoch = epoch;
   try {
     const result = await api.request(path, options);
     if (epoch !== state.epoch) throw new APIError('The account changed. Reopen the requested item.');
     if (path === '/auth/session' && state.user && result.user?.id !== state.user.id) throw new APIError('Your session ended. Sign in to continue.', 401);
+    if (deletesAccount && result.deleted === true) {
+      const notice = 'Account deleted. All Tormie sessions and API tokens are revoked.' +
+        (result.originals_cleanup_pending === true ? ' Original-file cleanup will retry automatically.' : '');
+      await signOutBrowser({ accountDeleted: true, notice });
+    }
     return result;
   }
   catch (error) {
-    if ((error.status === 401 || (error.status === 409 && ['user_context_required', 'user_context_mismatch'].includes(error.code))) && state.user && epoch === state.epoch) {
-      clearInterval(refreshTimer);
-      state.epoch++;recordTrash.reset();
-      state.user = null; state.recordWork=[];state.records = []; state.messages = []; state.chatToolRuns = []; state.contexts = []; state.queued = [];
+    const authorityLost = error.status === 401 || (error.status === 409 && ['user_context_required', 'user_context_mismatch'].includes(error.code));
+    // Other in-flight reads may report revocation before the deletion receipt
+    // arrives. Let the explicit deletion action own that account transition.
+    if (authorityLost && (deletesAccount || accountDeletionEpoch !== epoch) && state.user && epoch === state.epoch) {
       // Keep unsaved words reachable in this tab while reauthentication happens.
       const capture = $('#captureInput')?.value || '', chat = $('#chatInput')?.value || '';
       authGate(error.status === 409 ? 'The signed-in account changed. Sign in again before continuing. Queued originals remain with their original account.' : 'Your session ended. Sign in to continue.');
       if (capture || chat) dialog('Unsaved words', `<p>Your session ended before these words were saved. Copy them before signing in.</p>${capture ? `<h3>Record draft</h3><pre class="original-content">${esc(capture)}</pre>` : ''}${chat ? `<h3>Message draft</h3><pre class="original-content">${esc(chat)}</pre>` : ''}`);
     }
     throw error;
+  } finally {
+    if (deletesAccount && accountDeletionEpoch === epoch) accountDeletionEpoch = undefined;
   }
 }
 function recordScope() { return JSON.stringify([state.epoch, state.query, state.tag]); }
@@ -1114,19 +1206,15 @@ function searchRecords() {
   state.query = query; state.cursor = null; state.previous = [];
   loadRecords(null);
 }
-async function openOriginal(id, citedVersion, source, returnFocus) {
+async function openOriginal(id, citedVersion, source) {
   if(sharedWorkspaceAvailable(state.config)){await openCommonWorkspace('records',{source:source||{record_id:id,...(citedVersion?{version:Number(citedVersion)}:{})}});return;}
-  const requestedTranscript = source?.coordinate === 'derived_transcript';
-  const label = requestedTranscript ? 'Derived transcript' : 'Original';
-  if (returnFocus) $('#accountDialog').addEventListener('close', returnFocus, { once: true });
-  dialog(citedVersion ? label + ' · version ' + citedVersion : label, '<p class="dialog-note" role="status">Opening cited version…</p>');
+  dialog(citedVersion ? 'Original · version ' + citedVersion : 'Original', '<p class="dialog-note" role="status">Opening original…</p>');
   const revision = dialogRevision;
   try {
     const result = await request('/records/' + encodeURIComponent(id));
     if (revision !== dialogRevision || !$('#accountDialog').open) return;
     const current = result.record || result;
-    const saved = citedVersion && Number(citedVersion) !== Number(version(current)) ? (result.versions || []).find(item => Number(item.version) === Number(citedVersion)) : current;
-    const record = saved?.snapshot || saved;
+    const record = citedVersion && Number(citedVersion) !== Number(version(current)) ? (result.versions || []).find(item => Number(item.version) === Number(citedVersion)) : current;
     if (!record) throw new APIError(citedVersion ? 'The referenced version is unavailable. The current version was not substituted.' : 'The original is unavailable. Try again.');
     const media = recordAssets(record).map(asset => {
       const name = recordAssetName(asset, record);
@@ -1140,16 +1228,15 @@ async function openOriginal(id, citedVersion, source, returnFocus) {
     }).join('');
     const html = record.meta?.original_html;
     const derived = bodyIsDerivedTranscript(record), attachedTranscript = record.meta?.transcript?.text || (typeof record.meta?.transcript === 'string' ? record.meta.transcript : '');
-    if (requestedTranscript && !derived && !attachedTranscript) throw new APIError('This version has no saved derived transcript.');
-    const showTranscript = derived || requestedTranscript;
-    const content = requestedTranscript && !derived ? attachedTranscript : text(record);
-    dialog((showTranscript ? 'Derived transcript' : 'Original') + ' · version ' + version(record), `<p class="muted">${esc(date(timestamp(record)))} · ${esc(time(timestamp(record)))}${record.meta?.source === 'flomo' ? ' · imported from flomo' : ''}</p>${content ? `<h3>${showTranscript ? 'Derived transcript' : 'Original words'}</h3><pre class="original-content">${requestedTranscript && !derived ? esc(content) : taggedOriginal(content, record)}</pre>` : ''}${media}${!showTranscript && attachedTranscript ? `<h3>Derived transcript</h3><pre class="original-content">${esc(attachedTranscript)}</pre>` : ''}<div class="dialog-actions">${version(record) === version(current) && (!requestedTranscript || derived) ? '<button id="editOriginal" class="quiet-button">Edit as new version</button>' : ''}<button id="referenceOriginal" class="solid-button">Reference this version</button></div>${html && !requestedTranscript ? `<details><summary>Original HTML source</summary><pre class="original-content">${esc(html)}</pre></details>` : ''}`);
+    const content = text(record);
+    dialog((derived ? 'Derived transcript' : 'Original') + ' · version ' + version(record), `<p class="muted">${esc(date(timestamp(record)))} · ${esc(time(timestamp(record)))}${record.meta?.source === 'flomo' ? ' · imported from flomo' : ''}</p>${content ? `<h3>${derived ? 'Derived transcript' : 'Original words'}</h3><pre class="original-content">${taggedOriginal(content, record)}</pre>` : ''}${media}${!derived && attachedTranscript ? `<h3>Derived transcript</h3><pre class="original-content">${esc(attachedTranscript)}</pre>` : ''}<div class="dialog-actions">${version(record) === version(current) ? '<button id="editOriginal" class="quiet-button">Edit as new version</button>' : ''}<button id="referenceOriginal" class="solid-button">Reference this version</button></div>${html ? `<details><summary>Original HTML source</summary><pre class="original-content">${esc(html)}</pre></details>` : ''}${(result.versions || []).length ? `<details><summary>Previous versions</summary>${result.versions.map(item => `<button class="quiet-button" data-open-version="${token(item.version)}">Version ${token(item.version)}</button>`).join('')}</details>` : ''}`);
     $('#dialogBody').querySelectorAll('[data-record-tag]').forEach(link => { link.onclick = selectTag; link.ondblclick = selectTag; });
-    $('#referenceOriginal').onclick = async () => { if (await motion.closeDialog($('#accountDialog'))) referenceRecord(record, { coordinate: showTranscript ? 'derived_transcript' : 'original_text', quote: content }); };
+    $('#referenceOriginal').onclick = async () => { if (await motion.closeDialog($('#accountDialog'))) referenceRecord(record); };
     if ($('#editOriginal')) $('#editOriginal').onclick = () => editOriginal(current);
+    document.querySelectorAll('[data-open-version]').forEach(button => button.onclick = () => openOriginal(id, button.dataset.openVersion));
   } catch (error) {
     if (revision !== dialogRevision || !$('#accountDialog').open) return;
-    paintIssue($('#dialogBody'), { title: 'This original did not open.', detail: error.message, action: 'Try again', actionId: 'retryOriginal', retry: () => openOriginal(id, citedVersion, source) });
+    paintIssue($('#dialogBody'), { title: 'This original did not open.', detail: error.message, action: 'Try again', actionId: 'retryOriginal', retry: () => openOriginal(id, citedVersion) });
   }
 }
 function editOriginal(record) {
@@ -1164,18 +1251,18 @@ function editOriginal(record) {
     catch (error) { if ($('#editStatus')) { $('#editStatus').textContent = error.status === 409 ? 'This record changed elsewhere. Copy your edit, close this window, and reopen the current version.' : error.message; $('#saveVersion').disabled = false; } }
   };
 }
-function referenceRecord(record, { coordinate = bodyIsDerivedTranscript(record) ? 'derived_transcript' : 'original_text', quote = text(record) } = {}) {
-  if(sharedWorkspaceAvailable(state.config)){void commonWorkspace().reference({record_id:recordID(record),version:Number(version(record)),quote,coordinate,purpose:'reference'}).catch(error=>notice(error.message));return;}
+function referenceRecord(record) {
+  if(sharedWorkspaceAvailable(state.config)){void commonWorkspace().reference({record_id:recordID(record),version:Number(version(record)),quote:text(record),coordinate:bodyIsDerivedTranscript(record)?'derived_transcript':'original_text',purpose:'reference'}).catch(error=>notice(error.message));return;}
   const id = recordID(record), v = Number(version(record));
-  const priorMessage = state.messages.find(message => (message.sources || []).some(source => source.record_id === id && Number(source.version) === v && (source.coordinate || 'original_text') === coordinate));
+  const priorMessage = state.messages.find(message => (message.sources || []).some(source => source.record_id === id && Number(source.version) === v));
   if (priorMessage) {
     toggleConversation(true);
     document.querySelector(`[data-message-id="${CSS.escape(priorMessage.id)}"]`)?.scrollIntoView({ block: 'center' });
     notice('Returned to the existing reference context. No message was sent.');
     return;
   }
-  const existing = state.contexts.find(item => item.recordId === id && item.version === v && (item.coordinate || 'original_text') === coordinate);
-  if (!existing) state.contexts.push({ recordId: id, version: v, text: quote, capturedAt: timestamp(record), attachmentLabel: recordAssets(record).map(asset => recordAssetName(asset, record)).join(', '), coordinate });
+  const existing = state.contexts.find(item => item.recordId === id && item.version === v);
+  if (!existing) state.contexts.push({ recordId: id, version: v, text: text(record), capturedAt: timestamp(record), attachmentLabel: recordAssets(record).map(asset => recordAssetName(asset, record)).join(', '), coordinate: bodyIsDerivedTranscript(record) ? 'derived_transcript' : 'original_text' });
   renderContexts(); toggleConversation(true);
   if (existing) notice('This version is already referenced.');
 }
@@ -1291,8 +1378,9 @@ async function loadMessages(cursor = state.messageCursor, { around = state.messa
   }
   finally { if (state.messageLoading === generation) state.messageLoading = 0; }
 }
-function conversationSource(source) {
+function conversationSource(source, assistant = false) {
   const button = `<button type="button" class="sent-source" data-source-record="${token(source.record_id || source.recordId || source.id)}" data-source-version="${token(source.version)}"><span class="sent-source-meta">${sourceTextLabel(source)} · version ${token(source.version)}</span>${source.quote || source.text ? `<span class="sent-source-excerpt">${esc(recordExcerpt(source.quote || source.text, 100))}</span>` : ''}</button>`;
+  if (assistant || source.purpose !== 'attachment') return button;
   const media = (source.assets || []).map(asset => {
     const preview = asset.mime_type?.startsWith('image/') ? (source.viewing_asset || asset) : asset;
     const url = safeMediaURL(preview.url || '/api/v1/assets/' + preview.id, state.user?.id);
@@ -1303,7 +1391,6 @@ function conversationSource(source) {
   }).join('');
   return `<section class="chat-original">${media}${source.coordinate === 'derived_transcript' && source.quote ? `<details><summary>Transcript · unreviewed</summary><p>${esc(source.quote)}</p></details>` : ''}${button}</section>`;
 }
-const messageRowVersions=new WeakMap();
 function renderMessages() {
   assistantChat?.messages(state.messages, !!state.contexts.length || state.onboarding?.status === 'active');
 }
@@ -1506,18 +1593,24 @@ async function refresh({ silent = false } = {}) {
   } catch (error) { if (state.user) setStatus(error.message); }
   finally { state.refreshing = false; }
 }
+function updateOutboxSummary(items, epoch) {
+  if (!state.user || state.epoch !== epoch) return;
+  const summary = $('#outboxSummary'), button = $('#outboxButton');
+  if (!items) {
+    if (summary) { summary.hidden = false; button.textContent = 'Device outbox unavailable'; }
+    return;
+  }
+  state.queued = items;
+  desktopApplication?.setRecoveryCount(items.length);
+  if (!summary) return;
+  summary.hidden = !items.length;
+  button.textContent = `On this device · ${items.length} waiting${items.some(item => item.status === 'blocked') ? ' · needs attention' : ''}`;
+}
 async function refreshOutbox() {
   if (!state.user) return;
   const owner = state.user.id, epoch = state.epoch;
-  try {
-    const items = await outbox.list(owner);
-    if (!state.user || state.epoch !== epoch) return;
-    state.queued = items;
-    desktopApplication?.setRecoveryCount(items.length);
-    if(!$('#outboxSummary'))return;
-    $('#outboxSummary').hidden = !items.length;
-    $('#outboxButton').textContent = `On this device · ${items.length} waiting${items.some(item => item.status === 'blocked') ? ' · needs attention' : ''}`;
-  } catch { if ($('#outboxSummary')) { $('#outboxSummary').hidden = false; $('#outboxButton').textContent = 'Device outbox unavailable'; } }
+  try { updateOutboxSummary(await outbox.list(owner), epoch); }
+  catch { updateOutboxSummary(null, epoch); }
 }
 async function flushOutbox() {
   if (!state.user || !navigator.onLine || state.outboxFlushing) return;
@@ -1525,12 +1618,12 @@ async function flushOutbox() {
   const flight = { owner, epoch, controller: new AbortController() };
   state.outboxFlushing = flight;
   updateOutboxConnectivity();
-  let recordsChanged = false, messagesChanged = false;
+  let recordsChanged = false, messagesChanged = false, items, attempted = 0;
   try {
-    const items = await outbox.list(owner);
+    items = await outbox.list(owner);
+    updateOutboxSummary(items, epoch);
     // Save originals before optional work on records already acknowledged. The
     // stable sort preserves the causal order of unsaved conversation messages.
-    let attempted=0;
     for (const item of items.filter(entry => entry.status === 'pending').sort((a,b)=>Number(a.stage!=='pending')-Number(b.stage!=='pending'))) {
       if (!state.user || state.epoch !== epoch || !navigator.onLine) break;
       // A referring message waits for its queued originals, including a blocked
@@ -1605,7 +1698,8 @@ async function flushOutbox() {
     if (state.outboxFlushing === flight) state.outboxFlushing = null;
     updateOutboxConnectivity();
     if (state.user && state.epoch === epoch) {
-      await refreshOutbox();
+      if (attempted) await refreshOutbox();
+      else if (!items) updateOutboxSummary(null, epoch);
       if (recordsChanged) {if(desktopApplication)await desktopApplication.refresh();else await loadRecords(state.cursor, { silent: true });}
       if (messagesChanged) await loadMessages();
     }
@@ -1691,9 +1785,19 @@ function account(options={}) {
     finally { if ($('#savePassword')) $('#savePassword').disabled = false; }
   };
   $('#signOut').onclick = async () => {
-    await sharedBrowserWorkspace?.prepareBoundary(); $('#signOut').disabled = true;
-    try { await request('/auth/logout', { method: 'POST', body: {} }); state.outboxFlushing?.controller?.abort(); clearSelectedFiles(); state.epoch++;recordTrash.reset(); clearInterval(refreshTimer); state.runTimers.forEach(clearTimeout); state.runTimers.clear(); discardVoice(); state.user = null; state.recordWork=[];state.records = []; state.messages = []; state.chatToolRuns = []; state.contexts = []; state.queued = []; state.captureMutation = null; state.messageMutation = null; api.csrf = ''; $('#accountDialog').close(); authGate(); }
-    catch (error) { if ($('#accountError')) { $('#accountError').hidden = false; $('#accountError').textContent = error.message; $('#signOut').disabled = false; } }
+    const button = $('#signOut'), epoch = state.epoch;
+    button.disabled = true;
+    try {
+      await sharedBrowserWorkspace?.prepareBoundary();
+      if (epoch === state.epoch && button.isConnected) await signOutBrowser();
+    } catch (error) {
+      const status = $('#accountError');
+      if (epoch === state.epoch && button.isConnected && status) {
+        status.hidden = false;
+        status.textContent = error.message;
+        button.disabled = false;
+      }
+    }
   };
 }
 async function recoverUploads(cursor = null, previous = []) {

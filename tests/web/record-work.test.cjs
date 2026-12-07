@@ -64,7 +64,7 @@ test('result expansion and reader share trusted inline source previews without p
   const preview = reader.getByRole('dialog', { name: 'Cited card', exact: true }); await preview.getByText('Synthetic exact result evidence.', { exact: true }).waitFor();
   assert.equal(reads.length, 2);
   assert.deepEqual(reads[1], { name: 'tormie_notes_read', arguments: { ...ref, offset: 0, length: 3000 }, scope: { kind: 'selected', refs: [{ record_id: ref.record_id, version: ref.version }] } });
-  await preview.getByRole('button', { name: 'Open note', exact: true }).click();
+  await preview.getByRole('button', { name: 'Open cited version', exact: true }).click();
   assert.equal(await reader.isVisible(), false); await page.getByRole('heading', { name: 'Original · version 1', exact: true }).waitFor();
 });
 

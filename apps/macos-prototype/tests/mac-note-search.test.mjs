@@ -50,7 +50,7 @@ test('Mac account Notes filter the feed and verify dates across cloud and device
   await feed.getByText(/cloud/).waitFor();
   assert.equal(await feed.getByText(/cached/).count(),0);
   cloudMode='older';
-  await page.getByRole('button',{name:'Tormie, filter notes',exact:true}).click();
+  await page.getByRole('button',{name:'Notes, filter notes',exact:true}).click();
   await page.locator('.desktop-date-panel').getByLabel('From').fill('2026-11-10');
   await page.locator('.desktop-date-panel').getByRole('button',{name:'Apply'}).click();
   await feed.getByText(/cached/).waitFor();
@@ -178,7 +178,7 @@ test('Mac account title dates and inline keywords intersect through verified cac
  });
  const capture=page.getByRole('textbox',{name:'New record',exact:true});await capture.fill('Synthetic retained Mac date draft.');
  await capture.evaluate(node=>window.keptDateCapture=node);
- const trigger=page.getByRole('button',{name:'Tormie, filter notes',exact:true});
+ const trigger=page.getByRole('button',{name:'Notes, filter notes',exact:true});
  const menu=page.getByRole('dialog',{name:'Filter notes',exact:true});
  older=true;await trigger.click();await menu.getByLabel('From',{exact:true}).fill('2026-11-10');await menu.getByLabel('Through',{exact:true}).fill('2026-11-10');
  await menu.getByRole('button',{name:'Apply',exact:true}).click();
@@ -287,10 +287,7 @@ test('Mac account keyboard opens an exact search source and the existing Quick N
  await card.press('Enter');
  const original=page.locator('dialog[data-workspace-kind="records"]');
  await original.getByText(source.text,{exact:true}).waitFor();
- // The reader shows the exact opened version directly; there is no saved-version picker.
- assert.equal(await original.getByLabel('Saved version',{exact:true}).count(),0);
- assert.equal(await original.getByRole('heading',{name:'Note',exact:true}).count(),1);
- assert.equal(await original.getByRole('button',{name:'Open current note',exact:true}).count(),0);
+ assert.equal(await original.getByLabel('Saved version',{exact:true}).inputValue(),'2');
  await page.keyboard.press('Escape');
  await original.waitFor({state:'hidden'});
  assert.equal(await search.inputValue(),'sparrow');
@@ -385,7 +382,7 @@ async function loadNotes(page,count){
 }
 async function chooseOrder(page,sort){
  const response=page.waitForResponse(reply=>{const u=new URL(reply.url());return u.pathname==='/api/shared/records'&&u.searchParams.get('sort')===sort;});
- await page.getByRole('button',{name:'Tormie, filter notes',exact:true}).click();await page.getByRole('combobox',{name:'Note order'}).selectOption(sort);await response;
+ await page.getByRole('button',{name:'Notes, filter notes',exact:true}).click();await page.getByRole('combobox',{name:'Note order'}).selectOption(sort);await response;
 }
 
 test('Mac inline oldest order survives dates, Command-K, query clear and Escape',async t=>{
@@ -396,7 +393,7 @@ test('Mac inline oldest order survives dates, Command-K, query clear and Escape'
  await page.evaluate(value=>window.emitSyntheticState(value),state);
  await page.setViewportSize({width:600,height:500});
  const editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill('Synthetic retained order draft');await editor.evaluate(node=>window.orderDraft=node);
- const title=page.getByRole('button',{name:'Tormie, filter notes',exact:true}),menu=page.getByRole('dialog',{name:'Filter notes',exact:true}),input=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+ const title=page.getByRole('button',{name:'Notes, filter notes',exact:true}),menu=page.getByRole('dialog',{name:'Filter notes',exact:true}),input=page.getByRole('searchbox',{name:'Search Notes',exact:true});
  await chooseOrder(page,'oldest');await waitFirst(page,'ordinary');
  await title.click();await menu.getByLabel('From',{exact:true}).fill('2026-11-10');await menu.getByLabel('Through',{exact:true}).fill('2026-11-10');await menu.getByRole('button',{name:'Apply',exact:true}).click();
  await page.keyboard.press('Meta+k');assert.equal(await input.evaluate(node=>node===document.activeElement),true);assert.equal(await page.getByRole('region',{name:'Search notes',exact:true}).count(),0);
@@ -454,7 +451,7 @@ test('Mac shared keywords, tag and dates retain a contiguous order through remot
  const input=page.getByRole('searchbox',{name:'Search Notes',exact:true}),editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill('Synthetic retained intersection draft');
  const query=page.waitForResponse(r=>new URL(r.url()).searchParams.get('q')==='coast review');await input.fill('coast review');await input.press('Enter');await query;
  await page.locator('#saved-notes [data-record="scope-000"] [data-record-tag]').click();
- const title=page.getByRole('button',{name:'Tormie, filter notes',exact:true}),menu=page.getByRole('dialog',{name:'Filter notes',exact:true});await title.click();await menu.getByLabel('From',{exact:true}).fill('2026-11-10');await menu.getByLabel('Through',{exact:true}).fill('2026-11-10');await menu.getByRole('button',{name:'Apply',exact:true}).click();
+ const title=page.getByRole('button',{name:'Notes, filter notes',exact:true}),menu=page.getByRole('dialog',{name:'Filter notes',exact:true});await title.click();await menu.getByLabel('From',{exact:true}).fill('2026-11-10');await menu.getByLabel('Through',{exact:true}).fill('2026-11-10');await menu.getByRole('button',{name:'Apply',exact:true}).click();
  await waitFirst(page,matching[0].id);await loadNotes(page,73);assert.deepEqual(await noteIDs(page),matching.map(note=>note.id));
  const scoped=reads.at(-1);assert.equal(scoped.q,'coast review');assert.equal(scoped.match,'keywords');assert.equal(scoped.tag,'#Trips/child');assert.equal(scoped.captured_from,from);assert.equal(scoped.captured_before,before);assert.equal(scoped.sort,'oldest');
  offline=true;await chooseOrder(page,'newest');await page.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await waitFirst(page,matching.at(-1).id);await loadNotes(page,73);assert.deepEqual(await noteIDs(page),[...matching].reverse().map(note=>note.id));

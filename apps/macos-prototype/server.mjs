@@ -653,7 +653,12 @@ async function route(method, path, input, query, context) {
   if (method === 'POST' && path === '/api/account/oauth/start') return account.oauthStart(input.provider);
   if (method === 'POST' && path === '/api/account/oauth/exchange') { await account.oauthExchange(input); return { account: account.public() }; }
   if (method === 'POST' && path === '/api/account/oauth/cancel') { await account.oauthCancel(input.attempt); return { account: account.public() }; }
-  if (method === 'POST' && path === '/api/account/sync') { void account.synchronize(); return snapshot(); }
+  if (method === 'POST' && path === '/api/account/sync') {
+    if (input.wait !== true) { void account.synchronize(); return snapshot(); }
+    await account.synchronize();
+    const {syncStatus, pendingUploads, needsReview} = account.public();
+    return {syncStatus, pendingUploads, needsReview};
+  }
   const current = () => capabilityRuntime.current(context.store, context.epoch);
   if (method === 'POST' && path === '/api/research/read') {
     if(account.status!=='signed_in')throw error('Connect your account to inspect this exact source.',409);
@@ -834,8 +839,14 @@ async function route(method, path, input, query, context) {
   const chatMatch=path.match(/^\/api\/agents\/([^/]+)\/chat$/);
   if(method==='POST'&&chatMatch){
     const agent=store.require('agents',chatMatch[1]);
-    await prepareAccountCapabilities(store,context.epoch,agent);
-    let thread=store.data.threads.findLast(item=>item.direct&&!item.remoteChatID&&item.agentId===agent.id&&reusableInvocationProfile(item,agent));
+    const reusableThread=()=>store.data.threads.findLast(item=>item.direct&&!item.remoteChatID&&item.agentId===agent.id&&reusableInvocationProfile(item,agent));
+    let thread=reusableThread();
+    // Reopening existing local history is read-only. Verify account capabilities
+    // when initializing a new thread or when the user explicitly sends.
+    if(!thread){
+      await prepareAccountCapabilities(store,context.epoch,agent);
+      thread=reusableThread();
+    }
     if(!thread){thread={id:randomUUID(),direct:true,recordId:null,recordVersion:null,agentId:agent.id,agentRevision:agent.revision,profile:agent.kind==='tormie'?structuredClone(agent):freezeCapabilities(store,agent),messages:[]};store.data.threads.push(thread);publish();}
     return {threadId:thread.id,state:snapshot()};
   }
@@ -1131,7 +1142,7 @@ const server = http.createServer(async (req, res) => {
   }
   const authorized = String(req.headers.cookie || '').split(';').some(value => value.trim() === 'tormie_proto=' + cookie);
   if (path === '/' && req.method === 'GET') res.setHeader('Set-Cookie', 'tormie_proto=' + cookie + '; HttpOnly; SameSite=Strict; Path=/');
-  else if (!authorized) { res.writeHead(401); res.end('Open the local app first.'); return; }
+  else if (!authorized) { res.writeHead(401, { 'X-Tormie-Prototype-Session': 'required' }); res.end('Open the local app first.'); return; }
   if (path.startsWith('/api/') && !['GET', 'HEAD'].includes(req.method) && (req.headers.origin !== origin || req.headers['x-tormie-prototype'] !== '1')) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Open this action in Tormie.' })); return; }
   if(lifecycleFinalized||lifecycleBusy&&!path.startsWith('/api/lifecycle/')||updateHold&&path.startsWith('/api/')&&req.method!=='GET'&&path!=='/api/lifecycle/update-release'){res.writeHead(409,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'This Mac is preparing to quit. Your archive and account are kept.'}));return;}
   const bootstrap = path === '/api/account/status';

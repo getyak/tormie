@@ -33,26 +33,13 @@ test('Mac account work keeps the Agent, CID and attached transcript through resu
  await page.evaluate(value=>window.emitSyntheticState(value),state);
  const work=page.locator('[data-action=read-account-work]');await work.getByText('Synthetic Cedar',{exact:true}).waitFor();await work.click();
  const panel=page.locator('.discussion-inspection');await panel.getByRole('button',{name:/Attached transcript wording/}).click();
- // A source opens above the mounted discussion, so the panel stays inert until it is dismissed.
- const resultSource=page.getByRole('dialog',{name:'Source note',exact:true});
- await resultSource.getByRole('heading',{name:'Derived transcript',exact:true}).waitFor();
- await resultSource.getByText(source.quote,{exact:true}).waitFor();assert.doesNotMatch(await resultSource.innerText(),/Original caption wording/);
- await resultSource.getByRole('button',{name:'Close details',exact:true}).click();await resultSource.waitFor({state:'hidden'});
- assert.equal(await panel.getByRole('button',{name:/Attached transcript wording/}).evaluate(node=>node===document.activeElement),true);
+ await panel.getByText(source.quote,{exact:true}).waitFor();assert.doesNotMatch(await panel.innerText(),/Original caption wording/);
  await panel.getByRole('button',{name:'Back to discussion',exact:true}).click();
- // A saved reply's source is now a grouped preview that names its layer and version before opening.
- await page.getByRole('button',{name:'1 source',exact:true}).first().click();
- const sources=page.getByRole('dialog',{name:'Sources',exact:true});await sources.waitFor();
- assert.equal(await sources.locator('.source-preview-kind').textContent(),'Derived transcript');
- assert.equal(await sources.locator('.source-preview-version').textContent(),'v'+source.version);
- await sources.getByRole('button',{name:'Open transcript',exact:true}).click();
- const messageSource=page.getByRole('dialog',{name:'Source note',exact:true});
- await messageSource.getByText(source.quote,{exact:true}).waitFor();assert.doesNotMatch(await messageSource.innerText(),/Original caption wording/);
- await messageSource.getByRole('button',{name:'Close details',exact:true}).click();await messageSource.waitFor({state:'hidden'});
+ const messageSource=page.locator('[data-account-messages] .discussion-inline-source[data-source-record="'+id+'"][data-source-version="'+source.version+'"]');
+ assert.equal(await messageSource.getAttribute('aria-description'),'Derived transcript · version '+source.version);
+ await messageSource.click();await panel.getByText(source.quote,{exact:true}).waitFor();
  assert.ok(lookups.includes('/conversations/'+cid+'/context'));assert.ok(!lookups.includes('/conversations/card-context'));assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
- // The message source floats above the mounted discussion, so no inspection panel stays open behind it.
- assert.equal(await panel.getByRole('button',{name:'Back to discussion',exact:true}).count(),0);
- assert.equal((await panel.innerText()).trim(),'');
+ await panel.getByRole('button',{name:'Back to discussion',exact:true}).click();
  let retainedBytes;
  await page.route('**/api/client-drafts/assets/*',route=>{
    retainedBytes=route.request().postDataBuffer();return route.fulfill({json:{saved:true}});

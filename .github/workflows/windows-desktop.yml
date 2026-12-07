@@ -1,0 +1,90 @@
+name: Check and release Windows desktop
+on:
+  pull_request:
+    paths:
+      - 'apps/windows/**'
+      - 'apps/website/**'
+      - '.github/workflows/windows-desktop.yml'
+  push:
+    branches: [main]
+    tags: ['windows-v*']
+    paths:
+      - 'apps/windows/**'
+      - 'apps/website/**'
+      - '.github/workflows/windows-desktop.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-desktop-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+jobs:
+  windows-desktop:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 8.0.428
+      - name: Run Windows core tests
+        run: dotnet test apps/windows/src/Tormie.Windows.Tests/Tormie.Windows.Tests.csproj -c Release
+      - name: Build Windows x64 preview installer
+        run: |
+          $version = '0.0.0'
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+              if ($env:GITHUB_REF_NAME -notmatch '^windows-v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$') { throw 'Invalid Windows release tag.' }
+              $version = $Matches[1]
+          }
+          ./apps/windows/packaging/build-installer.ps1 -Version $version -OutputDirectory "$env:RUNNER_TEMP/tormie-windows"
+      - name: Check per-user installation and removal
+        run: ./apps/windows/packaging/test-installer.ps1 -BuildDirectory "$env:RUNNER_TEMP/tormie-windows"
+      - name: Build UI Automation runner
+        run: dotnet build apps/windows/src/Tormie.Windows.EvalRunner/Tormie.Windows.EvalRunner.csproj -c Release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tormie-windows-x64
+          path: ${{ runner.temp }}/tormie-windows/release/*
+          compression-level: 0
+          if-no-files-found: error
+  website-download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/website/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix apps/website
+      - run: npm run test --prefix apps/website
+      - run: npm run build:chat
+      - run: npm run build --prefix apps/website
+  publish-windows:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'windows-v')
+    needs: [windows-desktop, website-download]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    concurrency:
+      group: windows-download-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: tormie-windows-x64
+          path: ${{ runner.temp }}/windows-release
+      - name: Publish the tested package and point the official download to it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash apps/windows/packaging/publish-preview.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/windows-release"

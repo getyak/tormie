@@ -49,7 +49,7 @@ export function mountAssistantChat({ root, scroller, ...host }: Host & { root: H
     }, [state.messages, state.runs]);
     // A hidden split pane can reopen without a data update.
     useEffect(() => { const observer = new ResizeObserver(() => { if (following.current && scroller.clientHeight) scroller.scrollTop = scroller.scrollHeight; }); observer.observe(scroller); return () => observer.disconnect(); }, []);
-    return <AssistantRuntimeProvider runtime={runtime}><ConversationContext.Provider value={{ host, snapshot: state, sourceTrigger: citations.sourceTrigger }}><Conversation latest={latest} onLatest={() => { following.current = true; scroller.scrollTop = scroller.scrollHeight; setLatest(false); }} /></ConversationContext.Provider></AssistantRuntimeProvider>;
+    return <AssistantRuntimeProvider runtime={runtime}><ConversationContext.Provider value={{ host, snapshot: state }}><Conversation latest={latest} onLatest={() => { following.current = true; scroller.scrollTop = scroller.scrollHeight; setLatest(false); }} /></ConversationContext.Provider></AssistantRuntimeProvider>;
   }
   const reactRoot = createRoot(root); reactRoot.render(<App />);
   return {

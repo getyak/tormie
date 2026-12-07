@@ -20,6 +20,68 @@ struct OnboardingUpdate:Encodable,Sendable {
  var restart:Bool?=nil
  enum CodingKeys:String,CodingKey {case expectedVersion="expected_version",step,status,restart;case firstRecordID="first_record_id"}
 }
+
+struct FirstRecordSuggestion: Equatable {
+ enum Action: Equatable {
+  case questions, decision, keyPoint
+
+  var title: String {
+   switch self {
+   case .questions: "Draft questions"
+   case .decision: "Outline the decision"
+   case .keyPoint: "Find the main point"
+   }
+  }
+
+  var offer: String {
+   switch self {
+   case .questions: "Want three questions to bring to this conversation?"
+   case .decision: "Want to pull out what you’re deciding and what would help you choose?"
+   case .keyPoint: "Want me to pull the main point out of what you just wrote?"
+   }
+  }
+
+  var request: String {
+   switch self {
+   case .questions: "Draft three short questions I can bring to the conversation mentioned in my note."
+   case .decision: "Outline the decision in my note and give me one question that would help me choose."
+   case .keyPoint: "Pull the main point out of my note in one sentence."
+   }
+  }
+ }
+
+ let source: SourceReference
+ let action: Action
+ let requestID: UUID
+ var actionTitle: String { action.title }
+ var request: String { action.request + " Use only the attached original, cite it, and leave uncertain details open." }
+
+ init?(record: ServiceRecord, firstRecordID: String) {
+  guard record.id == firstRecordID, record.version == 1, !record.bodyIsDerivedTranscript,
+    record.text.utf8.count <= 16_000 else { return nil }
+  let text = record.text.trimmingCharacters(in: .whitespacesAndNewlines)
+  guard text.count >= 12, text.contains(where: \.isLetter) else { return nil }
+  source = record.reference
+  let describesPastWork = text.range(of: #"\b(already|yesterday|last week|cancelled|canceled|finished|decided)\b"#,
+    options: [.regularExpression, .caseInsensitive]) != nil
+  if describesPastWork {
+   action = .keyPoint
+  } else if text.range(of: #"\b(decide|decision|choosing|choose between|not sure whether)\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
+   action = .decision
+  } else if text.range(of: #"\b(meet|meeting|talk with|talk to|design review|call with)\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
+   action = .questions
+  } else {
+   action = .keyPoint
+  }
+  // Make a second tap, including after relaunch, the same message admission.
+  var bytes = Array(SHA256.hash(data: Data("first-record-suggestion:\(record.id)".utf8)).prefix(16))
+  bytes[6] = (bytes[6] & 0x0f) | 0x80
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  requestID = UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+    bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+ }
+}
+
 protocol OnboardingService:Sendable {
  func onboardingProgress()async throws->OnboardingProgress
  func saveOnboarding(_ update:OnboardingUpdate)async throws->OnboardingProgress
@@ -43,15 +105,17 @@ extension ServiceClient:OnboardingService {
  private(set) var page:Int?
  private(set) var loading=false
  private(set) var busy=false
+ private(set) var reopened=false
  private var pendingFirstRecordID:String?
  var error:String?
  private var owner:WorkspaceIdentity?
  @ObservationIgnored private var service:(any OnboardingService)?
  @ObservationIgnored private var generation=UUID()
  var isActive:Bool {progress?.status == .active}
+ var awaitingFirstOriginal:Bool {isActive && progress?.firstRecordID == nil}
  func bind(owner:WorkspaceIdentity?,service:(any OnboardingService)?) {
   generation=UUID();self.owner=owner;self.service=service
-  progress=nil;page=nil;error=nil;pendingFirstRecordID=nil;busy=false;loading=owner != nil
+  progress=nil;page=nil;error=nil;pendingFirstRecordID=nil;busy=false;reopened=false;loading=owner != nil
  }
  func choosePage(_ page:Int) {self.page=page==1 ? 1:0}
  func allowOfflineEntry(){if page==nil{page=0};loading=false}
@@ -89,7 +153,7 @@ extension ServiceClient:OnboardingService {
  }
  func restart()async->Bool {
   guard let progress else{return false}
-  if await update(OnboardingUpdate(expectedVersion:progress.version,restart:true)){choosePage(1);return true}
+  if await update(OnboardingUpdate(expectedVersion:progress.version,restart:true)){reopened=true;choosePage(1);return true}
   return false
  }
  private func update(_ value:OnboardingUpdate)async->Bool {

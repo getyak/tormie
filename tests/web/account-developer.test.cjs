@@ -3,18 +3,18 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {workspace} = require('./helpers/workspace.cjs');
 
-async function setup(t, {lost = false, signedIn = true, legacy = false, device, deviceOnly = false} = {}) {
+async function setup(t, {lost = false, signedIn = true, legacy = false, device, deviceOnly = false, agentroom = false} = {}) {
   const fixture = await workspace(t, {count: 0, signedIn});
   const {context, page, user} = fixture;
-  const scopes = ['knowledge:read'];
+  const scopes = agentroom ? ['agentroom:connector'] : ['knowledge:read'];
   const expiry = '2031-01-01T00:00:00Z';
   const id = '1'.repeat(24);
   const secret = 'tmk_' + 's'.repeat(43);
-  const tokens = [{id: '2'.repeat(24), name: 'Synthetic other client', scopes: ['records:read'], expires_at: expiry}];
+  const tokens = [{id: '2'.repeat(24), name: 'Synthetic other client', scopes: ['records:read', ...(agentroom ? ['agent-workspace:read'] : [])], expires_at: expiry}];
   const issued = [];
   await context.route('**/api/v1/config', route => route.fulfill({json: {
     auth: {providers: {email: true}},
-    capabilities: {desktop_application: !legacy, shared_workspace: !legacy, cli_knowledge_read: !deviceOnly, cli_device_login: !!device}
+    capabilities: {desktop_application: !legacy, shared_workspace: !legacy, cli_knowledge_read: !deviceOnly, cli_device_login: !!device, external_note_actions: agentroom}
   }}));
   await context.route('**/api/v1/onboarding', route => route.fulfill({json: {onboarding: {status: 'complete'}}}));
   await context.route('**/api/v1/conversation-agents', route => route.fulfill({json: {agents: []}}));
@@ -197,4 +197,17 @@ test('a changed browser workspace retires its pending CLI approval', async t => 
   await cli.waitFor({state: 'detached'});
   assert.deepEqual(deviceCalls.map(call => call.action), ['inspect', 'approve']);
   assert.equal(await page.getByText('CLI sign-in approved. Return to your terminal.').count(), 0);
+});
+
+
+test('Developer access issues an AgentRoom review credential without granting direct record writes', async t => {
+  const { page, issued, secret } = await setup(t, { agentroom: true });
+  await page.getByLabel('Credential name', { exact: true }).fill('Synthetic AgentRoom');
+  await page.getByRole('button', { name: 'Create AgentRoom credential', exact: true }).click();
+  const token = page.getByLabel('Token', { exact: true });
+  await token.waitFor();
+  assert.equal(await token.inputValue(), secret);
+  assert.equal(issued[0].purpose, 'agentroom');
+  assert.equal(Object.hasOwn(issued[0], 'scopes'), false);
+  assert.equal(issued[0].expires_in_days, 30);
 });

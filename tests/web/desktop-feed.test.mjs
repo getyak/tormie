@@ -7,6 +7,28 @@ const note=(id,version=1)=>({id,text:'Synthetic '+id,version,kind:'text'});
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
 
+test('manual Notes refresh awaits a head read, reports cache and retires with its scope',async()=>{
+ const readStarted=deferred(),append=deferred(),calls=[];
+ let mode='online';
+ const feed=new DesktopFeed({getIdentity:()=>owner,read:async scope=>{
+  calls.push([scope.query,scope.cursor]);
+  if(scope.cursor){readStarted.resolve();return append.promise;}
+  if(mode==='error')throw Error('Offline');
+  return {records:[note('head')],next_cursor:mode==='online'?'older':null,cached:mode==='cache'};
+ }});
+ await feed.open();
+ const paging=feed.next();await readStarted.promise;
+ const manual=feed.refresh({manual:true});
+ mode='cache';append.resolve({records:[note('older')]});await paging;
+ assert.equal(await manual,'cached');
+ assert.deepEqual(calls.slice(0,3),[['',null],['','older'],['',null]]);
+ mode='error';assert.equal(await feed.refresh({manual:true}),'failed');
+ mode='online';const retired=feed.refresh({manual:true});
+ await feed.open({query:'another'});
+ assert.equal(await retired,'retired');
+ assert.equal(feed.summary().query,'another');
+});
+
 test('targeted Notes access keeps exact rows detached and resets on account change', async () => {
  let identity = owner;
  const chosen = {...note('chosen', 3), tags:['Research'], meta:{origin:'synthetic'}};
@@ -224,6 +246,31 @@ test('clearing a long keyword search restores the loaded tag and date scope', as
  assert.deepEqual(feed.snapshot().records.map(record=>record.id),['head','earlier']);
 });
 
+test('returning from search reuses all loaded Notes pages after one unchanged revision check', async () => {
+ const revision = 'b'.repeat(64);
+ const calls = [];
+ const changes = [];
+ const feed = new DesktopFeed({
+  getIdentity: () => owner,
+  onChange: snapshot => changes.push(snapshot.records.map(record => record.id)),
+  read: async ({query,cursor,knownRevision}) => {
+   calls.push({query,cursor,knownRevision});
+   if (knownRevision === revision) return {unchanged:true,notes_revision:revision};
+   if (query) return {records:[]};
+   return {records:[note(cursor?'earlier':'head')],next_cursor:cursor?null:'earlier',notes_revision:revision};
+  },
+ });
+ await feed.open();
+ await feed.next();
+ await feed.open({query:'unmatched'});
+ calls.length = 0;
+ const opening = feed.open();
+ assert.deepEqual(changes.at(-1), ['head','earlier']);
+ await opening;
+ assert.deepEqual(calls, [{query:'',cursor:null,knownRevision:revision}]);
+ assert.deepEqual(feed.snapshot().records.map(record => record.id), ['head','earlier']);
+});
+
 test('a list response in flight at save time cannot remove its newly confirmed card', async () => {
  const pending=deferred();
  let delayed=false;
@@ -349,8 +396,10 @@ test('the read ahead stays off unless the host asks for it',async()=>{
  assert.deepEqual(calls,[null,'two']);
 });
 
+const revision='a'.repeat(64);
+
 test('a page read ahead is appended without reading it twice',async()=>{
- const pages={null:{records:[note('one')],next_cursor:'two'},two:{records:[note('two')],next_cursor:'three'},three:{records:[note('three')],next_cursor:null}};
+ const pages={null:{notes_revision:revision,records:[note('one')],next_cursor:'two'},two:{notes_revision:revision,records:[note('two')],next_cursor:'three'},three:{notes_revision:revision,records:[note('three')],next_cursor:null}};
  const calls=[];const feed=new DesktopFeed({getIdentity:()=>owner,prefetch:true,read:async({cursor})=>{calls.push(cursor);return pages[String(cursor)];}});
  await feed.open();await tick();
  assert.deepEqual(calls,[null,'two']);
@@ -365,10 +414,10 @@ test('a page read ahead is appended without reading it twice',async()=>{
 
 test('an append waits for the read already in flight instead of repeating it',async()=>{
  const gate=deferred();const calls=[];
- const feed=new DesktopFeed({getIdentity:()=>owner,prefetch:true,read:async({cursor})=>{calls.push(cursor);return cursor?gate.promise:{records:[note('one')],next_cursor:'two'};}});
+ const feed=new DesktopFeed({getIdentity:()=>owner,prefetch:true,read:async({cursor})=>{calls.push(cursor);return cursor?gate.promise:{notes_revision:revision,records:[note('one')],next_cursor:'two'};}});
  await feed.open();
  const appending=feed.next();
- gate.resolve({records:[note('two')],next_cursor:null});
+ gate.resolve({notes_revision:revision,records:[note('two')],next_cursor:null});
  await appending;
  assert.deepEqual(calls,[null,'two']);
  assert.deepEqual(feed.snapshot().records.map(n=>n.id),['one','two']);
@@ -378,7 +427,7 @@ test('a page read ahead before a local write cannot restore a removed note',asyn
  let removed=false;const calls=[];
  const feed=new DesktopFeed({getIdentity:()=>owner,prefetch:true,read:async({cursor})=>{
   calls.push(cursor);
-  return cursor?{records:removed?[]:[note('two')],next_cursor:null}:{records:[note('one'),note('two')],next_cursor:'two'};
+  return cursor?{notes_revision:revision,records:removed?[]:[note('two')],next_cursor:null}:{notes_revision:revision,records:[note('one'),note('two')],next_cursor:'two'};
  }});
  await feed.open();await tick();
  feed.remove('two');removed=true;
@@ -392,7 +441,7 @@ test('a failed read ahead stays silent and leaves the append to report it',async
  const feed=new DesktopFeed({getIdentity:()=>owner,prefetch:true,read:async({cursor})=>{
   calls.push(cursor);
   if(cursor&&++attempts<=2)throw Error('Synthetic offline');
-  return cursor?{records:[note('two')],next_cursor:null}:{records:[note('one')],next_cursor:'two'};
+  return cursor?{notes_revision:revision,records:[note('two')],next_cursor:null}:{notes_revision:revision,records:[note('one')],next_cursor:'two'};
  }});
  await feed.open();await tick();
  assert.equal(attempts,1);
@@ -410,7 +459,7 @@ test('a failed read ahead waits before trying again',async()=>{
  let attempts=0;
  const feed=new DesktopFeed({getIdentity:()=>owner,prefetch:true,read:async({cursor})=>{
   if(cursor){attempts++;throw Error('Synthetic offline');}
-  return {records:[note('one')],next_cursor:'two'};
+  return {notes_revision:revision,records:[note('one')],next_cursor:'two'};
  }});
  await feed.open();await tick();
  assert.equal(attempts,1);
@@ -423,7 +472,7 @@ test('switching scope discards the page read ahead',async()=>{
  const calls=[];
  const feed=new DesktopFeed({getIdentity:()=>owner,prefetch:true,read:async({tag,cursor})=>{
   calls.push([tag||'',cursor]);
-  return {records:[note((tag||'all')+(cursor?'-tail':''))],next_cursor:cursor?null:'next',tag_scope:tag};
+  return {notes_revision:revision,records:[note((tag||'all')+(cursor?'-tail':''))],next_cursor:cursor?null:'next',tag_scope:tag};
  }});
  await feed.open();await tick();
  await feed.open({tag:'#Trip'});await tick();
@@ -436,7 +485,7 @@ test('a read ahead that does not confirm the scope is read again on append',asyn
  const calls=[];let honest=false;
  const feed=new DesktopFeed({getIdentity:()=>owner,prefetch:true,read:async({tag,cursor})=>{
   calls.push(cursor);
-  return {records:[note(cursor?'two':'one')],next_cursor:cursor?null:'next',tag_scope:cursor&&!honest?'#other':tag};
+  return {notes_revision:revision,records:[note(cursor?'two':'one')],next_cursor:cursor?null:'next',tag_scope:cursor&&!honest?'#other':tag};
  }});
  await feed.open({tag:'#Trip'});await tick();
  honest=true;
@@ -448,11 +497,25 @@ test('a read ahead that does not confirm the scope is read again on append',asyn
 
 test('an append from a page read ahead paints no waiting state',async()=>{
  const paints=[];const feed=new DesktopFeed({getIdentity:()=>owner,prefetch:true,onChange:state=>paints.push(state.loading),
-  read:async({cursor})=>cursor?{records:[note('two')],next_cursor:null}:{records:[note('one')],next_cursor:'two'}});
+  read:async({cursor})=>cursor?{notes_revision:revision,records:[note('two')],next_cursor:null}:{notes_revision:revision,records:[note('one')],next_cursor:'two'}});
  await feed.open();await tick();
  paints.length=0;
  await feed.next();
  assert.deepEqual(paints,[false]);
+});
+
+test('a remote refresh retires a page read ahead under the earlier revision',async()=>{
+ const newer='b'.repeat(64);
+ let current=revision;
+ const feed=new DesktopFeed({getIdentity:()=>owner,prefetch:true,read:async({cursor})=>({
+  notes_revision:current,
+  records:cursor?[note(current===revision?'deleted':'remaining')]:[note('first')],
+  next_cursor:cursor?null:'next',
+ })});
+ await feed.open();await tick();
+ current=newer;
+ await feed.refresh({background:true});await feed.next();
+ assert.deepEqual(feed.snapshot().records.map(record=>record.id),['first','remaining']);
 });
 
 test('an unattended window backs its account reads off instead of polling every second and a half',async()=>{

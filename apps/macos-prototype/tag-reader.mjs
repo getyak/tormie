@@ -4,6 +4,7 @@ import {existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 // The native bundle packages the shared parser beside its browser resources.
 const {extractTags,normalizeTag,mergeTags}=await import(existsSync(new URL('./web/record-tags.mjs',import.meta.url))?'./web/record-tags.mjs':'../web/record-tags.mjs');
+const localCursorPrefix='local-tag:';
 const fail=(message,status=502)=>Object.assign(new Error(message),{status});
 const cacheStamp=store=>JSON.stringify([store.data.cloudSync?.cursor,store.recordsRevision,store.data.records.map(record=>[record.id,record.version,record.cloudSeq,record.remoteDeleted,record.pendingEdit?.status])]);
 const pathOK=value=>typeof value==='string'&&value.startsWith('#')&&value.length<=200&&value.length>1&&!/[#\u0000-\u001f\u007f]/u.test(value.slice(1))&&value.slice(1).split('/').every(part=>part.trim());
@@ -64,16 +65,16 @@ function localTagPage(context){
   const {tag,query='',cursor=null,store}=context;
   validatePage(tag,query,cursor);
   const needle=query.trim().toLocaleLowerCase();
-  const matches=orderedRecords(store).filter(record=>cachedRecordHasTag(record,tag)&&(!needle||record.text.toLocaleLowerCase().includes(needle)));
+  const matches=orderedRecords(store).filter(record=>cachedRecordHasTag(record,tag)&&(!needle||[record.text,...(record.tags||[]),record.meta?.transcript?.text].some(value=>typeof value==='string'&&value.toLocaleLowerCase().includes(needle))));
   const stamp=createHash('sha256').update(JSON.stringify([tag,query,cacheStamp(store)])).digest('hex');
   let start=0;
   if(cursor){
-    let value;try{value=JSON.parse(Buffer.from(cursor,'base64url').toString('utf8'));}catch{throw fail('Refresh tagged notes before continuing.',409);}
+    let value;try{value=JSON.parse(Buffer.from(cursor.slice(localCursorPrefix.length),'base64url').toString('utf8'));}catch{throw fail('Refresh tagged notes before continuing.',409);}
     if(value?.stamp!==stamp||!Number.isSafeInteger(value?.offset)||value.offset<0||value.offset>matches.length)throw fail('Notes changed. Refresh this tag before continuing.',409);
     start=value.offset;
   }
   const page=matches.slice(start,start+60);
-  return {tag_scope:tag,records:page,total:matches.length,next_cursor:start+page.length<matches.length?Buffer.from(JSON.stringify({stamp,offset:start+page.length})).toString('base64url'):null,source:'local',complete:store.data.cloudSync?.ready===true};
+  return {tag_scope:tag,records:page,total:matches.length,next_cursor:start+page.length<matches.length?localCursorPrefix+Buffer.from(JSON.stringify({stamp,offset:start+page.length})).toString('base64url'):null,source:'local',complete:store.data.cloudSync?.ready===true};
 }
 export async function readTagCatalog(context) {
   if(context.account.status==='demo') {
@@ -101,6 +102,10 @@ export async function readTagPage(context) {
   if(context.account.status==='demo')return examplePage(context);
   const ensure=guard(context),{tag,query='',cursor=null,account,store,epoch}=context;
   validatePage(tag,query,cursor);
+  if(cursor?.startsWith(localCursorPrefix)){
+    if(!(Date.parse(account.session.expiresAt)>Date.now()))throw fail('Sign in again to open your saved tags.',401);
+    return localTagPage(context);
+  }
   const params=new URLSearchParams({tag,q:query,limit:'60'});if(cursor)params.set('cursor',cursor);
   const before=cacheStamp(store);
   let result;
@@ -109,6 +114,7 @@ export async function readTagPage(context) {
     // Tagged reading continues from this Mac's verified cache when the service is unreachable.
     if(error.authenticationLost||[400,401,403,404,409,422].includes(error.status))throw error;
     ensure();
+    if(cursor)throw error;
     return localTagPage(context);
   }
   ensure();

@@ -55,11 +55,12 @@ export class AccountSync {
     this.directory = directory; this.activate = activate; this.changed = changed; this.checked = checked; this.removed = removed; this.origin = serviceOrigin(origin || process.env.TORMIE_SERVICE_URL || defaultServiceOrigin);
     this.request = request || serviceRequest; this.vault = vault || new SessionVault(process.env.TORMIE_KEYCHAIN_HELPER, this.origin, {namespace:process.env.TORMIE_SESSION_NAMESPACE});
     this.settingsPath = join(directory, 'account-state.json'); this.settings = existsSync(this.settingsPath) ? JSON.parse(readFileSync(this.settingsPath, 'utf8')) : { mode: startDemo ? 'demo' : 'signed_out', requiresSignIn: false };
-    this.epoch = 0; this.session = null; this.store = null; this.controller = new AbortController(); this.vaultQueue = Promise.resolve(); this.syncing = false;
+    this.epoch = 0; this.session = null; this.store = null; this.controller = new AbortController(); this.vaultQueue = Promise.resolve();
     this.providers = {}; this.configurationLoading = true; this.status = this.settings.mode === 'demo' ? 'demo' : 'restoring'; this.syncStatus = 'idle'; this.error = null; this.oauthAttempt = null;
   }
   saveSettings() { mkdirSync(this.directory, { recursive: true, mode: 0o700 }); writeFileSync(this.settingsPath, JSON.stringify(this.settings), { mode: 0o600 }); }
   get workspaceKey() { return this.status === 'demo' ? 'demo' : this.session && this.store ? 'account:' + createHash('sha256').update(this.origin + '\n' + this.session.user.id).digest('hex').slice(0, 32) : 'signed-out'; }
+  get syncing() { return this.syncFlight?.epoch === this.epoch; }
   public() { return { origin: this.origin, user: this.session?.user || null, userId: this.session?.user.id || null, id: this.session?.user.id || null, configuration: this.configuration || null, capabilities: this.configuration?.capabilities || {}, status: this.status, workspaceKey: this.workspaceKey, generation: this.epoch, email: this.session?.user.email || null, lastEmail: this.settings.lastEmail || '', providers: this.providers, restoreBlocked:this.restoreBlocked===true, configurationLoading: this.configurationLoading,
     syncStatus: this.syncStatus, error: this.error, total: this.store?.data.cloudSync?.total || 0, loaded: this.store?.data.records.length || 0,
     pendingUploads: this.store?.data.outbox?.filter(item => item.status !== 'conflict').length || 0, needsReview: this.store?.data.outbox?.filter(item => item.status === 'conflict').length || 0, lastSyncedAt: this.store?.data.cloudSync?.lastSyncedAt || null };
@@ -209,9 +210,17 @@ export class AccountSync {
   }
   schedule() { clearInterval(this.timer); this.timer = setInterval(() => { if (this.status === 'signed_in') void this.synchronize(); }, 4000); this.timer.unref(); }
   async synchronize() {
-    if (this.syncing || !this.session || !this.store) return;
-    this.syncing = true; const epoch = this.epoch; const store = this.store;
+    const epoch = this.epoch, store = this.store;
+    if (!this.session || !store) return;
+    if (this.syncFlight?.epoch === epoch) return this.syncFlight.promise;
+    const flight = { epoch, promise: Promise.resolve().then(() => this.syncRecords(store, epoch)) };
+    this.syncFlight = flight;
+    try { await flight.promise; }
+    finally { if (this.syncFlight === flight) this.syncFlight = null; }
+  }
+  async syncRecords(store, epoch) {
     const valid = () => this.current(epoch, store) && this.session;
+    if (!valid()) return;
     try {
       const status = store.data.cloudSync.ready ? (store.data.outbox.some(item => item.status !== 'conflict') ? 'syncing' : 'synced') : 'loading';
       if (this.syncStatus !== status) { this.syncStatus = status; this.notify(); }
@@ -223,12 +232,10 @@ export class AccountSync {
         store.data.cloudSync.total = page.total; this.persist(store); this.notify();
       }
       await this.flushOutbox(store, epoch); if (!valid()) return;
-      let more = true; let pages = 0; let persistedAt = Date.now(); let notifiedAt = Date.now();
+      let more = true; let notifiedAt = Date.now();
       while (more && valid()) {
         const mutationGeneration={...store.data.cardState?.mutationGeneration};
-        const pageStartedAt = Date.now();
         const page = await this.syncPage(store, epoch, valid); if (!page || !valid()) return;
-        const pageFetchedAt = Date.now();
         if (!/^\d+$/.test(String(page.cursor)) || !Number.isSafeInteger(Number(page.cursor)) || Number(page.cursor) < Number(store.data.cloudSync.cursor) || (page.has_more && Number(page.cursor) === Number(store.data.cloudSync.cursor))) throw failure('The synchronization cursor could not be verified.', 502);
         // A warm empty poll has no durable or visual changes. In particular,
         // do not sort, serialize, hash and republish thousands of originals.
@@ -273,15 +280,11 @@ export class AccountSync {
             mergeRemoteRecord(store, record, change.seq,{authoritative});
           }
         }
-        store.data.cloudSync.cursor = String(page.cursor); more = !!page.has_more; pages++;
+        store.data.cloudSync.cursor = String(page.cursor); more = !!page.has_more;
         if (!more) { store.data.cloudSync.ready = true; store.data.cloudSync.total = store.data.records.length; store.data.cloudSync.lastSyncedAt = new Date().toISOString(); }
-        // Durable progress and visible updates are both time-bounded. Publishing
-        // always follows a persisted, sorted desk so the feed never shows a stale order.
-        const now = Date.now();
-        const shouldPersist = !more || now - persistedAt >= 1500;
-        if (shouldPersist) { this.persist(store); persistedAt = Date.now(); }
-        if (!more || (shouldPersist && now - notifiedAt >= 3000)) { this.notify(); notifiedAt = Date.now(); }
-        if (process.env.TORMIE_SERVICE_DEBUG) console.error('[sync]', 'page', pages, 'changes', (page.changes || []).length, 'fetch', pageFetchedAt - pageStartedAt + 'ms', 'merge', now - pageFetchedAt + 'ms', 'persisted', shouldPersist, 'records', store.data.records.length);
+        // Commit each cursor before asking the service for more changes.
+        this.persist(store);
+        if (!more || Date.now() - notifiedAt >= 3000) { this.notify(); notifiedAt = Date.now(); }
       }
       if (valid()) {
         const changed = this.syncStatus !== 'synced' || this.error !== null;
@@ -292,7 +295,6 @@ export class AccountSync {
         await this.checked(store, epoch);
       }
     } catch (error) { if (valid()) { this.syncStatus = 'offline'; this.error = error.status === 409 ? error.message : 'Showing saved records. Sync will resume when the connection returns.'; this.notify(); } }
-    finally { this.syncing = false; }
   }
   // One change-stream page with bounded transport retries. A slow or interrupted
   // transfer must not discard the pages already merged into this desk.

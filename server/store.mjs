@@ -10,6 +10,7 @@ import {SessionDevices} from './session-devices.mjs';
 import {projectCitationSources} from './citation-sources.mjs';
 import {recordTextLayer} from './record-text.mjs';
 import {completedNoteEdit} from './note-edit-proposal.mjs';
+import {admittedRunContextRevision} from './conversation-context-schema.mjs';
 
 export const sha = value => createHash('sha256').update(value).digest('hex');
 export class Fault extends Error {
@@ -75,6 +76,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS message_owner_time ON messages(user_id,conversation_id,created_at DESC,id DESC);
       CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,entity TEXT NOT NULL,id TEXT NOT NULL,operation TEXT NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS changes_owner ON changes(user_id,seq);
+      CREATE INDEX IF NOT EXISTS changes_notes_revision ON changes(user_id,seq) WHERE entity='record';
       CREATE INDEX IF NOT EXISTS changes_record_sequence ON changes(user_id,entity,id,seq);
       CREATE TABLE IF NOT EXISTS receipts(user_id TEXT,route TEXT,key TEXT,payload_hash TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(user_id,route,key));
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,conversation_id TEXT,kind TEXT NOT NULL,input TEXT NOT NULL,status TEXT NOT NULL,attempt INTEGER NOT NULL DEFAULT 0,lease TEXT,error TEXT,message_id TEXT,partial_text TEXT DEFAULT '',metrics TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
@@ -344,7 +346,13 @@ export class Store {
     if (refreshLibrary) this.library?.onRecordEdited(user, record);
     this.event(user, 'record', id, record); return record;
   }
-  createRecord(user, input, key) { return this.receipt(user, 'records:create', key, input, () => this.insertRecord(user, input)); }
+  createRecord(user, input, key, { organizePanel = false } = {}) {
+    return this.receipt(user, 'records:create', key, input, () => {
+      const record = this.insertRecord(user, input);
+      if (organizePanel) this.panels?.enqueue(user, record);
+      return record;
+    });
+  }
   importRecords(user, records, batch) {
     if (!Array.isArray(records) || records.length > 100 || !records.length) fail(400, 'invalid_batch', 'Import 1 to 100 records per batch.');
     return this.receipt(user, 'records:import', batch, records, () => {
@@ -485,7 +493,9 @@ export class Store {
     let notesRevision;
     if (revisionEpoch) {
       if (if_revision !== undefined && !/^[a-f0-9]{64}$/u.test(if_revision)) fail(400, 'invalid_notes_revision', 'Use a confirmed Notes revision.');
-      const { seq } = this.db.prepare('SELECT max(seq) AS seq FROM changes WHERE user_id=?').get(user);
+      // Chat and run activity do not change Notes. Record events also cover
+      // derived voice-job state returned on the record, without a version edit.
+      const { seq } = this.db.prepare("SELECT max(seq) AS seq FROM changes WHERE user_id=? AND entity='record'").get(user);
       notesRevision = sha(json([revisionEpoch, user, seq, limit, q, match === 'keywords', responseScope]));
       if (!cursor && if_revision === notesRevision) return { unchanged: true, notes_revision: notesRevision, server_time: now(), ...responseScope };
     }
@@ -526,100 +536,110 @@ export class Store {
       ...(notesRevision ? { notes_revision: notesRevision } : {}) };
   }
   updateRecord(user, id, input, key) {
-    return this.receipt(user, 'records:edit:' + id, key, input, () => {
-      const record = this.getCurrentRecord(user, id);
-      if (input.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before saving.');
-      const isRestoration = Object.hasOwn(input, 'restore_text_from_version');
-      const appliesNoteEdit = Object.hasOwn(input, 'apply_note_edit_message_id');
-      const bodyDerived = !isRestoration && !appliesNoteEdit && hasDerivedBody(record);
-      let textRestoration, noteEdit;
-      if (isRestoration) {
-        const version = input.restore_text_from_version;
-        if (!Number.isSafeInteger(version) || version < 1 || version >= record.version || Object.keys(input).length !== 2) {
-          fail(400, 'invalid_restoration', 'Choose one earlier version to restore its written text.');
-        }
-        const source = this.#savedRecordVersion(user, id, version);
-        const { text } = recordTextLayer(source, 'original_text');
-        const currentText = recordTextLayer(record, 'original_text').text;
-        if (text === currentText) fail(400, 'unchanged_restoration', 'The current version already has these words.');
-        textRestoration = { from_version: version, to_version: record.version + 1 };
-        input = { text };
-      } else if (appliesNoteEdit) {
-        if (Object.keys(input).length !== 2) fail(400, 'invalid_note_edit', 'Choose the suggested update and reviewed version.');
-        const edit = this.getNoteEditProposal(user, input.apply_note_edit_message_id);
-        if (edit.target.record_id !== id || edit.target.version !== record.version) fail(409, 'note_edit_target_changed', 'This suggestion was drafted for a different note version.');
-        if (edit.text === recordTextLayer(record, 'original_text').text) fail(400, 'unchanged_note_edit', 'The current version already has these words.');
-        noteEdit = { message_id: edit.message.id, message_sha256: sha(edit.message.text), conversation_id: edit.message.conversation_id,
-          from_version: record.version, to_version: record.version + 1 };
-        input = { text: edit.text };
+    return this.receipt(user, 'records:edit:' + id, key, input, () => this.updateRecordInTransaction(user, id, input));
+  }
+  updateRecordInTransaction(user, id, input) {
+    if (!this.db.isTransaction) throw new Error('Record updates require an active transaction.');
+    const record = this.getCurrentRecord(user, id);
+    if (input.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before saving.');
+    const replacesMetadataTags = Object.hasOwn(input, 'metadata_tags');
+    if (replacesMetadataTags && (!Object.hasOwn(input, 'text') || Object.hasOwn(input, 'tags') || !Array.isArray(input.metadata_tags))) {
+      fail(400, 'invalid_metadata_tags', 'Supply replacement metadata tags with edited text.');
+    }
+    const isRestoration = Object.hasOwn(input, 'restore_text_from_version');
+    const appliesNoteEdit = Object.hasOwn(input, 'apply_note_edit_message_id');
+    const bodyDerived = !isRestoration && !appliesNoteEdit && hasDerivedBody(record);
+    let textRestoration, noteEdit;
+    if (isRestoration) {
+      const version = input.restore_text_from_version;
+      if (!Number.isSafeInteger(version) || version < 1 || version >= record.version || Object.keys(input).length !== 2) {
+        fail(400, 'invalid_restoration', 'Choose one earlier version to restore its written text.');
       }
-      let assets = record.assets;
-      const removesImages = Object.hasOwn(input, 'remove_image_asset_ids');
-      if (removesImages) {
-        const ids = input.remove_image_asset_ids;
-        if (!Array.isArray(ids) || !ids.length || ids.length > 100 || ids.some(id => !uuid(id)) || Object.hasOwn(input, 'assets')) {
-          fail(400, 'invalid_assets', 'Choose saved images to remove from this note.');
-        }
-        const byID = new Map(assets.map(asset => [typeof asset === 'string' ? asset : asset.id, asset]));
-        const removed = new Set(ids);
-        for (const assetID of removed) {
-          const asset = byID.get(assetID);
-          const mime = typeof asset === 'string' ? this.asset(user, asset).mime_type : asset?.mime_type;
-          if (!mime?.startsWith('image/')) fail(400, 'invalid_assets', 'Choose saved images to remove from this note.');
-        }
-        assets = assets.filter(asset => !removed.has(typeof asset === 'string' ? asset : asset.id));
+      const source = this.#savedRecordVersion(user, id, version);
+      const { text } = recordTextLayer(source, 'original_text');
+      const currentText = recordTextLayer(record, 'original_text').text;
+      if (text === currentText) fail(400, 'unchanged_restoration', 'The current version already has these words.');
+      textRestoration = { from_version: version, to_version: record.version + 1 };
+      input = { text };
+    } else if (appliesNoteEdit) {
+      if (Object.keys(input).length !== 2) fail(400, 'invalid_note_edit', 'Choose the suggested update and reviewed version.');
+      const edit = this.getNoteEditProposal(user, input.apply_note_edit_message_id);
+      if (edit.target.record_id !== id || edit.target.version !== record.version) fail(409, 'note_edit_target_changed', 'This suggestion was drafted for a different note version.');
+      if (edit.text === recordTextLayer(record, 'original_text').text) fail(400, 'unchanged_note_edit', 'The current version already has these words.');
+      noteEdit = { message_id: edit.message.id, message_sha256: sha(edit.message.text), conversation_id: edit.message.conversation_id,
+        from_version: record.version, to_version: record.version + 1 };
+      input = { text: edit.text };
+    }
+    let assets = record.assets;
+    const removesImages = Object.hasOwn(input, 'remove_image_asset_ids');
+    if (removesImages) {
+      const ids = input.remove_image_asset_ids;
+      if (!Array.isArray(ids) || !ids.length || ids.length > 100 || ids.some(id => !uuid(id)) || Object.hasOwn(input, 'assets')) {
+        fail(400, 'invalid_assets', 'Choose saved images to remove from this note.');
       }
-      if (Object.hasOwn(input, 'append_asset_ids')) {
-        const ids = input.append_asset_ids;
-        if (!Array.isArray(ids) || !ids.length || ids.length > 20 || ids.some(id => !uuid(id))) fail(400, 'invalid_assets', 'Choose 1 to 20 uploaded original assets.');
-        const known = new Set(assets.map(asset => typeof asset === 'string' ? asset : asset.id));
-        assets = [...assets];
-        for (const assetID of new Set(ids)) {
-          const { path, ...asset } = this.asset(user, assetID);
-          if (!known.has(assetID)) assets.push(asset);
-        }
+      const byID = new Map(assets.map(asset => [typeof asset === 'string' ? asset : asset.id, asset]));
+      const removed = new Set(ids);
+      for (const assetID of removed) {
+        const asset = byID.get(assetID);
+        const mime = typeof asset === 'string' ? this.asset(user, asset).mime_type : asset?.mime_type;
+        if (!mime?.startsWith('image/')) fail(400, 'invalid_assets', 'Choose saved images to remove from this note.');
       }
-      const value = this.validateRecord({ ...record, ...input, meta: record.meta, assets: removesImages || input.append_asset_ids ? assets : (input.assets ?? assets) });
-      const version = record.version + 1; const updated_at = now();
-      if (Object.hasOwn(input, 'text')) {
-        const catalog = [...record.tags, ...value.tags];
+      assets = assets.filter(asset => !removed.has(typeof asset === 'string' ? asset : asset.id));
+    }
+    if (Object.hasOwn(input, 'append_asset_ids')) {
+      const ids = input.append_asset_ids;
+      if (!Array.isArray(ids) || !ids.length || ids.length > 20 || ids.some(id => !uuid(id))) fail(400, 'invalid_assets', 'Choose 1 to 20 uploaded original assets.');
+      const known = new Set(assets.map(asset => typeof asset === 'string' ? asset : asset.id));
+      assets = [...assets];
+      for (const assetID of new Set(ids)) {
+        const { path, ...asset } = this.asset(user, assetID);
+        if (!known.has(assetID)) assets.push(asset);
+      }
+    }
+    const value = this.validateRecord({ ...record, ...input, ...(replacesMetadataTags ? { tags: input.metadata_tags } : {}),
+      meta: record.meta, assets: removesImages || input.append_asset_ids ? assets : (input.assets ?? assets) });
+    const version = record.version + 1; const updated_at = now();
+    if (Object.hasOwn(input, 'text')) {
+      const catalog = [...record.tags, ...value.tags];
+      let metadata = value.tags;
+      if (!replacesMetadataTags) {
         const previousInline = new Set(extractTags(record.text, record.tags));
-        const metadata = value.tags.filter(tag => !previousInline.has(normalizeTag(tag)));
-        value.tags = mergeTags(metadata, extractTags(value.text, catalog));
-        if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
-      } else if (Object.hasOwn(input, 'tags')) {
-        value.tags = mergeTags(value.tags, extractTags(record.text, record.tags));
-        if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
+        metadata = metadata.filter(tag => !previousInline.has(normalizeTag(tag)));
       }
-      const meta = { ...value.meta, text_sha256: sha(value.text), parent_version: record.version };
-      if (value.text !== record.text || Object.hasOwn(input, 'transcript_text') && bodyDerived) {
-        delete meta.text_restoration;
-        delete meta.note_edit;
-      }
-      if (textRestoration) meta.text_restoration = textRestoration;
-      if (noteEdit) meta.note_edit = noteEdit;
-      if (removesImages && input.remove_image_asset_ids.includes(meta.viewing_copy?.source_asset_id)
-        && !assets.some(asset => (typeof asset === 'string' ? asset : asset.id) === meta.viewing_copy.source_asset_id)) {
-        delete meta.viewing_copy;
-      }
-      if (Object.hasOwn(input, 'transcript_text')) {
-        if (Object.hasOwn(input, 'text')) fail(400, 'invalid_edit', 'Edit either the original words or the transcript at a time.');
-        if (typeof input.transcript_text !== 'string' || Buffer.byteLength(input.transcript_text) > 1024 * 1024) fail(413, 'transcript_too_large', 'Transcript text must be at most 1 MiB.');
-        if (!record.meta.transcript?.derived || (!bodyDerived && typeof record.meta.transcript.text !== 'string')) fail(409, 'transcript_missing', 'Create a transcript before correcting it.');
-        meta.transcript = { ...record.meta.transcript, text: input.transcript_text, edited: true };
-        if (bodyDerived) value.text = input.transcript_text;
-        meta.text_sha256 = sha(value.text);
-      } else if (Object.hasOwn(input, 'text') && bodyDerived && record.meta.transcript?.derived) {
-        meta.transcript = { ...record.meta.transcript, text: value.text, edited: true };
-      }
-      if (meta.transcript?.edited && meta.transcript.cues) {
-        const { cues, ...correctedTranscript } = meta.transcript;
-        meta.transcript = correctedTranscript;
-      }
-      if (Buffer.byteLength(json(meta)) > 1024 * 1024) fail(400, 'invalid_meta', 'Record metadata is invalid or too large.');
-      this.db.prepare('UPDATE records SET text=?,tags=?,meta=?,assets=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(value.text, json(value.tags), json(meta), json(assets), version, updated_at, id, user);
-      return this.saveRecordRevision(user, id, version, { refreshLibrary: true });
-    });
+      value.tags = mergeTags(metadata, extractTags(value.text, catalog));
+      if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
+    } else if (Object.hasOwn(input, 'tags')) {
+      value.tags = mergeTags(value.tags, extractTags(record.text, record.tags));
+      if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
+    }
+    const meta = { ...value.meta, text_sha256: sha(value.text), parent_version: record.version };
+    if (value.text !== record.text || Object.hasOwn(input, 'transcript_text') && bodyDerived) {
+      delete meta.text_restoration;
+      delete meta.note_edit;
+    }
+    if (textRestoration) meta.text_restoration = textRestoration;
+    if (noteEdit) meta.note_edit = noteEdit;
+    if (removesImages && input.remove_image_asset_ids.includes(meta.viewing_copy?.source_asset_id)
+      && !assets.some(asset => (typeof asset === 'string' ? asset : asset.id) === meta.viewing_copy.source_asset_id)) {
+      delete meta.viewing_copy;
+    }
+    if (Object.hasOwn(input, 'transcript_text')) {
+      if (Object.hasOwn(input, 'text')) fail(400, 'invalid_edit', 'Edit either the original words or the transcript at a time.');
+      if (typeof input.transcript_text !== 'string' || Buffer.byteLength(input.transcript_text) > 1024 * 1024) fail(413, 'transcript_too_large', 'Transcript text must be at most 1 MiB.');
+      if (!record.meta.transcript?.derived || (!bodyDerived && typeof record.meta.transcript.text !== 'string')) fail(409, 'transcript_missing', 'Create a transcript before correcting it.');
+      meta.transcript = { ...record.meta.transcript, text: input.transcript_text, edited: true };
+      if (bodyDerived) value.text = input.transcript_text;
+      meta.text_sha256 = sha(value.text);
+    } else if (Object.hasOwn(input, 'text') && bodyDerived && record.meta.transcript?.derived) {
+      meta.transcript = { ...record.meta.transcript, text: value.text, edited: true };
+    }
+    if (meta.transcript?.edited && meta.transcript.cues) {
+      const { cues, ...correctedTranscript } = meta.transcript;
+      meta.transcript = correctedTranscript;
+    }
+    if (Buffer.byteLength(json(meta)) > 1024 * 1024) fail(400, 'invalid_meta', 'Record metadata is invalid or too large.');
+    this.db.prepare('UPDATE records SET text=?,tags=?,meta=?,assets=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(value.text, json(value.tags), json(meta), json(assets), version, updated_at, id, user);
+    return this.saveRecordRevision(user, id, version, { refreshLibrary: true });
   }
   getNoteEditProposal(user, messageId) {
     validateID(messageId);
@@ -764,7 +784,7 @@ export class Store {
     }
     const citationSources=projectCitationSources({sources:message.sources,input,remotePayload,remoteCalls});
     if (completedNoteEdit(message.text, input, message.sources)) authored.note_edit_proposal = true;
-    return {...authored,...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:{}),...(citationSources !== undefined ? {citation_sources:citationSources} : {}),context_revision:input.context_revision??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
+    return {...authored,...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:{}),...(citationSources !== undefined ? {citation_sources:citationSources} : {}),context_revision:admittedRunContextRevision(input)??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
   }
   setMessageReaction(user, id, emoji, actor = 'user') {
     validateID(id); emoji = reactionEmoji(emoji);
@@ -779,7 +799,22 @@ export class Store {
     this.event(user,'message',id,message);
     return {message,action:{type:emoji === null ? 'message.reaction.remove':'message.reaction.set',message_id:id,actor,emoji,updated_at:date}};
   }
-  insertMessage(user, input, role = 'user', reply = null, { includeInspectedRange = false } = {}) {
+  insertMessage(user, input, role = 'user', reply = null, options) {
+    const id = this.#insertMessage(user, input, role, reply, options);
+    return this.#publishMessage(user, id);
+  }
+  insertAssistantResult(user, input, bindRun, options) {
+    if (!this.db.isTransaction) throw new Error('An assistant result requires a run transaction.');
+    const id = this.#insertMessage(user, input, 'assistant', null, options);
+    bindRun(id);
+    return this.#publishMessage(user, id);
+  }
+  #publishMessage(user, id) {
+    const message = this.message(this.db.prepare('SELECT * FROM messages WHERE id=? AND user_id=?').get(id, user));
+    this.event(user, 'message', id, message);
+    return message;
+  }
+  #insertMessage(user, input, role, reply, { includeInspectedRange = false } = {}) {
     const text = input.text ?? ''; if (typeof text !== 'string' || Buffer.byteLength(text) > 256000 || (!text.trim() && !input.sources?.length)) fail(400, 'invalid_message', 'A message needs bounded text or a reference.');
     const conversation = this.conversation(user, input.conversation_id); const sources = this.validateSources(user, input.sources, { includeInspectedRange });
     const id = input.id ? validateID(input.id) : randomUUID(); const created_at = now();
@@ -790,7 +825,7 @@ export class Store {
     }
     if(reply)this.db.prepare('INSERT INTO message_replies(message_id,user_id,target_id,evidence) VALUES(?,?,?,?)').run(id,user,reply.target_id,json(reply.evidence));
     this.db.prepare('UPDATE conversations SET updated_at=? WHERE id=?').run(created_at, conversation.id);
-    const message = this.message(this.db.prepare('SELECT * FROM messages WHERE id=?').get(id)); this.event(user, 'message', id, message); return message;
+    return id;
   }
   createMessage(user, input, key) { return this.receipt(user, 'messages:create', key, input, () => this.insertMessage(user, input)); }
   listMessages(user, { conversation_id, limit = 60, cursor = null, around = null } = {}) {

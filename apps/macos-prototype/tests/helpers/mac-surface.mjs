@@ -28,6 +28,7 @@ export async function fixture(t, engine = chromium, options = {}) {
     if(path==='/api/client-drafts'){const key=new URL(req.url()).searchParams.get('key');if(req.method()==='PUT'){drafts.set(key,req.postDataJSON().value);return route.fulfill({json:{saved:true}});}if(req.method()==='DELETE'){const options=req.postData()?req.postDataJSON():{};if(Object.hasOwn(options,'expectedKey')&&drafts.has(key)&&(drafts.get(key)?.key??null)!==options.expectedKey)return route.fulfill({json:{removed:false,changed:true}});drafts.delete(key);return route.fulfill({json:{removed:true}});}return route.fulfill({json:{value:drafts.get(key)||null}});}
     if(req.method()==='PATCH'&&/^\/api\/records\/[^/]+$/.test(path)){const payload=req.postDataJSON();writes.push({path,payload});if(options.edit)return options.edit({route,payload,state});const record=state.records.find(item=>path.endsWith('/'+item.id));if(!record||record.version!==payload.expectedVersion)return route.fulfill({status:409,json:{error:'This record changed. Review the current version before editing.'}});record.versions||=[];record.versions.push({version:record.version,text:record.text});record.text=payload.text;record.version++;state.recordsRevision='edited-'+record.version;return route.fulfill({json:state});}
     if(path==='/api/account/status')return route.fulfill({json:{account}});
+    if(path==='/api/account/sync'&&options.sync)return options.sync({route,state});
     if(/^\/api\/threads\/[^/]+\/draft$/.test(path)&&req.method()==='POST'){
       const draft=req.postDataJSON();
       if(options.saveReply)return options.saveReply(route,draft);
@@ -77,7 +78,10 @@ export async function fixture(t, engine = chromium, options = {}) {
     try{const bytes=await readFile(file),extension=extname(file.pathname);return route.fulfill({body:bytes,contentType:['.js','.mjs'].includes(extension)?'text/javascript':extension==='.css'?'text/css':extension==='.png'?'image/png':'text/html'});}catch{return route.fulfill({status:404});}
   });
   await page.goto('http://localhost:57963/'+(options.native?'?native=1':''));
-  if(options.desktop)await page.locator('.common-desktop-root .feed-heading').waitFor();
+  if(options.desktop){
+    await page.locator('.common-desktop-root .feed-heading').waitFor();
+    if(options.openCapture!==false)await page.getByRole('button',{name:'New note',exact:true}).click();
+  }
   else await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();await page.waitForFunction(()=>typeof window.emitSyntheticState==='function');
   return {page,errors,mutations,old,state,drafts,writes};
 }

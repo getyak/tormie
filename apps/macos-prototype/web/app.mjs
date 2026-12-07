@@ -265,12 +265,14 @@ function mountInlineMedia(){
 
 
 async function api(path, data, method = data ? 'POST' : 'GET', options = {}) {
-  const expectedWorkspace = app.state?.workspaceKey; const expectedEpoch = app.state?.account?.generation;
-  const response = await fetch('/api/' + path, { method, credentials: 'same-origin', signal: options.signal, headers: { 'Content-Type': 'application/json', 'X-Tormie-Prototype': '1', 'X-Tormie-Workspace': app.state?.workspaceKey || 'signed-out', 'X-Tormie-Epoch': String(app.state?.account?.generation ?? '') }, body: data ? JSON.stringify(data) : undefined });
+  const { expectedWorkspace = app.state?.workspaceKey, expectedEpoch = app.state?.account?.generation } = options;
+  const stillCurrent = () => expectedWorkspace === app.state?.workspaceKey && expectedEpoch === app.state?.account?.generation;
+  const response = await fetch('/api/' + path, { method, credentials: 'same-origin', signal: options.signal, headers: { 'Content-Type': 'application/json', 'X-Tormie-Prototype': '1', 'X-Tormie-Workspace': expectedWorkspace || 'signed-out', 'X-Tormie-Epoch': String(expectedEpoch ?? '') }, body: data ? JSON.stringify(data) : undefined });
   // A restarted helper issues a new prototype cookie. Take it once and retry.
-  if (response.status === 401 && !options.retried) {
+  if (response.status === 401 && response.headers.get('X-Tormie-Prototype-Session') === 'required' && !options.retried) {
     try { await fetch('/', { credentials: 'same-origin', cache: 'no-store', signal: options.signal }); } catch (error) { if (error.name === 'AbortError') throw error; }
-    return api(path, data, method, { ...options, retried: true });
+    if (!stillCurrent()) throw new Error('The workspace changed before this request finished.');
+    return api(path, data, method, { ...options, expectedWorkspace, expectedEpoch, retried: true });
   }
   const result = await response.json(); if (!path.startsWith('account/') && expectedWorkspace && (expectedWorkspace !== app.state?.workspaceKey || expectedEpoch !== app.state?.account?.generation)) throw new Error('The workspace changed before this request finished.'); if (!response.ok) throw Object.assign(new Error(result.error || 'This action could not finish.'),{status:response.status,...(/^[a-z][a-z0-9_]{0,63}$/.test(result.code||'')?{code:result.code}:{})}); return result;
 }
@@ -555,12 +557,12 @@ async function performCardAction(action,item,context){
   if(shared){
     if(action==='reference')return accountWorkspace().reference(source);
     if(action==='annotate')return openAccountWorkspace('annotation',{source:{...source,purpose:'annotation'}});
-    if(action==='original')return openAccountWorkspace('records',{record:source.record_id});
-    if(action==='edit'||action==='reminder')return openAccountWorkspace('records',{source,edit:action==='edit',reminder:action==='reminder'});
+    if(action==='edit'||action==='original'||action==='reminder')return openAccountWorkspace('records',{source,edit:action==='edit',reminder:action==='reminder'});
   }
   if(action==='reference'||action==='annotate'||action==='reminder')throw new Error('Sign in to use this account feature.');
   app.selectedRecord=item.id;app.selectedItem=item;app.selectedThread=null;
-  app.modal=action==='edit'?{type:'edit-record',expectedVersion:item.version,editText:item.text}:{type:'card-original',source:findRecord(item.id)||item,owner:cardOwner()};renderModal();
+  const cached=findRecord(item.id);
+  app.modal=action==='edit'?{type:'edit-record',expectedVersion:item.version,editText:item.text}:{type:'card-original',source:item,owner:cardOwner(),versions:[...new Set([...(cached?.versions||[]).map(value=>value.version),cached?.version||item.version])].sort((a,b)=>b-a)};renderModal();
 }
 
 function updateComposerText(composer,text) {
@@ -1106,6 +1108,7 @@ function disposeCommonDesktop() {
   if(!commonDesktop)return;
   commonDesktop.dispose();commonDesktop=null;
   delete document.documentElement.dataset.nativeWorkspaceToolbar;
+  delete document.documentElement.dataset.nativeNoteActions;
   if(native)void nativeRequest('workspaceToolbar',{enabled:false});
 }
 async function returnToAccountDesktop(owner,navigation) {
@@ -1122,11 +1125,20 @@ function enableNativeWorkspaceToolbar(desktop) {
   void desktop.ready.then(async()=>{
     if(commonDesktop!==desktop)return;
     const result=await nativeRequest('workspaceToolbar',{enabled:true});
-    if(result?.ok&&commonDesktop===desktop)document.documentElement.dataset.nativeWorkspaceToolbar='';
+    if(result?.ok&&commonDesktop===desktop){
+      document.documentElement.dataset.nativeWorkspaceToolbar='';
+      document.documentElement.toggleAttribute('data-native-note-actions',result.noteActions===true);
+    }
   }).catch(()=>{});
 }
 window.addEventListener('tormie-toggle-workspace-sidebar',()=>{
   if(native&&commonDesktop)$('html[data-native-workspace-toolbar] #app #sidebar-toggle')?.click();
+});
+window.addEventListener('tormie-search-workspace-notes',()=>{
+  if(native)void commonDesktop?.focusSearch().catch(error=>toast(error.message));
+});
+window.addEventListener('tormie-compose-workspace-note',()=>{
+  if(native)void commonDesktop?.focusCapture().catch(error=>toast(error.message));
 });
 function render() {
   noteSearch?.reconcile();
@@ -1266,7 +1278,7 @@ function renderModal() {
   } else if(value.type==='research-topic') {
     title='Save topic';body='<p class="muted">Save a derived collection of these exact sources. Originals stay unchanged.</p><label class="helper" for="topic-title">Title</label><input id="topic-title" class="field" maxlength="160" value="'+esc(value.title)+'">'+(value.draft.groups||[]).map(group=>'<p class="small"><strong>'+esc(group.title)+'</strong> · Inferred group</p>').join('')+value.draft.refs.map(ref=>'<button class="cap-source-link" data-action="research-source" data-id="'+esc(ref.record_id)+'" data-version="'+ref.version+'" data-source-hash="'+esc(ref.source_hash||'')+'" data-coordinate="'+esc(ref.coordinate||'original_text')+'">'+(ref.coordinate==='derived_transcript'?'Transcript':'Original')+' · version '+ref.version+'</button>').join('')+(value.error?'<p class="notice error">'+esc(value.error)+'</p>':'');footer=button('confirm-topic',value.saving?'Saving…':'Save topic','primary',value.saving?'disabled':'');
   } else if (value.type === 'card-original') {
-    title='Note';body='<div class="source-original">'+esc(value.source.text)+'</div>';footer=button('card-original-copy','Copy original');
+    title='Original and versions';body='<p class="small muted">Original note · Version '+esc(value.source.version)+'</p><nav aria-label="Saved versions">'+value.versions.map(version=>button('card-original-version','Version '+version,'subtle','data-version="'+version+'" aria-pressed="'+(version===value.source.version)+'"')).join('')+'</nav><div class="source-original">'+esc(value.source.text)+'</div>';footer=button('card-original-copy','Copy original');
   } else if (value.type === 'card-related') {
     title='Related notes';body='<p class="muted">Matching tags and words in notes cached on this Mac. Based on version '+esc(value.source.version)+'.</p><div class="card-related-list">'+(value.records.length?value.records.map(item=>'<button class="card-related-note" data-action="card-related-open" data-id="'+esc(item.id)+'" data-version="'+item.version+'"><p>'+esc(item.text.slice(0,260))+'</p><span>Version '+item.version+' · '+esc(date(item.createdAt||item.captured_at))+'</span></button>').join(''):'<p class="helper">No matching notes in this Mac’s cache.</p>')+'</div>';
   } else if (value.type === 'discover') {
@@ -1521,6 +1533,7 @@ async function changeWindow(action) {
   if (action!=='pin') { app.page='records';  }
   render();
   if(action==='expand'&&app.quickReturnReading){window.getSelection()?.removeAllRanges();document.querySelector('#saved-notes')?.focus({preventScroll:true});app.quickReturnReading=false;}
+  else if(commonDesktop&&action==='quick')await commonDesktop.focusCapture();
   else captureEditor.focus();
 }
 window.addEventListener('tormie-window-state',event=>{
@@ -1536,7 +1549,7 @@ window.addEventListener('tormie-window-state',event=>{
   const changed=app.quickNote!==!!value.compact||app.pinned!==!!value.pinned;
   app.quickNote=!!value.compact;app.pinned=!!value.pinned;
   if(changed&&app.state)render();
-  if(value.focusCapture){app.page='records';app.hideInspector=true;render();if(!value.compact&&app.quickReturnReading){window.getSelection()?.removeAllRanges();document.querySelector('#saved-notes')?.focus({preventScroll:true});}else captureEditor.focus();}
+  if(value.focusCapture){app.page='records';app.hideInspector=true;render();if(!value.compact&&app.quickReturnReading){window.getSelection()?.removeAllRanges();document.querySelector('#saved-notes')?.focus({preventScroll:true});}else if(commonDesktop&&value.compact)void commonDesktop.focusCapture().catch(error=>toast(error.message));else captureEditor.focus();}
 });
 window.addEventListener('tormie-open-settings',openSettings);
 window.addEventListener('tormie-discussion-resize-end',()=>{if(deferredRender&&!composing){deferredRender=false;requestAnimationFrame(()=>render());}});
@@ -1642,6 +1655,7 @@ document.addEventListener('click', async event => {
   try {
     if(action==='record-menu'){await openCardMenu(control,control.dataset.id);return;}
     if(action==='card-original-copy'){const modal=app.modal;if(modal?.owner===cardOwner())await performCardAction('copy-text',modal.source,{isCurrent:()=>modal.owner===cardOwner()});return;}
+    if(action==='card-original-version'){const modal=app.modal,version=Number(control.dataset.version);if(modal?.owner!==cardOwner()||!modal.versions.includes(version))return;const result=await api('records/'+modal.source.id+'/card?version='+version);if(app.modal===modal&&modal.owner===cardOwner()){modal.source=result.record;renderModal();}return;}
     if(action==='card-related-open'){const modal=app.modal;if(modal?.owner!==cardOwner())return;const item=modal.records.find(item=>item.id===control.dataset.id&&item.version===Number(control.dataset.version));if(item){closeModal();await performCardAction('original',item,{isCurrent:()=>modal.owner===cardOwner()});}return;}
     if(action==='review-topic') {const receipt=app.state.runs.find(item=>item.id===control.dataset.runId)?.toolRequests?.find(item=>item.id===control.dataset.receiptId),result=cardResultData(receipt);if(!result)return;const candidates=[...(result.evidence||[]).map(item=>item.ref),...(result.groups||[]).flatMap(group=>group.members||[])],seen=new Set(),refs=candidates.filter(ref=>{const key=ref.record_id+':'+ref.version+':'+(ref.coordinate||'original_text');if(seen.has(key))return false;seen.add(key);return true;});app.modal={type:'research-topic',title:result.groups?.[0]?.title||'Related notes',draft:{refs,evidence:result.evidence||[],groups:result.groups||[],task:result.task||''},receipt:crypto.randomUUID()};renderModal();return;}
     if(action==='research-back-topic'){app.modal=app.modal.returnTo;renderModal();return;}
@@ -1979,12 +1993,12 @@ function accountStatusLabel(account) {
   const loaded = Number(account.loaded || 0), total = Number(account.total || 0);
   if (account.syncStatus === 'loading' && total > 0) return 'Loading ' + loaded.toLocaleString() + ' of ' + total.toLocaleString() + ' notes';
   if (account.syncStatus === 'offline') return 'Offline · saved notes';
-  return 'Signed in';
+  return '';
 }
 function applyAccountStatus() {
   const node = document.querySelector('#accountButton .account-row-status');
   const label = accountStatusLabel(app.state?.account);
-  if (node && label && node.textContent !== label) { node.textContent = label; node.title = label; }
+  if (node && label !== null && node.textContent !== label) { node.textContent = label; node.title = label; }
 }
 function updateState(next) {
   if (app.state?.workspaceKey && (app.state.workspaceKey !== next.workspaceKey || app.state.account?.generation !== next.account?.generation)) resetWorkspace(next.account);

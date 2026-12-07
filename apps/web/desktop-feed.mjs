@@ -60,6 +60,7 @@ export class DesktopFeed{
   Object.assign(this,{getIdentity,read,onChange,onRefreshUnchanged});
   this.prefetchEnabled=prefetch===true;
   this.serial=0;
+  this.scopeGeneration=0;
   this.owner='';
   this.state=empty();
   this.scopes=new Map();
@@ -97,6 +98,7 @@ export class DesktopFeed{
   this.abort?.abort();
   this.discardPrefetch();
   this.serial++;
+  this.scopeGeneration++;
   const owner=identityKey(this.getIdentity());
   if(owner!==this.owner){this.scopes.clear();this.confirmedCaptures.clear();this.refreshQueued=false;}
   else if(this.state.pages){
@@ -109,13 +111,20 @@ export class DesktopFeed{
   const initial=empty(filters),key=desktopScopeKey(initial);
   this.state=this.scopes.get(key)||initial;
   this.scopes.delete(key);
-  await this.load(this.state.pages?'refresh':'initial',{quiet:!!this.state.pages});
+  await this.load(this.state.pages?'refresh':'initial',{quiet:!!this.state.pages,conditional:true,opening:true});
  }
  async next({retry=false}={}){
   if(this.state.loading||!this.state.hasMore||this.state.error&&!retry)return;
   await this.load('append');
  }
- async refresh({background=false,maxAge=0,afterCurrent=false}={}){
+ async refresh({background=false,maxAge=0,afterCurrent=false,manual=false}={}){
+  if(manual){
+   const generation=this.scopeGeneration,owner=this.owner;
+   const active=()=>!this.disposed&&generation===this.scopeGeneration&&owner&&owner===identityKey(this.getIdentity());
+   while(active()&&this.readFlight)await this.readFlight;
+   if(!active())return 'retired';
+   return this.load(this.state.pages?'refresh':'initial',{conditional:true});
+  }
   if(this.disposed||this.owner!==identityKey(this.getIdentity()))return;
   const explicitRetryPending=this.state.error&&(!this.state.pages||this.state.failedAppend);
   if(background&&(explicitRetryPending||this.state.attemptedAt!==null&&Date.now()-this.state.attemptedAt<maxAge))return;
@@ -125,8 +134,14 @@ export class DesktopFeed{
   }
   await this.load(this.state.pages?'refresh':'initial',{quiet:background&&!!this.state.pages,conditional:background});
  }
- async load(kind,{quiet=false,conditional=false}={}){
-  if(!this.owner||this.disposed)return;
+ async load(kind,options){
+  const flight=this.performLoad(kind,options);
+  this.readFlight=flight;
+  try{return await flight;}
+  finally{if(this.readFlight===flight)this.readFlight=null;}
+ }
+ async performLoad(kind,{quiet=false,conditional=false,opening=false}={}){
+  if(!this.owner||this.disposed)return 'retired';
   const serial=++this.serial,owner=this.owner,identity=structuredClone(this.getIdentity());
   this.abort?.abort();
   const abort=this.abort=new AbortController();
@@ -142,11 +157,12 @@ export class DesktopFeed{
   const {query,tag,from,before,sort}=this.state;
   const scope={query,tag,sort,...(from?{from}:{}),...(before?{before}:{}),cursor:append?this.state.cursor:null,signal:abort.signal,identity};
   const aheadKey=append?desktopScopeKey(this.state):'';
-  const matchesAhead=entry=>!!entry&&entry.key===aheadKey&&entry.cursor===scope.cursor&&entry.owner===owner&&entry.writeSerial===this.writeSerial;
+  const revisionAtStart=this.state.notesRevision;
+  const matchesAhead=entry=>!!revisionAtStart&&!!entry&&entry.revision===revisionAtStart&&entry.key===aheadKey&&entry.cursor===scope.cursor&&entry.owner===owner&&entry.writeSerial===this.writeSerial;
   const readyAhead=append&&matchesAhead(this.prefetched)?this.prefetched.result:null;
   if(readyAhead)this.prefetched=null;
   // A page already read ahead needs no waiting state, so the reader keeps the list it has.
-  if(!knownRevision&&!readyAhead)this.emit();
+  if(opening||!knownRevision&&!readyAhead)this.emit();
   const read=async (cursor,revision)=>{
    const result=await this.read({...scope,cursor,...(revision?{knownRevision:revision}:{})});
    if(result.unchanged===true&&(!revision||verifiedRevision(result)!==revision||Object.hasOwn(result,'records'))){
@@ -165,17 +181,17 @@ export class DesktopFeed{
     if(matchesAhead(pending)){
      // Reuse the read already in flight instead of asking the service for the same page twice.
      ahead=await pending.promise;
-     if(!this.current(serial,owner))return;
+     if(!this.current(serial,owner))return 'retired';
      if(matchesAhead(this.prefetched))this.prefetched=null;
     }
    }
    let result=ahead||await read(scope.cursor,knownRevision);
-   if(!this.current(serial,owner))return;
+   if(!this.current(serial,owner))return 'retired';
    if(result.unchanged===true){
     unchanged=true;
     if(writes.size)this.state.notesRevision=null;
     this.state.error='';this.state.failedAppend=false;
-    return;
+    return 'fresh';
    }
    let revision=verifiedRevision(result);
    if(append&&revision!==this.state.notesRevision)revision=null;
@@ -190,7 +206,7 @@ export class DesktopFeed{
      if(seen.has(cursor))throw Error('Earlier notes could not be verified.');
      seen.add(cursor);
      result=await read(cursor);
-     if(!this.current(serial,owner))return;
+     if(!this.current(serial,owner))return 'retired';
      if(verifiedRevision(result)!==revision)revision=null;
      incoming=mergeDesktopRecords(incoming,[...incoming,...(result.records||[])]);
      cursor=result.next_cursor??result.nextCursor??null;
@@ -223,11 +239,14 @@ export class DesktopFeed{
    this.state.cached=cached;
    this.state.error='';
    this.state.failedAppend=false;
+   return cached?'cached':'fresh';
   }catch(error){
    if(this.current(serial,owner)&&error.name!=='AbortError'){
     this.state.error=quiet?previousError:(error.message||'Notes could not be read.');
     this.state.failedAppend=quiet?previousFailedAppend:append;
+    return 'failed';
    }
+   return 'retired';
   }finally{
    if(this.current(serial,owner)){
     this.writesDuringRead=null;
@@ -259,8 +278,9 @@ export class DesktopFeed{
   if(!this.prefetchEnabled)return;
   const cursor=this.state.cursor;
   if(this.disposed||!this.owner||this.state.loading||!this.state.hasMore||!cursor)return;
-  const key=desktopScopeKey(this.state),owner=this.owner;
-  const current=entry=>!!entry&&entry.key===key&&entry.cursor===cursor&&entry.owner===owner&&entry.writeSerial===this.writeSerial;
+  const key=desktopScopeKey(this.state),owner=this.owner,revision=this.state.notesRevision;
+  if(!revision){this.discardPrefetch();return;}
+  const current=entry=>!!entry&&entry.key===key&&entry.cursor===cursor&&entry.owner===owner&&entry.revision===revision&&entry.writeSerial===this.writeSerial;
   if(this.prefetchRequest){
    if(current(this.prefetchRequest))return;
    this.prefetchAbort?.abort();
@@ -270,16 +290,17 @@ export class DesktopFeed{
   if(current(this.prefetched)||Date.now()-this.prefetchFailedAt<30_000)return;
   const {query,tag,from,before,sort}=this.state;
   const controller=this.prefetchAbort=new AbortController();
-  const request=this.prefetchRequest={key,cursor,owner,writeSerial:this.writeSerial,promise:null};
+  const request=this.prefetchRequest={key,cursor,owner,revision,writeSerial:this.writeSerial,promise:null};
   const scope={query,tag,sort,...(from?{from}:{}),...(before?{before}:{}),cursor,signal:controller.signal,identity:structuredClone(this.getIdentity())};
   request.promise=this.read(scope).then(result=>{
-   if(this.disposed||this.owner!==owner||this.writeSerial!==request.writeSerial)return;
+   if(this.disposed||controller.signal.aborted||this.prefetchRequest!==request||this.owner!==owner
+    ||identityKey(this.getIdentity())!==owner||this.writeSerial!==request.writeSerial||this.state.notesRevision!==revision)return;
    if(desktopScopeKey(this.state)!==key||this.state.cursor!==cursor)return;
-   if(result.unchanged===true||(scope.tag&&result.tag_scope!==scope.tag)||!hasSortScope(result,scope.sort)||!hasCaptureScope(result,scope))return;
-   this.prefetched={key,cursor,owner,writeSerial:request.writeSerial,result};
+   if(verifiedRevision(result)!==revision||result.unchanged===true||(scope.tag&&result.tag_scope!==scope.tag)||!hasSortScope(result,scope.sort)||!hasCaptureScope(result,scope))return;
+   this.prefetched={key,cursor,owner,revision,writeSerial:request.writeSerial,result};
    return result;
   }).catch(error=>{
-   if(error?.name!=='AbortError')this.prefetchFailedAt=Date.now();
+   if(!controller.signal.aborted&&this.prefetchRequest===request&&error?.name!=='AbortError')this.prefetchFailedAt=Date.now();
   }).finally(()=>{
    if(this.prefetchRequest===request){this.prefetchRequest=null;if(this.prefetchAbort===controller)this.prefetchAbort=null;}
   });

@@ -55,8 +55,6 @@ function originalMarkup(text, source) {
 }
 const reminderKey = 'account-record-reminders';
 const dateInput = value => { const date = new Date(value); return new Date(date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
-// Saved capture times read as dates here, matching the source cards and the floating note window.
-const capturedLabel = value => { const date = new Date(value); return Number.isFinite(date.valueOf()) ? date.toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : String(value ?? ''); };
 
 /** Unchanged shared Web/WKWebView surface. Requests and callbacks carry the
  * captured account; importing or inspecting a source never authorizes a run. */
@@ -64,7 +62,7 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
   let disposed = false, revision = 0, identity = null, storage = drafts, args = {}, mode = '', result = null, selected = null, selectedVersion = null;
   let edit = null, latest = null, busy = false, message = '', records = [], catalog = [], cursor = null, total = 0, reminders = [], reminderDate = '', editingReminder = null;
   let writeQueue = Promise.resolve(), reminderTimer = null, transcription = null, reviewedTranscriptVersion = null, loadRevision = 0;
-  let mediaRevision = 0;
+  let versionRevision = 0, mediaRevision = 0, readingVersion = false;
   const versionPages = capabilities.record_version_pages === true && capabilities.exact_record_versions === true;
   const transcribable=record=>canTranscribe(record)||(capabilities.voice_jobs===true&&record?.assets?.some(asset=>/^(audio|video)\//.test(asset.mime_type||'')));
   let voiceTimer;
@@ -118,6 +116,17 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
     }
     if(valid(token)){render();root.querySelector('[data-edit-form] textarea')?.focus();}
   }
+  function canRestoreText() {
+    return capabilities.record_text_restoration === true && !edit && selected && selected.version < result.record.version
+      && !hasDerivedBody(selected) && !hasDerivedBody(result.record) && selected.text !== result.record.text
+      && (selected.text.trim() || result.record.assets?.length);
+  }
+  async function reviewRestoration(token) {
+    if (!canRestoreText()) return;
+    edit = { text: selected.text, restoreFromVersion: selected.version, expectedVersion: result.record.version, draftID: crypto.randomUUID(), key: crypto.randomUUID() };
+    await persist(activeEditKey(), edit);
+    if (valid(token)) { render(); root.querySelector('[data-restore-title]')?.focus(); }
+  }
   async function call(path, options = {}, token = revision) {
     if (!valid(token)) throw new Error('The account changed. Reopen this original.');
     const value = await request(path, { ...options, ...ownerOptions() });
@@ -127,14 +136,30 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
   const recordPath = id => '/records/' + encodeURIComponent(id);
   const cachedVersion = (state, version) => snapshots(state).find(record => record.version === version) || null;
   const validVersion = version => Number.isSafeInteger(version) && version > 0;
-  async function readRecordState(id, token) {
+  function checkedVersionPage(page) {
+    if (!validVersion(page?.current_version) || !Array.isArray(page.versions) || !page.versions.every(validVersion)
+      || page.next_before_version !== null && !validVersion(page.next_before_version)) {
+      throw new Error('This note history could not be confirmed. Try opening it again.');
+    }
+    return page;
+  }
+  function mergeVersionHistory(fresh, previous) {
+    if (!previous?.history) return fresh;
+    const versions = new Set(previous.history.versions);
+    const overlaps = fresh.history.versions.some(version => versions.has(version));
+    for (const version of fresh.history.versions) versions.add(version);
+    return { record: fresh.record, versions: snapshots(previous), history: {
+      versions: [...versions], before: overlaps ? previous.history.before : fresh.history.before,
+    } };
+  }
+  async function readRecordState(id, token, previous = null) {
     const path = recordPath(id);
     if (!versionPages) return call(path, {}, token);
-    const page = await call(path + '/versions', {}, token);
-    if (page.record?.id !== id || page.current_version !== page.record.version || !validVersion(page.record.version)) {
-      throw new Error('This note could not be confirmed. Try opening it again.');
+    const page = checkedVersionPage(await call(path + '/versions', {}, token));
+    if (page.record?.id !== id || page.current_version !== page.record.version) {
+      throw new Error('This note history could not be confirmed. Try opening it again.');
     }
-    return { record: page.record, versions: [] };
+    return mergeVersionHistory({ record: page.record, versions: [], history: { versions: page.versions, before: page.next_before_version } }, previous);
   }
   async function readVersion(state, version, token) {
     if (!validVersion(version)) return null;
@@ -150,36 +175,64 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
     }
   }
   function retainVersion(state, record) {
-    if (record && !cachedVersion(state, record.version)) (state.versions ??= []).push(record);
+    if (record && state.history && !cachedVersion(state, record.version)) state.versions.push(record);
   }
   function applySavedVersion(record) {
     const versions = [...snapshots(result), record];
     result = { ...result, record: record.version >= result.record.version ? record : result.record, versions };
   }
-  function renderRecordUpdate() {
+  function renderHistoryUpdate() {
     const active = document.activeElement;
     const editing = active?.matches('[data-edit-form] textarea') && root.contains(active);
     const selection = editing ? [active.selectionStart, active.selectionEnd] : null;
     const name = root.contains(active) ? active.getAttribute('aria-label') : null;
-    const focus = editing ? '[data-edit-form] textarea' : name === 'Reminder time' ? `[aria-label="${name}"]` : null;
+    const focus = editing ? '[data-edit-form] textarea' : ['Saved version', 'Reminder time'].includes(name) ? `[aria-label="${name}"]` : null;
     render();
     const control = focus && root.querySelector(focus);
     control?.focus({ preventScroll: true });
     if (control && selection) control.setSelectionRange(...selection);
   }
-  async function refreshCurrentNote(token) {
-    if (!valid(token) || !result?.record) return;
+  async function reconcileVersionPages(token) {
+    if (!result?.history || !valid(token)) return;
     const id = result.record.id;
     let fresh;
     try { fresh = await readRecordState(id, token); }
-    catch { return; } // Keep the confirmed save visible while offline.
-    if (!valid(token) || result?.record.id !== id || fresh.record.version <= result.record.version) return;
-    const followingCurrent = selectedVersion === result.record.version;
-    applySavedVersion(fresh.record);
-    if (followingCurrent) selectSaved(fresh.record.version);
-    if (edit) resumeEdit(edit);
-    renderRecordUpdate();
-    onChanged(fresh.record);
+    catch { return; } // The confirmed receipt stays visible while offline.
+    if (!valid(token) || result?.record.id !== id || fresh.record.version < result.record.version) return;
+    const previous = result;
+    const known = new Set(previous.history.versions);
+    const newer = fresh.record.version > previous.record.version;
+    if (!newer && fresh.history.versions.every(version => known.has(version))) return;
+    const record = newer ? fresh.record : previous.record;
+    result = mergeVersionHistory({ ...fresh, record }, previous);
+    if (selectedVersion === record.version) selected = record;
+    if (newer && edit) resumeEdit(edit);
+    renderHistoryUpdate();
+    if (newer) onChanged(record);
+  }
+  async function changeVersion(version, token) {
+    const ticket = ++versionRevision;
+    const state = result;
+    selectedVersion = version; selected = cachedVersion(state, version); reminderDate = ''; editingReminder = null; releaseMedia();
+    readingVersion = versionPages && !selected;
+    renderHistoryUpdate();
+    if (!readingVersion) return;
+    try {
+      const record = await readVersion(state, version, token);
+      if (!valid(token) || ticket !== versionRevision) return;
+      retainVersion(result, record); selected = record;
+    } catch (error) {
+      if (valid(token) && ticket === versionRevision) status(error.message);
+    } finally {
+      if (valid(token) && ticket === versionRevision) { readingVersion = false; renderHistoryUpdate(); }
+    }
+  }
+  async function loadOlderVersions(token) {
+    const { before } = result.history;
+    if (!before) return;
+    const page = checkedVersionPage(await call(recordPath(result.record.id) + '/versions?before_version=' + before, {}, token));
+    result.history.versions = [...new Set([...result.history.versions, ...page.versions])];
+    if (result.history.before === before) result.history.before = page.next_before_version;
   }
   function bind(selector, event, operation) {
     root.querySelectorAll(selector).forEach(node => node.addEventListener(event, e => {
@@ -205,7 +258,7 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
   function editUI() {
     if (!edit) return '';
     if (!edit.restoreFromVersion) {
-      return `<form data-edit-form><h3>Edit note</h3><label>Note text<textarea aria-label="Note text" rows="8">${esc(edit.text)}</textarea></label><button type="submit" ${busy || latest ? 'disabled' : ''}>Save changes</button><button type="button" data-discard-edit>Discard edit draft</button></form>`;
+      return `<form data-edit-form><h3>Save a new version</h3><p>The previous saved versions and imported source remain available.</p><label>New version text<textarea aria-label="New version text" rows="8">${esc(edit.text)}</textarea></label><button type="submit" ${busy || latest ? 'disabled' : ''}>Save new version</button><button type="button" data-discard-edit>Discard edit draft</button></form>`;
     }
     const base = cachedVersion(result, edit.expectedVersion);
     const canSave = capabilities.record_text_restoration === true && base && !hasDerivedBody(base) && base.text !== edit.text
@@ -291,15 +344,15 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
     return voiceStateLabel(job);
   }
   function inspectorUI() {
+    const versions = [...new Set([...snapshots(result).map(record => record.version), ...(result.history?.versions || [])])].sort((a, b) => a - b);
     const metadata = selected?.meta || {}, derived = selected && hasDerivedBody(selected);
     const audioSources=[...new Map((result.record.assets||[]).filter(asset=>asset.mime_type?.startsWith('audio/')||capabilities.voice_jobs===true&&asset.mime_type?.startsWith('video/')).map(asset=>[asset.id,asset])).values()],audio=audioSources[0];
     const canRequestTranscript = transcribable(result.record) || !!transcription && !transcription.conflict;
     const transcriptionButtons = selected && audio ? transcriptActions(audioSources, canRequestTranscript) : '';
-    const cited = selectedVersion !== result.record.version;
-    return `<h2>${cited ? 'Cited note' : 'Note'}</h2>${selected ? `<p class="ar-meta">${esc(capturedLabel(selected.captured_at))} · Version ${selected.version}</p>${cited ? '<button type="button" data-current-note>Open current note</button>' : ''}${noteEditSourceUI(selected)}<h3>${derived ? 'Derived transcript' : 'Original text'}</h3><pre class="ar-original" data-record-text>${originalMarkup(selected.text || '', args.highlightQuote && args.source?.version === selected.version ? args.source : null)}</pre>${metadata.transcript?.text && !derived ? `<section aria-label="Derived transcript"><h3>Derived transcript</h3><pre data-derived-transcript>${esc(metadata.transcript.text)}</pre><p class="ar-meta">Derived from original audio. The saved original text and audio remain unchanged.</p></section>` : derived ? '<p class="ar-meta">Derived from original audio. Original audio is available below.</p>' : ''}${sentenceTimingUI(selected)}<div class="ar-actions"><button type="button" data-copy>${derived ? 'Copy transcript text' : 'Copy original text'}</button><button type="button" data-share ${sharing?.shareNote ? '' : 'disabled'}>Share note</button><button type="button" data-reference>Reference in conversation</button>${selected.version === result.record.version ? '<button type="button" data-edit>Edit note</button>' : ''}</div>${(selected.tags || []).length ? `<nav class="ar-tags" aria-label="Record tags">${selected.tags.map(tag => {const path=recordTagPath(tag);return path?`<button type="button" data-tag="${esc(path)}">${esc(tag)}</button>`:`<span class="ar-meta">${esc(tag)}</span>`;}).join('')}</nav>` : ''}${(selected.assets || []).length ? `<section aria-label="Original attachments"><h3>Original attachments</h3>${selected.assets.map((asset, index) => `<div class="ar-asset"><span>${esc(asset.filename || 'Original file')} · ${esc(asset.mime_type || 'file')}</span><button type="button" data-inspect-asset="${index}">Inspect ${esc(asset.filename || 'original file')}</button><button type="button" data-download-asset="${index}">Download original</button></div>`).join('')}</section>` : ''}${audio ? `<section><p>Transcription sends the saved original audio to the configured speech provider and updates the transcript.</p>${transcriptionButtons}${canRequestTranscript ? '' : '<p>The written original is retained. Transcription cannot replace its caption.</p>'}</section>` : ''}<p role="status">${esc(transcriptionStatus())}</p>${transcriptRecoveryUI()}<details><summary>Source metadata</summary><pre>${esc(JSON.stringify(metadata, null, 2))}</pre></details>${metadata.original_html ? `<details><summary>Imported original HTML</summary><pre data-original-html>${esc(metadata.original_html)}</pre></details>` : ''}` : `<p role="alert">The cited note is unavailable.</p><button type="button" data-current-note>Open current note</button>`}${editUI()}${latest ? `<section class="ar-conflict" role="region" aria-label="Record conflict"><h3>This original changed on another device</h3><div class="ar-comparison"><div><h4>Your draft</h4><pre>${esc(edit.text)}</pre></div><div><h4>Current note</h4><pre>${esc(latest.text)}</pre></div></div><button type="button" data-use-latest>Use latest</button><button type="button" data-keep-draft>Keep my draft</button><p>Choose which text to keep, then save your edit.</p></section>` : ''}${reminderUI()}`;
+    return `<h2>Original and versions</h2><label>Saved version<select aria-label="Saved version">${versions.includes(selectedVersion) ? '' : `<option value="${esc(selectedVersion)}" selected disabled>Version ${esc(selectedVersion)}${readingVersion ? '' : ' · unavailable'}</option>`}${versions.map(version => `<option value="${version}" ${version === selectedVersion ? 'selected' : ''}>Version ${version}${version === result.record.version ? ' · latest' : ''}</option>`).join('')}</select></label>${result.history?.before ? '<button type="button" data-more-versions>More versions</button>' : ''}${selected ? `<p class="ar-meta">${esc(selected.captured_at)} · Version ${selected.version}${selected.version !== result.record.version ? ` · Latest is version ${result.record.version}` : ''}</p>${metadata.text_restoration?.to_version === selected.version ? `<p class="ar-meta">Text restored from version ${esc(metadata.text_restoration.from_version)}.</p>` : ''}${noteEditSourceUI(selected)}<h3>${derived ? 'Derived transcript' : 'Original text'}</h3><pre class="ar-original" data-record-text>${originalMarkup(selected.text || '', args.highlightQuote && args.source?.version === selected.version ? args.source : null)}</pre>${metadata.transcript?.text && !derived ? `<section aria-label="Derived transcript"><h3>Derived transcript</h3><pre data-derived-transcript>${esc(metadata.transcript.text)}</pre><p class="ar-meta">Derived from original audio. The saved original text and audio remain unchanged.</p></section>` : derived ? '<p class="ar-meta">Derived from original audio. Original audio and earlier saved versions remain available.</p>' : ''}${sentenceTimingUI(selected)}<div class="ar-actions"><button type="button" data-copy>${derived ? 'Copy transcript text' : 'Copy original text'}</button><button type="button" data-share ${sharing?.shareNote ? '' : 'disabled'}>Share note</button><button type="button" data-reference>Reference in conversation</button>${selected.version === result.record.version ? '<button type="button" data-edit>Edit as new version</button>' : canRestoreText() ? '<button type="button" data-review-restoration>Review text restoration</button>' : ''}</div><p class="ar-meta">Reference attaches this exact version to an unsent draft.</p>${(selected.tags || []).length ? `<nav class="ar-tags" aria-label="Record tags">${selected.tags.map(tag => {const path=recordTagPath(tag);return path?`<button type="button" data-tag="${esc(path)}">${esc(tag)}</button>`:`<span class="ar-meta">${esc(tag)}</span>`;}).join('')}</nav>` : ''}${(selected.assets || []).length ? `<section aria-label="Original attachments"><h3>Original attachments</h3>${selected.assets.map((asset, index) => `<div class="ar-asset"><span>${esc(asset.filename || 'Original file')} · ${esc(asset.mime_type || 'file')}</span><button type="button" data-inspect-asset="${index}">Inspect ${esc(asset.filename || 'original file')}</button><button type="button" data-download-asset="${index}">Download original</button></div>`).join('')}</section>` : ''}${audio ? `<section><p>Transcription sends the saved original audio to the configured speech provider and creates a new text version.</p>${transcriptionButtons}${canRequestTranscript ? '' : '<p>The written original is retained. Transcription cannot replace its caption.</p>'}</section>` : ''}<p role="status">${esc(transcriptionStatus())}</p>${transcriptRecoveryUI()}<details><summary>Source metadata</summary><pre>${esc(JSON.stringify(metadata, null, 2))}</pre></details>${metadata.original_html ? `<details><summary>Imported original HTML</summary><pre data-original-html>${esc(metadata.original_html)}</pre></details>` : ''}` : readingVersion ? `<p role="status">Loading version ${esc(selectedVersion)}…</p>` : `<p role="alert">Version ${esc(selectedVersion)} is unavailable.</p>`}${editUI()}${latest ? `<section class="ar-conflict" role="region" aria-label="Record conflict"><h3>This original changed on another device</h3><div class="ar-comparison"><div><h4>Your draft</h4><pre>${esc(edit.text)}</pre></div><div><h4>Latest saved version ${latest.version}</h4><pre>${esc(latest.text)}</pre></div></div><button type="button" data-use-latest>Use latest</button><button type="button" data-keep-draft>Keep my draft</button><p>Keeping your draft updates its comparison base. Save explicitly to create a new version.</p></section>` : ''}${reminderUI()}`;
   }
   function tagUI() {
-    return `<h2>${esc(args.tag || 'Tags')}</h2><nav class="ar-tags" aria-label="Tag catalog">${catalog.map(tag => `<button type="button" data-tag="${esc(tag.path)}" ${tag.path === args.tag ? 'aria-current="page"' : ''}>${esc(tag.path)} (${tag.count})</button>`).join('')}</nav>${args.tag ? `<p>Includes this tag and its descendants.</p><form data-tag-search><label>Search this tag<input type="search" aria-label="Search this tag" value="${esc(args.query || '')}" maxlength="500"></label><button type="submit">Search</button></form><p>${total} records in this search</p><div class="ar-tag-records">${records.map((record, index) => `<article><p class="ar-meta">${esc(capturedLabel(record.captured_at))}</p><pre>${esc(record.text)}</pre><button type="button" data-open-record="${index}">Open note</button></article>`).join('')}</div>${cursor ? '<button type="button" data-more>More records</button>' : ''}` : '<p>Choose a tag to read its records.</p>'}`;
+    return `<h2>${esc(args.tag || 'Tags')}</h2><nav class="ar-tags" aria-label="Tag catalog">${catalog.map(tag => `<button type="button" data-tag="${esc(tag.path)}" ${tag.path === args.tag ? 'aria-current="page"' : ''}>${esc(tag.path)} (${tag.count})</button>`).join('')}</nav>${args.tag ? `<p>Includes this tag and its descendants.</p><form data-tag-search><label>Search this tag<input type="search" aria-label="Search this tag" value="${esc(args.query || '')}" maxlength="500"></label><button type="submit">Search</button></form><p>${total} records in this search</p><div class="ar-tag-records">${records.map((record, index) => `<article><p class="ar-meta">${esc(record.captured_at)}</p><pre>${esc(record.text)}</pre><button type="button" data-open-record="${index}">Inspect version ${record.version}</button></article>`).join('')}</div>${cursor ? '<button type="button" data-more>More records</button>' : ''}` : '<p>Choose a tag to read its records.</p>'}`;
   }
   function render() {
     if (!valid()) return;
@@ -309,12 +362,14 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
     root.querySelectorAll('button,input,textarea,select').forEach(control => { if (busy && !control.hasAttribute('data-close')) control.disabled = true; });
     if (selected) bindSentenceTimings();
     bind('[data-close]', 'click', () => { revision++; releaseMedia(); if(onClose)onClose();else root.hidden = true; if(!reminderManager)armReminders(); });
-    bind('[data-current-note]', 'click', () => open({ record: result.record.id }));
+    bind('[aria-label="Saved version"]', 'change', (_, node, token) => changeVersion(Number(node.value), token));
+    bind('[data-more-versions]', 'click', () => act(loadOlderVersions));
     bind('[data-copy]', 'click', async (_, __, token) => { const text = selected.text || ''; if (sharing?.copyText) await sharing.copyText(text, { ...ownerOptions(), isCurrent: () => valid(token) }); else await navigator.clipboard.writeText(text); if (valid(token)) status('Original text copied.'); });
     bind('[data-share]', 'click', (_, __, token) => { const note = clone(selected); return sharing.shareNote(note, { ...ownerOptions(), isCurrent: () => valid(token) }); });
-    bind('[data-reference]', 'click', async (_, __, token) => { const ref = source(selected); await onReference(ref, { ...ownerOptions(), isCurrent: () => valid(token) }); if (valid(token)) status('Note attached to the conversation draft. Nothing sent.'); });
+    bind('[data-reference]', 'click', async (_, __, token) => { const ref = source(selected); await onReference(ref, { ...ownerOptions(), isCurrent: () => valid(token) }); if (valid(token)) status(`Version ${ref.version} attached to the conversation draft. Nothing sent.`); });
     bind('[data-tag]', 'click', (_, node) => onTag?onTag(node.dataset.tag):open({ tag: node.dataset.tag }));
     bind('[data-edit]', 'click', (_, __, token) => beginEdit(token));
+    bind('[data-review-restoration]', 'click', (_, __, token) => reviewRestoration(token));
     bind('[data-note-edit-source]', 'click', async (_, node, token) => {
       const source = selected.meta.note_edit;
       const { message: reply } = await call('/messages/' + encodeURIComponent(source.message_id) + '/inspection', {}, token);
@@ -334,7 +389,6 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
         selectSaved(latest.version);
         await discardEdit(token); return;
       }
-      selectSaved(latest.version);
       edit = { text: latest.text || '', expectedVersion: latest.version, key: crypto.randomUUID() };
       latest = null; await persist(activeEditKey(), edit);
     }));
@@ -351,7 +405,7 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
       if (valid(token)) { transcription = null; status('Transcription retry discarded.'); }
     }));
     bind('[data-inspect-latest-transcript]', 'click', () => act(async token => {
-      const fresh = await readRecordState(result.record.id, token);
+      const fresh = await readRecordState(result.record.id, token, result);
       result = fresh; selectSaved(fresh.record.version);
       reviewedTranscriptVersion = fresh.record.version; status('Latest saved version opened. Transcription requires your next explicit action.');
     }));
@@ -377,6 +431,7 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
   }
   function selectSaved(version) {
     if (selectedVersion !== version) releaseMedia();
+    versionRevision++; readingVersion = false;
     selectedVersion = version; selected = cachedVersion(result, version);
   }
   async function discardEdit(token) {
@@ -415,17 +470,14 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
       edit = null; latest = null;
       if (restoreFromVersion || versionPages) applySavedVersion(saved.record);
       else result = await readRecordState(id, token);
-      selectSaved(result.record.version);
-      status(restoreFromVersion ? 'Note text restored.' : 'Note updated.');
-      onChanged(result.record);
-      if (versionPages) void refreshCurrentNote(token);
+      selectSaved(saved.record.version);
+      status(restoreFromVersion ? `Version ${restoreFromVersion} text restored as version ${saved.record.version}.` : 'New version saved. Previous versions retained.');
+      onChanged(restoreFromVersion ? result.record : saved.record);
+      if (versionPages) void reconcileVersionPages(token);
     } catch (error) {
       if (error.status !== 409 || !valid(token) || restoreFromVersion && error.code !== 'version_conflict') throw error;
       if (restoreFromVersion) { edit = { ...edit, attempted: false }; await persist(draftKey, edit); }
-      const followingCurrent = selectedVersion === result.record.version;
-      const fresh = await readRecordState(id, token);
-      applySavedVersion(fresh.record); latest = result.record;
-      if (followingCurrent) selectSaved(latest.version);
+      result = await readRecordState(id, token, result); latest = result.record;
       status('Review your draft beside the latest saved version.');
     }
   }
@@ -452,7 +504,7 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
       // before the read, so an offline refresh cannot revive the obsolete retry.
       transcription = { ...intent, conflict: true }; reviewedTranscriptVersion = null;
       await persist(transcriptKey(), transcription); if (!valid(token)) return;
-      result = await readRecordState(id, token); selectSaved(selectedVersion);
+      result = await readRecordState(id, token, result); selectSaved(selectedVersion);
       status('Transcription was rejected. Review the latest version before explicitly starting again.');
       return;
     }
@@ -471,8 +523,8 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
     if (versionPages) applySavedVersion(saved.record);
     else result = await readRecordState(id, token);
     await storage.remove(transcriptKey(), { expectedKey: intent.key }); if (!valid(token)) return;
-    transcription = null; reviewedTranscriptVersion = null; selectSaved(result.record.version); status('Transcript saved.'); onChanged(result.record);
-    if (versionPages) void refreshCurrentNote(token);
+    transcription = null; reviewedTranscriptVersion = null; selectSaved(saved.record.version); status('Transcript saved as a new version. Original audio retained.'); onChanged(saved.record);
+    if (versionPages) void reconcileVersionPages(token);
   }
   function watchVoice(token = revision) {
     if (!valid(token)) return;
@@ -489,8 +541,8 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
           result = { ...result, record };
           if (selectedVersion === previous.version) selectSaved(record.version);
           onChanged(record);
-          renderRecordUpdate();
-          if (versionPages && advanced) void refreshCurrentNote(token);
+          renderHistoryUpdate();
+          if (versionPages && advanced) void reconcileVersionPages(token);
         }
         watchVoice(token);
       } catch { if (valid(token)) status('Saved words retained. Reopen to check transcription.'); }
@@ -498,9 +550,7 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
   }
   async function inspectAsset(asset, download = false, fromMs = null) {
     const token = revision, ticket = download ? mediaRevision : ++mediaRevision;
-    // The service derives a WebP preview for HEIC too. Without it a photo attachment
-    // can only be offered as a download, because no browser renders the original.
-    const record = selected, preview = !download && capabilities.image_previews === true && (supportsImagePreview(asset.mime_type) || /^image\/hei[cf]$/i.test(String(asset.mime_type || '')));
+    const record = selected, preview = !download && capabilities.image_previews === true && supportsImagePreview(asset.mime_type);
     const isCurrent = () => valid(token) && (download || ticket === mediaRevision);
     const stream = fromMs !== null && typeof assetURL === 'function';
     const blob = stream ? null : await call('/assets/' + encodeURIComponent(asset.id) + (preview ? '/preview?size=1600' : ''), { responseType: 'blob' }, token);
@@ -516,8 +566,7 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
       return;
     }
     const viewer = document.createElement('dialog'); viewer.className = 'ar-media-viewer'; viewer.setAttribute('aria-label', preview ? 'Image preview viewer' : 'Original file viewer');
-    // A derived preview carries its own encoded type, so read the received bytes first.
-    const mime = (preview && blob?.type) || asset.mime_type || '', raster = /^image\/(png|jpeg|gif|webp|avif|bmp)$/i.test(mime), playable = /^(audio|video)\//.test(mime);
+    const mime = asset.mime_type || blob?.type || '', raster = /^image\/(png|jpeg|gif|webp|avif|bmp)$/i.test(mime), playable = /^(audio|video)\//.test(mime);
     viewer.innerHTML = `<header><h2>${esc(asset.filename || 'Original file')}</h2><button type="button" data-viewer-close>Close original</button></header>${raster ? '<label>Image zoom<input type="range" aria-label="Image zoom" min="100" max="300" step="25" value="100"></label><div class="ar-image-stage"><img alt="Saved image preview"></div>' : playable ? `<${mime.startsWith('audio/') ? 'audio' : 'video'} controls preload="metadata"></${mime.startsWith('audio/') ? 'audio' : 'video'}>` : '<p>This file has no inline preview. Download the original to open it in an appropriate app.</p>'}`;
     if (preview) { const downloadButton = document.createElement('button'); downloadButton.type = 'button'; downloadButton.textContent = 'Download original'; downloadButton.onclick = () => { void inspectAsset(asset, true).catch(error => { if(valid(token))status(error.message); }); }; viewer.querySelector('header').append(downloadButton); }
     root.after(viewer);
@@ -613,7 +662,7 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
     releaseMedia();
     if (identityKey(identity) !== identityKey(nextIdentity)) revokeReminders();
     identity = nextIdentity; storage = drafts.forIdentity?.(identity) || drafts; revision++; const token = revision; loadRevision++;
-    records = []; catalog = []; cursor = null; total = 0; args = clone(value); mode = Object.hasOwn(args, 'tag') || !args.record && !args.source ? 'tags' : 'record'; result = null; selected = null; edit = null; latest = null; busy = false; message = ''; reminderDate = ''; editingReminder = null; transcription = null; reviewedTranscriptVersion = null;
+    records = []; catalog = []; cursor = null; total = 0; args = clone(value); mode = Object.hasOwn(args, 'tag') || !args.record && !args.source ? 'tags' : 'record'; result = null; selected = null; edit = null; latest = null; busy = false; readingVersion = false; message = ''; reminderDate = ''; editingReminder = null; transcription = null; reviewedTranscriptVersion = null;
     render();
     try {
       reminders = reminderManager ? (await reminderManager.refresh(), reminderManager.list()) : (await storage.read(reminderKey)) || []; if (!valid(token)) return;
@@ -622,12 +671,12 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
         const id = args.source?.record_id || args.record?.record_id || args.record?.id || args.record;
         if (typeof id !== 'string' || !id) throw new Error('Choose a saved original to inspect.');
         const response = await readRecordState(id, token);
-        const desiredVersion = args.edit ? response.record.version : args.source?.version ?? response.record.version;
+        const desiredVersion = args.source?.version ?? args.record?.version ?? response.record.version;
         const [draft, retry, restoration, snapshot] = await Promise.all([
           storage.read(editKey(id)), storage.read('account-record-transcript:' + id), readRestoration(id, desiredVersion, storage), readVersion(response, desiredVersion, token),
         ]);
         if (!valid(token)) return;
-        const resumed = args.edit ? draft
+        const resumed = args.edit ? (desiredVersion === response.record.version ? draft : null)
           : restoration?.restoreFromVersion === desiredVersion ? restoration : draft || restoration;
         retainVersion(response, snapshot);
         if (resumed?.restoreFromVersion) retainVersion(response, await readVersion(response, resumed.expectedVersion, token));

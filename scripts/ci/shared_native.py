@@ -6,6 +6,7 @@ It does not install a daemon, create/erase a device, sign a release or use accou
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -29,11 +30,19 @@ def stage(root, name, args):
 
 
 def validate_summary(data, suite):
-    # Cross-client sync has its own browser-backed acceptance run.
-    total, minimum = {'iphone': (67, 63), 'watch': (4, 4)}[suite]
+    if suite == 'iphone':
+        source = (REPO / 'apps/ios/Tests/InteractionAudit/UITests.swift').read_text()
+        methods = set(re.findall(r'^\s*func\s+(test\w+)\s*\(', source, re.MULTILINE))
+        # Cross-client sync has its own browser-backed acceptance run.
+        methods.remove('testPRODUCT04CrossClientSync')
+        total, minimum = len(methods), len(methods) - 4
+    elif suite == 'watch':
+        total = minimum = 4
+    else:
+        raise ValueError('Unknown native UI suite: ' + suite)
     if (data.get('result') != 'Passed' or data.get('failedTests') != 0
             or data.get('expectedFailures', 0) != 0 or data.get('totalTestCount') != total
-            or data.get('passedTests', 0) < minimum
+            or data.get('passedTests', 0) < max(1, minimum)
             or data.get('passedTests', 0) + data.get('skippedTests', 0) != total):
         raise ValueError('The complete mandatory ' + suite + ' UI suite did not pass.')
 
@@ -57,11 +66,16 @@ def registered_artifact(value, expected):
     return root
 
 
-def phone(root):
+def primary_device():
     if not os.environ.get('DEV_IOS_SESSION_ID') or os.environ.get('DEV_IOS_PROFILE') != 'primary':
         raise SystemExit('The shared native job requires the Primary iPhone session.')
     device = os.environ['IOS_SIMULATOR_ID']
     command(['xcrun', 'simctl', 'bootstatus', device, '-b'])
+    return device
+
+
+def phone(root):
+    device = primary_device()
     stage(root, 'native-host', ['bash', 'apps/ios/test.sh'])
     stage(root, 'watch-host', ['sh', 'apps/watch/test.sh', root / 'watch-host'])
     stage(root, 'watch-types', ['sh', 'apps/watch/check-types.sh'])
@@ -79,6 +93,10 @@ def phone(root):
     stage(root, 'writing-editor', ['bash', 'apps/ios/test-markdown-editor.sh', device])
     stage(root, 'keychain', ['bash', 'apps/ios/test-keychain.sh', device])
     stage(root, 'voice-tracking', ['bash', 'apps/ios/test-voice-tracking.sh', device])
+
+
+def phone_ui(root):
+    device = primary_device()
     try:
         stage(root, 'iphone-ui', ['python3', 'apps/ios/Tests/InteractionAudit/run.py', '--artifact', root,
               '--phase', 'ci', '--device', device, '--fresh-app', '--inside-session', '--pause-exception-reason',
@@ -112,7 +130,7 @@ def main():
     command(['git', 'merge-base', '--is-ancestor', os.environ['TORMIE_LOCAL_CI_BASE'], 'HEAD'])
     if len(sys.argv) == 3:
         root = registered_artifact(sys.argv[2], os.environ.get('TORMIE_NATIVE_ARTIFACT'))
-        {'--phone': phone, '--watch': watch}[sys.argv[1]](root)
+        {'--phone': phone, '--phone-ui': phone_ui, '--watch': watch}[sys.argv[1]](root)
         return
     # Resource warnings are diagnostic; the disk floor and session ownership
     # below are hard gates. No shared service is stopped on a warning.
@@ -128,7 +146,11 @@ def main():
     env = os.environ.copy()
     env.update(IOS_XCODE_JOBS='1', TORMIE_QA_XCODE_JOBS='1', TORMIE_QA_BUNDLE='com.tormie.qa.ci' + env['GITHUB_RUN_ID'],
                TORMIE_EXTENSION_BUILD_ROOT=str(root / 'extensions'), TORMIE_NATIVE_ARTIFACT=str(root))
-    command([GUARD, 'run', '--profile', 'primary', '--timeout', '2000', '--', sys.executable, __file__, '--phone', root], env=env)
+    # The session manager closes a task-owned boot after device smoke checks.
+    # XCTest then owns its own session and the manager preserves borrowed devices.
+    for phase in ('--phone', '--phone-ui'):
+        command([GUARD, 'run', '--profile', 'primary', '--timeout', '2000', '--',
+                 sys.executable, __file__, phase, root], env=env)
     command([GUARD, 'run', '--profile', 'watch', '--reason', 'Tormie real serial GitHub CI Watch UI', '--timeout', '600',
              '--', sys.executable, __file__, '--watch', root], env=env)
 

@@ -43,7 +43,6 @@
   "products": [
     {
       "product": "flomo",
-      "notion_url": "https://app.notion.com/p/3fea444a6c008117877fe9e9d8b75f92",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -51,7 +50,6 @@
     },
     {
       "product": "Strflow",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081c2bbdbf52186bec8ef",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -59,7 +57,6 @@
     },
     {
       "product": "Supernotes",
-      "notion_url": "https://app.notion.com/p/3fea444a6c00814c8b8ac9124698d698",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -67,7 +64,6 @@
     },
     {
       "product": "Drafts",
-      "notion_url": "https://app.notion.com/p/3fea444a6c00816ebd3ff5b466c5af4f",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -75,7 +71,6 @@
     },
     {
       "product": "Twos",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081059d31c29fb3545288",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -83,7 +78,6 @@
     },
     {
       "product": "Napkin Ideas",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081888ef9cd03f5029fa8",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -91,7 +85,6 @@
     },
     {
       "product": "Reflect Classic",
-      "notion_url": "https://app.notion.com/p/3fea444a6c00816cb8c7ceeeafedfc17",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -99,7 +92,6 @@
     },
     {
       "product": "Reflect Open",
-      "notion_url": "https://app.notion.com/p/3fea444a6c00817ba807ce1e33b5c64e",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -107,7 +99,6 @@
     },
     {
       "product": "Mem",
-      "notion_url": "https://app.notion.com/p/3fea444a6c008141a8bdfcbfa49978e7",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -115,7 +106,6 @@
     },
     {
       "product": "mymind",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081799f7dfaeb4f1a80f0",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -123,7 +113,6 @@
     },
     {
       "product": "Rosebud",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081aab2a8ea2cd4d04a9e",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -131,7 +120,6 @@
     },
     {
       "product": "Reflection",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081d1a60bfd1ab9734323",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -139,7 +127,6 @@
     },
     {
       "product": "Day One",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081599341f9224d46e991",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -147,7 +134,6 @@
     },
     {
       "product": "Apple Journal",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081829993f44291eb0579",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -155,7 +141,6 @@
     },
     {
       "product": "Bear",
-      "notion_url": "https://app.notion.com/p/3fea444a6c008196ac90f6cd6a9910d5",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -163,7 +148,6 @@
     },
     {
       "product": "Voicenotes",
-      "notion_url": "https://app.notion.com/p/3fea444a6c00819299bffd23d1fdf855",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -171,7 +155,6 @@
     },
     {
       "product": "Granola",
-      "notion_url": "https://app.notion.com/p/3fea444a6c008175a608d4a4fa27d4dd",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -179,7 +162,6 @@
     },
     {
       "product": "Tana",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081c7a1a1e2f792da2dc5",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -187,7 +169,6 @@
     },
     {
       "product": "Omi",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081588d22fe142a1b4d84",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -195,7 +176,6 @@
     },
     {
       "product": "Rewind",
-      "notion_url": "https://app.notion.com/p/3fea444a6c008173873bdbe814d17a88",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -203,7 +183,6 @@
     },
     {
       "product": "Limitless",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081adbd47f5dbdf874d09",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -211,7 +190,6 @@
     },
     {
       "product": "Obsidian",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081638343c05e51766074",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -219,7 +197,6 @@
     },
     {
       "product": "Notion",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081eea855f74068ae039b",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -227,7 +204,6 @@
     },
     {
       "product": "Heptabase",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081eaabe8d75d863beb26",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -235,7 +211,6 @@
     },
     {
       "product": "Ambi",
-      "notion_url": "https://app.notion.com/p/3fea444a6c00815b8327e0ec42f8585c",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -243,7 +218,6 @@
     },
     {
       "product": "Today",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081ac8d05c631e6f9a8ed",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -251,7 +225,6 @@
     },
     {
       "product": "Tomo",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081e8a111ca8e785e7258",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -259,7 +232,6 @@
     },
     {
       "product": "Macaron",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081baae40e378fee6bc28",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -267,7 +239,6 @@
     },
     {
       "product": "Instinct",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081cea103fb826c85d522",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -275,7 +246,6 @@
     },
     {
       "product": "Poke",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081b8b642db1fff1a2b8a",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -283,7 +253,6 @@
     },
     {
       "product": "HeyCue",
-      "notion_url": "https://app.notion.com/p/3fea444a6c008165aebccb42ea5a4017",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -291,7 +260,6 @@
     },
     {
       "product": "Town",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081099b79f10beefc3c58",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -299,7 +267,6 @@
     },
     {
       "product": "Meta Muse",
-      "notion_url": "https://app.notion.com/p/3fea444a6c00819ea00ddae8d1e786bd",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -307,7 +274,6 @@
     },
     {
       "product": "Manus Cue",
-      "notion_url": "https://app.notion.com/p/3fea444a6c00810ab998f5f69f2ef0bc",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -315,7 +281,6 @@
     },
     {
       "product": "Nomi",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081b3ab90f939d3772a20",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -323,7 +288,6 @@
     },
     {
       "product": "Tolan",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081318988f4fd641d1906",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -331,7 +295,6 @@
     },
     {
       "product": "Finch",
-      "notion_url": "https://app.notion.com/p/3fea444a6c008193a173da41025dbef9",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -339,7 +302,6 @@
     },
     {
       "product": "Focusmate",
-      "notion_url": "https://app.notion.com/p/3fea444a6c00812e9a1ccad5cb31be1d",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -347,7 +309,6 @@
     },
     {
       "product": "Craft",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081ffbb7af1a9079a3d57",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -355,7 +316,6 @@
     },
     {
       "product": "Linear",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081aa8238d537701fecd3",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -363,7 +323,6 @@
     },
     {
       "product": "Things",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081f1a644dbe736c5d6a5",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -371,7 +330,6 @@
     },
     {
       "product": "Cosmos",
-      "notion_url": "https://app.notion.com/p/3fea444a6c00814d9decf703f0ec2e35",
       "current_official_targeted_check": false,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -379,7 +337,6 @@
     },
     {
       "product": "Raycast",
-      "notion_url": "https://app.notion.com/p/3fea444a6c00811d945bfff73af3f9d7",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,
@@ -387,7 +344,6 @@
     },
     {
       "product": "Dot",
-      "notion_url": "https://app.notion.com/p/3fea444a6c0081e08513c64e6b90a02a",
       "current_official_targeted_check": true,
       "notion_draft_excerpt_review": true,
       "runtime_test": false,

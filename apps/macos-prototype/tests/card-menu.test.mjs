@@ -15,7 +15,7 @@ test('ellipsis exposes grouped real card abilities and a separate More submenu w
  for(const name of ['Share','Edit','Reference in conversation','Ask an Agent','Open in new window','Pin','Floating window','Related notes','Add annotation','Copy link','More','Delete'])assert.equal(await page.getByRole('menuitem',{name,exact:true}).count(),1);
  assert.match(await page.locator('.card-menu-meta').innerText(),/3 words.*Version 1/s);
  await page.getByRole('menuitem',{name:'More',exact:true}).click();
- for(const name of ['Open note','Remind me','Copy text','Export Markdown'])assert.equal(await page.getByRole('menuitem',{name,exact:true}).isVisible(),true);
+ for(const name of ['Original and versions','Remind me','Copy text','Export Markdown'])assert.equal(await page.getByRole('menuitem',{name,exact:true}).isVisible(),true);
  assert.equal(await page.locator('#draft').inputValue(),'Synthetic untouched draft');
  await page.getByRole('menuitem',{name:'Copy text',exact:true}).click();assert.equal(await page.locator('[role=menu]').count(),0);assert.equal(await page.evaluate(()=>actions[0].action),'copy-text');
 });

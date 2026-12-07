@@ -24,6 +24,7 @@ REPO = HERE.parents[3]
 GUARD = pathlib.Path.home() / '.local/bin/dev-ios-session'
 QA_BUNDLE = os.environ.get('TORMIE_QA_BUNDLE', 'com.tormie.qa.get366')
 PRODUCT04_TEST = 'testPRODUCT04CrossClientSync'
+SERVICE_STARTUP_SECONDS = 120
 if not QA_BUNDLE.startswith('com.tormie.qa.') or not QA_BUNDLE.replace('.', '').isalnum():
     raise SystemExit('Use an isolated com.tormie.qa.* bundle identifier.')
 
@@ -231,7 +232,7 @@ def prepare(root, revision, phase, *, product04=False):
                 section = text[start:end].replace('scrollToBottom(proxy)', 'QAMetrics.mark("chat-settlement-execute"); scrollToBottom(proxy)')
                 text = text[:start] + section + text[end:]
             text = text.replace('Button(action: action) {', 'Button { QAMetrics.mark("return-latest"); action() } label: {')
-            text = text.replace('latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)', 'latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)\n      QAMetrics.mark("records-scroll", ["offset": new.offset, "height": new.viewportHeight, "top": new.topInset, "bottom": new.bottomInset, "visible": latest.visible])')
+            text = text.replace('latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)', 'latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)\n      QAMetrics.recordsGeometry(offset: new.offset, height: new.viewportHeight, top: new.topInset, bottom: new.bottomInset, visible: latest.visible)')
             text = text.replace('private func changePage(_ next: Int) {', 'private func changePage(_ next: Int) {\n    QAMetrics.mark("page-request", ["next": next])')
             text = text.replace('.onChange(of: tab) { _, _ in stopVoiceForNavigation();', '.onChange(of: tab) { _, next in QAMetrics.mark("page-changed", ["next": next]); stopVoiceForNavigation();')
             text = text.replace('.onChange(of: tab) { _, next in stopVoiceForNavigation();', '.onChange(of: tab) { _, next in QAMetrics.mark("page-changed", ["next": next]); stopVoiceForNavigation();')
@@ -450,9 +451,13 @@ def run(args):
             stdout=server_log, stderr=subprocess.STDOUT,
         )
         cleanup.callback(finish_process, server, timeout=0, interrupt=True)
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + SERVICE_STARTUP_SECONDS
         while not config_path.exists():
-            if server.poll() is not None or time.monotonic() > deadline: raise RuntimeError('Synthetic service did not become ready; inspect its scoped log.')
+            status = server.poll()
+            if status is not None:
+                raise RuntimeError(f'Synthetic service exited before readiness with status {status}. See its scoped log.')
+            if time.monotonic() > deadline:
+                raise RuntimeError(f'Synthetic service startup did not finish in {SERVICE_STARTUP_SECONDS}s. See its scoped log.')
             time.sleep(0.1)
         config = json.loads(config_path.read_text()); seed_image(root, config)
         metadata = {'revision': subprocess.check_output(['git', 'rev-parse', args.source_ref or 'HEAD'], cwd=REPO).decode().strip(), 'phase': args.phase, 'configuration': 'Release -O', 'device': args.device, 'records': config['records'], 'messages': 100, 'synthetic': True, 'instrumentation': 'QA-only touch/action/frame timestamps, weak pager sampling, bounded post-reply native viewport probes; reduced-motion branch injected locally; deterministic meter in synthetic recorder; optional UIKit waveform cancellation in generated QA source only'}

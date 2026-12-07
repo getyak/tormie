@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Store, sha } from '../../server/store.mjs';
 import { RunService } from '../../server/runs.mjs';
+import { readJson, readReactionJson } from '../../server/model-transport.mjs';
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(f){for(let n=0;n<300;n++){const r=f();if(r)return r;await pause(5);}throw Error('Synthetic chat did not reach expected state.');}
 const response=message=>new Response(JSON.stringify({choices:[{message,finish_reason:message.tool_calls?'tool_calls':'stop'}]}),{headers:{'Content-Type':'application/json'}});
@@ -185,14 +186,13 @@ test('plain JSON replies accept empty tool calls in enabled and disabled tool pa
  const plain=value=>new Response(JSON.stringify({choices:[{message:{content:'Synthetic plain reply.',tool_calls:value},finish_reason:'stop'}]}),{headers:{'Content-Type':'application/json'}});
  for(const enabled of [true,false])await t.test(enabled?'enabled':'disabled',async t=>{
   const f=fixture(t);let text='';
-  await f.service.readJson(plain([]),new AbortController().signal,value=>text+=value,{},enabled);
+  await readJson(plain([]),new AbortController().signal,value=>text+=value,{},enabled);
   assert.equal(text,'Synthetic plain reply.');
   f.service.fetch=async()=>plain([]);
   const run=f.enqueue({tools_authorized:enabled});f.service.start();const done=await f.wait(run,'complete');assert.equal(done.partial_text,'Synthetic plain reply.');assert.equal(f.effects(),0);
  });
- for(const reader of ['readJson','readReactionJson'])await t.test(reader+' shape validation',async t=>{
-  const f=fixture(t);
-  for(const value of [{},'malformed',0])await assert.rejects(()=>f.service[reader](plain(value),new AbortController().signal,()=>{},{}),error=>error.code==='provider_protocol');
+ for(const read of [readJson,readReactionJson])await t.test(read.name+' shape validation',async()=>{
+  for(const value of [{},'malformed',0])await assert.rejects(()=>read(plain(value),new AbortController().signal,()=>{},{}),error=>error.code==='provider_protocol');
  });
 });
 

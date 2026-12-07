@@ -24,6 +24,7 @@ test('Mac WebKit actual desktop entry moves receiving defaults into Settings and
  await input.press('Meta+Enter');await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent.includes('Saved to your account.'));
  assert.equal(saved.length,1);assert.equal(saved[0].reception,'rules');
  await page.reload();assert.equal(await (await open()).inputValue(),'rules');await page.locator('[data-workspace-close]').click();
+ await page.getByRole('button',{name:'New note',exact:true}).click();
  await page.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic next Mac note');await page.locator('[data-capture-save]').click();await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent.includes('Saved to your account.'));
  assert.equal(saved[1].reception,'rules');assert.deepEqual(errors,[]);
  if(process.env.DEV_ARTIFACT_DIR)await page.locator('[data-desktop-capture]').screenshot({path:join(process.env.DEV_ARTIFACT_DIR,'synthetic-mac-clean-composer.png')});

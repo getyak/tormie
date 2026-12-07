@@ -1,6 +1,6 @@
-# Temporary CI on the shared Mac
+# Historical temporary CI on the shared Mac
 
-The ordinary service/Web and native workflows still select GitHub-hosted workers. A repository administrator can temporarily route a single reviewed, same-repository private PR to dedicated one-job runners when hosted execution is unavailable. This executes real GitHub Actions jobs; no check result is written manually. A macOS service/Web result is macOS evidence, not an Ubuntu result.
+Current repository workflows run on standard GitHub-hosted workers. This page records how the former private-repository fallback operated. Its route variables are no longer consumed by current workflows.
 
 ## Service and Web operator
 
@@ -38,7 +38,7 @@ dev-heavy-run run --project tormie --kind ci --task GET-NNN-ci -- \
 
 Register the current official, checksum-verified runner with `--ephemeral`, `--no-default-labels`, `--disableupdate` and one job-specific random label. Start one runner at a time with a minimal environment, the fixed `ACTIONS_RUNNER_HOOK_JOB_STARTED` hook and no signing/provider/administration credentials. Do not install a service. Each registration processes one job and is automatically removed. Preserve diagnostics outside Git, verify server removal and discard its local registration credentials before another registration.
 
-Self-hosted native checks go through `scripts/ci/shared_native.py`: it verifies the exact checkout/base, allocates a registered artifact, runs complete phone checks within one `dev-ios-session` and then runs Watch UI in a separate serial Watch session. It uses the existing device pool, a unique synthetic phone QA bundle and one compiler job, and preserves the borrowed Primary iPhone. The existing owner-authorized acceptance reason is recorded without deleting the host marker. No real account, ASR input, signing key or release upload is used.
+Self-hosted native checks go through `scripts/ci/shared_native.py`. It verifies the exact checkout and base and allocates a registered artifact. The phone smoke checks, full iPhone UI suite, and Watch UI suite run in serial `dev-ios-session` sessions. The session manager closes task-owned simulator boots and preserves borrowed devices. The checks use the existing device pool, a unique synthetic phone QA bundle and one compiler job. The existing owner-authorized acceptance reason is recorded without deleting the host marker. No real account, ASR input, signing key or release upload is used.
 
 When the shared host is paused, the task-specific authorized reason must be supplied in the temporary `TORMIE_LOCAL_CI_REASON` variable. An empty reason stops native work. This variable is removed with the temporary route. The integrated iPhone suite contains 67 tests, with 63 mandatory passes and at most four explicitly optional live-service skips. Product Eval Case 4 runs separately with its browser-backed cross-client fixture. Watch requires all four cases.
 

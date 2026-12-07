@@ -34,7 +34,7 @@ import { OnboardingStore } from './onboarding.mjs';
 import { createConnectionRoutes } from './connections.mjs';
 import { ConversationTools } from './conversation-tools.mjs';
 import { CardToolRoutes } from './card-tool-routes.mjs';
-import { chatReferenceDay } from './card-tools.mjs';
+import { chatReferenceDay, previousMonthNotes } from './card-tools.mjs';
 import {AgentCollaboration} from './agent-collaboration.mjs';
 import {WebSearchTools} from './web-search.mjs';
 import {collaborationRoute} from './collaboration-http.mjs';
@@ -46,15 +46,19 @@ import { recordReplySummaries, recordReplies } from './record-replies.mjs';
 import {AccountPrivacy} from './privacy.mjs';
 import {deviceMetadata} from './session-devices.mjs';
 import {ConnectionManagement} from './connection-management.mjs';
+import { ExternalNoteActions, NOTE_PROPOSAL_SCOPE } from './external-note-actions.mjs';
+import { noteReviewPage } from './external-note-review-page.mjs';
+import { AgentRoomCredentials } from './agentroom-credentials.mjs';
 import {SetupSuggestions} from './setup-suggestions.mjs';
 import { Library } from './library.mjs';
+import { Panels, panelRoute } from './panels.mjs';
 import { libraryRoute } from './library-routes.mjs';
 import { createOriginalVerifier, importBundleRecords } from './record-bundle-import.mjs';
 import { AgentWorkspace } from './agent-workspace.mjs';
 import { AgentWorkspaceRoutes, workspaceCredential, workspaceCredentialRoute } from './agent-workspace-routes.mjs';
 
 const KNOWLEDGE_SCOPE = 'knowledge:read';
-const SCOPES = ['feedback:read', 'feedback:write', 'records:read', 'records:write', 'library:read', 'library:write', 'collections:write', 'messages:read', 'messages:write', 'agent:run', 'space:read', 'connections:read', 'connections:write', 'tools:run', KNOWLEDGE_SCOPE];
+const SCOPES = ['feedback:read', 'feedback:write', 'records:read', 'records:write', 'library:read', 'library:write', 'collections:write', 'messages:read', 'messages:write', 'agent:run', 'space:read', 'connections:read', 'connections:write', 'tools:run', NOTE_PROPOSAL_SCOPE, KNOWLEDGE_SCOPE];
 const isKnowledgeToken = session => session?.kind === 'api' && session.scopes.includes(KNOWLEDGE_SCOPE);
 const CALLBACK_FAULT_CODES = new Set(['oauth_state_mismatch', 'oauth_expired', 'oauth_invalid_flow', 'oauth_cancelled', 'oauth_code_missing', 'oauth_exchange_failed', 'oauth_token_invalid', 'oauth_unverified_email', 'oauth_jwks_invalid', 'oauth_verification_failed', 'link_session_expired', 'identity_email_mismatch', 'identity_in_use', 'explicit_link_required', 'unverified_identity', 'session_expired', 'unauthorized', 'too_large', 'invalid_origin', 'invalid_host', 'invalid_email']);
 const date = () => new Date().toISOString();
@@ -78,17 +82,38 @@ const cookies = request => Object.fromEntries((request.headers.cookie || '').spl
 const bearer = request => request.headers.authorization?.startsWith('Bearer ') ? request.headers.authorization.slice(7) : cookies(request)[cookieName];
 const key = request => request.headers['idempotency-key'] || null;
 
-export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, oauth = null, runs = null, voiceProvider = undefined, libraryExtract, startBackgroundWork = true, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata)) } = {}) {
+export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, ...options } = {}) {
   const apiOrigin = config.public_url ? new URL(config.public_url).origin : null;
   const webOrigin = config.web_url ? new URL(config.web_url) : null;
   const releaseInstance = acquireInstance(config.directory);
+  const ownsStore = store == null;
+  let connections;
+  try {
+    store ||= new Store(config.directory);
+    assertIdentityEmailIntegrity(store);
+    const agents = new AgentModule(store);
+    connections = createConnectionRoutes({ store, agents, config, fetchImpl });
+    return assembleApplication({ ...options, config, store, agents, connections, fetchImpl, releaseInstance, apiOrigin, webOrigin });
+  } catch (error) {
+    void connections?.close().catch(() => {});
+    if (ownsStore) {
+      try { store?.close(); } catch { /* Preserve the original initialization error. */ }
+    }
+    releaseInstance();
+    throw error;
+  }
+}
+
+function assembleApplication({
+  config, store, agents, connections, fetchImpl, releaseInstance, apiOrigin, webOrigin, oauth = null, runs = null,
+  voiceProvider, libraryExtract, startBackgroundWork = true, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata))
+}) {
   const originalVerifier = createOriginalVerifier();
-  let agents;
-  try { store ||= new Store(config.directory); assertIdentityEmailIntegrity(store); agents=new AgentModule(store); } catch (error) { try { store?.close(); } catch {} releaseInstance(); throw error; }
-  const connections = createConnectionRoutes({store,agents,config,fetchImpl});
   const privacy = new AccountPrivacy({store,config}); store.privacy=privacy;
   const library = new Library(store, { config, privacy, fetchImpl, extract: libraryExtract });
   store.library = library;
+  const panels = new Panels({ store, privacy, config, fetchImpl });
+  store.panels = panels;
   const feedback = new FeedbackService({ store, config: config.feedback, fetchImpl });
   oauth ||= new OAuthBroker({ store, config, fetchImpl });
   const nativeLinks = new NativeLinkTickets({ store, oauth });
@@ -98,6 +123,8 @@ export function createApplication({ config = configuration(), store = null, fetc
   const conversationTools=new ConversationTools(store,agents);
   const capabilities = new CapabilityLibrary({store,agents,connections,cardTools,conversationTools});
   const connectionManagement = new ConnectionManagement({store,agents,connections,capabilities,config});
+  const noteActions = new ExternalNoteActions(store, webOrigin?.origin);
+  const agentRoom = new AgentRoomCredentials(store, agents);
   const setupSuggestions=new SetupSuggestions({config,capabilities,connectionManagement,agents,privacy,fetchImpl});
   const agentTools = new AgentCollaboration({store,agents,config});
   capabilities.hostCatalogs=user=>agentTools.hostCapabilities(user);
@@ -169,7 +196,22 @@ export function createApplication({ config = configuration(), store = null, fetc
   const voiceJobs = new VoiceJobService({ store, recognize });
   const waveforms = new AudioWaveformService({ store, ffmpegPath: config.voice.ffmpeg_path, autoStart:startBackgroundWork });
   const trashCleanup=new TrashCleanupService(store);
-  try { if(startBackgroundWork){library.start(); trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start();} } catch (error) { remoteChat.close(); agentTools.close(); trashCleanup.close(); void voiceJobs.close(); void waveforms.close(); store.close(); releaseInstance(); throw error; }
+  try {
+    if (startBackgroundWork) {
+      library.start(); panels.start(); trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start();
+    }
+  } catch (error) {
+    remoteChat.close();
+    agentTools.close();
+    trashCleanup.close();
+    tasks.close();
+    void library.stop().catch(() => {});
+    void panels.stop().catch(() => {});
+    void voiceJobs.close().catch(() => {});
+    void waveforms.close().catch(() => {});
+    try { void runs.close()?.catch(() => {}); } catch { /* Preserve the startup error. */ }
+    throw error;
+  }
   const originOf = request => {
     if (webOrigin && request.headers.host === webOrigin.host) return webOrigin.origin;
     if (apiOrigin) return apiOrigin;
@@ -205,9 +247,18 @@ export function createApplication({ config = configuration(), store = null, fetc
       return session.user_id;
     },
   });
-  privacy.onRevoke=(user,{ai,voice})=>{
-    if(ai){setupSuggestions.revoke(user);for(const {id} of store.db.prepare("SELECT id FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval','waiting_for_agent')").all(user))runs.cancel(user,id);remoteChat.reconcile();}
-    if(voice){for(const controller of voiceControllers.get(user)||[])controller.abort('consent_revoked');voiceBridge.stopUser(user);for(const row of store.db.prepare("SELECT * FROM record_voice_jobs WHERE user_id=? AND status='queued'").all(user))voiceJobs.change(row,'failed',{code:'voice_consent_required',message:'Transcription permission was turned off. The original is retained.',retryable:false});}
+  privacy.onRevoke = (user, { ai, voice }) => {
+    if (ai) {
+      setupSuggestions.revoke(user);
+      panels.revoke(user);
+      runs.cancelActiveForOwner(user);
+      remoteChat.reconcile();
+    }
+    if (voice) {
+      for (const controller of voiceControllers.get(user) || []) controller.abort('consent_revoked');
+      voiceBridge.stopUser(user);
+      voiceJobs.revokeConsent(user);
+    }
   };
   const hasExcludedSource = (user, groups) => groups.flat().some(ref => typeof ref?.record_id === 'string' && library.isExcluded(user,ref.record_id));
   const contextView = (session, value) => {
@@ -280,8 +331,42 @@ export function createApplication({ config = configuration(), store = null, fetc
   function setCookie(response, origin, token, expires) {
     response.setHeader('Set-Cookie', `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.max(0, Math.floor((Date.parse(expires) - Date.now()) / 1000))}${origin.startsWith('https:') ? '; Secure' : ''}`);
   }
+  function workspaceConfiguration() {
+    return {
+      voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled },
+      // Older status clients retain the first 64 capability flags. Append new flags.
+      capabilities: {
+        shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true,
+        desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true,
+        setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true,
+        conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true,
+        card_handoff: true, terminal_read_tools: true, deepseek_harness: !!config.ai.dsh,
+        conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true,
+        typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true,
+        session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true,
+        capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true,
+        agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true,
+        record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true,
+        cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true,
+        shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true,
+        note_research: true, web_search: webTools.available, onboarding: true, mcp_connections: true,
+        shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true,
+        ai: !!config.ai.enabled, vision: !!config.ai.vision,
+        voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key,
+        sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true,
+        record_version_pages: true, record_text_restoration: true, related_note_sources: true,
+        notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true, note_research_sessions: true,
+        card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
+        note_create_review: true, external_note_actions: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
+        message_only_chat: true,
+        calendar_note_search: true, spaces_panel: true,
+      },
+    };
+  }
   function sessionResult(user, token, origin, client = 'web') {
-    return { user, session: { expires_at: token.expires_at, realm: origin }, ...(['native', 'cli'].includes(client) ? { access_token: token.token, expires_at: token.expires_at } : {}) };
+    return { user, session: { expires_at: token.expires_at, realm: origin }, ...(['native', 'cli'].includes(client)
+      ? { access_token: token.token, expires_at: token.expires_at }
+      : { workspace: workspaceConfiguration() }) };
   }
   function limitRate(request, namespace, max = 20, address = clientAddress(request, config.trust_cloudflare_proxy)) {
     const id = namespace + ':' + address; const previous = rates.get(id);
@@ -349,6 +434,8 @@ export function createApplication({ config = configuration(), store = null, fetc
       try { session = store.authenticate(supplied); }
       catch (error) { if (error.status !== 401) throw error; }
     }
+    const agentRoomBinding = agentRoom.binding(session);
+    agentRoom.route(agentRoomBinding, request, path, url);
     if (workspaceCredential(session) && (!request.headers.authorization?.startsWith('Bearer ') || !workspaceCredentialRoute(method, path))) {
       fail(403, 'scope_denied', 'This credential only allows workspace reads and proposals.');
     }
@@ -358,10 +445,11 @@ export function createApplication({ config = configuration(), store = null, fetc
       !(knowledgeCall || method === 'GET' && ['/auth/session', '/config'].includes(path)))) {
       fail(403, 'scope_denied', 'This token allows only note search and exact text reads.');
     }
+    const noteActionPath = /^\/note-action-requests\/([0-9a-f-]{36})(?:\/(review|decision))?$/u.exec(path);
+    if (method === 'GET' && noteActionPath?.[2] === 'review') return noteReviewPage(response);
     if(method==='GET'&&/^\/connection-requests\/[0-9a-f-]{36}\/review$/.test(path))return connectionManagement.reviewPage(response);
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    // Older status clients retain the first 64 capability flags. Append new flags.
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true, desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true, setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true, conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true, card_handoff: true, terminal_read_tools: true, deepseek_harness: !!config.ai.dsh, conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, cli_knowledge_read: true, cli_device_login: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, note_research: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true, record_version_pages: true, record_text_restoration: true, related_note_sources: true, notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true, card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true, note_create_review: true, agent_markdown_workspace: !!workspace }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, ...workspaceConfiguration(), limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -414,14 +502,18 @@ export function createApplication({ config = configuration(), store = null, fetc
         else { code = randomBytes(32).toString('base64url'); store.db.prepare('INSERT INTO exchange_codes VALUES(?,?,?)').run(sha(code), result.user.id, new Date(Date.now() + 60000).toISOString()); }
         const destination = new URL(result.nativeRedirect); destination.searchParams.set('code', code); response.writeHead(302, { Location: destination.href }).end(); return;
       }
-      const token = store.issueSession(result.user.id,{device:{...deviceMetadata(request.headers),sign_in_method:result.provider}}); setCookie(response, origin, token.token, token.expires_at); response.writeHead(302, { Location: origin + '/' }).end(); return;
+      const token = store.issueSession(result.user.id,{device:{...deviceMetadata(request.headers),sign_in_method:result.provider}});
+      setCookie(response, origin, token.token, token.expires_at);
+      const destination = result.noteReviewId ? '/api/v1/note-action-requests/' + validateID(result.noteReviewId) + '/review' : '/';
+      response.writeHead(302, { Location: origin + destination }).end();
+      return;
     }
     const authStart = path.match(/^\/auth\/(google|apple)\/start$/);
     if (method === 'GET' && authStart) {
       limitRate(request, 'oauth');
       const linking = url.searchParams.get('link') === 'true'; if (linking && !session) fail(401, 'session_required', 'Sign in before linking a provider.'); if (linking) sessionOnly(session);
       if (linking) requireIdentityContext(request, session, path, url);
-      const started = oauth.start(authStart[1], { origin, linkUserId: linking ? session.user_id : null, linkSessionHash: linking ? session.hash : null, client: url.searchParams.get('client') || 'web', nativeRedirect: url.searchParams.get('redirect_uri') || null });
+      const started = oauth.start(authStart[1], { origin, linkUserId: linking ? session.user_id : null, linkSessionHash: linking ? session.hash : null, client: url.searchParams.get('client') || 'web', nativeRedirect: url.searchParams.get('redirect_uri') || null, noteReviewId: url.searchParams.get('review_note') });
       response.setHeader('Set-Cookie', `tormie_flow=${started.state}; Path=/api/v1/auth; HttpOnly; SameSite=${origin.startsWith('https:') ? 'None; Secure' : 'Lax'}; Max-Age=600`);
       response.writeHead(302, { Location: started.url }).end(); return;
     }
@@ -439,7 +531,11 @@ export function createApplication({ config = configuration(), store = null, fetc
     if (method === 'GET' && path === '/auth/session') {
       if (session && request.headers['x-tormie-user-id'] !== undefined) requireIdentityContext(request, session, path, url);
       renew(true);
-      return json(response, 200, session ? { user: session.user, session: { expires_at: session.expires_at, realm: origin }, ...(session.kind === 'api' ? { token: { kind: 'api', scopes: session.scopes, expires_at: session.expires_at } } : {}) } : { user: null });
+      if (!session) return json(response, 200, { user: null });
+      const extra = session.kind === 'api'
+        ? { token: { kind: 'api', scopes: session.scopes, expires_at: session.expires_at, ...agentRoomBinding } }
+        : request.headers.authorization === undefined ? { workspace: workspaceConfiguration() } : {};
+      return json(response, 200, { user: session.user, session: { expires_at: session.expires_at, realm: origin }, ...extra });
     }
     if (method === 'POST' && ['/auth/email/login', '/auth/email/register'].includes(path)) {
       limitRate(request, 'password', 20); const input = await data(request);
@@ -474,6 +570,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       return json(response, 200, { result: cardTools.readKnowledge(session.user_id, input) });
     }
     renew();
+    session = agentRoom.authority(session, agentRoomBinding);
     const user = session.user_id;
     const agentSource = id => { if (session.kind==='api') store.requireAgentSource(user,id); };
     const readAssetID = value => {
@@ -506,11 +603,35 @@ export function createApplication({ config = configuration(), store = null, fetc
         : remoteChat.workspaceToolForHost(user, session.hash, host, await data(request, 48 * 1024));
       return json(response, 200, result);
     }
+    if (await panelRoute(panels, request, response, { path, method, session, json, data, key, sessionOnly, reauth: () => store.authenticate(supplied) })) return;
     if (await libraryRoute(library, request, response, { path, method, session, origin, url, json, data, key, scope, sessionOnly, reauth:() => store.authenticate(supplied) })) return;
     if(await collaborationRoute(agentTools,request,response,{path,method,session,json,data,remoteChat}))return;
     if(await capabilityRoute(capabilities,request,response,{path,method,session,json,data,url,reauth:()=>store.authenticate(supplied)}))return;
     if(await conversationTools.handle(request,response,{path,method,session,json,data,key,cardTools,reauth:()=>store.authenticate(supplied)}))return;
     if(await cardTools.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
+    if (path === '/note-action-requests' && method === 'POST') {
+      scope(session, NOTE_PROPOSAL_SCOPE);
+      if (request.headers['x-tormie-user-id'] === undefined) fail(409, 'user_context_required', 'Specify the approved workspace for this note request.');
+      const input = await data(request, 32 * 1024);
+      const requester = store.authenticate(supplied);
+      return json(response, 201, noteActions.propose(agentRoom.authority(requester, agentRoom.binding(requester)), origin, input, key(request)));
+    }
+    if (path === '/note-action-requests/by-key' && method === 'GET') {
+      scope(session, NOTE_PROPOSAL_SCOPE);
+      if (request.headers['x-tormie-user-id'] === undefined) fail(409, 'user_context_required', 'Specify the approved workspace for this note request.');
+      if (url.searchParams.size !== 1) fail(400, 'invalid_note_action', 'Use the original request key.');
+      return json(response, 200, noteActions.byKey(session, url.searchParams.get('key'), origin));
+    }
+    if (noteActionPath && method === 'GET' && !noteActionPath[2]) {
+      scope(session, NOTE_PROPOSAL_SCOPE);
+      return json(response, 200, noteActions.view(noteActions.owned(session, noteActionPath[1]), origin, session.kind === 'session'));
+    }
+    if (noteActionPath?.[2] === 'decision' && method === 'POST') {
+      sessionOnly(session);
+      if (request.headers['x-tormie-user-id'] === undefined) fail(409, 'user_context_required', 'Review the note in the intended workspace.');
+      const input = await data(request, 32 * 1024);
+      return json(response, 200, noteActions.decide(store.authenticate(supplied), noteActionPath[1], origin, input));
+    }
     if(await connectionManagement.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
     if(await connections.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
     if (path === '/auth/link/native/complete' && method === 'POST') { sessionOnly(session); return json(response, 200, nativeLinks.complete(session, await data(request), origin)); }
@@ -533,8 +654,19 @@ export function createApplication({ config = configuration(), store = null, fetc
     const devicePath=path.match(/^\/auth\/devices\/([^/]+)$/);
     if (method === 'DELETE' && devicePath) {sessionOnly(session);const result=store.transaction(()=>store.sessionDevices.revoke(user,validateID(devicePath[1]),session.hash));if(result==='missing')fail(404,'device_not_found','This device is unavailable. Refresh your devices.');if(result==='current')fail(409,'current_device','Use Sign out to leave this device.');return json(response,200,{ok:true});}
     if (method === 'POST' && path === '/auth/email/password') { sessionOnly(session); const input = await data(request); return json(response, 200, { user: store.setPassword(user, input.password) }); }
+    if (path === '/agentroom/profile' && method === 'GET' && agentRoomBinding) {
+      const { profile } = agents.readSpace(user, 'tormie');
+      return json(response, 200, { name: profile.name, tagline: profile.tagline,
+        runtime: { configured: !!config.ai.enabled, provider: config.ai.provider, model: config.ai.model } });
+    }
     if (path === '/tokens' && method === 'POST') {
-      sessionOnly(session); const input = await data(request); const scopes = input.scopes || ['records:read', 'messages:read'];
+      sessionOnly(session); const input = await data(request);
+      if (input.purpose === 'agentroom') {
+        const reviewer = store.authenticate(supplied);
+        sessionOnly(reviewer);
+        return json(response, 201, agentRoom.create(reviewer.user_id, input));
+      }
+      const scopes = input.scopes || ['records:read', 'messages:read'];
       if (!Array.isArray(scopes) || !scopes.length || scopes.some(scope => !SCOPES.includes(scope))) fail(400, 'invalid_scope', 'Choose explicit API scopes.');
       if (scopes.includes(KNOWLEDGE_SCOPE)) {
         if (scopes.length !== 1) fail(400, 'invalid_scope', 'Knowledge access must be the only scope on this token.');
@@ -639,7 +771,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if (path === '/records' && method === 'POST') {
       scope(session, 'records:write'); const input = await data(request); checkAssetReferences([input]);
-      const record = store.createRecord(user, input, key(request)); agentSource(record.id);
+      const record = store.createRecord(user, input, key(request), { organizePanel: session.kind === 'session' }); agentSource(record.id);
       return json(response, 201, { record, feedback: { status: 'not_requested', text: null } });
     }
     if (path === '/records/import' && method === 'POST') {
@@ -702,7 +834,8 @@ export function createApplication({ config = configuration(), store = null, fetc
       const id = validateID(recordVersionPath[1]);
       agentSource(id);
       const { record, current } = store.getRecordVersion(user, id, Number(recordVersionPath[2]), { currentTextMetadataOnly: true });
-      return json(response, 200, { record, current: { version: current.version, coordinate: recordTextLayer(current).coordinate } });
+      return json(response, 200, { record, current: { version: current.version, coordinate: recordTextLayer(current).coordinate },
+        edit_capabilities: { replace_metadata_tags: true } });
     }
     const relatedNotesPath = path.match(/^\/records\/([0-9a-f-]+)\/related$/i);
     if (relatedNotesPath && method === 'GET') {
@@ -805,7 +938,7 @@ export function createApplication({ config = configuration(), store = null, fetc
         scope(session, 'records:write'); const input = await data(request);
         agentSource(id);
         if (['restore_text_from_version', 'apply_note_edit_message_id'].some(field => Object.hasOwn(input, field))) fail(400, 'invalid_edit', 'Use the dedicated version update endpoint.');
-        if (['transcript_text', 'append_asset_ids', 'remove_image_asset_ids'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
+        if (['transcript_text', 'append_asset_ids', 'remove_image_asset_ids', 'metadata_tags'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
         if (Object.hasOwn(input, 'append_asset_ids')) checkAssetReferences([{ assets: input.append_asset_ids }]);
         return json(response, 200, { record: store.updateRecord(user, id, input, key(request)) });
       }
@@ -997,9 +1130,19 @@ export function createApplication({ config = configuration(), store = null, fetc
       }
       return json(response,200,result);
     }
-    if (['/messages', '/agent/run'].includes(path) && method === 'POST') {
-      scope(session, 'messages:write'); const input = await data(request); const useAI = path === '/agent/run' || input.request_ai !== false; if(useAI)privacy.require(user,'ai_processing');
-      const acceptWhileReplying = path === '/messages' && input.accept_while_replying === true;
+    if (['/messages', '/agent/run', '/messages/message-only'].includes(path) && method === 'POST') {
+      scope(session, 'messages:write'); const input = await data(request);
+      agentRoom.runInput(agentRoomBinding, input, request);
+      const useAI = path === '/agent/run' || input.request_ai !== false; if(useAI)privacy.require(user,'ai_processing');
+      const messageOnly=path==='/messages/message-only';
+      const acceptWhileReplying = path !== '/agent/run' && input.accept_while_replying === true;
+      if(Object.hasOwn(input,'context_mode'))fail(400,'invalid_message_only_context','Use the message-only endpoint to send only this message.');
+      if(messageOnly && ((input.request_ai!==undefined&&input.request_ai!==true) ||
+        typeof input.text!=='string' || !input.text.trim() ||
+        (Object.hasOwn(input,'sources')&&(!Array.isArray(input.sources)||input.sources.length)) ||
+        ['card_context','card_handoff','reply_to_message_id','note_research_scope','note_edit_target','reference_day','context_timezone','calendar_note_search'].some(key=>Object.hasOwn(input,key)) ||
+        ['note_research','note_create_review','analyze_images','analyze_card_images','include_card_text_layers'].some(key=>input[key]!==undefined&&input[key]!==false)))
+        fail(400,'invalid_message_only_context','Send plain text to Tormie in Main to use only this message.');
       if (Object.hasOwn(input, 'note_edit_target')) {
         sessionOnly(session);
         if (!useAI || input.note_research !== true || (input.agent_id ?? 'tormie') !== 'tormie' || !input.note_edit_target) {
@@ -1009,6 +1152,19 @@ export function createApplication({ config = configuration(), store = null, fetc
       if(Object.hasOwn(input,'card_context') && Object.hasOwn(input,'conversation_id')) fail(400,'ambiguous_context','Choose a card or an existing conversation.');
       if(input.card_context && Object.hasOwn(input.card_context,'space_version'))scope(session,'space:read');
       const requested=input.conversation_id?contexts.get(user,input.conversation_id):null;
+      const researchSession=input.note_research_session===true;
+      if(Object.hasOwn(input,'note_research_session')){
+        sessionOnly(session);
+        if(!researchSession || messageOnly || !useAI || input.note_research!==true ||
+            requested?.kind!=='topic' || requested.agent_id!=='tormie' || (input.agent_id??'tormie')!=='tormie' ||
+            requested.sources?.length || input.sources?.length ||
+            ['card_context','card_handoff','reply_to_message_id','note_research_scope','note_edit_target','reference_day'].some(key=>Object.hasOwn(input,key)) ||
+            ['analyze_images','analyze_card_images','include_card_text_layers','note_create_review','allow_reaction'].some(key=>input[key]===true))
+          fail(400,'invalid_note_research_session','Open a separate Tormie research conversation to search notes.');
+      }
+      if(messageOnly && (!requested || !agents.isSharedConversation(user,requested.id) ||
+        (input.agent_id??requested.agent_id??'tormie')!=='tormie' || requested.anchor || requested.sources?.length))
+        fail(400,'invalid_message_only_context','Send plain text to Tormie in Main to use only this message.');
       if (Object.hasOwn(input,'analyze_card_images') && typeof input.analyze_card_images !== 'boolean')
         fail(400,'invalid_card_vision','Choose whether to include the saved card images.');
       const cardVision=input.analyze_card_images===true;
@@ -1023,6 +1179,7 @@ export function createApplication({ config = configuration(), store = null, fetc
         fail(400,'invalid_note_research','Choose whether this request should search notes.');
       if (input.note_research === true || input.card_context || requested?.anchor || requested?.sources?.length || input.sources?.length || input.analyze_images === true || cardVision || cardTextLayers) scope(session, 'records:read');
       let noteResearchScope;
+      let calendarNoteSearch;
       if(Object.hasOwn(input,'note_research_scope')){
         const search=input.note_research_scope;
         const keys=['q','tag','captured_from','captured_before','sort'];
@@ -1035,6 +1192,16 @@ export function createApplication({ config = configuration(), store = null, fetc
         const {tag_scope,sort_scope,capture_scope}=responseScope;
         noteResearchScope={q,sort:sort_scope,...(tag_scope?{tag:tag_scope}:{}),
           ...(capture_scope?.from?{captured_from:capture_scope.from}:{}),...(capture_scope?.before?{captured_before:capture_scope.before}:{})};
+      }else if(!messageOnly&&useAI&&!input.note_edit_target&&!input.card_context&&!requested?.anchor&&!input.reply_to_message_id&&
+          !input.sources?.length&&input.analyze_images!==true&&!cardVision&&!cardTextLayers&&
+          (input.agent_id??requested?.agent_id??'tormie')==='tormie'){
+        const search=previousMonthNotes(input.text,input.context_timezone);
+        if(search){
+          scope(session,'records:read');
+          const {scope:searchScope,...calendar}=search;
+          noteResearchScope=searchScope;
+          calendarNoteSearch=calendar;
+        }
       }
       let referenceDay;
       if(Object.hasOwn(input,'reference_day')){
@@ -1049,7 +1216,7 @@ export function createApplication({ config = configuration(), store = null, fetc
           fail(400,'invalid_card_handoff','Choose a saved card reply and the account Main conversation.');
       }
       if (useAI) { scope(session, 'agent:run'); scope(session, 'messages:read'); }
-      const terminalReadTools=useAI && session.kind==='api' && request.headers['x-tormie-chat-tools']==='read';
+      const terminalReadTools=useAI && !messageOnly && session.kind==='api' && request.headers['x-tormie-chat-tools']==='read';
       if(terminalReadTools)for(const required of terminalToolScopes)scope(session,required);
       if(useAI && !input.card_context)runs.reconcileWaiting(user,requested?.id||store.primaryConversation(user).id);
       if(remoteChat.binding(user,input.agent_id)){
@@ -1057,7 +1224,8 @@ export function createApplication({ config = configuration(), store = null, fetc
         remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>remoteChat.send(user,session.hash,input,origin,{defaultToPrimary:true,acceptWhileReplying}));
         return json(response,201,{...result,message:provenanceView(session,result.message)});
       }
-      const result = store.receipt(user, 'messages:withrun', key(request), terminalReadTools?{input,terminal_read_tools:true}:input, () => {
+      const receiptInput=messageOnly?{input,context_mode:'message_only'}:terminalReadTools?{input,terminal_read_tools:true}:input;
+      const result = store.receipt(user, 'messages:withrun', key(request), receiptInput, () => {
         if(!(typeof input.text==='string' && input.text.trim()) && !input.sources?.length) fail(400,'invalid_message','Add a message or choose a source to send.');
         const agent=agents.resolve(user,input.agent_id||requested?.agent_id||'tormie');
         let conversation,discussion_resolution;
@@ -1088,14 +1256,15 @@ export function createApplication({ config = configuration(), store = null, fetc
         const canReadSources=signedIn||session.scopes.includes('records:read');
         const run=useAI?runs.insert(user,{
           kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,
+          ...(messageOnly?{context_mode:'message_only'}:{}),
           sources:message.sources,reply_to_message_id:input.reply_to_message_id,reference_day:referenceDay,
-          note_create_review:signedIn && input.note_create_review===true,
-          note_research:input.note_research===true,note_research_scope:noteResearchScope,note_edit_target:input.note_edit_target,analyze_images:input.analyze_images===true,analyze_card_images:cardVision,allow_reaction:!input.note_edit_target&&!terminalReadTools&&input.allow_reaction===true,
-          tools_authorized:terminalReadTools||signedIn&&request.headers['x-tormie-chat-tools']==='1',terminal_read_tools:terminalReadTools,
-          builtin_tools_only:input.builtin_tools_only===true,
-          tool_session_hash:signedIn||terminalReadTools?session.hash:null,tool_origin:origin,include_onboarding:signedIn&&!noteResearchScope,
-          include_space:signedIn||session.scopes.includes('space:read'),include_workspace:signedIn&&!noteResearchScope,
-          history_space_authorized:signedIn||session.scopes.includes('space:read'),history_sources_authorized:canReadSources,space_sources_authorized:canReadSources
+          note_create_review:signedIn && input.note_create_review===true && !calendarNoteSearch, agentroom_connector: agentRoomBinding?.conversation_id || null,
+          note_research:input.note_research===true||!!calendarNoteSearch,note_research_scope:noteResearchScope,calendar_note_search:calendarNoteSearch,note_edit_target:input.note_edit_target,analyze_images:input.analyze_images===true,analyze_card_images:cardVision,allow_reaction:!researchSession&&!input.note_edit_target&&!terminalReadTools&&input.allow_reaction===true,
+          tools_authorized:!messageOnly&&(terminalReadTools||signedIn&&request.headers['x-tormie-chat-tools']==='1'),terminal_read_tools:terminalReadTools,
+          builtin_tools_only:researchSession||input.builtin_tools_only===true,note_research_session:researchSession,
+          tool_session_hash:signedIn||terminalReadTools?session.hash:null,tool_origin:origin,include_onboarding:signedIn&&!noteResearchScope&&!researchSession,
+          include_space:!agentRoomBinding&&!researchSession&&(signedIn||session.scopes.includes('space:read')),include_workspace:signedIn&&!noteResearchScope&&!researchSession,
+          history_space_authorized:!agentRoomBinding&&(signedIn||session.scopes.includes('space:read')),history_sources_authorized:canReadSources,space_sources_authorized:!agentRoomBinding&&canReadSources
         }):{id:null,status:'not_requested'};
         return {conversation:contexts.get(user,conversation.id),message,run,...(discussion_resolution?{discussion_resolution}:{})};
       });
@@ -1115,6 +1284,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       scope(session, 'agent:run');
       const id = validateID(path.split('/')[2]);
       const row = runs.owned(user,id), runInput = JSON.parse(row.input);
+      agentRoom.readRun(agentRoomBinding, row);
       requireRunRead(session,row,runInput);
       if (method === 'POST' && path === '/runs/'+id+'/retry') {
         sessionOnly(session);privacy.require(user,'ai_processing');
@@ -1193,10 +1363,10 @@ export function createApplication({ config = configuration(), store = null, fetc
     } finally {request.releasePrivacy?.();}
   };
   let closed = false;
-  return { handle, upgrade: voiceBridge.upgrade, store, library, config, agents, runs, tasks, workspace, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,imagePreviews,trashCleanup,
+  return { handle, upgrade: voiceBridge.upgrade, store, library, panels, config, agents, runs, tasks, workspace, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,imagePreviews,trashCleanup,
     async close() {
       if (closed) return; closed = true; setupSuggestions.close(); trashCleanup.close(); voiceShutdown.abort(); voiceBridge.close(); tasks.close(); agentTools.close(); remoteChat.close();
-      try { await library.stop(); await imagePreviews.close(); await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
+      try { await panels.stop(); await library.stop(); await imagePreviews.close(); await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
       finally { store.close(); releaseInstance(); }
     } };
 }

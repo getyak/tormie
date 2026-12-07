@@ -5,11 +5,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const LAYERS = new Set(['original_text', 'derived_transcript']);
 const PREFIX = '#tormie-source/';
 
-// A preview names the cited layer and its version, not only the anchor kind.
-export function citationLayerName(source) {
-  return source?.coordinate === 'derived_transcript' ? 'Derived transcript'
-    : source?.purpose === 'attachment' ? 'Attachment record' : 'Original';
-}
 export function normalizeCitation(value) {
   if (!value || !UUID.test(value.record_id || '') || !Number.isSafeInteger(value.version) || value.version < 1) return null;
   const coordinate = value.coordinate ?? 'original_text';
@@ -106,15 +101,10 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     restoringFocus = true;
     try { target.focus({ preventScroll: true }); } finally { restoringFocus = false; }
   }
-  // A closing dialog restores focus on its own, outside this restore path. That
-  // programmatic focus must not reopen a preview over the discussion the reader
-  // just returned to, so the surface arms the anchor before it closes the dialog.
   function holdFocus(target) {
     if (!target) return;
     heldFocus = target;
-    const release = () => { if (heldFocus === target) heldFocus = null; };
-    win.requestAnimationFrame(release);
-    win.setTimeout(release, 120);
+    win.requestAnimationFrame(() => { if (heldFocus === target) heldFocus = null; });
   }
   function close({ focus = false } = {}) {
     clearTimeout(showTimer); clearTimeout(closeTimer); sequence++;
@@ -202,10 +192,11 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
           continue;
         }
         const entry = part('section', 'source-preview-entry');
+        const name = source.coordinate === 'derived_transcript' ? 'Derived transcript'
+          : source.purpose === 'attachment' ? 'Attachment record' : 'Original';
         const summary = part('div', 'source-preview-meta');
         summary.innerHTML = icon(source.coordinate === 'derived_transcript' ? 'annotation' : 'file', 15);
-        summary.append(part('span', 'source-preview-kind', citationLayerName(source)));
-        summary.append(part('span', 'source-preview-version', 'v' + source.version));
+        summary.append(part('span', 'source-preview-kind', name + ' · v' + source.version));
         const date = source.captured_at && new Date(source.captured_at);
         if (date && Number.isFinite(+date)) {
           const time = part('time', 'source-preview-date', date.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }));
@@ -228,6 +219,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
         }
         const open = part('button', 'source-preview-open', source.coordinate === 'derived_transcript' ? 'Open transcript' : 'Open original');
         open.type = 'button';
+        open.setAttribute('aria-label', name + ' · version ' + source.version);
         open.dataset.sourceRecord = source.record_id;
         open.dataset.sourceVersion = String(source.version);
         open.insertAdjacentHTML('beforeend', icon('right', 12));
@@ -268,19 +260,17 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     if (group) { showGroup(value); return; }
     const header = part('header', 'card-citation-preview-heading');
     const ref = normalizeCitation(source);
-    const meta = part('p', 'card-citation-meta');
-    meta.append(part('span', 'card-citation-version', citationLayerName(source) + ' · v' + ref.version));
+    header.append(part('span', 'card-citation-layer', `${ref.coordinate === 'derived_transcript' ? 'Derived transcript' : 'Original note'} · v${ref.version}`));
     if (ref.captured_at) {
       const time = part('time', 'card-citation-date', new Date(ref.captured_at).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
-      time.dateTime = ref.captured_at; meta.append(time);
+      time.dateTime = ref.captured_at; header.append(time);
     }
-    header.append(part('span', 'card-citation-layer', ref.coordinate === 'derived_transcript' ? 'Cited transcript' : 'Cited note'), meta);
     const body = part('div', 'card-citation-preview-body');
     const status = part('p', 'card-citation-preview-status', 'Loading this card…'); status.setAttribute('role', 'status');
     body.append(status); panel.append(header, body);
     const footer = part('footer', 'card-citation-preview-footer');
-    const open = part('button', 'card-citation-open', 'Open note'); open.type = 'button'; footer.append(open); panel.append(footer);
-    open.addEventListener('click', () => { if (valid(value)) { close(); void onOpenSource(source,anchor); } });
+    const open = part('button', 'card-citation-open', 'Open cited version'); open.type = 'button'; footer.append(open); panel.append(footer);
+    open.addEventListener('click', () => { if (valid(value)) { close({ focus: true }); void onOpenSource(source,anchor); } });
     mount(value);
     if (!valid(value)) return;
     try {
@@ -295,7 +285,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     } catch (error) {
       if (sequence !== token || !valid(value) || value.controller.signal.aborted) return;
       // Source responses may contain private diagnostic details; keep UI errors bounded.
-      status.textContent = 'This cited text is unavailable.';
+      status.textContent = 'This cited card is unavailable. Open the source to check its saved version.';
       panel.dataset.unavailable = 'true'; position(value);
     }
   }
@@ -314,7 +304,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     if (anchor && !anchor.contains(event.relatedTarget) && !current?.panel.contains(event.relatedTarget) && doc.activeElement !== anchor) scheduleClose();
   });
   listen(root, 'focusin', event => {
-    if (restoringFocus || event.target === heldFocus) return;
+    if (restoringFocus || heldFocus === event.target) return;
     const anchor = find(event.target);
     if (anchor && !groups.has(anchor) && !current?.pinned) {
       clearTimeout(showTimer); clearTimeout(closeTimer);
@@ -329,9 +319,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
   listen(doc, 'focusout', event => {
     const value = current;
     if (!value || event.relatedTarget === value.anchor || value.panel.contains(event.relatedTarget)) return;
-    // WebKit can move focus to the containing dialog during a pointer press
-    // on a popover button, before it dispatches the click.
-    if (value.group && value.pinned && !value.tabbed && (value.pressingPanel || !event.relatedTarget)) return;
+    if (value.group && value.pinned && !event.relatedTarget && !value.tabbed) return;
     queueMicrotask(() => {
       if (current !== value || doc.activeElement === value.anchor || value.panel.contains(doc.activeElement)) return;
       if (value.group && value.pinned) close();
@@ -347,19 +335,14 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
       return;
     }
     const source = trusted(anchor);
-    // A citation promises the exact words it cited, so this path opens that version.
-    if (source && getOwner()) { close(); void onOpenSource(source,anchor,{exact:true}); }
+    if (source && getOwner()) { close(); void onOpenSource(source,anchor); }
   });
   listen(doc, 'pointerdown', event => {
     if (!current) { if (!find(event.target)) clearTimeout(showTimer); return; }
     current.tabbed = false;
-    current.pressingPanel = current.panel.contains(event.target);
-    if (current.group && current.pressingPanel) current.pinned = true;
+    if (current.group && current.panel.contains(event.target)) current.pinned = true;
     else if (!current.anchor.contains(event.target) && !current.panel.contains(event.target)) close();
   }, true);
-  const endPress = () => { if (current) current.pressingPanel = false; };
-  listen(doc, 'pointerup', endPress, true);
-  listen(doc, 'pointercancel', endPress, true);
   listen(doc, 'keydown', event => {
     if (current) current.tabbed = event.key === 'Tab';
     if (event.key === 'Escape' && current) { event.preventDefault(); event.stopPropagation(); close({ focus: current.panel.contains(doc.activeElement) }); }

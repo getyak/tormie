@@ -20,6 +20,49 @@ test('daily recurrence preserves local time through daylight saving and skips th
  assert.equal(spring.at,'2026-03-15T06:30:00.000Z');
 });
 
+function scanEveryMinute(task, after, lastSlot = null) {
+ const format = new Intl.DateTimeFormat('en-US', {
+  timeZone: task.timezone, year: 'numeric', month: '2-digit', day: '2-digit',
+  weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+ });
+ const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+ const start = Math.floor(Date.parse(after) / 60000) * 60000 + 60000;
+ for (let at = start; at < start + 22 * 86400000; at += 60000) {
+  const parts = Object.fromEntries(format.formatToParts(at).map(({ type, value }) => [type, value]));
+  const slot = `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+  if (Number(parts.hour) === task.hour && Number(parts.minute) === task.minute
+    && task.weekdays.includes(weekdays.indexOf(parts.weekday) + 1) && slot !== lastSlot) {
+   return { at: new Date(at).toISOString(), slot };
+  }
+ }
+ return null;
+}
+
+test('recurrence matches the full UTC-minute scan across skipped and repeated local time', () => {
+ const everyDay = [1, 2, 3, 4, 5, 6, 7];
+ const cases = [
+  ['UTC', 0, 0, everyDay, '2026-12-02T23:59:59.999Z', null],
+  ['Asia/Kathmandu', 20, 30, [5], '2026-12-03T12:00:59.999Z', null],
+  ['America/New_York', 1, 30, everyDay, '2026-11-01T05:40:00Z', null],
+  ['America/New_York', 1, 30, everyDay, '2026-11-01T05:40:00Z', '2026-11-01T01:30'],
+  ['America/New_York', 2, 30, [7], '2026-03-01T08:00:00Z', null],
+  ['Australia/Lord_Howe', 1, 45, everyDay, '2026-04-04T14:50:00Z', null],
+  ['Australia/Lord_Howe', 1, 45, everyDay, '2026-04-04T14:50:00Z', '2026-04-05T01:45'],
+  ['Australia/Lord_Howe', 2, 15, everyDay, '2026-10-03T14:00:00Z', null],
+  ['Pacific/Apia', 12, 0, [5], '2011-12-29T22:00:00Z', null],
+  ['Europe/Paris', 0, 0, everyDay, '1900-01-01T23:45:51.123Z', null],
+ ];
+ for (const [timezone, hour, minute, weekdays, after, lastSlot] of cases) {
+  const task = { timezone, hour, minute, weekdays };
+  assert.deepEqual(nextOccurrence(task, after, lastSlot), scanEveryMinute(task, after, lastSlot),
+   `${timezone}, ${after}, last slot ${lastSlot}`);
+ }
+ const noSlot = { timezone: 'UTC', hour: 0, minute: 0, weekdays: [] };
+ const after = '2026-12-03T00:00:00Z';
+ assert.equal(scanEveryMinute(noSlot, after), null);
+ assert.throws(() => nextOccurrence(noSlot, after), error => error.code === 'invalid_schedule');
+});
+
 test('tasks start paused; only explicit enabling permits one due run; downtime never creates backlog',t=>{
  const root=mkdtempSync(join(tmpdir(),'tormie-tasks-'));const store=new Store(root);
  t.after(()=>{store.close();rmSync(root,{recursive:true,force:true});});

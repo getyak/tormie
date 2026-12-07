@@ -1,4 +1,12 @@
 import Foundation
+import Observation
+
+private final class ReplyIndexInvalidation: @unchecked Sendable {
+  private let lock = NSLock()
+  private var changed = false
+  func mark() { lock.lock(); changed = true; lock.unlock() }
+  var value: Bool { lock.lock(); defer { lock.unlock() }; return changed }
+}
 
 @main @MainActor struct RecordReplyTests {
   static func main() async throws {
@@ -13,6 +21,10 @@ import Foundation
     store.serverAddress = origin.absoluteString
     store.session = ServiceSession(user: user, accessToken: "synthetic-only")
     store.state = CachedWorkspace(identity: owner)
+    if CommandLine.arguments.dropFirst().first == "--measure-index" {
+      measureReplyIndex(store, owner: owner)
+      return
+    }
     let record = ServiceRecord(id: UUID().uuidString.lowercased(), text: "Synthetic original", kind: "text", capturedAt: "2026-11-11T00:00:00Z", version: 2)
     store.state?.records = [record]
     store.state?.primaryConversationID = "primary"
@@ -65,6 +77,26 @@ import Foundation
     await store.markRecordReplyRead(messageID: newest.id, context: context)
     check(store.state?.recordReplyReadIDs?[record.id] == newest.id,
       "A newly displayed reply is read even before its summary arrives")
+    let unrelatedChange = ReplyIndexInvalidation()
+    withObservationTracking { _ = store.recordReplyIndex } onChange: { unrelatedChange.mark() }
+    store.state?.messages.append(ServiceMessage(id: UUID().uuidString, conversationID: "primary",
+      role: "user", text: "Synthetic chat without a source association", createdAt: "2026-11-11T00:03:00Z"))
+    check(!unrelatedChange.value,
+      "Adding a plain chat message does not invalidate the Notes reply index")
+    let replyChange = ReplyIndexInvalidation()
+    withObservationTracking { _ = store.recordReplyIndex } onChange: { replyChange.mark() }
+    var later = message; later.id = UUID().uuidString.lowercased(); later.createdAt = "2026-11-11T00:04:00Z"
+    store.state?.messages.append(later)
+    check(replyChange.value && store.recordReplyIndex[record.id]?.latestMessageID == later.id,
+      "A new cited reply publishes the changed index and its latest unread identity")
+    let pageIDs = (0..<50).map { _ in UUID().uuidString.lowercased() }
+    let pageSummaries = pageIDs.map { RecordReplySummary(recordID: $0, count: 2, latestMessageID: "summary-" + $0) }
+    let unrequested = RecordReplySummary(recordID: "unrequested", count: 2, latestMessageID: "not-on-page")
+    store.receiveRecordReplySummaries(pageSummaries + [unrequested], recordIDs: pageIDs)
+    check(pageSummaries.allSatisfy { store.recordReplyIndex[$0.recordID] == $0 }
+      && store.recordReplyIndex[unrequested.recordID] == nil
+      && store.recordReplyIndex[record.id]?.latestMessageID == later.id,
+      "A summary page publishes every requested result and preserves the unrelated cached index")
     let timeline = RecordReplyTimeline.merging([message], with: [newest, message])
     check(timeline.map(\.id) == [newest.id, message.id], "A fresh reply precedes older cached pages and overlapping page identities stay unique")
     let otherOwner = try WorkspaceIdentity(baseURL: origin, userID: UUID())
@@ -113,5 +145,37 @@ import Foundation
       check(probe.writes == 0 && probe.ai_runs == 0, "Reading and continuing issue no message write or AI request")
     }
     print("\(checks) record reply checks, 0 failures")
+  }
+
+  private static func measureReplyIndex(_ store: WorkspaceStore, owner: WorkspaceIdentity) {
+    let count = 4_000
+    let messages = (0..<count).map { index in
+      ServiceMessage(id: "message-\(index)", conversationID: "primary", role: "assistant",
+        text: "Synthetic indexed reply", sources: [
+          SourceReference(recordID: "record-\(index)", version: 1, quote: "Synthetic original")
+        ], createdAt: "2026-11-11T00:00:00Z", status: "complete")
+    }
+    var workspace = CachedWorkspace(identity: owner, primaryConversationID: "primary")
+    workspace.messages = messages
+    store.state = workspace
+    let samples = (0..<80).map { _ in
+      let began = ContinuousClock.now
+      precondition(store.recordReplyIndex.count == count)
+      let elapsed = began.duration(to: .now).components
+      return Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15
+    }.sorted()
+    print(String(format: "Notes reply index, %d cited replies: read p50 %.4f ms, p95 %.4f ms (80 samples)",
+      count, samples[39], samples[75]))
+    let pageIDs = (0..<50).map { "record-\($0)" }
+    let ingestion = (0..<30).map { iteration in
+      let summaries = pageIDs.map { RecordReplySummary(recordID: $0, count: 2, latestMessageID: "page-\(iteration)-\($0)") }
+      let began = ContinuousClock.now
+      store.receiveRecordReplySummaries(summaries, recordIDs: pageIDs)
+      precondition(store.recordReplyIndex[pageIDs[0]] == summaries[0])
+      let elapsed = began.duration(to: .now).components
+      return Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15
+    }.sorted()
+    print(String(format: "Notes reply index, %d cited replies: 50-summary ingestion p50 %.4f ms, p95 %.4f ms (30 samples)",
+      count, ingestion[14], ingestion[28]))
   }
 }

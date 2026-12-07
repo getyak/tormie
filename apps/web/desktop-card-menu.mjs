@@ -24,7 +24,7 @@ const groups=record=>[
  [['more','More','more']],
  [['delete','Delete','trash']],
 ];
-const more=[['original','Open note','records'],['reminder','Remind me','bell'],['copy-text','Copy text','copy'],['export-markdown','Export Markdown','file']];
+const more=[['original','Original and versions','records'],['reminder','Remind me','bell'],['copy-text','Copy text','copy'],['export-markdown','Export Markdown','file']];
 
 /** A transient source-bound menu, separate from the page's mounted editors. */
 export function createCardMenu({getIdentity,onAction,icon=()=>'',unavailable=()=>null}){

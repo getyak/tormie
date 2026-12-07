@@ -320,26 +320,24 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: browsing older not
 
 
 
-for(const engine of [chromium,webkit])test(`${engine.name()}: the card menu opens the current note without a saved-version picker`,async t=>{
- const {page,old,errors,mutations}=await fixture(t,engine,{signedIn:true,desktop:true});
+for(const engine of [chromium,webkit])test(`${engine.name()}: the card menu inspects current version independently of an older discussion and can select the earlier original`,async t=>{
+ const {page,old,errors,mutations}=await fixture(t,engine);
  const card=page.locator('[data-record="note"]');
+ await card.locator('[data-record-run="completed"] .record-feedback').click();
+ await page.locator('.inspector').getByText('Earlier record · version 1. Replies keep their original source.',{exact:true}).waitFor();
  await card.getByRole('button',{name:'Note actions',exact:true}).click();
  await page.getByRole('menuitem',{name:'More',exact:true}).click();
- await page.getByRole('menuitem',{name:'Open note',exact:true}).click();
- const dialog=page.locator('dialog[data-workspace-kind="records"]');await dialog.waitFor();
- await dialog.locator('[data-record-text]').waitFor();
- // Notes opens the current text in place; an earlier version is never shown beside it.
- assert.equal(await dialog.getByRole('heading',{name:'Note',exact:true}).count(),1);
- assert.equal(await dialog.locator('[data-record-text]').textContent(),'Synthetic current version.');
- assert.equal(await dialog.getByText(old,{exact:true}).count(),0);
- assert.equal(await dialog.getByRole('button',{name:'Open current note',exact:true}).count(),0);
- // One exact version is read at a time; there is no saved-version picker to leave behind.
- assert.equal(await dialog.getByLabel('Saved version',{exact:true}).count(),0);
- // Opening the reader must leave keyboard focus on a visible control inside the dialog.
- const focus=await dialog.evaluate(node=>{const el=document.activeElement;return {inside:node.contains(el),visible:!!el&&el!==document.body&&el.getClientRects().length>0,name:(el?.getAttribute('aria-label')||el?.textContent||'').trim()};});
- assert.equal(focus.inside,true,'focus must stay inside the opened workspace dialog: '+JSON.stringify(focus));
- assert.equal(focus.visible,true,'focus must rest on a visible control: '+JSON.stringify(focus));
- assert.deepEqual(mutations.filter(path=>!path.startsWith('/api/client-drafts')),[]);assert.deepEqual(errors,[]);
+ await page.getByRole('menuitem',{name:'Original and versions',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'Original and versions',exact:true});await dialog.waitFor();
+ assert.equal(await dialog.locator('.source-original').textContent(),'Synthetic current version.');
+ await dialog.getByText('Original note · Version 2',{exact:true}).waitFor();
+ await dialog.getByRole('button',{name:'Version 1',exact:true}).click();
+ await dialog.getByText('Original note · Version 1',{exact:true}).waitFor();
+ assert.equal(await dialog.locator('.source-original').textContent(),old);
+ await dialog.getByRole('button',{name:'Version 2',exact:true}).click();
+ await dialog.getByText('Original note · Version 2',{exact:true}).waitFor();
+ assert.equal(await dialog.locator('.source-original').textContent(),'Synthetic current version.');
+ assert.deepEqual(mutations,[]);assert.deepEqual(errors,[]);
 });
 
 

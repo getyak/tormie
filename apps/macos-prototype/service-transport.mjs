@@ -43,8 +43,7 @@ export function serviceRequest(origin, path, { method = 'GET', body, token, owne
   const raw = Buffer.isBuffer(body) || body instanceof Uint8Array;
   const bytes = body === undefined ? null : raw ? Buffer.from(body) : Buffer.from(JSON.stringify(body));
   if (bytes?.length > 32 * 1024 * 1024) return Promise.reject(new ServiceError(413, 'too_large', 'Choose an original file up to 32 MB.'));
-  const startedAt = Date.now();
-  const pending = new Promise((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     const headers = { Accept: binary ? '*/*' : 'application/json', 'X-Tormie-Client': 'macos' };
     // Compressed transfers cut large note pages by about four times on slow links.
     // Streamed originals keep their exact bytes and ranges, so they are never negotiated.
@@ -97,9 +96,6 @@ export function serviceRequest(origin, path, { method = 'GET', body, token, owne
     request.setTimeout(Number.isSafeInteger(timeout) && timeout > 0 ? timeout : binary ? 30000 : 15000, () => request.destroy(new ServiceError(503, 'connection_timeout', 'The connection is taking longer than expected. Your saved records remain here.')));
     request.on('error', reject); if (bytes) request.write(bytes); request.end();
   });
-  // TORMIE_SERVICE_DEBUG=1 reports real request cost without changing any outcome.
-  if (!process.env.TORMIE_SERVICE_DEBUG) return pending;
-  return pending.finally(() => console.error('[service]', method, path, Date.now() - startedAt + 'ms'));
 }
 
 function recoveryAsset(asset, owner) {

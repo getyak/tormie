@@ -6,8 +6,12 @@ const {join}=require('node:path');
 const {tmpdir}=require('node:os');
 const {randomUUID}=require('node:crypto');
 const {chromium,webkit}=require('playwright');
+const {withoutDesktopSessionContract}=require('./helpers/legacy-capabilities.cjs');
 // Retain older-service shell compatibility; client-parity exercises both current shipping entries.
-async function legacyShell(page){await page.route('**/api/v1/config',async route=>{const response=await route.fetch(),config=await response.json();config.capabilities.desktop_application=false;delete config.capabilities.exact_record_versions;await route.fulfill({response,json:config});});}
+async function legacyShell(page){
+ await withoutDesktopSessionContract(page);
+ await page.route('**/api/v1/config',async route=>{const response=await route.fetch(),config=await response.json();config.capabilities.desktop_application=false;delete config.capabilities.exact_record_versions;await route.fulfill({response,json:config});});
+}
 
 for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,390]]) {
  test('legacy entry: '+name+' opens exact card drafts without dispatch, keeps capture and sends to a separate conversation',async t=>{
@@ -111,10 +115,8 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   app.store.updateRecord(owner,record.id,{text:'Revised field observation',expected_version:1},randomUUID());
   await globalChat();await showList();await page.getByLabel('Conversation filter').selectOption('All');await page.locator('.conversation-directory').getByRole('button',{name:'First draft',exact:true}).click();
   await page.getByText('Based on an earlier version',{exact:true}).waitFor();await page.getByRole('button',{name:'View source',exact:true}).click();
-  const sourceNote=page.getByRole('dialog',{name:'Source note',exact:true});
-  await sourceNote.getByText('Revised field observation',{exact:true}).waitFor();assert.equal(providerCalls,3);
+  await page.locator('.discussion-inspection').getByText('Synthetic field observation',{exact:true}).waitFor();assert.equal(providerCalls,3);
   if(process.env.TORMIE_CARD_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_CARD_SCREENSHOTS,'discussion-'+name+'.png')});
-  await sourceNote.getByRole('button',{name:'Close details',exact:true}).click();
   await page.getByRole('button',{name:'Discuss latest'}).click();await page.getByRole('button',{name:'Start new discussion'}).click();await page.getByRole('heading',{name:'Discuss note'}).waitFor();await composerReady();assert.equal(await message.inputValue(),'');
   await notes();
   const requested=new Promise(resolve=>started=resolve);holdResponse=new Promise(resolve=>releaseHeld=resolve);failNext=true;await capture.fill('Recover failed feedback');await page.locator('#askAfterSave').check();await page.locator('#saveCapture').click();
@@ -349,11 +351,11 @@ test('historical work opens its own settings-bound discussion and layer after th
  assert.equal(await f.page.locator('.discussion-toolbar').getByRole('button',{name:/Discussion reply/}).count(),1);
  const disclosure=messages.getByRole('button',{name:'1 source',exact:true}).first();
  await disclosure.click();
- const transcript=f.page.getByRole('dialog',{name:'Sources',exact:true}).getByRole('button',{name:'Open transcript',exact:true});
+ const transcript=f.page.getByRole('dialog',{name:'Sources',exact:true}).getByRole('button',{name:'Derived transcript · version 1'});
  await transcript.click();
- const panel=f.page.getByRole('dialog',{name:'Source note',exact:true});
+ const panel=f.page.locator('.discussion-inspection');
  await panel.getByText('Attached spoken words',{exact:true}).waitFor();assert.doesNotMatch(await panel.innerText(),/Written caption/);
- await panel.getByRole('button',{name:'Close details',exact:true}).click();
+ await panel.getByRole('button',{name:'Back to discussion',exact:true}).click();
  assert.equal(await disclosure.evaluate(control=>control===document.activeElement),true);
  await f.msg.fill('Continue original settings');await f.page.getByRole('button',{name:'Send',exact:true}).click();
  await messages.getByText('Continue original settings',{exact:true}).waitFor();

@@ -68,6 +68,7 @@ struct ServiceConfig: Decodable, Sendable {
     var chatTools: Bool? = nil
     var sharedAgentConversation: Bool? = nil
     var continuousChat: Bool? = nil
+    var messageOnlyChat: Bool? = nil
     var recordTrash: Bool? = nil
     var recordTags: Bool? = nil
     var voiceJobs: Bool? = nil
@@ -79,9 +80,12 @@ struct ServiceConfig: Decodable, Sendable {
     var conversationRunRetry: Bool? = nil
     var feedbackQuotation: Bool? = nil
     var noteResearch: Bool? = nil
+    var noteResearchSessions: Bool? = nil
     var referenceDayContext: Bool? = nil
     var noteCreateReview: Bool? = nil
+    var noteEditProposals: Bool? = nil
     var agentMarkdownWorkspace: Bool? = nil
+    var agentMarkdownMemorySafeEdits: Bool? = nil
   }
   var auth: Auth
   var capabilities: Capabilities
@@ -116,8 +120,9 @@ struct RecordMetadata: Codable, Equatable, Sendable {
   var textLayer: String?
   var transcriptionFailed: Bool? = nil
   var audioDurationSeconds: Double? = nil
+  var noteEdit: NoteEditProvenance? = nil
   enum CodingKeys: String, CodingKey {
-    case source, sourceHash, schemaVersion, textSha256, transcript, textLayer, systemCapture, transcriptionFailed, audioDurationSeconds, captureContext
+    case source, sourceHash, schemaVersion, textSha256, transcript, textLayer, systemCapture, transcriptionFailed, audioDurationSeconds, captureContext, noteEdit
     case sourceID = "sourceId"
     case timezone
     case originalHTML = "originalHtml"
@@ -140,9 +145,17 @@ extension RecordMetadata {
       transcript: try values.decodeIfPresent(TranscriptProvenance.self, forKey: .transcript),
       textLayer: try values.decodeIfPresent(String.self, forKey: .textLayer),
       transcriptionFailed: try values.decodeIfPresent(Bool.self, forKey: .transcriptionFailed),
-      audioDurationSeconds: try values.decodeIfPresent(Double.self, forKey: .audioDurationSeconds))
+      audioDurationSeconds: try values.decodeIfPresent(Double.self, forKey: .audioDurationSeconds),
+      noteEdit: try? values.decodeIfPresent(NoteEditProvenance.self, forKey: .noteEdit))
   }
 }
+struct NoteEditProvenance: Codable, Equatable, Sendable {
+  let messageId: String
+  let conversationId: String
+  let fromVersion: Int
+  let toVersion: Int
+}
+
 struct SystemCaptureProvenance: Codable, Equatable, Sendable {
   var channel: String
   var sourceURLs: [String]
@@ -199,6 +212,11 @@ struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
     return meta?.source == "ios" && meta?.transcript?.derived == true
   }
   var reference: SourceReference { SourceReference(recordID: id, version: version, quote: text) }
+  var noteEditSource: SourceReference? {
+    guard version > 0, !bodyIsDerivedTranscript, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+    return SourceReference(recordID: id, version: version, quote: text, purpose: "reference",
+      kind: kind, coordinate: "original_text")
+  }
   var attachmentReference: SourceReference {
     SourceReference(recordID: id, version: version, quote: text, purpose: "attachment", kind: kind,
       assets: assets, coordinate: bodyIsDerivedTranscript ? "derived_transcript" : "original_text")
@@ -322,6 +340,20 @@ struct RecordResponse: Decodable, Sendable {
   var record: ServiceRecord
   var versions: [RecordVersion]?
 }
+struct NoteEditProposal: Decodable, Sendable {
+  let recordId: String
+  let baseVersion: Int
+  var currentVersion: Int
+  let currentText: String
+  var text: String
+  let appliedVersion: Int?
+
+  var canSave: Bool {
+    appliedVersion == nil && baseVersion == currentVersion && baseVersion < Int.max
+      && !currentText.utf8.elementsEqual(text.utf8)
+  }
+}
+
 struct RecordVersion: Decodable, Identifiable, Sendable {
   var version: Int
   var text: String
@@ -463,13 +495,14 @@ struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
     var quote: String
   }
   var replyTo: Reply? = nil
+  var noteEditProposal: Bool? = nil
   var createdAt: String
   var status: String?
   enum CodingKeys: String, CodingKey {
     case id
     case conversationID = "conversationId"
     case agentID = "agentId"
-    case role, text, sources, memorySources, citationSources, agentName, spaceVersion, reactions, reactionVersion, replyTo, createdAt, status
+    case role, text, sources, memorySources, citationSources, agentName, spaceVersion, reactions, reactionVersion, replyTo, noteEditProposal, createdAt, status
   }
 }
 // Shared conversation identities must remain available to lightweight client
@@ -582,6 +615,8 @@ indirect enum MCPJSON:Codable,Equatable,Sendable {
 struct ServiceRun: Decodable, Sendable {
   var id: String?
   var status: String
+  var kind: String? = nil
+  var contextMode: String? = nil
   var messageID: String?
   var partialText: String?
   var memorySources: [SourceReference]? = nil
@@ -595,7 +630,7 @@ struct ServiceRun: Decodable, Sendable {
   var retryOf: String? = nil
   var canRetry: Bool? = nil
   enum CodingKeys: String, CodingKey {
-    case id, status, partialText, memorySources, agentName, spaceVersion, toolRequests, retryOf, canRetry
+    case id, status, kind, contextMode, partialText, memorySources, agentName, spaceVersion, toolRequests, retryOf, canRetry
     case conversationID = "conversationId"
     case triggerMessageID = "triggerMessageId"
     case messageID = "messageId"
@@ -715,7 +750,7 @@ struct ServiceClient: Sendable {
   func request<T: Decodable & Sendable>(
     _ path: String, method: String = "GET", query: [URLQueryItem] = [], body: Data? = nil,
     contentType: String = "application/json", idempotency: String? = nil, filename: String? = nil,
-    sha256: String? = nil, timeout: TimeInterval = 60
+    sha256: String? = nil, timeout: TimeInterval = 60, chatTools: Bool = true
   ) async throws -> T {
     let url = baseURL.appendingPathComponent("api/v1").appendingPathComponent(path)
     guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
@@ -736,7 +771,7 @@ struct ServiceClient: Sendable {
     let deviceClient = await MainActor.run { UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios" }
     req.setValue(deviceClient, forHTTPHeaderField: "X-Tormie-Client")
     #endif
-    req.setValue("1", forHTTPHeaderField: "X-Tormie-Chat-Tools")
+    if chatTools { req.setValue("1", forHTTPHeaderField: "X-Tormie-Chat-Tools") }
     if body != nil { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
     if let token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
     if let expectedUserID { req.setValue(expectedUserID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID") }
@@ -824,7 +859,35 @@ struct ServiceClient: Sendable {
     try await request("records/" + receipt.recordID + "/restore", method: "POST",
       body: json(["expected_deleted_at": receipt.deletedAt]), idempotency: requestID.uuidString.lowercased())
   }
-  func record(_ id: String) async throws -> RecordResponse { try await request("records/" + id) }
+  func record(_ id: String, version: Int? = nil) async throws -> RecordResponse {
+    try await request("records/" + id + (version.map { "/versions/\($0)" } ?? ""))
+  }
+  func noteEditProposal(messageID: String) async throws -> NoteEditProposal {
+    guard UUID(uuidString: messageID) != nil else { throw WorkspaceError.invalidResponse }
+    struct Response: Decodable, Sendable { let proposal: NoteEditProposal }
+    let response: Response = try await request("messages/" + messageID.lowercased() + "/note-edit")
+    let proposal = response.proposal
+    guard UUID(uuidString: proposal.recordId) != nil,
+      proposal.baseVersion > 0, proposal.baseVersion < Int.max, proposal.currentVersion >= proposal.baseVersion,
+      proposal.appliedVersion.map({ $0 == proposal.baseVersion + 1 && $0 <= proposal.currentVersion }) ?? true,
+      !proposal.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw WorkspaceError.invalidResponse }
+    return proposal
+  }
+  func applyNoteEdit(_ proposal: NoteEditProposal, messageID: String, conversationID: String) async throws -> ServiceRecord {
+    guard proposal.canSave, proposal.baseVersion > 0, UUID(uuidString: messageID) != nil,
+      UUID(uuidString: proposal.recordId) != nil else { throw WorkspaceError.invalidResponse }
+    let messageID = messageID.lowercased()
+    let receipt: RecordResponse = try await request("records/" + proposal.recordId.lowercased() + "/note-edit",
+      method: "POST", body: json(["message_id": messageID, "expected_version": proposal.baseVersion]),
+      idempotency: "note-edit:" + messageID)
+    let record = receipt.record
+    guard record.id.lowercased() == proposal.recordId.lowercased(), record.version == proposal.baseVersion + 1,
+      !record.bodyIsDerivedTranscript, record.text.utf8.elementsEqual(proposal.text.utf8),
+      let lineage = record.meta?.noteEdit, lineage.messageId.lowercased() == messageID,
+      lineage.conversationId.lowercased() == conversationID.lowercased(),
+      lineage.fromVersion == proposal.baseVersion, lineage.toVersion == record.version else { throw WorkspaceError.invalidResponse }
+    return record
+  }
   func recordFeedbackWork(_ ids: [String]) async throws -> [RecordFeedbackWork] {
     struct Response: Decodable, Sendable { var work: [RecordFeedbackWork] }
     let response: Response = try await request("record-work", query: [URLQueryItem(name: "record_ids", value: ids.joined(separator: ","))])
@@ -1019,6 +1082,27 @@ struct ServiceClient: Sendable {
     let response: AgentConversationResponse = try await request("conversation")
     return response.conversation
   }
+  func createNoteResearchSession(id: UUID) async throws -> AgentConversation {
+    let body = try json(["kind": "topic", "agent_id": "tormie", "title": "Notes research"])
+    let response: AgentConversationResponse = try await request(
+      "conversations", method: "POST", body: body, idempotency: id.uuidString)
+    guard UUID(uuidString: response.conversation.id) != nil else { throw WorkspaceError.invalidResponse }
+    return response.conversation
+  }
+
+  func sendNoteResearchQuestion(_ question: NoteResearchSession.Question, conversationID: String) async throws -> SendResponse {
+    guard UUID(uuidString: conversationID) != nil else { throw WorkspaceError.invalidResponse }
+    let body = try json([
+      "id": question.id.uuidString.lowercased(), "text": question.text, "conversation_id": conversationID,
+      "agent_id": "tormie", "note_research": true, "note_research_session": true, "request_ai": true
+    ] as [String: Any])
+    let response: SendResponse = try await request("messages", method: "POST", body: body, idempotency: question.id.uuidString)
+    guard response.message.id.lowercased() == question.id.uuidString.lowercased(),
+      response.message.conversationID == conversationID, response.run?.conversationID == conversationID,
+      let runID = response.run?.id, UUID(uuidString: runID) != nil else { throw WorkspaceError.invalidResponse }
+    return response
+  }
+
   func agentConversation(agentID: String) async throws -> AgentConversation {
     // Matches the shared Agent module: the primary alias or an owned UUID.
     // Reject path/query characters before constructing a scoped route.
@@ -1038,7 +1122,7 @@ struct ServiceClient: Sendable {
       method: "PUT", body: json(payload), idempotency: id.uuidString)
     return result.message
   }
-  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false, acceptWhileReplying: Bool = false, referenceDay: ChatReferenceDay? = nil, noteCreateReview: Bool = false) throws -> Data {
+  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false, acceptWhileReplying: Bool = false, referenceDay: ChatReferenceDay? = nil, noteCreateReview: Bool = false, noteEditTarget: NoteEditTarget? = nil) throws -> Data {
     let refs = sources.map {
       var value: [String: Any] = ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote]
       if let purpose = $0.purpose { value["purpose"] = purpose }
@@ -1052,9 +1136,16 @@ struct ServiceClient: Sendable {
     if let replyTo { value["reply_to_message_id"] = replyTo }
     if analyzeImages { value["analyze_images"] = true }
     if allowReaction { value["allow_reaction"] = true }
-    if noteResearch { value["note_research"] = true }
+    if let noteEditTarget {
+      value["note_edit_target"] = ["record_id": noteEditTarget.recordID, "version": noteEditTarget.version,
+        "coordinate": "original_text"]
+    }
+    if noteResearch || noteEditTarget != nil { value["note_research"] = true }
     if requestAI && acceptWhileReplying { value["accept_while_replying"] = true }
-    if requestAI && noteCreateReview && !noteResearch && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+    if requestAI && (agentID == nil || agentID == "tormie") {
+      value["context_timezone"] = TimeZone.current.identifier
+    }
+    if requestAI && noteCreateReview && !noteResearch && noteEditTarget == nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       value["note_create_review"] = true
     }
     if requestAI, let referenceDay, sources.contains(where: { $0.purpose != "attachment" }) {
@@ -1066,6 +1157,13 @@ struct ServiceClient: Sendable {
     // A retry never derives a request from the current selection or draft.
     let body = try frozenBody ?? messageBody(text: text, sources: sources, requestAI: requestAI, id: id, agentID: agentID, conversationID: conversationID)
     return try await request("messages", method: "POST", body: body, idempotency: id.uuidString)
+  }
+  func sendMessageOnly(text: String, id: UUID, conversationID: String, acceptWhileReplying: Bool) async throws -> SendResponse {
+    var payload: [String: Any] = ["id": id.uuidString.lowercased(), "text": text,
+      "conversation_id": conversationID, "agent_id": "tormie"]
+    if acceptWhileReplying { payload["accept_while_replying"] = true }
+    let body = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+    return try await request("messages/message-only", method: "POST", body: body, idempotency: id.uuidString, chatTools: false)
   }
   func run(_ id: String) async throws -> ServiceRun {
     let result: RunResponse = try await request("runs/" + id)
@@ -1384,6 +1482,23 @@ struct ChatToolRequest:Decodable,Identifiable,Equatable,Sendable {
   return SourceReference(recordID:id,version:1,quote:"",coordinate:"original_text")
  }
  var needsApproval:Bool{["pending","awaiting_approval"].contains(status)}
+ var noteReadingTitle: String? {
+  guard connectionID == "tormie_cards" else { return nil }
+  switch tool {
+  case "tormie_notes_search": return "Search notes"
+  case "tormie_notes_list": return "Browse notes"
+  case "tormie_notes_read": return "Read a note"
+  case "tormie_notes_on_date": return "Find notes by date"
+  case "tormie_notes_stats": return "Count notes"
+  case "tormie_notes_related": return "Find related notes"
+  case "tormie_notes_terms": return "Find matching terms"
+  case "tormie_notes_compare_versions": return "Compare note versions"
+  case "tormie_context_build": return "Build note context"
+  case "tormie_groups_preview": return "Preview note groups"
+  case "tormie_eval": return "Check note evidence"
+  default: return nil
+  }
+ }
  enum CodingKeys:String,CodingKey{case id,service,tool,arguments,status,result,error,referenceDayRead;case connectionID="connectionId"}
  var statusLabel:String {
   switch status{case "pending","awaiting_approval":"Permission needed";case "approved":"Allowed · waiting for service";case "running","dispatching":"Running on connected service…";case "waiting_for_agent":"Waiting for delegated Agent…";case "complete":"External result";case "cancelled":"Cancelled · no further tool will run";case "denied":"Declined · no tool was run";case "failed":"Tool failed";case "uncertain":"Outcome unconfirmed · check the external service before trying again";default:"Status unavailable"}

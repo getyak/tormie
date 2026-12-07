@@ -8,7 +8,8 @@ export function createMacRequest({getIdentity}) {
     if(!identity||!snapshot||(expectedIdentity&&bound(expectedIdentity)!==snapshot))throw changed();
     if((expectedUserID&&identity.userId!==expectedUserID)||(expectedOrigin&&identity.origin!==expectedOrigin)||(expectedGeneration!==undefined&&identity.generation!==expectedGeneration))throw changed();
     if(typeof path!=='string'||!path.startsWith('/')||path.startsWith('//'))throw new Error('Choose a shared account action.');
-    return hostRequest('/api/shared'+path,{method,body,headers:{'X-Tormie-Chat-Tools':'1',...headers,...(idempotencyKey?{'Idempotency-Key':idempotencyKey}:{})},identity,snapshot,getIdentity,signal});
+    const toolHeader = path === '/messages/message-only' ? {} : { 'X-Tormie-Chat-Tools': '1' };
+    return hostRequest('/api/shared'+path,{method,body,headers:{...toolHeader,...headers,...(idempotencyKey?{'Idempotency-Key':idempotencyKey}:{})},identity,snapshot,getIdentity,signal});
   };
 }
 
@@ -53,7 +54,7 @@ async function hostRequest(path,options={}) {
   const response=await fetch(path,{method,credentials:'same-origin',cache:'no-store',signal,headers:{Accept:'application/json','X-Tormie-Prototype':'1','X-Tormie-Workspace':identity.workspaceKey,'X-Tormie-Epoch':String(identity.generation),...(body!==undefined?{'Content-Type':binary?(body.type||'application/octet-stream'):'application/json'}:{}),...headers},body:body===undefined?undefined:binary?body:JSON.stringify(body)});
   // A restarted helper issues a new prototype cookie. Take it once and retry, so an
   // open page recovers instead of retrying the same rejected request forever.
-  if(response.status===401&&!retried){
+  if(response.status===401&&response.headers.get('X-Tormie-Prototype-Session')==='required'&&!retried){
     try{await fetch('/',{credentials:'same-origin',cache:'no-store',signal});}catch(error){if(error.name==='AbortError')throw error;}
     return hostRequest(path,{...options,retried:true});
   }

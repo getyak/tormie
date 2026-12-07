@@ -8,10 +8,11 @@ struct LiveMessageComposer: View {
   @Bindable var setupAssistant: SetupAssistantModel
   var isActive = true
   var maximumVoiceHeight: CGFloat = 420
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var source: SourcePresentation?
-  private enum AttachmentDestination { case photos, files, text, voice }
+  private enum AttachmentDestination { case photos, files, text, voice, messageOnly(String) }
   @State private var attachmentDestination: AttachmentDestination?
   @State private var attachments = false
   @State private var pickerConversationKey: String?
@@ -32,6 +33,7 @@ struct LiveMessageComposer: View {
   @FocusState private var focused: Bool
   @State private var inputVoiceHeld = false
   private var canAttach: Bool { store.canAttachChatMedia }
+  private var canSendMessageOnly: Bool { isActive && !busy && !chatVoice.active && store.canSendMessageOnly }
   private var conversationBusy: Bool { importing || chatVoice.active || chatVoice.finishing || attachments || photos || files || voice || editor || emoji != nil || source != nil }
   private var busy: Bool { importing || store.preparingChatMedia || store.savingMessage || chatVoice.finishing }
   private var primary: ChatComposerPrimary {
@@ -94,7 +96,8 @@ struct LiveMessageComposer: View {
         }
       if ProcessInfo.processInfo.environment["TORMIE_QA_RUN"] != nil {
         Text(emojiInput.metadata).font(.system(size: 1)).foregroundStyle(.clear).frame(height: 1)
-          .accessibilityIdentifier("chat-input-state").allowsHitTesting(false)
+          .accessibilityIdentifier("chat-input-state").accessibilityValue(Text(emojiInput.diagnosticTextState))
+          .allowsHitTesting(false)
       }
 
       if !typeSize.isAccessibilitySize && (draftBody.utf8.count > 240 || draftBody.contains("\n")) {
@@ -157,21 +160,40 @@ struct LiveMessageComposer: View {
       .sheet(isPresented: $editor) { ChatFullDraftEditor(store: store) }
       .sheet(item: $source) { selected in
         LiveSourceSheet(store: store, source: selected.reference,
-          referencedAssets: store.referenceAssets(for: selected.reference), presentedFromChat: true)
+          referencedAssets: store.referenceAssets(for: selected.reference), presentedFromChat: true,
+          noteEditEpoch: selected.noteEditEpoch)
       }
   }
   private func dismissAttachmentPanel() {
     let destination = attachmentDestination; attachmentDestination = nil
     guard pickerOwner == store.identity, pickerConversationKey == store.conversationPresentationKey else { return }
-    switch destination { case .photos: photos = true; case .files: files = true; case .text: focused = true; case .voice: voice = true; case nil: break }
+    switch destination {
+    case .photos: photos = true
+    case .files: files = true
+    case .text: focused = true
+    case .voice: voice = true
+    case .messageOnly(let text):
+      let owner = pickerOwner, context = pickerConversationKey
+      Task {
+        guard owner == store.identity, context == store.conversationPresentationKey,
+          canSendMessageOnly, store.messageDraft.utf8.elementsEqual(text.utf8) else { return }
+        await store.sendMessage(messageOnly: true)
+      }
+    case nil: break
+    }
   }
   private var attachmentPanel: some View {
-    NativeAttachmentPanel(title: "Add to message", textTitle: "Message", disabled: busy || store.chatMedia.count >= ChatMediaStore.maximumItems,
+    NativeAttachmentPanel(title: canSendMessageOnly ? "Message actions" : "Add to message", textTitle: "Message",
+      disabled: busy || store.chatMedia.count >= ChatMediaStore.maximumItems,
       photos: { attachmentDestination = .photos; attachments = false },
       files: { attachmentDestination = .files; attachments = false },
       text: { attachmentDestination = .text; attachments = false },
-      selectRecent: stageRecentImage, onPreparing: { importing = $0 }, requestsPhotoAccessOnOpen: true,
-      voice: { attachmentDestination = .voice; attachments = false })
+      selectRecent: stageRecentImage, onPreparing: { importing = $0 }, requestsPhotoAccessOnOpen: !canSendMessageOnly,
+      voice: canAttach ? { attachmentDestination = .voice; attachments = false } : nil,
+      showsAttachments: canAttach, sendMessageOnly: canSendMessageOnly ? {
+        attachmentDestination = .messageOnly(store.messageDraft)
+        attachments = false
+      } : nil)
   }
   private func stageRecentImage(_ url: URL, _ mime: String) async {
     let owner = pickerOwner, context = pickerConversationKey
@@ -183,11 +205,16 @@ struct LiveMessageComposer: View {
         HStack(alignment: .center, spacing: 4) {
           Button {
             stopForPresentation()
-            source = SourcePresentation(reference: reference, originID: "draft:" + reference.contextKey)
-          } label: { ReferencePreviewContent(store: store, reference: reference, draft: true, compact: true) }
+            source = SourcePresentation(reference: reference, originID: "draft:" + reference.contextKey,
+              noteEditEpoch: store.connectionOwnerEpoch)
+          } label: {
+            ReferencePreviewContent(store: store, reference: reference, draft: true, compact: true,
+              noteUpdate: store.noteEditTarget?.matches(reference) == true)
+          }
             .buttonStyle(.plain)
             .matchedTransitionSource(id: "draft:" + reference.contextKey, in: sourceZoom)
-            .accessibilityLabel("Open unsent reference, version \(reference.version)")
+            .accessibilityLabel(store.noteEditTarget?.matches(reference) == true
+              ? "Open note update target, version \(reference.version)" : "Open unsent reference, version \(reference.version)")
           Button { store.removeReference(reference) } label: { icon("xmark", size: 44) }
             .buttonStyle(.plain).accessibilityLabel("Remove unsent reference")
         }.padding(12).background(liveSurface, in: RoundedRectangle(cornerRadius: 14))
@@ -221,11 +248,15 @@ struct LiveMessageComposer: View {
     store.messageDraft.isEmpty && !focused && store.canRecordChatVoice
       && (!chatVoice.active || inputVoiceHeld)
   }
+  private var messagePrompt: String {
+    if typeSize.isAccessibilitySize { return "Message" }
+    return offersInputVoice ? "Type or hold to talk" : "Message \(store.selectedConversationAgentName)"
+  }
   private var messageField: some View {
     TextField("Message \(store.selectedConversationAgentName)", text: Binding(
       get: { draftBody }, set: { value in
         store.messageDraft = ChatReplyText.split(store.messageDraft)?.replacingBody(value) ?? value
-      }), selection: $textSelection, prompt: Text(offersInputVoice ? "Type or hold to talk" : "Message \(store.selectedConversationAgentName)")
+      }), selection: $textSelection, prompt: Text(messagePrompt)
         .foregroundColor(liveReadingAnnotation), axis: .vertical)
       .textFieldStyle(.plain)
       .scrollContentBackground(.hidden)
@@ -278,7 +309,7 @@ struct LiveMessageComposer: View {
     guard isActive, !busy, !chatVoice.active, store.canUseChatEmoji else { return }
     let original = Data(store.messageDraft.utf8)
     guard let range = emojiInput.prepare(body: draftBody), Data(store.messageDraft.utf8) == original else {
-      store.composerError = emojiInput.metadata.contains("marked=true")
+      store.composerError = emojiInput.hasMarkedText
         ? "Finish typing, then add an emoji." : "Tap the message, then try Emoji again."
       return
     }
@@ -316,7 +347,7 @@ struct LiveMessageComposer: View {
     focused = true
   }
   @ViewBuilder private var attachmentMenu: some View {
-    if canAttach {
+    if canAttach || canSendMessageOnly {
       Button {
         if !attachments { stopForPresentation() }
         focused = false
@@ -325,7 +356,8 @@ struct LiveMessageComposer: View {
         attachments.toggle()
       } label: { icon(attachments ? "xmark" : "plus", size: 44) }
         .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active)
-        .accessibilityLabel(attachments ? "Close attachments" : "Attach an original")
+        .accessibilityLabel(attachments ? "Close message actions" : (canAttach ? "Attach an original" : "Message actions"))
+        .accessibilityHint(canSendMessageOnly ? "Includes Send without Notes." : "")
         .accessibilityIdentifier("chat-attach")
     }
   }
@@ -335,7 +367,7 @@ struct LiveMessageComposer: View {
         action: { chatVoice.handle($0, store: store) }, cancelArmed: { chatVoice.cancelArmed = $0 },
         holding: { chatVoice.holding = $0 }, progress: { chatVoice.progress = $0 },
         tap: { focused = false; chatVoice.handsFree(store) }, activation: .hold,
-        interrupted: { chatVoice.interrupt() }, symbolTint: UIColor.systemBackground,
+        interrupted: { chatVoice.interrupt() }, symbolTint: colorScheme == .dark ? .black : .white,
         label: chatVoice.active ? "Send recording" : "Record a voice message",
         hint: "Hold and release to send. Slide up to lock or left to cancel. Tap to record hands-free.", identifier: "chat-voice")
         .frame(width: 44, height: 44).background(liveInk, in: Circle())
