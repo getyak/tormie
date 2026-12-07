@@ -28,6 +28,7 @@ test('Mac restores the account Notes workspace before service configuration and 
   await feed.getByText('Synthetic current version.',{exact:true}).waitFor();
   assert.equal(await page.locator('.mac-notes-heading').count(),0);
 
+  await page.getByRole('button',{name:'Write a note',exact:true}).click();
   const editor=page.getByRole('textbox',{name:'New record',exact:true});
   await editor.fill('Synthetic offline draft.');
   await page.evaluate(account=>window.emitSyntheticState(account),{
