@@ -223,8 +223,9 @@ test('On this Mac keeps its existing search panel behind the named shortcut',asy
  assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
 });
 
-test('Mac shortcut guide opens Quick Note with the main recording dock idle and keeps its draft', async t => {
- const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false,initScript:()=>{
+test('Mac Quick Note has a single compact toolbar, working overflow, and keeps its draft', async t => {
+ const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false,
+  capabilities:{voice_jobs:true,voice:true},initScript:()=>{
   window.calls=[];
   const shortcuts=[
    {id:'quick',title:'Quick Note',keys:['⌃','⌥','⌘','N'],enabled:true,active:true,global:true},
@@ -250,7 +251,35 @@ test('Mac shortcut guide opens Quick Note with the main recording dock idle and 
  await settings.getByRole('button',{name:'Close shortcut settings'}).click();
  await guide.getByRole('button',{name:/Quick Note/}).click();
  const quick=page.getByRole('dialog',{name:'Quick Note'});
- await quick.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic Quick Note retained prior to sending.');
+ const editor=quick.getByRole('textbox',{name:'New record',exact:true});
+ await editor.waitFor();
+ const file=quick.getByRole('button',{name:'Add files',exact:true});
+ const microphone=quick.getByRole('button',{name:'Record voice',exact:true});
+ const more=quick.locator('summary[aria-label="More tools"]');
+ const save=quick.getByRole('button',{name:'Save',exact:true});
+ for(const [width,height] of [[420,214],[336,178]]){
+  await page.setViewportSize({width,height});
+  const boxes=await Promise.all([file,microphone,more,save].map(control=>control.boundingBox()));
+  assert.ok(boxes.every(box=>box&&box.x>=0&&box.y>=0&&box.x+box.width<=width&&box.y+box.height<=height),'The compact footer remains in the window');
+  const centers=boxes.map(box=>box.y+box.height/2);
+  assert.ok(Math.max(...centers)-Math.min(...centers)<=2,'All four controls are on a single line');
+  assert.equal(await quick.evaluate(dialog=>dialog.scrollHeight<=dialog.clientHeight),true,'An empty note does not scroll');
+ }
+ assert.equal(await quick.getByRole('button',{name:'Record audio only'}).isVisible(),false);
+ await more.click();
+ const audioOnly=quick.getByRole('button',{name:'Record audio only'});
+ await audioOnly.waitFor();
+ await quick.getByRole('button',{name:'Photo',exact:true}).waitFor();
+ await quick.getByRole('button',{name:'Record video',exact:true}).waitFor();
+ await quick.getByRole('button',{name:'Add location',exact:true}).click();
+ const place=quick.getByRole('textbox',{name:'Place name or address'});
+ await place.fill('Synthetic station');
+ await quick.getByRole('button',{name:'Add',exact:true}).click();
+ await quick.getByRole('button',{name:'Change location, Synthetic station',exact:true}).waitFor();
+ await audioOnly.press('Escape');
+ await audioOnly.waitFor({state:'hidden'});
+ assert.equal(await quick.isVisible(),true,'Escape dismisses More tools before Quick Note');
+ await editor.fill('Synthetic Quick Note retained prior to sending.');
  await page.evaluate(()=>dispatchEvent(new Event('tormie-close-shortcut-capture')));
  await quick.waitFor({state:'detached'});
  await page.waitForFunction(()=>window.calls.some(({operation})=>operation==='dismissCapture'));
