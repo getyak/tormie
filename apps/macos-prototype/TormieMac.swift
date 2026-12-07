@@ -103,6 +103,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     })
     var regularFrame: NSRect?
     var lastWindowState = ""
+    private lazy var shortcutDefaults: UserDefaults = {
+        if let namespace = ProcessInfo.processInfo.environment["TORMIE_SESSION_NAMESPACE"],
+           let isolated = UserDefaults(suiteName: "com.cubxxw.tormie.keyboard." + namespace) { return isolated }
+        return .standard
+    }()
+    private lazy var shortcuts = MacShortcuts(defaults: shortcutDefaults)
+    private var shortcutItems: [MacShortcut: NSMenuItem] = [:]
+    private var capturePanel: NSPanel?
+    private var captureHost: NSView?
+    private var returnApp: NSRunningApplication?
+    private var workspaceWasVisible = false
+    private var keyboardWorkspaceReady = false
+
     private var quickNoteActive = false
     private var resolvingCommandW = false
     var isCompact: Bool { window != nil && window.frame.width <= 600 && window.frame.height <= 480 }
@@ -144,6 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if !window.setFrameUsingName("TormieCaptureWindow") { window.center() }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        configureShortcuts()
         startHelper()
     }
 
@@ -241,6 +255,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let help = NSMenu(title: "Help")
         addMacControls(to: appMenu, help: help)
         appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        appMenu.addItem(withTitle: "Keyboard Shortcuts…", action: #selector(openKeyboardShortcuts), keyEquivalent: "").target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Tormie", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appRoot.submenu = appMenu; main.addItem(appRoot)
@@ -248,25 +263,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let edit = NSMenu(title: "Edit")
         for (title, selector, key) in [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] { edit.addItem(withTitle: title, action: Selector(selector), keyEquivalent: key) }
         edit.addItem(.separator())
-        let searchNotes = edit.addItem(withTitle: "Search Notes", action: #selector(openNotesSearch), keyEquivalent: "k")
-        searchNotes.target = self
+        addShortcutItem(.search, to: edit)
+        addShortcutItem(.edit, to: edit)
+        addShortcutItem(.save, to: edit)
         editRoot.submenu = edit; main.addItem(editRoot)
         let viewRoot = NSMenuItem(); viewRoot.title = "View"
         let viewMenu = NSMenu(title: "View")
         viewMenu.autoenablesItems = false
-        let sidebar = viewMenu.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleWorkspaceSidebar), keyEquivalent: "s")
-        sidebar.target = self; sidebar.keyEquivalentModifierMask = [.command, .option]; sidebar.isEnabled = false
+        let sidebar = viewMenu.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleWorkspaceSidebar), keyEquivalent: "")
+        sidebar.target = self; sidebar.isEnabled = false
         workspaceSidebarMenuItem = sidebar
-        let refreshNotes = viewMenu.addItem(withTitle: "Sync Notes", action: #selector(syncNotes), keyEquivalent: "r")
+        shortcutItems[.sidebar] = sidebar
+        let refreshNotes = viewMenu.addItem(withTitle: "Sync Notes", action: #selector(syncNotes), keyEquivalent: "")
         refreshNotes.target = self; refreshNotes.isEnabled = false
         refreshNotesMenuItem = refreshNotes
         viewRoot.submenu = viewMenu; main.addItem(viewRoot)
         let windowRoot = NSMenuItem(); windowRoot.title = "Window"
         let windowMenu = NSMenu(title: "Window")
-        windowMenu.addItem(withTitle: "Quick note", action: #selector(quickNote), keyEquivalent: "N")
-        windowMenu.addItem(withTitle: "Expand workspace", action: #selector(expandWorkspace), keyEquivalent: "1")
-        windowMenu.addItem(withTitle: "Medium window", action: #selector(mediumWindow), keyEquivalent: "2")
-        windowMenu.addItem(withTitle: "Keep on top", action: #selector(toggleOnTop), keyEquivalent: "P")
+        addShortcutItem(.new, to: windowMenu)
+        addShortcutItem(.quick, to: windowMenu)
+        addShortcutItem(.voice, to: windowMenu)
+        windowMenu.addItem(withTitle: "Expand workspace", action: #selector(expandWorkspace), keyEquivalent: "")
+        windowMenu.addItem(withTitle: "Medium window", action: #selector(mediumWindow), keyEquivalent: "")
+        windowMenu.addItem(withTitle: "Keep on top", action: #selector(toggleOnTop), keyEquivalent: "")
         windowMenu.addItem(.separator())
         let closeOrMinimize = windowMenu.addItem(withTitle: "Close or Minimize", action: #selector(handleCommandW(_:)), keyEquivalent: "w")
         closeOrMinimize.target = self
@@ -274,11 +293,145 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windowRoot.submenu = windowMenu; main.addItem(windowRoot)
         let helpRoot=NSMenuItem();helpRoot.title="Help"
+        let keyboard = help.addItem(withTitle: "Keyboard Shortcuts", action: #selector(openKeyboardShortcuts), keyEquivalent: "")
+        keyboard.target = self
         help.addItem(withTitle:"Welcome to Tormie",action:#selector(replayWelcome),keyEquivalent:"")
         help.addItem(withTitle:"Install Command Line Tool…",action:#selector(installTerminalCommand),keyEquivalent:"")
         help.addItem(withTitle:"Prepare for Reinstall…",action:#selector(prepareReinstall),keyEquivalent:"")
         helpRoot.submenu=help;main.addItem(helpRoot)
         NSApp.mainMenu = main; NSApp.windowsMenu = windowMenu
+    }
+
+    private func addShortcutItem(_ action: MacShortcut, to menu: NSMenu) {
+        let item = menu.addItem(withTitle: action.title, action: #selector(runShortcutItem(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = action.rawValue
+        shortcutItems[action] = item
+    }
+
+    private func configureShortcuts() {
+        shortcuts.canHandleLocal = { [weak self] in
+            guard let self, let key = NSApp.keyWindow else { return false }
+            return key === self.window || key === self.capturePanel
+        }
+        shortcuts.onAction = { [weak self] in self?.runShortcut($0) }
+        shortcuts.onChange = { [weak self] in self?.refreshShortcutItems() }
+        shortcuts.onEscape = { [weak self] in
+            guard let self, let panel = self.capturePanel, NSApp.keyWindow === panel else { return false }
+            self.sendKeyboardEvent("tormie-close-shortcut-capture")
+            return true
+        }
+        shortcuts.onChord = { [weak self] chord in
+            self?.sendKeyboardEvent("tormie-shortcut-chord", detail: ["code": Int(chord.code),
+                "modifiers": Int(chord.modifiers), "key": chord.key, "keys": chord.symbols])
+        }
+        shortcuts.start()
+        refreshShortcutItems()
+    }
+
+    private func refreshShortcutItems() {
+        for (action, item) in shortcutItems {
+            let binding = shortcuts.binding(action)
+            item.title = action.global && binding.enabled
+                ? action.title + "    " + binding.chord.symbols.joined() : action.title
+            item.keyEquivalent = !action.global && binding.enabled ? binding.chord.menuKey : ""
+            item.keyEquivalentModifierMask = binding.chord.menuModifiers
+        }
+    }
+
+    private func sendKeyboardEvent(_ name: String, detail: [String: Any] = [:], completion: ((Bool) -> Void)? = nil) {
+        guard let webView, webView.url != nil,
+              let data = try? JSONSerialization.data(withJSONObject: detail),
+              let json = String(data: data, encoding: .utf8) else { completion?(false); return }
+        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('\(name)', {detail:\(json),cancelable:true}))") { result, _ in
+            completion?(result as? Bool == false)
+        }
+    }
+
+    @objc private func runShortcutItem(_ item: NSMenuItem) {
+        guard let name = item.representedObject as? String, let action = MacShortcut(rawValue: name),
+              !shortcuts.editing else { return }
+        runShortcut(action)
+    }
+
+    @objc private func openKeyboardShortcuts() {
+        guard capturePanel == nil, webView?.url != nil else { return }
+        window.makeKeyAndOrderFront(nil)
+        sendKeyboardEvent("tormie-open-keyboard-shortcuts")
+    }
+
+    private func runShortcut(_ action: MacShortcut) {
+        if action.global {
+            guard keyboardWorkspaceReady, recordWindowOwner.isReady else {
+                NSApp.activate(ignoringOtherApps: true)
+                window.makeKeyAndOrderFront(nil)
+                return
+            }
+            showShortcutCapture(action)
+            return
+        }
+        if action == .sidebar { toggleWorkspaceSidebar(); return }
+        sendKeyboardEvent("tormie-run-shortcut", detail: ["action": action.rawValue])
+    }
+
+    private func showShortcutCapture(_ action: MacShortcut) {
+        if let capturePanel {
+            NSApp.activate(ignoringOtherApps: true)
+            capturePanel.makeKeyAndOrderFront(nil)
+            return
+        }
+        guard let host = webView.superview else { return }
+        let front = NSWorkspace.shared.frontmostApplication
+        returnApp = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
+        workspaceWasVisible = window.isVisible && !window.isMiniaturized
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 490, height: action == .voice ? 440 : 360),
+                            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        panel.title = action == .voice ? "Voice Note" : "Quick Note"
+        panel.minSize = NSSize(width: 400, height: 315)
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        panel.delegate = self
+        capturePanel = panel; captureHost = host
+        webView.isHidden = true
+        webView.removeFromSuperview()
+        panel.contentView?.addSubview(webView)
+        webView.frame = panel.contentView?.bounds ?? .zero
+        window.orderOut(nil)
+        panel.center()
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        sendKeyboardEvent("tormie-open-shortcut-capture", detail: ["action": action.rawValue]) { [weak self, weak panel] accepted in
+            guard let self, let panel, self.capturePanel === panel else { return }
+            if !accepted { self.dismissShortcutCapture(); return }
+            self.webView.isHidden = false
+            panel.makeFirstResponder(self.webView)
+        }
+    }
+
+    private func dismissShortcutCapture() {
+        guard let panel = capturePanel, let host = captureHost else { return }
+        let front = returnApp
+        capturePanel = nil; captureHost = nil; returnApp = nil
+        webView.removeFromSuperview()
+        webView.frame = host.bounds
+        host.addSubview(webView, positioned: .below, relativeTo: workspaceDragRegion)
+        webView.isHidden = false
+        panel.orderOut(nil)
+        panel.delegate = nil
+        if let front, !front.isTerminated {
+            if workspaceWasVisible { window.orderBack(nil) }
+            if NSApp.isActive { front.activate(options: []) }
+        } else {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(webView)
+        }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === capturePanel else { return true }
+        sendKeyboardEvent("tormie-close-shortcut-capture")
+        return false
     }
 
     @objc private func handleCommandW(_ sender: Any?) {
@@ -399,10 +552,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
     }
     func windowDidResize(_ notification: Notification) { reportWindow() }
-    func windowDidBecomeKey(_ notification: Notification) { refreshWorkspaceToolbar() }
+    func windowDidBecomeKey(_ notification: Notification) {
+        refreshWorkspaceToolbar()
+        if let sender = notification.object as? NSWindow, sender === window {
+            sendKeyboardEvent("tormie-keyboard-workspace-visible")
+        }
+    }
     func windowDidResignKey(_ notification: Notification) { workspaceSidebarMenuItem?.isEnabled = false; refreshNotesMenuItem?.isEnabled = false }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        if webView === self.webView { setWorkspaceToolbar(enabled: false) }
+        if webView === self.webView { keyboardWorkspaceReady = false; setWorkspaceToolbar(enabled: false) }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if webView === self.webView {
@@ -537,6 +695,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             guard sender === webView, let key = body["workspaceKey"] as? String, !key.isEmpty,
                   let generation = body["generation"] as? Int, generation >= 0 else { return }
             if workspaceKey != key || workspaceGeneration != generation {
+                dismissShortcutCapture()
+                keyboardWorkspaceReady = false
+                shortcuts.editing = false
                 setWorkspaceToolbar(enabled: false)
                 if recordWindowOwner.isReady { pendingRecordLinks.invalidate() }
                 workspaceServices.invalidate(workspace: workspaceKey); nativeEpoch += 1
@@ -562,6 +723,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let respond: ([String: Any]) -> Void = { values in
             guard isCurrent() else { return }
             self.reply(id, values: values, to: sender)
+        }
+        if kind == "keyboardShortcuts" {
+            guard sender === webView else { respond(["ok": false]); return }
+            var error: String?
+            switch body["operation"] as? String {
+            case "ready":
+                keyboardWorkspaceReady = owner.isReady
+            case "presented":
+                if keyboardWorkspaceReady && NSApp.isActive && window.isVisible && window.isKeyWindow {
+                    shortcutDefaults.set(true, forKey: "KeyboardShortcutWelcomeSeen.v1")
+                }
+            case "record":
+                shortcuts.editing = body["active"] as? Bool == true && NSApp.isActive
+            case "capture":
+                if NSApp.isActive, let value = body["action"] as? String, let action = MacShortcut(rawValue: value), action.global {
+                    runShortcut(action)
+                }
+            case "microphoneSettings":
+                if NSApp.isActive, capturePanel != nil,
+                   let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                    NSWorkspace.shared.open(settings)
+                }
+            case "dismissCapture":
+                dismissShortcutCapture()
+            case "reset":
+                if NSApp.isActive { shortcuts.reset() }
+            case "update":
+                if NSApp.isActive, let raw = body["action"] as? String, let action = MacShortcut(rawValue: raw),
+                   let code = body["code"] as? Int, (0...127).contains(code),
+                   let rawModifiers = body["modifiers"] as? Int, let modifiers = UInt32(exactly: rawModifiers),
+                   let key = body["key"] as? String, let enabled = body["enabled"] as? Bool {
+                    error = shortcuts.update(action, to: .init(chord: .init(code, modifiers, key), enabled: enabled))
+                } else { error = "Open Tormie to change this shortcut." }
+            default: break
+            }
+            var result: [String: Any] = ["shortcuts": shortcuts.state(),
+                "canPresent": keyboardWorkspaceReady && NSApp.isActive && window.isVisible && window.isKeyWindow &&
+                    !shortcutDefaults.bool(forKey: "KeyboardShortcutWelcomeSeen.v1")]
+            if let error { result["error"] = error }
+            respond(result)
+            return
         }
         if kind == "workspaceToolbar" {
             guard sender === webView, let enabled = body["enabled"] as? Bool, !enabled || owner.isReady else {
@@ -770,7 +972,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         return .terminateNow
         #endif
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { capturePanel == nil }
     func applicationWillTerminate(_ notification: Notification) { if let notesScrollMonitor { NSEvent.removeMonitor(notesScrollMonitor) }; authentication?.cancel(); activeShareSave?.cancel(nil); activeShare?.cancel(); activePicker?.cancel(nil); recordWindows.closeAll(); helper?.terminate() }
 }
 
