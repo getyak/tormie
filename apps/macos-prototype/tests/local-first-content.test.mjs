@@ -107,7 +107,7 @@ test('Mac notes, exact original photos, saved Chat and queued attachment edits s
   assert.equal((await getMedia(asset.id,imageNote.id,1,480)).status,200);
   assert.deepEqual(Buffer.from(await (await getMedia(asset.id,imageNote.id,1)).arrayBuffer()),original);
   const mediaDir=join(data,'accounts',digest(origin+'\n'+user.id),'owned-media-cache');
-  await until(()=>{try{return readdirSync(mediaDir).filter(name=>!name.endsWith('.new')).length;}catch{return 0;}},count=>count>=2);
+  await until(()=>{try{return readdirSync(mediaDir).some(name=>name.endsWith('-original'));}catch{return false;}},Boolean);
 
   notesGate=Promise.withResolvers();
   browser=await webkit.launch();

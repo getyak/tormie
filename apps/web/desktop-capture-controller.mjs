@@ -498,7 +498,12 @@ export function createDesktopCapture({root,draftRoot=root,outboxRoot=root,host,c
   }catch(error){if(current()){announce(queued?'Note saved on this device. Draft cleanup was not confirmed.':error.message||'Save was not confirmed. Your original is kept.');onError(error);}}
   finally{if(current()){saving=false;updateSaveState();}}
  }
- function setAgents(agents){if(!current())return;recipients=agents;preferences.setAgents(agents);updateLabel();}
+ function setAgents(agents){
+  if(!current())return;
+  recipients=[...new Map(agents.map(agent=>[agent.id,agent])).values()];
+  preferences.setAgents(recipients);
+  updateLabel();
+ }
  const initialization=(async()=>{
   await preferences.ready;
   let saved=await store.read(key);
