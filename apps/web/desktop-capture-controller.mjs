@@ -444,7 +444,7 @@ export function createDesktopCapture({root,draftRoot=root,outboxRoot=root,host,c
    announce(localLabel?'Saved to your account. '+localLabel:confirmed?'Saved to your account.':'Saved on this device.',{confirmed:confirmed&&!localLabel});
    if(localReceipt)queueMicrotask(()=>{if(current())onSaved(localReceipt.record,{scope:'device',capture:true,organization:localReceipt.organization});});
    else void checkpoint.then(()=>{if(current())void delivery.flush().catch(error=>announce(error.message));},()=>{});
-   if(onDurableSave){await checkpoint;if(current()&&consumed)queueMicrotask(onDurableSave);}
+   if(onDurableSave){await checkpoint;if(current()&&consumed)queueMicrotask(()=>onDurableSave({queued}));}
   }catch(error){if(current()){announce(queued?'Note saved on this device. Draft cleanup was not confirmed.':error.message||'Save was not confirmed. Your original is kept.');onError(error);}}
   finally{if(current()){saving=false;updateSaveState();}}
  }

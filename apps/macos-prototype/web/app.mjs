@@ -1486,6 +1486,7 @@ const nativeRequests = new Map();
 const macKeyboard=native&&window.webkit?.messageHandlers?.tormie?mountMacKeyboard({
  request:nativeRequest,getDesktop:()=>commonDesktop,
  getHost:()=>hasAccountDesktop()?accountWorkspace().desktopHost():null,
+ flushCaptures:()=>accountWorkspace().flush(),
  searchFallback:()=>openLocalNotesSearch(document.activeElement||document.body),onError:toast
 }):null;
 function nativeRequest(kind, extra = {}) {
