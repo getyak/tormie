@@ -3,7 +3,7 @@ import {noteLocation} from './note-location.mjs';
 import {imagePreviewURL,supportsImagePreview} from './api.mjs';
 import {derivedRecordBody} from './record-text-layer.mjs';
 import {DesktopFeed,desktopScopeKey,isUnfilteredDesktopScope} from './desktop-feed.mjs';
-import {desktopCard,desktopMarkdown,desktopInsightButton,desktopShareButton,desktopTimestamp} from './desktop-view.mjs';
+import {desktopCard,desktopMarkdown,desktopInsightButton,desktopShareButton,desktopTimestamp,standaloneNoteURL,desktopNoteLink} from './desktop-view.mjs';
 import {createCardMenu} from './desktop-card-menu.mjs';
 import {createInlineCardEditor} from './desktop-inline-editor.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
@@ -672,7 +672,8 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   const pendingMedia=note.pendingAttachments?`<p>${note.pendingAttachments} ${note.pendingAttachments===1?'attachment':'attachments'} saved on this device</p>`:'';
   const media=editing?'':`<div class="record-media">${readingMediaMarkup(note)}</div>`;
   const photoFirst=mac&&!editing&&note.assets?.some(asset=>String(asset.mime_type||'').startsWith('image/'));
-  const writing=editing?'':`${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
+  const link=mac&&!editing&&!derivedRecordBody(note)&&standaloneNoteURL(note.text||'');
+  const writing=editing?'':`${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${link?desktopNoteLink(link):desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
   const content=editing?inline.markup(note.id)+`<div class="record-media desktop-edit-originals" aria-label="Saved attachments">${mediaMarkup(note,true)}</div>`:
    `<div class="record-body note-markdown">${photoFirst?media+'<div class="mac-note-copy">'+writing+'</div>':writing+media}</div>
     ${hasDraft?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">Resume edit</button>':''}${libraryMarkup(note)}${workMarkup(note)}`;

@@ -97,6 +97,10 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
         await page.locator('.feed-heading').getByRole('searchbox',{name:'Search Notes',exact:true}).waitFor();
       }
       await noteWriter(web).waitFor({state:'visible'});
+      const quietEntry=mac.getByRole('button',{name:'Write a note',exact:true});
+      await quietEntry.waitFor();
+      await noteWriter(mac).waitFor({state:'hidden'});
+      await quietEntry.click();
       await noteWriter(mac).waitFor({state:'visible'});
       for(const page of [web,mac]){
         assert.equal(await page.locator('.capture-tools').isVisible(),true);
@@ -104,8 +108,6 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       }
       await closeMacWriter();
       await noteWriter(mac).waitFor({state:'hidden'});
-      await openMacWriter();
-      await noteWriter(mac).waitFor({state:'visible'});
     }
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
   });
