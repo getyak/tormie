@@ -97,6 +97,10 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
         await page.locator('.feed-heading').getByRole('searchbox',{name:'Search Notes',exact:true}).waitFor();
       }
       await noteWriter(web).waitFor({state:'visible'});
+      const quietEntry=mac.getByRole('button',{name:'Write a note',exact:true});
+      await quietEntry.waitFor();
+      await noteWriter(mac).waitFor({state:'hidden'});
+      await quietEntry.click();
       await noteWriter(mac).waitFor({state:'visible'});
       for(const page of [web,mac]){
         assert.equal(await page.locator('.capture-tools').isVisible(),true);
@@ -104,8 +108,6 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       }
       await closeMacWriter();
       await noteWriter(mac).waitFor({state:'hidden'});
-      await openMacWriter();
-      await noteWriter(mac).waitFor({state:'visible'});
     }
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
   });
@@ -300,7 +302,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   });
   await step('Mac keeps cached originals readable offline and retains the explicit local workspace entrance',async()=>{
     await close(mac);const reject=route=>route.fulfill({status:503,json:{error:{message:'Synthetic service interruption'}}});await mac.route('**/api/shared/records?*',reject);await mac.reload();await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await mac.locator('[data-record="'+note.id+'"] .record-body').waitFor();assert.match(await mac.locator('[data-record="'+note.id+'"] .record-body').innerText(),/Mac v2/);await mac.unroute('**/api/shared/records?*',reject);await mac.evaluate(()=>window.dispatchEvent(new Event('online')));await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor({state:'hidden'});
-    const menu=mac.locator('.desktop-more');if(await menu.getAttribute('open')===null)await menu.locator('summary').click();await menu.locator('[data-desktop-route="local"]').click();await mac.getByRole('button',{name:'Account workspace',exact:true}).waitFor();assert.equal(await mac.locator('[data-desktop-application]').count(),0);assert.equal(await mac.locator('#app.common-desktop-root').count(),0);await mac.getByRole('button',{name:'Account workspace',exact:true}).click();await mac.locator('[data-desktop-application]').waitFor();
+    const menu=mac.locator('.desktop-more');if(await menu.getAttribute('open')===null)await menu.locator('summary').click();await menu.locator('[data-desktop-route="local"]').click();await mac.getByRole('heading',{name:'Agents',exact:true}).waitFor();assert.equal(await mac.locator('#app.common-desktop-root').count(),1);await mac.locator('#sidebar-nav-records').click();
   });
   await step('Account Notes filter in place on both hosts and the local Mac search still opens originals',async()=>{
     for(const page of [web,mac]){
@@ -334,9 +336,9 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     const menu=mac.locator('.desktop-more');
     if(await menu.getAttribute('open')===null)await menu.locator('summary').click();
     await menu.getByRole('menuitem',{name:'Local notes',exact:true}).click();
-    await mac.getByRole('button',{name:'Account workspace',exact:true}).waitFor();
+    await mac.getByRole('heading',{name:'Local notes',exact:true}).waitFor();
     await find();
-    await mac.getByRole('button',{name:'Account workspace',exact:true}).click();
+    await mac.locator('#sidebar-nav-records').click();
     await mac.locator('[data-desktop-application]').waitFor();
   });
   await step('the signed-in Mac opens an owned local Agent conversation directly and keeps details reachable',async()=>{
@@ -354,7 +356,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     try {
       await shortcut.click();
       await mac.getByRole('textbox',{name:'Reply to Synthetic local Pi',exact:true}).waitFor();
-      assert.equal(await mac.locator('[data-desktop-application] [data-desktop-local-chat]:visible').count(),1);
+      assert.equal(await mac.locator('[data-desktop-application] [data-desktop-local-pane]:visible').count(),1);
       const profile=mac.locator('.profile-header');
       assert.equal(await profile.count(),0);
       assert.equal(requests.filter(path=>path===`/api/agents/${agentId}/chat`).length,1);

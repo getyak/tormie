@@ -226,6 +226,7 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
    return {number:node.textContent,record_id,version,coordinate,source_hash};
   }));
   await searchNotes();await cards.nth(19).waitFor();
+  if(mac)await page.locator('[data-note-cache]').waitFor({state:'hidden'});
   assert.equal(await cards.count(),20);
   await open();
   await pane.getByRole('textbox',{name:'Message',exact:true}).fill('Explain these architecture decisions.');
@@ -245,6 +246,7 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
   await page.locator(`[data-record="${filler[0].id}"] [data-record-tag]`).click();
   await page.waitForFunction(tag=>document.querySelector('[data-note-filter-status]').textContent.includes(tag),tag);
   await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,filler[0].id);
+  if(mac)await page.locator('[data-note-cache]').waitFor({state:'hidden'});
   assert.equal(await cards.count(),20);
   await feed.evaluate(node=>{node.scrollTop=node.scrollHeight;});
   await cards.nth(25).waitFor({state:'attached'});

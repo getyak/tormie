@@ -1,5 +1,6 @@
 import {once} from 'node:events';
 import {PREVIEW_TTL,MAX_PREVIEW_BYTES,readPreviewCache,storePreviewCache} from './asset-preview-cache.mjs';
+import { collectOwnedMedia, ownedAsset, readOwnedMedia, sendOwnedMedia } from './owned-media-cache.mjs';
 const fail=(message,status=502)=>Object.assign(new Error(message),{status});
 /** How long one exact version confirmation may answer for the previews it shows. */
 const VERIFY_TTL=10_000;
@@ -21,10 +22,23 @@ export async function proxyAccountAsset({req,res,account,store,epoch,workspaceKe
  const ensureCurrent=()=>{if(!current()||controller.signal.aborted)throw fail('The workspace changed before this original opened.',409);};
  const validSession=()=>Date.parse(session.expiresAt)>Date.now();
  const containsAsset=record=>record?.assets?.some(asset=>asset.id===assetID);
- if(!recordID&&!store.data.records.some(containsAsset))throw fail('This original was not found in this workspace.',404);
+ let asset=ownedAsset(store,assetID,recordID,recordVersion);
+ if(!recordID&&!asset&&!store.data.records.some(containsAsset))throw fail('This original was not found in this workspace.',404);
  if(req.headers.range!==undefined&&!/^bytes=(?:\d+-\d*|-\d+)$/.test(req.headers.range))throw fail('Choose one valid audio byte range.',416);
- const controller=new AbortController(),abort=()=>controller.abort();req.once('aborted',abort);res.once('close',abort);let upstream;
+ const controller=new AbortController(),abort=()=>controller.abort();req.once('aborted',abort);res.once('close',abort);let upstream, collector, complete=false;
+ const canReadLocal=()=>current()&&!controller.signal.aborted&&Date.parse(session?.expiresAt)>Date.now();
  try{
+  if(canReadLocal()&&asset){
+   const local=await readOwnedMedia(store,asset,previewSize,canReadLocal);
+   if(local){
+    if(!asset.deviceDraft&&typeof account.verifySession==='function'){
+     try { await account.verifySession(epoch,Date.now()-Date.parse(session.verifiedAt)>=VERIFY_TTL); }
+     catch(error){if(!canReadLocal()||error.authenticationLost||error.status>=400&&error.status<500)throw error;}
+    }
+    if(canReadLocal()&&ownedAsset(store,assetID,recordID,recordVersion)){sendOwnedMedia(req,res,local);return;}
+   }
+  }
+  if(asset?.deviceDraft)throw fail('The staged original is not available on this Mac.',404);
   if(recordID){
    // An exact version's assets never change, so a confirmation the service just gave is
    // reused for a few seconds instead of repeating the same round trip for every preview.
@@ -34,6 +48,7 @@ export async function proxyAccountAsset({req,res,account,store,epoch,workspaceKe
     const {record}=await account.signedInRequest(path,{signal:controller.signal},epoch);
     if(!current()||controller.signal.aborted)throw fail('The workspace changed before this original opened.',409);
     if(record?.id!==recordID||record.user_id!==session.user.id||recordVersion!==null&&record.version!==recordVersion||!containsAsset(record))throw fail('This original was not found in this note.',404);
+    asset=record.assets.find(asset=>asset.id===assetID);
     if(key)rememberVerification(key,record);
    }
   }
@@ -83,12 +98,14 @@ export async function proxyAccountAsset({req,res,account,store,epoch,workspaceKe
   if(status===206)forward['Content-Range']=range;if(/^"[a-f\d]{64}"$/i.test(headers.etag||''))forward.ETag=headers.etag;
   res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'");res.writeHead(status,forward);
   if(req.method==='HEAD'){upstream.destroy();res.end();return;}
+  if(previewSize===null)collector=collectOwnedMedia(store,{asset,size:previewSize,status,length:size,type:result.type,etag:headers.etag},current);
   const collect=cacheable&&status===200&&size<=MAX_PREVIEW_BYTES?[]:null;
-  let sent=0;for await(const chunk of upstream){if(!current()||controller.signal.aborted)throw fail('The workspace changed while this original was playing.',409);sent+=chunk.length;if(sent>size)throw fail('The original response exceeded its confirmed byte length.');if(collect)collect.push(chunk);if(!res.write(chunk))await once(res,'drain',{signal:controller.signal});}
+  let sent=0;for await(const chunk of upstream){if(!current()||controller.signal.aborted)throw fail('The workspace changed while this original was playing.',409);sent+=chunk.length;if(sent>size)throw fail('The original response exceeded its confirmed byte length.');if(collect)collect.push(chunk);collector?.push(chunk);if(!res.write(chunk))await once(res,'drain',{signal:controller.signal});}
   if(sent!==size)throw fail('The original response ended before its confirmed byte length.');
   // Store the confirmed bytes before the page learns the preview is complete, so an
   // immediate second read (a scroll, a reload) is already answered from this Mac.
   if(collect&&safe)await storePreviewCache(store,assetID,previewSize,{bytes:Buffer.concat(collect),type:result.type,etag:/^"[a-f\d]{64}"$/i.test(headers.etag||'')?headers.etag:null});
+  complete=true;
   res.end();
- }catch(error){if(res.headersSent){res.destroy();return;}throw error;}finally{upstream?.destroy();controller.abort();req.off('aborted',abort);res.off('close',abort);}
+ }catch(error){if(res.headersSent){res.destroy();return;}throw error;}finally{upstream?.destroy();controller.abort();req.off('aborted',abort);res.off('close',abort);void collector?.finish(complete).catch(()=>{});}
 }

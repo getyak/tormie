@@ -5,11 +5,12 @@ import {chromium} from 'playwright';
 export async function fixture(t, engine = chromium, options = {}) {
   const browser=await engine.launch({headless:true});t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1200,height:820}}),errors=[],mutations=[];
-  const accountDesktop=options.desktop||options.localNotes;
+  const advertisedDesktop=options.desktop||options.localNotes;
+  const accountDesktop=advertisedDesktop||options.signedIn&&options.native;
   page.setDefaultNavigationTimeout(30000);
   page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(options.timeout||6000);
   const account=options.signedIn?{status:'signed_in',workspaceKey:'synthetic:work',generation:1,userId:'11111111-1111-4111-8111-111111111111',origin:'https://synthetic.example.invalid',email:'qa@example.invalid',syncStatus:'synced'}:{status:'demo',workspaceKey:'synthetic:work',generation:1};
-  if(accountDesktop||options.capabilities)account.capabilities={...(accountDesktop?{desktop_application:true}:{}),...options.capabilities};
+  if(advertisedDesktop||options.capabilities)account.capabilities={...(advertisedDesktop?{desktop_application:true}:{}),...options.capabilities};
   Object.assign(account,options.account);
   const drafts=new Map(),writes=[];
   const old='Synthetic original before the edit.';

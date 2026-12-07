@@ -958,7 +958,10 @@ export function createConversationWorkspace(options) {
       if(contextButton)contextButton.disabled=false;
     }
     if(managed && !card && !conversation && !value.topic){
-      conversation=(await call(focused||sharedMain?'/conversation':'/agents/'+encodeURIComponent(agentID)+'/conversation',{},token)).conversation;
+      const path=focused||sharedMain?'/conversation':'/agents/'+encodeURIComponent(agentID)+'/conversation';
+      const cached=openMacMain?await options.readLocalChat?.(path).catch(()=>null):null;
+      assertLive(token);
+      conversation=(cached||await call(path,{},token)).conversation;
       target.conversationID=conversation.id;
       target.kind=conversation.is_primary?'daily':conversation.kind;
       if(!openMacMain)await loadInitialContext(conversation.id);

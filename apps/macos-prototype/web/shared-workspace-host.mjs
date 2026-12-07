@@ -5,7 +5,7 @@ import { createCaptionTransport } from './live-caption-host.mjs';
 import { acknowledgeFirstRecord } from './account-onboarding.mjs';
 import { createLiveCaptionBridge } from './capture-media.mjs';
 import { WorkspaceDrafts } from './workspace-drafts.mjs';
-import { createMacRequest, createMacDraftAdapter, createMacDeviceRequest, createMacNoteReader } from './host-adapters.mjs';
+import { createMacRequest, createMacDraftAdapter, createMacDeviceRequest, createMacNoteReader, createMacLocalNoteReader, createMacOriginalReader, createMacLibraryReader, createMacNoteEditor, createMacChatReader } from './host-adapters.mjs';
 import { createDesktopWorkspace } from './desktop-workspace.mjs';
 import { createMacSharing } from './sharing.mjs';
 import { createInlineNoteMedia } from '/inline-note-media.mjs';
@@ -14,6 +14,10 @@ const stamp=value=>value?JSON.stringify([value.origin,value.userId,value.generat
 export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDirectory,getCardMount,onCapture,onLocalWork,onSaved=()=>{},onQueued=()=>{},onMediaChange=()=>{},onSignOut,onMoreSettings,onBrowseTags,onDeviceState=()=>{},onDeviceReview=()=>{},onError=()=>{}}) {
   const getIdentity=()=>{const account=getState()?.account;return account?.status==='signed_in'&&account.userId?{origin:account.origin,userId:account.userId,generation:account.generation,workspaceKey:account.workspaceKey}:null;};
   const request=createMacRequest({getIdentity});
+  const readLocalNotes=createMacLocalNoteReader({getIdentity});
+  const readLocalOriginal=createMacOriginalReader({getIdentity});
+  const saveLocalEdit=createMacNoteEditor({getIdentity});
+  const readLocalChat=createMacChatReader({getIdentity});
   const draftAdapter=createMacDraftAdapter({getIdentity});
   const drafts=new WorkspaceDrafts({getIdentity,adapter:draftAdapter});
   const saved=(receipt,item)=>{onSaved(receipt,item);void acknowledgeFirstRecord({request,drafts,getIdentity},receipt,item).catch(onError);void backgroundDelivery.flush().catch(onError);};
@@ -25,10 +29,17 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
     for(let index=0;index<decoded.length;index++)bytes[index]=decoded.charCodeAt(index);
     return new File([bytes],filename,{type:mime});
   });
-  const editMedia = {getIdentity,drafts,request,readPastedImage,canSave:()=>getState()?.account?.capabilities?.note_attachment_edits===true,
+  const editMedia = {getIdentity,drafts,request,readPastedImage,saveLocalEdit,canSave:()=>getState()?.account?.capabilities?.note_attachment_edits===true,
     canRemoveImages:()=>getState()?.account?.capabilities?.note_image_removal===true};
   const inlineMedia=createInlineNoteMedia({getIdentity,drafts,request,readPastedImage,delivery:backgroundDelivery,onChange:onMediaChange,onQueued,onError});
-  queueMicrotask(()=>{if(getIdentity())void backgroundDelivery.flush().catch(onError);});
+  let deliveryRefresh=null,nextDeliveryRefresh=0;
+  function refreshDelivery(){
+    if(deliveryRefresh||Date.now()<nextDeliveryRefresh)return deliveryRefresh||Promise.resolve();
+    nextDeliveryRefresh=Date.now()+4000;
+    deliveryRefresh=backgroundDelivery.flush().finally(()=>{deliveryRefresh=null;});
+    return deliveryRefresh;
+  }
+  queueMicrotask(()=>{if(getIdentity())void refreshDelivery().catch(onError);});
   const sharing=createMacSharing({loadStats:options=>request("/records/share-stats",options),getIdentity:()=>getIdentity()||{origin:location.origin,accountId:getState()?.workspaceKey||'demo',generation:getState()?.account?.generation},nativeRequest});
   const external=async url=>{if(nativeRequest){const result=await nativeRequest('openExternal',{url});if(result?.error)throw new Error(result.error);}else window.open(url,'_blank','noopener,noreferrer');};
   const linkProvider=async(provider,{identity=getIdentity(),isCurrent=()=>true}={})=>{
@@ -64,7 +75,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
     }
     return '/api/account/assets/' + encodeURIComponent(asset.id) + '?' + query;
   };
-  const desktop=createDesktopWorkspace({hostNavigation:true,hasConversationDirectory,getCardMount,request,assetURL,getIdentity,drafts,sharing,deviceSettings,readPastedImage,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError,linkProvider,source:'macos',openExternal:external,
+  const desktop=createDesktopWorkspace({hostNavigation:true,hasConversationDirectory,getCardMount,request,assetURL,readLocalOriginal,saveLocalEdit,readLocalChat,getIdentity,drafts,sharing,deviceSettings,readPastedImage,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError,linkProvider,source:'macos',openExternal:external,
     getLocation:nativeRequest?async()=>{const result=await checkedNative('location',{});if(!Number.isFinite(result?.latitude)||!Number.isFinite(result?.longitude))throw new Error('Location could not be read. Your draft is kept.');return result;}:undefined,
     scheduleReminder:nativeRequest?payload=>checkedNative('scheduleReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id,recordID:payload.source.record_id,version:payload.source.version,at:payload.at,sound:payload.sound===true,requestPermission:payload.requestPermission===true}):undefined,
     cancelReminder:nativeRequest?payload=>checkedNative('cancelReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id}):undefined,
@@ -81,7 +92,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
   const editAction=(key,operation)=>{const identity=stamp(getIdentity());const pending=(editQueues.get(key)||Promise.resolve()).catch(()=>{}).then(()=>{if(!identity||identity!==stamp(getIdentity()))throw new Error('The account changed. Reopen this edit.');return operation();});editQueues.set(key,pending);return pending;};
   const cardEdits={read:key=>editAction(key,()=>drafts.read(key)),save:(key,value)=>editAction(key,()=>drafts.save(key,value)),remove:(key,options)=>editAction(key,()=>draftAdapter.remove(drafts.context(key).key,options))};
   return {
-    desktopHost(){return {source:'macos',prefetchNotes:true,getIdentity,request,readPastedImage,editMedia,readNotes:createMacNoteReader({getIdentity,request}),drafts,user:{email:getState()?.account?.email},capabilities:()=>getState()?.account?.capabilities||{},captureDraftKeys:['mac-inline-record'],receivingRules:true,captureSubmit:onCapture,
+    desktopHost(){return {source:'macos',prefetchNotes:true,getIdentity,request,readPastedImage,editMedia,readNotes:createMacNoteReader({getIdentity,request,readLocal:readLocalNotes}),readLocalNotes,readLocalOriginal,saveLocalEdit,readLocalChat,pendingEdit:id=>getState()?.pendingNoteEdits?.[id],readLocalLibrary:createMacLibraryReader({getIdentity}),drafts,user:{email:getState()?.account?.email},capabilities:()=>getState()?.account?.capabilities||{},captureDraftKeys:['mac-inline-record'],receivingRules:true,captureSubmit:onCapture,
       syncNotes:()=>createMacDeviceRequest({getIdentity})('account/sync',{method:'POST',body:{wait:true},signal:AbortSignal.timeout(20_000)}),
       localAgentShortcuts:()=>{
         const state=getState();
@@ -95,13 +106,14 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
       initialPins:Object.fromEntries((getState()?.records||[]).filter(record=>record.pinned).map(record=>[record.id,true])),
       shareNote:sharing.shareNote,shareMessages:sharing.shareMessages,copyText:text=>navigator.clipboard.writeText(text),exportFile:sharing.exportFile,openExternal:external,linkProvider,deviceSettings,
       onSaved:()=>onSaved(),
+      onResume:refreshDelivery,
       assetURL,
       recordURL:record=>{const origin=getIdentity()?.origin,url=new URL('/',origin);url.searchParams.set('record',record.id);url.searchParams.set('version',String(record.version));return url.href;},
       liveCaptions:()=>availableCaptions(),platformActions:nativeRequest?{
         openRecordWindow:(record,floating)=>checkedNative('openRecordWindow',{recordID:record.id,version:record.version,floating}),
         scheduleReminder:payload=>checkedNative('scheduleReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id,recordID:payload.source.record_id,version:payload.source.version,at:payload.at,sound:payload.sound===true,requestPermission:payload.requestPermission===true}),
         cancelReminder:payload=>checkedNative('cancelReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id}),
-        getLocation:async()=>{const result=await checkedNative('location',{});if(!Number.isFinite(result?.latitude)||!Number.isFinite(result?.longitude))throw Error('Location could not be read.');return result;},
+        getLocation:async payload=>{const result=await checkedNative('location',payload);if(!Number.isFinite(result?.latitude)||!Number.isFinite(result?.longitude))throw Error('Location could not be read.');return result;},
       }:undefined};},
     cardEdits,voiceDrafts:drafts,voiceRequest:request,inlineMedia,editMedia,
     open:(kind,detail)=>desktop.open(kind,detail),

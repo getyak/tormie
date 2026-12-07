@@ -76,12 +76,10 @@ for(const engine of [chromium,webkit]) {
 
 test('Mac Notes opens with an unfocused writer and individually framed cards',async t=>{
   const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false});
-  await page.locator('[data-capture-ready]').waitFor();
+  await page.locator('[data-capture-ready]').waitFor({state:'attached'});
   const editor=page.getByRole('textbox',{name:'New record',exact:true});
-  await editor.waitFor();
-  assert.equal(await editor.evaluate(node=>node===document.activeElement),false);
-  const capture=page.getByRole('region',{name:'Capture a note'});
-  assert.equal(await capture.getByRole('button',{name:'Save',exact:true}).isEnabled(),false);
+  assert.equal(await editor.isVisible(),false);
+  assert.equal(await page.locator('[data-capture-save]').isEnabled(),false);
   const cards=page.getByRole('region',{name:'Saved notes'}).locator('.records-list > .record');
   await cards.nth(1).waitFor();
   for(const colorScheme of ['light','dark']){
@@ -96,45 +94,75 @@ test('Mac Notes opens with an unfocused writer and individually framed cards',as
     assert.ok(surfaces.every(card=>card.closedBorder&&card.radius>=12&&card.paper!==card.canvas),colorScheme);
     assert.ok(surfaces[1].top-surfaces[0].bottom>=10,colorScheme);
   }
-  const composer=await capture.boundingBox(),firstCard=await cards.first().boundingBox();
+  const composer=await page.getByRole('button',{name:'Write a note',exact:true}).boundingBox(),firstCard=await cards.first().boundingBox();
   assert.ok(composer.y+composer.height<=firstCard.y);
   assert.deepEqual(errors,[]);
 });
 
-test('native account capture keeps infrequent tools reachable in a compact window',async t=>{
+test('native account capture keeps the full toolbar reachable in a compact window',async t=>{
   const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false});
   await page.setViewportSize({width:380,height:280});
   const capture=page.getByRole('region',{name:'Capture a note'});
   const editor=capture.getByRole('textbox',{name:'New record',exact:true});
-  await editor.waitFor();
+  await page.getByRole('button',{name:'Write a note',exact:true}).waitFor();
   await page.keyboard.press('Meta+n');
+  await editor.waitFor();
   assert.equal(await editor.evaluate(node=>node===document.activeElement),true);
-  const more=capture.locator('summary[aria-label="More note tools"]');
   await editor.fill('A synthetic draft that stays in place.');
-  assert.equal(await capture.getByRole('button',{name:'Add files',exact:true}).isVisible(),true);
-  assert.equal(await capture.getByRole('button',{name:'Record voice',exact:true}).isVisible(),true);
-  assert.equal(await capture.getByRole('button',{name:'Photo',exact:true}).isVisible(),false);
-  await more.focus();
-  await page.keyboard.press('Enter');
-  const panel=capture.locator('.capture-more-panel');
-  await panel.waitFor();
-  for(const name of ['Add a tag','Bold','Add a list','Markdown source','Photo','Record video']){
-    assert.equal(await panel.getByRole('button',{name,exact:true}).isVisible(),true);
+  const toolbar=capture.getByRole('group',{name:'Note tools'});
+  const names=['Add a tag','Bold','Add a list','Markdown source','Add files','Record voice','Photo','Record video','Add location'];
+  for(const name of names){
+    const tool=toolbar.getByRole('button',{name,exact:true});
+    assert.equal(await tool.isVisible(),true,name);
+    const bounds=await tool.boundingBox();
+    assert.ok(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=380&&bounds.y+bounds.height<=280,name);
   }
-  assert.equal(await panel.getByRole('button',{name:'Add a tag',exact:true}).evaluate(element=>element===document.activeElement),true);
+  const saveBounds=await capture.getByRole('button',{name:'Save',exact:true}).boundingBox();
+  const firstToolBounds=await toolbar.getByRole('button',{name:'Add a tag',exact:true}).boundingBox();
+  assert.ok(Math.abs(saveBounds.y-firstToolBounds.y)<2,'Save shares the toolbar row at the minimum window width');
+  await toolbar.getByRole('button',{name:'Add a tag',exact:true}).focus();
   await page.keyboard.press('ArrowRight');
-  assert.equal(await panel.getByRole('button',{name:'Bold',exact:true}).evaluate(element=>element===document.activeElement),true);
-  const bounds=await panel.boundingBox();
-  assert.ok(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=380&&bounds.y+bounds.height<=280);
-  await page.keyboard.press('Escape');
-  await panel.waitFor({state:'hidden'});
-  assert.equal(await more.evaluate(element=>element===document.activeElement),true);
+  assert.equal(await toolbar.getByRole('button',{name:'Bold',exact:true}).evaluate(element=>element===document.activeElement),true);
   assert.equal(await editor.innerText(),'A synthetic draft that stays in place.');
   assert.equal(await capture.getByRole('button',{name:'Save',exact:true}).isEnabled(),true);
   await page.getByRole('button',{name:'Close editor',exact:true}).click();
   await editor.waitFor({state:'hidden'});
   await page.getByRole('button',{name:'New note',exact:true}).click();
   assert.equal(await editor.innerText(),'A synthetic draft that stays in place.');
+  assert.deepEqual(errors,[]);
+});
+
+test('the Mac editor cross discards the active recording and preserves the typed draft', async t => {
+  const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:true});
+  const capture=page.getByRole('region',{name:'Capture a note'});
+  const editor=capture.getByRole('textbox',{name:'New record',exact:true});
+  await editor.fill('Synthetic draft beside the microphone.');
+  await page.evaluate(()=>{
+    window.syntheticMicrophoneStops=0;
+    Object.defineProperty(navigator,'mediaDevices',{value:{
+      getUserMedia:async()=>({getTracks:()=>[{stop(){window.syntheticMicrophoneStops++;}}]}),
+    }});
+    window.MediaRecorder=class {
+      state='inactive';
+      mimeType='audio/webm';
+      start(){this.state='recording';}
+      stop(){
+        this.state='inactive';
+        queueMicrotask(()=>{
+          this.ondataavailable({data:new Blob(['Synthetic original bytes'])});
+          this.onstop();
+        });
+      }
+    };
+  });
+  await capture.getByRole('button',{name:'Record voice',exact:true}).click();
+  await capture.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Close editor',exact:true}).click();
+  await editor.waitFor({state:'hidden'});
+  await page.getByRole('button',{name:'New note',exact:true}).click();
+  assert.equal(await editor.innerText(),'Synthetic draft beside the microphone.');
+  assert.equal(await capture.locator('.capture-audio-draft').count(),0);
+  assert.ok(await page.evaluate(()=>window.syntheticMicrophoneStops)>0);
   assert.deepEqual(errors,[]);
 });
 
@@ -149,6 +177,7 @@ test('Mac draft recovery stays usable above the pinned writer',async t=>{
     drafts.set(key,{key:'synthetic-example-'+index,text:'Synthetic other draft '+index,revision:1});
   }
   const editor=page.getByRole('textbox',{name:'New record',exact:true});
+  await page.getByRole('button',{name:'Write a note',exact:true}).click();
   await editor.waitFor();
   await page.locator('.desktop-other-drafts > summary').click();
   await page.getByRole('button',{name:'Find other drafts',exact:true}).click();

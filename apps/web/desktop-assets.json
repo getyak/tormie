@@ -5,6 +5,7 @@
   "desktop-application.css",
   "desktop-application-base.css",
   "desktop-capture-controller.mjs",
+  "desktop-capture-place.mjs",
   "capture-preferences.mjs",
   "desktop-feed.mjs",
   "record-order.mjs",

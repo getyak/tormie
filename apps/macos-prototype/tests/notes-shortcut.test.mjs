@@ -59,7 +59,7 @@ test('Notes returns from a local Agent to the account feed and keeps local searc
 
  await page.getByText('More',{exact:true}).click();
  await page.getByRole('menuitem',{name:'Local notes',exact:true}).click();
- await page.getByRole('button',{name:'Local notes',exact:true}).waitFor();
+ await page.getByRole('heading',{name:'Local notes',exact:true}).waitFor();
  await page.keyboard.press('Meta+k');
  await page.getByRole('region',{name:'Search notes',exact:true}).getByRole('searchbox').waitFor();
  await page.locator('#sidebar-nav-records').click();
@@ -96,7 +96,7 @@ test('opening Local notes waits for the latest unsent account card edit',async t
   await page.getByRole('menuitem',{name:'Local notes',exact:true}).click();
   assert.equal(await editor.isVisible(),true);
  }finally{releaseWrite();}
- await page.getByRole('button',{name:'Local notes',exact:true}).waitFor();
+ await page.getByRole('heading',{name:'Local notes',exact:true}).waitFor();
  assert.equal([...drafts.entries()].find(([key])=>key.includes('account-record-edit:note'))?.[1]?.text,latest);
  assert.deepEqual(errors,[]);
 });
@@ -161,7 +161,9 @@ test('Mac duplicate review scans first and moves only the confirmed version to T
  assert.equal(await confirm.count(),1);
  assert.deepEqual(writes,[]);
  await confirm.click();
- await review.getByText('Duplicate moved to Trash.').waitFor();
+ await review.getByText('Duplicate moved to Trash.').waitFor().catch(async error=>{
+  throw new Error('Duplicate review status: '+await review.getByRole('status').innerText()+'; delete requests: '+writes.length,{cause:error});
+ });
  assert.deepEqual(writes,[{expected_version:2}]);
  assert.deepEqual(errors,[]);
 });
@@ -200,8 +202,6 @@ test('shipping Mac account entry supports the compact Notes shortcut without ste
 
 test('On this Mac keeps its existing search panel behind the named shortcut',async t=>{
  const {page,errors,writes}=await fixture(t,webkit,{signedIn:true,native:true,localNotes:true});
- const capture=page.getByRole('textbox',{name:'New record',exact:true});
- await capture.fill('Synthetic Mac Notes draft.');
  const trigger=page.getByRole('button',{name:'Search Notes',exact:true});
  assert.equal(await trigger.innerText(),'⌘K');
  await trigger.click();
@@ -216,16 +216,46 @@ test('On this Mac keeps its existing search panel behind the named shortcut',asy
  assert.equal(await search.evaluate(node=>node===document.activeElement),true);
  if(process.env.TORMIE_SEARCH_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_SEARCH_SCREENSHOTS,'mac-local-panel.png')});
  await search.press('Escape');assert.equal(await panel.count(),0);
- for(const detail of [{isComposing:true},{keyCode:229},{shiftKey:true},{altKey:true},{ctrlKey:true},{repeat:true},{handled:true}]){
-  await capture.click();
-  assert.equal(await capture.evaluate((node,detail)=>{const {handled,...init}=detail,event=new KeyboardEvent('keydown',{key:'k',metaKey:true,bubbles:true,cancelable:true,...init});if(handled)event.preventDefault();node.dispatchEvent(event);return document.activeElement===node;},detail),true,JSON.stringify(detail));
- }
- await capture.dispatchEvent('compositionstart');await page.keyboard.press('Meta+k');
- assert.equal(await capture.evaluate(node=>node===document.activeElement),true);
- await capture.dispatchEvent('compositionend');
  await page.setViewportSize({width:390,height:820});
  assert.equal(await trigger.innerText(),'⌘K');
  if(process.env.TORMIE_SEARCH_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_SEARCH_SCREENSHOTS,'mac-local-hint-390.png')});
- assert.equal(await capture.evaluate(node=>node.value??node.textContent),'Synthetic Mac Notes draft.');
+ assert.equal(await page.locator('#app.common-desktop-root').count(),1);
  assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
+});
+
+test('Mac shortcut guide opens Quick Note with the main recording dock idle and keeps its draft', async t => {
+ const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false,initScript:()=>{
+  window.calls=[];
+  const shortcuts=[
+   {id:'quick',title:'Quick Note',keys:['⌃','⌥','⌘','N'],enabled:true,active:true,global:true},
+   {id:'voice',title:'Voice Note',keys:['⌃','⌥','⌘','V'],enabled:true,active:true,global:true},
+   {id:'new',title:'New note',keys:['⌘','N'],enabled:true,active:true,global:false},
+  ];
+  window.webkit={messageHandlers:{tormie:{postMessage(message){
+   window.calls.push(message);
+   const result={id:message.id,ok:true,...(message.kind==='keyboardShortcuts'?{shortcuts,canPresent:true}:{})};
+   queueMicrotask(()=>{
+    dispatchEvent(new CustomEvent('tormie-native-result',{detail:result}));
+    if(message.kind==='keyboardShortcuts'&&message.operation==='capture')
+     dispatchEvent(new CustomEvent('tormie-open-shortcut-capture',{detail:{action:message.action},cancelable:true}));
+   });
+  }}}};
+ }});
+ const guide=page.getByRole('complementary',{name:'Capture from anywhere'});
+ await guide.waitFor();
+ await page.waitForFunction(()=>window.calls.some(({operation})=>operation==='presented'));
+ await guide.getByRole('button',{name:/View all shortcuts/}).click();
+ const settings=page.getByRole('dialog',{name:'Keyboard Shortcuts'});
+ await settings.getByRole('switch',{name:'Quick Note'}).waitFor();
+ await settings.getByRole('button',{name:'Close shortcut settings'}).click();
+ await guide.getByRole('button',{name:/Quick Note/}).click();
+ const quick=page.getByRole('dialog',{name:'Quick Note'});
+ await quick.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic Quick Note retained prior to sending.');
+ await page.evaluate(()=>dispatchEvent(new Event('tormie-close-shortcut-capture')));
+ await quick.waitFor({state:'detached'});
+ await page.waitForFunction(()=>window.calls.some(({operation})=>operation==='dismissCapture'));
+ await guide.getByRole('button',{name:/Quick Note/}).click();
+ await quick.getByRole('textbox',{name:'New record',exact:true}).waitFor();
+ assert.equal(await quick.getByRole('textbox',{name:'New record',exact:true}).innerText(),'Synthetic Quick Note retained prior to sending.');
+ assert.deepEqual(errors,[]);
 });

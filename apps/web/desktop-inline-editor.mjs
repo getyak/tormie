@@ -56,12 +56,26 @@ export function createInlineCardEditor({
       &&record.version===draft.expectedVersion&&record.text===draft.text;
   }
   async function saveWithMedia(draft,record,text,version) {
-    const {request,getIdentity:mediaIdentity,canSave,canRemoveImages}=draft.mediaOptions;
+    const {request,getIdentity:mediaIdentity,canSave,canRemoveImages,saveLocalEdit}=draft.mediaOptions;
     if(draft.removedImages.size&&!canRemoveImages?.())throw Error('Removing saved images is unavailable on this service. Your draft is kept.');
     if(draft.media.attachments().length&&!canSave())throw Error('Adding attachments to an existing note is unavailable on this service. Your draft is kept.');
     const identity=mediaIdentity();
     await draft.media.settle();
     const items=draft.media.attachments();
+    if(saveLocalEdit){
+      const files=await Promise.all(items.map(async item=>({
+        key:item.key,filename:item.filename,type:item.mime,size:item.blob.size,
+        sha256:item.sha256||Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await item.blob.arrayBuffer())),value=>value.toString(16).padStart(2,'0')).join(''),
+      })));
+      const removed=[...draft.removedImages];
+      const signature=JSON.stringify([text,version,files,removed]);
+      if(draft.commit?.signature!==signature)draft.commit={signature,receipt:crypto.randomUUID()};
+      if(!current(draft))throw Error('The account changed. Reopen this edit.');
+      const {record:saved}=await saveLocalEdit(draft.id,{text,expectedVersion:version,receipt:draft.commit.receipt,files,removed,identity});
+      if(saved?.id!==draft.id)throw Error('The local edit could not be confirmed. Your draft is kept.');
+      if(current(draft)&&items.length)await draft.media.clear({strict:true});
+      return saved;
+    }
     const append_asset_ids=[];
     for(const item of items){
       if(!current(draft))throw Error('The account changed. Reopen this edit.');
