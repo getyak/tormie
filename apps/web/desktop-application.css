@@ -331,16 +331,7 @@
 }
 :is(#app,#application).common-desktop-root .capture-tools [aria-pressed=true] { background:var(--accent-light); color:var(--accent); }
 :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient {
-  display:flex;
-  align-items:center;
-  gap:5px;
-  min-width:0;
-  margin:0;
-  color:var(--secondary);
-  font-size:11px;
-  white-space:nowrap;
-}
-:is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select {
+  grid-column:2;
   min-width:0;
   max-width:100%;
   height:32px;
@@ -357,6 +348,7 @@
   width:158px;
 }
 :is(#app,#application).common-desktop-root .capture .capture-save {
+  grid-column:-2 / -1;
   margin:0;
   min-width:58px;
   height:34px;
@@ -580,9 +572,8 @@
   :is(#app,#application).common-desktop-root .capture { --editor-min-height:3.75rem; }
   :is(#app,#application).common-desktop-root .capture-footer { grid-template-columns:minmax(0,1fr) auto; }
   :is(#app,#application).common-desktop-root .capture-tools { grid-column:1 / -1; }
-  :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient > span { display:none; }
   :is(#app,#application).common-desktop-root .record { padding:12px 14px 14px; }
-  :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select { width:min(100%,182px); }
+  :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient { grid-column:1; width:min(100%,182px); }
 }
 @container note-column (max-width:22rem) {
   :is(#app,#application).common-desktop-root .desktop-other-drafts > summary { padding-inline:8px; }
@@ -597,7 +588,7 @@
   :is(#app,#application).common-desktop-root .desktop-search-field input,
   :is(#app,#application).common-desktop-root .capture-editor > textarea,
   :is(#app,#application).common-desktop-root .capture-live .vditor-reset,
-  :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select { font-size:16px; }
+  :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient { font-size:16px; }
 }
 @media (max-height:470px) {
   :is(#app,#application).common-desktop-root .records-pane { padding-top:10px; }

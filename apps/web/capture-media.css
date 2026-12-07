@@ -2,7 +2,8 @@
 .capture-media { min-width: 0; }
 .capture-media-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .capture-media-controls button { min-height: 36px; }
-.capture-media-controls label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+.capture-media-live-text { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.capture-media-live-text span { font-size: 12px; color: var(--muted, #66736b); }
 .capture-media-status { font-size: 13px; color: var(--muted, #66736b); overflow-wrap: anywhere; }
 .capture-media-originals { display: grid; gap: 12px; padding: 0; list-style: none; }
 .capture-media-originals:empty { display: none; }

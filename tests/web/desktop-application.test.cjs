@@ -53,7 +53,7 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
   assert.ok(title.x+title.width<searchField.x&&searchField.x+searchField.width<draftTrigger.x,width+'px header actions follow the wordmark');
   assert.ok(searchField.y+searchField.height<composer.y&&draftTrigger.y+draftTrigger.height<composer.y,width+'px header actions sit above the composer');
   assert.ok(Math.abs(draftTrigger.x+draftTrigger.width-composer.x-composer.width)<1,width+'px header actions align with the composer');
-  const outside=await page.locator('.capture-footer :is(button,select)').evaluateAll(controls=>controls.filter(control=>{
+  const outside=await page.locator('.capture-footer :is(button,select):visible').evaluateAll(controls=>controls.filter(control=>{
    const box=control.getBoundingClientRect(),card=control.closest('.capture').getBoundingClientRect();
    return box.left<card.left||box.right>card.right||box.bottom>card.bottom||box.width<24||box.height<24;
   }).map(control=>control.getAttribute('aria-label')||control.textContent));
@@ -191,7 +191,32 @@ test('the common application resumes the previous Web outbox without losing its 
 });
 test('receiving intent survives roster refresh and delayed recipient recovery',async t=>{
  const {page}=await current(t,{count:0});await sourceInput(page);await page.evaluate(async()=>{const {createDesktopCapture}=await import('/desktop-capture-controller.mjs'),{WorkspaceDrafts}=await import('/workspace-drafts.mjs');const identity={origin:location.origin,userId:crypto.randomUUID(),generation:1},drafts=new WorkspaceDrafts({getIdentity:()=>identity});const root=document.createElement('section');root.id='rules-fixture';root.style='position:fixed;inset:20px;background:white;z-index:10000';document.body.append(root);window.ruleSaves=[];window.ruleAgents=[{id:'tormie',name:'Tormie',enabled:true}];window.rulesCapture=createDesktopCapture({root,host:{source:'macos',drafts,getIdentity:()=>identity,request:async()=>({}),receivingRules:true,captureSubmit:async frozen=>{ruleSaves.push(frozen);return {record:{...frozen.body,version:1}};}}});await rulesCapture.ready;rulesCapture.setAgents(ruleAgents);});
- const root=page.locator('#rules-fixture');await root.getByRole('button',{name:'Markdown source',exact:true}).click();await root.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('Synthetic rule-routed original');await root.getByRole('combobox',{name:'After saving',exact:true}).selectOption('rules');await page.evaluate(()=>rulesCapture.setAgents(ruleAgents));assert.equal(await root.getByRole('combobox',{name:'After saving',exact:true}).inputValue(),'rules');await root.locator('[data-capture-save]').click();await page.waitForFunction(()=>ruleSaves.length===1);assert.equal(await page.evaluate(()=>ruleSaves[0].intent.reception),'rules');await page.evaluate(()=>rulesCapture.dispose());
+ const root=page.locator('#rules-fixture'),recipient=root.locator('select'),save=root.locator('[data-capture-save]');
+ assert.equal(await recipient.isHidden(),true);
+ await root.getByRole('button',{name:'Markdown source',exact:true}).click();
+ await root.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('Synthetic rule-routed original');
+ await page.evaluate(()=>{
+  ruleAgents.push({id:'cloud-helper',name:'Helper',location:'cloud'}, {id:'mac-helper',name:'Helper',location:'mac'},
+   {id:'mac-helper',name:'Helper',location:'mac'}, {id:'paused',name:'Paused Agent',enabled:false});
+  rulesCapture.setAgents(ruleAgents);
+ });
+ assert.equal(await recipient.isVisible(),true);
+ assert.equal(await recipient.locator('option:checked').textContent(),'Ask for a reply…');
+ assert.deepEqual(await recipient.locator('optgroup option').allTextContents(),['Tormie','Helper · Account','Helper · On this Mac']);
+ await recipient.selectOption('mac-helper');
+ assert.equal(await save.textContent(),'Save & ask');
+ await page.evaluate(()=>rulesCapture.setAgents(ruleAgents.map(agent=>agent.id==='mac-helper'?{...agent,enabled:false}:agent)));
+ assert.equal(await recipient.locator('option:checked').textContent(),'Selected Agent unavailable');
+ await recipient.selectOption('');
+ assert.equal(await save.textContent(),'Save');
+ await recipient.selectOption('rules');
+ await page.evaluate(()=>rulesCapture.setAgents(ruleAgents));
+ assert.equal(await recipient.inputValue(),'rules');
+ await save.click();
+ await page.waitForFunction(()=>ruleSaves.length===1);
+ assert.equal(await page.evaluate(()=>ruleSaves[0].intent.reception),'rules');
+ assert.equal(await recipient.isHidden(),true);
+ await page.evaluate(()=>rulesCapture.dispose());
 });
 test('writing begun during late application loading keeps its mounted editor',async t=>{
  const {page,context}=await workspace(t,{count:0});let releaseConfig,releaseEntry,entryArrived;const configGate=new Promise(resolve=>releaseConfig=resolve),entryGate=new Promise(resolve=>releaseEntry=resolve),entryReady=new Promise(resolve=>entryArrived=resolve);t.after(()=>{releaseConfig();releaseEntry();});

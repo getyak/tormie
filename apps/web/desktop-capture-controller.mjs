@@ -14,7 +14,7 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
  let disposed=false,text='',revision=0,writes=Promise.resolve(),writeToken=0,submission=null,saving=false,recovering=false,ready=false,recipients=[],mediaState={},sourceMode=true,mentionQuery=null,mentionIndex=0,composing=false,recipient='',mediaSignature='[]',attachmentCount=0;
  let envelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};
  root.inert=true;
- root.innerHTML='<section id="captureForm" class="capture" aria-label="Capture a note"><div data-capture-editor></div><div data-capture-media></div><div class="capture-footer"><div class="capture-tools" role="group" aria-label="Note tools"></div><label class="desktop-capture-recipient"><span>After saving</span> <select aria-label="After saving"><option value="">Save only</option></select></label><button type="button" class="capture-save" data-capture-save disabled>Save</button></div><p data-capture-status role="status"></p></section>';
+ root.innerHTML='<section id="captureForm" class="capture" aria-label="Capture a note"><div data-capture-editor></div><div data-capture-media></div><div class="capture-footer"><div class="capture-tools" role="group" aria-label="Note tools"></div><select class="desktop-capture-recipient" aria-label="After saving" hidden></select><button type="button" class="capture-save" data-capture-save disabled>Save</button></div><p data-capture-status role="status"></p></section>';
  const slot=root.querySelector('[data-capture-editor]'),mediaRoot=root.querySelector('[data-capture-media]'),tools=root.querySelector('.capture-tools'),select=root.querySelector('select'),save=root.querySelector('[data-capture-save]'),status=root.querySelector('[data-capture-status]');
  const mediaTools=document.createElement('div');
  mediaTools.className='capture-media-tools';
@@ -124,7 +124,7 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
  }
  const editor=createCaptureEditor({owner:()=>current()?{key:owner,generation:identity.generation}:null,inputID:'desktop-capture',accessibilityName:'New record',change:()=>{},authored:info=>{if(!current()||!ready||info?.isComposing)return;const next=editor.read()??text;envelope=reconcileMentions(text,next,envelope);text=next;mentionQuery=info?.collapsed?findMentionQuery(text,info.caret,info):null;mentionIndex=0;renderPicker();updateLabel();revision++;void persist({coalesce:true});},save:()=>void submit(),modeChanged:(source,initialized)=>{sourceMode=source;if(initialized||!window.Vditor)root.dataset.editorReady='true';tools.querySelector('[data-source]')?.setAttribute('aria-pressed',String(source));}});
  const mountEditor=value=>{const anchor=document.createElement('div');slot.append(anchor);editor.mount(anchor,{key:owner,generation:identity.generation},value);};
- function commitComposition(){if(!current()||!ready)return;const next=editor.read()??text;envelope=reconcileMentions(text,next,envelope);text=next;mentionQuery=null;renderPicker();revision++;void persist();}
+ function commitComposition(){if(!current()||!ready)return;const next=editor.read()??text;envelope=reconcileMentions(text,next,envelope);text=next;mentionQuery=null;renderPicker();updateLabel();revision++;void persist();}
  slot.addEventListener('compositionstart',()=>{composing=true;updateSaveState();});
  slot.addEventListener('compositionend',()=>{composing=false;queueMicrotask(()=>{commitComposition();if(current())updateSaveState();});});
  const media=createCaptureMedia({getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,draftKey:key+':media',toolbar:{root:mediaTools,icon},deferTranscription:true,exportFile:host.exportFile,liveCaptions:typeof host.liveCaptions==='function'?host.liveCaptions():host.liveCaptions,onChange:(_items,state)=>{mediaState=state;attachmentCount=_items.length;updateSaveState();const signature=JSON.stringify(_items.map(item=>[item.id,item.transcriptionRequested===true,item.transcript?.text]));if(ready&&signature!==mediaSignature)revision++;mediaSignature=signature;},onError:error=>{announce(error.message);onError(error);}});
@@ -147,10 +147,24 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
  }
  tools.append(mediaTools);
  function updateSaveState(){save.disabled=!ready||saving||recovering||composing||mediaState.recording||mediaState.pendingPermission||!(text.trim()||attachmentCount||submission);}
- function updateLabel(){updateSaveState();save.textContent=recipient==='rules'?'Save with rules':envelope.recipient_agent_ids.length>1?'Save & ask separately':envelope.recipient_agent_ids.length?'Save & ask':'Save';}
+ function updateLabel(){
+  updateSaveState();
+  const ids=envelope.recipient_agent_ids;
+  if(recipient!=='rules')recipient=ids.length===1?ids[0]:'';
+  const hasIntent=!!recipient||ids.length>0;
+  select.hidden=!hasIntent&&(!text.trim()||!hasRecipientChoices);
+  emptyChoice.textContent=hasIntent?'Save only':hasReplyChoices?'Ask for a reply…':'After saving…';
+  multipleChoice.hidden=ids.length<2;
+  if(!multipleChoice.hidden)multipleChoice.textContent=ids.length+' Agents';
+  const selected=recipient&&[...select.options].find(option=>option.value===recipient&&option!==unavailableChoice);
+  unavailableChoice.hidden=!recipient||!!selected;
+  unavailableChoice.value=unavailableChoice.hidden?'':recipient;
+  (selected||(!unavailableChoice.hidden?unavailableChoice:ids.length>1?multipleChoice:emptyChoice)).selected=true;
+  save.textContent=recipient==='rules'?'Save with rules':ids.length>1?'Save & ask separately':ids.length?'Save & ask':'Save';
+ }
  const choices=()=>recipients.filter(agent=>!mentionQuery?.query||agent.name.toLowerCase().includes(mentionQuery.query.toLowerCase()));
  function renderPicker(){picker.innerHTML=mentionQuery?mentionPickerMarkup(choices(),mentionIndex,'capture',envelope.recipient_agent_ids):'';}
- function choose(id){const agent=recipients.find(a=>a.id===id);if(!agent||!mentionQuery)return;const next=selectMention(text,mentionQuery,agent,envelope),value=editor.replaceMention(mentionQuery,next.replacement);if(value===null)return;envelope=reconcileMentions(next.text,value,next);text=value;envelope.dispatch_mode=envelope.recipient_agent_ids.length>1?'separate':'single';mentionQuery=null;recipient=envelope.recipient_agent_ids.length===1?envelope.recipient_agent_ids[0]:'';select.value=recipient;renderPicker();updateLabel();revision++;void persist();}
+ function choose(id){const agent=recipients.find(a=>a.id===id);if(!agent||!mentionQuery)return;const next=selectMention(text,mentionQuery,agent,envelope),value=editor.replaceMention(mentionQuery,next.replacement);if(value===null)return;envelope=reconcileMentions(next.text,value,next);text=value;envelope.dispatch_mode=envelope.recipient_agent_ids.length>1?'separate':'single';mentionQuery=null;recipient='';renderPicker();updateLabel();revision++;void persist();}
  picker.onclick=event=>{const button=event.target.closest('[data-action="select-mention"]');if(button){event.preventDefault();event.stopPropagation();choose(button.dataset.id);}};
  root.addEventListener('keydown',event=>{if(!mentionQuery||event.isComposing)return;const agents=choices();if(event.key==='Escape'){mentionQuery=null;renderPicker();event.preventDefault();event.stopPropagation();}else if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();event.stopPropagation();mentionIndex=(mentionIndex+(event.key==='ArrowDown'?1:agents.length-1))%Math.max(agents.length,1);renderPicker();}else if(event.key==='Enter'&&agents[mentionIndex]){event.preventDefault();event.stopPropagation();choose(agents[mentionIndex].id);}},true);
  select.onchange=()=>{recipient=select.value;envelope={recipient_agent_ids:select.value&&select.value!=='rules'?[select.value]:[],mentions:[],dispatch_mode:select.value&&select.value!=='rules'?'single':'none'};mentionQuery=null;renderPicker();revision++;updateLabel();void persist();};
@@ -165,7 +179,7 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
    if(host.captureSubmit&&!frozen.media.length){localReceipt=await host.captureSubmit(frozen);if(!current())return;if(!localReceipt?.record?.id||localReceipt.record.text!==frozen.body.text)throw Error('The original save was not confirmed. Retry this unchanged save.');}
    else {await delivery.enqueueRecord(frozen);queued=true;}
    if(!current())return;
-   if(revision===frozen.targetRevision&&text===frozen.body.text){text='';editor.clear();recipient='';select.value='';envelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};mentionQuery=null;renderPicker();updateLabel();}
+   if(revision===frozen.targetRevision&&text===frozen.body.text){text='';editor.clear();recipient='';envelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};mentionQuery=null;renderPicker();updateLabel();}
    if(frozen.media.length){await media.removeMany(frozen.media.map(original=>original.id));if(!current())return;}
    submission=null;const checkpoint=persist({afterSave:true});
    const localLabel=organizationLabel(localReceipt?.organization);
@@ -175,10 +189,36 @@ export function createDesktopCapture({root,draftRoot=root,host,onSaved=()=>{},on
   }catch(error){if(current()){announce(queued?'Note saved on this device. Draft cleanup was not confirmed.':error.message||'Save was not confirmed. Your original is kept.');onError(error);}}
   finally{if(current()){saving=false;updateSaveState();}}
  }
+ const emptyChoice=new Option('Ask for a reply…','');
+ const multipleChoice=Object.assign(new Option('Multiple Agents',''),{disabled:true,hidden:true});
+ const unavailableChoice=Object.assign(new Option('Selected Agent unavailable',''),{disabled:true,hidden:true});
+ let hasReplyChoices=false,hasRecipientChoices=false;
  function setAgents(agents){
-  if(!current())return;recipients=agents;
-  select.replaceChildren(new Option('Save only',''),...(host.receivingRules?[new Option('Receiving rules on this Mac','rules')]:[]),...agents.map(agent=>Object.assign(new Option('Brief reply from '+agent.name,agent.id),{disabled:agent.enabled===false})));
-  if(recipient&&!Array.from(select.options).some(option=>option.value===recipient))select.add(Object.assign(new Option('Selected Agent unavailable',recipient),{disabled:true}));select.value=recipient;updateLabel();
+  if(!current())return;
+  recipients=[...new Map(agents.map(agent=>[agent.id,agent])).values()];
+  const available=recipients.filter(agent=>agent.enabled!==false);
+  hasReplyChoices=available.length>0;
+  hasRecipientChoices=hasReplyChoices||!!host.receivingRules;
+  const replies=document.createElement('optgroup');
+  replies.label='Brief reply from';
+  const source=agent=>agent.location==='mac'?'On this Mac':'Account';
+  for(const agent of available){
+   const sameName=available.filter(other=>other.name===agent.name);
+   let label=agent.name;
+   if(sameName.length>1){
+    label+=' · '+source(agent);
+    const sameSource=sameName.filter(other=>source(other)===source(agent));
+    if(sameSource.length>1){
+     const suffix=agent.id.slice(-8);
+     label+=' · '+(sameSource.some(other=>other!==agent&&other.id.slice(-8)===suffix)?agent.id:suffix);
+    }
+   }
+   replies.append(new Option(label,agent.id));
+  }
+  select.replaceChildren(emptyChoice,multipleChoice,unavailableChoice);
+  if(hasReplyChoices)select.append(replies);
+  if(host.receivingRules)select.add(new Option('Receiving rules on this Mac','rules'));
+  updateLabel();
  }
  const initialization=(async()=>{
   let saved=await store.read(key);
