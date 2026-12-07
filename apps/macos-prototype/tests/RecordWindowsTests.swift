@@ -4,6 +4,20 @@ import WebKit
 @main struct RecordWindowsTests {
     static func main() {
         try! checkWeChatImage()
+        var capture = URLComponents(string: "tormie://capture")!
+        capture.queryItems = [
+            URLQueryItem(name: "mode", value: "write"),
+            URLQueryItem(name: "text", value: "Selected 中文 + ampersand &"),
+            URLQueryItem(name: "url", value: "https://example.test/reading?q=one%20two&view=all#chapter")
+        ]
+        let inbound = MacCaptureLink(url: capture.url!)!
+        precondition(inbound.text == "Selected 中文 + ampersand &")
+        precondition(inbound.address == "https://example.test/reading?q=one%20two&view=all#chapter")
+        for value in [
+            "tormie://capture?mode=voice&text=example", "tormie://capture?mode=write&url=file:///a",
+            "tormie://capture?mode=write&text=a&text=b", "tormie://capture?mode=write&url=https://name:pass@example.test",
+            "tormie://capture?mode=write&text=a#bad", "tormie://capture?mode=write&token=secret"
+        ] { precondition(MacCaptureLink(url: URL(string: value)!) == nil, value) }
         let id = "12345678-1234-4234-9234-123456789abc"
         let valid = "tormie://record/\(id)?version=2"
         let target = RecordWindowTarget(deepLink: URL(string: valid)!)!
@@ -154,6 +168,23 @@ import WebKit
         precondition((javascript(child, "window.results.find(r=>r.id==='child-state-query').floating") as? Bool) == true)
         precondition((javascript(delegate.webView, "typeof window.results.find(r=>r.id==='main-state-query').error") as? String) == "string")
         precondition((javascript(delegate.webView, "'floating' in window.results.find(r=>r.id==='main-state-query')") as? Bool) == false)
+        let intake = URL(string: "tormie://capture?mode=write&text=Selected%20text&url=https%3A%2F%2Fexample.test%2Fnote%23section")!
+        delegate.application(NSApp, open: [intake])
+        post(child, "pendingCaptureLink", id: "child-capture")
+        post(delegate.webView, "pendingCaptureLink", id: "main-capture")
+        wait { (javascript(child, "window.results.some(r=>r.id==='child-capture')") as? Bool) == true
+            && (javascript(delegate.webView, "window.results.some(r=>r.id==='main-capture')") as? Bool) == true }
+        precondition((javascript(child, "'draft' in window.results.find(r=>r.id==='child-capture')") as? Bool) == false)
+        precondition((javascript(delegate.webView, "window.results.find(r=>r.id==='main-capture').draft.text") as? String) == "Selected text")
+        precondition((javascript(delegate.webView, "window.results.find(r=>r.id==='main-capture').draft.url") as? String) == "https://example.test/note#section")
+        let incomingID = javascript(delegate.webView, "window.results.find(r=>r.id==='main-capture').draft.id") as! String
+        post(delegate.webView, "acknowledgeCaptureLink", extra: ",draftID:'\(incomingID)'", id: "capture-ack")
+        wait { (javascript(delegate.webView, "window.results.find(r=>r.id==='capture-ack')?.ok") as? Bool) == true }
+        post(delegate.webView, "pendingCaptureLink", id: "empty-capture")
+        wait { (javascript(delegate.webView, "window.results.some(r=>r.id==='empty-capture')") as? Bool) == true }
+        precondition((javascript(delegate.webView, "'draft' in window.results.find(r=>r.id==='empty-capture')") as? Bool) == false)
+        delegate.setWindowMode("expand", focus: false)
+
         var opened: [String: Any]?
         let unavailable = RecordWindowTarget(recordID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", version: 1)!
         delegate.openRecordWindow(unavailable, floating: false, owner: owner, epoch: delegate.nativeEpoch) { opened = $0 }

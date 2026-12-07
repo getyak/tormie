@@ -256,6 +256,100 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   position: absolute;
   clip-path: inset(50%);
 }
+#app.common-desktop-root .mac-capture-rest {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  margin-bottom: 14px;
+  padding: 3px 7px 3px 0;
+  border: 1px solid var(--mac-line);
+  border-radius: 14px;
+  background: var(--mac-control);
+  color: var(--mac-secondary);
+  transition: background-color 140ms ease;
+}
+#app.common-desktop-root .mac-capture-rest:hover { background: var(--mac-hover); }
+#app.common-desktop-root [data-composer-open] .mac-capture-rest { display: none; }
+#app.common-desktop-root .mac-capture-rest button {
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+}
+#app.common-desktop-root .mac-capture-rest button:focus-visible { outline: 2px solid var(--mac-focus); }
+#app.common-desktop-root .mac-capture-rest [data-capture-rest] {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  margin-inline-start: 4px;
+  padding-inline: 12px;
+  text-align: start;
+}
+#app.common-desktop-root .mac-capture-rest [data-has-draft] { color: var(--mac-ink); }
+#app.common-desktop-root .mac-capture-rest [data-capture-rest-label] {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#app.common-desktop-root .mac-capture-rest [data-capture-voice] {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+}
+#app.common-desktop-root .mac-capture-rest [data-capture-voice]:hover { background: var(--mac-press); }
+#app.common-desktop-root .mac-capture-rest [data-capture-voice]:disabled { opacity: .42; }
+#app.common-desktop-root .note-link-disclosure {
+  max-width: 100%;
+  color: var(--mac-secondary);
+  font-size: 13px;
+}
+#app.common-desktop-root [data-capture-link]:not(:empty) { margin-block: 5px 8px; }
+#app.common-desktop-root .note-link-disclosure summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 2px 9px;
+  border-radius: 8px;
+  background: var(--mac-control);
+  color: var(--mac-accent-ink);
+  list-style: none;
+  cursor: pointer;
+}
+#app.common-desktop-root .note-link-disclosure summary::-webkit-details-marker { display: none; }
+#app.common-desktop-root .note-link-disclosure summary span { min-width: 0; overflow-wrap: anywhere; }
+#app.common-desktop-root .note-link-disclosure summary svg { flex: none; }
+#app.common-desktop-root .note-link-disclosure[open] summary svg:last-child { transform: rotate(180deg); }
+#app.common-desktop-root .note-link-disclosure > a {
+  display: block;
+  width: fit-content;
+  margin-top: 7px;
+  color: var(--mac-accent-ink);
+  overflow-wrap: anywhere;
+}
+@media (hover: hover) and (pointer: fine) {
+  #app.common-desktop-root .record [data-card-menu] {
+    opacity: .4;
+    transition: opacity 140ms ease;
+  }
+  #app.common-desktop-root .record:is(:hover,:focus-within) [data-card-menu] { opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #app.common-desktop-root [data-composer-open] .mac-note-composer .capture-footer {
+    animation: mac-capture-reveal 150ms ease-out;
+  }
+  @keyframes mac-capture-reveal {
+    from { opacity: 0; transform: translateY(-3px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #app.common-desktop-root :is(.mac-capture-rest,[data-card-menu]) { transition: none; }
+}
 :root #app.common-desktop-root .mac-note-composer {
   position: relative;
   margin-bottom: 14px;
@@ -632,4 +726,44 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   :root #app.common-desktop-root .mac-compose > span { display: none; }
   :root #app.common-desktop-root .desktop-note-photos[data-photo-columns="1"]:not([data-photo-portrait]) .desktop-photo-tile { aspect-ratio: 4 / 3; }
   :root #app.common-desktop-root .desktop-note-photos[data-photo-portrait] { justify-items: center; }
+}
+
+#app.common-desktop-root .mac-imported-capture {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: min(540px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  margin: 0;
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--mac-line);
+  border-radius: 18px;
+  background: var(--mac-paper);
+  color: var(--mac-ink);
+  box-shadow: var(--mac-lift);
+}
+#app.common-desktop-root .mac-imported-capture::backdrop { background: rgb(28 32 29 / 20%); }
+#app.common-desktop-root:has(.shell.quick-note) .mac-imported-capture {
+  width: min(540px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+#app.common-desktop-root:has(.shell.quick-note) .mac-imported-capture::backdrop { background: var(--mac-notes-canvas); }
+
+#app.common-desktop-root .mac-imported-capture > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 9px;
+}
+#app.common-desktop-root .mac-imported-capture h2 { margin: 0; font-size: 16px; }
+#app.common-desktop-root .mac-imported-capture > header button { color: var(--mac-secondary); }
+#app.common-desktop-root .mac-imported-capture .capture {
+  --editor-min-height: 3.25rem;
+  padding: 11px;
+  box-shadow: none;
 }
