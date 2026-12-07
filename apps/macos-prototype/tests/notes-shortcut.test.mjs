@@ -222,3 +222,40 @@ test('On this Mac keeps its existing search panel behind the named shortcut',asy
  assert.equal(await page.locator('#app.common-desktop-root').count(),1);
  assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
 });
+
+test('Mac shortcut guide opens Quick Note with the main recording dock idle and keeps its draft', async t => {
+ const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false,initScript:()=>{
+  window.calls=[];
+  const shortcuts=[
+   {id:'quick',title:'Quick Note',keys:['⌃','⌥','⌘','N'],enabled:true,active:true,global:true},
+   {id:'voice',title:'Voice Note',keys:['⌃','⌥','⌘','V'],enabled:true,active:true,global:true},
+   {id:'new',title:'New note',keys:['⌘','N'],enabled:true,active:true,global:false},
+  ];
+  window.webkit={messageHandlers:{tormie:{postMessage(message){
+   window.calls.push(message);
+   const result={id:message.id,ok:true,...(message.kind==='keyboardShortcuts'?{shortcuts,canPresent:true}:{})};
+   queueMicrotask(()=>{
+    dispatchEvent(new CustomEvent('tormie-native-result',{detail:result}));
+    if(message.kind==='keyboardShortcuts'&&message.operation==='capture')
+     dispatchEvent(new CustomEvent('tormie-open-shortcut-capture',{detail:{action:message.action},cancelable:true}));
+   });
+  }}}};
+ }});
+ const guide=page.getByRole('complementary',{name:'Capture from anywhere'});
+ await guide.waitFor();
+ await page.waitForFunction(()=>window.calls.some(({operation})=>operation==='presented'));
+ await guide.getByRole('button',{name:/View all shortcuts/}).click();
+ const settings=page.getByRole('dialog',{name:'Keyboard Shortcuts'});
+ await settings.getByRole('switch',{name:'Quick Note'}).waitFor();
+ await settings.getByRole('button',{name:'Close shortcut settings'}).click();
+ await guide.getByRole('button',{name:/Quick Note/}).click();
+ const quick=page.getByRole('dialog',{name:'Quick Note'});
+ await quick.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic Quick Note retained prior to sending.');
+ await page.evaluate(()=>dispatchEvent(new Event('tormie-close-shortcut-capture')));
+ await quick.waitFor({state:'detached'});
+ await page.waitForFunction(()=>window.calls.some(({operation})=>operation==='dismissCapture'));
+ await guide.getByRole('button',{name:/Quick Note/}).click();
+ await quick.getByRole('textbox',{name:'New record',exact:true}).waitFor();
+ assert.equal(await quick.getByRole('textbox',{name:'New record',exact:true}).innerText(),'Synthetic Quick Note retained prior to sending.');
+ assert.deepEqual(errors,[]);
+});

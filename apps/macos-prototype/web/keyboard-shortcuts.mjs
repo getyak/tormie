@@ -336,7 +336,7 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,searc
  window.addEventListener('tormie-open-shortcut-capture',event=>{
   const action=event.detail?.action;
   if(!['quick','voice'].includes(action)||!getHost()||composing||modal()||currentCapture||
-     document.querySelector('[data-focus-key="finish-recording"],[data-focus-key="cancel-recording"]'))return;
+     document.querySelector('.capture-voice-slot[data-active], .capture-media-controls [data-focus-key="finish-recording"]'))return;
   event.preventDefault();
   void openCapture(action).catch(error=>{cleanupCapture();void native('dismissCapture');report(error);});
  });
