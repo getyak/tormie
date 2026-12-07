@@ -249,9 +249,11 @@ struct ShareCardStudio: View {
           .accessibilityAddTraits(.updatesFrequently)
       }
       if destination == .wechat && document.hasWords {
-        Button("Copy as Quote", systemImage: "quote.bubble", action: copyText)
-          .font(.subheadline).frame(minHeight: 44)
-          .frame(maxWidth: .infinity, alignment: .leading)
+        Button(action: copyText) {
+          Label("Copy as Quote", systemImage: "quote.bubble")
+            .font(.subheadline).frame(minHeight: 44, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }
           .disabled(exporting)
       }
       HStack(spacing: 12) {
@@ -306,7 +308,7 @@ struct ShareCardStudio: View {
         .disabled(exporting)
         Button(action: performAction) {
           Text(primaryTitle)
-            .foregroundStyle(Color(.systemBackground))
+            .inverseFilledLabel()
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, minHeight: 44)

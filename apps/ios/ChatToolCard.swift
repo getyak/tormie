@@ -85,7 +85,7 @@ struct ChatToolCard:View {
   return nil
  }
  @ViewBuilder private var decisionButtons: some View {
-  Button{Task{await store.decideTool(runID:runID,requestID:request.id,approved:true)}}label:{Text("Allow once").foregroundStyle(Color(.systemBackground))}
+  Button{Task{await store.decideTool(runID:runID,requestID:request.id,approved:true)}}label:{Text("Allow once").inverseFilledLabel()}
    .buttonStyle(.borderedProminent).tint(liveGreen).accessibilityIdentifier("chat-tool-allow")
   Button("Decline"){Task{await store.decideTool(runID:runID,requestID:request.id,approved:false)}}
    .buttonStyle(.bordered).accessibilityIdentifier("chat-tool-decline")
@@ -154,7 +154,7 @@ struct ChatToolCard:View {
     .frame(minHeight:112,maxHeight:180).accessibilityLabel("Note text").accessibilityIdentifier("chat-note-review-text")
     .disabled(busy || retained != nil)
    HStack {
-    Button {Task{await store.decideTool(runID:runID,requestID:request.id,approved:true,noteText:text)}} label: {Text("Save note").foregroundStyle(Color(.systemBackground))}
+    Button {Task{await store.decideTool(runID:runID,requestID:request.id,approved:true,noteText:text)}} label: {Text("Save note").inverseFilledLabel()}
      .buttonStyle(.borderedProminent).tint(liveGreen).accessibilityIdentifier("chat-note-save")
      .disabled(busy || text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || text.utf8.count>16384)
     Button("Cancel") {Task{await store.decideTool(runID:runID,requestID:request.id,approved:false)}}

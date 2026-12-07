@@ -85,10 +85,7 @@ struct ConnectAppsView:View {
    }else{Section{ProgressView("Checking account…")}}
   }.listStyle(.plain).listSectionSpacing(12).contentMargins(.top,0,for:.scrollContent).scrollContentBackground(.hidden).background(Color(uiColor:.systemBackground))
    .tint(settingsTint).navigationTitle("Connect Apps").navigationBarTitleDisplayMode(.inline).settingsDone()
-   .safeAreaInset(edge:.bottom){
-    HStack(spacing:10){Image(systemName:"magnifyingglass").foregroundStyle(.secondary);TextField("Search apps and services",text:$query).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("connect-apps-search");if !query.isEmpty{Button{query=""}label:{Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary)}.accessibilityLabel("Clear search").frame(minWidth:44,minHeight:44)}}
-     .padding(.horizontal,14).frame(minHeight:50).background(Color(uiColor:.secondarySystemBackground),in:Capsule()).padding(.horizontal,16).padding(.vertical,8).background(Color(uiColor:.systemBackground))
-   }
+   .safeAreaInset(edge:.bottom){TormieSearchBar(prompt:"Search apps and services",query:$query,identifier:"connect-apps-search",background:Color(uiColor:.systemBackground))}
    .refreshable{await model.reload()}
    .navigationDestination(isPresented:$connectedApps){ConnectedAppsView(store:store,model:model,presetID:managedPresetID)}
    .navigationDestination(item:$destination){route in ConnectedAppDetail(store:store,model:model,connectionID:route.id)}
@@ -232,7 +229,7 @@ private struct ConnectedAppsView:View {
     }
    }else{ProgressView("Checking account…")}
   }.navigationTitle("Connected apps").navigationBarTitleDisplayMode(.inline).settingsDone()
-   .searchable(text:$query,prompt:"Search your connections")
+   .safeAreaInset(edge:.bottom){TormieSearchBar(prompt:"Search your connections",query:$query,identifier:"connect-connections-search")}
    .refreshable{await model.reload()}.task{if bound{await model.reload()}}
    .modifier(ConnectAuthorizationRefresh(store:store,model:model))
  }

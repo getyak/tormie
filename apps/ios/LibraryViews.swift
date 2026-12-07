@@ -110,11 +110,15 @@ private struct LibraryFeed: View {
   var body: some View {
     if access.isCurrent {
       if entity == nil {
-        results.searchable(text: $query, prompt: "Search the Library")
+        results.safeAreaInset(edge: .bottom) { searchBar }
       } else {
         results
       }
     }
+  }
+
+  private var searchBar: some View {
+    TormieSearchBar(prompt: "Search the Library", query: $query, identifier: "library-search")
   }
 
   private var results: some View {

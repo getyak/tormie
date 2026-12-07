@@ -12,7 +12,7 @@ struct RecordTrashFeedback: View {
         HStack(alignment: .top, spacing: 8) {
           Text(error).font(.subheadline).fixedSize(horizontal: false, vertical: true)
           Spacer(minLength: 0)
-          Button("Trash", action: onOpenTrash).frame(minHeight: 44)
+          Button(action: onOpenTrash) { Text("Trash").frame(minHeight: 44).contentShape(Rectangle()) }
           Button { store.dismissRecordTrashError() } label: {
             Image(systemName: "xmark").frame(width: 44, height: 44)
           }.accessibilityLabel("Dismiss Trash error")
@@ -47,8 +47,9 @@ struct RecordTrashFeedback: View {
       .font(.subheadline).fixedSize(horizontal: false, vertical: true)
   }
   private func undo(_ notice: RecordTrashNotice) -> some View {
-    Button("Undo") { Task { await store.restoreRecord(notice.receipt, owner: notice.owner) } }
-      .font(.subheadline.weight(.semibold)).frame(minWidth: 44, minHeight: 44)
+    Button { Task { await store.restoreRecord(notice.receipt, owner: notice.owner) } } label: {
+      Text("Undo").font(.subheadline.weight(.semibold)).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+    }
       .disabled(store.recordTrashBusy.contains(notice.receipt.recordID))
       .accessibilityIdentifier("record-delete-undo")
   }

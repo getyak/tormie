@@ -6,7 +6,7 @@ struct AgentSpaceActivity:View {
  var onEdit:(AgentTaskDraft)->Void
  var body:some View {
   VStack(alignment:.leading,spacing:16) {
-   HStack{Text("Scheduled tasks").font(.headline);Spacer();Button("Add",systemImage:"plus"){var value=AgentTaskDraft();value.agentID=model.agentID;onEdit(value)}.accessibilityIdentifier("agent-add-task")}
+   HStack{Text("Scheduled tasks").font(.headline);Spacer();Button{var value=AgentTaskDraft();value.agentID=model.agentID;onEdit(value)}label:{Label("Add",systemImage:"plus").frame(minHeight:44).contentShape(Rectangle())}.accessibilityIdentifier("agent-add-task")}
    Text("New tasks start paused. Enable one when you want this agent to run it on the service.").font(.footnote).foregroundStyle(.secondary)
    if model.tasks.isEmpty {VStack(alignment:.leading,spacing:8){Text("Nothing scheduled").font(.title3.weight(.medium));Text("A quiet check-in, a writing prompt, or something you want to return to.").font(.subheadline).foregroundStyle(.secondary)}.padding(20).frame(maxWidth:.infinity,alignment:.leading).background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:20))}
    ForEach(model.tasks){item in
@@ -49,7 +49,12 @@ struct AgentTimeZonePicker:View {
  @State private var query=""
  @Environment(\.dismiss) private var dismiss
  private var zones:[String]{TimeZone.knownTimeZoneIdentifiers.filter{query.isEmpty||$0.localizedCaseInsensitiveContains(query)}}
- var body:some View{List(zones,id:\.self){zone in Button{selection=zone;dismiss()}label:{HStack{Text(zone.replacingOccurrences(of:"_",with:" "));Spacer();if zone==selection{Image(systemName:"checkmark")}}}}.searchable(text:$query).navigationTitle("Time zone")}
+ var body:some View{
+  List(zones,id:\.self){zone in Button{selection=zone;dismiss()}label:{HStack{Text(zone.replacingOccurrences(of:"_",with:" "));Spacer();if zone==selection{Image(systemName:"checkmark")}}}}
+  .overlay{if zones.isEmpty{ContentUnavailableView("No matching time zone",systemImage:"magnifyingglass",description:Text("Try a city or region name, such as Shanghai or Europe."))}}
+  .safeAreaInset(edge:.bottom){TormieSearchBar(prompt:"Search time zones",query:$query,identifier:"agent-timezone-search")}
+  .navigationTitle("Time zone")
+ }
 }
 struct AgentTaskDetail:View {
  private struct HistoryScope:Equatable {

@@ -76,7 +76,7 @@ struct VoiceRecordingModule: View {
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   @ScaledMetric(relativeTo: .body) private var readingHeight: CGFloat = 236
   @ScaledMetric(relativeTo: .body) private var transcriptHeight: CGFloat = 80
-  @ScaledMetric(relativeTo: .footnote) private var optionsHeight: CGFloat = 100
+  @State private var contentHeight: CGFloat = 0
   @AppStorage("tormie.voice.live-text-explanation-seen") private var hasSeenLiveExplanation = false
   @AppStorage("tormie.voice.transcription-explanation-seen") private var hasSeenDeferredExplanation = false
   @State private var showedLiveExplanation = false
@@ -87,9 +87,13 @@ struct VoiceRecordingModule: View {
 
   var body: some View {
     VStack(spacing: 10) {
-      ScrollView { content }
+      ScrollView { content.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 } }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(height: min(readingHeight + (showingOptions ? optionsHeight : 0), max(0, maximumHeight - footerHeight - 42)))
+        // A caption notice or the expanded options grow the content past the reading
+        // height. A fixed height pushed the options row out of the panel, so the
+        // panel now takes the height its content actually needs and only scrolls
+        // once the available space is genuinely exhausted.
+        .frame(height: min(max(contentHeight, readingHeight), max(0, maximumHeight - footerHeight - 42)))
         .accessibilityIdentifier("voice-recording-content")
       footer.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { footerHeight = $0 }
     }.padding(16)

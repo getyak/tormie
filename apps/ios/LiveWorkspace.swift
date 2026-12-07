@@ -58,6 +58,47 @@ struct TormiePressStyle: ButtonStyle {
   }
 }
 
+/// The system bottom search field draws no background on this OS build, so list rows
+/// stayed visible underneath it and collided with its placeholder. Every directory
+/// list uses this opaque bar instead: it reserves its own space below the content.
+struct TormieSearchBar: View {
+  let prompt: String
+  @Binding var query: String
+  var identifier: String
+  var background: Color = Color(uiColor: .systemGroupedBackground)
+
+  var body: some View {
+    HStack(spacing: 10) {
+      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+      TextField(prompt, text: $query)
+        .textInputAutocapitalization(.never).autocorrectionDisabled()
+        .accessibilityIdentifier(identifier)
+      if !query.isEmpty {
+        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+          .accessibilityLabel("Clear search").frame(minWidth: 44, minHeight: 44)
+      }
+    }
+    .padding(.horizontal, 14).frame(minHeight: 50)
+    .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+    .padding(.horizontal, 16).padding(.vertical, 8)
+    .background(background)
+  }
+}
+
+/// The dark appearance lightens the accent, so a filled action inverts its label
+/// with the background. A disabled prominent button keeps a pale fill, and a
+/// hard-coded inverse label then disappears into it, so the label follows isEnabled.
+struct InverseFilledLabel: ViewModifier {
+  @Environment(\.isEnabled) private var isEnabled
+  func body(content: Content) -> some View {
+    content.foregroundStyle(isEnabled ? Color(.systemBackground) : Color.secondary)
+  }
+}
+
+extension View {
+  func inverseFilledLabel() -> some View { modifier(InverseFilledLabel()) }
+}
+
 struct WorkspaceStateView: View {
   enum Kind { case empty, loading, error, notice }
   let kind: Kind

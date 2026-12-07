@@ -173,7 +173,8 @@ struct ChatReactionStrip: View {
             Button { onReact?() } label: {
               Text(emoji).font(.callout).padding(.horizontal, 9).frame(minHeight: 32)
                 .background(liveSurface, in: Capsule())
-            }.buttonStyle(.plain).frame(minHeight: 44)
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain)
               .accessibilityLabel((entry.element.actor == "user" ? "Your reaction, " : assistantName + "’s reaction, ") + emoji)
               .accessibilityHint("Change your reaction")
           }
@@ -217,7 +218,7 @@ struct ChatReactionSheet: View {
           HStack {
             TextField("Another emoji", text: $custom).font(.title2).frame(minHeight: 44)
               .accessibilityLabel("Custom reaction, one emoji").textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("Use") { save(custom) }.disabled(!validCustom).frame(minWidth: 44, minHeight: 44)
+            Button { save(custom) } label: { Text("Use").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }.disabled(!validCustom)
           }
           Text("Your reaction is saved with this message. \(store.selectedConversationAgentName) can see it the next time you send a message.")
             .font(.footnote).foregroundStyle(.secondary)
